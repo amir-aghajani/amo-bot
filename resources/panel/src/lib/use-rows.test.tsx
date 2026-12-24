@@ -126,6 +126,24 @@ describe('the order', () => {
     await until(() => expect(names(rows.current.rows)).toEqual(['Silver', 'Gold', 'Bronze (renamed)']))
   })
 
+  it('moved twice, keeps the second move on screen while the first one’s answer comes', async () => {
+    const rows = await plansList()
+    const held = server().hold('POST', '/api/admin/plans/reorder')
+
+    act(() => rows.current.move(0, 1))
+    await until(() => expect(names(rows.current.rows)).toEqual(['Silver', 'Gold', 'Bronze']))
+    act(() => rows.current.move(1, 1))
+    await until(() => expect(names(rows.current.rows)).toEqual(['Silver', 'Bronze', 'Gold']))
+
+    await act(async () => held.answer(json({ plans: [SILVER, GOLD, BRONZE] })))
+    await until(() => expect(server().sent('POST', '/api/admin/plans/reorder')).toHaveLength(2))
+    expect(names(rows.current.rows)).toEqual(['Silver', 'Bronze', 'Gold'])
+
+    await until(() => expect(held.waiting).toBe(1))
+    await act(async () => held.answer(json({ plans: [SILVER, BRONZE, { ...GOLD, name: 'Gold (last)' }] })))
+    await until(() => expect(names(rows.current.rows)).toEqual(['Silver', 'Bronze', 'Gold (last)']))
+  })
+
   it('does not move the first row up or the last one down', async () => {
     const rows = await plansList()
 

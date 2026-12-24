@@ -23,12 +23,14 @@ export function cn(...inputs: ClassValue[]) {
 
 /**
  * A web address's origin (scheme, host and port) — what the server compares a kept secret's address by
- * (Core\Http\Origin); the trimmed text itself when it is no address.
+ * (Core\Http\Origin); the trimmed text itself when it is no address — «panel.example.com:2053» too, whose host a browser
+ * reads as a scheme.
  */
 export function originOf(address: string): string {
   const text = address.trim()
   try {
-    return new URL(text).origin
+    const { origin } = new URL(text)
+    return origin === 'null' ? text : origin
   } catch {
     return text
   }

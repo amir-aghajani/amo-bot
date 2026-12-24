@@ -38,7 +38,7 @@ final class ReferralTest extends BotTestCase
 
     public function testTheInviteCodeIsEightLowerCaseCharactersWithoutLookAlikesMadeOnce(): void
     {
-        self::assertMatchesRegularExpression('/^[a-hjkmnp-z2-9]{8}$/', $this->code, 'no 0/o, 1/l/i');
+        self::assertMatchesRegularExpression('/^[a-hjkmnp-z2-9]{8}\z/', $this->code, 'no 0/o, 1/l/i');
         self::assertSame($this->code, $this->service(ReferralService::class)->codeFor($this->owner->refresh()), 'asked again, the same code');
         self::assertSame("https://t.me/amo_shop_bot?start=ref_{$this->code}", $this->service(ReferralService::class)->linkFor($this->owner));
     }

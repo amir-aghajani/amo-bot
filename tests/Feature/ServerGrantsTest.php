@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Database\Lease;
+use App\Core\Scheduling\Budget;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
@@ -19,6 +20,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Grant;
 use App\Modules\Subscriptions\Models\GrantPart;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\Grants;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Tasks\GrantsTask;
 use App\Modules\Telegram\Messages;
@@ -27,10 +29,12 @@ use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\LocalTime;
 use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
+use Tests\Support\Deadlocks;
 
 /**
  * «افزودن زمان و حجم» on a server's page: days and traffic for the running services there (and, when ticked, those still
@@ -40,6 +44,8 @@ use Tests\HttpTestCase;
  */
 final class ServerGrantsTest extends HttpTestCase
 {
+    use Deadlocks;
+
     private User $ali;
     private User $sara;
     private Server $server;
@@ -50,6 +56,8 @@ final class ServerGrantsTest extends HttpTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-09-20 12:00:00');
+        // One request works the grant through, however slow the machine.
+        Budget::setTestNow(microtime(true));
         $this->fakePanel();
         $this->telegram();
         $this->loginAsAdmin();
@@ -58,6 +66,23 @@ final class ServerGrantsTest extends HttpTestCase
         $this->sara = $this->customer(['telegram_id' => 1002, 'username' => 'sara']);
         $this->server = $this->fakeServer();
         $this->plan = $this->plan();
+    }
+
+    public function testARequestWhoseTimeIsUpLeavesTheRestToTheNext(): void
+    {
+        foreach (['ali_1', 'ali_2'] as $name) {
+            $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, $name, ['expires_at' => now()->addDays(10)]));
+        }
+        $id = $this->decode($this->start(['days' => 3]))['grant']['id'];
+        // Each change on the panel takes the request's whole time.
+        FakeProvider::$onCall = static function (int $server, string $call): void {
+            if ($call === 'updateClient') {
+                Budget::setTestNow(Budget::now() + Budget::SCREEN_SECONDS);
+            }
+        };
+
+        self::assertSame(['running', 1], [($first = $this->work($id))['status'], $first['granted']]);
+        self::assertSame(2, $this->work($id)['granted'], 'the next goes on where it stopped');
     }
 
     public function testEveryRunningServiceGetsTheDaysAndTheTrafficAndItsCustomerIsTold(): void
@@ -74,8 +99,11 @@ final class ServerGrantsTest extends HttpTestCase
             [$grant['status'], $grant['total'], $grant['granted'], $grant['days'], $grant['traffic_bytes'], $grant['notify'], $grant['include_unstarted'], $grant['reviewer'], $grant['reviewer_name']],
         );
         self::assertSame([], FakeProvider::$updated, 'nothing is given until it is worked on');
+        $version = fn(): int => $this->decode($this->get('/api/admin/changes'))['versions']['grants'];
+        $issued = $version();
 
         $grant = $this->work($grant['id']);
+        self::assertGreaterThan($issued, $version(), 'an open card hears of it');
         self::assertSame(['done', 1, 1, 0], [$grant['status'], $grant['granted'], $grant['skipped'], $grant['failed']], 'the one waiting for its first connection is passed by');
         self::assertNotNull($grant['finished_at']);
 
@@ -321,7 +349,7 @@ final class ServerGrantsTest extends HttpTestCase
         $grant = $this->work($this->decode($this->start(['days' => 3]))['grant']['id']);
 
         self::assertSame(['done', 0, 1], [$grant['status'], $grant['granted'], $grant['failed']], 'the panel may have taken it: never twice');
-        self::assertSame('سرویس ali_1: ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection failed')), $grant['last_failure']);
+        self::assertSame('سرویس ali_1: ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection failed')) . ' شاید زمان یا حجم اضافه شده باشد؛ چند دقیقه دیگر پنل دوباره بررسی می‌شود.', $grant['last_failure']);
         self::assertNull($grant['waiting_reason']);
         self::assertSame(30 * 24, $subscription->refresh()->duration_hours);
     }
@@ -453,6 +481,49 @@ final class ServerGrantsTest extends HttpTestCase
         self::assertSame(33 * 24, $held->refresh()->duration_hours);
     }
 
+    public function testAPartAnotherWorkerMovedOnSinceItWasListedGoesOnFromThereAndGivesNoneTwice(): void
+    {
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->server, 'sara_1'));
+        $id = $this->decode($this->start(['days' => 3]))['grant']['id'];
+        // The scheduler lists its parts; while it is at another server's, the open page gives Ali his days and stops at
+        // Sara, whose service a renewal holds.
+        $listed = GrantPart::running()->with(['grant', 'server'])->sole();
+        $renewal = Lease::take($sara, 60) ?? self::fail('the service could not be held');
+        self::assertSame(['running', 1], array_values(array_intersect_key($this->work($id), array_flip(['status', 'granted']))));
+        $renewal->release();
+
+        $this->service(Grants::class)->process($listed, microtime(true) + 5);
+
+        self::assertSame(['ali_1', 'sara_1'], FakeProvider::updatedNames());
+        self::assertSame([33 * 24, 33 * 24], [$ali->refresh()->duration_hours, $sara->refresh()->duration_hours], 'three days each, once');
+    }
+
+    /** Two workers and a change of the part at once: the one the database turned away takes the part again. */
+    public function testAPartWhoseTakingMeetsADeadlockIsTakenAgain(): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), Grants::class);
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
+        $this->start(['days' => 3]);
+        $met = $this->deadlockOn('update ' . self::sqlTable('grant_parts') . ' set "lease_token"');
+
+        $done = $this->service(Grants::class)->process(GrantPart::running()->with(['grant', 'server'])->sole(), microtime(true) + 60);
+
+        self::assertSame([1, true, 33 * 24], [$met(), $done, $ali->refresh()->duration_hours]);
+    }
+
+    public function testAPartWhoseHoldMeetsADeadlockAsAServicesTurnComesGoesOn(): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), Grants::class);
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
+        $this->start(['days' => 3]);
+        $met = $this->deadlockOn('update ' . self::sqlTable('grant_parts') . ' set "leased_until"');
+
+        $done = $this->service(Grants::class)->process(GrantPart::running()->with(['grant', 'server'])->sole(), microtime(true) + 60);
+
+        self::assertSame([1, true, 33 * 24], [$met(), $done, $ali->refresh()->duration_hours]);
+    }
+
     public function testAServiceGoneFromItsPanelSinceItWasReadIsPassedBy(): void
     {
         $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
@@ -562,7 +633,7 @@ final class ServerGrantsTest extends HttpTestCase
         return $this->postJson("/api/admin/servers/{$this->server->id}/grants", $body);
     }
 
-    /** @return array<string, mixed> The grant after a request's worth of work on it. */
+    /** @return array<string, mixed> The grant after one request of an open page worked it: through, or as far as it can go now. */
     private function work(int $id): array
     {
         return $this->decode($this->postJson("/api/admin/servers/{$this->server->id}/grants/{$id}/run"))['grant'];

@@ -83,7 +83,7 @@ final class ExtraPricesFormTest extends TestCase
             'time_options' => ['۷ روز قیمت ندارد؛ قیمت آن، یا قیمت هر روز را بنویسید.'],
             'traffic_max' => ['بیشترین حجم دلخواه نمی‌تواند از کمترین حجم دلخواه کمتر باشد.'],
             'traffic_options' => ['۱۰ گیگابایت دو بار آمده است.'],
-            'traffic_price' => ['قیمت هر گیگابایت باید مبلغی بین ۱ تومان تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشد، یا خالی بماند.'],
+            'traffic_price' => ['قیمت هر گیگابایت باید بین ۱ تومان تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشد، یا خالی بماند.'],
         ], $errors);
     }
 
@@ -94,7 +94,7 @@ final class ExtraPricesFormTest extends TestCase
 
         self::assertSame(['traffic_options' => ['حجم‌های پیشنهادی باید بین 1 تا 10000 گیگابایت باشند.']], $options([['quantity' => 10001, 'price' => '']]));
         self::assertSame(['traffic_options' => ['حجم‌های پیشنهادی باید بین 1 تا 10000 گیگابایت باشند.']], $options([['quantity' => '2.5', 'price' => '']]), 'whole GB');
-        self::assertSame(['traffic_options' => ['قیمت ۱۰ گیگابایت باید مبلغی بین ۱ تومان تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشد، یا خالی بماند تا به قیمت هر گیگابایت فروخته شود.']], $options([['quantity' => 10, 'price' => '-5']]));
+        self::assertSame(['traffic_options' => ['قیمت ۱۰ گیگابایت باید بین ۱ تومان تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشد، یا خالی بماند تا به قیمت هر گیگابایت فروخته شود.']], $options([['quantity' => 10, 'price' => '-5']]));
         self::assertSame(['traffic_options' => ['حجم‌های پیشنهادی باید فهرستی از مقدار و قیمت باشد.']], $options(['10 GB']));
         $nine = array_map(static fn(int $gb): array => ['quantity' => $gb, 'price' => ''], range(1, ExtraOptions::MOST + 1));
         self::assertSame(['traffic_options' => ['حجم‌های پیشنهادی حداکثر 8 مورد است.']], $options($nine));
@@ -116,7 +116,7 @@ final class ExtraPricesFormTest extends TestCase
             'time_max' => 30,
         ]]);
 
-        $prices = ExtrasSettings::planPrices($plan) ?? self::fail('the plan has prices of its own');
+        $prices = $this->service(ExtrasSettings::class)->planPrices($plan) ?? self::fail('the plan has prices of its own');
 
         self::assertSame([null, []], [$prices->traffic->price, $prices->traffic->options], 'a unit price of nothing, an amount past the most');
         self::assertFalse($prices->traffic->sells());
@@ -125,7 +125,7 @@ final class ExtraPricesFormTest extends TestCase
         self::assertFalse($prices->devices->sells(), 'a list kept before devices were sold sells none');
         self::assertSame([1, 5], [$prices->devices->min, $prices->devices->max], 'its bounds at their defaults');
 
-        self::assertNull(ExtrasSettings::planPrices((new Plan())->forceFill(['extras' => null])), "no list of its own: the shop's");
+        self::assertNull($this->service(ExtrasSettings::class)->planPrices((new Plan())->forceFill(['extras' => null])), "no list of its own: the shop's");
     }
 
     /**

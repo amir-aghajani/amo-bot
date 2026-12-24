@@ -22,7 +22,6 @@ use App\Modules\Subscriptions\Services\ClientNaming;
 use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
-use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
@@ -72,19 +71,14 @@ final class ClientNamingTest extends DatabaseTestCase
     public function testEachVariableIsWhatItSays(): void
     {
         Carbon::setTestNow('2026-10-13 21:00:00');
-        LocalTime::use('Asia/Tehran');
-        try {
-            $web = $this->webCustomer();
-            $this->names('{username}.{seq}.{tg_id}.{user_id}');
-            self::assertSame("customer.1.42.{$this->customer->id}", $this->next($this->customer));
-            self::assertSame("USER.1.w{$web->id}.{$web->id}", $this->next($web), 'without a username nor Telegram');
+        $web = $this->webCustomer();
+        $this->names('{username}.{seq}.{tg_id}.{user_id}');
+        self::assertSame("customer.1.42.{$this->customer->id}", $this->next($this->customer));
+        self::assertSame("USER.1.w{$web->id}.{$web->id}", $this->next($web), 'without a username nor Telegram');
 
-            $this->names('{n}-{random}-{date}');
-            self::assertMatchesRegularExpression('/^1-[23456789abcdefghjkmnpqrstuvwxyz]{6}-261014$/', $this->next($this->customer), "the shop's counter, six letters and digits, the shop's date (half past midnight in Tehran)");
-            self::assertStringStartsWith('2-', $this->next($web), "{n} is the shop's: every customer's");
-        } finally {
-            LocalTime::use('UTC');
-        }
+        $this->names('{n}-{random}-{date}');
+        self::assertMatchesRegularExpression('/^1-[23456789abcdefghjkmnpqrstuvwxyz]{6}-261014\z/', $this->next($this->customer), "the shop's counter, six letters and digits, the shop's date (half past midnight in Tehran)");
+        self::assertStringStartsWith('2-', $this->next($web), "{n} is the shop's: every customer's");
     }
 
     public function testATestIsNamedByTheTestPattern(): void
@@ -147,7 +141,7 @@ final class ClientNamingTest extends DatabaseTestCase
         }
 
         $this->botSettings('client_names', ['name_random' => true, 'name_custom' => true]);
-        self::assertMatchesRegularExpression('/^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/', (string) $naming->requested(ClientNameMode::Random, null, $this->berlin));
+        self::assertMatchesRegularExpression('/^[23456789abcdefghjkmnpqrstuvwxyz]{6}\z/', (string) $naming->requested(ClientNameMode::Random, null, $this->berlin));
         self::assertSame('My-VPN_1', $naming->requested(ClientNameMode::Custom, '  My-VPN_1 ', $this->berlin));
     }
 
@@ -157,7 +151,7 @@ final class ClientNamingTest extends DatabaseTestCase
         $naming = $this->naming();
         $first = (string) $naming->requested(ClientNameMode::Random, null, $this->berlin, '7|key-1');
 
-        self::assertMatchesRegularExpression('/^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/', $first);
+        self::assertMatchesRegularExpression('/^[23456789abcdefghjkmnpqrstuvwxyz]{6}\z/', $first);
         self::assertSame($first, $naming->requested(ClientNameMode::Random, null, $this->berlin, '7|key-1'), 'one seed, one name: two requests sent with one key at once ask the same');
         self::assertNotSame($first, $naming->requested(ClientNameMode::Random, null, $this->berlin, '7|key-2'));
 
@@ -298,7 +292,7 @@ final class ClientNamingTest extends DatabaseTestCase
         self::assertSame('001', $this->next($this->customer), 'too short: padded');
         $this->names('vpn__{n}');
         self::assertSame('vpn_2', $this->next($this->customer), 'a run cut to its first');
-        self::assertMatchesRegularExpression('/^[a-z0-9]{6}$/', (string) $this->naming()->requested(ClientNameMode::Random, null, $this->berlin));
+        self::assertMatchesRegularExpression('/^[a-z0-9]{6}\z/', (string) $this->naming()->requested(ClientNameMode::Random, null, $this->berlin));
 
         $this->buyNamed('my__vpn');
         self::assertSame(['vpn_3'], $this->created(), 'a name asked for elsewhere, which this panel would refuse, gives way to the pattern');

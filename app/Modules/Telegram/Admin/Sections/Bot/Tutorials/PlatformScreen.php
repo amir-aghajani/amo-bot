@@ -13,6 +13,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\NameEmoji;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -31,13 +32,12 @@ use App\Support\Validation;
  * (sent as a message, or as HTML code; emptied), the «فعال» switch (on or off as its button says), a place up or down,
  * and «🗑 حذف دستگاه», asked first with what goes with it. «➕ افزودن دستگاه» walks the new one — refused at once while the
  * shop has Limits::PLATFORMS —: its name, its kind, its note (may be skipped) — the draft the screen's state —, then one
- * POST. Each change starts from the shop's «آموزش» as the
- * panel answers it now.
+ * POST. Each change starts from the shop's «آموزش» as the panel answers it now.
  *
  * Actions: `new`, `nb` (the name again), `nk` (kind), `nkb` (the kinds again), `nsk` (no note: made) — the new one's
  * walk; then each with the id: `name`, `emo`, `note`, `noteh`, `gnew` (ask), `emx`, `ntx`, `tog` (1|0), `kind`, `kd`
- * (kind), `up` / `down` (its place from 1 as drawn: moved only from there), `del` (asks), `gone`. The answers: `new`, `nn` (the new one's note), `name`, `emo`, `note`,
- * `noteh`, `gnew`.
+ * (kind), `up` / `down` (its place from 1 as drawn: moved only from there), `del` (asks), `gone`. The answers: `new`,
+ * `nn` (the new one's note), `name`, `emo`, `note`, `noteh`, `gnew`.
  */
 final class PlatformScreen extends BaseScreen
 {
@@ -109,25 +109,18 @@ final class PlatformScreen extends BaseScreen
         switch ($action) {
             case 'name':
                 return $admin->ask((new Prompt('نام دستگاه', self::ID, 'name', [$id], Fmt::e(self::NAME_HINT), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))
-                    ->current($name)->example('🤖 اندروید')->limits(self::most(Tutorials::NAME_MAX)));
+                    ->current($name)->example('🤖 اندروید')->limits(TutorialsFmt::most(Tutorials::NAME_MAX)));
             case 'emo':
-                return $admin->ask((new Prompt(
-                    'ایموجی پرمیوم نام',
-                    self::ID,
-                    'emo',
-                    [$id],
-                    'یک ایموجی پرمیوم بفرستید: جای ایموجی اول نام می‌نشیند و ربات آن را پرمیوم نشان می‌دهد؛ روی دکمه به شکل آیکون. فقط وقتی دیده می‌شود که حسابی که ربات را در ' . Fmt::ltr('@BotFather') . ' ساخته تلگرام پرمیوم داشته باشد.',
-                    Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                ))->current(CatalogFmt::hasPremium(is_string($platform['emoji_id'] ?? null)), false));
+                return $admin->ask(NameEmoji::prompt('نام', self::ID, $id, is_string($platform['emoji_id'] ?? null)));
             case 'emx':
-                $admin->api->put("/tutorials/platforms/{$id}", ['name' => $name, 'emoji_id' => null]);
+                $this->save($admin, $platform, ['emoji_id' => null]);
                 $admin->notice('✅ ایموجی پرمیوم برداشته شد');
                 break;
             case 'note':
             case 'noteh':
                 return $this->askPlatformNote($admin, $platform, $action === 'noteh');
             case 'ntx':
-                $admin->api->put("/tutorials/platforms/{$id}", ['name' => $name, 'note' => '']);
+                $this->save($admin, $platform, ['note' => '']);
                 $admin->notice('✅ یادداشت برداشته شد');
                 break;
             case 'tog':
@@ -143,7 +136,7 @@ final class PlatformScreen extends BaseScreen
             case 'kd':
                 $kind = PlatformKind::tryFrom($args[1] ?? '');
                 if ($kind !== null) {
-                    $admin->api->put("/tutorials/platforms/{$id}", ['name' => $name, 'kind' => $kind->value]);
+                    $this->save($admin, $platform, ['kind' => $kind->value]);
                     $admin->notice('✅ نوع دستگاه: ' . $kind->label());
                 }
                 break;
@@ -151,22 +144,22 @@ final class PlatformScreen extends BaseScreen
             case 'down':
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the row shown where it now is.
-                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($platforms, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($platforms, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($platforms, $id)) ? CatalogFmt::moved($platforms, $id, $action) : null;
                 if ($ids !== null) {
                     $admin->api->post('/tutorials/platforms/reorder', ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'gnew':
                 return $admin->ask((new Prompt('عنوان آموزش', self::ID, 'gnew', [$id], Fmt::e('معمولا نام برنامه‌ای که مشتری روی «' . $name . '» نصب می‌کند؛ مثلا v2rayNG یا Happ. ' . TutorialsFmt::PREMIUM_NAME), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))
-                    ->example('v2rayNG')->limits(self::most(Tutorials::TITLE_MAX)));
+                    ->example('v2rayNG')->limits(TutorialsFmt::most(Tutorials::TITLE_MAX)));
             case 'del':
                 $guides = Json::rows($platform, 'guides');
                 $media = array_sum(array_map(static fn(array $guide): int => count(Json::rows($guide, 'media')), $guides));
 
                 return $admin->confirm(
                     'این دستگاه حذف شود؟',
-                    Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id),
+                    Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id)->about(...self::holds($platform)),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
                     Fmt::e('«' . $name . '» حذف می‌شود.') . "\n" . Fmt::e(match (true) {
                         $guides === [] => 'این دستگاه آموزشی ندارد.',
@@ -175,6 +168,10 @@ final class PlatformScreen extends BaseScreen
                     danger: true,
                 );
             case 'gone':
+                // A guide or media added since would go with it, uncounted by the question: asked again.
+                if (!$admin->stillAbout($args, ...self::holds($platform))) {
+                    return $this->act($admin, 'del', [(string) $id]);
+                }
                 $admin->api->delete("/tutorials/platforms/{$id}");
                 $admin->notice('🗑 دستگاه حذف شد');
 
@@ -182,6 +179,17 @@ final class PlatformScreen extends BaseScreen
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * The device's guides and their media, by id: what goes with it when it is deleted.
+     *
+     * @param array<string, mixed> $platform
+     * @return list<string>
+     */
+    private static function holds(array $platform): array
+    {
+        return array_map(static fn(array $guide): string => (int) ($guide['id'] ?? 0) . ':' . implode(',', GuideScreen::mediaIds($guide)), Json::rows($platform, 'guides'));
     }
 
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
@@ -197,33 +205,44 @@ final class PlatformScreen extends BaseScreen
         if ($platform === null) {
             return $this->show($admin, [(string) $id]);
         }
-        $name = (string) ($platform['name'] ?? '');
         switch ($action) {
             case 'name':
-                $premium = CatalogFmt::premium($answer);
-                // Left out, the server keeps its premium emoji while the name still starts with an emoji.
-                $admin->api->put("/tutorials/platforms/{$id}", ['name' => $answer->text()] + ($premium !== null && $premium['leading'] ? ['emoji_id' => $premium['id']] : []));
+                $this->save($admin, $platform, ['name' => $answer->text()] + NameEmoji::change($answer));
                 $admin->notice('✅ نام دستگاه ذخیره شد');
                 break;
             case 'emo':
-                $premium = CatalogFmt::premium($answer) ?? throw new ApiRefusal(422, 'یک ایموجی پرمیوم بفرستید؛ ایموجی معمولی پرمیوم نیست.');
-                $admin->api->put("/tutorials/platforms/{$id}", ['name' => trim(CatalogFmt::withLeading($name, $premium['emoji'])), 'emoji_id' => $premium['id']]);
+                // The name with it in front: the premium emoji stands in its first emoji's place.
+                [$name, $emoji] = NameEmoji::read($answer, (string) ($platform['name'] ?? ''));
+                $this->save($admin, $platform, ['name' => $name, 'emoji_id' => $emoji]);
                 $admin->notice('✅ ایموجی پرمیوم گذاشته شد');
                 break;
             case 'note':
             case 'noteh':
-                $admin->api->put("/tutorials/platforms/{$id}", ['name' => $name, 'note' => TutorialsFmt::html($answer, $action === 'noteh')]);
+                $this->save($admin, $platform, ['note' => TutorialsFmt::html($answer, $action === 'noteh')]);
                 $admin->notice('✅ یادداشت ذخیره شد');
                 break;
             case 'gnew':
                 $title = $answer->text();
-                $guide = Json::part($admin->api->post('/tutorials/guides', ['platform_id' => $id, 'title' => $title, 'emoji_id' => CatalogFmt::nameEmoji($answer, $title, null), 'is_active' => true]), 'guide');
+                $guide = Json::part($admin->api->post('/tutorials/guides', ['platform_id' => $id, 'title' => $title, 'emoji_id' => NameEmoji::of($answer, $title), 'is_active' => true]), 'guide');
                 $admin->notice('✅ آموزش اضافه شد؛ حالا متن، لینک‌ها و رسانه‌هایش را بگذارید');
 
                 return $admin->open(GuideScreen::ID, Nav::SHOW, [(int) ($guide['id'] ?? 0)]);
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * Save `$changes` to the platform through the panel's PUT, which takes its name each time (the rest left out stays as
+     * it is); refused when anyone saved it since `$platform` was read (OpenedRow), so the name sent back undoes no one's.
+     *
+     * @param array<string, mixed> $platform
+     * @param array<string, mixed> $changes
+     * @throws ApiRefusal
+     */
+    private function save(Admin $admin, array $platform, array $changes): void
+    {
+        $admin->api->put('/tutorials/platforms/' . (int) ($platform['id'] ?? 0), $changes + ['name' => (string) ($platform['name'] ?? ''), 'updated_at' => $platform['updated_at'] ?? null]);
     }
 
     /**
@@ -244,7 +263,7 @@ final class PlatformScreen extends BaseScreen
             }
         }
         $draft = $this->draft($admin) ?? [];
-        $admin->remember(self::ID, ['draft' => ['name' => $name, 'emoji_id' => CatalogFmt::nameEmoji($answer, $name, null)] + $draft]);
+        $admin->remember(self::ID, ['draft' => ['name' => $name, 'emoji_id' => NameEmoji::of($answer, $name)] + $draft]);
 
         return $this->kinds($admin, 0, is_string($draft['kind'] ?? null) ? $draft['kind'] : null);
     }
@@ -290,7 +309,7 @@ final class PlatformScreen extends BaseScreen
     {
         $admin->here(TutorialsFmt::under('دستگاه تازه'));
         $prompt = (new Prompt('نام دستگاه', self::ID, 'new', [], '<i>' . Words::step(1, self::STEPS) . "</i>\n" . Fmt::e(self::NAME_HINT), Button::to(Words::CANCEL, TutorialsScreen::ID)))
-            ->example('🤖 اندروید')->limits(self::most(Tutorials::NAME_MAX));
+            ->example('🤖 اندروید')->limits(TutorialsFmt::most(Tutorials::NAME_MAX));
         $name = $this->draft($admin)['name'] ?? null;
         if (is_string($name)) {
             $prompt->current($name);
@@ -317,15 +336,8 @@ final class PlatformScreen extends BaseScreen
     {
         $id = (int) ($platform['id'] ?? 0);
         $note = is_string($platform['note'] ?? null) ? $platform['note'] : null;
-        $prompt = TutorialsFmt::htmlPrompt('یادداشت دستگاه', self::ID, $code ? 'noteh' : 'note', [$id], $code, $note, Tutorials::NOTE_MAX, Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), Fmt::e(self::NOTE_HINT));
-        if (!$code) {
-            $prompt->choices(Button::to("🧾 ویرایش با کد \u{2068}HTML\u{2069}", self::ID, 'noteh', $id));
-        }
-        if ($note !== null) {
-            $prompt->clearable(self::ID, 'ntx', $id);
-        }
 
-        return $admin->ask($prompt);
+        return $admin->ask(TutorialsFmt::htmlPrompt('یادداشت دستگاه', self::ID, $code ? 'noteh' : 'note', [$id], $code, $note, Tutorials::NOTE_MAX, Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), Fmt::e(self::NOTE_HINT), asCode: 'noteh', empty: 'ntx'));
     }
 
     /**
@@ -338,7 +350,7 @@ final class PlatformScreen extends BaseScreen
         if ($new) {
             $view->line('<i>' . Words::step(2, self::STEPS) . '</i>');
         }
-        $view->line('مینی‌اپ دستگاه خود مشتری را اول نشان می‌دهد و آیکون هر دستگاه را از نوعش می‌کشد؛ مشتری نوع را به صورت متن نمی‌بیند.');
+        $view->line('مینی‌اپ از روی نوع، آیکون دستگاه را انتخاب می‌کند و دستگاه خود مشتری را اول نشان می‌دهد؛ مشتری نام نوع را نمی‌بیند.');
         $view->grid(2, ...array_map(
             static fn(PlatformKind $kind): Button => Button::to(($current === $kind->value ? Words::PICKED : '') . $kind->label(), self::ID, $new ? 'nk' : 'kd', ...($new ? [$kind->value] : [$id, $kind->value])),
             PlatformKind::cases(),
@@ -357,7 +369,7 @@ final class PlatformScreen extends BaseScreen
     private function view(array $platform, array $platforms): View
     {
         $id = (int) $platform['id'];
-        $at = array_search($id, array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $platforms), true);
+        $place = CatalogFmt::placeOf($platforms, $id);
         $active = Json::on($platform, 'is_active');
         $guides = Json::rows($platform, 'guides');
         $on = count(array_filter($guides, static fn(array $guide): bool => Json::on($guide, 'is_active')));
@@ -370,11 +382,11 @@ final class PlatformScreen extends BaseScreen
                 'وضعیت' => Fmt::active($active),
                 'نوع دستگاه' => Fmt::e($kind?->label() ?? (string) ($platform['kind'] ?? '')),
                 'آموزش‌ها' => Fmt::number(count($guides)) . ' آموزش' . ($guides === [] ? '' : '، ' . Fmt::number($on) . ' فعال'),
-                'ایموجی پرمیوم نام' => CatalogFmt::hasPremium($premium),
-                'جایگاه' => $at === false ? null : CatalogFmt::place($at + 1, count($platforms)),
+                'ایموجی پرمیوم نام' => NameEmoji::has($premium),
+                'جایگاه' => $place === null ? null : CatalogFmt::place($place, count($platforms)),
             ]);
         if (!$active) {
-            $view->note('دستگاه غیرفعال از «📚 آموزش» مشتری کنار می‌رود؛ آموزش‌هایش می‌مانند.');
+            $view->note('مشتری دستگاه غیرفعال را در «📚 آموزش» نمی‌بیند؛ آموزش‌هایش سر جایشان می‌مانند.');
         } elseif ($on === 0) {
             $view->note('⚠️ این دستگاه آموزش فعالی ندارد و مشتری آن را نمی‌بیند؛ یک آموزش اضافه یا روشن کنید.');
         }
@@ -391,18 +403,9 @@ final class PlatformScreen extends BaseScreen
             ->row(Button::to(Words::edit('نام دستگاه'), self::ID, 'name', $id)->primary(), TutorialsFmt::activeSwitch($active, self::ID, $id))
             ->row(Button::to(Words::edit('نوع دستگاه'), self::ID, 'kind', $id), Button::to(Words::edit('یادداشت'), self::ID, 'note', $id))
             ->row(Button::to(Words::edit('ایموجی پرمیوم'), self::ID, 'emo', $id), $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null)
-            ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-                $at !== false && $at < count($platforms) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-            )
+            ->row(...self::movers($place, count($platforms), self::ID, $id))
             ->row(Button::to(Words::DELETE . ' دستگاه', self::ID, 'del', $id)->danger());
 
         return $view->back(TutorialsScreen::ID);
-    }
-
-    /** «حداکثر ۶۴ کاراکتر». */
-    private static function most(int $characters): string
-    {
-        return 'حداکثر ' . Persian::number($characters) . ' کاراکتر';
     }
 }

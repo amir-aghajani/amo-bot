@@ -18,6 +18,7 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
 
 /**
@@ -46,6 +47,9 @@ final class HmPanelProvider implements ProviderInterface
     /** The most pages one listing reads (10,000 clients): each is a call against the key's calls per minute. */
     private const MAX_PAGES = 50;
 
+    /** The most pages a search by name reads (1,000 clients whose names hold it). */
+    private const SEARCH_PAGES = 5;
+
     /** The panels beneath HMPanel whose inbounds the shop sells on. */
     private const THREE_XUI = '3x-ui';
 
@@ -53,10 +57,10 @@ final class HmPanelProvider implements ProviderInterface
     private const KEY_SEPARATOR = ':';
 
     /** A part of a subscription link that may be a client's HMPanel token or 3x-ui subscription id. */
-    private const TOKEN = '/^[A-Za-z0-9_-]{8,64}$/';
+    private const TOKEN = '/^[A-Za-z0-9_-]{8,64}$/D';
 
     /** A config's credential lookup may match: a client's UUID (a password is no value HMPanel looks clients up by). */
-    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
     /** The most values of a link looked up at one try: each is a call. */
     private const LOOKUPS_MAX = 4;
@@ -79,6 +83,11 @@ final class HmPanelProvider implements ProviderInterface
     {
         $me = $this->client->get('/v1/me');
         if (!is_array($me['scopes'] ?? null)) {
+            // A panel that says no scopes names the key all the same; an answer with neither is not HMPanel's.
+            if (Raw::string($me, 'id') === '') {
+                throw new UnexpectedResponseException(200, 'an answer that is no key');
+            }
+
             return;
         }
 
@@ -102,7 +111,7 @@ final class HmPanelProvider implements ProviderInterface
     public function listInbounds(): array
     {
         $inbounds = [];
-        foreach (Raw::objectsOf($this->client->get('/v1/inbounds')['data'] ?? null) as $inbound) {
+        foreach (PanelHttp::rows($this->client->get('/v1/inbounds'), 'data') as $inbound) {
             $panel = Raw::array($inbound, 'panel');
             if (strtolower(Raw::string($panel, 'panelType')) !== self::THREE_XUI) {
                 continue;
@@ -229,7 +238,7 @@ final class HmPanelProvider implements ProviderInterface
         $seen = 0;
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
             $answer = $this->client->get(self::CLIENTS . '/search', ['page' => $page, 'limit' => self::PAGE_SIZE]);
-            $rows = Raw::objectsOf($answer['data'] ?? null);
+            $rows = PanelHttp::rows($answer, 'data');
             foreach ($rows as $row) {
                 $seen++;
                 $name = Raw::string($row, 'email');
@@ -261,22 +270,26 @@ final class HmPanelProvider implements ProviderInterface
             ...array_filter($link->tokens, static fn(string $token): bool => preg_match(self::TOKEN, $token) === 1),
             ...array_filter($link->credentials, static fn(string $credential): bool => preg_match(self::UUID, $credential) === 1),
         ];
+        // A lookup answered with no client and no refusal: the link is nobody's only when none was.
+        $unread = false;
         foreach (array_slice(array_values(array_unique($values)), 0, self::LOOKUPS_MAX) as $value) {
             try {
-                $client = $this->client->get(self::CLIENTS . '/lookup', ['key' => $value]);
+                $client = $this->client->byLink($value);
             } catch (NotFoundException) {
                 continue;
             } catch (HmPanelApiException $e) {
                 throw $e->httpStatus === 429 ? (new ProviderException('HMPanel refused a lookup of a link: the key\'s calls a minute ran out (HTTP 429).', 429, $e))->quiet() : $e;
             }
-            if (self::carries($client, $value)) {
+            if (Raw::string($client, 'email') === '') {
+                $unread = true;
+            } elseif (self::carries($client, $value)) {
                 $this->ids[Raw::string($client, 'email')] = Raw::string($client, 'id');
 
                 return $this->clientOf($client);
             }
         }
 
-        return null;
+        return $unread ? throw new UnexpectedResponseException(200, 'an answer without the client looked up') : null;
     }
 
     public function resetClientTraffic(string $name): void
@@ -308,8 +321,8 @@ final class HmPanelProvider implements ProviderInterface
     }
 
     /**
-     * A client just made, switched off. One the panel will not switch off is taken back: nothing was made. One it will
-     * not take back either is there switched on, a failure after the write (ProviderException::afterWrite()).
+     * A client just made, switched off. One the panel will not switch off is taken back: nothing is left of it
+     * (ProviderException::beforeWrite()). One it will not take back either is there switched on, a failure after the write.
      *
      * @throws ProviderException
      */
@@ -325,7 +338,7 @@ final class HmPanelProvider implements ProviderInterface
             }
             unset($this->ids[$name]);
 
-            throw $e;
+            throw $e->beforeWrite();
         }
     }
 
@@ -337,7 +350,13 @@ final class HmPanelProvider implements ProviderInterface
     private function readAfterWrite(string $id): ClientInfo
     {
         try {
-            return $this->clientOf($this->client->get(self::path($id)));
+            $client = $this->client->get(self::path($id));
+            if (Raw::string($client, 'email') === '') {
+                // Something answering with another shape is no client: read as one, it would have no name, limits or link.
+                throw new UnexpectedResponseException(200, 'an answer without the client asked for');
+            }
+
+            return $this->clientOf($client);
         } catch (ProviderException $e) {
             throw $e->afterWrite();
         }
@@ -357,7 +376,7 @@ final class HmPanelProvider implements ProviderInterface
     private function byName(string $name, \Closure $call): mixed
     {
         $kept = $this->ids[$name] ?? null;
-        if ($kept !== null) {
+        if ($kept !== null && $kept !== '') {
             try {
                 return $call($kept);
             } catch (NotFoundException $e) {
@@ -380,8 +399,10 @@ final class HmPanelProvider implements ProviderInterface
     private function idOf(string $name): string
     {
         $client = $this->named($name) ?? throw new NotFoundException("HMPanel has no client \"{$name}\".");
+        $id = Raw::string($client, 'id');
 
-        return Raw::string($client, 'id');
+        // An id left out would address the whole list.
+        return $id !== '' ? $id : throw new UnexpectedResponseException(200, 'a client without its id');
     }
 
     /**
@@ -394,13 +415,12 @@ final class HmPanelProvider implements ProviderInterface
     private function named(string $name): ?array
     {
         try {
-            $client = $this->client->get(self::CLIENTS . '/lookup', ['key' => $name]);
+            $client = $this->client->get(HmPanelClient::LOOKUP, ['key' => $name]);
         } catch (NotFoundException) {
             return null;
         }
         if (Raw::string($client, 'email') !== $name) {
-            $found = Raw::objectsOf($this->client->get(self::CLIENTS . '/search', ['search' => $name, 'limit' => self::PAGE_SIZE])['data'] ?? null);
-            $client = array_values(array_filter($found, static fn(array $row): bool => Raw::string($row, 'email') === $name))[0] ?? null;
+            $client = $this->searched($name);
             if ($client === null) {
                 return null;
             }
@@ -408,6 +428,39 @@ final class HmPanelProvider implements ProviderInterface
         $this->ids[$name] = Raw::string($client, 'id');
 
         return $client;
+    }
+
+    /**
+     * The client by this very name among those a search for it matches (a name may be a part of others'), page by page;
+     * null once every match was read. More than SEARCH_PAGES pages of them, or a page that brings none anew (a panel that
+     * does not page a search), are a failure: an end not reached is no word that the client is gone.
+     *
+     * @return array<string, mixed>|null
+     * @throws ProviderException
+     */
+    private function searched(string $name): ?array
+    {
+        $seen = [];
+        for ($page = 1; $page <= self::SEARCH_PAGES; $page++) {
+            $answer = $this->client->get(self::CLIENTS . '/search', ['search' => $name, 'page' => $page, 'limit' => self::PAGE_SIZE]);
+            $rows = PanelHttp::rows($answer, 'data');
+            $before = count($seen);
+            foreach ($rows as $row) {
+                if (Raw::string($row, 'email') === $name) {
+                    return $row;
+                }
+                $seen[Raw::string($row, 'id') . ' ' . Raw::string($row, 'email')] = true;
+            }
+            $total = Raw::int($answer, 'total', -1);
+            if ($total >= 0 ? count($seen) >= $total : count($rows) < self::PAGE_SIZE) {
+                return null;
+            }
+            if (count($seen) === $before) {
+                break;
+            }
+        }
+
+        throw new ProviderException(sprintf('HMPanel matched more clients by "%s" than a search by name reads.', $name));
     }
 
     /**
@@ -473,12 +526,7 @@ final class HmPanelProvider implements ProviderInterface
             return $token !== '' ? $this->connection->subscriptionUrl . '/' . rawurlencode($token) : null;
         }
 
-        $url = Raw::string($client, 'subscriptionUrl');
-        if ($url === '') {
-            return null;
-        }
-
-        return str_starts_with($url, '/') ? $this->connection->baseUrl . $url : $url;
+        return $this->connection->subscriptionLink(Raw::string($client, 'subscriptionUrl'));
     }
 
     /**

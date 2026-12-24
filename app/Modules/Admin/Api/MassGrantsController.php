@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Principal;
 use App\Modules\Subscriptions\Models\Grant;
 use App\Modules\Subscriptions\Services\Grants;
@@ -26,10 +27,13 @@ final class MassGrantsController extends ApiController
         return $this->json($response, ['grants' => $this->grants->history(), 'audience' => $this->grants->audience()]);
     }
 
-    /** POST /mass-grants — {days, traffic_gb, reason?, notify?, include_unstarted?, audience, server_id?, group_id?} */
+    /**
+     * POST /mass-grants — {days, traffic_gb, reason?, notify?, include_unstarted?, audience, server_id?, group_id?}; with an
+     * Idempotency-Key if the caller sends one: the same gift again is answered by the one the key made, as it is now.
+     */
     public function store(Request $request, Response $response): Response
     {
-        $grant = $this->grants->start($this->input($request), Principal::of($request)->actor());
+        $grant = $this->grants->start($this->input($request), Principal::of($request)->actor(), IdempotencyKey::optional($request));
 
         return $this->present($response, $grant, 201);
     }

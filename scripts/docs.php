@@ -21,9 +21,9 @@ declare(strict_types=1);
  * The check also follows every link between pages — to the page and to its heading, under the anchor GitHub gives it
  * (and Docsify: docs/index.html gives every heading GitHub's) —, holds every page to its name's form and to its
  * language's sidebar, every translation to its English page and to its language's direction, every link of README.md,
- * and the release notes (docs/Releases.md, each release's text on GitHub) to no @name outside code. The wiki's form is the same pages with their links to each other written without `.md`, a language's in its
- * folder under names of their own (fa/fa-Page-Name.md: the wiki's page names are one namespace);
- * .github/workflows/wiki.yml publishes it.
+ * and the release notes (docs/Releases.md, each release's text on GitHub) to no @name outside code. The wiki's form is
+ * the same pages with their links to each other written without `.md`, a language's in its folder under names of their
+ * own (fa/fa-Page-Name.md: the wiki's page names are one namespace); .github/workflows/wiki.yml publishes it.
  */
 
 use App\Core\Application;
@@ -31,6 +31,7 @@ use App\Core\Config\ConfigKeys;
 use App\Core\Drivers\Driver;
 use App\Core\Drivers\Registry;
 use App\Core\Forms\Fields\Field;
+use App\Core\Support\Files;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Telegram\Texts\BotText;
@@ -42,6 +43,9 @@ use Tests\Support\ApiDescription;
 if (PHP_SAPI !== 'cli') {
     exit;
 }
+
+// By its path: the wiki's workflow runs this script on a checkout without vendor/.
+require_once __DIR__ . '/../app/Core/Support/Files.php';
 
 /**
  * The documentation's languages besides English, which is the tree's own (docs/): by its code — the folder of docs/
@@ -83,12 +87,12 @@ if (isset($options['wiki'])) {
 }
 
 foreach (languageLineFixes(pages($docs)) as $page => $markdown) {
-    file_put_contents($docs . '/' . $page, $markdown);
+    writeFile($docs . '/' . $page, $markdown);
     fwrite(STDOUT, "Wrote docs/{$page} (the line to its other languages)\n");
 }
 foreach (generatedPages($root) as $name => $markdown) {
     if (readPage($docs . '/' . $name) !== $markdown) {
-        file_put_contents($docs . '/' . $name, $markdown);
+        writeFile($docs . '/' . $name, $markdown);
         fwrite(STDOUT, "Wrote docs/{$name}\n");
     }
 }
@@ -129,7 +133,7 @@ function bootApplication(string $root): Application
         'DB_DATABASE' => ':memory:',
         'LOG_LEVEL' => 'error',
     ];
-    file_put_contents($config, '<?php return ' . var_export($settings, true) . ";\n");
+    writeFile($config, '<?php return ' . var_export($settings, true) . ";\n");
 
     try {
         return Application::boot($root, $config);
@@ -798,7 +802,7 @@ function apiFieldRows(array $schema, string $prefix, \Closure $link): array
 
 /**
  * A schema's type in a few words — a shape documented elsewhere as a link to it, a list of what, an enum's values, a string's
- * format and pattern, a number's least —, `or null` where it may be.
+ * format and pattern, the bounds of a number, a text's length or a list —, `or null` where it may be.
  *
  * @param array<string, mixed> $schema
  * @param \Closure(string): string $link
@@ -823,11 +827,10 @@ function apiType(array $schema, \Closure $link): string
     if (isset($schema['pattern'])) {
         $words .= ' matching `' . $schema['pattern'] . '`';
     }
-    if (isset($schema['minimum'])) {
-        $words .= ', at least ' . $schema['minimum'];
-    }
-    if (isset($schema['maxItems'])) {
-        $words .= ', at most ' . $schema['maxItems'];
+    foreach (['minimum' => ', at least ', 'maximum' => ', at most ', 'minLength' => ', length at least ', 'maxLength' => ', length at most ', 'minItems' => ', at least ', 'maxItems' => ', at most '] as $bound => $says) {
+        if (isset($schema[$bound])) {
+            $words .= $says . $schema[$bound];
+        }
     }
 
     return $words . (($schema['nullable'] ?? false) === true ? ' or null' : '');
@@ -1092,7 +1095,7 @@ function linkProblems(string $root, string $docs): array
     $anchors = [];
     $folded = [];
     foreach ($pages as $page => $markdown) {
-        if (preg_match('/^(_Sidebar|_Footer|[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)*)\.md$/', basename($page)) !== 1) {
+        if (preg_match('/^(_Sidebar|_Footer|[A-Z][A-Za-z0-9]*(-[A-Za-z0-9]+)*)\.md\z/', basename($page)) !== 1) {
             $problems[] = "docs/{$page}: a page's name is Title-Case-With-Dashes.md (the wiki has one namespace, and Docsify a route a page).";
         }
         if (isset($folded[strtolower($page)])) {
@@ -1153,23 +1156,22 @@ function linkProblems(string $root, string $docs): array
 
     // The repository's front page links to its files, to the tree's pages (docs/Page-Name.md#anchor, a language's
     // docs/fa/Page-Name.md) and to itself.
-    foreach (['README.md'] as $file) {
-        $markdown = readPage($root . '/' . $file);
-        $anchors[$file] = numbered(array_map(static fn(array $heading): string => githubSlug($heading[1]), headings($markdown)));
-        foreach (links($markdown) as [$line, $target]) {
-            if (isExternal($target)) {
-                continue;
+    $file = 'README.md';
+    $markdown = readPage($root . '/' . $file);
+    $anchors[$file] = numbered(array_map(static fn(array $heading): string => githubSlug($heading[1]), headings($markdown)));
+    foreach (links($markdown) as [$line, $target]) {
+        if (isExternal($target)) {
+            continue;
+        }
+        [$path, $anchor] = array_pad(explode('#', $target, 2), 2, null);
+        $page = $path === '' ? $file : (preg_match('#^docs/((?:[a-z]{2,3}(?:-[a-z0-9]+)?/)?[^/]+\.md)\z#', $path, $match) === 1 ? $match[1] : null);
+        if ($page !== null) {
+            $problem = targetProblem($anchors, $page, $anchor);
+            if ($problem !== null) {
+                $problems[] = "{$file}:{$line}: ({$target}) {$problem}";
             }
-            [$path, $anchor] = array_pad(explode('#', $target, 2), 2, null);
-            $page = $path === '' ? $file : (preg_match('#^docs/((?:[a-z]{2,3}(?:-[a-z0-9]+)?/)?[^/]+\.md)$#', $path, $match) === 1 ? $match[1] : null);
-            if ($page !== null) {
-                $problem = targetProblem($anchors, $page, $anchor);
-                if ($problem !== null) {
-                    $problems[] = "{$file}:{$line}: ({$target}) {$problem}";
-                }
-            } elseif (!file_exists($root . '/' . $path)) {
-                $problems[] = "{$file}:{$line}: ({$target}) is no file of the repository.";
-            }
+        } elseif (!file_exists($root . '/' . $path)) {
+            $problems[] = "{$file}:{$line}: ({$target}) is no file of the repository.";
         }
     }
 
@@ -1203,7 +1205,7 @@ function targetProblem(array $anchors, string $page, ?string $anchor): ?string
  */
 function resolveLink(string $from, string $target): ?array
 {
-    if ($target === '' || preg_match('~^(?:(\.\./)?([a-z]{2,3}(?:-[a-z0-9]+)?/)?([A-Za-z0-9-]+\.md))?(?:#(.*))?$~', $target, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
+    if ($target === '' || preg_match('~^(?:(\.\./)?([a-z]{2,3}(?:-[a-z0-9]+)?/)?([A-Za-z0-9-]+\.md))?(?:#(.*))?\z~', $target, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
         return null;
     }
     $up = $match[1] ?? null;
@@ -1264,7 +1266,7 @@ function pages(string $docs): array
     foreach (['', ...array_keys(LANGUAGES)] as $code) {
         $folder = folderOf($code);
         $here = [];
-        foreach (glob($docs . '/' . $folder . '*.md') ?: [] as $file) {
+        foreach (Files::in(rtrim($docs . '/' . $folder, '/'), '.md') as $file) {
             $here[$folder . basename($file)] = readPage($file);
         }
         ksort($here);
@@ -1289,7 +1291,7 @@ function headings(string $markdown): array
 {
     $headings = [];
     foreach (proseLines($markdown) as $number => $line) {
-        if (preg_match('/^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/', $line, $match) === 1) {
+        if (preg_match('/^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*\z/', $line, $match) === 1) {
             // What the reader sees of the heading: a link's words, code without its backticks, no emphasis marks, and
             // outside code no tags (<code dir="ltr">), its entities (&rlm;) as their characters.
             $text = outsideCode((string) preg_replace('/!?\[([^\]]*)\]\([^)]*\)/', '$1', $match[1]), static fn(string $prose): string => html_entity_decode(strip_tags($prose), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
@@ -1401,21 +1403,35 @@ function proseLines(string $markdown): array
     $prose = [];
     $fence = null;
     foreach (explode("\n", $markdown) as $index => $line) {
-        if (preg_match('/^ {0,3}(`{3,}|~{3,})/', $line, $match) === 1) {
-            if ($fence === null) {
-                $fence = $match[1];
-            } elseif ($match[1][0] === $fence[0] && strlen($match[1]) >= strlen($fence)) {
-                $fence = null;
-            }
-
-            continue;
-        }
-        if ($fence === null) {
+        if (fenceEdge($line, $fence) === null && $fence === null) {
             $prose[$index + 1] = $line;
         }
     }
 
     return $prose;
+}
+
+/**
+ * Follows a page's fenced blocks of code line by line: 'opens' or 'closes' for the line that starts or ends one, null for
+ * any other. `$fence` is kept between the calls: the marks of the block the line is in, null outside one.
+ */
+function fenceEdge(string $line, ?string &$fence): ?string
+{
+    if ($fence === null) {
+        if (preg_match('/^ {0,3}(`{3,}|~{3,})/', $line, $match) !== 1) {
+            return null;
+        }
+        $fence = $match[1];
+
+        return 'opens';
+    }
+    // Closed by as many of its marks, or more, and nothing after them.
+    if (preg_match('/^ {0,3}(`{3,}|~{3,})[ \t]*\z/', $line, $match) !== 1 || $match[1][0] !== $fence[0] || strlen($match[1]) < strlen($fence)) {
+        return null;
+    }
+    $fence = null;
+
+    return 'closes';
 }
 
 // --- the languages ---------------------------------------------------------------------------------------------------
@@ -1474,7 +1490,7 @@ function currentLanguageLine(string $markdown): ?string
 {
     $lines = explode("\n", $markdown, 3);
 
-    return count($lines) > 1 && $lines[1] === '' && preg_match('/^\[[^\]]+\]\([^)\s]+\)(?: · \[[^\]]+\]\([^)\s]+\))*$/u', $lines[0]) === 1 ? $lines[0] : null;
+    return count($lines) > 1 && $lines[1] === '' && preg_match('/^\[[^\]]+\]\([^)\s]+\)(?: · \[[^\]]+\]\([^)\s]+\))*\z/u', $lines[0]) === 1 ? $lines[0] : null;
 }
 
 /** A page without the line to its other languages and the blank line after it. */
@@ -1520,9 +1536,9 @@ function languageProblems(string $docs, bool $requireTranslations): array
     $notes = [];
     $pages = pages($docs);
 
-    foreach (glob($docs . '/*', GLOB_ONLYDIR) ?: [] as $folder) {
+    foreach (Files::in($docs, folders: true) as $folder) {
         $code = basename($folder);
-        if (!isset(LANGUAGES[$code]) && (glob($folder . '/*.md') ?: []) !== []) {
+        if (!isset(LANGUAGES[$code]) && Files::in($folder, '.md') !== []) {
             $problems[] = "docs/{$code}/ has pages but is no language: a language is added to LANGUAGES in scripts/docs.php and to the languages of docs/index.html.";
         }
     }
@@ -1603,16 +1619,8 @@ function rtlProblems(string $page, string $markdown, string $code): array
 
     $fence = null;
     foreach (explode("\n", $body) as $index => $line) {
-        if (preg_match('/^ {0,3}(`{3,}|~{3,})[ \t]*(\S*)/', $line, $match) !== 1) {
-            continue;
-        }
-        if ($fence === null) {
-            $fence = $match[1];
-            if ($match[2] === '') {
-                $problems[] = sprintf('docs/%s:%d: a code block names its language (```bash, ```php, ```text): GitHub shows one that names none right to left on this page.', $page, $index + 1 + $offset);
-            }
-        } elseif ($match[1][0] === $fence[0] && strlen($match[1]) >= strlen($fence)) {
-            $fence = null;
+        if (fenceEdge($line, $fence) === 'opens' && preg_match('/^ {0,3}(?:`+|~+)[ \t]*\z/', $line) === 1) {
+            $problems[] = sprintf('docs/%s:%d: a code block names its language (```bash, ```php, ```text): GitHub shows one that names none right to left on this page.', $page, $index + 1 + $offset);
         }
     }
 
@@ -1676,7 +1684,11 @@ function directionBlocks(string $markdown): array
         $last = $number;
         $quote = preg_match('/^ {0,3}>/', $line) === 1;
         $line = (string) preg_replace('/^ {0,3}(?:> ?)+/', '', $line);
-        if (trim($line) === '' || preg_match('/^\s*(?:<|\||(?:[-*_][ \t]*){3,}$)/', $line) === 1) {
+        // A tag at the start of a line begins HTML of its own — but not a phrasing tag on a wrapped line of the block
+        // that is open (a `<code dir="ltr">` the wrap happened to fall before): Markdown reads on with the paragraph.
+        $phrase = $open !== null && !$after && $quote === $quoted
+            && preg_match('/^\s*<\/?(?:a|abbr|b|bdi|bdo|br|code|em|i|kbd|mark|small|span|strong|sub|sup)\b/i', $line) === 1;
+        if (trim($line) === '' || (!$phrase && preg_match('/^\s*(?:<|\||(?:[-*_][ \t]*){3,}\z)/', $line) === 1)) {
             if ($open !== null) {
                 $blocks[] = $open;
             }
@@ -1685,8 +1697,8 @@ function directionBlocks(string $markdown): array
 
             continue;
         }
-        $heading = preg_match('/^ {0,3}#{1,6}[ \t]+(.*)$/', $line, $title) === 1;
-        $item = preg_match('/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/', $line, $words) === 1;
+        $heading = preg_match('/^ {0,3}#{1,6}[ \t]+(.*)\z/', $line, $title) === 1;
+        $item = preg_match('/^\s*(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)\z/', $line, $words) === 1;
         if ($heading || $item || $after || $open === null || $quote !== $quoted) {
             if ($open !== null) {
                 $blocks[] = $open;
@@ -1731,7 +1743,7 @@ function firstStrongDirection(string $text): ?string
         return null;
     }
 
-    return preg_match('/^[\x{200F}\x{061C}\p{Arabic}\p{Hebrew}\p{Syriac}\p{Thaana}\p{Nko}\p{Samaritan}\p{Mandaic}\p{Adlam}]$/u', $match[0]) === 1 ? 'rtl' : 'ltr';
+    return preg_match('/^[\x{200F}\x{061C}\p{Arabic}\p{Hebrew}\p{Syriac}\p{Thaana}\p{Nko}\p{Samaritan}\p{Mandaic}\p{Adlam}]\z/u', $match[0]) === 1 ? 'rtl' : 'ltr';
 }
 
 /**
@@ -1753,7 +1765,7 @@ function movesRightToLeft(string $code, bool $span = true): bool
     }
     $first = mb_substr($code, 0, 1);
     $last = mb_substr($code, -1);
-    $mark = static fn(string $character): bool => preg_match('/^[\p{L}\p{N}]$/u', $character) !== 1;
+    $mark = static fn(string $character): bool => preg_match('/^[\p{L}\p{N}]\z/u', $character) !== 1;
     $pairs = ['(' => ')', '[' => ']', '{' => '}', '<' => '>', '«' => '»'];
     if ($mark($first) && ($first === $last || ($pairs[$first] ?? null) === $last)) {
         return movesRightToLeft(mb_substr($code, 1, -1), false);
@@ -1791,9 +1803,10 @@ function exportWiki(string $root, string $docs, string $dir): void
     foreach (pages($docs) as $page => $markdown) {
         $files[wikiFile($page)] = wikiMarkdown($page, $markdown);
     }
-    // glob() leaves out the checkout's .git.
-    foreach (['', ...array_map(static fn(string $folder): string => basename($folder) . '/', glob($target . '/*', GLOB_ONLYDIR) ?: [])] as $folder) {
-        foreach (glob($target . '/' . $folder . '*.md') ?: [] as $file) {
+    // Files::in() leaves out the checkout's .git.
+    $folders = array_filter(Files::in($target, folders: true), is_dir(...));
+    foreach (['', ...array_map(static fn(string $folder): string => basename($folder) . '/', $folders)] as $folder) {
+        foreach (Files::in(rtrim($target . '/' . $folder, '/'), '.md') as $file) {
             if (!isset($files[$folder . basename($file)])) {
                 unlink($file);
                 fwrite(STDOUT, 'Removed ' . $folder . basename($file) . "\n");
@@ -1809,7 +1822,7 @@ function exportWiki(string $root, string $docs, string $dir): void
         if (!is_dir(dirname($target . '/' . $file))) {
             mkdir(dirname($target . '/' . $file));
         }
-        file_put_contents($target . '/' . $file, $markdown);
+        writeFile($target . '/' . $file, $markdown);
     }
     fwrite(STDOUT, sprintf("%d pages written to %s\n", count($files), $target));
 }
@@ -1854,25 +1867,27 @@ function wikiMarkdown(string $page, string $markdown): string
 
     $lines = [];
     $fence = null;
+    $indent = '';
     foreach (explode("\n", $wiki) as $line) {
-        if (preg_match('/^( {0,3})(`{3,}|~{3,})/', $line, $match) === 1) {
-            if ($fence === null) {
-                $fence = $match;
-                $lines = [...$lines, $match[1] . '<div dir="ltr">', '', $line];
-
-                continue;
-            }
-            if ($match[2][0] === $fence[2][0] && strlen($match[2]) >= strlen($fence[2])) {
-                $lines = [...$lines, $line, '', $fence[1] . '</div>', ''];
-                $fence = null;
-
-                continue;
-            }
+        $edge = fenceEdge($line, $fence);
+        if ($edge === 'opens') {
+            $indent = substr($line, 0, strspn($line, ' '));
+            array_push($lines, $indent . '<div dir="ltr">', '', $line);
+        } elseif ($edge === 'closes') {
+            array_push($lines, $line, '', $indent . '</div>', '');
+        } else {
+            $lines[] = $line;
         }
-        $lines[] = $line;
     }
 
     return implode("\n", $lines);
+}
+
+function writeFile(string $file, string $content): void
+{
+    if (file_put_contents($file, $content) === false) {
+        fail("Could not write {$file}.");
+    }
 }
 
 function fail(string $message): never

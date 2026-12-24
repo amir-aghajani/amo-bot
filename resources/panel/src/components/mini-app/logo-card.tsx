@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { ImageUp, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/confirm-modal'
+import { FilePick } from '@/components/file-pick'
 import { FormError } from '@/components/form-footer'
 import { useApplyMiniApp } from '@/components/mini-app/mini-app-query'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,7 @@ import type { MiniAppSettings, MiniAppSettingsResponse } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { formatBytes } from '@/lib/format'
 
-/** What the picker accepts; the server checks the bytes, not the name, and says what it refuses (a picture too big). */
+/** What the picker accepts; the server checks the bytes, not the name, and says what it refuses. */
 const ACCEPT = 'image/png,image/jpeg,image/webp'
 
 /** The largest logo the server takes (Store\Services\MiniApps::LOGO_MAX_BYTES). */
@@ -28,10 +29,8 @@ export const TELEGRAM_BLUE = '#2481cc'
  */
 export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
   const applyAnswer = useApplyMiniApp()
-  const input = useRef<HTMLInputElement>(null)
   const uploadButton = useRef<HTMLButtonElement>(null)
-  // The picture's address changes with every upload, so the browser shows the new one instead of the one it holds.
-  const [version, setVersion] = useState(0)
+  const [tooLarge, setTooLarge] = useState(false)
 
   // The answer is the whole app, in the read's place; a word about the menu button stays with the save that said it.
   const apply = (result: MiniAppSettingsResponse) => applyAnswer((current) => (current ? { ...current, mini_app: result.mini_app } : result))
@@ -39,7 +38,6 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
   const upload = useMutation({
     mutationFn: (file: File) => api.post('/mini-app/logo', { file }),
     onSuccess: (result) => {
-      setVersion((current) => current + 1)
       apply(result)
       toast.success('لوگوی مینی‌اپ ذخیره شد')
     },
@@ -81,33 +79,33 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
 
       <CardContent className="flex flex-wrap items-start gap-5 pb-5">
         {miniApp.logo ? (
-          <img src={mediaUrl('/mini-app/logo', { v: String(version) })} alt="لوگوی فعلی مینی‌اپ" className="size-24 shrink-0 rounded-2xl border border-border object-cover" />
+          // Another logo — uploaded here, or by someone else meanwhile — is another address: never one the browser holds.
+          <img src={mediaUrl('/mini-app/logo', { v: miniApp.logo_mark ?? '' })} alt="لوگوی فعلی مینی‌اپ" className="size-24 shrink-0 rounded-2xl border border-border object-cover" />
         ) : (
           <Initial miniApp={miniApp} />
         )}
 
         <div className="grid min-w-0 flex-1 content-start gap-3">
           <div className="flex flex-wrap gap-2">
-            <input
-              ref={input}
-              type="file"
-              accept={ACCEPT}
-              className="sr-only"
-              // The button beside it opens it: no second stop for the keyboard.
-              tabIndex={-1}
-              aria-label="انتخاب تصویر لوگو"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (!file) return
-                remove.reset()
-                upload.mutate(file)
-              }}
-            />
             {/* Held while either runs — held, not disabled, so the one pressed keeps the focus. */}
-            <Button ref={uploadButton} variant="secondary" size="sm" icon={ImageUp} busy={upload.isPending} aria-disabled={busy} onClick={() => input.current?.click()}>
+            <FilePick
+              ref={uploadButton}
+              inputLabel="انتخاب تصویر لوگو"
+              accept={ACCEPT}
+              maxBytes={LOGO_MAX_BYTES}
+              size="sm"
+              icon={ImageUp}
+              busy={upload.isPending}
+              aria-disabled={busy}
+              onPick={(file, fits) => {
+                remove.reset()
+                upload.reset()
+                setTooLarge(!fits)
+                if (fits) upload.mutate(file)
+              }}
+            >
               {miniApp.logo ? 'آپلود لوگوی جدید' : 'آپلود لوگو'}
-            </Button>
+            </FilePick>
             {miniApp.logo && (
               <Button
                 variant="danger"
@@ -128,7 +126,8 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
           <p className="text-footnote leading-relaxed text-muted-foreground">
             <bdi dir="ltr">JPG</bdi>، <bdi dir="ltr">PNG</bdi> یا <bdi dir="ltr">WebP</bdi>، حداکثر {formatBytes(LOGO_MAX_BYTES)}؛ تصویر بزرگ‌تر از ۵۱۲ پیکسل کوچک می‌شود.
           </p>
-          <FormError message={upload.error && messageOf(upload.error, 'file')} />
+          {/* Too large, it is refused before it is sent, in the server's words. */}
+          <FormError message={tooLarge ? `حجم لوگو حداکثر ${formatBytes(LOGO_MAX_BYTES)} می‌تواند باشد.` : upload.error && messageOf(upload.error, 'file')} failure={upload.error ?? undefined} />
         </div>
       </CardContent>
 
@@ -136,13 +135,14 @@ export function LogoCard({ miniApp }: { miniApp: MiniAppSettings }) {
         open={confirming}
         onClose={() => setConfirming(false)}
         title="حذف لوگوی مینی‌اپ"
-        description="لوگو حذف می‌شود و مینی‌اپ به‌جای آن حرف اول نامش را نشان می‌دهد."
+        description="لوگو حذف می‌شود و مینی‌اپ به جای آن حرف اول نامش را نشان می‌دهد."
         confirmLabel="حذف لوگو"
         destructive
         pending={remove.isPending}
-        error={remove.error && messageOf(remove.error)}
+        failure={remove.error}
         onConfirm={() => {
           upload.reset()
+          setTooLarge(false)
           remove.mutate()
         }}
       >

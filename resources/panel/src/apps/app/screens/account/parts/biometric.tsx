@@ -81,7 +81,7 @@ export function BiometricSection({ held }: { held: boolean }) {
     mutationFn: async (manager: BiometricManager) => {
       await store.delete('/me/biometric')
       // The shop forgot it: off, whether or not Telegram lets go of its copy (with its permission taken back, it may not).
-      await keepToken(manager, '').catch(() => false)
+      await keepToken(manager, '')
     },
     onSuccess: (_, manager) => {
       setKept(manager.isBiometricTokenSaved)

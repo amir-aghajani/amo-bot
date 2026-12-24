@@ -9,6 +9,7 @@ use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Metering\Models\UsageCharge;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
@@ -28,22 +29,25 @@ use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Carbon;
 
 /**
  * «گزارش روزانه»: once a day, from the time the shop set (ReportSettings::dailyMinute()) to the end of that day — a time
  * late in it a while past midnight too (sendIfDue()) —, the figures of the day before — one whole calendar day of its
- * clock, midnight to midnight even on a day the clock moves (the dashboard's chart, by the zone's offset now, may put
- * that day's hour around the change on the next) — queued to its report group's topic (ShopReports::daily()). Sent
- * once: the report's row carries the day (`ref` daily:<Y-m-d>), so a day with a report is never read again, and one
+ * clock, midnight to midnight even on a day the clock moves — queued to its report group's topic (ShopReports::daily()).
+ * Sent once: the report's row carries the day (`ref` daily:<Y-m-d>), so a day with a report is never read again, and one
  * whose report could not be queued is read again at the next run. Nothing is read while the shop has no group or the
  * topic is off.
  *
- * Income is money that came in (Payment::moneyIn(), the dashboard's revenue). A sale is an order whose payment was
+ * Income is money that came in (Payment::moneyIn(), the dashboard's revenue): a payment asked in another currency counts
+ * what it was worth (Payment::takings()), never more than its Toman. A sale is an order whose payment was
  * accepted that day — a receipt approved the next morning counts on that morning — and is still kept (Order::KEPT): a
  * refunded one is none, and neither is a service given free (`pricing` gift: a prize, a referral's gift, support's free
- * order); its amount is what it kept (Order::keptAmount(): a prorated refund's share taken off). The main shop's report
- * adds what each agent's bot sold its own customers; an agent's report says its own shop alone, with its traffic left.
+ * order); its amount is what it kept (Order::keptAmount(): a prorated refund's share taken off). «پرداخت به ازای مصرف» is
+ * said by the day it was used, from its wallet charges (usage()) — neither income nor a sale, nor its month's order. The
+ * main shop's report adds what each agent's bot sold its own customers and what theirs used; an agent's report says its
+ * own shop alone, with its traffic left.
  */
 final class DailyReport
 {
@@ -112,16 +116,14 @@ final class DailyReport
     /** The current shop's figures of the day `$day` falls on, on the shop's clock. */
     public function figures(Carbon $day): DailyFigures
     {
-        $date = $day->copy()->setTimezone(LocalTime::zone())->startOfDay();
-        $day = self::dayStart($date);
-        $from = $day->copy()->utc();
-        $to = self::dayStart($date->copy()->addDay())->utc();
+        $from = LocalTime::midnight($day);
+        $to = LocalTime::midnight($day, 1);
         $main = CurrentBot::isMain();
 
         return new DailyFigures(
-            $day,
+            $from->copy()->setTimezone(LocalTime::zone()),
             self::income($from, $to),
-            self::income(self::dayStart($date->copy()->subDay())->utc(), $from),
+            self::income(LocalTime::midnight($day, -1), $from),
             self::methods($from, $to),
             self::sales($from, $to),
             self::plans($from, $to),
@@ -134,18 +136,9 @@ final class DailyReport
             self::waiting(),
             $main ? self::agents($from, $to) : null,
             $main ? null : CurrentBot::get()->trafficBalance(),
+            self::usage($from, $to),
+            $main ? self::usage($from, $to, agents: true) : null,
         );
-    }
-
-    /**
-     * The first moment, on the shop's clock, of the calendar day `$date` falls on — worked out from the date alone, so a
-     * day ends where the next begins: a midnight a DST change skips (Africa/Cairo) starts the day at the hour it jumps
-     * to, one it repeats (America/Havana) at its first time. Moving a Carbon by a day keeps its offset, and would put
-     * such an hour in two days or in none.
-     */
-    private static function dayStart(Carbon $date): Carbon
-    {
-        return Carbon::parse($date->format('Y-m-d') . ' 00:00:00', LocalTime::zone());
     }
 
     /**
@@ -164,10 +157,12 @@ final class DailyReport
         ];
     }
 
-    /** Money that came in between `$from` (inclusive) and `$to` (exclusive), UTC. */
+    /** Money that came in between `$from` (inclusive) and `$to` (exclusive), UTC — each payment what it was worth. */
     private static function income(Carbon $from, Carbon $to): string
     {
-        return self::money(Payment::moneyIn()->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum('amount'));
+        $payments = Payment::moneyIn();
+
+        return self::money($payments->where('paid_at', '>=', $from)->where('paid_at', '<', $to)->sum(new Expression(Payment::takings($payments->getQuery()->getGrammar(), 'payments'))));
     }
 
     /**
@@ -177,8 +172,10 @@ final class DailyReport
      */
     private static function methods(Carbon $from, Carbon $to): array
     {
-        $rows = Payment::moneyIn()->where('paid_at', '>=', $from)->where('paid_at', '<', $to)
-            ->toBase()->selectRaw('payment_method_id AS method, SUM(amount) AS total')->groupBy('payment_method_id')->orderByDesc('total')->get();
+        $payments = Payment::moneyIn();
+        $takings = Payment::takings($payments->getQuery()->getGrammar(), 'payments');
+        $rows = $payments->where('paid_at', '>=', $from)->where('paid_at', '<', $to)
+            ->toBase()->selectRaw("payment_method_id AS method, SUM({$takings}) AS total")->groupBy('payment_method_id')->orderByDesc('total')->get();
         $names = PaymentMethod::query()->whereIn('id', $rows->pluck('method')->all())->pluck('label', 'id')->all();
 
         $methods = [];
@@ -320,6 +317,31 @@ final class DailyReport
             'amount' => Money::normalize($total),
             'more' => max(0, $rows->count() - self::AGENTS_MOST),
         ];
+    }
+
+    /**
+     * The «پرداخت به ازای مصرف» charges between `$from` (inclusive) and `$to` (exclusive), UTC — the current shop's, or
+     * (`$agents`) every agent's shop's at once —: their bytes and Toman, the customers charged (none by a charge of no
+     * Toman: traffic drawn from an agent's alone) and the bytes drawn from an agent's traffic. Taken from the wallet, so
+     * never income; and the month's `usage` order that gathers them later is no sale either (LINES has none): the day
+     * they were used is the day they are said. Null for none.
+     *
+     * @return array{bytes: int, amount: string, customers: int, pool: int}|null
+     */
+    private static function usage(Carbon $from, Carbon $to, bool $agents = false): ?array
+    {
+        $row = UsageCharge::query()
+            ->when($agents, static fn(Builder $query) => $query->withoutGlobalScope(CurrentBot::SCOPE)->where('bot_id', '!=', Bot::MAIN))
+            ->where('created_at', '>=', $from)
+            ->where('created_at', '<', $to)
+            ->toBase()
+            ->selectRaw('COUNT(*) AS charges, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(amount), 0) AS total, COALESCE(SUM(pool_bytes), 0) AS pool, COUNT(DISTINCT CASE WHEN amount > 0 THEN user_id END) AS customers')
+            ->first();
+        if ($row === null || (int) $row->charges === 0) {
+            return null;
+        }
+
+        return ['bytes' => (int) $row->bytes, 'amount' => self::money($row->total), 'customers' => (int) $row->customers, 'pool' => (int) $row->pool];
     }
 
     /**

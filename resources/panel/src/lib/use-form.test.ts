@@ -294,6 +294,40 @@ describe('fixing what was refused', () => {
     expect(result.current.errors).toEqual({ servers: ['Pick one.'] })
   })
 
+  it('clears a refusal under a nested name once what it names is corrected, and leaves its neighbours’', async () => {
+    const prices = {
+      symbols: { sarfe: 'usd', nobitex: 'usdt' },
+      links: [{ label: 'الف' }, { label: 'ب' }],
+      fixed_prices: [
+        { currency: 'USD', amount: '5' },
+        { currency: 'EUR', amount: '6' },
+      ],
+    }
+    const { result } = renderForm(() => useForm(prices))
+    const errors = { 'symbols.sarfe': ['x'], 'symbols.nobitex': ['x'], 'links.0.label': ['x'], 'links.1': ['x'], 'fixed_prices.USD': ['x'], 'fixed_prices.EUR': ['x'] }
+    await act(() => result.current.submit(refuse(errors)))
+
+    act(() => result.current.set('symbols', { ...prices.symbols, sarfe: 'usdt' }))
+    act(() => result.current.set('links', [{ label: 'الف' }, { label: 'پ' }]))
+    act(() => result.current.set('fixed_prices', [{ currency: 'USD', amount: '7' }, ...prices.fixed_prices.slice(1)]))
+
+    expect(Object.keys(result.current.errors)).toEqual(['symbols.nobitex', 'links.0.label', 'fixed_prices.EUR'])
+
+    // A row taken away takes its own with it.
+    act(() => result.current.set('fixed_prices', [{ currency: 'USD', amount: '7' }]))
+    expect(Object.keys(result.current.errors)).toEqual(['symbols.nobitex', 'links.0.label'])
+  })
+
+  it('clears a refusal under a name the values do not hold with any change of its field', async () => {
+    const { result } = renderForm(() => useForm({ servers: [{ server: 3 }], name: 'x' }))
+    await act(() => result.current.submit(refuse({ 'servers.0.server_id': ['Gone.'], 'servers.4': ['Gone.'], 'servers_note.0': ['Kept.'] })))
+
+    act(() => result.current.set('name', 'y'))
+    expect(Object.keys(result.current.errors)).toHaveLength(3)
+    act(() => result.current.set('servers', [{ server: 4 }]))
+    expect(Object.keys(result.current.errors)).toEqual(['servers_note.0'])
+  })
+
   it('drops the whole refusal once the values come back where the form started — it was about the values sent', async () => {
     // A minimum the server refused under another field (the wallet's top-up presets), then typed back.
     const { result } = renderForm(() => useForm(PLAN))
@@ -356,6 +390,15 @@ describe('a form that follows the server’s copy', () => {
     expect([result.current.dirty, result.current.elsewhere]).toEqual([false, false])
   })
 
+  it('says nothing of a copy that came to hold what is typed: there is nothing left to save', () => {
+    const { result, rerender } = renderForm(({ initial }) => useForm(initial, { follow: true }), { initialProps: { initial: PLAN } })
+    act(() => result.current.set('price', '150000'))
+
+    rerender({ initial: { ...PLAN, price: '150000' } })
+
+    expect([result.current.dirty, result.current.elsewhere]).toEqual([false, false])
+  })
+
   it('typed back to where it started, takes the new copy it held', () => {
     const { result, rerender } = renderForm(({ initial }) => useForm(initial, { follow: true }), { initialProps: { initial: PLAN } })
     act(() => result.current.set('name', 'Silver'))
@@ -398,6 +441,48 @@ describe('a form that follows the server’s copy', () => {
 
     expect(result.current.values).toEqual({ ...PLAN, name: 'Silver', price: '99000' })
     expect([result.current.dirty, result.current.elsewhere]).toEqual([true, false])
+  })
+
+  it.each(['before', 'after'])('typed back to its start while its save ran, another’s copy come %s that, never shows theirs as typed here', async (come) => {
+    const { result, rerender } = renderForm(({ initial }) => useForm(initial, { follow: true }), { initialProps: { initial: PLAN } })
+    act(() => result.current.set('name', 'Silver'))
+    const request = deferred<string>()
+    let saving!: Promise<unknown>
+    act(() => {
+      saving = result.current.submit(() => request.promise)
+    })
+    const theirs = { initial: { ...PLAN, name: 'Bronze' } }
+    if (come === 'before') rerender(theirs)
+    act(() => result.current.set('name', 'Gold'))
+    if (come === 'after') rerender(theirs)
+    await act(async () => {
+      request.resolve('saved')
+      await saving
+    })
+
+    rerender({ initial: { ...PLAN, name: 'Silver' } })
+
+    expect(result.current.values.name).toBe('Gold')
+    expect([result.current.dirty, result.current.elsewhere]).toEqual([true, false])
+  })
+
+  it('typed back to its start while its save ran, takes the copy it held once the save failed', async () => {
+    const { result, rerender } = renderForm(({ initial }) => useForm(initial, { follow: true }), { initialProps: { initial: PLAN } })
+    act(() => result.current.set('name', 'Silver'))
+    const request = deferred<string>()
+    let saving!: Promise<unknown>
+    act(() => {
+      saving = result.current.submit(() => request.promise)
+    })
+    rerender({ initial: { ...PLAN, name: 'Bronze' } })
+    act(() => result.current.set('name', 'Gold'))
+    await act(async () => {
+      request.reject(new ApiError(500, 'خطا'))
+      await saving
+    })
+
+    expect(result.current.values.name).toBe('Bronze')
+    expect(result.current.dirty).toBe(false)
   })
 
   it('keeps the draft when the server hands the same values again (another card’s save)', () => {

@@ -29,11 +29,9 @@ final class BroadcastScreen extends BaseScreen
 
     /** What a message is, in the panel's words. */
     private const CONTENT = [
-        'text' => '📝 متن', 'photo' => '🖼 عکس', 'video' => '🎬 ویدیو', 'animation' => '🎞 گیف', 'document' => '📎 فایل',
+        'text' => '📝 متن', 'photo' => '🖼 عکس', 'video' => '🎬 ویدیو', 'animation' => "🎞 \u{2068}GIF\u{2069}", 'document' => '📎 فایل',
         'audio' => '🎵 آهنگ', 'voice' => '🎤 پیام صوتی', 'video_note' => '⏺ ویدیو مسیج', 'sticker' => '🙂 استیکر', 'poll' => '📊 نظرسنجی',
     ];
-
-    private const STATUS = ['sending' => 'در حال ارسال', 'paused' => 'متوقف‌شده', 'done' => 'انجام‌شده', 'cancelled' => 'لغوشده'];
 
     public function show(Admin $admin, array $args): View
     {
@@ -50,29 +48,32 @@ final class BroadcastScreen extends BaseScreen
             case 'resume':
             case 'cancelled':
                 $verb = $action === 'cancelled' ? 'cancel' : $action;
-                $row = (array) ($admin->api->post("/broadcasts/{$id}/{$verb}")['broadcast'] ?? []);
+                $row = Json::part($admin->api->post("/broadcasts/{$id}/{$verb}"), 'broadcast');
                 $admin->notice(['pause' => '⏸ ارسال متوقف شد', 'resume' => '▶️ ارسال ادامه پیدا کرد', 'cancel' => '🚫 ارسال لغو شد'][$verb]);
 
                 return $this->view($this->kept($admin, $row));
             case 'cancel':
                 return $admin->confirm(
-                    'ارسال ' . Fmt::plain(Fmt::id($id)) . ' لغو شود؟',
+                    'ارسال ' . Fmt::id($id) . ' لغو شود؟',
                     Button::to(Words::yes('لغو شود', '🚫'), self::ID, 'cancelled', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                     'بقیه گیرنده‌ها پیام را نمی‌گیرند؛ کسانی که گرفته‌اند همان را دارند. این کار برگشت ندارد.',
                 );
             case 'unpin':
                 $row = $this->row($admin, $id);
+                if ($row === null) {
+                    return $admin->open(BroadcastsScreen::ID);
+                }
 
                 return $admin->confirm(
-                    'پین ارسال ' . Fmt::plain(Fmt::id($id)) . ' برداشته شود؟',
+                    'پین ارسال ' . Fmt::id($id) . ' برداشته شود؟',
                     Button::to(Words::yes('برداشته شود', '📌'), self::ID, 'unpinned', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                     'پیام این ارسال از حالت پین در ' . Fmt::number((int) ($row['pinned'] ?? 0)) . ' گفتگو درمی‌آید؛ خود پیام‌ها می‌مانند.',
                     danger: true,
                 );
             case 'unpinned':
-                $run = (array) ($admin->api->post("/broadcasts/{$id}/unpin")['broadcast'] ?? []);
+                $run = Json::part($admin->api->post("/broadcasts/{$id}/unpin"), 'broadcast');
                 $admin->notice('📌 لغو پین شروع شد؛ ربات پیام‌ها را یکی‌یکی از حالت پین درمی‌آورد');
                 $admin->open(BroadcastsScreen::ID, 'page', [1]);
 
@@ -94,7 +95,7 @@ final class BroadcastScreen extends BaseScreen
     public static function what(array $row, int $most): string
     {
         if (($row['kind'] ?? null) === 'unpin') {
-            return '📌 لغو پین ارسال ' . Fmt::plain(Fmt::id(is_int($row['source_id'] ?? null) ? $row['source_id'] : null));
+            return '📌 لغو پین ارسال ' . Fmt::id(is_int($row['source_id'] ?? null) ? $row['source_id'] : null);
         }
         $content = self::CONTENT[(string) ($row['content'] ?? '')] ?? '💬 پیام';
         $excerpt = trim((string) ($row['excerpt'] ?? ''));
@@ -116,27 +117,33 @@ final class BroadcastScreen extends BaseScreen
             ? array_filter([Fmt::number($sent) . ' برداشته شد', $failed > 0 ? Fmt::number($failed) . ' نشد' : null])
             : array_filter([Fmt::number($sent) . ' رسید', $blocked > 0 ? Fmt::number($blocked) . ' مسدود' : null, $failed > 0 ? Fmt::number($failed) . ' نرسید' : null]);
         $buttons = array_sum(array_map(static fn(mixed $line): int => is_array($line) ? count($line) : 0, (array) ($row['buttons'] ?? [])));
-        $admin = is_array($row['admin'] ?? null) ? $row['admin'] : null;
+        $admin = Json::object($row, 'admin');
         $by = match (true) {
             $admin !== null => Fmt::e((string) ($admin['name'] ?? '')) . (is_string($admin['username'] ?? null) ? ' ' . Fmt::ltr('@' . $admin['username']) : ''),
             is_string($row['reviewer'] ?? null) => Fmt::e((string) ($row['reviewer_name'] ?? $row['reviewer'])),
             default => null,
         };
-        $audience = is_array($row['audience'] ?? null) ? $row['audience'] : null;
+        $audience = Json::object($row, 'audience');
         $mode = $row['mode'] ?? null;
 
-        $view = View::make(Icons::BROADCAST . ' ارسال ' . Fmt::plain(Fmt::id($id)), ...[...BotScreens::PATH, Fmt::bare(BroadcastsScreen::TITLE)])
+        $view = View::make(Icons::BROADCAST . ' ارسال ' . Fmt::id($id), ...[...BotScreens::PATH, Fmt::bare(BroadcastsScreen::TITLE)])
             ->card([
-                'وضعیت' => (BroadcastsScreen::MARKS[(string) ($row['status'] ?? '')] ?? '') . ' ' . Fmt::e(self::STATUS[(string) ($row['status'] ?? '')] ?? (string) ($row['status'] ?? '')),
+                'وضعیت' => Fmt::e(BroadcastsScreen::statuses()[(string) ($row['status'] ?? '')] ?? (string) ($row['status'] ?? '')),
                 'پیام' => Fmt::e(self::what($row, 120)),
                 'شیوه' => $mode === null ? null : ($mode === 'forward' ? 'فوروارد' : 'کپی') . (Json::on($row, 'pin') ? ' · 📌 پین' : '') . ($buttons > 0 ? ' · ' . Fmt::number($buttons) . ' دکمه' : ''),
                 'مخاطب' => $unpin ? 'همان گیرنده‌ها' : ($audience !== null ? Fmt::e((string) ($audience['label'] ?? '')) : Fmt::NONE),
-                'پیشرفت' => self::bar($reached, $total) . ' ' . Fmt::number($reached) . ' از ' . Fmt::number($total),
+                'پیشرفت' => trim(Fmt::bar($reached, $total) . ' ' . Fmt::number($reached) . ' از ' . Fmt::number($total)),
                 'نتیجه' => implode(' · ', $parts),
                 'فرستنده' => $by,
                 'شروع' => Fmt::date(is_string($row['created_at'] ?? null) ? $row['created_at'] : null, true),
                 'پایان' => is_string($row['finished_at'] ?? null) ? Fmt::date($row['finished_at'], true) : null,
             ]);
+        if (is_string($row['waits'] ?? null)) {
+            $view->line('⚠️ ' . Fmt::e($row['waits']));
+        }
+        if (is_string($row['note'] ?? null)) {
+            $view->line(Fmt::e($row['note']));
+        }
         $actions = Json::part($row, 'actions');
         $view->row(
             Json::on($actions, 'resume') ? Button::to('▶️ ادامه', self::ID, 'resume', $id)->success() : null,
@@ -148,14 +155,6 @@ final class BroadcastScreen extends BaseScreen
         }
 
         return $view->back(BroadcastsScreen::ID)->refresh(self::ID, 'r', $id);
-    }
-
-    /** A bar of ten for how far it got: "▰▰▰▱▱▱▱▱▱▱". */
-    private static function bar(int $done, int $total): string
-    {
-        $filled = $total > 0 ? (int) round(10 * $done / $total) : 0;
-
-        return str_repeat('▰', $filled) . str_repeat('▱', 10 - $filled);
     }
 
     /**
@@ -176,10 +175,6 @@ final class BroadcastScreen extends BaseScreen
      */
     private function kept(Admin $admin, array $row): array
     {
-        $rows = (array) ($admin->state(BroadcastsScreen::ID)['rows'] ?? []);
-        $rows[(int) ($row['id'] ?? 0)] = $row;
-        $admin->remember(BroadcastsScreen::ID, ['rows' => $rows]);
-
-        return $row;
+        return ListScreen::keepRow($admin, BroadcastsScreen::ID, $row);
     }
 }

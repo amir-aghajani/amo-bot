@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CircleAlert, LifeBuoy, Lock, SearchX } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
+import { backTo } from '@/apps/app/lib/back'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { Bubble, GonePicture, LocalPicture, RemotePicture } from '@/apps/app/screens/support/parts/bubble'
@@ -9,42 +10,38 @@ import { Composer } from '@/apps/app/screens/support/parts/composer'
 import { useOutbox, type Outgoing } from '@/apps/app/screens/support/parts/outbox'
 import { StarPicker, Stars } from '@/apps/app/screens/support/parts/stars'
 import { dayLabel, threadOf } from '@/apps/app/screens/support/parts/thread'
-import { backTo, idOf, keepTicket, readTicket, TICKET_STATE, ticketPictures } from '@/apps/app/screens/support/parts/words'
+import { idOf, keepTicket, readTicket, TICKET_STATE, ticketPictures } from '@/apps/app/screens/support/parts/words'
 import { useAppActive } from '@/apps/app/telegram/active'
 import { result } from '@/apps/app/telegram/haptics'
 import { confirmBox, inPreview } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
-import { Field, TextArea } from '@/apps/app/ui/fields'
+import { Field, FieldError, TextArea } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Sheet } from '@/apps/app/ui/sheet'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Notice, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreTicketDetail, StoreTicketMessage, StoreTicketResponse } from '@/lib/api-types'
+import { useFocusReturn } from '@/lib/focus'
 import { formatDate, formatNumber } from '@/lib/format'
+import { TICKETS } from '@/lib/limits'
 
 /*
  * A ticket's conversation (`/support/:id`), as a messenger shows a chat: its messages as bubbles under their days, the
  * newest at the bottom where the screen opens, and the message box pinned under them. Opening it marks it read
  * (`POST /tickets/{id}/read`, which answers the ticket); while it is on screen and the app in front it is read again every
  * few seconds (`GET`), marked read once more when support's answer came meanwhile — a panel's preview only reads it —,
- * and a new message scrolls into view when the customer was at the bottom. What the customer sends shows at once and goes in turn (parts/outbox). It can be
- * closed (asked first); closed, it asks for the customer's stars once and shows them after. A ticket at its 200 messages
- * takes no more: a new ticket is the way on.
+ * and a new message scrolls into view when the customer was at the bottom. What the customer sends shows at once and goes
+ * in turn (parts/outbox). It can be closed (asked first); closed, it asks for the customer's stars once and shows them
+ * after. A ticket at its 200 messages takes no more: a new ticket is the way on.
  */
 
 /** How often an open conversation is read again. */
 const POLL_MS = 8_000
 
-/** The most messages a ticket holds (Support\Services\Tickets::MESSAGES_MAX). */
-const MESSAGES_MOST = 200
-
 /** How close to the bottom still counts as there: a new message then scrolls into view. */
 const NEAR_BOTTOM_PX = 160
-
-/** The longest note a rating takes. */
-const NOTE_MOST = 500
 
 /** The ticket is not the customer's (any more), or none at all: the API's 404. */
 const gone = (error: unknown) => error instanceof ApiError && error.status === 404
@@ -69,7 +66,7 @@ function Missing() {
       <Empty
         icon={SearchX}
         title="این تیکت پیدا نشد"
-        text="شاید نشانی آن اشتباه است، یا تیکت حساب دیگری است."
+        text="شاید نشانی آن اشتباه باشد، یا تیکت مال حساب دیگری باشد."
         action={<Button onClick={() => navigate('/support', { replace: true })}>تیکت‌های من</Button>}
       />
     </Screen>
@@ -190,25 +187,23 @@ function Conversation({ id }: { id: number }) {
   // The conversation stays while there is one: a read again that failed (the next comes in a few seconds) takes neither
   // it nor the message being written away.
   if (detail === undefined) {
-    return ticket.isError ? (
-      <Screen back={backTo('/support')} title="پشتیبانی">
-        <ErrorView error={ticket.error} retry={() => void ticket.refetch()} />
-      </Screen>
-    ) : (
-      <Screen back={backTo('/support')}>
-        <div className="flex flex-col gap-2" role="status" aria-label="در حال بارگذاری">
-          <Skeleton className="h-14" />
-          <Skeleton className="ms-auto h-16 w-3/5" />
-          <Skeleton className="h-12 w-2/3" />
-          <Skeleton className="ms-auto h-10 w-1/2" />
-        </div>
+    return (
+      <Screen back={backTo('/support')} title={ticket.isError ? 'پشتیبانی' : undefined}>
+        <FirstRead of={[ticket]}>
+          <div className="flex flex-col gap-2" role="status" aria-label="در حال بارگذاری">
+            <Skeleton className="h-14" />
+            <Skeleton className="ms-auto h-16 w-3/5" />
+            <Skeleton className="h-12 w-2/3" />
+            <Skeleton className="ms-auto h-10 w-1/2" />
+          </div>
+        </FirstRead>
       </Screen>
     )
   }
 
   const state = TICKET_STATE[detail.status]
   const closed = detail.status === 'closed'
-  const full = detail.messages.length >= MESSAGES_MOST
+  const full = detail.messages.length >= TICKETS.MESSAGES_MAX
 
   return (
     <Screen back={backTo('/support')} className="gap-0 pt-0 pb-0">
@@ -277,7 +272,7 @@ function Conversation({ id }: { id: number }) {
         )}
         {full && (
           <div className="py-3">
-            <Notice tone="warning">{`این تیکت به سقف ${formatNumber(MESSAGES_MOST)} پیام رسیده؛ برای ادامه، تیکت تازه‌ای باز کنید.`}</Notice>
+            <Notice tone="warning">{`این تیکت به سقف ${formatNumber(TICKETS.MESSAGES_MAX)} پیام رسیده؛ برای ادامه، تیکت تازه‌ای باز کنید.`}</Notice>
           </div>
         )}
       </div>
@@ -285,7 +280,7 @@ function Conversation({ id }: { id: number }) {
       {full ? <NewTicketBar onHeight={onHeight} /> : <Composer onSend={outbox.add} onHeight={onHeight} placeholder={closed ? 'پیام تازه، تیکت را دوباره باز می‌کند' : 'پیام بنویسید'} />}
       <div aria-hidden style={{ height: room + 12 }} className="shrink-0" />
 
-      <Sheet open={viewing !== null} onClose={() => setViewing(null)}>
+      <Sheet open={viewing !== null} onClose={() => setViewing(null)} title="تصویر پیوست">
         {viewing !== null && <img src={viewing} alt="تصویر پیوست" className="rounded-card max-h-[75vh] w-full object-contain" />}
       </Sheet>
     </Screen>
@@ -311,7 +306,7 @@ function messageBubble(ticketId: number, message: StoreTicketMessage, preview: s
 /** Under a message that did not go: why, and sending it again (without its picture, when that was refused) or letting it go. */
 function Failed({ item, onRetry, onDiscard }: { item: Outgoing; onRetry: (key: string, withoutPicture?: boolean) => void; onDiscard: (key: string) => void }) {
   return (
-    <div className="mt-1 flex max-w-[82%] flex-col items-start gap-0.5" role="alert">
+    <div ref={useFocusReturn()} className="mt-1 flex max-w-[82%] flex-col items-start gap-0.5" role="alert">
       <span className="flex items-start gap-1 px-1 text-caption text-danger">
         <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
         {item.problem ?? 'فرستاده نشد'}
@@ -398,14 +393,10 @@ function RatingForm({ ticketId }: { ticketId: number }) {
     <div className="card animate-rise flex w-full flex-col gap-4 p-4">
       <div className="flex flex-col gap-1 text-center">
         <p className="text-heading font-bold">از پاسخ پشتیبانی راضی بودید؟</p>
-        <p className="text-hint text-footnote">با ستاره‌ها به این گفتگو امتیاز دهید.</p>
+        <p className="text-hint text-footnote">با ستاره‌ها به این گفتگو امتیاز بدهید.</p>
       </div>
       <StarPicker value={stars} onChange={pick} />
-      {fieldProblem(rate.error, 'rating') !== undefined && (
-        <p className="text-center text-caption text-danger" role="alert">
-          {fieldProblem(rate.error, 'rating')}
-        </p>
-      )}
+      {fieldProblem(rate.error, 'rating') !== undefined && <FieldError className="text-center">{fieldProblem(rate.error, 'rating')}</FieldError>}
       {stars > 0 && (
         <div className="animate-rise flex flex-col gap-4">
           <Field label="توضیح (اختیاری)" error={fieldProblem(rate.error, 'note')}>
@@ -413,14 +404,14 @@ function RatingForm({ ticketId }: { ticketId: number }) {
               <TextArea
                 id={fieldId}
                 value={note}
-                maxLength={NOTE_MOST}
+                maxLength={TICKETS.RATING_NOTE_MAX}
                 onChange={(event) => write(event.target.value)}
                 className="min-h-20 bg-fill shadow-none"
                 placeholder="هر چه دوست دارید بگویید"
               />
             )}
           </Field>
-          {general !== null && <Notice tone="danger">{general}</Notice>}
+          {general !== null && <Refusal>{general}</Refusal>}
           <Button block busy={rate.isPending} onClick={() => rate.mutate()}>
             ثبت امتیاز
           </Button>

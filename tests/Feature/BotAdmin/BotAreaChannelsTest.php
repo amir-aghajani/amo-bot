@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\BotSettings;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\BotChannel;
+use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\ReportGroupState;
+use App\Modules\Telegram\Reports\ReportSettings;
+use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Session\SessionStore;
 use App\Modules\Users\Enums\UserRole;
+use App\Support\Persian;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
 
@@ -79,6 +85,29 @@ final class BotAreaChannelsTest extends BotTestCase
         self::assertStringContainsString('ربات از کانال بیرون نمی‌رود', $this->said()[0], 'asked first, in the panel\'s words');
         $this->send($this->tap(Nav::to('chv', 'gone', $news->id), chat: self::OWNER));
         self::assertNull(BotChannel::query()->find($news->id));
+        $this->send($this->tap(Nav::to('chv', 'gone', $news->id), chat: self::OWNER));
+        self::assertSame([$first->id, $middle->id], BotChannel::query()->orderBy('sort')->pluck('id')->all(), 'a second «yes» takes no other');
+        self::assertSame('این کانال دیگر نیست.', $this->popup());
+        $this->send($this->tap(Nav::to('chv', 'show', $news->id), chat: self::OWNER));
+        self::assertSame('این کانال دیگر نیست.', $this->popup(), 'its button in the list from before');
+    }
+
+    public function testAnAgentsButtonNamingTheMainShopsChannelChangesNothing(): void
+    {
+        $first = $this->channel(-1001000000009, 'کانال قدیمی');
+        $second = $this->channel(-1001000000008, 'کانال میانی');
+        $bot = $this->agentBot();
+
+        foreach ([Nav::to('chv', 'show', $first->id), Nav::to('chv', 'up', $second->id, 2), Nav::to('chv', 'gone', $first->id)] as $forged) {
+            $this->sendTo($bot, $this->tap($forged, chat: self::AGENT_TELEGRAM_ID));
+            self::assertStringNotContainsString('کانال قدیمی', implode("\n", $this->said()), $forged);
+        }
+        self::assertSame([$first->id, $second->id], BotChannel::query()->orderBy('sort')->pluck('id')->all(), 'neither moved nor removed');
+
+        // The join rule is each shop's own.
+        $this->sendTo($bot, $this->tap(Nav::to('ch', 'join', 1, 'y'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertTrue(CurrentBot::run($bot, fn(): bool => $this->service(BotSettings::class)->joinRequired()));
+        self::assertFalse($this->service(BotSettings::class)->joinRequired(), 'the main shop\'s untouched');
     }
 
     public function testAChannelThePanelRefusesIsSaidOverTheQuestion(): void
@@ -88,7 +117,16 @@ final class BotAreaChannelsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ch', 'add'), chat: self::OWNER));
         $this->send($this->message('@other', chat: self::OWNER));
-        self::assertStringStartsWith('<b>⚠️', $this->said()[0]);
+        self::assertStringStartsWith('<b>⚠️ ربات در این کانال ادمین نیست.', $this->said()[0], 'the panel\'s refusal');
+        self::assertSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'the question still waits');
+
+        // A sticker, and what names no channel, neither.
+        $this->telegram()->on('getChat', static fn(): mixed => FakeTelegram::error(400, 'Bad Request: chat not found'));
+        $this->send($this->message(null, ['sticker' => ['file_id' => 'x']], chat: self::OWNER));
+        self::assertStringStartsWith('<b>⚠️ ', $this->said()[0]);
+        $this->send($this->message(str_repeat('کانال ', 800), chat: self::OWNER));
+        self::assertStringStartsWith('<b>⚠️ ', $this->said()[0]);
+        self::assertSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state());
         self::assertSame(0, BotChannel::query()->count());
     }
 
@@ -107,13 +145,25 @@ final class BotAreaChannelsTest extends BotTestCase
         self::assertStringContainsString('🟢 وصل است', $this->said()[0]);
         self::assertContains(Nav::to('rg', 'test'), $this->callbacks(0));
 
+        // Reports that waited go out with the test: they are not counted against it.
+        ReportMessage::query()->create(['topic' => Topic::Errors, 'priority' => Topic::Errors->priority(), 'text' => 'خطا']);
         $this->send($this->tap(Nav::to('rg', 'test'), chat: self::OWNER));
-        self::assertStringContainsString('پیام تست به', (string) $this->popup());
+        self::assertSame('✅ پیام تست به ' . Persian::number(count(ReportSettings::topics())) . ' تاپیک فرستاده شد', $this->popup());
 
         $this->send($this->tap(Nav::to('rg', 'cut'), chat: self::OWNER));
         self::assertStringContainsString('دور ریخته می‌شوند', $this->said()[0], 'asked first');
-        $this->send($this->tap(Nav::to('rg', 'cutd'), chat: self::OWNER));
+        $yes = $this->marked(Nav::to('rg', 'cutd'));
+        $this->service(ReportGroupState::class)->connected(-1009999, 'گروه تازه');
+        $this->send($this->tap($yes, chat: self::OWNER));
+        self::assertSame([Words::CHANGED_SINCE, -1009999], [$this->popup(), $this->service(ReportGroupState::class)->chatId()], 'another group since: not the one asked about');
+
+        $this->send($this->tap(Nav::to('rg', 'cut'), chat: self::OWNER));
+        $yes = $this->marked(Nav::to('rg', 'cutd'));
+        $this->send($this->tap($yes, chat: self::OWNER));
         self::assertNull($this->service(ReportGroupState::class)->chatId());
+        self::assertSame('✂️ اتصال گروه گزارش‌ها قطع شد', $this->popup());
+        $this->send($this->tap($yes, chat: self::OWNER));
+        self::assertSame('گروه گزارش‌ها از قبل وصل نیست.', $this->popup(), 'a second yes cuts nothing');
     }
 
     public function testAShopsAdminHasBothAsTheOwnerDoes(): void
@@ -123,7 +173,8 @@ final class BotAreaChannelsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ch', 'join', 1, 'y'), chat: 7100));
         self::assertTrue($this->service(BotSettings::class)->joinRequired(), 'the rule, through the panel\'s route');
-        $this->send($this->tap(Nav::to('rg', 'cutd'), chat: 7100));
+        $this->send($this->tap(Nav::to('rg', 'cut'), chat: 7100));
+        $this->send($this->tap($this->marked(Nav::to('rg', 'cutd')), chat: 7100));
         self::assertNull($this->service(ReportGroupState::class)->chatId(), 'the report group let go');
     }
 }

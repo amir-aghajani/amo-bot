@@ -42,7 +42,7 @@ final class ExpiredServicesCard extends BotCard
     {
         return $this->described([
             FieldDef::toggle('expired_cleanup', 'حذف خودکار سرویس‌های منقضی‌شده', 'سرویس‌ها به‌طور پیش‌فرض هر ۱۵ دقیقه بررسی می‌شوند؛ این فاصله را مالک فروشگاه در «تنظیمات پنل › زمان‌بندی کارها» تعیین می‌کند. خاموش، سرویس‌های منقضی‌شده می‌مانند تا مشتری تمدیدشان کند یا خودتان حذفشان کنید.'),
-            FieldDef::number('expired_cleanup_hours', 'فاصله حذف', 'ساعت', 'بین ۰ تا ۸۷۶۰ ساعت؛ ۰ یعنی همان وقت که تمام شد.')->when('expired_cleanup', [true]),
+            FieldDef::number('expired_cleanup_hours', 'فاصله حذف', 'ساعت', '۰ یعنی همان وقت که تمام شد.')->when('expired_cleanup', [true]),
         ]);
     }
 

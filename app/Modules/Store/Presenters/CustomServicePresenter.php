@@ -11,14 +11,18 @@ use App\Modules\Providers\Models\Server;
 /**
  * «سرویس دلخواه» as a website shows it before a customer builds one: whether it is offered now, each quantity's tiers,
  * bounds and buttons, the devices a built service gets, and the servers it is built on (by name, never their address).
- * While it is not offered — switched off, in an agent's shop, or no server able to take it — no prices or buttons show.
+ * While it is not offered — switched off, in an agent's shop, no server able to take it, or its tiers' currency without
+ * a usable rate (why, then: `paused`) — no prices or buttons show.
  */
 final class CustomServicePresenter
 {
     /**
-     * @return array{offered: bool, traffic: array{tiers: list<array{from: int, price: string}>, min: int, max: int, options: list<int>}, days: array{tiers: list<array{from: int, price: string}>, min: int, max: int, options: list<int>}, devices: int, servers: list<array{id: int, name: string}>}
+     * `$paused` is why the builder is not offered for its currency (Store\Services\CustomerCheckout::builderPaused()),
+     * said only while it is not.
+     *
+     * @return array{offered: bool, traffic: array{tiers: list<array{from: int, price: string}>, min: int, max: int, options: list<int>}, days: array{tiers: list<array{from: int, price: string}>, min: int, max: int, options: list<int>}, devices: int, servers: list<array{id: int, name: string}>, paused: string|null}
      */
-    public static function offer(CustomServices $custom): array
+    public static function offer(CustomServices $custom, ?string $paused = null): array
     {
         $servers = $custom->servers();
         $offered = $servers !== [];
@@ -29,6 +33,7 @@ final class CustomServicePresenter
             'days' => self::quantity($custom, CustomQuantity::Days, $offered),
             'devices' => $custom->devices(),
             'servers' => array_map(static fn(Server $server): array => ['id' => $server->id, 'name' => $server->name], $servers),
+            'paused' => $offered ? null : $paused,
         ];
     }
 

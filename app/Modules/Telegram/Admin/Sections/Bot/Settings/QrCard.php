@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Core\Support\Picture;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -17,9 +18,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «کد QR» (`qr`): whether a delivered service comes with a QR code of its link (and its configs with a button for one
- * of each), and the picture it is drawn on — seen (the
- * picture sent under the card), replaced by a picture sent here (applied at once), or put back to the shipped one, asked
- * first.
+ * of each), and the picture it is drawn on — seen (the picture sent under the card), replaced by a picture sent here
+ * (applied at once), or put back to the shipped one, asked first.
  *
  * Actions besides the card's: `see`, `up` (asks for the picture), `back` (asks), `gone` (the shipped one again).
  */
@@ -46,7 +46,7 @@ final class QrCard extends BotCard
 
     protected function intro(): string
     {
-        return "همراه لینک اتصال یک تصویر کد \u{2068}QR\u{2069}، و زیر کانفیگ‌ها دکمه کد \u{2068}QR\u{2069} آن‌ها، برای مشتری فرستاده شود یا نه.";
+        return "همراه لینک اتصال، تصویر کد \u{2068}QR\u{2069} آن را برای مشتری بفرستید و زیر کانفیگ‌ها دکمه کد \u{2068}QR\u{2069} بگذارید.";
     }
 
     protected function fields(): array
@@ -63,7 +63,7 @@ final class QrCard extends BotCard
 
     protected function extra(View $view, Admin $admin, array $values): void
     {
-        $background = (array) ($admin->api->get('/bot/settings')['qr_background'] ?? []);
+        $background = Json::part($admin->api->get('/bot/settings'), 'qr_background');
         $custom = Json::on($background, 'custom');
         $view->section("🖼 پس‌زمینه کد \u{2068}QR\u{2069}")
             ->card([
@@ -82,19 +82,23 @@ final class QrCard extends BotCard
 
                 return $this->card($admin, $values);
             case 'up':
-                $background = (array) ($admin->api->get('/bot/settings')['qr_background'] ?? []);
+                $background = Json::part($admin->api->get('/bot/settings'), 'qr_background');
 
                 return $admin->ask((new Prompt('تصویر پس‌زمینه تازه', self::ID, 'up', [], 'عکس، یا فایل تصویر برای کیفیت بهتر؛ همان لحظه جایگزین می‌شود.', Button::to(Words::CANCEL, self::ID, self::VIEW), file: true))
-                    ->limits("\u{2068}JPG\u{2069}، \u{2068}PNG\u{2069} یا \u{2068}WebP\u{2069}، حداکثر " . Fmt::plain(Fmt::bytes((int) ($background['max_bytes'] ?? 0)))));
+                    ->limits(Picture::FORMATS . '، حداکثر ' . Fmt::plain(Fmt::bytes((int) ($background['max_bytes'] ?? 0)))));
             case 'back':
                 return $admin->confirm(
-                    'بازگشت به پس‌زمینه پیش‌فرض؟',
-                    Button::to(Words::yes('تصویر پیش‌فرض برگردد'), self::ID, 'gone'),
+                    'پس‌زمینه پیش‌فرض برگردد؟',
+                    Button::to(Words::yes('پس‌زمینه پیش‌فرض برگردد'), self::ID, 'gone')->about(self::kept($admin)),
                     Button::to(Words::CANCEL, self::ID, self::VIEW),
                     "تصویر آپلودشده حذف می‌شود و کدهای \u{2068}QR\u{2069} دوباره روی تصویر پیش‌فرض فروشگاه کشیده می‌شوند. این کار برگشت‌پذیر نیست؛ برای استفاده دوباره از همین تصویر باید آن را دوباره آپلود کنید.",
                     danger: true,
                 );
             case 'gone':
+                // Another picture uploaded since, or this one gone already: not the one asked about.
+                if (!$admin->stillAbout($args, self::kept($admin))) {
+                    return $this->card($admin, $values);
+                }
                 $admin->api->delete('/bot/qr-background');
                 $admin->notice('✅ پس‌زمینه به تصویر پیش‌فرض برگشت');
 
@@ -102,6 +106,14 @@ final class QrCard extends BotCard
         }
 
         return parent::action($admin, $action, $args, $values);
+    }
+
+    /** Which uploaded background there is now, for the yes that deletes it; '' for the shop's own. */
+    private static function kept(Admin $admin): string
+    {
+        $background = Json::part($admin->api->get('/bot/settings'), 'qr_background');
+
+        return Json::on($background, 'custom') ? (int) ($background['updated_at'] ?? 0) . ':' . (int) ($background['size'] ?? 0) : '';
     }
 
     protected function typed(Admin $admin, string $action, array $args, Answer $answer, array $values): View

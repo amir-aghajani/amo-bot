@@ -5,24 +5,21 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Drivers\Marzban;
 
 use App\Core\Drivers\Descriptor;
-use App\Core\Forms\Fields\Choice;
-use App\Core\Forms\Fields\Field;
-use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientNameRule;
-use App\Modules\Providers\Enums\AuthMode;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelTokens;
 
 /**
  * The Marzban connector (0.8 and later). A server's connection is the panel's address (the dashboard's, without
  * /dashboard), an admin's username and password — the one way in: Marzban's API has no keys — and the shared options.
- * Its client is MarzbanProvider; the tokens it signs in for outlive a request (MarzbanTokens).
+ * Its client is MarzbanProvider; the tokens it signs in for outlive a request (PanelTokens).
  */
 final class MarzbanDriver implements PanelDriver
 {
@@ -30,7 +27,7 @@ final class MarzbanDriver implements PanelDriver
 
     private const LOGIN_HINT = 'نام کاربری و رمز یک ادمین پنل؛ همان که با آن وارد داشبورد می‌شوید. ادمین sudo همه کاربرهای پنل را می‌بیند، ادمین دیگر فقط کاربرهای خودش را.';
 
-    public function __construct(private readonly MarzbanTokens $tokens) {}
+    public function __construct(private readonly PanelTokens $tokens) {}
 
     public function key(): string
     {
@@ -48,10 +45,10 @@ final class MarzbanDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "همان آدرس داشبورد، بدون \u{2068}/dashboard\u{2069}.",
                     placeholder: 'https://panel.example.com:8000',
-                    pages: '#/(dashboard|api|docs)(/|$)#i',
+                    pages: '#/(dashboard|api|docs)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/dashboard\u{2069} یا \u{2068}/api\u{2069} را حذف کنید.",
                 ),
-                ...self::login(),
+                ...PanelCredentials::loginAlone(self::LOGIN_HINT),
                 ...PanelConnection::options(
                     subscriptionHint: 'اگر لینک اشتراک باید از آدرس دیگری داده شود، پیشوند کامل تا پیش از توکن را بدهید؛ خالی = از تنظیمات پنل.',
                     subscriptionPlaceholder: 'https://sub.example.com/sub',
@@ -77,7 +74,7 @@ final class MarzbanDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_'), configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_'), configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface
@@ -88,22 +85,5 @@ final class MarzbanDriver implements PanelDriver
         $saved = $server->exists ? $server->id : null;
 
         return new MarzbanProvider(new MarzbanClient($http, $connection, PanelCredentials::of($server), $this->tokens, $saved), $connection);
-    }
-
-    /**
-     * The way in: an admin's username and password, the one Marzban's API takes — the shared fields of the password way
-     * (PanelCredentials::fields()), under a choice that offers it alone.
-     *
-     * @return list<Field<mixed>>
-     */
-    private static function login(): array
-    {
-        $shared = PanelCredentials::fields(token: 'توکن API', tokenHint: '', tokenPattern: '/^$/', tokenMismatch: '', loginHint: self::LOGIN_HINT);
-        $password = AuthMode::Password->value;
-
-        return [
-            new Choice(PanelCredentials::MODE, PanelCredentials::MODE, $password, [$password], refusal: 'روش احراز هویت نامعتبر است.', spec: new FieldSpec('احراز هویت', options: [$password => 'نام کاربری و رمز'])),
-            ...array_values(array_filter($shared, static fn(Field $field): bool => in_array($field->key, ['username', 'password'], true))),
-        ];
     }
 }

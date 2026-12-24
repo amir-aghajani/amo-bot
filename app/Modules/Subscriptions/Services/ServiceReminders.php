@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\Transitions;
+use App\Core\Database\Unreachable;
+use App\Core\Scheduling\Budget;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -16,6 +18,7 @@ use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Api\Pacer;
 use App\Modules\Users\Enums\UserStatus;
 use Illuminate\Database\Eloquent\Builder;
+use Psr\Log\LoggerInterface;
 
 /**
  * «یادآوری»: tells the customer a service ends soon (within the admin's days of its deadline, for a term longer than
@@ -28,11 +31,15 @@ use Illuminate\Database\Eloquent\Builder;
  * in an agent's shop whose selling is suspended, which renews nothing, or at a renewal price the wallet does not take
  * (AutoRenewal::renews()); a banned customer and a free test hear nothing. On a server that sells fixed packages a
  * renewal is queued behind the package in use, which keeps its end (alreadyRenewed()): one bought during it is told
- * nothing.
+ * nothing. A service the wallet pays as it is used («پرداخت به ازای مصرف») is reminded of neither — a cap or an end set
+ * on its panel by hand is no term of its own: its wallet's reminders are the meter's (Metering's UsageWarnings).
  */
 final class ServiceReminders
 {
-    /** At most this many reminders a run, the rest on the next, paced like every bulk send (Pacer). */
+    /**
+     * At most this many reminders a run, paced like every bulk send (Pacer), and none past the run's share of the
+     * scheduler's time (Budget): the rest go on the next.
+     */
     private const BATCH = 100;
 
     public function __construct(
@@ -41,14 +48,17 @@ final class ServiceReminders
         private readonly CustomerNotifier $notifier,
         private readonly Pacer $pacer,
         private readonly ProviderRegistry $providers,
+        private readonly Budget $budget,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /** Send the reminders that are due; returns how many went out. */
     public function send(): int
     {
-        $sent = $this->settings->expiryEnabled() ? $this->expiry($this->settings->expiryDays(), self::BATCH) : 0;
+        $until = $this->budget->deadline();
+        $sent = $this->settings->expiryEnabled() ? $this->expiry($this->settings->expiryDays(), self::BATCH, $until) : 0;
         if ($this->settings->trafficEnabled()) {
-            $sent += $this->traffic($this->settings->trafficPercent(), self::BATCH - $sent);
+            $sent += $this->traffic($this->settings->trafficPercent(), self::BATCH - $sent, $until);
         }
 
         return $sent;
@@ -58,7 +68,7 @@ final class ServiceReminders
      * Services ending within `$days` days, among those whose term is longer than that: a shorter one (an hourly plan's)
      * would be reminded the moment its clock started.
      */
-    private function expiry(int $days, int $limit): int
+    private function expiry(int $days, int $limit, float $until): int
     {
         $window = now()->addDays($days);
         self::rearm('expiry_reminded_at', static fn(Builder $q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $window));
@@ -66,20 +76,24 @@ final class ServiceReminders
         // An agent's shop whose selling is suspended renews nothing by itself (AutoRenewal::due()): every service is told.
         $wallet = CurrentBot::get()->sells() ? $this->autoRenewal->wallet() : null;
         $sent = 0;
-        $ending = Subscription::expiringWithin($days)->where('duration_hours', '>', $days * ServiceTerms::HOURS_A_DAY);
+        $ending = Subscription::expiringWithin($days)->where('duration_hours', '>', $days * ServiceTerms::HOURS_A_DAY)->where('metered', false);
         foreach (self::due($ending, 'expiry_reminded_at')->lazyById(self::BATCH) as $subscription) {
-            if ($sent >= $limit) {
+            if ($sent >= $limit || microtime(true) >= $until) {
                 break;
             }
-            $renewable = $this->autoRenewal->renews($subscription, $wallet);
-            // «تمدید خودکار» speaks for itself: it renews the service, or says the wallet is short.
-            if (($renewable && $subscription->auto_renew) || $this->alreadyRenewed($subscription)) {
-                continue;
-            }
-            if (Transitions::claim($subscription, 'expiry_reminded_at')) {
-                $this->notifier->expiryReminder($subscription, autoRenewHint: $renewable);
-                $sent++;
-                $this->pacer->pace();
+            try {
+                $renewable = $this->autoRenewal->renews($subscription, $wallet);
+                // «تمدید خودکار» speaks for itself: it renews the service, or says the wallet is short.
+                if (($renewable && $subscription->auto_renew) || $this->alreadyRenewed($subscription)) {
+                    continue;
+                }
+                if (Transitions::claim($subscription, 'expiry_reminded_at')) {
+                    $this->notifier->expiryReminder($subscription, autoRenewHint: $renewable);
+                    $sent++;
+                    $this->pacer->pace();
+                }
+            } catch (\Throwable $e) {
+                $this->broke($subscription, 'end', $e);
             }
         }
 
@@ -106,21 +120,38 @@ final class ServiceReminders
     }
 
     /** Services that used `$percent` percent of their quota or more. */
-    private function traffic(int $percent, int $limit): int
+    private function traffic(int $percent, int $limit, float $until): int
     {
         self::rearm('traffic_reminded_at', static fn(Builder $q) => $q->where('traffic_limit_bytes', 0)->orWhereRaw('(upload_bytes + download_bytes) * 100 < traffic_limit_bytes * ?', [$percent]));
 
-        $due = Subscription::active()->where('traffic_limit_bytes', '>', 0)->whereRaw('(upload_bytes + download_bytes) * 100 >= traffic_limit_bytes * ?', [$percent]);
+        $due = Subscription::active()->where('metered', false)->where('traffic_limit_bytes', '>', 0)->whereRaw('(upload_bytes + download_bytes) * 100 >= traffic_limit_bytes * ?', [$percent]);
         $sent = 0;
         foreach (self::due($due, 'traffic_reminded_at')->limit($limit)->get() as $subscription) {
-            if (Transitions::claim($subscription, 'traffic_reminded_at')) {
-                $this->notifier->trafficReminder($subscription);
-                $sent++;
-                $this->pacer->pace();
+            if (microtime(true) >= $until) {
+                break;
+            }
+            try {
+                if (Transitions::claim($subscription, 'traffic_reminded_at')) {
+                    $this->notifier->trafficReminder($subscription);
+                    $sent++;
+                    $this->pacer->pace();
+                }
+            } catch (\Throwable $e) {
+                $this->broke($subscription, 'traffic', $e);
             }
         }
 
         return $sent;
+    }
+
+    /**
+     * One reminder that broke, logged: the others go on. Broken once its mark was claimed, it is not sent again — it may
+     * have reached the customer.
+     */
+    private function broke(Subscription $subscription, string $what, \Throwable $e): void
+    {
+        Unreachable::rethrow($e);
+        $this->logger->error('The reminder of the {what} of service {id} broke: {message}', ['what' => $what, 'id' => $subscription->id, 'message' => $e->getMessage(), 'exception' => $e]);
     }
 
     /**

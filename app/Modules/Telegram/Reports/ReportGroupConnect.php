@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Reports;
 
-use App\Modules\Bots\Services\Bots;
 use App\Modules\Telegram\Update\GroupHandler;
 use App\Modules\Telegram\Update\Update;
 
@@ -16,21 +15,20 @@ use App\Modules\Telegram\Update\Update;
  */
 final class ReportGroupConnect implements GroupHandler
 {
-    private const INVALID_CODE = 'این لینک اتصال معتبر نیست یا وقتش تمام شده است. از پنل مدیریت، «تنظیمات ربات ← گروه گزارش‌ها»، لینک تازه بسازید.';
-    private const REFUSED = "⛔️ این گروه به ربات وصل نشد.\n%s\nاین لینک دیگر کار نمی‌کند؛ بعد از درست کردن آن، از پنل مدیریت، «تنظیمات ربات ← گروه گزارش‌ها»، لینک تازه بسازید.";
-    private const CONNECTED = "✅ این گروه، گروه گزارش‌های فروشگاه شد. گزارش‌ها از این به بعد در این تاپیک‌ها می‌آید:\n%s\n\nروشن یا خاموش کردن هر بخش: پنل مدیریت ← تنظیمات ربات ← گروه گزارش‌ها.";
+    private const INVALID_CODE = 'این لینک اتصال معتبر نیست یا وقتش تمام شده است. از پنل مدیریت، «تنظیمات ربات › گروه گزارش‌ها»، لینک تازه بسازید.';
+    private const REFUSED = "⛔️ این گروه به ربات وصل نشد.\n%s\nاین لینک دیگر کار نمی‌کند؛ مشکل را که برطرف کردید، از پنل مدیریت، «تنظیمات ربات › گروه گزارش‌ها»، لینک تازه بسازید.";
+    private const CONNECTED = "✅ این گروه، گروه گزارش‌های فروشگاه شد. گزارش‌ها از این به بعد در این تاپیک‌ها می‌آید:\n%s\n\nهر بخش را از پنل مدیریت، «تنظیمات ربات › گروه گزارش‌ها»، روشن یا خاموش کنید.";
     private const NOT_YET_MADE = "\n\n⚠️ تاپیک %s هنوز ساخته نشد؛ با اولین گزارشش ساخته می‌شود.";
 
     public function __construct(
         private readonly ReportGroup $group,
         private readonly ReportGroupState $state,
         private readonly GroupButtons $groupButtons,
-        private readonly Bots $bots,
     ) {}
 
     public function handle(Update $update): void
     {
-        $payload = $this->addressedToUs($update) ? $update->commandArgument() : null;
+        $payload = $this->groupButtons->addressed($update) ? $update->commandArgument() : null;
         if ($payload !== null && str_starts_with($payload, ReportGroup::PAYLOAD)) {
             $this->connect($update, substr($payload, strlen(ReportGroup::PAYLOAD)));
         }
@@ -70,15 +68,6 @@ final class ReportGroupConnect implements GroupHandler
             $text .= sprintf(self::NOT_YET_MADE, implode('، ', array_map(static fn(Topic $topic): string => '«' . $topic->title() . '»', $missing)));
         }
         $this->reply($update, $text);
-    }
-
-    /** `/start` with no "@bot", or "@" this bot: in a group with several bots, another's command is not ours. */
-    private function addressedToUs(Update $update): bool
-    {
-        $to = $update->commandTarget();
-        $bot = $this->bots->username();
-
-        return $to === null || $bot === '' || strcasecmp($to, $bot) === 0;
     }
 
     /** Answer under the message that carried the code, in its topic. */

@@ -1,3 +1,4 @@
+import { QueryObserver } from '@tanstack/react-query'
 import { act, renderHook } from '@testing-library/react'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,11 +56,39 @@ describe('a settings card', () => {
     })
 
     expect(saved).toBe(true)
-    expect(server().sent('PUT', '/api/admin/bot/settings/wallet')[0]?.body).toEqual({ ...WALLET, topup_min: '60000' })
+    expect(server().sent('PUT', '/api/admin/bot/settings/wallet')[0]?.body).toEqual({ ...WALLET, topup_min: '60000', opened: { values: WALLET } })
     expect(client.getQueryData<Screen>(queryKeys.botSettings)?.settings).toEqual({ ...WALLET, topup_min: '60000', enabled: 'yes' })
     expect(invalidated.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([queryKeys.dashboards])
     expect(toast.success).toHaveBeenCalledWith('تنظیمات کیف پول ذخیره شد')
     expect(result.current.dirty).toBe(false)
+  })
+
+  it('saved while the screen was being read again, never goes back to what that read had seen before the save', async () => {
+    server().on('PUT', '/api/admin/bot/settings/wallet', json({ settings: { topup_min: '60000' } }))
+    const { result, client } = card()
+    // The screen's read, asked again: its first answer was made before the save, and comes after it.
+    const answers = ['50000', '60000']
+    const land: (() => void)[] = []
+    const leave = new QueryObserver<Screen>(client, {
+      queryKey: queryKeys.botSettings,
+      queryFn: () => {
+        const topup_min = answers.shift()
+        return new Promise((resolve) => land.push(() => resolve({ settings: { ...WALLET, topup_min } })))
+      },
+      staleTime: 0,
+    }).subscribe(() => undefined)
+    act(() => result.current.set('topup_min', '60000'))
+    await act(async () => {
+      await result.current.save()
+    })
+    await act(async () => {
+      for (const answer of land) answer()
+    })
+
+    await until(() => expect(client.isFetching()).toBe(0))
+    expect(client.getQueryData<Screen>(queryKeys.botSettings)?.settings.topup_min).toBe('60000')
+    expect(answers).toEqual([])
+    leave()
   })
 
   it('keeps a refusal on the card and the screen’s cache as it was — nothing else read again, and no toast of the refusal', async () => {
@@ -101,8 +130,9 @@ function secretCard() {
   return renderHook(
     () =>
       useSettingsGroup({
+        save: (body) => api.put('/settings/config/advanced', body),
         // As the screens send a secret: only when typed.
-        save: ({ cron_token, ...rest }: typeof ADVANCED) => api.put('/settings/config/advanced', cron_token === '' ? rest : { ...rest, cron_token }),
+        request: ({ cron_token, ...rest }: typeof ADVANCED) => (cron_token === '' ? rest : { ...rest, cron_token }),
         queryKey: queryKeys.configSettings,
         apply: (_current: unknown, result: unknown) => result,
         // The server's copy holds no secret, before the save and after it alike.

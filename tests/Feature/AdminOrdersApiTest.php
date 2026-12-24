@@ -15,18 +15,21 @@ use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\WalletService;
 use App\Support\Input;
-use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Traffic;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
@@ -141,41 +144,36 @@ final class AdminOrdersApiTest extends HttpTestCase
 
         $refused = $this->postJson("/api/admin/orders/{$givenBack->id}/retry");
         self::assertSame(422, $refused->getStatusCode());
-        self::assertSame(['پرداخت این سفارش بازپرداخت شده است؛ چیزی برای تحویل نمانده.'], $this->decode($refused)['errors']['status']);
+        self::assertSame(['مبلغ این سفارش بازپرداخت شده است؛ چیزی برای تحویل نمانده.'], $this->decode($refused)['errors']['status']);
     }
 
     public function testTheListNarrowsToTheShopsDaysAndSaysWhatItSold(): void
     {
-        LocalTime::use('Asia/Tehran');
-        try {
-            // 20:00 UTC on the 5th is 23:30 on the 5th in Tehran; 21:00 UTC is already 00:30 on the 6th there.
-            Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'UTC'));
-            $fifth = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled]);
-            Carbon::setTestNow(Carbon::parse('2026-10-05 21:00:00', 'UTC'));
-            $bought = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled]);
-            $charged = $this->topUpOrder($this->ali, '20000.00', ['status' => OrderStatus::Fulfilled]);
-            $unpaid = $this->purchaseOrder($this->ali, $this->plan, $this->server);
-            $dropped = $this->topUpOrder($this->ali, '5000.00', ['status' => OrderStatus::Cancelled]);
-            Carbon::setTestNow(Carbon::parse('2026-10-06 21:00:00', 'UTC'));
-            $seventh = $this->topUpOrder($this->ali, '7000.00', ['status' => OrderStatus::Fulfilled]);
-            Carbon::setTestNow(Carbon::parse('2026-10-08 12:00:00', 'UTC'));
-            $list = fn(string $query): array => $this->decode($this->get("/api/admin/orders?{$query}"));
-            $ids = static fn(array $data): array => array_column($data['orders'], 'id');
+        // 20:00 UTC on the 5th is 23:30 on the 5th in Tehran; 21:00 UTC is already 00:30 on the 6th there.
+        Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'UTC'));
+        $fifth = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled]);
+        Carbon::setTestNow(Carbon::parse('2026-10-05 21:00:00', 'UTC'));
+        $bought = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled]);
+        $charged = $this->topUpOrder($this->ali, '20000.00', ['status' => OrderStatus::Fulfilled]);
+        $unpaid = $this->purchaseOrder($this->ali, $this->plan, $this->server);
+        $dropped = $this->topUpOrder($this->ali, '5000.00', ['status' => OrderStatus::Cancelled]);
+        Carbon::setTestNow(Carbon::parse('2026-10-06 21:00:00', 'UTC'));
+        $seventh = $this->topUpOrder($this->ali, '7000.00', ['status' => OrderStatus::Fulfilled]);
+        Carbon::setTestNow(Carbon::parse('2026-10-08 12:00:00', 'UTC'));
+        $list = fn(string $query): array => $this->decode($this->get("/api/admin/orders?{$query}"));
+        $ids = static fn(array $data): array => array_column($data['orders'], 'id');
 
-            $sixth = $list('from=2026-10-06&to=2026-10-06');
-            self::assertSame([$dropped->id, $unpaid->id, $charged->id, $bought->id], $ids($sixth), "the shop's day, not UTC's");
-            self::assertSame([2, '70000.00'], [$sixth['meta']['sold'], $sixth['meta']['sold_amount']], 'its sales alone: not the unpaid, not the cancelled');
-            self::assertSame([1, '20000.00'], [($topUps = $list('from=2026-10-06&to=2026-10-06&type=wallet_topup'))['meta']['sold'], $topUps['meta']['sold_amount']], 'of what the list shows');
+        $sixth = $list('from=2026-10-06&to=2026-10-06');
+        self::assertSame([$dropped->id, $unpaid->id, $charged->id, $bought->id], $ids($sixth), "the shop's day, not UTC's");
+        self::assertSame([2, '70000.00'], [$sixth['meta']['sold'], $sixth['meta']['sold_amount']], 'its sales alone: not the unpaid, not the cancelled');
+        self::assertSame([1, '20000.00'], [($topUps = $list('from=2026-10-06&to=2026-10-06&type=wallet_topup'))['meta']['sold'], $topUps['meta']['sold_amount']], 'of what the list shows');
 
-            self::assertSame([$seventh->id, $dropped->id, $unpaid->id, $charged->id, $bought->id], $ids($list('from=2026-10-06')), 'from a day on');
-            self::assertSame([$fifth->id], $ids($list('to=2026-10-05')), 'up to a day');
-            $this->unchecked(); // bounds no panel sends: its date picker gives dates
-            $all = $list('from=2026-02-31&to=never');
-            self::assertCount(6, $all['orders'], 'a bound that is no date is no bound');
-            self::assertSame([4, '127000.00'], [$all['meta']['sold'], $all['meta']['sold_amount']]);
-        } finally {
-            LocalTime::use('UTC');
-        }
+        self::assertSame([$seventh->id, $dropped->id, $unpaid->id, $charged->id, $bought->id], $ids($list('from=2026-10-06')), 'from a day on');
+        self::assertSame([$fifth->id], $ids($list('to=2026-10-05')), 'up to a day');
+        $this->unchecked(); // bounds no panel sends: its date picker gives dates
+        $all = $list('from=2026-02-31&to=never');
+        self::assertCount(6, $all['orders'], 'a bound that is no date is no bound');
+        self::assertSame([4, '127000.00'], [$all['meta']['sold'], $all['meta']['sold_amount']]);
     }
 
     /**
@@ -403,6 +401,64 @@ final class AdminOrdersApiTest extends HttpTestCase
         self::assertSame('این سفارش لغو شده است.', $refusal($cancelled, 'retry'));
         self::assertSame('این سفارش تحویل شده است.', $refusal($delivered, 'retry'));
         self::assertSame('تحویل این سفارش در جریان است؛ اگر تا چند دقیقه دیگر تمام نشد، دوباره امتحان کنید.', $refusal($delivering, 'retry'));
+    }
+
+    /**
+     * A renewal ahead replaced by a newer one onto another plan: the replaced one names the renewal that replaced it, that
+     * one the renewals it replaced and the plan it moved the service from — its payment as well —, read once for the
+     * whole page however many services renewed so (no read a row).
+     */
+    public function testARenewalSaysWhatItReplacedAndThePlanItLeft(): void
+    {
+        $gold = $this->plan(['name' => 'Gold', 'price' => '80000.00'], $this->server);
+        $first = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $second = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_2'));
+        $ahead = $this->renewing($first, $this->plan);
+        $replacing = $this->renewing($first, $gold);
+        $otherAhead = $this->renewing($second, $this->plan);
+        $otherReplacing = $this->renewing($second, $this->plan);
+        self::assertSame([$replacing->id, $otherReplacing->id], [$ahead->refresh()->replaced_by, $otherAhead->refresh()->replaced_by]);
+
+        $lookups = 0;
+        $data = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$lookups): void {
+            $lookups += preg_match('/replaced_by["`]? in /', $query->sql);
+        }, fn(): array => $this->decode($this->get('/api/admin/orders?type=renewal')));
+        self::assertSame(1, $lookups, 'the renewals replaced read once for the page');
+        $rows = array_column($data['orders'], null, 'id');
+        self::assertSame([$replacing->id, [], null], [$rows[$ahead->id]['replaced_by'], $rows[$ahead->id]['replaced'], $rows[$ahead->id]['plan_was']], 'replaced, its money kept: it says by which');
+        self::assertSame([null, [$ahead->id], ['id' => $this->plan->id, 'name' => 'Basic']], [$rows[$replacing->id]['replaced_by'], $rows[$replacing->id]['replaced'], $rows[$replacing->id]['plan_was']], 'the renewal that replaced it, onto Gold from Basic');
+        self::assertSame(['id' => $gold->id, 'name' => 'Gold'], $rows[$replacing->id]['plan']);
+        self::assertSame([null, [$otherAhead->id], null], [$rows[$otherReplacing->id]['replaced_by'], $rows[$otherReplacing->id]['replaced'], $rows[$otherReplacing->id]['plan_was']], 'on its own plan: none left');
+        self::assertSame(['order' => $rows[$replacing->id]], $this->decode($this->get("/api/admin/orders/{$replacing->id}")), 'one order read as the list shows it');
+
+        $payment = $this->decode($this->get('/api/admin/payments/' . $replacing->payments()->sole()->id))['payment']['order'];
+        self::assertSame([null, [$ahead->id], 'Basic'], [$payment['replaced_by'], $payment['replaced'], $payment['plan_was']]);
+        $payment = $this->decode($this->get('/api/admin/payments/' . $ahead->payments()->sole()->id))['payment']['order'];
+        self::assertSame([$replacing->id, [], null], [$payment['replaced_by'], $payment['replaced'], $payment['plan_was']]);
+        // The payments screen reads them once for its page too, its rows' orders' as the orders screen's.
+        $lookups = 0;
+        $payments = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$lookups): void {
+            $lookups += preg_match('/replaced_by["`]? in /', $query->sql);
+        }, fn(): array => $this->decode($this->get('/api/admin/payments')));
+        self::assertSame(1, $lookups, 'the renewals replaced read once for the payments page');
+        $byOrder = array_column(array_column($payments['payments'], 'order'), 'replaced', 'id');
+        self::assertSame([[$ahead->id], [], [$otherAhead->id], []], [$byOrder[$replacing->id], $byOrder[$ahead->id], $byOrder[$otherReplacing->id], $byOrder[$otherAhead->id]]);
+
+        // The plan it left deleted since: no plan to name.
+        $replacing->forceFill(['plan_was' => 999_999])->save();
+        self::assertNull($this->decode($this->get("/api/admin/orders/{$replacing->id}"))['order']['plan_was']);
+    }
+
+    /** A renewal of `$service` on `$plan` from the wallet, its checkout having shown the renewals ahead it replaces. */
+    private function renewing(Subscription $service, Plan $plan): Order
+    {
+        $this->service(WalletService::class)->credit($service->user, $plan->price, 'test');
+        $order = $this->service(OrderService::class)->openRenewal($service->user, $service, $plan, RenewalMethod::Extend, replacesSeen: CustomerRenewal::ahead($service)->modelKeys());
+        $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
+        self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, (string) $order->notes);
+        $service->refresh();
+
+        return $order;
     }
 
     /** The order's money in: a card payment of it, paid. */

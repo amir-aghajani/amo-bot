@@ -9,7 +9,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { api } from '@/lib/api'
 import type { Website, WebsiteResponse } from '@/lib/api-types'
 import { copyText } from '@/lib/clipboard'
-import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
 
 /**
@@ -27,6 +26,8 @@ export function ApiAddressCard({ website }: { website: Website }) {
       setAsking(false)
       toast.success('کلید جدید ساخته شد؛ آدرس تازه را به وب‌سایت بدهید')
     },
+    // With no answer the key may have changed all the same: the address is read again, never left showing a dead one.
+    onError: () => void queryClient.invalidateQueries({ queryKey: queryKeys.website }),
   })
 
   return (
@@ -81,7 +82,7 @@ export function ApiAddressCard({ website }: { website: Website }) {
         confirmLabel="ساخت کلید جدید"
         destructive
         pending={rotate.isPending}
-        error={rotate.error ? messageOf(rotate.error) : null}
+        failure={rotate.error}
         onConfirm={() => rotate.mutate()}
       >
         آدرس API فعلی بلافاصله از کار می‌افتد و وب‌سایت باید آدرس جدید را بگیرد.

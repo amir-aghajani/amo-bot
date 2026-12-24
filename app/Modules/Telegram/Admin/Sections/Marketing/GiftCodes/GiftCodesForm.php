@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\GiftCodes;
 
+use App\Modules\Rewards\DTO\Reward;
+use App\Modules\Rewards\Enums\GiftCodeKind;
+use App\Modules\Rewards\Services\GiftCodes;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\Step;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Users\Services\WalletSettings;
 use App\Support\LocalTime;
 use App\Support\Persian;
 
@@ -44,12 +50,12 @@ final class GiftCodesForm extends FormScreen
         $most = self::daysMost();
 
         return [
-            Step::choice('kind', 'ارزش هر کد', ['wallet' => 'شارژ کیف پول', 'plan' => 'سرویس رایگان'])->asks('هر کد چه بدهد؟'),
-            Step::money('amount', 'مبلغ هر کد', 'به کیف پول مشتری اضافه می‌شود.')->asks('هر کد چه مبلغی بدهد؟')->example('۲۰۰۰۰')->when('kind', ['wallet']),
-            Step::choice('plan_id', 'پلن', static fn(): array => Marketing::giftPlans($admin), 'هر کد یک سرویس رایگان از این پلن می‌دهد، روی اولین سروری که همان لحظه تحویل بدهد. پلن غیرفعال هم می‌شود — مخصوص هدیه.')->asks('سرویس رایگان از کدام پلن؟')->when('kind', ['plan']),
-            Step::count('count', 'تعداد کدها', 'کد')->asks('چند کد ساخته شود؟')->range(1, 500)->quick('۱۰', 10)->quick('۵۰', 50)->quick('۱۰۰', 100),
+            Step::choice('kind', 'ارزش هر کد', ['wallet' => GiftCodeKind::Wallet->label(), 'plan' => GiftCodeKind::Plan->label()])->asks('هر کد چه بدهد؟'),
+            Step::money('amount', 'مبلغ هر کد', 'به کیف پول مشتری اضافه می‌شود.')->asks('هر کد چه مبلغی بدهد؟')->example('۲۰۰۰۰')->range(Reward::WALLET_MIN, WalletSettings::TOPUP_MAX)->when('kind', ['wallet']),
+            Step::choice('plan_id', 'پلن', static fn(): array => Marketing::giftPlans($admin), 'هر کد یک سرویس رایگان از این پلن می‌دهد، روی اولین سروری که همان لحظه تحویل بدهد. پلن غیرفعال را هم می‌توانید انتخاب کنید؛ مثلا پلنی که فقط برای هدیه ساخته‌اید.')->asks('سرویس رایگان از کدام پلن؟')->when('kind', ['plan']),
+            Step::count('count', 'تعداد کدها', 'کد')->asks('چند کد ساخته شود؟')->range(1, GiftCodes::COUNT_MAX)->quick('۱۰', 10)->quick('۵۰', 50)->quick('۱۰۰', 100),
             Step::text('batch', 'نام سری', 'کدهای یک سری با هم دیده، فرستاده و حذف می‌شوند.')->asks('اسم این سری چه باشد؟')->example('نوروز ۱۴۰۵'),
-            Step::code('prefix', 'پیشوند', 'حروف انگلیسی و رقم، حداکثر ۱۲ کاراکتر؛ اول همه کدها می‌آید.')->asks('کدها با چه پیشوندی شروع شوند؟')->example('NOWRUZ')->optional('ندارد'),
+            Step::code('prefix', 'پیشوند', 'حروف انگلیسی و رقم، حداکثر ' . Fmt::number(GiftCodes::PREFIX_MAX) . ' کاراکتر؛ اول همه کدها می‌آید.')->asks('کدها با چه پیشوندی شروع شوند؟')->example('NOWRUZ')->optional('ندارد'),
             Step::count('expires_days', 'مهلت استفاده', 'روز', 'از امروز؛ بدون مهلت، کدها همیشه معتبرند.')->asks('کدها تا چند روز کار کنند؟')->as('expires_on')->range(0, $most)->optional('همیشه معتبر')
                 ->quick('۷ روز', 7)->quick('۳۰ روز', 30)->quick('۹۰ روز', 90)
                 ->says(static fn(mixed $days): ?string => is_int($days) ? Fmt::number($days) . ' روز — تا پایان ' . Persian::date(self::day($days)) : null),
@@ -58,7 +64,7 @@ final class GiftCodesForm extends FormScreen
 
     protected function blank(Admin $admin): array
     {
-        return ['kind' => 'wallet', 'amount' => null, 'plan_id' => null, 'count' => 10, 'batch' => '', 'prefix' => null, 'expires_days' => null];
+        return ['kind' => 'wallet', 'amount' => null, 'plan_id' => null, 'count' => 10, 'batch' => '', 'prefix' => null, 'expires_days' => null, 'nonce' => bin2hex(random_bytes(8))];
     }
 
     protected function back(int $id): array
@@ -84,9 +90,12 @@ final class GiftCodesForm extends FormScreen
         return $body;
     }
 
+    /** The batch made once, under the key its draft keeps for these very values. */
     protected function store(Admin $admin, int $id, array $body): array
     {
-        return $admin->api->post('/gift-codes', $body);
+        $draft = Json::part($admin->state(self::ID), 'draft');
+
+        return $admin->api->post('/gift-codes', $body, Customer::onceKey($draft, $body));
     }
 
     protected function done(Admin $admin, array $row, bool $created): View
@@ -105,7 +114,7 @@ final class GiftCodesForm extends FormScreen
     /** The shop's day `$days` from today, at noon on its clock. */
     private static function day(int $days): \DateTimeImmutable
     {
-        return (new \DateTimeImmutable('now', LocalTime::zone()))->setTime(12, 0)->modify("+{$days} days");
+        return LocalTime::of(now())->setTime(12, 0)->modify("+{$days} days");
     }
 
     /** The longest life a batch is given today, in days: to the last day the shop keeps (LocalTime::LAST_DAY). */

@@ -22,9 +22,8 @@ export function readRecent(): string[] {
   }
 }
 
-/** Puts `id` first; returns the list as it now is. */
-export function recordRecent(id: string): string[] {
+/** Puts `id` first in the list. */
+export function recordRecent(id: string): void {
   const next = [id, ...readRecent().filter((other) => other !== id)].slice(0, KEPT)
   writeStored(KEY, JSON.stringify(next))
-  return next
 }

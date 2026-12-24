@@ -57,7 +57,7 @@ final class Survey
                 'key' => $panel->key,
                 'name' => $panel->name,
                 'type' => $panel->type,
-                'url' => $panel->url,
+                'url' => $panel->shownAddress(),
                 'driver' => $panel->driver,
                 'unsupported' => $panel->unsupported,
                 'addable' => $panel->addable(),

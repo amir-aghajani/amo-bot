@@ -4,20 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Updates;
 
+use App\Core\Exceptions\ShopBusyException;
 use App\Core\Installation;
 use App\Core\Support\FileLock;
+use App\Core\Support\Files;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
-use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Updates\AppFolders;
+use App\Modules\Updates\GitHub;
 use App\Modules\Updates\Manifest;
 use App\Modules\Updates\Updater;
 use App\Modules\Updates\UpdateRun;
 use App\Modules\Updates\UpdateStep;
 use App\Modules\Updates\Workspace;
 use App\Modules\Users\Models\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\Support\FakeGitHub;
 use Tests\Support\FakeRelease;
@@ -46,6 +50,7 @@ final class UpdateApiTest extends UpdateTestCase
             'version' => $this->next,
             'published_at' => '2026-10-01T09:30:00+00:00',
             'notes' => "Faster checkouts.\n\n- A fix <b>here</b>",
+            'notes_cut' => false,
             'url' => "https://github.com/amir-aghajani/amo-bot/releases/tag/v{$this->next}",
         ], $update['latest'], 'the notes as plain text — the panel shows them as they are');
         self::assertTrue($update['available']);
@@ -95,15 +100,19 @@ final class UpdateApiTest extends UpdateTestCase
 
     public function testAnUpdateThatChangedNothingOfTheDatabaseIsTakenBack(): void
     {
-        $this->release()->publish($this->gitHub, $this->next);
+        // A file of the shop's version the release has not, and one of the release's the shop's version had not.
+        $this->place($this->folder, ['app/OnlyBefore.php' => 'the version before']);
+        $this->release()->publish($this->gitHub, $this->next, FakeRelease::files($this->next, ['app/OnlySince.php' => 'the release']));
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
         self::assertTrue($this->stepUntil('done')['run']['rollback']);
+        self::assertSame([false, true], [is_file("{$this->folder}/app/OnlyBefore.php"), is_file("{$this->folder}/app/OnlySince.php")]);
 
         $response = $this->postJson(self::SCREEN . '/rollback');
 
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         self::assertSame('rolled_back', $this->screen($response)['run']['step']);
-        self::assertSame([self::CURRENT, '# ' . self::CURRENT . "\n"], [$this->shopFile('app/marker.txt'), $this->shopFile('.htaccess')], 'the version it replaced in its place again');
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file: the version it replaced in its place again');
         self::assertSame(self::CURRENT, $this->service(Installation::class)->version());
         self::assertFileDoesNotExist($this->flag);
         self::assertDirectoryDoesNotExist("{$this->work}/previous/app", 'nothing kept aside any more');
@@ -120,12 +129,13 @@ final class UpdateApiTest extends UpdateTestCase
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
         self::assertTrue($this->stepUntil('done')['run']['rollback']);
         $this->place($this->folder, FakeRelease::files($this->later));
+        $before = $this->shop();
 
         self::assertFalse($this->screen($this->get(self::SCREEN))['run']['rollback'], 'not offered');
         $response = $this->postJson(self::SCREEN . '/rollback');
 
         self::assertSame([422, sprintf(Updater::NOT_THIS_VERSION, $this->later, $this->next)], [$response->getStatusCode(), $this->decode($response)['message']]);
-        self::assertSame($this->later, $this->shopFile('app/marker.txt'), 'the files put in place stay');
+        self::assertSame($before, $this->shop(), 'the files put in place stay');
         self::assertDirectoryExists("{$this->work}/previous/app", 'what the update replaced is still kept');
     }
 
@@ -161,12 +171,43 @@ final class UpdateApiTest extends UpdateTestCase
 
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $this->customer(['telegram_id' => 7001]);
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link() ?? throw new \LogicException('no link');
-        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), 7001));
+        $this->linkOwner(7001);
         $owner = $bridge(User::query()->where('telegram_id', 7001)->firstOrFail());
         self::assertSame('rolled_back', $owner->post('/system/update/rollback')['update']['run']['step'] ?? null);
         self::assertSame(self::CURRENT, $this->shopFile('app/marker.txt'), 'the owner\'s own linked account takes it back');
+    }
+
+    /**
+     * The rest of the update is an admin's as it is the owner's: one of the main shop's admins, from the bot, begins one
+     * and takes it to its end; an agent's bot's admin has no such address.
+     */
+    public function testAnAdminOfTheMainBotRunsAnUpdateAndAnAgentsNone(): void
+    {
+        $this->release()->publish($this->gitHub, $this->next);
+        $seats = $this->service(AdminSeats::class);
+        $before = $this->shop();
+
+        $agents = $this->agentBot();
+        $seat = CurrentBot::run($agents, fn() => $seats->of($this->admin(['telegram_id' => 5153])));
+        self::assertNotNull($seat);
+        $theirs = $this->service(PanelBridge::class)->for($seat);
+        foreach ([fn() => $theirs->get('/system/update'), fn() => $theirs->post('/system/update/start', ['version' => $this->next]), fn() => $theirs->post('/system/update/step')] as $ask) {
+            try {
+                $ask();
+                self::fail('an agent\'s bot\'s admin reached the update');
+            } catch (ApiRefusal $refusal) {
+                self::assertSame(404, $refusal->status);
+            }
+        }
+        self::assertSame($before, $this->shop());
+        self::assertSame([], $this->gitHub->calls(), 'nothing asked of GitHub for them');
+
+        $admin = $this->service(PanelBridge::class)->for($seats->of($this->admin(['telegram_id' => 5151])) ?? throw new \LogicException('no seat'));
+        self::assertSame('download', $admin->post('/system/update/start', ['version' => $this->next])['update']['run']['step'] ?? null);
+        for ($steps = 0; $steps < 50 && ($step ?? null) !== 'done'; $steps++) {
+            $step = $admin->post('/system/update/step')['update']['run']['step'] ?? null;
+        }
+        self::assertSame(['done', $this->next], [$step ?? null, $this->shopFile('app/marker.txt')]);
     }
 
     public function testAnUpdateThatChangedTheDatabaseIsTakenBackOnlyWithABackup(): void
@@ -174,10 +215,12 @@ final class UpdateApiTest extends UpdateTestCase
         $this->release()->publish($this->gitHub, $this->next, FakeRelease::files($this->next, ["database/upgrades/{$this->next}.php" => $this->upgrade()]));
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
         $this->stepUntil('done');
+        $installed = $this->shop();
 
         $response = $this->postJson(self::SCREEN . '/rollback');
 
         self::assertSame([422, Updater::DATABASE_CHANGED], [$response->getStatusCode(), $this->decode($response)['message']]);
+        self::assertSame($installed, $this->shop(), 'the release stays, whole');
         self::assertSame($this->next, $this->shopFile('app/marker.txt'));
     }
 
@@ -185,6 +228,7 @@ final class UpdateApiTest extends UpdateTestCase
     {
         $failing = '<?php return static function (): void { throw new RuntimeException("Duplicate column name \'badge\'"); };';
         $this->release()->publish($this->gitHub, $this->next, FakeRelease::files($this->next, ["database/upgrades/{$this->next}.php" => $failing]));
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
         $this->stepUntil('install');
 
@@ -192,7 +236,7 @@ final class UpdateApiTest extends UpdateTestCase
 
         self::assertSame(422, $response->getStatusCode());
         self::assertSame("به‌روزرسانی دیتابیس به نسخه {$this->next} انجام نشد: Duplicate column name 'badge'. فایل‌های برنامه به نسخه " . self::CURRENT . ' برگشت؛ دوباره امتحان کنید.', $this->decode($response)['message']);
-        self::assertSame([self::CURRENT, '# ' . self::CURRENT . "\n"], [$this->shopFile('app/marker.txt'), $this->shopFile('.htaccess')], 'the swap taken back');
+        self::assertSame($before, $this->shop(), 'the swap taken back, file by file');
         self::assertSame(self::CURRENT, $this->service(Installation::class)->version());
         self::assertFileDoesNotExist($this->flag, 'the shop open again');
 
@@ -280,9 +324,9 @@ final class UpdateApiTest extends UpdateTestCase
             $scheduler?->release();
         }
 
-        self::assertSame([409, Updater::SCHEDULER_BUSY], [$response->getStatusCode(), $this->decode($response)['message']]);
+        self::assertSame([409, ShopBusyException::SCHEDULER], [$response->getStatusCode(), $this->decode($response)['message']]);
         $run = $this->screen($this->get(self::SCREEN))['run'];
-        self::assertSame([self::CURRENT, self::OLDER, 'install', Updater::SCHEDULER_BUSY], [$run['version'], $run['from'], $run['step'], $run['error']]);
+        self::assertSame([self::CURRENT, self::OLDER, 'install', ShopBusyException::SCHEDULER], [$run['version'], $run['from'], $run['step'], $run['error']]);
         self::assertSame('done', $this->stepUntil('done')['run']['step'], 'once the run ended, the upgrades go');
         self::assertSame(self::CURRENT, $this->service(Installation::class)->version());
     }
@@ -294,6 +338,7 @@ final class UpdateApiTest extends UpdateTestCase
         $manifest = FakeRelease::manifest($this->next, $zip);
         // A hijacked account publishes a release of its own, signed with a key of its own.
         $this->gitHub->publish($this->next, ["amobot-{$this->next}.zip" => $zip, 'release.json' => $manifest, 'release.json.sig' => (new FakeRelease())->sign($manifest)]);
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
 
         $response = $this->postJson(self::SCREEN . '/step');
@@ -302,7 +347,59 @@ final class UpdateApiTest extends UpdateTestCase
         self::assertNotContains("GET https://github.com/amir-aghajani/amo-bot/releases/download/v{$this->next}/amobot-{$this->next}.zip", $this->gitHub->calls(), 'its zip never fetched');
         self::assertDirectoryDoesNotExist("{$this->work}/download", 'nothing unsigned kept');
         self::assertSame(['download', Manifest::UNSIGNED], [$this->screen($this->get(self::SCREEN))['run']['step'], $this->screen($this->get(self::SCREEN))['run']['error']]);
-        self::assertSame(self::CURRENT, $this->shopFile('app/marker.txt'));
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
+    }
+
+    /**
+     * A download the connection cut short — the manifest, its signature or the zip, at its first bytes or its last — is
+     * no file: refused as GitHub out of reach, nothing of it kept, the shop as it was; and the next try fetches it whole.
+     */
+    public function testADownloadCutShortIsRefusedWithTheShopAsItWasAndFetchedAgainByTheNextTry(): void
+    {
+        $zip = $this->release()->publish($this->gitHub, $this->next);
+        $before = $this->shop();
+        $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
+
+        foreach (['release.json' => 40, 'release.json.sig' => 20, "amobot-{$this->next}.zip" => strlen($zip) - 1] as $name => $bytes) {
+            foreach ([0, $bytes] as $came) {
+                $this->gitHub->breakOff($name, $came);
+
+                $response = $this->postJson(self::SCREEN . '/step');
+
+                self::assertSame([502, GitHub::UNREACHABLE], [$response->getStatusCode(), $this->decode($response)['message']], "{$name}, cut at {$came}");
+                self::assertSame([], Files::in("{$this->work}/download", prefix: $name === 'release.json' ? 'release.json.part' : $name), "{$name}, cut at {$came}: nothing of it kept");
+                $run = $this->screen($this->get(self::SCREEN))['run'];
+                self::assertSame(['download', GitHub::UNREACHABLE, true], [$run['step'], $run['error'], $run['cancel']], $name);
+                self::assertSame($before, $this->shop(), "{$name}: the shop as it was, file by file");
+            }
+        }
+
+        $this->gitHub->breakOff('release.json', null);
+        self::assertSame('done', $this->stepUntil('done')['run']['step'], 'the connection back, the same run goes on');
+        self::assertSame($this->next, $this->shopFile('app/marker.txt'));
+    }
+
+    /**
+     * Fewer bytes than the signed manifest says, in an answer that ends as if it were whole (a cache on the way kept half
+     * of it): not the zip that was signed.
+     */
+    public function testAZipShorterThanItsManifestSaysIsNeverUnpacked(): void
+    {
+        $zip = FakeRelease::zip($this->next, FakeRelease::files($this->next));
+        $manifest = FakeRelease::manifest($this->next, $zip);
+        $before = $this->shop();
+        foreach (['', substr($zip, 0, intdiv(strlen($zip), 2)), substr($zip, 0, -1)] as $short) {
+            $this->gitHub->publish($this->next, ["amobot-{$this->next}.zip" => $short, 'release.json' => $manifest, 'release.json.sig' => $this->release()->sign($manifest)]);
+            $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
+
+            $response = $this->postJson(self::SCREEN . '/step');
+
+            self::assertSame([422, Updater::ZIP_MISMATCH], [$response->getStatusCode(), $this->decode($response)['message']], strlen($short) . ' bytes of ' . strlen($zip));
+            self::assertFileDoesNotExist("{$this->work}/download/amobot-{$this->next}.zip");
+            self::assertDirectoryDoesNotExist("{$this->work}/{$this->next}", 'nothing unpacked');
+            self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
+            self::assertSame(200, $this->postJson(self::SCREEN . '/cancel')->getStatusCode());
+        }
     }
 
     public function testAZipOtherThanTheOneSignedIsNeverUnpacked(): void
@@ -312,12 +409,32 @@ final class UpdateApiTest extends UpdateTestCase
         // The same size, a byte of it another.
         $other = substr_replace($zip, chr(ord($zip[100]) ^ 1), 100, 1);
         $this->gitHub->publish($this->next, ["amobot-{$this->next}.zip" => $other, 'release.json' => $manifest, 'release.json.sig' => $this->release()->sign($manifest)]);
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
 
         $response = $this->postJson(self::SCREEN . '/step');
 
         self::assertSame([422, Updater::ZIP_MISMATCH], [$response->getStatusCode(), $this->decode($response)['message']]);
         self::assertFileDoesNotExist("{$this->work}/download/amobot-{$this->next}.zip");
+        self::assertDirectoryDoesNotExist("{$this->work}/{$this->next}", 'nothing unpacked');
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
+    }
+
+    public function testAZipChangedSinceItCameDownIsFetchedAgainByTheNextTry(): void
+    {
+        $this->release()->publish($this->gitHub, $this->next);
+        $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
+        $this->stepUntil('extract');
+        file_put_contents("{$this->work}/download/amobot-{$this->next}.zip", 'x', FILE_APPEND);
+        $before = $this->shop();
+
+        $response = $this->postJson(self::SCREEN . '/step');
+        self::assertSame([422, Updater::ZIP_MISMATCH], [$response->getStatusCode(), $this->decode($response)['message']]);
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
+
+        $again = $this->screen($this->postJson(self::SCREEN . '/step'))['run'];
+        self::assertSame(['download', null], [$again['step'], $again['error']]);
+        self::assertSame('preflight', $this->stepUntil('preflight')['run']['step']);
     }
 
     public function testAZipBiggerThanItsManifestSaysIsNotTakenWhole(): void
@@ -325,25 +442,47 @@ final class UpdateApiTest extends UpdateTestCase
         $zip = FakeRelease::zip($this->next, FakeRelease::files($this->next));
         $manifest = FakeRelease::manifest($this->next, $zip);
         $this->gitHub->publish($this->next, ["amobot-{$this->next}.zip" => $zip . str_repeat('x', 100000), 'release.json' => $manifest, 'release.json.sig' => $this->release()->sign($manifest)]);
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
 
         $response = $this->postJson(self::SCREEN . '/step');
 
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
         self::assertSame(422, $response->getStatusCode());
-        self::assertSame("فایل amobot-{$this->next}.zip بزرگ‌تر از چیزی است که این نسخه گفته؛ نصب نمی‌شود.", $this->decode($response)['message']);
-        self::assertSame([], glob("{$this->work}/download/amobot-{$this->next}.zip*") ?: [], 'not a byte of it kept');
+        self::assertSame("حجم فایل amobot-{$this->next}.zip از اندازه‌ای که باید باشد بیشتر است؛ نصب نمی‌شود.", $this->decode($response)['message']);
+        self::assertSame([], Files::in("{$this->work}/download", prefix: "amobot-{$this->next}.zip"), 'not a byte of it kept');
     }
 
-    public function testAFileGitHubSendsElsewhereIsNotFetched(): void
+    /** @return iterable<string, array{0: string, 1?: string}> Where the redirect sends a release's file, and over what */
+    public static function elsewhere(): iterable
+    {
+        yield 'another host' => ['downloads.example.com'];
+        yield 'a host that ends as GitHub\'s does' => ['evilgithubusercontent.com'];
+        yield 'GitHub\'s host as another\'s sub-domain' => ['release-assets.githubusercontent.com.evil.example'];
+        yield 'github.com as another\'s sub-domain' => ['github.com.evil.example'];
+        yield 'a sub-domain of github.com, which keeps no release' => ['pages.github.com'];
+        yield 'GitHub\'s host as the login of another' => ['release-assets.githubusercontent.com@evil.example'];
+        yield 'a login on GitHub\'s own' => ['someone@release-assets.githubusercontent.com'];
+        yield 'another port' => ['release-assets.githubusercontent.com:8443'];
+        yield 'in the clear' => ['release-assets.githubusercontent.com', 'http'];
+        yield 'this machine' => ['127.0.0.1'];
+        yield 'a cloud host\'s own address' => ['169.254.169.254', 'http'];
+        yield 'this machine, over IPv6' => ['[::1]'];
+    }
+
+    #[DataProvider('elsewhere')]
+    public function testAFileGitHubSendsElsewhereIsNotFetched(string $host, string $scheme = 'https'): void
     {
         $this->release()->publish($this->gitHub, $this->next);
-        $this->gitHub->storeOn('downloads.example.com');
+        $this->gitHub->storeOn($host, $scheme);
+        $before = $this->shop();
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
 
         $response = $this->postJson(self::SCREEN . '/step');
 
-        self::assertSame([422, 'GitHub فایل release.json را به آدرسی بیرون از خودش فرستاد؛ دانلود نشد.'], [$response->getStatusCode(), $this->decode($response)['message']]);
-        self::assertNotContains('GET https://downloads.example.com/github-production-release-asset/release.json?sig=x', $this->gitHub->calls());
+        self::assertSame([422, 'GitHub برای دانلود release.json آدرسی بیرون از خودش داد؛ فایل دانلود نشد.'], [$response->getStatusCode(), $this->decode($response)['message']]);
+        self::assertSame(['GET ' . FakeGitHub::API, "GET https://github.com/amir-aghajani/amo-bot/releases/download/v{$this->next}/release.json"], $this->gitHub->calls(), 'the redirect\'s address never asked');
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
     }
 
     public function testAHostTheReleaseOutgrowsIsSaidSoBeforeAnythingIsReplaced(): void
@@ -354,6 +493,7 @@ final class UpdateApiTest extends UpdateTestCase
             // A release of the host's PHP branch with holes the release names closed in a later one.
             [['php_minimums' => ['8.4' => '8.4.28']], 'حفره امنیتی دارد و نسخه ' . $this->next . ' روی آن نصب نمی‌شود؛ از تنظیمات هاست PHP را به 8.4.28 یا بالاتر ببرید.'],
         ];
+        $before = $this->shop();
         foreach ($needs as [$needs, $said]) {
             $zip = FakeRelease::zip($this->next, FakeRelease::files($this->next));
             $manifest = FakeRelease::manifest($this->next, $zip, $needs);
@@ -366,7 +506,7 @@ final class UpdateApiTest extends UpdateTestCase
 
             self::assertSame(422, $response->getStatusCode());
             self::assertStringContainsString($said, $this->decode($response)['message']);
-            self::assertSame(self::CURRENT, $this->shopFile('app/marker.txt'));
+            self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
         }
     }
 
@@ -380,7 +520,7 @@ final class UpdateApiTest extends UpdateTestCase
         self::assertSame([422, Updater::NO_KEY], [$start->getStatusCode(), $this->decode($start)['message']]);
 
         $this->release();
-        self::assertSame(sprintf('نسخه %s فایل‌های امضاشده‌ای را که به‌روزرسانی از داخل پنل لازم دارد ندارد؛ دستی به‌روز کنید (راهنمای Upgrading).', $this->next), $this->screen($this->get(self::SCREEN))['blocker'], 'a release without its signed files');
+        self::assertSame(sprintf('نسخه %s فایل‌های امضاشده لازم برای به‌روزرسانی از پنل را ندارد؛ دستی به‌روز کنید (راهنمای Upgrading).', $this->next), $this->screen($this->get(self::SCREEN))['blocker'], 'a release without its signed files');
 
         mkdir("{$this->folder}/.git");
         self::assertSame(Updater::CHECKOUT, $this->screen($this->get(self::SCREEN))['blocker'], 'a clone of the repository');
@@ -398,13 +538,21 @@ final class UpdateApiTest extends UpdateTestCase
         self::assertSame([409, Updater::UNDER_WAY], [$again->getStatusCode(), $this->decode($again)['message']]);
 
         // Another request works the update this moment.
+        $before = $this->shop();
         $lock = FileLock::take("{$this->work}/state.lock");
+        self::assertNotNull($lock);
         try {
-            $busy = $this->postJson(self::SCREEN . '/step');
-            self::assertSame([409, Workspace::BUSY], [$busy->getStatusCode(), $this->decode($busy)['message']]);
+            foreach (['step', 'cancel', 'rollback'] as $what) {
+                $busy = $this->postJson(self::SCREEN . "/{$what}");
+                self::assertSame([409, Workspace::BUSY], [$busy->getStatusCode(), $this->decode($busy)['message']], $what);
+            }
+            $busy = $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
+            self::assertSame([409, Workspace::BUSY], [$busy->getStatusCode(), $this->decode($busy)['message']], 'a second start at the same moment');
         } finally {
-            $lock?->release();
+            $lock->release();
         }
+        self::assertSame($before, $this->shop(), 'the shop as it was, file by file');
+        self::assertSame('download', $this->screen($this->get(self::SCREEN))['run']['step'], 'the run as it was');
     }
 
     public function testAnInstallWaitsForTheSchedulersRunAndDoesNotOutwaitIt(): void
@@ -412,16 +560,18 @@ final class UpdateApiTest extends UpdateTestCase
         $this->release()->publish($this->gitHub, $this->next);
         $this->postJson(self::SCREEN . '/start', ['version' => $this->next]);
         $this->stepUntil('install');
+        $before = $this->shop();
         $scheduler = FileLock::take($this->schedulerLock);
+        self::assertNotNull($scheduler);
 
         try {
             $response = $this->postJson(self::SCREEN . '/step');
         } finally {
-            $scheduler?->release();
+            $scheduler->release();
         }
 
-        self::assertSame([409, Updater::SCHEDULER_BUSY], [$response->getStatusCode(), $this->decode($response)['message']]);
-        self::assertSame(self::CURRENT, $this->shopFile('app/marker.txt'), 'nothing swapped');
+        self::assertSame([409, ShopBusyException::SCHEDULER], [$response->getStatusCode(), $this->decode($response)['message']]);
+        self::assertSame($before, $this->shop(), 'nothing swapped, nothing written');
         self::assertFileDoesNotExist($this->flag, 'the shop never held');
         self::assertSame('done', $this->stepUntil('done')['run']['step'], 'once it ended, the install goes');
     }

@@ -42,19 +42,19 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcv', 'show', $card->id), chat: self::OWNER));
         self::assertStringContainsString('نمایش به: <b>همه</b>', $this->said()[0]);
-        self::assertContains(Nav::to('pmcg', 'show', $card->id), $this->window(), 'its groups from its page');
+        self::assertContains(Nav::to('pmcg', 'show', $card->id), $this->windowButtons(), 'its groups from its page');
 
         $this->send($this->tap(Nav::to('pmcg', 'show', $card->id), chat: self::OWNER));
-        self::assertContains('✅ همه', $this->labels(), 'no group: everyone');
-        self::assertContains('◻️ VIP · ۱ نفر', $this->labels());
+        self::assertContains('✅ همه', $this->windowLabels(), 'no group: everyone');
+        self::assertContains('◻️ VIP · ۱ نفر', $this->windowLabels());
         self::assertStringContainsString(PaymentWords::FOR_GROUPS, $this->said()[0], 'the rule, under the switches');
-        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), $this->window(), 'the switch carries what it sets');
+        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), $this->windowButtons(), 'the switch carries what it sets');
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), chat: self::OWNER));
         self::assertSame([$vip->id], $this->groupsOf($card), 'saved through the method\'s PUT, its group_ids');
         self::assertSame('✅ «VIP» اضافه شد', $this->popup());
-        self::assertContains('✅ VIP · ۱ نفر', $this->labels());
-        self::assertContains('همه', $this->labels(), '«همه» no longer picked');
+        self::assertContains('✅ VIP · ۱ نفر', $this->windowLabels());
+        self::assertContains('همه', $this->windowLabels(), '«همه» no longer picked');
         self::assertStringContainsString('فقط مشتری‌های گروه «VIP» این کارت را می‌بینند.', $this->said()[0]);
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), chat: self::OWNER));
@@ -65,21 +65,21 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmcv', 'show', $card->id), chat: self::OWNER));
         self::assertStringContainsString('نمایش به: <b>VIP، طلایی</b>', $this->said()[0]);
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
-        self::assertStringContainsString('⚠️ همه کارت‌های فعال فقط برای گروه‌اند', $this->said()[0], 'every card on limited to groups: warned');
-        self::assertContains(Nav::to('pmcv', 'show', $card->id), $this->window());
-        self::assertNotEmpty(array_filter($this->labels(), static fn(string $label): bool => str_contains($label, '👫 ۲ گروه')), 'its row says it is limited');
+        self::assertStringContainsString('⚠️ همه کارت‌های فعال مخصوص گروه‌ها هستند', $this->said()[0], 'every card on limited to groups: warned');
+        self::assertContains(Nav::to('pmcv', 'show', $card->id), $this->windowButtons());
+        self::assertNotEmpty(array_filter($this->windowLabels(), static fn(string $label): bool => str_contains($label, '👫 ۲ گروه')), 'its row says it is limited');
         $this->send($this->tap(Nav::to('pmv', 'show', $method->id), chat: self::OWNER));
-        self::assertStringContainsString('⚠️ همه کارت‌های فعال فقط برای گروه‌اند', $this->said()[0], 'on the method too');
+        self::assertStringContainsString('⚠️ همه کارت‌های فعال مخصوص گروه‌ها هستند', $this->said()[0], 'on the method too');
         self::assertStringContainsString('👫 VIP، طلایی', $this->said()[0], 'its card\'s line names them');
         $this->send($this->tap(Nav::to('pm'), chat: self::OWNER));
-        self::assertContains('🟢 کارت به کارت (ملت) · ۱ کارت', $this->labels(), 'offered to some: not the chip of a method offered to nobody');
+        self::assertContains('🟢 کارت به کارت (ملت) · ۱ کارت', $this->windowLabels(), 'offered to some: not the chip of a method offered to nobody');
 
         $this->send($this->tap(Nav::to('pmcg', 'all', $card->id), chat: self::OWNER));
         self::assertSame([], $this->groupsOf($card), '«همه» sends no group');
         self::assertSame('✅ کارت به همه نشان داده می‌شود', $this->popup());
-        self::assertContains('✅ همه', $this->labels());
+        self::assertContains('✅ همه', $this->windowLabels());
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
-        self::assertStringNotContainsString('فقط برای گروه‌اند', $this->said()[0]);
+        self::assertStringNotContainsString('مخصوص گروه‌ها هستند', $this->said()[0]);
     }
 
     public function testUntickingTheLastGroupOfACardOnIsAskedFirstAndAnotherCardForEveryoneLiftsTheWarning(): void
@@ -91,26 +91,26 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $other = $this->paymentCard($method);
 
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
-        self::assertStringNotContainsString('فقط برای گروه‌اند', $this->said()[0], 'a card for everyone is on');
+        self::assertStringNotContainsString('مخصوص گروه‌ها هستند', $this->said()[0], 'a card for everyone is on');
         $this->send($this->tap(Nav::to('pmcv', 'on', $other->id, 0), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
-        self::assertStringContainsString('فقط برای گروه‌اند', $this->said()[0], 'it switched off: only the group\'s card is on');
+        self::assertStringContainsString('مخصوص گروه‌ها هستند', $this->said()[0], 'it switched off: only the group\'s card is on');
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $vip->id, 0), chat: self::OWNER));
         self::assertSame([$vip->id], $this->groupsOf($card), 'the last group of a card on: asked first, nothing saved');
-        self::assertStringContainsString('کارت برای همه شود؟', $this->said()[0]);
+        self::assertStringContainsString('این کارت به همه نشان داده شود؟', $this->said()[0]);
         self::assertStringContainsString('«VIP» تنها گروه این کارت است', $this->said()[0]);
-        self::assertContains(Nav::to('pmcg', 'tgy', $card->id, $vip->id), $this->window());
-        self::assertContains(Nav::to('pmcg', 'show', $card->id), $this->window(), 'a way back to the groups');
+        self::assertContains(Nav::to('pmcg', 'tgy', $card->id, $vip->id), $this->windowButtons());
+        self::assertContains(Nav::to('pmcg', 'show', $card->id), $this->windowButtons(), 'a way back to the groups');
         $this->send($this->tap(Nav::to('pmcg', 'show', $card->id), chat: self::OWNER));
         self::assertSame([$vip->id], $this->groupsOf($card), 'gone back: still the group\'s');
-        self::assertContains('✅ VIP · ۰ نفر', $this->labels());
+        self::assertContains('✅ VIP · ۰ نفر', $this->windowLabels());
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $vip->id, 0), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcg', 'tgy', $card->id, $vip->id), chat: self::OWNER));
         self::assertSame([], $this->groupsOf($card));
         self::assertSame('◻️ «VIP» برداشته شد؛ کارت به همه نشان داده می‌شود', $this->popup());
-        self::assertContains('✅ همه', $this->labels());
+        self::assertContains('✅ همه', $this->windowLabels());
         $this->send($this->tap(Nav::to('pmcg', 'tgy', $card->id, $vip->id), chat: self::OWNER));
         self::assertSame([], $this->groupsOf($card), 'a stale yes changes nothing');
     }
@@ -132,7 +132,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $vip->id, 0), chat: self::OWNER));
         self::assertSame([], $this->groupsOf($card), 'a card off: unticked at once, shown to nobody yet');
         self::assertSame('◻️ «VIP» برداشته شد؛ کارت برای همه است', $this->popup(), 'for everyone, not shown to them');
-        self::assertContains('▶️ فعال کردن برای همه', $this->labels());
+        self::assertContains('▶️ فعال کردن برای همه', $this->windowLabels());
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcg', 'all', $card->id), chat: self::OWNER));
@@ -168,7 +168,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         self::assertStringContainsString('⚠️ ' . $warning, $this->said()[0], 'on the method');
         $this->send($this->tap(Nav::to('pm'), chat: self::OWNER));
         self::assertStringContainsString('⚠️ کارت به کارت (ملت): ' . $warning, $this->said()[0], 'on the methods\' list');
-        self::assertContains('🟢 کارت به کارت (ملت) · ۲ کارت', $this->labels(), 'offered to some: its chip stays');
+        self::assertContains('🟢 کارت به کارت (ملت) · ۲ کارت', $this->windowLabels(), 'offered to some: its chip stays');
 
         $this->cardPayment($this->topUpOrder($customer, '100000'), $method, ['card_id' => $limited->id]);
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
@@ -186,8 +186,8 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         PaymentCard::query()->where('payment_method_id', $method->id)->sole()->groups()->attach($this->customerGroup('VIP')->id);
 
         $this->send($this->tap(Nav::to('pm'), chat: self::OWNER));
-        self::assertStringContainsString('⚠️ کارت به کارت (ملت): همه کارت‌های فعال فقط برای گروه‌اند', $this->said()[0]);
-        self::assertContains('🟢 کارت به کارت (ملت) · ۱ کارت', $this->labels(), 'not the chip of a method offered to nobody');
+        self::assertStringContainsString('⚠️ کارت به کارت (ملت): همه کارت‌های فعال مخصوص گروه‌ها هستند', $this->said()[0]);
+        self::assertContains('🟢 کارت به کارت (ملت) · ۱ کارت', $this->windowLabels(), 'not the chip of a method offered to nobody');
     }
 
     public function testACardsGroupsSurviveEveryOtherChangeOfTheMethodsCards(): void
@@ -222,16 +222,16 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcg', 'show', $card->id), chat: self::OWNER));
         self::assertStringContainsString('هنوز گروهی نساخته‌اید', $this->said()[0]);
-        self::assertContains(Nav::to('ug'), $this->window(), 'the way to the groups');
-        self::assertNotContains(Nav::to('pmcg', 'all', $card->id), $this->window(), 'no empty picker');
+        self::assertContains(Nav::to('ug'), $this->windowButtons(), 'the way to the groups');
+        self::assertNotContains(Nav::to('pmcg', 'all', $card->id), $this->windowButtons(), 'no empty picker');
 
         $groups = array_map(fn(int $n): CustomerGroup => $this->customerGroup('گروه ' . $n), range(1, 45));
         $this->send($this->tap(Nav::to('pmcg', 'show', $card->id), chat: self::OWNER));
-        self::assertLessThan(100, count($this->window()));
-        self::assertContains(Nav::to('pmcg', 'pg', $card->id, 2), $this->window(), 'the next page');
+        self::assertLessThan(100, count($this->windowButtons()));
+        self::assertContains(Nav::to('pmcg', 'pg', $card->id, 2), $this->windowButtons(), 'the next page');
         $this->send($this->tap(Nav::to('pmcg', 'pg', $card->id, 2), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $groups[44]->id, 1), chat: self::OWNER));
-        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $groups[44]->id, 0), $this->window(), 'still on the page it was ticked on');
+        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $groups[44]->id, 0), $this->windowButtons(), 'still on the page it was ticked on');
         $this->send($this->tap(Nav::to('pmcg', 'pg', $card->id, 1), chat: self::OWNER));
         self::assertStringContainsString('در صفحه‌های دیگر: گروه 45', $this->said()[0], 'a group ticked on another page named');
     }
@@ -246,14 +246,14 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcg', 'show', $card->id), chat: self::OWNER));
-        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), $this->window());
+        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), $this->windowButtons());
         $gold->delete();
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), chat: self::OWNER));
         self::assertSame([$vip->id], $this->groupsOf($card), 'refused by the panel: the card as it was');
         self::assertStringStartsWith('<b>⚠️ کارت ۱: یکی از گروه‌های این کارت پیدا نشد', $this->said()[0], 'the refusal over the picker, not a popup alone');
-        self::assertNotContains(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), $this->window(), 'the dead switch gone');
-        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 0), $this->window(), 'the groups as they are now');
+        self::assertNotContains(Nav::to('pmcg', 'tg', $card->id, $gold->id, 1), $this->windowButtons(), 'the dead switch gone');
+        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 0), $this->windowButtons(), 'the groups as they are now');
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $card->id, $gold->id, 0), chat: self::OWNER));
         self::assertSame('◻️ «گروه حذف‌شده» برداشته شد', $this->popup(), 'a stale switch of a deleted group named as one, not «»');
@@ -268,29 +268,29 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->addCard('6037991100002223');
         self::assertStringContainsString(PaymentCardFormScreen::MADE_OFF, $this->said()[0], 'said before it is made');
-        self::assertEmpty(array_filter($this->window(), static fn(string $data): bool => str_starts_with($data, Nav::to('pmcn', 't'))), 'no switch of its own');
+        self::assertEmpty(array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, Nav::to('pmcn', 't'))), 'no switch of its own');
 
         $this->send($this->tap(Nav::to('pmcn', 'save'), chat: self::OWNER));
         $new = PaymentCard::query()->where('number', '6037991100002223')->sole();
         self::assertFalse($new->enabled, 'made off: shown to no one before its groups are picked');
         self::assertSame([], $this->groupsOf($new));
         self::assertSame('⏸ کارت غیرفعال اضافه شد؛ گروه‌هایش را انتخاب کنید و بعد فعالش کنید', $this->popup());
-        self::assertContains(Nav::to('pmcg', 'tg', $new->id, $vip->id, 1), $this->window(), 'its groups opened at once');
+        self::assertContains(Nav::to('pmcg', 'tg', $new->id, $vip->id, 1), $this->windowButtons(), 'its groups opened at once');
         self::assertStringContainsString('⏸ این کارت غیرفعال است و به هیچ پرداختی نشان داده نمی‌شود', $this->said()[0]);
         self::assertStringContainsString('فعال که شود، همه مشتری‌ها این کارت را می‌بینند', $this->said()[0], 'off: who will see it, not who does');
-        self::assertContains('▶️ فعال کردن برای همه', $this->labels(), 'no group ticked: switched on for everyone');
+        self::assertContains('▶️ فعال کردن برای همه', $this->windowLabels(), 'no group ticked: switched on for everyone');
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $new->id, $vip->id, 1), chat: self::OWNER));
         self::assertFalse($new->refresh()->enabled, 'ticking keeps it off');
-        self::assertContains('▶️ فعال کردن کارت', $this->labels());
-        self::assertContains(Nav::to('pmcv', 'on', $new->id, 1, 1), $this->window(), 'its switch says a group was picked');
+        self::assertContains('▶️ فعال کردن کارت', $this->windowLabels());
+        self::assertContains(Nav::to('pmcv', 'on', $new->id, 1, 1), $this->windowButtons(), 'its switch says a group was picked');
 
         // Another admin unticks it meanwhile (off: not asked): the switch does not make it everyone's unasked.
         $new->groups()->detach($vip->id);
         $this->send($this->tap(Nav::to('pmcv', 'on', $new->id, 1, 1), chat: self::OWNER));
         self::assertFalse($new->refresh()->enabled, 'left off');
         self::assertSame('⚠️ گروه‌های این کارت عوض شده و حالا برای همه است؛ دوباره نگاه کنید.', $this->popup());
-        self::assertContains('▶️ فعال کردن برای همه', $this->labels(), 'its groups shown again, the switch saying for everyone');
+        self::assertContains('▶️ فعال کردن برای همه', $this->windowLabels(), 'its groups shown again, the switch saying for everyone');
 
         $this->send($this->tap(Nav::to('pmcg', 'tg', $new->id, $vip->id, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcv', 'on', $new->id, 1, 1), chat: self::OWNER));
@@ -315,8 +315,8 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         self::assertSame('⏸ کارت غیرفعال اضافه شد؛ گروه‌هایش را انتخاب کنید و بعد فعالش کنید', $this->popup());
         self::assertStringContainsString('هنوز گروهی نساخته‌اید', $this->said()[0], 'its groups opened: none left');
         self::assertStringContainsString('⏸ این کارت غیرفعال است', $this->said()[0]);
-        self::assertContains(Nav::to('pmcv', 'on', $new->id, 1), $this->window(), 'switched on from there, for everyone');
-        self::assertContains('▶️ فعال کردن برای همه', $this->labels());
+        self::assertContains(Nav::to('pmcv', 'on', $new->id, 1), $this->windowButtons(), 'switched on from there, for everyone');
+        self::assertContains('▶️ فعال کردن برای همه', $this->windowLabels());
     }
 
     public function testANewCardMethodToldItsCardIsMadeOffKeepsItOffWhenEveryGroupIsDeletedBeforeItIsMade(): void
@@ -338,7 +338,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmf', 'save'), chat: self::OWNER));
         $card = PaymentCard::query()->where('number', '6037997700001119')->sole();
         self::assertFalse($card->enabled, 'its first card made off, as the form said');
-        self::assertContains(Nav::to('pmcv', 'on', $card->id, 1), $this->window());
+        self::assertContains(Nav::to('pmcv', 'on', $card->id, 1), $this->windowButtons());
     }
 
     public function testANewCardInAShopWithoutGroupsIsAddedOnAsBefore(): void
@@ -348,13 +348,13 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
         $this->addCard('6037991100002223');
         self::assertStringNotContainsString(PaymentCardFormScreen::MADE_OFF, $this->said()[0]);
-        self::assertNotEmpty(array_filter($this->window(), static fn(string $data): bool => str_starts_with($data, Nav::to('pmcn', 't'))), 'its switch, on by default');
+        self::assertNotEmpty(array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, Nav::to('pmcn', 't'))), 'its switch, on by default');
 
         $this->send($this->tap(Nav::to('pmcn', 'save'), chat: self::OWNER));
         $new = PaymentCard::query()->where('number', '6037991100002223')->sole();
         self::assertTrue($new->enabled);
         self::assertSame('✅ کارت اضافه شد', $this->popup());
-        self::assertContains(Nav::to('pmcv', 'show', $new->id), $this->window(), 'back on the method\'s cards');
+        self::assertContains(Nav::to('pmcv', 'show', $new->id), $this->windowButtons(), 'back on the method\'s cards');
     }
 
     public function testANewCardMethodWhileTheShopHasGroupsHasItsFirstCardMadeOff(): void
@@ -375,7 +375,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmf', 'save'), chat: self::OWNER));
         $card = PaymentCard::query()->where('number', '6037997700001119')->sole();
         self::assertFalse($card->enabled, 'its first card made off');
-        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), $this->window(), 'its groups opened at once');
+        self::assertContains(Nav::to('pmcg', 'tg', $card->id, $vip->id, 1), $this->windowButtons(), 'its groups opened at once');
     }
 
     public function testACardsRowKeepsItsCapShareAndItsGroupsWhole(): void
@@ -388,7 +388,7 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $named->groups()->attach($vip->id);
 
         $this->send($this->tap(Nav::to('pmc', 'show', $method->id), chat: self::OWNER));
-        $row = fn(string $digits): string => array_values(array_filter($this->labels(), static fn(string $label): bool => str_contains($label, $digits)))[0] ?? '';
+        $row = fn(string $digits): string => array_values(array_filter($this->windowLabels(), static fn(string $label): bool => str_contains($label, $digits)))[0] ?? '';
         self::assertSame(Button::LABEL_MOST, mb_strlen($row('1234')), 'as long as a button takes, no longer');
         self::assertStringEndsWith('امروز ۰٪ سقف · 👫 ۱ گروه', $row('1234'), 'the day\'s share whole, the group counted where its name would leave the holder too little');
         self::assertStringContainsString(' · محمدحسین ع… · ', $row('1234'), 'the holder cut instead');
@@ -403,18 +403,6 @@ final class OwnerPaymentCardGroupsTest extends BotTestCase
         $this->send($this->message('Ali', chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmcn', 's', 2), chat: self::OWNER));
         $this->send($this->message('۳۰۰ هزار تومان', chat: self::OWNER));
-    }
-
-    /** @return list<string> The window's buttons' labels, as the last screen drew them (a popup's answer before it). */
-    private function labels(): array
-    {
-        return $this->buttonLabels($this->buttonsCall());
-    }
-
-    /** @return list<string> The window's buttons, as the last screen drew them. */
-    private function window(): array
-    {
-        return $this->callbacks($this->buttonsCall());
     }
 
     /**

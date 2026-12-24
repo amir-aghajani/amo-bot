@@ -1,0 +1,40 @@
+{
+  "about": "How a bot text is read: TelegramHtml, PremiumText and EmojiMap (app/Modules/Telegram) and the panels' lib/bot-texts (resources/panel/src/lib/bot-texts) must read each alike. `shows`: what the customer sees of an HTML wording. `one`: whether the text is one emoji, no word or sign; `drawn`: whether that one is drawn as an emoji (null where it is none); `leading`: the emoji a name of that text starts with.",
+  "shows": [
+    { "html": "<b>سلام</b> &lt;", "text": "سلام <" },
+    { "html": "&lt&#65&#x42; &nbsp;", "text": "<AB &nbsp;" },
+    { "html": "&#55357; &#0; &constructor;", "text": "&#55357; &#0; &constructor;" },
+    { "html": "<a href=\"https://x.test/?a=1>2\">لینک</a>", "text": "لینک" },
+    { "html": "کمتر از < ۵ و <b", "text": "کمتر از < ۵ و " },
+    { "html": "سلام <a href=\"https://x.test/>و بقیه</a>", "text": "سلام " },
+    { "html": "سلام <a href='https://x.test/>و بقیه</a>", "text": "سلام " }
+  ],
+  "emoji": [
+    { "text": "👍", "one": true, "drawn": true, "leading": "👍" },
+    { "text": "👍🏽", "one": true, "drawn": true, "leading": "👍🏽" },
+    { "text": "👨‍💻", "one": true, "drawn": true, "leading": "👨‍💻" },
+    { "text": "🇮🇷", "one": true, "drawn": true, "leading": "🇮🇷" },
+    { "text": "1️⃣", "one": true, "drawn": true, "leading": "1️⃣" },
+    { "text": "1\u20E3", "one": true, "drawn": true, "leading": "1\u20E3" },
+    { "text": "ℹ️", "one": true, "drawn": true, "leading": "ℹ️" },
+    { "text": "❤", "one": true, "drawn": true, "leading": "❤" },
+    { "text": "©", "one": true, "drawn": true, "leading": "©" },
+    { "text": "⬅️", "one": true, "drawn": true, "leading": "⬅️" },
+    { "text": "━", "one": true, "drawn": false, "leading": "━" },
+    { "text": "★", "one": true, "drawn": false, "leading": "★" },
+    { "text": "№", "one": true, "drawn": false, "leading": "№" },
+    { "text": "✅\uFEFF", "one": true, "drawn": true, "leading": "✅" },
+    { "text": "❤\u0085", "one": false, "drawn": null, "leading": "❤" },
+    { "text": "❤\u180E", "one": false, "drawn": null, "leading": "❤" },
+    { "text": "👍\u00A0", "one": false, "drawn": null, "leading": "👍" },
+    { "text": "👍 👍", "one": false, "drawn": null, "leading": "👍" },
+    { "text": "a👍", "one": false, "drawn": null, "leading": null },
+    { "text": "→", "one": false, "drawn": null, "leading": null },
+    { "text": "+", "one": false, "drawn": null, "leading": null },
+    { "text": "۱", "one": false, "drawn": null, "leading": null },
+    { "text": "&", "one": false, "drawn": null, "leading": null },
+    { "text": "🔥🔥 داغ", "one": false, "drawn": null, "leading": "🔥" },
+    { "text": "طلایی 🔥", "one": false, "drawn": null, "leading": null },
+    { "text": "", "one": false, "drawn": null, "leading": null }
+  ]
+}

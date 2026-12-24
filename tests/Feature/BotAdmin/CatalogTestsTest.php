@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Subscriptions\Models\TestAccount;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\Traffic;
@@ -89,12 +91,12 @@ final class CatalogTestsTest extends BotTestCase
         $test = TestAccount::query()->create(['user_id' => $ali->id, 'server_id' => $server->id, 'traffic_bytes' => 1, 'duration_hours' => 1, 'on_hold' => true, 'issued_at' => now()]);
 
         $this->tapAs(Nav::to('ts'));
-        self::assertContains(Nav::to('tss', 'e', 0, 1), $this->callbacks(0), 'the switch a tap from the warning');
-        $this->tapAs(Nav::to('tss', 'e', 0, 1));
+        self::assertContains(Nav::to('tss', 'e', 'test_enabled', 1), $this->callbacks(0), 'the switch a tap from the warning');
+        $this->tapAs(Nav::to('tss', 'e', 'test_enabled', 1));
         self::assertTrue($this->setting('test_enabled'));
 
         $this->tapAs(Nav::to('ts'));
-        self::assertNotContains(Nav::to('tss', 'e', 0, 1), $this->callbacks(0), 'nothing to fix: no switch offered');
+        self::assertNotContains(Nav::to('tss', 'e', 'test_enabled', 1), $this->callbacks(0), 'nothing to fix: no switch offered');
         $this->tapAs(Nav::to('tsv', 'show', $test->id));
         self::assertContains(Nav::to('ts', 'user', $ali->id), $this->callbacks(0), 'the customer\'s other tests');
         self::assertContains(Nav::to('usv', 'show', $ali->id), $this->callbacks(0), 'the customer\'s own page');
@@ -122,14 +124,20 @@ final class CatalogTestsTest extends BotTestCase
         $this->tapAs(Nav::to('tss'));
         self::assertStringContainsString('فاصله حذف', $this->said()[0], 'the clean-up\'s numbers while it is on');
 
-        $this->tapAs(Nav::to('tss', 'e', 0, 1));
+        $this->tapAs(Nav::to('tss', 'e', 'test_enabled', 1));
         self::assertTrue($this->setting('test_enabled'));
 
-        $this->tapAs(Nav::to('tss', 'e', 1));
+        $this->tapAs(Nav::to('tss', 'e', 'test_per_user'));
         $this->send($this->message('۳', chat: self::OWNER));
         self::assertSame(3, $this->setting('test_per_user'));
+        $this->tapAs(Nav::to('tss', 'e', 'test_per_user'));
+        foreach (['0', '-5', '1e1', '۱٬۵', '1.5', '101'] as $typed) {
+            $this->sayAs($typed);
+            self::assertStringStartsWith('<b>⚠️ ', $this->said()[0], "«{$typed}»: refused over the question");
+            self::assertSame(3, $this->setting('test_per_user'), "«{$typed}»: nothing kept");
+        }
 
-        $this->tapAs(Nav::to('tss', 'e', 5, 0));
+        $this->tapAs(Nav::to('tss', 'e', 'test_cleanup', 0));
         self::assertFalse($this->setting('test_cleanup'));
         self::assertStringNotContainsString('فاصله حذف', $this->said()[0], 'hidden with the clean-up off');
     }
@@ -146,8 +154,8 @@ final class CatalogTestsTest extends BotTestCase
 
         $this->tapAs(Nav::to('tsrv', 'srv', $server->id));
         self::assertStringContainsString('«آلمان»', $this->said()[0]);
-        $this->tapAs(Nav::to('tsrv', 'e', 0, 1));
-        $this->tapAs(Nav::to('tsrv', 'e', 1));
+        $this->tapAs(Nav::to('tsrv', 'e', 'test_enabled', 1));
+        $this->tapAs(Nav::to('tsrv', 'e', 'test_traffic_mb'));
         $this->send($this->message('۱۰۲۴', chat: self::OWNER));
 
         $server->refresh();
@@ -163,8 +171,32 @@ final class CatalogTestsTest extends BotTestCase
         $this->send($this->tap(Nav::to('hs'), chat: 7100));
         self::assertContains(Nav::to('ts'), $this->callbacks(0), 'the tests, on the shop\'s menu');
 
-        $this->send($this->tap(Nav::to('tss', 'e', 0, 1), chat: 7100));
+        $this->send($this->tap(Nav::to('tss', 'e', 'test_enabled', 1), chat: 7100));
         self::assertTrue($this->setting('test_enabled'), 'switched on through the panel\'s route');
+    }
+
+    public function testAnAgentSetsNoServersTermsAndReadsNoTestOfTheMainShop(): void
+    {
+        $server = $this->sellingServer();
+        $ali = $this->customer(['first_name' => 'Ali']);
+        $test = TestAccount::query()->create(['user_id' => $ali->id, 'server_id' => $server->id, 'traffic_bytes' => 1, 'duration_hours' => 1, 'on_hold' => true, 'issued_at' => now()]);
+        $bot = $this->agentBot();
+
+        foreach ([Nav::to('tsrv', 'srv', $server->id), Nav::to('tsrv', 'e', 'test_enabled', 1)] as $forged) {
+            $this->sendTo($bot, $this->tap($forged, chat: self::AGENT_TELEGRAM_ID));
+            self::assertStringContainsString(Words::OLD_BUTTON, $this->lastSaid(), "{$forged}: the owner's");
+        }
+        self::assertFalse($server->refresh()->test_enabled);
+
+        $this->sendTo($bot, $this->tap(Nav::to('ts'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertNotContains(Nav::to('tsv', 'show', $test->id), $this->callbacks($this->windowCall()));
+        $this->sendTo($bot, $this->tap(Nav::to('tsv', 'show', $test->id), chat: self::AGENT_TELEGRAM_ID));
+        self::assertStringNotContainsString('Ali', implode("\n", $this->said()), 'nor by a button that names it');
+
+        // Their shop's own switch is theirs, and only theirs.
+        $this->sendTo($bot, $this->tap(Nav::to('tss', 'e', 'test_enabled', 1), chat: self::AGENT_TELEGRAM_ID));
+        self::assertTrue(CurrentBot::run($bot, fn(): mixed => $this->setting('test_enabled')));
+        self::assertFalse($this->setting('test_enabled'), 'the main shop\'s untouched');
     }
 
     private function setting(string $name): mixed

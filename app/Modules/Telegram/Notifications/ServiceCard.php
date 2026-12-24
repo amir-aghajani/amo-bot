@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Notifications;
 
-use App\Modules\Orders\Enums\OrderFailure;
+use App\Modules\Catalog\Models\Plan;
+use App\Modules\Metering\Enums\MeterState;
+use App\Modules\Metering\Services\Meter;
+use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Models\Payment;
 use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\ConfigLinks;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\DTO\Deliverable;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
@@ -23,26 +29,30 @@ use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\BotSettings;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
+use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Qr\QrCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
+use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Telegram\Texts\TelegramHtml;
+use App\Support\Money;
 use App\Support\Persian;
 use GuzzleHttp\Psr7\Utils;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
  * A service as the bot shows it: the values every service text is filled with, the QR card of its link with the text as
- * caption, and its configs. What the customer is handed follows its server's «تحویل سرویس» (Subscription::deliverable()):
- * deliver() is the one place a service goes out (a delivery, a new link, a move, a test) — the link's card, its configs
- * or its username and password in messages of their own (never in a caption), or the card and them —; send() sends the
- * card and show() puts it in place of a tapped message. The card is used when the setting is on, GD can draw it and the
- * text fits a caption; otherwise — or when Telegram will not take the card — the text goes alone: a missing picture never
- * costs the customer their link.
+ * caption, and its configs — listed a button each, and one at a time with its own QR card. What the customer is handed
+ * follows its server's «تحویل سرویس» (Subscription::deliverable()): deliver() is the one place a service goes out (a
+ * delivery, a new link, a move, a test) — the link's card, its configs or its username and password in messages of their
+ * own (never in a caption), or the card and them —; send() sends the card and show() puts it in place of a tapped
+ * message. The card is used when the setting is on, GD can draw it and the text fits a caption; otherwise — or when
+ * Telegram will not take the card — the text goes alone: a missing picture never costs the customer their link.
  */
 final class ServiceCard
 {
@@ -76,22 +86,30 @@ final class ServiceCard
         private readonly BotTexts $texts,
         private readonly ProviderRegistry $providers,
         private readonly LoggerInterface $logger,
+        private readonly PriceDisplay $prices,
+        private readonly Buttons $buttons,
+        private readonly MeteringSettings $metering,
+        private readonly GiftLines $gifts,
+        private readonly ContainerInterface $container,
     ) {}
 
     /**
      * What every text about one service is filled with — the service by its client name, the username the panel knows it
      * by and support asks for (the customer's own name for it is for the screens they open, Subscription::shownAs(), never
-     * a card's line to copy); a free test, which has no plan, is named as one, a service its
-     * customer built as one, and one added by its link and not renewed on a plan as having none. Its end says its traffic
-     * ran out, in place of the days left, once it did (Messages::expiry()). The link is the subscription link the customer
-     * is handed (Subscription::deliverable()) — '' when its server delivers no link —, never the configs nor the username
-     * and password: those go into texts of their own (`%configs%`, `%credentials%`: delivery()).
+     * a card's line to copy); a free test, which has no plan, is named as one, a service its customer built as one, and
+     * one added by its link and not renewed on a plan as having none. Its end says its traffic ran out, in place of the
+     * days left, once it did (Messages::expiry()). One the wallet pays as it is used has no quota and no end, and is
+     * never said to be «نامحدود». The link is the subscription link the customer is handed (Subscription::deliverable())
+     * — '' when its server delivers no link —, never the configs nor the username and password: those go into texts of
+     * their own (`%configs%`, `%credentials%`: delivery()).
      *
-     * @return array{client: string, plan: string|Html|PremiumText, server: PremiumText, duration: string, expires: string, traffic: string, remaining: string, subscription: string}
+     * @return array{client: string, plan: string|Html|PremiumText, server: PremiumText, duration: string|Html, expires: string|Html, traffic: string|Html, remaining: string|Html, subscription: string}
      */
     public function values(Subscription $subscription): array
     {
         $remaining = $subscription->remainingBytes();
+        $metered = $subscription->isMetered() ? $this->texts->part(BotText::ServiceUsageTraffic) : null;
+        $term = $subscription->isMetered() ? $this->texts->part(BotText::ServiceUsageTerm) : null;
 
         return [
             'client' => $subscription->remote_name,
@@ -104,10 +122,10 @@ final class ServiceCard
                 default => $this->texts->part(BotText::NoPlanName),
             },
             'server' => PremiumText::server($subscription->server),
-            'duration' => Messages::duration($subscription->duration_hours),
-            'expires' => Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
-            'traffic' => Messages::traffic($subscription->traffic_limit_bytes),
-            'remaining' => $remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining),
+            'duration' => $term ?? Messages::duration($subscription->duration_hours),
+            'expires' => $term ?? Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
+            'traffic' => $metered ?? Messages::traffic($subscription->traffic_limit_bytes),
+            'remaining' => $metered ?? ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining)),
             'subscription' => $subscription->deliverable()->link ?? '',
         ];
     }
@@ -212,10 +230,97 @@ final class ServiceCard
     }
 
     /**
-     * The service's configs in place of the tapped message (ConfigsRequested), split as delivery() splits them, with
-     * «کد QR کانفیگ‌ها» while the QR card is on and `$keyboard`'s rows under the last message. A failure of the first is
-     * the caller's; once it is shown, a message after it Telegram refuses is logged and the rest left, the buttons put
-     * under the last that went — never configs without the way back.
+     * The service's configs' list in place of the tapped message, in one message: every config (ConfigsRequested, as
+     * showConfigs() shows them) when they fit it, else how many there are — ConfigsList, LinkConfigsList for the ones
+     * inside the link — with «📋 همه لینک‌ها» to showConfigs(). Under it a button of each config, to its own screen
+     * (showConfig()), «کد QR کانفیگ‌ها» while qrAll() offers it, and `$keyboard`'s rows.
+     *
+     * @param non-empty-list<string> $configs
+     * @param array{inline_keyboard: list<list<array<string, mixed>>>} $keyboard
+     */
+    public function showConfigList(Context $ctx, Subscription $subscription, array $configs, bool $insideLink, array $keyboard): void
+    {
+        $values = $this->unlinkedValues($subscription);
+        $text = $this->withConfigs(BotText::ConfigsRequested, $values, array_map(self::block(...), $configs));
+        $fits = TelegramHtml::visibleLength($text) <= Limits::MESSAGE;
+        if (!$fits) {
+            $text = $this->texts->render($insideLink ? BotText::LinkConfigsList : BotText::ConfigsList, $values + ['count' => Persian::digits(count($configs))]);
+        }
+
+        $buttons = InlineKeyboard::make();
+        foreach ($configs as $index => $config) {
+            $label = $this->texts->render(BotText::ConfigButton, ['config_name' => $this->nameOf($config, $index)]);
+            $buttons->row(InlineKeyboard::callback($label, SubscriptionHandler::configCallback($subscription->id, SubscriptionHandler::CONFIG, $index, $config)));
+        }
+        $links = $fits ? [] : [InlineKeyboard::callback($this->texts->get(BotText::ConfigsLinksButton), SubscriptionHandler::serviceCallback($subscription->id, SubscriptionHandler::CONFIG_LINKS))];
+        $buttons->row(...$links, ...$this->qrAll($subscription, $configs));
+        foreach ($keyboard['inline_keyboard'] as $row) {
+            $buttons->row(...$row);
+        }
+        $ctx->edit($text, ['reply_markup' => $buttons->build()] + BotApi::NO_LINK_PREVIEW);
+    }
+
+    /**
+     * One config of the list in place of the tapped message: its QR card (the shop's card, as the service's link has)
+     * with ConfigShown as caption — its link in `<code>`, one tap copies it — while the QR card is on, the code can be
+     * drawn and the caption fits; else the words alone, with «🖼️ کد QR» (ConfigQrButton) when only the caption was too
+     * long — or, past what one message holds, the config alone as `%configs%` shows it (block()). Under it «بعدی» and
+     * «قبلی» to the configs beside it, each only where there is one (as a list's pages go: Buttons::paged()), «📄 همه
+     * کانفیگ‌ها» back to the list as kept, and `$keyboard`'s rows. A card Telegram refuses goes as show()'s: the words in
+     * its place.
+     *
+     * @param non-empty-list<string> $configs
+     * @param array{inline_keyboard: list<list<array<string, mixed>>>} $keyboard
+     */
+    public function showConfig(Context $ctx, Subscription $subscription, array $configs, int $index, array $keyboard): void
+    {
+        $id = $subscription->id;
+        $config = $configs[$index];
+        $caption = $this->texts->render(BotText::ConfigShown, [
+            'config_name' => $this->nameOf($config, $index),
+            'place' => Persian::digits($index + 1),
+            'count' => Persian::digits(count($configs)),
+            'config' => $config,
+        ]);
+        $card = $this->qrOffered() ? $this->qr->render($config) : null;
+        $fits = TelegramHtml::visibleLength($caption) <= Limits::CAPTION;
+
+        $beside = [];
+        if (isset($configs[$index + 1])) {
+            $beside[] = InlineKeyboard::callback($this->texts->get(BotText::PageNext), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG, $index + 1, $configs[$index + 1]));
+        }
+        if ($index > 0) {
+            $beside[] = InlineKeyboard::callback($this->texts->get(BotText::PagePrev), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG, $index - 1, $configs[$index - 1]));
+        }
+        $buttons = InlineKeyboard::make()
+            ->row(...$card !== null && !$fits ? [InlineKeyboard::callback($this->texts->get(BotText::ConfigQrButton), SubscriptionHandler::configCallback($id, SubscriptionHandler::CONFIG_QR, $index, $config))] : [])
+            ->row(...$beside)
+            ->row(InlineKeyboard::callback($this->texts->get(BotText::ConfigsBackButton), SubscriptionHandler::serviceCallback($id, SubscriptionHandler::CONFIG_LIST)));
+        foreach ($keyboard['inline_keyboard'] as $row) {
+            $buttons->row(...$row);
+        }
+        $options = ['reply_markup' => $buttons->build()];
+        if ($card === null || !$fits) {
+            // Past one message (a config near its longest, the shop's longer wording): the config alone — words Telegram
+            // refuses would leave the chat without the screen, a card it was tapped on deleted already.
+            $ctx->edit(TelegramHtml::visibleLength($caption) <= Limits::MESSAGE ? $caption : self::block($config), $options + BotApi::NO_LINK_PREVIEW);
+
+            return;
+        }
+
+        try {
+            $ctx->editPhoto($card, self::CONFIG_FILENAME, ['caption' => $caption] + $options);
+        } catch (TelegramApiException $e) {
+            $this->cardRefused($e, $subscription);
+            $ctx->replace($caption, $options + BotApi::NO_LINK_PREVIEW);
+        }
+    }
+
+    /**
+     * Every config in place of the tapped message (ConfigsRequested: «📋 همه لینک‌ها»), split as delivery() splits them,
+     * with «کد QR کانفیگ‌ها» while qrAll() offers it and `$keyboard`'s rows under the last message. A failure of the
+     * first is the caller's; once it is shown, a message after it Telegram refuses is logged and the rest left, the
+     * buttons put under the last that went — never configs without the way back.
      *
      * @param non-empty-list<string> $configs
      * @param array{inline_keyboard: list<list<array<string, mixed>>>} $keyboard
@@ -223,7 +328,8 @@ final class ServiceCard
     public function showConfigs(Context $ctx, Subscription $subscription, array $configs, array $keyboard): void
     {
         $messages = $this->split(BotText::ConfigsRequested, $this->unlinkedValues($subscription), $configs);
-        $markup = $this->qrOffered() ? ['inline_keyboard' => [[$this->qrButton($subscription)], ...$keyboard['inline_keyboard']]] : $keyboard;
+        $qr = $this->qrAll($subscription, $configs);
+        $markup = $qr === [] ? $keyboard : ['inline_keyboard' => [$qr, ...$keyboard['inline_keyboard']]];
         $first = array_shift($messages);
         $shown = $ctx->edit($first, ($messages === [] ? ['reply_markup' => $markup] : []) + BotApi::NO_LINK_PREVIEW);
         foreach ($messages as $i => $message) {
@@ -347,7 +453,9 @@ final class ServiceCard
 
     /**
      * Send what a fulfilled order brought: a new service as its server delivers it (deliver()), anything else (whose link
-     * and configs did not change) as text. `$settled` replaces settled() when the caller made it already (a notice).
+     * and configs did not change) as text. `$settled` replaces settled() when the caller made it already (a notice). A
+     * service the wallet pays as it is used made switched off — its buyer's wallet empty as it was bought — is followed
+     * by the word of it (startedOff()), whichever way its order was paid.
      *
      * @param array<string, mixed> $options
      * @return array<string, mixed> The (first) message sent
@@ -356,66 +464,127 @@ final class ServiceCard
     {
         $settled ??= $this->settled($order);
         if ($settled instanceof ServiceDelivery) {
-            return $this->deliver($chatId, self::subscriptionOf($order), $settled, $options);
+            $subscription = self::subscriptionOf($order);
+            $sent = $this->deliver($chatId, $subscription, $settled, $options);
+            $this->startedOff($chatId, $subscription);
+
+            return $sent;
         }
 
         return $this->api->sendMessage($chatId, $settled, $options);
     }
 
-    /** What a fulfilled order brought: a new service as delivery() makes it, anything else in words (settledText()). */
+    /**
+     * After the delivery of a metered service made switched off, why, as a message of its own: its buyer's wallet does not
+     * pay for it (what a top-up must come to), or it does — an agent's shop out of the agent's traffic — and there is
+     * nothing for them to do. Telegram refusing it is only logged: the service went already, and its screen says it is off.
+     */
+    private function startedOff(int|string $chatId, Subscription $subscription): void
+    {
+        if (!$subscription->isMetered() || $subscription->meter_off_at === null) {
+            return;
+        }
+        $customer = $subscription->user;
+        if ($this->metering->stateOf($subscription, $customer->spendable()) === MeterState::OffForBalance) {
+            $text = $this->texts->render(BotText::UsageStartedOff, [
+                'client' => $subscription->shownAs(),
+                'balance' => Messages::balance($customer->balance(), $this->prices->messages()),
+                'need' => $this->resumeNeed($subscription),
+            ]);
+            $options = $subscription->shop()->sells() ? ['reply_markup' => InlineKeyboard::make()->row($this->buttons->topUp())->build()] : [];
+        } else {
+            $text = $this->texts->render(BotText::UsageStartedPaused, ['client' => $subscription->shownAs()]);
+            $options = [];
+        }
+        try {
+            $this->api->sendMessage($chatId, $text, $options);
+        } catch (TelegramApiException $e) {
+            $this->logger->warning('Delivered subscription {id} switched off but not the word of it: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * `%need%`: what a top-up must at least come to for a metered service switched off for its customer's wallet to be
+     * switched on again (Meter::resumeNeed()), in the bot's message price style.
+     */
+    public function resumeNeed(Subscription $subscription): string
+    {
+        return $this->prices->messages()->format($this->meter()->resumeNeed($subscription));
+    }
+
+    /** The meter (Metering\Services\Meter), resolved when needed: its notices are worded through this card. */
+    private function meter(): Meter
+    {
+        $meter = $this->container->get(Meter::class);
+
+        return $meter instanceof Meter ? $meter : throw new \LogicException('The container gave no meter.');
+    }
+
+    /**
+     * What a fulfilled order brought: a new service as delivery() makes it, with the gifts it came with under it — or whose
+     * gift it is (GiftLines::given()) —, anything else in words (settledText()).
+     */
     public function settled(Order $order): ServiceDelivery|string
     {
-        return $order->type === OrderType::Purchase ? $this->delivery(self::subscriptionOf($order), BotText::PaySuccess) : $this->settledText($order);
+        return $order->type === OrderType::Purchase ? $this->purchased($order) : $this->settledText($order);
+    }
+
+    private function purchased(Order $order): ServiceDelivery
+    {
+        return $this->delivery(self::subscriptionOf($order), BotText::PaySuccess)->with((string) $this->gifts->given($order, $this->prices->messages()));
     }
 
     /**
      * What a fulfilled order brought, in words: the new service (its delivery's words), the renewed one, the extra
-     * traffic, time or devices on it, the wallet's new balance, an agent's traffic.
+     * traffic, time or devices on it, the wallet's new balance (in the shop's message price style), an agent's traffic.
      */
     public function settledText(Order $order): string
     {
         return match ($order->type) {
-            OrderType::Purchase => $this->delivery(self::subscriptionOf($order), BotText::PaySuccess)->words,
+            OrderType::Purchase => $this->purchased($order)->words,
             OrderType::Renewal => $this->renewalText($order, BotText::Renewed),
             OrderType::ExtraTraffic => $this->text(self::subscriptionOf($order), BotText::ExtraTrafficAdded, ['extra_traffic' => self::extraOf($order)]),
             OrderType::ExtraTime => $this->text(self::subscriptionOf($order), BotText::ExtraTimeAdded, ['extra_time' => self::extraOf($order)]),
             OrderType::ExtraDevices => $this->text(self::subscriptionOf($order), BotText::ExtraDevicesAdded, ['extra_devices' => self::extraOf($order), 'devices' => Messages::devices(self::subscriptionOf($order)->ip_limit)]),
-            OrderType::WalletTopUp => $this->texts->render(BotText::WalletCharged, ['balance' => Messages::balance($order->user->balance())]),
+            OrderType::WalletTopUp => $this->texts->render(BotText::WalletCharged, ['balance' => Messages::balance($order->user->balance(), $this->prices->messages())]),
             OrderType::Traffic => $this->texts->render(BotText::AgencyTrafficAdded, [
                 'traffic' => Messages::bytes((int) $order->traffic_bytes),
-                'remaining' => Messages::bytes(max(0, $order->user->ownBot?->trafficBalance() ?? 0)),
+                'remaining' => Messages::trafficBalance($order->user->ownBot?->trafficBalance() ?? 0),
             ]),
+            OrderType::Usage => throw OrderType::usageNotDelivered(),
         };
     }
 
     /**
-     * The order was paid but not delivered: support finishes it, nothing to pay again — or, no longer the customer's
-     * first purchase by the time it was paid, or its service no longer theirs (OrderFailure), it is never delivered:
-     * support settles its payment with them.
+     * The order was paid and never delivered (Orders\Services\OrderService): no longer the customer's first purchase by
+     * the time it was paid, or its service no longer theirs. What they paid is in their wallet.
      */
+    public function notDeliveredText(Order $order): string
+    {
+        return ServiceChangedHandsException::says($order->notes)
+            // No longer theirs: its new owner's own name for it is not theirs to read.
+            ? $this->texts->render(BotText::PayServiceChangedHands, ['order' => $order->id, 'client' => self::subscriptionOf($order)->remote_name])
+            : $this->texts->render(BotText::PayFirstPurchaseUsed, ['order' => $order->id]);
+    }
+
+    /** The order was paid but not delivered: support finishes it, nothing to pay again. */
     public function failedText(Order $order): string
     {
-        $failure = OrderFailure::of($order);
-        if ($failure === OrderFailure::FirstPurchaseUsed) {
-            return $this->texts->render(BotText::PayFirstPurchaseUsed, ['order' => $order->id]);
-        }
-        if ($failure === OrderFailure::ServiceChangedHands) {
-            // No longer theirs: its new owner's own name for it is not theirs to read.
-            return $this->texts->render(BotText::PayServiceChangedHands, ['order' => $order->id, 'client' => self::subscriptionOf($order)->remote_name]);
-        }
-
         return match ($order->type) {
             OrderType::Purchase => $this->texts->get(BotText::PayProvisionFailed),
             OrderType::Renewal => $this->texts->render(BotText::RenewFailed, ['client' => self::subscriptionOf($order)->shownAs()]),
             OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices => $this->texts->render(BotText::ExtraFailed, ['client' => self::subscriptionOf($order)->shownAs(), 'extra' => self::extraOf($order)]),
             OrderType::WalletTopUp => $this->texts->get(BotText::TopupFailed),
             OrderType::Traffic => $this->texts->get(BotText::AgencyTrafficFailed),
+            OrderType::Usage => throw OrderType::usageNotDelivered(),
         };
     }
 
     /**
      * A renewal's text (Renewed, AutoRenewed) with `%leftover%`: what becomes of the traffic left — expiring with the
-     * current period, or carried over; nothing on a server that sells fixed packages, whose panel decides it.
+     * current period, or carried over; nothing on a server that sells fixed packages, whose panel decides it. Under it,
+     * whatever its wording: the plan it moved the service from (RenewPlanChange, `plan_was`), the renewals ahead it
+     * replaced (RenewedReplaced, `replaced_by`), and the gifts it came with (GiftLines::given()).
      *
      * @param array<string, scalar|Html> $extra The text's own values
      */
@@ -426,8 +595,55 @@ final class ServiceCard
         if ($leftover === '' && !$this->providers->sellsPackages($subscription->server) && $this->carried($renewal, $subscription)) {
             $leftover = $this->texts->part(BotText::RenewalLeftoverCarried);
         }
+        $replaced = Order::query()->where('replaced_by', $renewal->id)->orderBy('id')->pluck('id')->all();
 
-        return $this->text($subscription, $text, ['leftover' => $leftover] + $extra);
+        return BotTexts::paragraphs(
+            $this->text($subscription, $text, ['leftover' => $leftover] + $extra),
+            $this->planChanged($renewal),
+            $replaced === [] ? '' : $this->texts->part(BotText::RenewedReplaced, [
+                // A left-to-right mark before each — after the Persian words, «#142» would read «142#» — and a right-to-left
+                // one after it, so the list and the words after it stay right to left: «#142، #143» unclosed is one
+                // left-to-right run, read from its end.
+                'orders' => implode('، ', array_map(static fn(mixed $id): string => "\u{200E}#" . (int) $id . "\u{200F}", $replaced)),
+            ]),
+            $this->gifts->given($renewal, $this->prices->messages()),
+        );
+    }
+
+    /**
+     * The words of a renewal paid and not delivered (Orders\Services\OrderService::notRenewed(): a renewal ahead its
+     * checkout did not show came first) by what paid it — its notice's (variables `client`, `order`), then the one in
+     * place of its checkout and its «پرداخت دوباره»: its money back in the wallet it was paid from (RenewalNotDelivered,
+     * RenewalToWallet); paid into the wallet, money that never was there, for one paid by card or online
+     * (RenewalNotDeliveredCredited, RenewalToWalletCredited); not a word of money for a free one, which moved none
+     * (RenewalNotDeliveredFree, RenewalToWalletFree).
+     *
+     * @return array{BotText, BotText}
+     */
+    public static function notRenewedTexts(Order $renewal): array
+    {
+        if (!Money::isPositive($renewal->amount)) {
+            return [BotText::RenewalNotDeliveredFree, BotText::RenewalToWalletFree];
+        }
+        $payment = $renewal->payments()->with('method')->get()->first(static fn(Payment $payment): bool => $payment->notRenewed());
+
+        return $payment === null || $payment->isFromWallet()
+            ? [BotText::RenewalNotDelivered, BotText::RenewalToWallet]
+            : [BotText::RenewalNotDeliveredCredited, BotText::RenewalToWalletCredited];
+    }
+
+    /**
+     * «پلن: A ← B» (RenewPlanChange) under a renewal that moved its service onto its plan from another (`plan_was`);
+     * empty for any other — and for one whose plan before is gone, which has no name to say.
+     */
+    private function planChanged(Order $renewal): Html|string
+    {
+        $was = $renewal->plan_was === null ? null : Plan::query()->find($renewal->plan_was);
+        if ($was === null || $renewal->plan === null) {
+            return '';
+        }
+
+        return $this->texts->part(BotText::RenewPlanChange, ['plan_was' => PremiumText::plan($was), 'plan' => PremiumText::plan($renewal->plan)]);
     }
 
     /**
@@ -674,6 +890,24 @@ final class ServiceCard
     }
 
     /**
+     * `%config_name%`: what the config at `$index` of the list calls itself (cut to NAME_MOST, as configName() cuts it),
+     * or ConfigUnnamed with its place — set apart in a line as a name is (PremiumText::inLine()), so a Latin or a
+     * flag-led one leaves the line right to left. A premium emoji a remark spells out is its plain emoji — one inside
+     * another too, so none is left —, before the cut (never a tag cut in two): only the shop's own words draw one.
+     */
+    private function nameOf(string $config, int $index): PremiumText
+    {
+        $remark = ConfigLinks::name($config);
+        $name = $remark ?? TelegramHtml::visible($this->texts->part(BotText::ConfigUnnamed, ['place' => Persian::digits($index + 1)])->html);
+        do {
+            $tagged = $name;
+            $name = PlainWording::shown($name);
+        } while ($name !== $tagged);
+
+        return PremiumText::name($remark === null ? $name : Limits::fit($name, self::NAME_MOST), null);
+    }
+
+    /**
      * What a config calls itself (ConfigLinks::name(): on one line) as the bot shows it over the config — in the
      * customer's messages, over its QR card, on support's service page —, cut to NAME_MOST; null for none. Plain text, to
      * escape.
@@ -733,6 +967,18 @@ final class ServiceCard
         } catch (TelegramApiException $e) {
             $this->logger->warning('The configs of subscription {id} were left without their buttons: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * «کد QR کانفیگ‌ها» under the list and its links, while the QR card is on and they are more than one — one config's
+     * card is on its own screen.
+     *
+     * @param non-empty-list<string> $configs
+     * @return list<array<string, mixed>>
+     */
+    private function qrAll(Subscription $subscription, array $configs): array
+    {
+        return $this->qrOffered() && count($configs) > 1 ? [$this->qrButton($subscription)] : [];
     }
 
     /** @return array<string, mixed> «کد QR کانفیگ‌ها» of the service: a QR card of each config (SubscriptionHandler). */

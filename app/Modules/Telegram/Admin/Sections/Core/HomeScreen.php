@@ -9,6 +9,11 @@ use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\SeatKind;
 use App\Modules\Telegram\Admin\Sections\Bot\SwitchesScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServersScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\OrdersScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\PaymentsScreen;
+use App\Modules\Telegram\Admin\Sections\Support\ReviewsScreen;
+use App\Modules\Telegram\Admin\Sections\Support\TicketsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -39,12 +44,12 @@ final class HomeScreen extends BaseScreen
      * null opens the list as it is.
      */
     public const QUEUES = [
-        'payments_to_review' => ['🧾 رسیدها', 'py', 'status', 'awaiting_review'],
-        'stuck_orders' => ['🧯 سفارش گیرکرده', 'or', 'status', 'stuck'],
-        'open_tickets' => [Icons::SUPPORT . ' تیکت‌ها', 'tk', 'status', 'open'],
-        'pending_reviews' => [Icons::REVIEWS . ' نظرات', 'rv', 'status', 'pending'],
-        'held_payments' => ['✋ پرداخت نگه‌داشته', 'py', 'status', 'held'],
-        'servers_with_errors' => [Icons::SERVERS . ' سرور با خطا', 'sv', null, null],
+        'payments_to_review' => ['🧾 رسیدها', PaymentsScreen::ID, 'status', 'awaiting_review'],
+        'stuck_orders' => ['🧯 سفارش گیرکرده', OrdersScreen::ID, 'status', 'stuck'],
+        'open_tickets' => [Icons::SUPPORT . ' تیکت‌ها', TicketsScreen::ID, 'status', 'open'],
+        'pending_reviews' => [Icons::REVIEWS . ' نظرات', ReviewsScreen::ID, 'status', 'pending'],
+        'held_payments' => ['✋ پرداخت نگه‌داشته', PaymentsScreen::ID, 'status', 'held'],
+        'servers_with_errors' => [Icons::SERVERS . ' سرور با خطا', ServersScreen::ID, null, null],
     ];
 
     /** The dashboard's range whose last day is today (DashboardStats::RANGES' shortest). */
@@ -112,7 +117,7 @@ final class HomeScreen extends BaseScreen
             )
             ->row(Button::to(Words::SEARCH, Screens::SEARCH));
         if ($seat->isOwner()) {
-            $view->row(Button::to(Icons::SHOP_SWITCH . ' تعویض فروشگاه', 'shop'));
+            $view->row(Button::to(Icons::SHOP_SWITCH . ' تعویض فروشگاه', ShopScreen::ID));
         }
 
         return $view->refresh(Screens::HOME);
@@ -149,7 +154,7 @@ final class HomeScreen extends BaseScreen
     {
         $values = BotGroupSource::settings($admin);
         if (Json::on($values, self::ENABLED) === $on) {
-            $admin->notice('ربات همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+            $admin->notice('ربات از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
 
             return $this->show($admin, []);
         }

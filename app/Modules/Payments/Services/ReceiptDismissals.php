@@ -11,6 +11,7 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Support\Input;
 use App\Support\Persian;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 
 /**
@@ -38,8 +39,8 @@ final class ReceiptDismissals
 
     /**
      * Which receipts a dismissal asks for: the payments `ids` names (1 to MOST, each once) — or, `all` true without `ids`,
-     * every receipt that had come by `until` (the moment the first round answered, sent back by the next; now when left
-     * out, and never later), so one sent while it runs is left for support to see.
+     * every receipt that had come by `until` (the moment the list the admin saw was read, PaymentDirectory::search()'s
+     * `as_of`, then each round's answer; now when left out, and never later), so one sent since is left for support to see.
      *
      * @param array<string, mixed> $input
      * @return list<int>|Carbon The payment ids, or the moment «all» is held to
@@ -75,7 +76,7 @@ final class ReceiptDismissals
      */
     public function dismiss(array|Carbon $which, Actor $actor, ?string $note): array
     {
-        $waiting = static function () use ($which) {
+        $waiting = static function () use ($which): Builder {
             $query = Payment::query()->where('status', PaymentStatus::AwaitingReview->value);
 
             return $which instanceof Carbon ? $query->where('receipt_at', '<=', $which) : $query;
@@ -120,7 +121,10 @@ final class ReceiptDismissals
         if ($until === null) {
             return $now;
         }
-        $moment = is_string($until) ? \DateTimeImmutable::createFromFormat(DATE_ATOM, $until) : false;
+        // Held to its shape first: PHP throws on a NUL byte, which is no moment either.
+        $moment = is_string($until) && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})\z/', $until) === 1
+            ? \DateTimeImmutable::createFromFormat(DATE_ATOM, $until)
+            : false;
         if ($moment === false) {
             throw ValidationException::on('until', self::NO_UNTIL);
         }

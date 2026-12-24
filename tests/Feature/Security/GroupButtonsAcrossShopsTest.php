@@ -45,6 +45,7 @@ final class GroupButtonsAcrossShopsTest extends BotTestCase
         $this->bot = $this->agentBot();
         // The agent is their own bot's admin, as their first update there makes them.
         CurrentBot::run($this->bot, fn() => $this->admin(['telegram_id' => self::AGENT_TELEGRAM_ID, 'username' => 'agent']));
+        CurrentBot::run($this->bot, fn() => $this->reportGroup());
     }
 
     public function testAnAgentCannotDecideARequestToBecomeAnAgentFromTheirBotsGroup(): void
@@ -101,8 +102,6 @@ final class GroupButtonsAcrossShopsTest extends BotTestCase
 
     public function testAnAgentCannotManageAnotherShopsCustomerFromTheirBotsGroup(): void
     {
-        CurrentBot::run($this->bot, fn() => $this->reportGroup(-1009876543210));
-
         foreach (["um:rs:{$this->friend->id}:admin", "um:bs:{$this->friend->id}:banned", "um:n:{$this->friend->id}"] as $forged) {
             $this->sendTo($this->bot, $this->groupTap($forged, self::POST, self::THREAD, self::AGENT_TELEGRAM_ID));
 

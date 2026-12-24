@@ -11,27 +11,19 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Support\Enums\TicketStatus;
 use App\Modules\Telegram\Reports\GroupButtons;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
-use Tests\BotTestCase;
 
 /**
  * «🧾 سوابق» on a customer's card: their latest orders, payments, tickets and referrals, a tab each, newest first, with
  * what they add up to — the tabs under it, the one shown marked. It only reads, so every account has it: the admin's own
  * and an agent's too. Only the report group's bot admins open it.
  */
-final class CustomerHistoryTest extends BotTestCase
+final class CustomerHistoryTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
     /** The day every row of these tests is written on (2026-10-07), as the card says it. */
     private const TODAY = '۱۵ مهر ۱۴۰۵';
-
-    /** @var array<string, int> */
-    private array $threads;
 
     private User $ali;
 
@@ -40,9 +32,6 @@ final class CustomerHistoryTest extends BotTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-10-07 12:00:00');
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
-        $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
     }
 
@@ -209,9 +198,8 @@ final class CustomerHistoryTest extends BotTestCase
 
     public function testItReadsEveryAccountAndOnlyForTheGroupsBotAdmins(): void
     {
-        $boss = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
         $agent = $this->agent(overrides: ['telegram_id' => 9292, 'username' => 'agent_reza']);
-        foreach ([$boss, $agent] as $user) {
+        foreach ([$this->boss, $agent] as $user) {
             $this->send($this->press("uh:t:{$user->id}"));
 
             self::assertSame(['editMessageText', 'answerCallbackQuery'], $this->calls(), "#{$user->id}: theirs is read too");
@@ -238,17 +226,5 @@ final class CustomerHistoryTest extends BotTestCase
     private function order(OrderType $type, OrderStatus $status, string $amount, array $overrides = []): Order
     {
         return Order::query()->create($overrides + ['user_id' => $this->ali->id, 'type' => $type, 'status' => $status, 'amount' => $amount]);
-    }
-
-    /** @return list<list<string>> The labels of the last rewrite's buttons, row by row. */
-    private function labels(): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard(0));
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
     }
 }

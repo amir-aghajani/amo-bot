@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Carbon;
 
@@ -50,9 +51,11 @@ use Illuminate\Support\Carbon;
  * @property bool $bot_blocked Telegram said so: the customer blocked the bot
  * @property int|null $agency_level_id An agent's level; null for everyone else
  * @property string $credit_limit How far below zero an agent's wallet may go
+ * @property Carbon|null $agency_saved_at When an agent's terms were last changed (Agency\Services\AgencyActions)
  * @property int $discount_percent Their own discount («تخفیف اختصاصی»), a percent off what they buy; 0 none
  * @property Carbon|null $bought_elsewhere_at When an import learned they had bought in the bot the shop came from: no
  *                                            newcomer here (boughtElsewhere()); null: none known
+ * @property int|null $last_paid_turn The last place taken in the order their purchases were paid in (takePaidTurn())
  * @property bool $phone_exempt Excused from the shop's phone rule by support (Telegram\Gates\PhoneRequirement)
  * @property string|null $referral_code The customer's own invite code (ReferralService::codeFor())
  * @property int|null $referred_by The customer whose link brought this one — set on their first update, never changed
@@ -110,8 +113,10 @@ class User extends Model
         'bot_blocked' => 'boolean',
         'agency_level_id' => 'integer',
         'credit_limit' => 'decimal:2',
+        'agency_saved_at' => 'datetime',
         'discount_percent' => 'integer',
         'bought_elsewhere_at' => 'datetime',
+        'last_paid_turn' => 'integer',
         'phone_exempt' => 'boolean',
         'last_seen_at' => 'datetime',
     ];
@@ -135,10 +140,12 @@ class User extends Model
         return $this->agency_level_id !== null;
     }
 
-    /** Whether plans' agent prices are theirs: an agent, or in a «همکار» group. */
+    /** Whether plans' agent prices are theirs: an agent, or in a «همکار» group — read from the groups loaded with the row, if they are. */
     public function paysAgentPrices(): bool
     {
-        return $this->isAgent() || $this->groups()->where('agent_pricing', true)->exists();
+        return $this->isAgent() || ($this->relationLoaded('groups')
+            ? $this->groups->contains(static fn(CustomerGroup $group): bool => $group->agent_pricing)
+            : $this->groups()->where('agent_pricing', true)->exists());
     }
 
     /** How far below zero the wallet may go: an agent's credit, none for anyone else. */
@@ -160,6 +167,31 @@ class User extends Model
     public function boughtElsewhere(): bool
     {
         return $this->bought_elsewhere_at !== null;
+    }
+
+    /**
+     * The customer's next place in the order their purchases are paid in (`orders.paid_turn`), for the transaction that
+     * settles one: taken under a lock on their row, which it holds until it commits — so a purchase with a smaller place
+     * is committed before this one's, and of any two paid at once one is first. The time in microseconds, or just past
+     * the last place when the clock is not: two accounts made one keep the order of both.
+     */
+    public static function takePaidTurn(int $id): int
+    {
+        $row = static fn(): QueryBuilder => static::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey($id)->toBase();
+        $turn = max((int) Carbon::now()->getPreciseTimestamp(6), (int) $row()->lockForUpdate()->value('last_paid_turn') + 1);
+        $row()->update(['last_paid_turn' => $turn]);
+
+        return $turn;
+    }
+
+    /**
+     * Locks these customers' rows in the caller's transaction, in id order (as WalletTransfers and AccountMerger lock two),
+     * before it writes a row that names them: the row's foreign key only shares each, and two transactions that share one
+     * and then credit it deadlock.
+     */
+    public static function lockAll(int ...$ids): void
+    {
+        static::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey($ids)->orderBy('id')->lockForUpdate()->pluck('id');
     }
 
     public function isBanned(): bool
@@ -291,6 +323,24 @@ class User extends Model
         self::matching($users, $term);
 
         return $listed ? Page::matches($users) : $users;
+    }
+
+    /**
+     * Whether `$customer` is up `$referrer`'s chain of referrers, or is them: brought by `$referrer`, they would close a
+     * loop, each paid for what the other buys.
+     */
+    public static function upChain(int $referrer, int $customer): bool
+    {
+        $seen = [];
+        for ($at = $referrer; $at !== null && !isset($seen[$at]); $at = $next === null ? null : (int) $next) {
+            if ($at === $customer) {
+                return true;
+            }
+            $seen[$at] = true;
+            $next = self::query()->whereKey($at)->value('referred_by');
+        }
+
+        return false;
     }
 
     /** @return HasMany<Order, $this> */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Core\Database\Drivers;
 
+use App\Support\Persian;
 use Illuminate\Container\Container;
 use Illuminate\Database\Connectors\ConnectionFactory;
 
@@ -35,7 +36,7 @@ final class ProbeResult
             if (isset($minimum[$server]) && version_compare($version, $minimum[$server], '<')) {
                 $supported = array_map(static fn(string $name, string $oldest): string => "{$name} {$oldest}", array_keys($minimum), $minimum);
 
-                throw new ProbeFailedException("نسخه {$server} این سرور {$version} است؛ فروشگاه دست‌کم " . implode(' یا ', $supported) . ' می‌خواهد.');
+                throw new ProbeFailedException("نسخه {$server} این سرور {$version} است؛ فروشگاه دست‌کم " . Persian::either($supported) . ' می‌خواهد.');
             }
 
             $schema = $db->getSchemaBuilder();

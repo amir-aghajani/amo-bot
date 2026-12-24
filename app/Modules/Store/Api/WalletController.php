@@ -7,8 +7,8 @@ namespace App\Modules\Store\Api;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Http\Customer;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Presenters\RecipientPresenter;
 use App\Modules\Store\Services\CustomerWallet;
 use App\Modules\Store\Services\CustomerWalletTransfers;
@@ -73,6 +73,8 @@ final class WalletController extends ApiController
         $customer = Customer::of($request)->user;
         $input = $this->input($request);
         $transfer = $this->transfers->transferById($customer, $input['telegram_id'] ?? null, $input['amount'] ?? null, $key);
+        // Merged into another account as the money moved: the wallet is the account's that stays, which has the transfer now.
+        $customer = User::query()->find($customer->id) ?? $transfer->refresh()->sender;
 
         return $this->json($response, ['transfer' => CustomerWalletTransfers::present($transfer), 'wallet' => $this->present($customer)]);
     }

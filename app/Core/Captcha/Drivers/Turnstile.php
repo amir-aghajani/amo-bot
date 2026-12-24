@@ -13,6 +13,7 @@ use App\Core\Forms\Fields\Secret;
 use App\Core\Forms\Fields\Text;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
+use App\Core\Http\AnswerCap;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
 use Psr\Log\LoggerInterface;
@@ -27,7 +28,10 @@ final class Turnstile implements CaptchaDriver
     public const SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
     /** A Cloudflare key: printable Latin characters, no spaces. */
-    private const KEY = '/^[\x21-\x7e]+$/';
+    private const KEY = '/^[\x21-\x7e]+\z/';
+
+    /** The most of an answer read, bytes: siteverify's is a few hundred. */
+    private const ANSWER_MOST = 64 * 1024;
 
     public function __construct(
         private readonly ClientInterface $http,
@@ -44,7 +48,7 @@ final class Turnstile implements CaptchaDriver
         return new Descriptor(
             key: $this->key(),
             label: 'Cloudflare Turnstile',
-            description: 'ویجت تایید امنیتی Cloudflare. در داشبورد Cloudflare، بخش Turnstile، یک ویجت برای دامنه وب‌سایت بسازید و Site Key و Secret Key آن را اینجا وارد کنید؛ وب‌سایت ویجت را با Site Key نشان می‌دهد و فروشگاه پاسخ آن را با Secret Key نزد Cloudflare بررسی می‌کند.',
+            description: 'ویجت تایید امنیتی Cloudflare. در داشبورد Cloudflare، بخش Turnstile، یک ویجت برای دامنه وب‌سایت بسازید و Site Key و Secret Key آن را اینجا وارد کنید؛ وب‌سایت با Site Key ویجت را نشان می‌دهد و فروشگاه با Secret Key درستی پاسخ آن را از Cloudflare می‌پرسد.',
             form: new Form($this->key(), [
                 new Text(
                     'site_key',
@@ -61,15 +65,15 @@ final class Turnstile implements CaptchaDriver
                     'secret_key',
                     'secret_key',
                     '',
-                    pattern: '/^[\x21-\x7e]{1,255}$/',
+                    pattern: '/^[\x21-\x7e]{1,255}\z/',
                     mismatch: 'Secret Key را همان‌طور که Cloudflare نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.',
                     missing: 'Secret Key را هم از Cloudflare وارد کنید.',
                     boundTo: ['site_key' => null],
                     moved: 'با Site Key تازه، Secret Key همان ویجت را هم وارد کنید.',
-                    spec: new FieldSpec('Secret Key', hint: 'فقط فروشگاه آن را دارد و توکن هر فرم را با آن نزد Cloudflare بررسی می‌کند.', ltr: true),
+                    spec: new FieldSpec('Secret Key', hint: 'فقط پیش فروشگاه می‌ماند؛ فروشگاه با آن درستی توکن هر فرم را از Cloudflare می‌پرسد.', ltr: true),
                 ),
             ]),
-            notes: ['Cloudflare هر توکن را یک بار می‌پذیرد؛ توکنی که روی دامنه‌ای جز آدرس وب‌سایت و Originهای آن حل شده باشد پذیرفته نمی‌شود.'],
+            notes: ['هر توکن فقط یک بار پذیرفته می‌شود، آن هم اگر روی آدرس وب‌سایت یا یکی از Originهای آن گرفته شده باشد.'],
         );
     }
 
@@ -90,14 +94,14 @@ final class Turnstile implements CaptchaDriver
                 'allow_redirects' => false,
                 'headers' => ['Accept' => 'application/json'],
                 'form_params' => $form,
-            ]);
+            ] + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
             $this->logger->warning('Turnstile could not check a website\'s captcha: {message}', ['message' => $e->getMessage()]);
 
             throw new CaptchaUnavailableException($e);
         }
 
-        $answer = json_decode((string) $response->getBody(), true);
+        $answer = AnswerCap::past($response, self::ANSWER_MOST) ? null : json_decode((string) $response->getBody(), true);
         if ($response->getStatusCode() !== 200 || !is_array($answer) || !is_bool($answer['success'] ?? null)) {
             $this->logger->warning('Turnstile answered a captcha\'s check with {status}, not its JSON', ['status' => $response->getStatusCode()]);
 

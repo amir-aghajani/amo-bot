@@ -16,18 +16,18 @@ use App\Modules\Providers\Drivers\Custom\Templates;
  */
 final readonly class Request
 {
-    public const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+    private const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
     /** The requests that only read: never a PUT, a PATCH or a DELETE. */
     public const READS = ['get', 'list', 'configs', 'test', 'packages', 'balance'];
 
     /** The methods a request that only reads may have. */
-    public const READ_METHODS = ['GET', 'POST'];
+    private const READ_METHODS = ['GET', 'POST'];
 
-    public const BODIES = ['none', 'json', 'form', 'multipart'];
+    private const BODIES = ['none', 'json', 'form', 'multipart'];
 
     /** The bodies of rows (`form`): URL-encoded, or multipart/form-data. */
-    public const ROW_BODIES = ['form', 'multipart'];
+    private const ROW_BODIES = ['form', 'multipart'];
 
     /** Each request in the owner's words, by its key (and the sign-in's). */
     public const LABELS = [
@@ -55,7 +55,7 @@ final readonly class Request
     public const DETAILS = 'ویرایش مشخصات';
 
     /** The placeholders that page a list or a catalogue. */
-    public const PAGING = ['page', 'offset'];
+    private const PAGING = ['page', 'offset'];
 
     /** The most rows of a query, the headers or a form. */
     private const ROWS = 30;
@@ -67,7 +67,7 @@ final readonly class Request
     private const PATH_MAX = 1000;
 
     /** A header's name: an HTTP token. */
-    private const HEADER_NAME = "/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]{1,100}$/";
+    private const HEADER_NAME = "/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]{1,100}\\z/";
 
     /** Headers the shop sets itself, or that would send the request elsewhere. */
     private const OWN_HEADERS = ['host', 'content-length', 'transfer-encoding', 'connection'];
@@ -102,6 +102,18 @@ final readonly class Request
     public function paged(): bool
     {
         return array_intersect(self::PAGING, $this->placeholders()) !== [];
+    }
+
+    /** Note that it uses a paging placeholder without the page size («`$label`», kept at `$key`) its value comes from. */
+    public function noteNoPageSize(string $label, string $key, Problems $problems): void
+    {
+        $used = array_intersect(Templates::PAGING, $this->placeholders());
+        $problems->add('درخواست ' . $this->label(), sprintf(
+            'جای‌نمای %s به کار رفته، اما «%s» (%s) داده نشده است.',
+            implode('، ', array_map(static fn(string $name): string => Problems::latin("{{{$name}}}"), $used)),
+            $label,
+            $key,
+        ));
     }
 
     /** Whether any of its parts uses the placeholder `$name`. */
@@ -218,11 +230,10 @@ final readonly class Request
      */
     private static function checkPath(string $path, array $allowed, string $where, Problems $problems, bool $packages): void
     {
-        $segments = array_map(rawurldecode(...), explode('/', substr($path, 1)));
         $problem = match (true) {
             !str_starts_with($path, '/') => 'باید با / شروع شود؛ آدرس پنل جلوی آن می‌آید (نه http:// و نام هاست).',
             str_contains($path, '//') => 'نباید // داشته باشد؛ هر درخواست فقط به همان پنل می‌رود.',
-            array_intersect($segments, ['.', '..']) !== [] => 'نباید . یا .. داشته باشد؛ هر درخواست فقط به همان پنل می‌رود.',
+            Templates::climbs($path) => 'نباید . یا .. داشته باشد؛ هر درخواست فقط به همان پنل می‌رود.',
             str_contains($path, '?') || str_contains($path, '#') => 'نباید ? یا # داشته باشد؛ پارامترهای query ردیف‌های خودشان را دارند.',
             preg_match('/\s/u', $path) === 1 => 'نباید فاصله داشته باشد.',
             default => null,

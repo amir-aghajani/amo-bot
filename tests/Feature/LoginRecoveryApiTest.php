@@ -39,9 +39,10 @@ final class LoginRecoveryApiTest extends HttpTestCase
         $answer = $this->decode($this->postJson(self::KEY_URL));
 
         $key = $this->key();
-        self::assertMatchesRegularExpression('/^[2-9A-Z]{4}(-[2-9A-Z]{4}){3}$/', $key, 'four groups of four, no look-alikes');
+        self::assertMatchesRegularExpression('/^[2-9A-Z]{4}(-[2-9A-Z]{4}){3}\z/', $key, 'four groups of four, no look-alikes');
         self::assertSame(RecoveryKey::FILE, $answer['file'], 'where the owner finds it');
         self::assertEqualsWithDelta(time() + RecoveryKey::LIFETIME, (int) strtotime($answer['expires_at']), 5);
+        self::assertStringEndsWith('+00:00', $answer['expires_at'], 'written as every time of the API is');
         self::assertStringNotContainsString($key, (string) json_encode($answer), 'the key itself is the host\'s files\' alone');
         self::assertTrue($logs->hasWarningThatContains('A key to set the panel\'s login again'), 'the owner can read who asked for one');
 
@@ -86,10 +87,8 @@ final class LoginRecoveryApiTest extends HttpTestCase
         $links = $this->service(OwnerLinks::class);
         $raised = $this->customer(['telegram_id' => 7001]);
         $before = $this->customer(['telegram_id' => 7002, 'role' => UserRole::Admin]);
-        foreach ([7001, 7002] as $telegramId) {
-            $link = $links->link() ?? self::fail('No link: the main bot has no username.');
-            self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), $telegramId));
-        }
+        $this->linkOwner(7001);
+        $this->linkOwner(7002);
         $raised->forceFill(['role' => UserRole::Admin])->save();
         $links->raised(7001);
         $links->link();

@@ -43,23 +43,10 @@ export function OverviewChart({ series, kpis, loading }: OverviewChartProps) {
   // The period's figure and its change are the server's (the cards' above), never the days added up here: the two
   // must not disagree.
   const kpi = kpis?.[KPI[metric]]
-  const stats = useMemo(() => {
-    const values = data.map((point) => point.value)
-    const total = kpi ? Number(kpi.value) : values.reduce((sum, value) => sum + value, 0)
-    const peakIndex = values.reduce((best, value, index) => (value > values[best]! ? index : best), 0)
-    return {
-      total,
-      average: values.length ? total / values.length : 0,
-      peak: data[peakIndex],
-      empty: values.every((value) => value === 0),
-    }
-  }, [data, kpi])
+  /** The best day, the first of equals; none while nothing is above zero. */
+  const peak = data.reduce<AreaPoint | null>((best, point) => (point.value > (best?.value ?? 0) ? point : best), null)
 
-  const change = kpi ? percentChange(kpi.value, kpi.previous) : null
-
-  const formatValue = (value: number) => (metric === 'revenue' ? formatMoney(value) : formatNumber(Math.round(value)))
-  // Counted things a day on average may be under one: «۰٫۴», never a «۰» that says none came.
-  const formatAverage = (value: number) => (metric === 'revenue' ? formatMoney(value) : formatNumber(Math.round(value * 10) / 10))
+  const formatValue = (value: number | string) => (metric === 'revenue' ? formatMoney(value) : formatNumber(value))
 
   // A day under the hand: its date in full, and the metric's figure in its unit (the axis carries the figure alone). The
   // space between the two keeps them two words where the day is read out.
@@ -83,12 +70,12 @@ export function OverviewChart({ series, kpis, loading }: OverviewChartProps) {
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             {loading ? (
               <Skeleton className="h-9 w-40" />
-            ) : !series ? (
+            ) : !kpi ? (
               <span className="text-stat font-medium text-faint">—</span>
             ) : (
               <>
-                <span className="text-stat font-medium tracking-tight tabular">{formatValue(stats.total)}</span>
-                <Trend change={change} label="نسبت به دوره قبل" className="text-footnote text-muted-foreground" />
+                <span className="text-stat font-medium tracking-tight tabular">{formatValue(kpi.value)}</span>
+                <Trend change={percentChange(kpi.value, kpi.previous)} label="نسبت به دوره قبل" className="text-footnote text-muted-foreground" />
               </>
             )}
           </div>
@@ -105,7 +92,7 @@ export function OverviewChart({ series, kpis, loading }: OverviewChartProps) {
           </div>
         ) : (
           <div className="relative">
-            {stats.empty && <p className="absolute inset-x-0 top-1/2 z-10 -translate-y-1/2 text-center text-body text-muted-foreground">هنوز داده‌ای برای این بازه ثبت نشده است.</p>}
+            {peak === null && <p className="absolute inset-x-0 top-1/2 z-10 -translate-y-1/2 text-center text-body text-muted-foreground">هنوز داده‌ای برای این بازه ثبت نشده است.</p>}
             <AreaChart data={data} label={meta.label} formatTick={formatDay} formatValue={formatCompact} tooltip={tooltip} />
           </div>
         )}
@@ -116,13 +103,14 @@ export function OverviewChart({ series, kpis, loading }: OverviewChartProps) {
           <Skeleton className="h-4 w-56" />
         ) : !series ? null : (
           <>
-            <span>
-              میانگین روزانه <span className="font-medium text-foreground tabular">{formatAverage(stats.average)}</span>
-            </span>
-            {stats.peak && !stats.empty && (
+            {kpi && (
               <span>
-                بیشترین: <span className="font-medium text-foreground">{formatDay(stats.peak.date)}</span> با{' '}
-                <span className="font-medium text-foreground tabular">{formatValue(stats.peak.value)}</span>
+                میانگین روزانه <span className="font-medium text-foreground tabular">{formatValue(kpi.average)}</span>
+              </span>
+            )}
+            {peak && (
+              <span>
+                بیشترین: <span className="font-medium text-foreground">{formatDay(peak.date)}</span> با <span className="font-medium text-foreground tabular">{formatValue(peak.value)}</span>
               </span>
             )}
             <span className="ms-auto tabular">{formatNumber(data.length)} روز</span>

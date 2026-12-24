@@ -10,6 +10,7 @@ import { FilterSelect } from '@/components/filter-select'
 import { ListView, PhoneFacts, SortableHead } from '@/components/list-view'
 import { Reviewer } from '@/components/reviewer'
 import { SearchBox } from '@/components/search-box'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -60,7 +61,7 @@ export function RequestsList() {
       framed
       icon={Inbox}
       title={list.filter === 'pending' ? 'درخواستی در انتظار بررسی نیست' : 'درخواستی نیست'}
-      description="درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند، و درخواست تمدید نماینده‌ها، این‌جا می‌آید؛ در گروه گزارش‌ها هم با دکمه‌های تایید و رد."
+      description="درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند، و درخواست تمدید نماینده‌ها، اینجا می‌آید؛ در گروه گزارش‌ها هم با دکمه‌های تایید و رد."
     />
   )
   // What found nothing, to say what to change: the search the list was read with (not what is being typed), the kind, or both.
@@ -101,9 +102,7 @@ export function RequestsList() {
               <SortableHead list={list} by="created" className="hidden md:table-cell">
                 زمان
               </SortableHead>
-              <TableHead>
-                <span className="sr-only">کارها</span>
-              </TableHead>
+              <ActionsHead className="w-auto" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -131,7 +130,8 @@ export function RequestsList() {
                       </Button>
                     )}
                     {request.actions.approve && (
-                      <Button size="sm" icon={Check} onClick={() => setApproving(request)}>
+                      // A join opens on the program's terms: held until they are read, never opened on «بدون پایان» in their place.
+                      <Button size="sm" icon={Check} aria-disabled={request.kind === 'join' && rules === undefined} onClick={() => setApproving(request)}>
                         تایید
                       </Button>
                     )}

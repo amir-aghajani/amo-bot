@@ -22,14 +22,14 @@ use Illuminate\Support\Carbon;
  * customer picks on Rikhtam's page — and the customer sent to its page, then back to the shop on an https shop. The money
  * goes on the chain straight to the merchant's own wallet, set in Rikhtam's panel. What came of it is asked of the
  * invoice (crypto_status): paid is paid; new (no coin chosen yet) and wait (a coin's address given) wait while the page
- * takes money — or the end Rikhtam set for the coin's address, picked late on its page, lies ahead: that end becomes the
- * page's (waiting()) —, closed after;
- * expired and canceled are closed — an underpaid or late transfer is never confirmed by Rikhtam on its own, it reports it
- * in its panel. An answer naming another order or invoice is held. Rikhtam's crypto.paid notification, to the shop's one
- * Rikhtam address (Urls::RIKHTAM_WEBHOOK), is only a reason to ask; accepts() tells whose it is. Its details kept on the
- * payment (`payments.invoice`): the invoice's id (text or a number in Rikhtam's answer, kept as text), the order number,
- * the Toman asked, the coin and — a coin chosen on making it — its address, amount and comment. The invoice's id is the
- * payment's reference; its page is shown at the order's sum, the coin's amount Rikhtam's page's to show.
+ * takes money — or while the end Rikhtam set for the address of a coin picked late lies ahead, which becomes the page's
+ * (waiting()) — and are closed after; expired and canceled are closed — an underpaid or late transfer is never confirmed
+ * by Rikhtam on its own, it reports it in its panel. An answer naming another order or invoice is held. Rikhtam's
+ * crypto.paid notification, to the shop's one Rikhtam address (Urls::RIKHTAM_WEBHOOK), is only a reason to ask; accepts()
+ * tells whose it is. Its details kept on the payment (`payments.invoice`): the invoice's id (text or a number in
+ * Rikhtam's answer, kept as text), the order number, the Toman asked, the coin and — a coin chosen on making it — its
+ * address, amount and comment. The invoice's id is the payment's reference; its page is shown at the order's sum, the
+ * coin's amount Rikhtam's page's to show.
  */
 final class RikhtamGateway implements OnlineGateway
 {
@@ -103,7 +103,7 @@ final class RikhtamGateway implements OnlineGateway
 
         // The same order number again (a retry) is its open invoice again, never a second one.
         [$status, $answer] = $this->api()->cryptoCreate($fields);
-        $id = self::id($answer['invoice_id'] ?? null);
+        $id = GatewayHttp::id($answer['invoice_id'] ?? null, self::ID);
         $url = GatewayHttp::page($answer['pay_url'] ?? null, self::HOST);
         if ($status !== 200 || ($answer['ok'] ?? null) !== true || $id === null || $url === null) {
             throw new GatewayUnavailableException(self::refusal('would not make a crypto invoice', $status, $answer));
@@ -135,7 +135,7 @@ final class RikhtamGateway implements OnlineGateway
         }
         $order = $answer['order_id'] ?? null;
         $named = $answer['invoice_id'] ?? null;
-        if (($order !== null && $order !== ($invoice['order_id'] ?? null)) || ($named !== null && self::id($named) !== $id)) {
+        if (($order !== null && $order !== ($invoice['order_id'] ?? null)) || ($named !== null && GatewayHttp::id($named, self::ID) !== $id)) {
             throw new GatewayUnavailableException(sprintf('Rikhtam said crypto invoice %s is order %s\'s (invoice %s), not payment #%d\'s %s', $id, json_encode($order, JSON_UNESCAPED_UNICODE), json_encode($named, JSON_UNESCAPED_UNICODE), $payment->id, json_encode($invoice['order_id'] ?? null)), held: true);
         }
 
@@ -201,14 +201,6 @@ final class RikhtamGateway implements OnlineGateway
     private function api(): RikhtamApi
     {
         return new RikhtamApi($this->http, $this->secret);
-    }
-
-    /** An invoice's id as an answer writes it, text or a number; null for anything else. */
-    private static function id(mixed $value): ?string
-    {
-        $id = is_int($value) ? (string) $value : $value;
-
-        return is_string($id) && preg_match(self::ID, $id) === 1 ? $id : null;
     }
 
     /** A coin's address, amount or comment from an answer, as text cut short; null for none. */

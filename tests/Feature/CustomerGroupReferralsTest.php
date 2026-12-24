@@ -22,7 +22,9 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\CustomerGroups;
 use App\Modules\Users\Services\Customers;
 use App\Modules\Users\Services\UserActions;
+use Illuminate\Database\ConnectionInterface;
 use Tests\HttpTestCase;
+use Tests\Support\Deadlocks;
 
 /**
  * A group's «زیرمجموعه‌ها هم عضو شوند» (`with_referrals`): a newcomer through a member's link joins it; a customer put in
@@ -33,6 +35,8 @@ use Tests\HttpTestCase;
  */
 final class CustomerGroupReferralsTest extends HttpTestCase
 {
+    use Deadlocks;
+
     private int $telegramId = 5_000_000;
 
     protected function setUp(): void
@@ -308,6 +312,36 @@ final class CustomerGroupReferralsTest extends HttpTestCase
             $this->service(CustomerGroups::class)->update($later, $actor, ['name' => 'همکار ۲', 'with_referrals' => true]);
             self::assertSame(['Ali', 'Sara'], $this->members($later), 'nor when the switch goes on');
         });
+    }
+
+    /**
+     * A sign-up at the same moment may deadlock with the walk's locks: the whole write is made again, the switch and the
+     * members it brings alike.
+     */
+    public function testAWalkADeadlockAbortedIsMadeAgain(): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), CustomerGroups::class, UserActions::class);
+        $ali = $this->person('Ali');
+        $this->person('Reza', ['referred_by' => $ali->id]);
+        $groups = $this->service(CustomerGroups::class);
+        $vip = $this->customerGroup('VIP', [$ali]);
+        $met = $this->deadlockOn('insert or ignore into ' . self::sqlTable('customer_group_user'));
+
+        $saved = $groups->update($vip, $this->panelActor(), ['name' => 'VIP ۲', 'with_referrals' => true], $brought);
+
+        self::assertSame([1, 1, 'VIP ۲', true, 2], [$met(), $brought, $saved->name, $saved->with_referrals, (int) $saved->users_count]);
+        self::assertTrue($vip->newQuery()->findOrFail($vip->id)->with_referrals, 'saved, not only in memory');
+        self::assertSame(['Ali', 'Reza'], $this->members($vip));
+
+        $gold = $this->customerGroup('طلایی', overrides: ['with_referrals' => true]);
+        $silver = $this->customerGroup('نقره‌ای', overrides: ['with_referrals' => true]);
+        $met = $this->deadlockOn('insert or ignore into ' . self::sqlTable('customer_group_user'));
+        $groups->assign($ali, $this->panelActor(), [$gold->id]);
+        self::assertSame([1, ['Ali', 'Reza']], [$met(), $this->members($gold)]);
+
+        $met = $this->deadlockOn('insert or ignore into ' . self::sqlTable('customer_group_user'));
+        $groups->join($ali, $this->panelActor(), $silver->id);
+        self::assertSame([1, ['Ali', 'Reza']], [$met(), $this->members($silver)]);
     }
 
     public function testATieThatLoopsIsWalkedOnce(): void

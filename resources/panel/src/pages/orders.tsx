@@ -13,6 +13,7 @@ import { Page } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { SearchBox } from '@/components/search-box'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge, statusTabs } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -64,7 +65,7 @@ export function OrdersPage() {
     <Page>
       <PageHeader
         title="سفارش‌ها"
-        description="هر خرید، تمدید، حجم، زمان و کاربر اضافه و شارژ کیف پولی که مشتری‌ها ثبت کرده‌اند. سفارشی که پرداخت شده ولی تحویل نشده در «نیازمند رسیدگی» است و همین‌جا دوباره تحویل داده می‌شود؛ سفارش پرداخت‌نشده لغو می‌شود و رسیدها در صفحه پرداخت‌ها بررسی می‌شوند."
+        description="هر خرید، تمدید، حجم، زمان و کاربر اضافه و شارژ کیف پولی که مشتری‌ها ثبت کرده‌اند؛ هزینه مصرف سرویس‌های «پرداخت به ازای مصرف» هر مشتری هم هر ماه یک سفارش می‌شود. سفارشی که پرداخت شده ولی تحویل نشده در «نیازمند رسیدگی» است و همین‌جا دوباره تحویل داده می‌شود؛ سفارش پرداخت‌نشده لغو می‌شود و رسیدها در صفحه پرداخت‌ها بررسی می‌شوند."
       />
 
       <PageTabs id={tabs} value={list.filter} tabs={statusTabs(TABS, QUEUE, { stuck: list.meta?.stuck })} onChange={list.setFilter} aria-label="وضعیت سفارش" />
@@ -105,7 +106,7 @@ export function OrdersPage() {
           noun="سفارش‌ها"
           unit="سفارش"
           skeletonRows={6}
-          empty={<EmptyState framed icon={ShoppingCart} title="هنوز سفارشی ثبت نشده است" description="اولین خرید یا شارژ کیف پول از ربات این‌جا ظاهر می‌شود." />}
+          empty={<EmptyState framed icon={ShoppingCart} title="هنوز سفارشی ثبت نشده است" description="اولین خرید یا شارژ کیف پول از ربات اینجا ظاهر می‌شود." />}
           noMatch={
             <EmptyState
               framed
@@ -141,9 +142,7 @@ function OrdersTable({ orders, sorting, onOpen }: { orders: OrderRow[]; sorting:
             زمان
           </SortableHead>
           {/* Its button says «رسیدگی» or «جزئیات», by the order: the column is named for both. */}
-          <TableHead className="md:w-24">
-            <span className="sr-only">عملیات</span>
-          </TableHead>
+          <ActionsHead className="md:w-24" />
         </TableRow>
       </TableHeader>
       <TableBody>

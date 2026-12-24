@@ -39,7 +39,7 @@ final class FakeAban
     /** @var list<array{method: string, url: string, key: string, body: array<string, mixed>}> */
     public array $calls = [];
 
-    /** @var array<string, array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, request: array<string, mixed>}> By id */
+    /** @var array<string, array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, opened: int, paid: ?int, request: array<string, mixed>}> By id */
     public array $invoices = [];
 
     private bool $down = false;
@@ -87,6 +87,7 @@ final class FakeAban
     public function pay(string $id): void
     {
         $this->invoice($id)['status'] = 'paid';
+        $this->invoice($id)['paid'] = now()->getTimestamp();
     }
 
     /** One part of a split invoice came. */
@@ -140,7 +141,7 @@ final class FakeAban
         }
         $order = is_string($body['order_id'] ?? null) ? $body['order_id'] : null;
         foreach ($this->invoices as $id => $invoice) {
-            if ($order !== null && $invoice['order'] === $order) {
+            if ($order !== null && $invoice['order'] === $order && $invoice['test'] === $test) {
                 return self::answer(201, $this->describe($id));
             }
         }
@@ -148,7 +149,7 @@ final class FakeAban
             return self::error(402, 'insufficient_fee_wallet', 'Fee wallet balance is not enough to open this invoice', ['required_rial' => 40000, 'available_rial' => 0]);
         }
         $id = 'inv_' . bin2hex(random_bytes(8));
-        $this->invoices[$id] = ['amount' => $amount, 'payable' => $amount + 10 * (count($this->invoices) + 1), 'order' => $order, 'status' => 'pending', 'verified' => false, 'test' => $test, 'request' => $body];
+        $this->invoices[$id] = ['amount' => $amount, 'payable' => $amount + 10 * (count($this->invoices) + 1), 'order' => $order, 'status' => 'pending', 'verified' => false, 'test' => $test, 'opened' => now()->getTimestamp(), 'paid' => null, 'request' => $body];
 
         return self::answer(201, $this->describe($id));
     }
@@ -167,7 +168,7 @@ final class FakeAban
         }
         $this->invoices[$id]['verified'] = true;
 
-        return self::answer(200, ['verified' => true, 'invoice_id' => $id, 'order_id' => $invoice['order'], 'amount_rial' => $invoice['amount'], 'paid_at' => gmdate('Y-m-d\TH:i:sP')]);
+        return self::answer(200, ['verified' => true, 'invoice_id' => $id, 'order_id' => $invoice['order'], 'amount_rial' => $invoice['amount'], 'paid_at' => self::moment($invoice['paid'])]);
     }
 
     /** @return array<string, mixed> The invoice as its API answers it */
@@ -191,13 +192,19 @@ final class FakeAban
             'iban' => null,
             'account_number' => null,
             'payment_url' => "https://abangateway.ir/pay/{$id}",
-            'expires_at' => gmdate('Y-m-d\TH:i:sP', time() + $minutes * 60),
-            'paid_at' => $invoice['status'] === 'paid' ? gmdate('Y-m-d\TH:i:sP') : null,
+            'expires_at' => self::moment($invoice['opened'] + $minutes * 60),
+            'paid_at' => self::moment($invoice['paid']),
             'is_test' => $invoice['test'],
         ];
     }
 
-    /** @return array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, request: array<string, mixed>} */
+    /** A moment as its API writes one; null for none. */
+    private static function moment(?int $timestamp): ?string
+    {
+        return $timestamp === null ? null : gmdate('Y-m-d\TH:i:sP', $timestamp);
+    }
+
+    /** @return array{amount: int, payable: int, order: ?string, status: string, verified: bool, test: bool, opened: int, paid: ?int, request: array<string, mixed>} */
     private function &invoice(string $id): array
     {
         if (!isset($this->invoices[$id])) {

@@ -96,6 +96,10 @@ describe('searchSettings', () => {
     expect(ids('شماره', { recent: ['setting:/test#carts'] })).toEqual(['carts', 'card'])
   })
 
+  it('reads the start of a long text pasted into it, not all of it', () => {
+    expect(ids(`${'تمدید '.repeat(50)}ناموجود`)).toEqual(['auto-renew', 'renew-method', 'reminder'])
+  })
+
   it('keeps to the limit', () => {
     expect(searchSettings(INDEX, 'تمدید', { limit: 1 })).toHaveLength(1)
   })
@@ -112,6 +116,9 @@ describe('searchSettings', () => {
     ])
     // «مُدیرِ»: the word's six characters, harakat and all, for the four letters typed.
     expect(searchSettings(INDEX, 'مدیر')[0]!.marks.title).toEqual([[0, 6]])
+    // Two letters across a half-space are there by chance: found by the keyword, they mark nothing of the title.
+    const [byKeyword] = searchSettings([entry('wallet', 'کیف‌پول', { keywords: ['فپ'] })], 'فپ')
+    expect(byKeyword!.marks.title).toEqual([])
     // The word being typed is marked as far as it was typed.
     expect(searchSettings(INDEX, 'خود')[0]!.marks.title).toEqual([[6, 9]])
   })

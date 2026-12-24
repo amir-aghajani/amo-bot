@@ -10,7 +10,9 @@ use App\Modules\Imports\Choices;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Models\Import;
+use App\Modules\Imports\Records\ImportedPaymentMethod;
 use App\Modules\Providers\Models\Server;
+use App\Support\Money;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Model;
 
@@ -95,6 +97,13 @@ final class Run
         $this->count($kind, 'linked');
     }
 
+    /** The thing is `$target`, found in the shop already: remembered so (its `$link` kind), and counted as linked. */
+    public function linkTo(string $link, string $kind, string $key, ?int $target): void
+    {
+        $this->links->add($this->import, $link, $key, $target);
+        $this->linked($kind);
+    }
+
     /** One of `$kind` not brought, and why (problem()). */
     public function skipped(string $kind, string $key, ProblemReason $reason, ?string $detail = null): void
     {
@@ -109,7 +118,7 @@ final class Run
      */
     public function problem(string $kind, string $key, ProblemReason $reason, ?string $detail = null): void
     {
-        if ($reason->counted() || $reason->noted()) {
+        if ($reason->rowless()) {
             $this->counts[self::REASONS][$reason->value] = ($this->counts[self::REASONS][$reason->value] ?? 0) + 1;
 
             return;
@@ -160,6 +169,34 @@ final class Run
     public function counts(): array
     {
         return $this->counts;
+    }
+
+    /** Whether a thing of the other bot's reseller bot (its name; null: the bot's own) stays behind: the owner did not choose those. */
+    public function resellersOwn(?string $reseller): bool
+    {
+        return $reseller !== null && !$this->choices->on('resellers');
+    }
+
+    /**
+     * Why a thing of a customer the shop does not have stays behind: the owner deleted them since — what was theirs goes
+     * with them (brought once) —, they are a reseller bot's, not chosen, or they did not come.
+     */
+    public function withoutCustomer(string $customer, ?string $reseller): ProblemReason
+    {
+        return match (true) {
+            $this->links->brought($this->import, Links::CUSTOMER, $customer) => ProblemReason::Removed,
+            $this->resellersOwn($reseller) => ProblemReason::Reseller,
+            default => ProblemReason::NoCustomer,
+        };
+    }
+
+    /**
+     * Whether what holds for this way of paying stays behind with the cards: «کارت‌های بانکی» off is the owner's choice,
+     * even where an earlier import linked a card method.
+     */
+    public function cardsLeft(?string $methodKey): bool
+    {
+        return $methodKey === ImportedPaymentMethod::CARDS && !$this->choices->on('cards');
     }
 
     /** @return array<string, mixed>|null A panel of the survey, by its key */
@@ -249,15 +286,17 @@ final class Run
     }
 
     /**
-     * Every server the survey's panels map to, each once, in the panels' order: where a plan sold on every panel goes.
+     * The servers the panels map to, each once, in the panels' order — a panel that came to none left out; null: every
+     * panel of the survey.
      *
+     * @param list<string>|null $panels By key
      * @return list<Server>
      */
-    public function servers(): array
+    public function servers(?array $panels): array
     {
         $servers = [];
-        foreach ($this->panels() as $panel) {
-            $server = $this->server((string) ($panel['key'] ?? ''));
+        foreach ($panels ?? array_map(static fn(array $panel): string => (string) ($panel['key'] ?? ''), $this->panels()) as $panel) {
+            $server = $this->server($panel);
             if ($server !== null) {
                 $servers[$server->id] = $server;
             }
@@ -314,10 +353,10 @@ final class Run
         return $messages === [] ? $e->getMessage() : implode(' ', $messages);
     }
 
-    /** Latin words (a client's name, a code) set apart inside a Persian line, so it reads in its order. */
-    public static function isolate(string $text): string
+    /** Whole Toman (or a whole percent) of a decimal string, its fraction cut; '0' for none, below 0 or no number. */
+    public static function whole(string $amount): string
     {
-        return "\u{2068}{$text}\u{2069}";
+        return is_numeric($amount) && Money::isPositive($amount) ? explode('.', Money::normalize($amount))[0] : '0';
     }
 
     private function count(string $kind, string $what): void

@@ -44,6 +44,12 @@ final class EmailTest extends TestCase
         self::assertSame($kept === null, Email::problem($typed) !== null);
     }
 
+    public function testALogLineNamesAnAddressByItsFirstLetterAndItsDomain(): void
+    {
+        self::assertSame(['s***@example.com', 'س***@example.com', '***', '***'], array_map(Email::masked(...), ['sara@example.com', 'سارا@example.com', 'sara', '@example.com']));
+        self::assertSame('"***@shop.example', Email::masked('"a<victim@example.com>"@shop.example'), 'nothing of an address inside it');
+    }
+
     public function testWhyIsSaidOfWhatTheFieldIs(): void
     {
         self::assertSame('ایمیل را وارد کنید.', Email::problem(''));

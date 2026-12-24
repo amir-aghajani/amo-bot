@@ -98,6 +98,10 @@ final class PhotosTest extends TestCase
         $kept = Photos::cleaned($broken, 'image/png');
         self::assertStringNotContainsString('GPSLatitude', $kept);
         self::assertStringContainsString(self::chunk('eXIf', self::tiff(6)), $kept);
+
+        $header = static fn(string $flags): string => self::riffChunk('VP8X', "{$flags}\x00\x00\x00" . "\x27\x00\x00" . "\x13\x00\x00");
+        $broken = self::riff($header("\x0C") . self::riffChunk('VP8 ', 'not-a-picture') . self::riffChunk('EXIF', self::tiff(6) . self::GPS) . self::riffChunk('XMP ', 'city'));
+        self::assertSame(self::riff($header("\x08") . self::riffChunk('VP8 ', 'not-a-picture') . self::riffChunk('EXIF', self::tiff(6))), Photos::cleaned($broken, 'image/webp'), 'a WebP\'s too, its header saying EXIF and no XMP');
     }
 
     /**
@@ -119,16 +123,6 @@ final class PhotosTest extends TestCase
 
         $palette = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAyAAAAJYAQMAAACguBAzAAAAA1BMVEUAAACnej3aAAAApUlEQVR42u3NMREAIAwEsD+U47xVwPALU2IgmdpN6+QDiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwtmRVNKcy3SwbAAAAAElFTkSuQmCC', true);
         self::assertSame($palette, Photos::cleaned($palette, 'image/png'), 'as it came: GD wrote it broken');
-    }
-
-    public function testTelegramTakesAPhotoUpToTenThousandPixelsAroundAndATwentyToOneSide(): void
-    {
-        self::assertTrue(Photos::fitsTelegram(1080, 2400));
-        self::assertTrue(Photos::fitsTelegram(5000, 5000));
-        self::assertTrue(Photos::fitsTelegram(200, 4000));
-        self::assertFalse(Photos::fitsTelegram(1080, 20000), 'a scrolling screenshot: 21080 around');
-        self::assertFalse(Photos::fitsTelegram(6000, 4500));
-        self::assertFalse(Photos::fitsTelegram(100, 2001), 'longer than 20 times its width');
     }
 
     /** An APP1 segment whose EXIF holds an orientation and a location's words. */

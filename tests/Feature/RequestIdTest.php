@@ -17,7 +17,7 @@ use Tests\HttpTestCase;
  */
 final class RequestIdTest extends HttpTestCase
 {
-    private const ID = '/^[0-9a-f]{16}$/';
+    private const ID = '/^[0-9a-f]{16}\z/';
 
     public function testEveryAnswerNamesItsRequestEachItsOwn(): void
     {

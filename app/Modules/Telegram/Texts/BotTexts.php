@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Texts;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Emoji\EmojiMap;
 use App\Modules\Telegram\Messages;
+use App\Support\Money;
+use App\Support\Persian;
 use App\Support\Text;
 use App\Support\Validation;
 
@@ -26,14 +29,19 @@ use App\Support\Validation;
  */
 final class BotTexts
 {
+    /** A `%name%` in a text, its name captured: what the bot fills in. */
+    public const VARIABLE = '/%([A-Za-z_][A-Za-z0-9_]*)%/';
+
     private const PREFIX = 'bot.text.';
-    private const VARIABLE = '/%([A-Za-z_][A-Za-z0-9_]*)%/';
+    /** An amount of money in a sample, as Money::format() writes it: «۱۲۰٬۰۰۰ تومان». */
+    private const MONEY = '/(?<![۰-۹٬٫])([۰-۹][۰-۹٬]*) ' . Money::UNIT . '/u';
 
     private const EMPTY = 'متن نمی‌تواند خالی باشد.';
 
     public function __construct(
         private readonly Settings $settings,
         private readonly EmojiMap $emojis,
+        private readonly PriceDisplay $prices,
     ) {}
 
     /** A text without variables (one with them is render()'s). */
@@ -247,7 +255,7 @@ final class BotTexts
             $variables[] = [
                 'name' => $name,
                 'description' => $description ?? $meaning,
-                'sample' => TextCatalog::SAMPLES[$text->value][$name] ?? $sample,
+                'sample' => $this->sample($text, $name, TextCatalog::SAMPLES[$text->value][$name] ?? $sample),
                 'html' => in_array($name, TextCatalog::HTML_VARIABLES, true),
                 'required' => in_array($name, $spec->required, true),
             ];
@@ -268,12 +276,43 @@ final class BotTexts
         ];
     }
 
-    /** The wording in use, variables unfilled. */
+    /**
+     * A variable's sample as the screen previews it: its amounts of money (TextCatalog::isMoney()) as the bot fills them —
+     * in the shop's price style, a button's in the buttons' style and any other text's in the messages'; money about to
+     * move with the full Toman beside it (TextCatalog::MOVED_AMOUNTS); a sum to pay exactly in full Toman
+     * (TextCatalog::EXACT_AMOUNTS). An HTML variable's sample takes the amount escaped, as its words take a value.
+     */
+    private function sample(BotText $text, string $name, string $sample): string
+    {
+        if (!TextCatalog::isMoney($text, $name) || in_array($text, TextCatalog::EXACT_AMOUNTS, true)) {
+            return $sample;
+        }
+        $style = $text->spec()->kind === TextKind::Button ? $this->prices->buttons() : $this->prices->messages();
+        $moved = $name === 'amount' && in_array($text, TextCatalog::MOVED_AMOUNTS, true);
+        $html = in_array($name, TextCatalog::HTML_VARIABLES, true);
+
+        return (string) preg_replace_callback(self::MONEY, static function (array $amount) use ($style, $moved, $html): string {
+            $toman = Persian::latinDigits(str_replace('٬', '', $amount[1]));
+            $shown = $moved ? Messages::moved($toman, $style) : $style->format($toman);
+
+            return $html ? htmlspecialchars($shown) : $shown;
+        }, $sample);
+    }
+
+    /**
+     * The wording in use, variables unfilled: the admin's, unless it is blank (blank()) for a text sent on its own —
+     * stored past save(), which refuses one —: Telegram sends no message of nothing, and a warning (RenewalReplaces)
+     * must never go unsaid; the shop's own wording then. A part may be emptied.
+     */
     private function template(BotText $text): string
     {
         $wording = $this->settings->get(self::key($text));
+        if (!is_string($wording)) {
+            return $text->spec()->default;
+        }
+        $kind = $text->spec()->kind;
 
-        return is_string($wording) ? $wording : $text->spec()->default;
+        return $kind !== TextKind::Part && self::blank($kind, $wording) ? $text->spec()->default : $wording;
     }
 
     /**

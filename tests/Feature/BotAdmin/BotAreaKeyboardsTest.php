@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
@@ -78,6 +79,18 @@ final class BotAreaKeyboardsTest extends BotTestCase
         self::assertContains(Nav::to('kbb', 'deld', 'start', 'support'), $this->callbacks(0), 'asked first');
         $this->send($this->tap(Nav::to('kbb', 'deld', 'start', 'support'), chat: self::OWNER));
         self::assertSame([['services'], ['wallet']], $this->actions());
+        $this->send($this->tap(Nav::to('kbb', 'deld', 'start', 'support'), chat: self::OWNER));
+        self::assertSame([['services'], ['wallet']], $this->actions(), 'a second «yes» takes no other button');
+    }
+
+    public function testAnAgentLaysOutTheirOwnMenuNotTheMainShops(): void
+    {
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, fn() => $this->inlineStartMenu([[['action' => 'buy', 'label' => 'خرید'], ['action' => 'services', 'label' => 'سرویس‌ها']]]));
+
+        $this->sendTo($bot, $this->tap(Nav::to('kbb', 'deld', 'start', 'services'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertSame([['buy']], CurrentBot::run($bot, fn(): array => $this->actions()), 'their bot\'s menu');
+        self::assertSame([['buy', 'services'], ['wallet']], $this->actions(), 'the main shop\'s untouched');
     }
 
     public function testButtonsAreAddedRowsMovedAndTheLayoutPutBack(): void
@@ -88,6 +101,8 @@ final class BotAreaKeyboardsTest extends BotTestCase
         self::assertNotContains(Nav::to('kbl', 'adda', 'start', 1, 'buy'), $this->callbacks(0), 'each button once');
         $this->send($this->tap(Nav::to('kbl', 'adda', 'start', 1, 'support'), chat: self::OWNER));
         self::assertSame([['buy', 'services'], ['wallet', 'support']], $this->actions());
+        $this->send($this->tap(Nav::to('kbl', 'adda', 'start', 1, 'support'), chat: self::OWNER));
+        self::assertSame([['buy', 'services'], ['wallet', 'support']], $this->actions(), 'a double tap adds it once');
 
         $this->send($this->tap(Nav::to('kbl', 'rows', 'start'), chat: self::OWNER));
         self::assertContains(Nav::to('kbl', 'mr', 'start', 0, 'd', 'buy'), $this->callbacks(0), 'each row\'s button carries the row it moves');
@@ -97,10 +112,11 @@ final class BotAreaKeyboardsTest extends BotTestCase
         $this->send($this->tap(Nav::to('kbl', 'mr', 'start', 0, 'd', 'buy'), chat: self::OWNER));
         self::assertSame([['wallet', 'support'], ['buy', 'services']], $this->actions());
         $this->send($this->tap(Nav::to('kbl', 'dr', 'start', 0), chat: self::OWNER));
-        self::assertContains(Nav::to('kbl', 'drd', 'start', 0, 'wallet'), $this->callbacks(0), 'asked first, about this row');
-        $this->send($this->tap(Nav::to('kbl', 'drd', 'start', 0, 'wallet'), chat: self::OWNER));
+        $yes = Nav::to('kbl', 'drd', 'start', 0, self::mark('wallet', 'support'));
+        self::assertContains($yes, $this->callbacks(0), 'asked first, about this row\'s buttons');
+        $this->send($this->tap($yes, chat: self::OWNER));
         self::assertSame([['buy', 'services']], $this->actions());
-        $this->send($this->tap(Nav::to('kbl', 'drd', 'start', 0, 'wallet'), chat: self::OWNER));
+        $this->send($this->tap($yes, chat: self::OWNER));
         self::assertSame([['buy', 'services']], $this->actions(), 'a second «yes»: the row now there is another, kept');
         self::assertStringContainsString('عوض شده است', (string) $this->popup());
 
@@ -108,8 +124,7 @@ final class BotAreaKeyboardsTest extends BotTestCase
         self::assertSame('reply', $this->layout()['type']);
 
         $this->send($this->tap(Nav::to('kbl', 'rs', 'start'), chat: self::OWNER));
-        self::assertContains(Nav::to('kbl', 'rsd', 'start'), $this->callbacks(0), 'asked first');
-        $this->send($this->tap(Nav::to('kbl', 'rsd', 'start'), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('kbl', 'rsd', 'start')), chat: self::OWNER));
         self::assertTrue($this->service(KeyboardLayouts::class)->isDefault('start'));
     }
 

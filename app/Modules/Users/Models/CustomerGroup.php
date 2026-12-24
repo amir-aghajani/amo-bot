@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Users\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -26,6 +27,7 @@ use Illuminate\Support\Carbon;
 class CustomerGroup extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'customer_groups';
 

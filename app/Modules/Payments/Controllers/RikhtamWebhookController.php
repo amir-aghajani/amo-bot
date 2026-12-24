@@ -26,19 +26,11 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Log\LoggerInterface;
 
 /**
- * POST /webhooks/rikhtam/{bot} — Rikhtam's one address for the shop `{bot}` (rikhtam.com), which the shop registers with
- * it itself (Deposits\Services\RikhtamDeposits): a form, its gateway's «کلید امنیتی» in `key`. A key that is neither the
- * shop's Rikhtam key (Deposits\Services\DepositSettings) nor the secret of one of its Rikhtam crypto methods — or a shop
- * that is none — is a 403: nothing is told before the key is right. Then its panel's health test (`test=1`) is answered
- * and changes nothing; `event=crypto.paid` makes the shop ask Rikhtam about the crypto payment it names, of a method whose
- * key it carries (OnlinePayments::check()), {"ok":true} whatever that came to; anything else is a deposit for «تایید
- * خودکار واریز» (Deposits\Services\Deposits), answered as Rikhtam reads it — 200 `{"ok":true,"invoice":"<payment id>"}`:
- * it paid that payment, now or the first time it came; 404: it paid none (Rikhtam offers it to the account's next
- * gateway, then leaves it to its owner to attach by hand), as for a key only crypto methods have or a shop not listening,
- * neither of which records it. One attached by hand (`invoice` set; Rikhtam adds `manual=1`, which the shop needs not)
- * names its payment: 404 for none of the shop's card payments, 409 for one paid already (or a deposit short of its
- * order's price), 410 for one cancelled or expired. A deposit another request is deciding this moment is a 503, which
- * Rikhtam sends again.
+ * POST /webhooks/rikhtam/{bot} — Rikhtam's word to the shop `{bot}` (rikhtam.com): a form carrying its gateway's
+ * «کلید امنیتی» in `key`. Without a key of the shop's — its deposits' or one of its Rikhtam crypto methods' — it is a 403
+ * that tells nothing. `event=crypto.paid` only makes the shop ask Rikhtam; anything else but the health test (`test=1`)
+ * is a deposit, answered as Rikhtam reads it: 200 with the payment it paid, 404 when it paid none (kept for support), and
+ * for one attached by hand the statuses of ATTACHED. A 503 is sent again.
  */
 final class RikhtamWebhookController extends ApiController
 {
@@ -124,8 +116,8 @@ final class RikhtamWebhookController extends ApiController
      */
     private function cryptoPaid(Response $response, array $methods, array $body): Response
     {
-        $invoice = is_string($body['invoice_id'] ?? null) ? trim($body['invoice_id']) : '';
-        $order = is_string($body['order_id'] ?? null) ? trim($body['order_id']) : '';
+        $invoice = Input::text($body, 'invoice_id');
+        $order = Input::text($body, 'order_id');
         $payment = $methods === [] || ($invoice === '' && $order === '') ? null : Payment::query()
             ->with('method')
             ->whereIn('payment_method_id', array_map(static fn(PaymentMethod $method): int => $method->id, $methods))

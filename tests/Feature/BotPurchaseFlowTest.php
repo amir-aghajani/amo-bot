@@ -102,6 +102,16 @@ final class BotPurchaseFlowTest extends BotTestCase
         self::assertSame('80000.00', $this->ali->balance());
     }
 
+    public function testAPlanOpenedFromAnOldMessageLeavesTheStepTheChatWasAt(): void
+    {
+        $this->send($this->tap(TopUpHandler::START));
+        self::assertNotNull(TelegramSession::of(self::CHAT)?->state, 'an amount is awaited');
+
+        $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
+
+        self::assertNull(TelegramSession::of(self::CHAT)?->state, 'what is typed next is no top-up');
+    }
+
     public function testAPurchaseThatWouldEndPastTheLastDayTheShopKeepsIsSaidSoAndNothingIsOrderedOrCharged(): void
     {
         // The plan's 30 days, bought 20 days before the TIMESTAMP columns' last moment.
@@ -370,6 +380,20 @@ final class BotPurchaseFlowTest extends BotTestCase
         ])], $this->said());
         self::assertSame([TopUpHandler::START, $this->checkoutOf($this->plan, $this->berlin)], $this->callbacks(0), 'top up, or back to the checkout');
         self::assertSame([0, 0], [Order::query()->count(), Payment::query()->count()]);
+    }
+
+    public function testAnOlderCheckoutsPayButtonLeavesTheTypingStepTheChatWasAt(): void
+    {
+        $this->wallet($this->ali, '50000.00');
+        $this->send($this->tap($this->checkoutOf($this->plan, $this->berlin)));
+        $this->send($this->tap(TopUpHandler::START));
+
+        // The checkout's message, still in the chat above the top-up's.
+        $this->send($this->tap($this->payButton($this->plan, $this->berlin, $this->wallet)));
+        self::assertSame(0, Order::query()->count(), 'nothing is paid from a checkout the chat left');
+        $this->send($this->message('50000'));
+
+        self::assertSame([self::text(BotText::Unknown)], $this->said(), 'not taken as the amount to top up');
     }
 
     public function testACardShowsWhereToTransferWithTheWayBackAndTheSameCardFindsTheSamePayment(): void

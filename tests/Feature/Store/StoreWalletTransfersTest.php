@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Store;
 
+use App\Core\Http\IdempotencyKey;
+use App\Modules\Accounts\Exceptions\AccountMergedException;
 use App\Modules\Accounts\Http\RecentSignInMiddleware;
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Notifications\Enums\NoticeType;
-use App\Modules\Store\Http\IdempotencyKey;
+use App\Modules\Notifications\Models\Notification;
 use App\Modules\Store\Models\Website;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
@@ -15,6 +18,7 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransfer;
 use App\Modules\Users\Services\CustomerLookup;
 use App\Modules\Users\Services\WalletTransfers;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
@@ -140,6 +144,56 @@ final class StoreWalletTransfersTest extends HttpTestCase
         $this->assertRefusedUnder('idempotency_key', IdempotencyKey::MISSING, $this->unchecked()->send('POST', $this->storeApi($this->website, '/wallet/transfer'), ['telegram_id' => self::SARA, 'amount' => 30000]));
         $this->assertRefusedUnder('idempotency_key', IdempotencyKey::MALFORMED, $this->unchecked()->transfer(['telegram_id' => self::SARA, 'amount' => 30000], 'no spaces, please'));
         self::assertSame(1, WalletTransfer::query()->count());
+    }
+
+    public function testATransferMadeAsItsSendersAccountIsMergedAwayIsAnsweredAsMade(): void
+    {
+        $this->walletTransfersOn();
+        // The moment its money has moved, before anybody is told.
+        $stays = $this->older();
+        $merged = false;
+        $response = null;
+        $this->whileListening(TransactionCommitted::class, function () use ($stays, &$merged): void {
+            if (!$merged && WalletTransfer::query()->exists()) {
+                $merged = true;
+                $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
+            }
+        }, function () use (&$response): void {
+            $response = $this->transfer(['telegram_id' => self::SARA, 'amount' => 30000], 'try-1');
+        });
+        self::assertInstanceOf(ResponseInterface::class, $response);
+
+        self::assertSame([200, '30000.00', '70000.00'], [$response->getStatusCode(), $this->decode($response)['transfer']['amount'] ?? null, $this->decode($response)['wallet']['balance'] ?? null], (string) $response->getBody());
+        self::assertSame([$stays->id, '70000.00', '30000.00'], [WalletTransfer::query()->sole()->sender_id, $stays->balance(), $this->sara->balance()]);
+        self::assertSame(1, Notification::query()->where('user_id', $stays->id)->where('type', NoticeType::WalletSent->value)->count(), 'told on the account that stays');
+    }
+
+    public function testARequestThatBreaksAsItsAccountIsMergedAwaySaysSo(): void
+    {
+        // As it reads the wallet it signed in for.
+        $stays = $this->older();
+        $merged = false;
+        $this->db()->beforeExecuting(function (string $query) use ($stays, &$merged): void {
+            if (!$merged && str_contains($query, 'wallet_balance')) {
+                $merged = true;
+                $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
+            }
+        });
+
+        $response = $this->get($this->storeApi($this->website, '/wallet'));
+
+        self::assertSame([409, AccountMergedException::MESSAGE], [$response->getStatusCode(), $this->decode($response)['message'] ?? null]);
+        self::assertSame(200, $this->get($this->storeApi($this->website, '/wallet'))->getStatusCode(), 'signed in still, to the account that stays');
+        self::assertSame('100000.00', $stays->balance());
+    }
+
+    /** Ali's older account on the website: the one that stays once the two are merged. */
+    private function older(): User
+    {
+        $older = $this->customer(['telegram_id' => null, 'email' => 'ali@example.com']);
+        $older->forceFill(['created_at' => now()->subYear()])->save();
+
+        return $older;
     }
 
     public function testEachRefusalIsUnderItsField(): void

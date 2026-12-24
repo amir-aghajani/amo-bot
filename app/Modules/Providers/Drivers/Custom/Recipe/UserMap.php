@@ -100,9 +100,6 @@ final readonly class UserMap
     /** @return array<string, mixed> */
     public function toArray(): array
     {
-        $values = ['used' => $this->used, 'upload' => $this->upload, 'download' => $this->download];
-        $more = ['on_hold' => $this->onHold];
-
         return array_filter([
             'root' => $this->root,
             'many' => $this->many,
@@ -110,10 +107,12 @@ final readonly class UserMap
             'name' => $this->name,
             'id' => $this->id,
             'second_id' => $this->secondId,
-            ...array_map(static fn(?Value $value): ?array => $value?->toArray(), $values),
+            'used' => $this->used?->toArray(),
+            'upload' => $this->upload?->toArray(),
+            'download' => $this->download?->toArray(),
             'limit' => $this->limit->toArray(),
             'expire' => $this->expire->toArray(),
-            ...array_map(static fn(?Value $value): ?array => $value?->toArray(), $more),
+            'on_hold' => $this->onHold?->toArray(),
             'enabled' => ['path' => $this->enabledPath, 'on' => $this->enabledOn],
             'ended' => $this->ended?->toArray(),
             'link' => $this->linkPath === null ? null : ['path' => $this->linkPath] + ($this->linkPrefix !== null ? ['prefix' => $this->linkPrefix] : []),
@@ -164,18 +163,9 @@ final readonly class UserMap
             return [null, []];
         }
         $path = $problems->path($raw['path'] ?? null, "{$where} › مسیر", required: true);
-        $on = $raw['on'] ?? null;
-        if (!is_array($on) || !array_is_list($on) || $on === [] || count($on) > 20) {
-            $problems->add("{$where} › مقدارهای روشن", 'فهرست مقدارهایی که یعنی کاربر روشن است را بدهید (مثل ["active"])، حداکثر 20 تا.');
+        $on = $problems->scalars($raw['on'] ?? null, "{$where} › مقدارهای روشن", 'مقدارهایی را که یعنی کاربر روشن است فهرست کنید (مثل ["active"])');
 
-            return [null, []];
-        }
-        $values = [];
-        foreach ($on as $value) {
-            $values[] = $problems->scalar($value, "{$where} › مقدارهای روشن");
-        }
-
-        return [$path, $values];
+        return [$path, $on ?? []];
     }
 
     /**

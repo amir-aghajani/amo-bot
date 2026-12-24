@@ -1,7 +1,7 @@
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { MoneyField } from '@/components/money-field'
 import type { AgencyTermsRequest } from '@/lib/api-types'
+import { windowEnd, windowRequest, type WindowEnd } from '@/lib/discount-window'
 import { amountDraft, decimalInput } from '@/lib/format'
 import { asAmount } from '@/lib/use-form'
 

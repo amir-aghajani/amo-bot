@@ -7,6 +7,8 @@ namespace Tests\Support;
 use cebe\openapi\json\JsonPointer;
 use cebe\openapi\ReferenceContext;
 use cebe\openapi\spec\OpenApi;
+use Symfony\Component\Yaml\Exception\ParseException;
+use Symfony\Component\Yaml\Parser;
 use Symfony\Component\Yaml\Yaml;
 
 /**
@@ -40,21 +42,34 @@ final class ApiDescription
     private const SHOP_QUERY = '#/components/parameters/ShopQuery';
     private const STORE = '#/components/parameters/Store';
 
+    /** Every type a value may be of but null. */
+    private const ANY_BUT_NULL = ['object', 'array', 'string', 'number', 'boolean'];
+
     private static ?OpenApi $read = null;
 
-    /** The description, its admins' paths added, its references resolved: read once a run. */
+    private static ?OpenApi $validated = null;
+
+    /** The description, its admins' paths added, its patterns anchored, its references resolved: read once a run. */
     public static function openApi(): OpenApi
     {
-        if (self::$read === null) {
-            $file = (string) realpath(self::FILE);
-            $spec = new OpenApi(self::expanded());
-            $spec->setReferenceContext(new ReferenceContext($spec, $file));
-            $spec->setDocumentContext($spec, new JsonPointer(''));
-            $spec->resolveReferences();
-            self::$read = $spec;
-        }
+        return self::$read ??= self::resolved(self::anchored(self::expanded()));
+    }
 
-        return self::$read;
+    /** The same as the validator needs it, to refuse what the description does (refusingNulls()): for the validator alone. Made once a run. */
+    public static function toValidate(): OpenApi
+    {
+        return self::$validated ??= self::resolved(self::refusingNulls(self::anchored(self::expanded())));
+    }
+
+    /** @param array<string, mixed> $description */
+    private static function resolved(array $description): OpenApi
+    {
+        $spec = new OpenApi($description);
+        $spec->setReferenceContext(new ReferenceContext($spec, (string) realpath(self::FILE)));
+        $spec->setDocumentContext($spec, new JsonPointer(''));
+        $spec->resolveReferences();
+
+        return $spec;
     }
 
     /**
@@ -82,9 +97,31 @@ final class ApiDescription
     }
 
     /**
+     * How many aliases of a shared mapping or list (`*name`, `<<: *name`) the file has beyond `$most`, by the YAML parser's
+     * own count; 0 for no more than that.
+     */
+    public static function aliasesBeyond(int $most): int
+    {
+        $beyond = 0;
+        while (true) {
+            try {
+                Yaml::parseFile((string) realpath(self::FILE), 0, Parser::DEFAULT_MAX_NESTING_LEVEL, $most + $beyond);
+
+                return $beyond;
+            } catch (ParseException $e) {
+                if (!str_contains($e->getMessage(), 'Maximum number of collection aliases')) {
+                    throw $e;
+                }
+                $beyond++;
+            }
+        }
+    }
+
+    /**
      * The file as it is written, its anchors resolved: no admins' path added. Read as a website's own tools read it, with
-     * the YAML parser's guard against an alias bomb as it comes (at most 128 aliases of a shared mapping or list): a
-     * repeated field shares its wording by an anchor on the description's text, which that guard does not count.
+     * the YAML parser's guard against an alias bomb as it comes (at most 128 aliases of a shared mapping or list,
+     * ApiDescriptionTest::testTheFileStaysWellUnderTheYamlParsersLimit()): a repeated field shares its wording by an anchor
+     * on the description's text, which that guard does not count.
      *
      * @return array<string, mixed>
      */
@@ -94,6 +131,43 @@ final class ApiDescription
         \assert(is_array($description));
 
         return $description;
+    }
+
+    /**
+     * `$node` with the `$` that ends each `pattern` written `\z`: JSON Schema's patterns are ECMAScript's, where `$` is
+     * the very end, and the validator runs them through PCRE, where it lets a final line break by.
+     *
+     * @param array<array-key, mixed> $node
+     * @return array<array-key, mixed>
+     */
+    private static function anchored(array $node): array
+    {
+        foreach ($node as $key => $value) {
+            if (is_array($value)) {
+                $node[$key] = self::anchored($value);
+            } elseif ($key === 'pattern' && is_string($value)) {
+                $node[$key] = preg_replace('/(?<!\\\\)\$\z/', '\z', $value);
+            }
+        }
+
+        return $node;
+    }
+
+    /**
+     * `$node` with each schema made of others (`allOf`, `oneOf`, `anyOf`) that says neither its `type` nor `nullable` taking
+     * any type but null (ANY_BUT_NULL), its parts saying the rest: without a type the validator takes a null, and asks no
+     * part of it.
+     *
+     * @param array<array-key, mixed> $node
+     * @return array<array-key, mixed>
+     */
+    private static function refusingNulls(array $node): array
+    {
+        $node = array_map(static fn(mixed $value): mixed => is_array($value) ? self::refusingNulls($value) : $value, $node);
+        $parts = $node['allOf'] ?? $node['oneOf'] ?? $node['anyOf'] ?? null;
+
+        // A list: a field may be called so too, among an object's properties.
+        return is_array($parts) && array_is_list($parts) && !isset($node['type']) && !isset($node['nullable']) ? $node + ['type' => self::ANY_BUT_NULL, 'nullable' => false] : $node;
     }
 
     /**

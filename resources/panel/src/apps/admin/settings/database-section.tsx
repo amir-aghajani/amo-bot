@@ -2,12 +2,13 @@ import { CircleCheck, DatabaseZap } from 'lucide-react'
 import { databaseDraft, databaseDriver, databaseRequest } from '@/apps/admin/settings/database-form'
 import { useConfigGroup } from '@/apps/admin/settings/use-config-group'
 import { Callout } from '@/components/callout'
+import type { DriverDraft } from '@/components/driver-form/draft'
 import { DriverFields } from '@/components/driver-form/driver-fields'
 import { DriverPicker } from '@/components/driver-form/driver-picker'
 import { SectionCard } from '@/components/section-card'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
-import type { DatabaseSettings } from '@/lib/api-types'
+import type { DatabaseRequest, DatabaseSettings } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { trimmed } from '@/lib/use-form'
@@ -15,8 +16,9 @@ import { useProbe } from '@/lib/use-probe'
 
 /** The database config.php names: its driver's form (another driver to switch to when more than one is offered), tested before saving. */
 export function DatabaseSection({ settings, disabled }: { settings: DatabaseSettings; disabled: boolean }) {
-  const group = useConfigGroup(databaseDraft(settings), {
-    save: (values) => api.put('/settings/config/database', databaseRequest(settings, values)),
+  const group = useConfigGroup<DriverDraft, DatabaseRequest>(databaseDraft(settings), {
+    save: (body) => api.put('/settings/config/database', body),
+    request: (values) => databaseRequest(settings, values),
     saved: 'اتصال دیتابیس ذخیره شد',
     // What is unsaved is what the save would send: another driver picked and the one saved picked again is no change.
     reads: (values) => trimmed(databaseRequest(settings, values)),

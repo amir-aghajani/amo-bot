@@ -70,7 +70,7 @@ final class AdvancedScreen extends ConfigScreen
             DraftForm::field('session_lifetime', 'number', "طول \u{2068}Session\u{2069} پنل‌ها", 'بعد از این مدت بی‌کاری باید دوباره وارد شد؛ در پنل شما و پنل نماینده‌ها. فقط خود مالک آن را عوض می‌کند.', required: true, unit: 'دقیقه', min: 5, max: 43200),
             DraftForm::field('http_timeout', 'number', 'تایم‌اوت درخواست‌های خروجی', required: true, unit: 'ثانیه', min: 5, max: 120),
             DraftForm::field('session_secure_cookie', 'toggle', "کوکی \u{2068}Session\u{2069} همیشه امن", 'روی https کوکی خودکار امن می‌شود. فقط وقتی روشن کنید که سایت پشت پروکسی (مثلا Cloudflare) است و PHP درخواست را http می‌بیند؛ روی http واقعی ورود به پنل غیرممکن می‌شود. فقط خود مالک آن را عوض می‌کند.', default: false),
-            DraftForm::field('cron_token', 'secret', "توکن \u{2068}Cron\u{2069}", 'کارهای زمان‌بندی‌شده (تمدید خودکار، یادآوری‌ها، همگام‌سازی سرویس‌ها) با صدا زدن آدرس Cron اجرا می‌شوند: توکن بسازید و ذخیره کنید، بعد خط Cron را که این‌جا آماده می‌شود در فرم Cron Jobs در cPanel بگذارید، یا آدرس را به یک سرویس Cron بیرونی بدهید که هر دقیقه صدایش بزند.', generate: 20),
+            DraftForm::field('cron_token', 'secret', "توکن \u{2068}Cron\u{2069}", 'کارهای زمان‌بندی‌شده (تمدید خودکار، یادآوری‌ها، همگام‌سازی سرویس‌ها) با صدا زدن آدرس Cron اجرا می‌شوند: توکن بسازید و ذخیره کنید، بعد خط Cron را که اینجا آماده می‌شود در فرم Cron Jobs در cPanel بگذارید، یا آدرس را به یک سرویس Cron بیرونی بدهید که هر دقیقه صدایش بزند.', generate: 20),
         ], self::groupOf($config, 'advanced'));
     }
 

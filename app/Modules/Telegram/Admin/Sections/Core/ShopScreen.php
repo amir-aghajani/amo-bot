@@ -26,7 +26,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
  */
 final class ShopScreen extends BaseScreen
 {
-    private const ID = 'shop';
+    public const ID = 'shop';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -57,7 +57,7 @@ final class ShopScreen extends BaseScreen
             $view->line('🔎 «' . Fmt::e($search) . '»');
         }
         if ($buttons === []) {
-            $view->line(Fmt::NONE);
+            $view->line(Words::NOTHING_FOUND);
         }
         $view->paged(1, $buttons, (int) ($state['page'] ?? 1), static fn(int $page): array => [self::ID, 'page', [$page]]);
         if ($search !== '' || count($buttons) > View::CHOICES_MOST) {

@@ -13,21 +13,15 @@ use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\StaffAccounts;
 use App\Support\Input;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * POST /me/reauthenticate: a signed-in customer proves one way into their account again, so a bearer token alone (one
- * that leaked) cannot change how the account is signed in to (Http\RecentSignInMiddleware). The proof is the account's
- * password (with its second step's code while two-factor sign-in is on), its Telegram or Google account proven as a
- * sign-in proves them, or — on a website that signs in by SMS, an account without two-factor sign-in — a code texted to
- * its mobile for this very session (PhoneSignIn::sendReauthCode(), POST /me/reauthenticate/phone, then the code here) —
- * or, in the mini app (through its key alone: a website keeps neither), its launch data made within a recent sign-in's
- * minutes (it counts from when Telegram made it), or the secret the app keeps behind the device's fingerprint or face for
- * this session (CustomerSessions::setBiometric()). Every failure counts as a failed sign-in, and proving another account
- * is refused under its field. A strong way proven also makes a password-only session a strong one
- * (CustomerSessions::reauthenticated()) — a code by SMS is none (SignInMethod::strong()); the fingerprint proves the
- * session's own holder again and changes its way in not.
+ * POST /me/reauthenticate: a signed-in customer proves a way into their account again, so a leaked bearer token alone
+ * changes nothing RecentSignInMiddleware guards. Every failure counts as a failed sign-in, and proving another account is
+ * refused under its field. A strong way proven makes a customer's weaker session strong — never that of an account with a
+ * role in running the shop (CustomerSessions::reauthenticated()) —; the fingerprint proves the session's holder again and leaves how it was signed in as it was.
  */
 final class Reauthentication
 {
@@ -52,6 +46,7 @@ final class Reauthentication
         private readonly MiniAppSignIn $miniApp,
         private readonly CustomerSessions $sessions,
         private readonly SignInThrottle $throttle,
+        private readonly StaffAccounts $staff,
     ) {}
 
     /**
@@ -73,7 +68,7 @@ final class Reauthentication
         }
         if ($method === 'mini_app') {
             $launch = $this->miniApp->launch($site, $request, $input, CustomerSessions::RECENT_SECONDS, signedIn: true);
-            $this->sessions->reauthenticated($customer->session, $this->ours($request, $launch->telegramId === $user->telegram_id, 'init_data', SignInMethod::MiniApp), $launch->madeAt);
+            $this->sessions->reauthenticated($customer->session, $this->ours($request, $launch->telegramId === $user->telegram_id, 'init_data', SignInMethod::MiniApp), $this->staff->holds($user), $launch->madeAt);
 
             return;
         }
@@ -90,7 +85,7 @@ final class Reauthentication
             default => throw ValidationException::on('method', self::METHOD),
         };
 
-        $this->sessions->reauthenticated($customer->session, $proven);
+        $this->sessions->reauthenticated($customer->session, $proven, $this->staff->holds($user));
     }
 
     /**
@@ -102,13 +97,12 @@ final class Reauthentication
     private function biometric(ServerRequestInterface $request, Customer $customer, array $input): void
     {
         $this->throttle->check(SignInThrottle::WEBSITE, $request);
-        $secret = is_string($input['token'] ?? null) ? $input['token'] : '';
-        if (!CustomerSessions::holdsBiometric($customer->session, $secret)) {
+        if (!CustomerSessions::holdsBiometric($customer->session, Input::text($input, 'token'))) {
             $this->throttle->failed(SignInThrottle::WEBSITE, $request);
 
             throw ValidationException::on('token', self::BIOMETRIC_REFUSED);
         }
-        $this->sessions->reauthenticated($customer->session, $customer->session->method ?? SignInMethod::Password);
+        $this->sessions->reauthenticated($customer->session, $customer->session->method ?? SignInMethod::Password, $this->staff->holds($customer->user));
     }
 
     /**

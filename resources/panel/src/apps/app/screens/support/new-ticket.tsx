@@ -1,32 +1,32 @@
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ImagePlus, RefreshCw, X } from 'lucide-react'
+import { ImagePlus, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
+import { backTo } from '@/apps/app/lib/back'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
-import { fileOf, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
+import { fileOf, PICTURE_READING, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
 import { serviceTitle, useService } from '@/apps/app/parts/service'
 import { ServicePicker } from '@/apps/app/screens/support/parts/service-picker'
-import { backTo, idOf, keepTicket } from '@/apps/app/screens/support/parts/words'
+import { idOf, keepTicket } from '@/apps/app/screens/support/parts/words'
 import { result, tap } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
-import { Field, TextArea, TextInput } from '@/apps/app/ui/fields'
+import { Field, FieldError, TextArea, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Notice } from '@/apps/app/ui/states'
+import { Refusal } from '@/apps/app/ui/states'
 import { ApiError } from '@/lib/api'
 import type { NamedRef } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
+import { TICKETS } from '@/lib/limits'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 /*
  * «تیکت تازه»: a subject, the service it is about (the one the service's page came from, `?subscription=<id>`, picked
  * already), the message and, if the customer has one, a picture — sent as a form then (`POST /tickets`). The shop's
  * refusals stand under their fields; one of no field (too many tickets an hour, no room for pictures today) above the
- * main button. Opened, the ticket's conversation takes this screen's place.
+ * main button. Sent again after no answer, the same ticket goes under the same key: the shop opens one. Opened, the
+ * ticket's conversation takes this screen's place.
  */
 
-/** The shop's bounds (Support\Services\Tickets): a subject of 3 to 120 characters, a message of up to 4000. */
-const SUBJECT_LEAST = 3
-const SUBJECT_MOST = 120
-const BODY_MOST = 4000
 /** The message's count shows once it nears its bound. */
 const BODY_COUNTED = 3500
 
@@ -49,16 +49,19 @@ export default function NewTicketScreen() {
   // not theirs (a 404) is none.
   const naming = preset !== null && picked === undefined && named.data === undefined && !(named.error instanceof ApiError && named.error.status === 404)
   const namingFailed = naming && named.isError
+  const requestKey = useRequestKey()
 
   const open = useMutation({
     mutationFn: () => {
       const fields = { subject: subject.trim(), body: body.trim(), ...(service === null ? {} : { subscription_id: service.id }) }
       const file = picture.picked?.file
+      const ticket = file === undefined ? fields : { ...fields, file }
 
-      return store.post('/tickets', file === undefined ? fields : { ...fields, file })
+      return store.post('/tickets', ticket, { idempotencyKey: requestKey.keyFor(requestParts(ticket)) })
     },
     meta: { quiet: true },
     onSuccess: ({ ticket }) => {
+      requestKey.done()
       result('success')
       keepTicket(ticket)
       navigate(`/support/${ticket.id}`, { replace: true })
@@ -68,7 +71,7 @@ export default function NewTicketScreen() {
   const problem = (field: (typeof FIELDS)[number]) => fieldProblem(open.error, field)
   const general = open.error !== null && FIELDS.every((field) => problem(field) === undefined) ? problemOf(open.error) : null
   const pictureProblem = picture.problem ?? problem('file') ?? null
-  const ready = [...subject.trim()].length >= SUBJECT_LEAST && body.trim() !== '' && !naming
+  const ready = [...subject.trim()].length >= TICKETS.SUBJECT_MIN && body.trim() !== '' && !naming && !picture.reading
   // A refusal is of what was sent: anything changed, it says nothing of it any more. A ticket on its way is not forgotten:
   // its button stays busy, so no second one is opened.
   const forget = () => {
@@ -85,12 +88,12 @@ export default function NewTicketScreen() {
 
   return (
     <Screen back={backTo('/support')} title="تیکت تازه" subtitle="پشتیبانی پاسخ را همین‌جا و در ربات می‌فرستد">
-      <Field label="موضوع" hint={`کوتاه و روشن؛ ${formatNumber(SUBJECT_LEAST)} تا ${formatNumber(SUBJECT_MOST)} کاراکتر`} error={problem('subject')}>
+      <Field label="موضوع" hint={`کوتاه و روشن؛ ${formatNumber(TICKETS.SUBJECT_MIN)} تا ${formatNumber(TICKETS.SUBJECT_MAX)} کاراکتر`} error={problem('subject')}>
         {(id) => (
           <TextInput
             id={id}
             value={subject}
-            maxLength={SUBJECT_MOST}
+            maxLength={TICKETS.SUBJECT_MAX}
             onChange={(event) => edit(setSubject, event.target.value)}
             placeholder="مثلا قطعی اتصال"
             invalid={problem('subject') !== undefined}
@@ -107,10 +110,10 @@ export default function NewTicketScreen() {
 
       <Field
         label="پیام"
-        hint={[...body].length >= BODY_COUNTED ? `${formatNumber([...body].length)} از ${formatNumber(BODY_MOST)} کاراکتر` : 'مشکل را با جزئیات بنویسید: از کی، روی چه دستگاهی، چه خطایی.'}
+        hint={[...body].length >= BODY_COUNTED ? `${formatNumber([...body].length)} از ${formatNumber(TICKETS.BODY_MAX)} کاراکتر` : 'مشکل را با جزئیات بنویسید: از کی، روی چه دستگاهی، چه خطایی.'}
         error={problem('body')}
       >
-        {(id) => <TextArea id={id} value={body} maxLength={BODY_MOST} onChange={(event) => edit(setBody, event.target.value)} className="min-h-36" invalid={problem('body') !== undefined} />}
+        {(id) => <TextArea id={id} value={body} maxLength={TICKETS.BODY_MAX} onChange={(event) => edit(setBody, event.target.value)} className="min-h-36" invalid={problem('body') !== undefined} />}
       </Field>
 
       {/* Laid out as a Field is: its label and its note 16px in, as a section's title is. */}
@@ -122,8 +125,8 @@ export default function NewTicketScreen() {
             onClick={pick}
             className="press text-accent-text rounded-control flex h-16 items-center justify-center gap-2 border-2 border-dashed border-current/30 text-body leading-none font-semibold"
           >
-            <ImagePlus aria-hidden className="size-6" />
-            افزودن تصویر
+            {picture.reading ? <LoaderCircle aria-hidden className="size-6 animate-spin" /> : <ImagePlus aria-hidden className="size-6" />}
+            {picture.reading ? PICTURE_READING : 'افزودن تصویر'}
           </button>
         ) : (
           <div className="animate-rise rounded-control bg-section relative overflow-hidden shadow-card">
@@ -147,6 +150,9 @@ export default function NewTicketScreen() {
             </div>
           </div>
         )}
+        <span role="status" className="sr-only">
+          {picture.reading && PICTURE_READING}
+        </span>
         <input
           ref={picker}
           type="file"
@@ -160,20 +166,10 @@ export default function NewTicketScreen() {
             void picture.pick(file)
           }}
         />
-        {pictureProblem !== null ? (
-          <p className="px-4 text-caption text-danger" role="alert">
-            {pictureProblem}
-          </p>
-        ) : (
-          <p className="text-hint px-4 text-caption">یک تصویر JPG، PNG یا WebP تا ۱۰ مگابایت؛ مثلا عکس صفحه خطا.</p>
-        )}
+        {pictureProblem !== null ? <FieldError>{pictureProblem}</FieldError> : <p className="text-hint px-4 text-caption">یک تصویر JPG، PNG یا WebP تا ۱۰ مگابایت؛ مثلا عکس صفحه خطا.</p>}
       </div>
 
-      {general !== null && (
-        <div role="alert">
-          <Notice tone="danger">{general}</Notice>
-        </div>
-      )}
+      {general !== null && <Refusal>{general}</Refusal>}
 
       <MainAction text="ارسال تیکت" enabled={ready} busy={open.isPending} onClick={() => open.mutate()} />
     </Screen>

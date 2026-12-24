@@ -26,6 +26,7 @@ final class Encrypter
         $this->macKey = $key === '' ? '' : hash_hkdf('sha256', $key, 32, self::MAC_LABEL);
     }
 
+    /** @throws \InvalidArgumentException when APP_KEY is no 32-byte key; an empty one makes an encrypter that is not ready */
     public static function fromKey(string $encoded): self
     {
         if ($encoded === '') {
@@ -45,16 +46,19 @@ final class Encrypter
         return new self($raw);
     }
 
+    /** A new APP_KEY, as config.php holds it. */
     public static function generateKey(): string
     {
         return self::KEY_PREFIX . base64_encode(random_bytes(32));
     }
 
+    /** Whether there is a key to work with; without one every other call throws. */
     public function isReady(): bool
     {
         return $this->key !== '';
     }
 
+    /** The payload of `$plaintext`: another each time, its IV drawn at random. */
     public function encrypt(string $plaintext): string
     {
         $this->assertReady();
@@ -90,6 +94,7 @@ final class Encrypter
         return $purpose === self::MAC_LABEL ? $this->macKey : hash_hkdf('sha256', $this->key, 32, $purpose);
     }
 
+    /** @throws DecryptionException for a payload cut short, changed, or written under another key */
     public function decrypt(string $payload): string
     {
         $this->assertReady();

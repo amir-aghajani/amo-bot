@@ -12,7 +12,6 @@ use App\Modules\Auth\Actor;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
-use App\Modules\Orders\Services\OrderService;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Payments\Deposits\Contracts\DepositSource;
 use App\Modules\Payments\Deposits\DTO\IncomingDeposit;
@@ -26,27 +25,20 @@ use App\Modules\Payments\Services\MethodAccess;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Services\UserDirectory;
+use App\Support\Input;
 use App\Support\Money;
-use App\Support\Persian;
+use App\Support\Unit;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Log\LoggerInterface;
 
 /**
- * «تایید خودکار واریز»: each bank deposit its source sends (Contracts\DepositSource: a phone app's forwarded SMS, ForApp;
- * Rikhtam's word) is kept once, by the source's id for it, and its sum looked for among the current shop's open card
- * payments (PaymentCards gives each a sum of its own). Exactly one, and it is approved as support would (REVIEWER); none
- * or several, and the report group is told: money never goes to the wrong order on a guess. Nor is one approved whose
- * customer support put on its method's block list (MethodAccess) — its order kept for support (Payment::DEPOSIT_HELD)
- * —, nor one that shares its sum with another payment a late SMS may still name (Payment::sharesSum(), or one of that
- * plain sum from before the shop listened) — nor is one support approved already confirmed while another shared its
- * sum: the SMS may be the other's —: kept unmatched, its note naming it, and the report group told. One whose sum no
- * open payment asks names the order of that sum dropped unpaid lately, if one was (expiredOrder()): a late transfer,
- * support matches it by hand. One transfer both sources tell (ForApp and Rikhtam side by side) approves once: the second word confirms the
- * payment the first approved — never another that asks the same sum since. A deposit attached to a payment by hand —
- * by its source's owner, or by support from the panels (RikhtamDeposits::attach()) — approves the payment it names
- * instead, when it covers its order: a person who checked the money decides, whatever lists its customer is on.
+ * «تایید خودکار واریز»: each bank deposit a source sends (Contracts\DepositSource) is kept once, by the source's id for
+ * it, and approves the one open card payment of its sum as support would (REVIEWER). Money never goes to an order on a
+ * guess: no such payment or several, a sum shared with another (stillNamed()), or a customer on the method's block list
+ * leaves it to support, the report group told. One attached to a payment by hand approves the payment it names instead,
+ * when it covers its order (attach()).
  */
 final class Deposits
 {
@@ -76,7 +68,7 @@ final class Deposits
     private const TOLD_BEFORE = 'همین واریز را منبع دیگری هم خبر داده بود و پرداخت با آن تایید شده بود؛ دوباره تایید نشد.';
 
     /** The note on a deposit no open card payment's sum fits. */
-    private const NONE_ASKS = 'هیچ پرداخت کارت به کارت بازی این مبلغ را نمی‌خواهد.';
+    private const NONE_ASKS = 'پرداخت کارت به کارت در انتظاری با این مبلغ پیدا نشد.';
 
     /** The most payments sharing a sum a deposit's note names. */
     private const NAMED_MOST = 5;
@@ -159,8 +151,8 @@ final class Deposits
     }
 
     /**
-     * The current shop's deposits, newest first: by status (`?status=`), or searched by sum (digits, in Toman or Rial) or
-     * by the SMS's words.
+     * The current shop's deposits, newest first: by status (`?status=`), or searched by sum (an amount as Input::amountOf()
+     * reads one, in Toman or Rial) or by the SMS's words.
      */
     public function search(PageRequest $list): Page
     {
@@ -170,9 +162,9 @@ final class Deposits
             $query->where('status', $status->value);
         }
         $list->search($query, static function (Builder $query, string $term): void {
-            $digits = Persian::latinDigits(str_replace([',', '٬'], '', $term));
-            $query->where(static fn(Builder $match) => ctype_digit($digits)
-                ? $match->whereIn('amount_rial', [(int) $digits, (int) $digits * 10])
+            $sum = Input::amountOf($term, Unit::Toman);
+            $query->where(static fn(Builder $match) => $sum !== null
+                ? $match->whereIn('amount_rial', [$sum, $sum * 10])
                 : $match->where('body', 'like', '%' . addcslashes($term, '%_\\') . '%'));
         });
 
@@ -345,7 +337,7 @@ final class Deposits
         $payments = self::ofSum($deposit);
 
         return $payments === null ? [] : $payments
-            ->whereIn('status', array_map(static fn(PaymentStatus $status): string => $status->value, PaymentStatus::open()))
+            ->whereIn('status', array_column(PaymentStatus::open(), 'value'))
             ->whereRelation('order', 'status', OrderStatus::Pending->value)
             ->with(['order', 'method'])
             ->orderBy('id')
@@ -382,7 +374,7 @@ final class Deposits
             $payment->forceFill(['invoice' => [Payment::DEPOSIT_HELD => $deposit->id] + ($invoice ?? [])]);
             $payment->updateTimestamps();
             $written = Payment::query()->whereKey($payment->id)
-                ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::AwaitingReview->value, PaymentStatus::Failed->value])
+                ->whereIn('status', array_column(PaymentStatus::open(), 'value'))
                 ->toBase()
                 ->update($payment->getDirty()) === 1;
             $written ? $payment->syncOriginal() : $payment->refresh();
@@ -452,7 +444,7 @@ final class Deposits
         $expired = self::expiredOrder($deposit);
 
         return $expired === null ? self::NONE_ASKS : sprintf(
-            "هیچ پرداخت کارت به کارت بازی این مبلغ را نمی‌خواهد، اما مهلت پرداخت سفارش \u{200E}#%d (پرداخت \u{200E}#%d) با همین مبلغ تمام شده و لغو شده بود؛ شاید این واریز برای همان باشد.",
+            "پرداخت کارت به کارت در انتظاری با این مبلغ پیدا نشد، اما سفارش \u{200E}#%d (پرداخت \u{200E}#%d) با همین مبلغ، پس از تمام شدن مهلت پرداختش لغو شده است؛ شاید این واریز برای همان باشد.",
             $expired->order_id,
             $expired->id,
         );
@@ -467,7 +459,7 @@ final class Deposits
         return self::ofSum($deposit)
             ?->where('status', PaymentStatus::Cancelled->value)
             ->where('updated_at', '>=', now()->subHours(self::LISTENS_BACK_HOURS))
-            ->whereHas('order', static fn(Builder $order): Builder => $order->where('status', OrderStatus::Cancelled->value)->whereIn('notes', [OrderService::NOTE_EXPIRED, ExpireOrdersTask::NOTE_CODE_HOLD]))
+            ->whereHas('order', static fn(Builder $order): Builder => $order->where('status', OrderStatus::Cancelled->value)->whereIn('notes', ExpireOrdersTask::EXPIRED))
             ->latest('updated_at')
             ->latest('id')
             ->first();

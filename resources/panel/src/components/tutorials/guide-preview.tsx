@@ -1,8 +1,9 @@
 import { ArrowUpRight, FileText, Image, Images, Info, Video, type LucideIcon } from 'lucide-react'
-import { TelegramText, visibleLength } from '@/components/bot-texts/telegram-html'
+import { TelegramText } from '@/components/bot-texts/telegram-html'
 import { sentAsFile } from '@/components/tutorials/media-hints'
 import { LINK_LABEL, PremiumName } from '@/components/tutorials/parts'
 import type { TutorialLink, TutorialMedia } from '@/lib/api-types'
+import { visibleLength } from '@/lib/bot-texts/wording-problem'
 import { formatNumber } from '@/lib/format'
 
 interface GuidePreviewProps {

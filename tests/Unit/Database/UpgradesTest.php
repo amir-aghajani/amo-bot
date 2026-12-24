@@ -10,20 +10,26 @@ use App\Core\Database\Schema;
 use App\Core\Database\UpgradeFailedException;
 use App\Core\Database\Upgrades;
 use App\Core\Installation;
+use App\Core\Support\Files;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Tutorials\Support\Defaults;
+use App\Modules\Updates\MissingKeys;
 use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Connectors\ConnectionFactory;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Builder;
+use Illuminate\Support\Fluent;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\MySqlTypesGrammar;
 use Tests\TestCase;
 
 /**
  * Database upgrades (Core\Database\Upgrades and database/upgrades/*.php): which files run and in what order, a failure
  * naming its version, and the rule every release keeps — a shop installed at the first release, upgraded by every file
- * the code ships (once, twice, or after a run that stopped half-way), has exactly the database a fresh install makes.
+ * the code ships (once, twice, or after a run that stopped half-way), has exactly the database a fresh install makes —
+ * its columns' types and places as MySQL would have them (MySqlTypesGrammar), which SQLite does not keep.
  */
 final class UpgradesTest extends TestCase
 {
@@ -33,6 +39,20 @@ final class UpgradesTest extends TestCase
     private const MARK = 'upgrade.tutorial_defaults';
 
     private const GB = 1024 ** 3;
+
+    /**
+     * The columns that stand last in an upgraded shop's table and elsewhere in schema.php's: these upgrades added them
+     * without after(), and have run on real shops. Nothing reads a column by its place. No later upgrade adds to them.
+     */
+    private const ADDED_LAST = [
+        'agency_requests' => ['kind', 'extended_to'], // 0.10.3
+        'discount_codes' => ['category_ids'], // 0.11.0
+        'sales' => ['category_ids'], // 0.11.0
+        'orders' => ['refunded_amount', 'delivered_bytes', 'delivered_hours', 'used_before_bytes'], // 0.11.1
+        'payment_methods' => ['min_account_days'], // 0.11.1
+        'subscriptions' => ['prior_used_bytes', 'owner_since', 'counted_from', 'counted_used_bytes'], // 0.11.1
+        'customer_groups' => ['with_referrals'], // 0.11.2
+    ];
 
     private Connection $db;
 
@@ -51,7 +71,9 @@ final class UpgradesTest extends TestCase
 
     public function testEveryShippedUpgradeIsNamedByAVersionNoNewerThanTheCode(): void
     {
-        foreach (glob(self::ROOT . '/database/upgrades/*.php') ?: [] as $file) {
+        $files = Files::in(self::ROOT . '/database/upgrades', '.php');
+        self::assertNotEmpty($files);
+        foreach ($files as $file) {
             self::assertSame(1, preg_match(Upgrades::FILE, basename($file), $name), basename($file) . ' is named by the version it brings the database to');
             self::assertTrue(version_compare($name[1], Application::VERSION, '<='), basename($file) . ' is no newer than the code');
             self::assertInstanceOf(\Closure::class, require $file, basename($file) . ' returns its upgrade');
@@ -70,6 +92,39 @@ final class UpgradesTest extends TestCase
 
         self::assertSame(self::shape(self::freshInstall()), self::shape($installed), 'every change of database/schema.php since the first release ships in an upgrade');
         self::assertSame(array_keys((new Upgrades($installed))->pending(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, Application::VERSION)), $ran, 'each ran, in version order — and ran again, it changes nothing');
+    }
+
+    public function testAnUpgradedShopsColumnsStandWhereAFreshInstallsDo(): void
+    {
+        $installed = self::firstRelease();
+        self::upgradeToCode($installed);
+
+        $expected = self::order(self::freshInstall());
+        foreach (self::ADDED_LAST as $table => $last) {
+            $expected[$table] = [...array_values(array_diff($expected[$table], $last)), ...$last];
+        }
+
+        self::assertSame($expected, self::order($installed), 'a column an upgrade adds goes after() the one schema.php has it after');
+    }
+
+    /** SQLite counts an `integer` alone, so shape() reads every counting id alike: a key made INT where the other is BIGINT is told here. */
+    public function testAnUpgradedShopsIdsCountAsFarAsAFreshInstallsDo(): void
+    {
+        $installed = self::firstRelease();
+        self::upgradeToCode($installed);
+        $fresh = self::freshInstall();
+
+        $ids = static function (Connection $db): array {
+            $grammar = $db->getSchemaGrammar();
+            self::assertInstanceOf(MySqlTypesGrammar::class, $grammar);
+            $tables = $db->getSchemaBuilder()->getTableListing(schemaQualified: false);
+            sort($tables);
+
+            return array_combine($tables, array_map($grammar->countingId(...), $tables));
+        };
+
+        self::assertSame('bigint unsigned', $ids($fresh)['orders']);
+        self::assertSame($ids($fresh), $ids($installed));
     }
 
     public function testAnUpgradeStoppedHalfWayIsFinishedByRunningItAgain(): void
@@ -104,8 +159,7 @@ final class UpgradesTest extends TestCase
      */
     public function testAMiniAppsTableMadeWithoutItsIndexesAndKeyGetsThemWhenRunAgain(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.7.2', static function (): void {});
+        $installed = self::installedAt('0.7.2');
         $installed->getSchemaBuilder()->create('mini_apps', static function (Blueprint $table): void {
             $table->bigIncrements('id');
             $table->foreignId('bot_id')->default(1);
@@ -123,7 +177,7 @@ final class UpgradesTest extends TestCase
             $table->timestamps();
         });
 
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.7.2', Application::VERSION, static function (): void {});
+        self::upgradeToCode($installed, from: '0.7.2');
 
         $fresh = self::shape(self::freshInstall());
         self::assertSame($fresh['mini_apps'], self::shape($installed)['mini_apps'], 'unique(bot_id), unique(key), the key to bots');
@@ -137,8 +191,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheImportsTablesMadeWithoutTheirIndexesAndKeysGetThemWhenRunAgain(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.8.1', static function (): void {});
+        $installed = self::installedAt('0.8.1');
         $schema = $installed->getSchemaBuilder();
         $schema->create('imports', static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -189,7 +242,7 @@ final class UpgradesTest extends TestCase
             $table->timestamp('created_at')->nullable();
         });
 
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.8.1', Application::VERSION, static function (): void {});
+        self::upgradeToCode($installed, from: '0.8.1');
 
         $fresh = self::shape(self::freshInstall());
         foreach (['imports', 'import_rows', 'import_links', 'import_problems'] as $table) {
@@ -207,8 +260,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheTutorialsTablesMadeWithoutTheirIndexesAndKeysGetThemWhenRunAgain(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.0', static function (): void {});
+        $installed = self::installedAt('0.11.0');
         $schema = $installed->getSchemaBuilder();
         $schema->create('tutorial_platforms', static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -253,7 +305,7 @@ final class UpgradesTest extends TestCase
             $table->timestamps();
         });
 
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.11.0', Application::VERSION, static function (): void {});
+        self::upgradeToCode($installed, from: '0.11.0');
 
         $fresh = self::shape(self::freshInstall());
         foreach (['tutorial_platforms', 'tutorial_guides', 'tutorial_media'] as $table) {
@@ -265,8 +317,7 @@ final class UpgradesTest extends TestCase
 
     public function testTheCardGroupsTableMadeWithoutItsIndexAndKeysGetsThemWhenRunAgain(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.1', static function (): void {});
+        $installed = self::installedAt('0.11.1');
         // 0.11.2 stopped right after making the table (its columns and primary key, one statement), the switch added.
         $schema = $installed->getSchemaBuilder();
         $schema->table('customer_groups', static fn(Blueprint $table) => $table->boolean('with_referrals')->default(false));
@@ -278,11 +329,248 @@ final class UpgradesTest extends TestCase
         $fresh = self::shape(self::freshInstall());
         self::assertNotSame($fresh['payment_card_groups'], self::shape($installed)['payment_card_groups'], 'the index and keys missing before');
 
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
+        self::upgradeToCode($installed, from: '0.11.1');
 
         self::assertSame($fresh['payment_card_groups'], self::shape($installed)['payment_card_groups'], 'its index and both keys added');
         self::assertSame($fresh['orders'], self::shape($installed)['orders'], 'the spending index too');
         self::assertSame($fresh, self::shape($installed));
+    }
+
+    /**
+     * 0.13.0's run that stopped right after making its tables, their columns and primary keys alone — MySQL adds each index
+     * and foreign key on its own — gets them all when run again: gifts going with their offer and their order, a request's
+     * key once a shop's customer.
+     */
+    public function testTheTablesOf0130MadeWithoutTheirIndexesAndKeysGetThemWhenRunAgain(): void
+    {
+        $installed = self::installedAt('0.12.1');
+        $fresh = self::shape(self::freshInstall());
+        $made = [];
+        foreach ((require self::ROOT . '/database/schema.php')['tables'] as $table => $define) {
+            if (!$installed->getSchemaBuilder()->hasTable($table)) {
+                self::makeColumnsAlone($installed, $table, $define);
+                $made[] = $table;
+            }
+        }
+        self::assertContains('order_gifts', $made);
+        self::assertNotSame($fresh['order_gifts'], self::shape($installed)['order_gifts'], 'the indexes and keys missing before');
+
+        self::upgradeToCode($installed, from: '0.12.1');
+
+        foreach ($made as $table) {
+            self::assertSame($fresh[$table], self::shape($installed)[$table], $table);
+        }
+        self::assertSame($fresh, self::shape($installed));
+    }
+
+    /** A development copy of 0.13.0 kept them there; on prefixed tables (DB_PREFIX), and nothing else of the settings is touched. */
+    public function testTheGiftsKeptAmongTheSettingsGo(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $installed->table('settings')->insert([
+            ['bot_id' => 1, 'key' => 'gifts.sending.12.spin.7', 'value' => '{}'],
+            ['bot_id' => 1, 'key' => 'gifts.enabled', 'value' => 'true'],
+            ['bot_id' => 1, 'key' => 'gifts.sending', 'value' => 'true'],
+        ]);
+
+        self::upgradeToCode($installed, from: '0.12.1');
+        self::upgradeToCode($installed, from: '0.12.1');
+
+        self::assertSame(['gifts.enabled', 'gifts.sending'], $installed->table('settings')->where('key', 'like', 'gifts.%')->orderBy('key')->pluck('key')->all());
+        self::assertSame(0, $installed->table('kept_gifts')->count());
+    }
+
+    /**
+     * A grant under way goes on with the services its parts had not come to by their cursors, whoever they are of; those
+     * they had come to are named as reached, in a part that is over too, so none is given again wherever it moves — nor one
+     * 0.12.1 came to after a first try of the upgrade. On prefixed tables.
+     */
+    public function testAGrantUnderWayKeepsTheServicesStillToCome(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $server = static fn(string $name): int => $installed->table('servers')->insertGetId(['name' => $name, 'driver' => '3x-ui', 'base_url' => "https://{$name}.test"]);
+        [$a, $b] = [$server('a'), $server('b')];
+        $level = $installed->table('agency_levels')->insertGetId(['name' => 'نقره‌ای']);
+        $agent = $installed->table('users')->insertGetId(['telegram_id' => 1, 'agency_level_id' => $level]);
+        $shop = $installed->table('bots')->insertGetId(['user_id' => $agent]);
+        $service = static function (int $on, string $name, array $more = []) use ($installed, $agent): int {
+            return $installed->table('subscriptions')->insertGetId($more + ['user_id' => $agent, 'server_id' => $on, 'remote_name' => $name, 'status' => 'active']);
+        };
+        $reached = $service($a, 'a_1');
+        $next = $service($a, 'a_2');
+        $service($a, 'a_3', ['status' => 'expired']);
+        $service($a, 'a_4', ['is_test' => true]);
+        $agents = $service($a, 'a_5', ['bot_id' => $shop]);
+        $onB = $service($b, 'b_1');
+        $upto = $onB;
+        $service($a, 'a_6');
+        $grant = static fn(string $audience): int => $installed->table('grants')->insertGetId(['days' => 5, 'audience' => $audience, 'upto_subscription_id' => $upto]);
+        $part = static fn(int $grant, int $on, int $cursor, string $status = 'running'): int => $installed->table('grant_parts')->insertGetId(['grant_id' => $grant, 'server_id' => $on, 'status' => $status, 'last_subscription_id' => $cursor, 'total' => 3, 'granted' => 1]);
+        $all = $grant('all');
+        $over = $part($all, $b, 0, 'done');
+        $running = $part($all, $a, $reached);
+        $forAgents = $grant('agents');
+        $through = $part($forAgents, $b, $onB);
+
+        // A first try that stopped before the cursors went; 0.12.1 then came to one more.
+        $installed->getSchemaBuilder()->create('grant_shares', static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('grant_id');
+            $table->foreignId('grant_part_id');
+            $table->unsignedBigInteger('subscription_id');
+            $table->timestamp('reached_at')->nullable();
+        });
+        $installed->table('grant_shares')->insert(['grant_id' => $all, 'grant_part_id' => $running, 'subscription_id' => $reached]);
+
+        self::upgradeToCode($installed, from: '0.12.1');
+        self::upgradeToCode($installed, from: '0.12.1');
+
+        $shares = $installed->table('grant_shares')->where('grant_id', $all)->orderBy('subscription_id')->get(['grant_part_id', 'subscription_id', 'reached_at'])->map(static fn(\stdClass $share): array => [$share->grant_part_id, $share->subscription_id, $share->reached_at !== null])->all();
+        self::assertSame([[$running, $reached, true], [$running, $next, false], [$running, $agents, false], [$over, $onB, true]], $shares);
+        $statuses = $installed->table('grant_parts')->pluck('status', 'id')->all();
+        self::assertSame(['done', 'running', 'done'], [$statuses[$over], $statuses[$running], $statuses[$through]], 'one its cursor had seen through is over');
+        self::assertFalse($installed->getSchemaBuilder()->hasColumn('grant_parts', 'last_subscription_id'));
+    }
+
+    /** …an agents' and a group's grant with their own alone. */
+    public function testAGrantUnderWayKeepsToItsAudience(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $server = static fn(string $name): int => $installed->table('servers')->insertGetId(['name' => $name, 'driver' => '3x-ui', 'base_url' => "https://{$name}.test"]);
+        [$a, $b] = [$server('a'), $server('b')];
+        $level = $installed->table('agency_levels')->insertGetId(['name' => 'نقره‌ای']);
+        $agent = $installed->table('users')->insertGetId(['telegram_id' => 1, 'agency_level_id' => $level]);
+        $member = $installed->table('users')->insertGetId(['telegram_id' => 2]);
+        $shop = $installed->table('bots')->insertGetId(['user_id' => $agent]);
+        $group = $installed->table('customer_groups')->insertGetId(['name' => 'VIP']);
+        $installed->table('customer_group_user')->insert(['customer_group_id' => $group, 'user_id' => $member]);
+        $ids = [];
+        foreach ([$a, $b] as $on) {
+            foreach ([[$agent, $shop], [$member, 1], [$agent, 1]] as [$user, $bot]) {
+                $ids[$on][] = $installed->table('subscriptions')->insertGetId(['user_id' => $user, 'bot_id' => $bot, 'server_id' => $on, 'remote_name' => "s_{$on}_{$user}_{$bot}", 'status' => 'active']);
+            }
+        }
+        foreach ([['agents', null, $a], ['group', $group, $b]] as [$audience, $of, $on]) {
+            $grant = $installed->table('grants')->insertGetId(['days' => 5, 'audience' => $audience, 'customer_group_id' => $of, 'upto_subscription_id' => 99]);
+            $installed->table('grant_parts')->insert(['grant_id' => $grant, 'server_id' => $on, 'status' => 'running']);
+        }
+
+        self::upgradeToCode($installed, from: '0.12.1');
+
+        self::assertSame([$ids[$a][0], $ids[$b][1]], $installed->table('grant_shares')->orderBy('id')->pluck('subscription_id')->map(intval(...))->all());
+    }
+
+    /** A backup of 0.12.1 restored: its rows went in without their cursors, so nobody can say who had their days. */
+    public function testAGrantUnderWayInAnOlderBackupIsStoppedNotBegunAgain(): void
+    {
+        $restored = self::freshInstall();
+        $server = $restored->table('servers')->insertGetId(['name' => 'a', 'driver' => '3x-ui', 'base_url' => 'https://a.test']);
+        $grant = $restored->table('grants')->insertGetId(['days' => 5, 'audience' => 'all']);
+        $restored->table('grant_parts')->insert(['grant_id' => $grant, 'server_id' => $server, 'status' => 'running', 'total' => 3, 'granted' => 1]);
+
+        self::upgradeToCode($restored, from: '0.12.1');
+
+        $part = $restored->table('grant_parts')->first() ?? self::fail('The part is gone.');
+        self::assertSame(['cancelled', 1], [$part->status, (int) $part->granted]);
+        self::assertNotNull($part->finished_at);
+    }
+
+    /**
+     * 0.13.0 gives every purchase paid before it its place in the order its customer's were paid: the first of its
+     * payments' times, a refunded one's too — none to one not paid, or of another kind. On prefixed tables, in batches,
+     * and a run after one cut short leaves the places given as they are.
+     */
+    public function testThePurchasesPaidBeforeGetTheirPlacesInTheOrderTheyWerePaid(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
+        $method = $installed->table('payment_methods')->insertGetId(['driver' => 'card', 'label' => 'کارت', 'config' => '']);
+        $order = static fn(string $type, string $status): int => $installed->table('orders')->insertGetId(['user_id' => $user, 'type' => $type, 'status' => $status, 'amount' => '120000', 'updated_at' => '2026-09-01 00:00:00']);
+        $paid = static fn(int $order, ?string $at, string $status = 'paid'): bool => $installed->table('payments')->insert(['order_id' => $order, 'payment_method_id' => $method, 'status' => $status, 'amount' => '120000', 'paid_at' => $at]);
+        $second = $order('purchase', 'fulfilled');
+        $first = $order('purchase', 'refunded');
+        $unpaid = $order('purchase', 'pending');
+        $topUp = $order('wallet_topup', 'fulfilled');
+        $paid($second, '2026-10-02 12:00:01');
+        $paid($second, '2026-10-05 12:00:00');
+        $paid($first, null, 'failed');
+        $paid($first, '2026-10-02 12:00:00', 'refunded');
+        $paid($unpaid, null, 'pending');
+        $paid($topUp, '2026-10-01 12:00:00');
+        $many = [];
+        for ($i = 0; $i < 600; $i++) {
+            $many[] = $order('purchase', 'fulfilled');
+            $paid(end($many), '2026-10-03 12:00:00');
+        }
+
+        self::upgradeToCode($installed, from: '0.12.1');
+        $turn = static fn(string $at): int => (new \DateTimeImmutable($at, new \DateTimeZone('UTC')))->getTimestamp() * 1_000_000;
+        $places = static fn(array $ids): array => $installed->table('orders')->whereIn('id', $ids)->orderBy('id')->pluck('paid_turn')->map(static fn(mixed $place): ?int => $place === null ? null : (int) $place)->all();
+        self::assertSame([$turn('2026-10-02 12:00:01'), $turn('2026-10-02 12:00:00'), null, null], $places([$second, $first, $unpaid, $topUp]));
+        self::assertSame(array_fill(0, 600, $turn('2026-10-03 12:00:00')), $places($many), 'more than a batch');
+        self::assertSame(['2026-09-01 00:00:00'], $installed->table('orders')->distinct()->pluck('updated_at')->all());
+
+        // Cut short after one batch, with a purchase paid since by its own place.
+        $installed->table('orders')->whereIn('id', array_slice($many, 300))->update(['paid_turn' => null]);
+        $installed->table('orders')->where('id', $second)->update(['paid_turn' => 7]);
+        self::upgradeToCode($installed, from: '0.12.1');
+        self::assertSame([7], $places([$second]));
+        self::assertSame(array_fill(0, 600, $turn('2026-10-03 12:00:00')), $places($many));
+    }
+
+    /**
+     * …and each customer the last of theirs, which their next purchase's comes after though the server's clock is put
+     * back: none to one who paid nothing, more than a batch of them, and one who bought since keeps their own.
+     */
+    public function testEachCustomersLastPlaceIsTheLargestOfTheirPurchases(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $method = $installed->table('payment_methods')->insertGetId(['driver' => 'card', 'label' => 'کارت', 'config' => '']);
+        $bought = static function (int $user, string ...$times) use ($installed, $method): void {
+            foreach ($times as $at) {
+                $order = $installed->table('orders')->insertGetId(['user_id' => $user, 'type' => 'purchase', 'status' => 'fulfilled', 'amount' => '120000']);
+                $installed->table('payments')->insert(['order_id' => $order, 'payment_method_id' => $method, 'status' => 'paid', 'amount' => '120000', 'paid_at' => $at]);
+            }
+        };
+        $users = [];
+        for ($i = 1; $i <= 520; $i++) {
+            $users[] = $installed->table('users')->insertGetId(['telegram_id' => $i, 'updated_at' => '2026-09-01 00:00:00']);
+        }
+        [$twice, $never] = $users;
+        $far = $users[519];
+        $bought($twice, '2026-10-05 12:00:00', '2026-10-02 12:00:00');
+        $bought($far, '2026-10-04 12:00:00');
+
+        self::upgradeToCode($installed, from: '0.12.1');
+        $turn = static fn(string $at): int => (new \DateTimeImmutable($at, new \DateTimeZone('UTC')))->getTimestamp() * 1_000_000;
+        $last = static fn(int $user): ?int => ($place = $installed->table('users')->where('id', $user)->value('last_paid_turn')) === null ? null : (int) $place;
+        self::assertSame([$turn('2026-10-05 12:00:00'), null, $turn('2026-10-04 12:00:00')], [$last($twice), $last($never), $last($far)]);
+        self::assertSame(['2026-09-01 00:00:00'], $installed->table('users')->distinct()->pluck('updated_at')->all());
+
+        // Run again, after one bought since and one whose batch a run cut short had not written.
+        $since = $turn('2026-10-09 12:00:00');
+        $installed->table('users')->where('id', $twice)->update(['last_paid_turn' => $since]);
+        $installed->table('users')->where('id', $far)->update(['last_paid_turn' => null]);
+        $installed->table('orders')->where('user_id', $far)->update(['paid_turn' => null]);
+        self::upgradeToCode($installed, from: '0.12.1');
+        self::assertSame([$since, null, $turn('2026-10-04 12:00:00')], [$last($twice), $last($never), $last($far)]);
+    }
+
+    /** What a panel said as it failed may hold its server's token in the clear: kept by 0.12.1, it goes, and nothing else. */
+    public function testWhatAPanelLastSaidIsForgottenAndItsServerReadsAsNotAsked(): void
+    {
+        $installed = self::installedAt('0.12.1', 'amo_');
+        $server = static fn(string $name, ?string $error): int => $installed->table('servers')->insertGetId(['name' => $name, 'driver' => '3x-ui', 'base_url' => "https://{$name}.test", 'last_error' => $error, 'last_checked_at' => '2026-10-02 12:00:00']);
+        $down = $server('down', 'پنل توکن API را نپذیرفت. (bad token tok-1)');
+        $up = $server('up', null);
+        $installed->table('migration_leftovers')->insert(['server_id' => $down, 'remote_name' => 'ali_1', 'last_error' => 'bad token tok-1']);
+
+        self::upgradeToCode($installed, from: '0.12.1');
+        self::upgradeToCode($installed, from: '0.12.1');
+
+        $kept = static fn(int $id): array => array_values((array) $installed->table('servers')->where('id', $id)->first(['last_error', 'last_checked_at']));
+        self::assertSame([[null, null], [null, '2026-10-02 12:00:00']], [$kept($down), $kept($up)], 'never as one that answered: its next failure would be told as a new one');
+        self::assertSame([['ali_1', null]], $installed->table('migration_leftovers')->get(['remote_name', 'last_error'])->map(static fn(object $row): array => array_values((array) $row))->all());
     }
 
     public function testATermKeptInDaysIsKeptInHours(): void
@@ -324,17 +612,18 @@ final class UpgradesTest extends TestCase
         $installed = self::firstRelease();
         $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $server = $installed->table('servers')->insertGetId(['name' => 'Berlin', 'driver' => 'fake', 'base_url' => 'https://berlin.test']);
-        $past = gmdate('Y-m-d H:i:s', time() - 86400);
-        $read = gmdate('Y-m-d H:i:s', time() - 3600);
+        $past = now()->subDay()->toDateTimeString();
+        $read = now()->subHour()->toDateTimeString();
+        $ahead = now()->addDay()->toDateTimeString();
         $service = static fn(string $name, string $status, ?string $expires): array => [
             'user_id' => $user, 'server_id' => $server, 'remote_name' => $name, 'subscription_url' => "https://berlin.test/sub/{$name}",
             'status' => $status, 'expires_at' => $expires, 'last_synced_at' => $read,
         ];
         $installed->table('subscriptions')->insert([
             $service('timed_out', 'expired', $past),
-            $service('used_up', 'expired', gmdate('Y-m-d H:i:s', time() + 86400)),
+            $service('used_up', 'expired', $ahead),
             $service('gone', 'deleted', null),
-            $service('running', 'active', gmdate('Y-m-d H:i:s', time() + 86400)),
+            $service('running', 'active', $ahead),
         ]);
 
         self::upgradeToCode($installed);
@@ -359,8 +648,7 @@ final class UpgradesTest extends TestCase
 
     public function testACashbackRuleForEveryKindOfOrderIsForExtraDevicesToo(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.3.0', static function (): void {});
+        $installed = self::installedAt('0.3.0');
         $rule = static fn(?array $kinds): array => ['percent' => 5, 'order_types' => $kinds === null ? null : json_encode($kinds)];
         $installed->table('cashback_rules')->insert([
             $rule(['purchase', 'renewal', 'extra_traffic', 'extra_time']),
@@ -379,8 +667,7 @@ final class UpgradesTest extends TestCase
 
     public function testACardMethodsCardBecomesItsFirstCardRowAndEveryPaymentOfItWasShownIt(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.4.0', static function (): void {});
+        $installed = self::installedAt('0.4.0');
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $method = static fn(int $bot, array $config): array => ['bot_id' => $bot, 'driver' => 'manual', 'label' => 'کارت', 'config' => json_encode($config), 'enabled' => true, 'sort' => 2];
         $mellat = $installed->table('payment_methods')->insertGetId($method(1, ['card_number' => '6037997700001119', 'card_holder' => ' Sara ', 'instructions' => 'رسید را بفرستید.', 'auto_approve_after' => 30]));
@@ -409,8 +696,7 @@ final class UpgradesTest extends TestCase
 
     public function testAnUpgradeThatStopsBeforeItsEndLeavesTheCardWhereTheCodePutBackReadsIt(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.4.0', static function (): void {});
+        $installed = self::installedAt('0.4.0');
         $card = ['card_number' => '6037997700001119', 'card_holder' => 'Sara'];
         $method = $installed->table('payment_methods')->insertGetId(['bot_id' => 1, 'driver' => 'manual', 'label' => 'کارت', 'config' => json_encode($card), 'enabled' => true, 'sort' => 2]);
         $config = static fn(): array => json_decode((string) $installed->table('payment_methods')->where('id', $method)->value('config'), true);
@@ -434,8 +720,7 @@ final class UpgradesTest extends TestCase
 
     public function testEveryShopGetsTheOutsideRowAfterItsOtherMethods(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.4.0', static function (): void {});
+        $installed = self::installedAt('0.4.0');
         $installed->table('bots')->insert(['id' => 2]);
         $installed->table('payment_methods')->insert([
             ['bot_id' => 2, 'driver' => 'wallet', 'label' => 'کیف پول', 'config' => '[]', 'enabled' => true, 'sort' => 1],
@@ -451,8 +736,7 @@ final class UpgradesTest extends TestCase
 
     public function testAServerKeptBeforeTheProxyIsReachedStraightAsBefore(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.4.0', static function (): void {});
+        $installed = self::installedAt('0.4.0');
         $installed->table('servers')->insert(['name' => 'Berlin', 'driver' => 'fake', 'base_url' => 'https://berlin.test:2053/base', 'meta' => '{"timeout":45}']);
 
         self::upgradeToCode($installed);
@@ -465,8 +749,7 @@ final class UpgradesTest extends TestCase
 
     public function testTheLinesAndAnswersWrittenBeforeTheKeysAreKeptWithoutOne(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.6.0', static function (): void {});
+        $installed = self::installedAt('0.6.0');
         $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $line = ['user_id' => $user, 'type' => 'credit', 'amount' => '1000', 'balance_after' => '1000', 'reviewer' => 'root'];
@@ -492,8 +775,7 @@ final class UpgradesTest extends TestCase
 
     public function testAnOwnersCardTextShowsTheAmountToCopyInRialAsItsButtonCopiesIt(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.7.0', static function (): void {});
+        $installed = self::installedAt('0.7.0');
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $encode = static fn(string $wording): string => json_encode($wording, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $installed->table('settings')->insert([
@@ -522,10 +804,7 @@ final class UpgradesTest extends TestCase
      */
     public function testEachBotsKeptWebhookAddressLosesItsSecret(): void
     {
-        $installed = self::connection();
-        $installed->setTablePrefix('amo_');
-        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.10.4', static function (): void {});
+        $installed = self::installedAt('0.10.4', 'amo_');
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $encode = static fn(string $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $installed->table('settings')->insert([
@@ -562,10 +841,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheFavoritesOfTheReportsAndTheDrawsTimeFollowTheirFields(): void
     {
-        $installed = self::connection();
-        $installed->setTablePrefix('amo_');
-        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.5', static function (): void {});
+        $installed = self::installedAt('0.11.5', 'amo_');
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $encode = static fn(mixed $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $installed->table('settings')->insert([
@@ -595,10 +871,7 @@ final class UpgradesTest extends TestCase
      */
     public function testOnlyTheRunThatMakesTheTablesGivesEveryShopTheDefaults(): void
     {
-        $installed = self::connection();
-        $installed->setTablePrefix('amo_');
-        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.0', static function (): void {});
+        $installed = self::installedAt('0.11.0', 'amo_');
         $agent = $installed->table('bots')->insertGetId(['title' => 'agent']);
         $emptied = $installed->table('bots')->insertGetId(['title' => 'emptied it']);
         $upgrade = require self::ROOT . '/database/upgrades/0.11.1.php';
@@ -637,8 +910,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheMethodRulesAndTheRefundMarkComeOnARunThatFindsTheTutorialsThere(): void
     {
-        $installed = self::firstRelease();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.0', static function (): void {});
+        $installed = self::installedAt('0.11.0');
         $upgrade = require self::ROOT . '/database/upgrades/0.11.1.php';
         $upgrade($installed->getSchemaBuilder(), $installed);
         $schema = $installed->getSchemaBuilder();
@@ -662,7 +934,7 @@ final class UpgradesTest extends TestCase
 
         $upgrade($installed->getSchemaBuilder(), $installed);
         // The releases since 0.11.1 too, for the whole shape below.
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
+        self::upgradeToCode($installed, from: '0.11.1');
 
         $fresh = self::shape(self::freshInstall());
         foreach (['payment_methods', 'payment_method_users', 'orders', 'subscriptions'] as $table) {
@@ -682,10 +954,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheOrdersFromBeforeAreFilledInAndWhatTheirCountsUsedSeeded(): void
     {
-        $installed = self::connection();
-        $installed->setTablePrefix('amo_');
-        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.0', static function (): void {});
+        $installed = self::installedAt('0.11.0', 'amo_');
         $gb = 1024 ** 3;
         $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $server = $installed->table('servers')->insertGetId(['name' => 'Berlin', 'driver' => 'fake', 'base_url' => 'https://berlin.test']);
@@ -776,7 +1045,7 @@ final class UpgradesTest extends TestCase
             $mine = ['tutorial_platforms', 'tutorial_guides', 'tutorial_media', 'payment_methods', 'payment_method_users', 'orders', 'subscriptions'];
             $shape = self::shape($whole, $mine);
             // The releases since 0.11.1 too, for the whole shape.
-            (new Upgrades($whole))->run(self::ROOT . '/database/upgrades', '0.11.1', Application::VERSION, static function (): void {});
+            self::upgradeToCode($whole, from: '0.11.1');
             self::assertSame(self::shape(self::freshInstall('amo_')), self::shape($whole), 'as a fresh install');
             $writes = self::writes($whole);
             $upgrade($whole->getSchemaBuilder(), $whole);
@@ -823,7 +1092,7 @@ final class UpgradesTest extends TestCase
      */
     public function testTheOrdersFromBeforeAreFilledInByAFewStatementsAsTheFirstBuildsLoopDid(): void
     {
-        $installed = self::prefixedAt('0.11.1');
+        $installed = self::installedAt('0.11.1', 'amo_');
         $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $plan = static fn(string|int $gb, int $hours, ?string $updated): int => $installed->table('plans')->insertGetId(['name' => "plan {$gb} {$hours} {$updated}", 'price' => '120000', 'traffic_gb' => $gb, 'duration_hours' => $hours, 'updated_at' => $updated]);
         $fraction = $plan('0.5', 36, '2026-09-01 12:00:00');
@@ -886,7 +1155,7 @@ final class UpgradesTest extends TestCase
      */
     public function testWhenAServiceFromBeforeWasLastBroughtBackIsFilledIn(): void
     {
-        $installed = self::prefixedAt('0.11.1');
+        $installed = self::installedAt('0.11.1', 'amo_');
         $user = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $server = $installed->table('servers')->insertGetId(['name' => 'Berlin', 'driver' => 'fake', 'base_url' => 'https://berlin.test']);
         $plan = $installed->table('plans')->insertGetId(['name' => 'یک‌ماهه', 'price' => '120000', 'duration_hours' => 720, 'traffic_gb' => 30]);
@@ -943,7 +1212,7 @@ final class UpgradesTest extends TestCase
      */
     public function testWhenAServiceFromBeforeLastChangedHandsIsFilledIn(): void
     {
-        $installed = self::prefixedAt('0.11.1');
+        $installed = self::installedAt('0.11.1', 'amo_');
         $ali = $installed->table('users')->insertGetId(['telegram_id' => 1]);
         $sara = $installed->table('users')->insertGetId(['telegram_id' => 2]);
         $server = $installed->table('servers')->insertGetId(['name' => 'Berlin', 'driver' => 'fake', 'base_url' => 'https://berlin.test']);
@@ -988,13 +1257,257 @@ final class UpgradesTest extends TestCase
         ], $installed->table('subscriptions')->orderBy('id')->pluck('owner_since', 'remote_name')->all());
     }
 
+    /** @return iterable<string, array{string}> Every version with an upgrade */
+    public static function shipped(): iterable
+    {
+        foreach (Files::in(self::ROOT . '/database/upgrades', '.php') as $file) {
+            yield basename($file, '.php') => [basename($file, '.php')];
+        }
+    }
+
+    /**
+     * An upgrade run again on a shop long past it (a lock without its version, a restore, an update finished from its last
+     * step) leaves every row as the shop has it: what its owner set otherwise since, and what the shop wrote since. On
+     * prefixed tables.
+     */
+    #[DataProvider('shipped')]
+    public function testAnUpgradeRunAgainOnAShopLongPastItChangesNoRow(string $version): void
+    {
+        $shop = self::livedShop();
+        $before = self::rows($shop);
+
+        (require self::ROOT . "/database/upgrades/{$version}.php")($shop->getSchemaBuilder(), $shop);
+
+        self::assertSame($before, self::rows($shop));
+        self::assertSame(self::shape(self::freshInstall('amo_')), self::shape($shop));
+    }
+
+    /** @return iterable<string, array{string, string, \Closure(Connection): void}> The version, the one before it, and the rows it works on */
+    public static function guarded(): iterable
+    {
+        yield '0.2.0' => ['0.2.0', Installation::FIRST_RELEASE, static function (Connection $db): void {
+            $db->table('settings')->insert(['bot_id' => 1, 'key' => 'referral.rate', 'value' => '15']);
+            $db->table('plans')->insert(['name' => 'یک‌ماهه', 'price' => '120000', 'duration_days' => 30]);
+        }];
+        yield '0.4.0' => ['0.4.0', '0.3.0', static function (Connection $db): void {
+            $db->table('cashback_rules')->insert(['percent' => 5, 'order_types' => json_encode(['purchase', 'renewal', 'extra_traffic', 'extra_time'])]);
+        }];
+        yield '0.5.0' => ['0.5.0', '0.4.0', static function (Connection $db): void {
+            $user = $db->table('users')->insertGetId(['telegram_id' => 1]);
+            foreach (['6037997700001119', '5892101012345670'] as $number) {
+                $method = $db->table('payment_methods')->insertGetId(['driver' => 'manual', 'label' => 'کارت', 'config' => json_encode(['card_number' => $number, 'card_holder' => 'Sara'])]);
+                $order = $db->table('orders')->insertGetId(['user_id' => $user, 'type' => 'topup', 'amount' => '100000']);
+                $db->table('payments')->insert(['order_id' => $order, 'payment_method_id' => $method, 'amount' => '100000']);
+            }
+        }];
+        yield '0.13.0' => ['0.13.0', '0.12.1', static fn(Connection $db) => self::purchasesAndGrants($db, 4)];
+    }
+
+    /**
+     * An upgrade left for another request wherever it says it may be, over and over: each request goes on from what the
+     * last one kept, so they come to an end, and to the database one run leaves — on a shop with more purchases than a
+     * batch, and two grants under way.
+     */
+    public function testAnUpgradeLeftAtEachOfItsRestsIsFinishedByTheNextRuns(): void
+    {
+        $shop = static function (): Connection {
+            $db = self::installedAt('0.12.1', 'amo_');
+            self::purchasesAndGrants($db, 1_100);
+
+            return $db;
+        };
+        $whole = $shop();
+        self::upgradeToCode($whole, from: '0.12.1');
+
+        $left = $shop();
+        $upgrades = new Upgrades($left);
+        $far = [];
+        $placed = [];
+        for ($runs = 1; ; $runs++) {
+            self::assertLessThan(400, $runs, 'each run goes on from the last one');
+            $done = $upgrades->run(self::ROOT . '/database/upgrades', '0.12.1', '0.13.0', static function (): void {}, enough: static function (?int $percent) use (&$far): bool {
+                $far[] = $percent;
+
+                return true;
+            });
+            if ($left->getSchemaBuilder()->hasColumn('orders', 'paid_turn')) {
+                $placed[] = $left->table('orders')->whereNotNull('paid_turn')->count();
+                self::assertSame(0, $left->table('users')->join('orders', 'orders.user_id', '=', 'users.id')->whereRaw('coalesce(amo_users.last_paid_turn, 0) < amo_orders.paid_turn')->count(), 'a batch and its customers together');
+            }
+            if ($done) {
+                break;
+            }
+        }
+
+        self::assertCount($runs - 1, $far, 'one piece of work a run');
+        self::assertSame([45, 90, 100], array_values(array_filter($far, is_int(...))));
+        self::assertSame([0, 499, 998, 1_100], array_values(array_unique($placed)), 'a batch a run, the unpaid one among each');
+        self::assertSame(self::rows($whole), self::rows($left));
+        self::assertSame(self::shape(self::freshInstall('amo_')), self::shape($left));
+    }
+
+    /**
+     * A shop 0.12.1's installer was cut short in — a table without its keys, taken for whole — gets them back, on prefixed
+     * tables. One its rows break is left out with how many stand in its way, never the run stopped: a request booked twice
+     * since, a line of a customer who is gone. It is written down once, however often the upgrade runs, until it is there.
+     */
+    public function testTheKeysAnInstallationCutShortLeftOutAreGivenBack(): void
+    {
+        $fresh = self::shape(self::freshInstall('amo_'));
+        $cut = static function (): Connection {
+            $db = self::installedAt('0.12.1', 'amo_');
+            $db->getSchemaBuilder()->table('wallet_transactions', static function (Blueprint $table): void {
+                $table->dropForeign(['user_id']);
+                $table->dropIndex('wallet_transactions_balance_index');
+                $table->dropUnique(['user_id', 'request_key']);
+            });
+            $user = $db->table('users')->insertGetId(['telegram_id' => 1]);
+            foreach (['a', 'b', null, null] as $key) {
+                $db->table('wallet_transactions')->insert(['user_id' => $user, 'type' => 'credit', 'amount' => '1000', 'balance_after' => '1000', 'request_key' => $key]);
+            }
+
+            return $db;
+        };
+        $mark = static fn(Connection $db): mixed => json_decode((string) $db->table('settings')->where('key', MissingKeys::MARK)->value('value'), true);
+
+        $clean = $cut();
+        self::assertNotSame($fresh['wallet_transactions'], self::shape($clean)['wallet_transactions'], 'they are missing before');
+        self::upgradeToCode($clean, from: '0.12.1');
+        self::assertSame([$fresh, null], [self::shape($clean), $mark($clean)]);
+
+        $broken = $cut();
+        $user = $broken->table('users')->value('id');
+        $broken->table('wallet_transactions')->insert([
+            ['user_id' => $user, 'type' => 'credit', 'amount' => '1000', 'balance_after' => '2000', 'request_key' => 'a'],
+            ['user_id' => 999, 'type' => 'credit', 'amount' => '1000', 'balance_after' => '1000', 'request_key' => 'a'],
+        ]);
+        self::upgradeToCode($broken, from: '0.12.1');
+        $missing = [
+            ['table' => 'wallet_transactions', 'kind' => 'foreign', 'columns' => ['user_id'], 'rows' => 1],
+            ['table' => 'wallet_transactions', 'kind' => 'unique', 'columns' => ['user_id', 'request_key'], 'rows' => 2],
+        ];
+        self::assertSame(['keys' => $missing, 'told' => false], $mark($broken));
+        self::assertTrue($broken->getSchemaBuilder()->hasIndex('wallet_transactions', ['user_id', 'id', 'balance_after']), 'what its rows do not break is there');
+        self::assertFalse($broken->getSchemaBuilder()->hasColumn('loyalty_tiers', 'sort'), 'the upgrade went on to its end');
+
+        // Told, and run again: told already.
+        $broken->table('settings')->where('key', MissingKeys::MARK)->update(['value' => json_encode(['told' => true, 'keys' => $missing])]);
+        $before = self::rows($broken);
+        self::upgradeToCode($broken, from: '0.12.1');
+        self::assertSame($before, self::rows($broken));
+
+        $broken->table('wallet_transactions')->where('user_id', 999)->orWhere('balance_after', '2000')->delete();
+        self::upgradeToCode($broken, from: '0.12.1');
+        self::assertSame([$fresh, null], [self::shape($broken), $mark($broken)]);
+    }
+
+    /** A run never told to stop gives an upgrade nothing to call, as 0.12.1's updater gives none; between two upgrades one may be left too. */
+    public function testARunIsLeftBetweenTwoUpgradesWithTheFirstRecorded(): void
+    {
+        $this->upgrade('0.2.0');
+        $this->upgrade('0.3.0');
+        file_put_contents($this->folder . '/0.4.0.php', '<?php return static function ($schema, $db, ?Closure $rest = null): void { $db->table("upgrades_ran")->insert(["version" => $rest === null ? "whole" : "0.4.0"]); };');
+        $at = '0.1.0';
+        $upgrades = new Upgrades($this->db);
+        $ran = static function (string $version) use (&$at): void {
+            $at = $version;
+        };
+
+        self::assertFalse($upgrades->run($this->folder, $at, '0.3.0', $ran, enough: static fn(): bool => true));
+        self::assertSame('0.2.0', $at);
+        self::assertTrue($upgrades->run($this->folder, $at, '0.3.0', $ran, enough: static fn(): bool => true), 'nothing is left after the last');
+        self::assertTrue($upgrades->run($this->folder, $at, '0.4.0', $ran));
+        self::assertSame(['0.2.0', '0.3.0', 'whole'], $this->db->table('upgrades_ran')->pluck('version')->all());
+    }
+
+    /**
+     * What tells a guarded step that the database is from before it is there until the step is done: stopped before any
+     * column it adds or row it writes, and run again, an upgrade ends as one never stopped.
+     *
+     * @param \Closure(Connection): void $fill
+     */
+    #[DataProvider('guarded')]
+    public function testAGuardedStepIsNotLostWhenTheRunStopsBeforeIt(string $version, string $before, \Closure $fill): void
+    {
+        $template = $this->scratchDir() . '/before.sqlite';
+        touch($template);
+        $db = self::file($template);
+        (new Schema($db, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
+        (new Upgrades($db))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, $before, static function (): void {});
+        $fill($db);
+        $db->disconnect();
+        $upgrade = require self::ROOT . "/database/upgrades/{$version}.php";
+
+        // Runs it on a copy, stopped before the write `$stop` (0: never) and then run again: the rows it leaves, and how many
+        // writes the first run came to. A table SQLite copies to change it is no step of the upgrade's.
+        $play = static function (int $stop) use ($template, $upgrade): array {
+            $db = self::copy($template);
+            try {
+                $writes = 0;
+                $db->beforeExecuting(static function (string $query) use (&$writes, &$stop): void {
+                    if (preg_match('/^\s*(?:insert|update|delete|alter table \S+ add column)\b/i', $query) === 1 && !str_contains($query, '__temp__') && ++$writes === $stop) {
+                        throw new \RuntimeException('stopped');
+                    }
+                });
+                try {
+                    $upgrade($db->getSchemaBuilder(), $db);
+                    self::assertSame(0, $stop, 'it was not stopped');
+                } catch (\RuntimeException $e) {
+                    self::assertSame('stopped', $e->getMessage());
+                    $stop = 0;
+                    $upgrade($db->getSchemaBuilder(), $db);
+                }
+
+                return [self::rows($db), $writes];
+            } finally {
+                $db->disconnect();
+            }
+        };
+
+        [$whole, $total] = $play(0);
+        self::assertGreaterThan(5, $total);
+        for ($stop = 1; $stop <= $total; $stop++) {
+            self::assertSame($whole, $play($stop)[0], "stopped before write {$stop}");
+        }
+    }
+
+    /**
+     * One shop's backup made before 0.11.1 restored runs that upgrade on every shop's rows: what a count used before is
+     * worked out for the shop the file put back alone — after a run that stopped before it too —, and a service of
+     * another shop whose limit its support lowered since has used no more for it.
+     */
+    public function testAnOldBackupsUpgradeSeedsTheRestoredShopsServicesAlone(): void
+    {
+        $db = self::livedShop();
+        $restored = $db->table('bots')->insertGetId(['title' => 'restored']);
+        $user = $db->table('users')->insertGetId(['bot_id' => $restored, 'telegram_id' => 9]);
+        $plan = $db->table('plans')->insertGetId(['bot_id' => $restored, 'name' => 'یک‌ماهه', 'price' => '120000', 'duration_hours' => 720, 'traffic_gb' => 30, 'updated_at' => '2026-09-01 12:00:00']);
+        $service = $db->table('subscriptions')->insertGetId(['bot_id' => $restored, 'user_id' => $user, 'plan_id' => $plan, 'server_id' => $db->table('servers')->min('id'), 'remote_name' => 'moved', 'traffic_limit_bytes' => 10 * self::GB]);
+        $db->table('orders')->insert(['bot_id' => $restored, 'user_id' => $user, 'type' => 'purchase', 'status' => 'fulfilled', 'plan_id' => $plan, 'subscription_id' => $service, 'amount' => '120000', 'fulfilled_at' => '2026-10-01 12:00:00']);
+        $upgrade = require self::ROOT . '/database/upgrades/0.11.1.php';
+        $seeded = 0;
+        $db->beforeExecuting(static function (string $query) use (&$seeded): void {
+            if (preg_match('/^\s*update .*"prior_used_bytes" = case/i', $query) === 1 && ++$seeded === 1) {
+                throw new \RuntimeException('stopped');
+            }
+        });
+
+        try {
+            $upgrade($db->getSchemaBuilder(), $db);
+            self::fail('It seeds nothing.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('stopped', $e->getMessage());
+        }
+        $upgrade($db->getSchemaBuilder(), $db);
+
+        self::assertSame(['lowered' => 0, 'termless' => 0, 'moved' => 20], self::priorUsed($db));
+        self::assertSame(0, $db->table('settings')->where('key', 'like', 'upgrade.%')->count(), 'no mark is left');
+    }
+
     /** The same steps on a database whose tables have a prefix (DB_PREFIX): the prefixed tables get them. */
     public function testTheMethodRulesAndTheRefundMarkGoOnPrefixedTables(): void
     {
-        $installed = self::connection();
-        $installed->setTablePrefix('amo_');
-        (new Schema($installed, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
-        (new Upgrades($installed))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, '0.11.1', static function (): void {});
+        $installed = self::installedAt('0.11.1', 'amo_');
         $schema = $installed->getSchemaBuilder();
 
         self::assertTrue($schema->hasColumn('payment_methods', 'min_account_days'));
@@ -1022,6 +1535,18 @@ final class UpgradesTest extends TestCase
         self::assertSame($ran, $this->db->table('upgrades_ran')->pluck('version')->all(), 'each ran, in that order');
         self::assertSame(['0.2.0', '0.3.0', '0.10.0'], array_keys((new Upgrades($this->db))->pending($this->folder, '0.1.0', '0.10.0')));
         self::assertSame([], (new Upgrades($this->db))->pending($this->folder, '0.11.0', '0.11.0'), 'a database at the code\'s version has none to run');
+    }
+
+    /** Found nowhere, an upgrade would be passed over and the database still recorded at the code's version. */
+    public function testTheUpgradesRunInAFolderWhosePathReadsAsAPattern(): void
+    {
+        $this->folder .= '/a[1]';
+        mkdir($this->folder);
+        $this->upgrade('0.2.0');
+
+        (new Upgrades($this->db))->run($this->folder, '0.1.0', '0.2.0', static function (): void {});
+
+        self::assertSame(['0.2.0'], $this->db->table('upgrades_ran')->pluck('version')->all());
     }
 
     public function testAnUpgradeThatFailsIsNamedAndTheOnesBeforeItStand(): void
@@ -1064,13 +1589,17 @@ final class UpgradesTest extends TestCase
 
     private static function connection(): Connection
     {
-        return (new ConnectionFactory(new Container()))->make((new SqliteDriver(self::ROOT))->connection(['DB_DATABASE' => SqliteDriver::MEMORY]));
+        $db = (new ConnectionFactory(new Container()))->make((new SqliteDriver(self::ROOT))->connection(['DB_DATABASE' => SqliteDriver::MEMORY]));
+        $db->setSchemaGrammar(new MySqlTypesGrammar($db));
+
+        return $db;
     }
 
     /** A database as the first release installed it (tests/Fixtures/schema-0.1.0.php, kept as it shipped). */
-    private static function firstRelease(): Connection
+    private static function firstRelease(string $prefix = ''): Connection
     {
         $db = self::connection();
+        $db->setTablePrefix($prefix);
         (new Schema($db, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
 
         return $db;
@@ -1136,15 +1665,16 @@ final class UpgradesTest extends TestCase
     }
 
     /** @param ?\Closure(string): void $ran */
-    private static function upgradeToCode(Connection $db, ?\Closure $ran = null): void
+    private static function upgradeToCode(Connection $db, ?\Closure $ran = null, string $from = Installation::FIRST_RELEASE): void
     {
-        (new Upgrades($db))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, Application::VERSION, $ran ?? static function (): void {});
+        (new Upgrades($db))->run(self::ROOT . '/database/upgrades', $from, Application::VERSION, $ran ?? static function (): void {});
     }
 
     /**
-     * Every table with its columns (name, type, null or not, default, generated), its indexes (name, columns, unique,
-     * primary) and its foreign keys (columns, the table and columns they point at, on update and on delete), each sorted:
-     * what two databases must share to be the same. `$only`: those tables in full, every other one by its name alone.
+     * Every table with its columns (name, type as MySQL has it, null or not, default, generated), its indexes (name,
+     * columns, unique, primary) and its foreign keys (columns, the table and columns they point at, on update and on
+     * delete), each sorted: what two databases must share to be the same. `$only`: those tables in full, every other one
+     * by its name alone.
      *
      * @param list<string>|null $only
      * @return array<string, array{columns?: list<list<mixed>>, indexes?: list<list<mixed>>, foreign?: list<list<mixed>>}>
@@ -1161,7 +1691,7 @@ final class UpgradesTest extends TestCase
 
                 continue;
             }
-            $columns = array_map(static fn(array $column): array => [$column['name'], $column['type_name'], $column['nullable'], $column['default'], $column['generation']], $schema->getColumns($table));
+            $columns = array_map(static fn(array $column): array => [$column['name'], $column['type'], $column['nullable'], $column['default'], $column['generation']], $schema->getColumns($table));
             $indexes = array_map(static fn(array $index): array => [$index['name'], $index['columns'], $index['unique'], $index['primary']], $schema->getIndexes($table));
             $foreign = array_map(static fn(array $key): array => [$key['columns'], $key['foreign_table'], $key['foreign_columns'], $key['on_update'], $key['on_delete']], $schema->getForeignKeys($table));
             sort($columns);
@@ -1174,21 +1704,56 @@ final class UpgradesTest extends TestCase
         return $shape;
     }
 
-    /** A database upgraded from the first release to `$version`, its tables prefixed as DB_PREFIX does. */
-    private static function prefixedAt(string $version): Connection
+    /**
+     * Every table's columns in the order they stand in on MySQL.
+     *
+     * @return array<string, list<string>>
+     */
+    private static function order(Connection $db): array
     {
-        $db = self::connection();
-        $db->setTablePrefix('amo_');
-        (new Schema($db, new SqliteDriver(self::ROOT), require self::ROOT . '/tests/Fixtures/schema-0.1.0.php'))->create();
+        $grammar = $db->getSchemaGrammar();
+        self::assertInstanceOf(MySqlTypesGrammar::class, $grammar);
+        $order = [];
+        foreach ($db->getSchemaBuilder()->getTableListing(schemaQualified: false) as $table) {
+            $order[$table] = $grammar->order($table);
+        }
+        ksort($order);
+
+        return $order;
+    }
+
+    /** A database upgraded from the first release to `$version`, its tables behind `$prefix` as DB_PREFIX puts them. */
+    private static function installedAt(string $version, string $prefix = ''): Connection
+    {
+        $db = self::firstRelease($prefix);
         (new Upgrades($db))->run(self::ROOT . '/database/upgrades', Installation::FIRST_RELEASE, $version, static function (): void {});
 
         return $db;
+    }
+
+    /**
+     * The table as MySQL's first statement leaves it: its columns and its primary key, no other index and no foreign key.
+     *
+     * @param \Closure(Blueprint): void $define
+     */
+    private static function makeColumnsAlone(Connection $db, string $table, \Closure $define): void
+    {
+        $blueprint = new class ($db, $table, $define) extends Blueprint {
+            public function alone(): void
+            {
+                $this->commands = array_values(array_filter($this->commands, static fn(Fluent $command): bool => $command->get('name') === 'primary'));
+                $this->create();
+                $this->build();
+            }
+        };
+        $blueprint->alone();
     }
 
     /** A connection to the SQLite file `$path`, its tables prefixed as DB_PREFIX does — no waiting on the disk: a test's copy. */
     private static function file(string $path): Connection
     {
         $db = (new ConnectionFactory(new Container()))->make(['driver' => 'sqlite', 'database' => $path, 'prefix' => '', 'foreign_key_constraints' => true, 'journal_mode' => 'memory', 'synchronous' => 'off']);
+        $db->setSchemaGrammar(new MySqlTypesGrammar($db));
         $db->setTablePrefix('amo_');
 
         return $db;
@@ -1248,6 +1813,114 @@ final class UpgradesTest extends TestCase
         $db->table('notifications')->insert(['user_id' => $sara, 'type' => 'service_received', 'text' => 'سرویسی به حساب شما منتقل شد', 'subject_type' => 'subscription', 'subject_id' => $handed, 'created_at' => '2026-10-05 12:00:00']);
         $order($service('bought', $sara, 30), $ali, 'purchase', '2026-10-02 12:00:00');
         $order($service('agents', $reza, 5, $agent), $reza, 'purchase', '2026-09-01 12:00:00', ['bot_id' => $agent]);
+    }
+
+    /**
+     * A shop at the code's version that has lived with it, on prefixed tables: an owner's settings that an upgrade once
+     * wrote otherwise, and rows the shop wrote since that an upgrade's step would take for ones from before it.
+     */
+    private static function livedShop(): Connection
+    {
+        $db = self::freshInstall('amo_');
+        $encode = static fn(mixed $value): string => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        // A commission on purchases alone was chosen (renewals at the default); the card's amount in Toman again.
+        $db->table('settings')->insert([
+            ['bot_id' => 1, 'key' => 'referral.rate', 'value' => '15'],
+            ['bot_id' => 1, 'key' => 'bot.text.card_instructions', 'value' => $encode('<code>%amount_digits%</code> تومان')],
+            ['bot_id' => 1, 'key' => 'telegram.webhook_url', 'value' => $encode('https://shop.example/webhooks/telegram/***')],
+            ['bot_id' => 1, 'key' => 'panel.favorites', 'value' => $encode(['setting:/loyalty/lottery#lottery_time'])],
+        ]);
+        // Cashback on everything but extra devices.
+        $db->table('cashback_rules')->insert(['percent' => 5, 'order_types' => $encode(['purchase', 'renewal', 'extra_traffic', 'extra_time'])]);
+
+        $agent = $db->table('bots')->insertGetId(['title' => 'emptied its tutorials']);
+        $db->table('payment_methods')->insert(['bot_id' => $agent, 'driver' => 'outside', 'label' => 'خارج از فروشگاه', 'config' => '[]']);
+        $user = $db->table('users')->insertGetId(['telegram_id' => 1, 'last_paid_turn' => 1_790_000_000_000_001]);
+        $server = static fn(string $name): int => $db->table('servers')->insertGetId(['name' => $name, 'driver' => 'fake', 'base_url' => "https://{$name}.test", 'last_error' => 'پنل پاسخ نداد.', 'last_checked_at' => '2026-12-20 12:00:00']);
+        [$berlin, $paris] = [$server('berlin'), $server('paris')];
+        $db->table('migration_leftovers')->insert(['server_id' => $berlin, 'remote_name' => 'ali_1', 'last_error' => 'پنل پاسخ نداد.']);
+
+        // A limit support lowered by hand; and a renewal onto a package with no term that a refund handed its days on to.
+        $plan = $db->table('plans')->insertGetId(['name' => 'یک‌ماهه', 'price' => '120000', 'duration_hours' => 720, 'traffic_gb' => 30, 'updated_at' => '2026-09-01 12:00:00']);
+        $service = static fn(string $name, int $gb): int => $db->table('subscriptions')->insertGetId(['user_id' => $user, 'plan_id' => $plan, 'server_id' => $berlin, 'remote_name' => $name, 'status' => 'active', 'traffic_limit_bytes' => $gb * self::GB]);
+        $order = static fn(array $more): int => $db->table('orders')->insertGetId($more + ['user_id' => $user, 'type' => 'purchase', 'status' => 'fulfilled', 'plan_id' => $plan, 'amount' => '120000', 'fulfilled_at' => '2026-12-18 12:00:00', 'created_at' => '2026-12-18 12:00:00']);
+        $lowered = $service('lowered', 10);
+        $bought = $order(['subscription_id' => $lowered, 'delivered_bytes' => 30 * self::GB, 'delivered_hours' => 720, 'paid_turn' => 1_790_000_000_000_001]);
+        $order(['subscription_id' => $service('termless', 30), 'type' => 'renewal', 'renewal_method' => 'extend', 'reset_term' => true, 'given_hours' => 720, 'given_bytes' => 30 * self::GB, 'delivered_bytes' => 30 * self::GB, 'delivered_hours' => 0]);
+        // Paid once it was cancelled, so into the wallet: no purchase, and no place among them.
+        $late = $order(['status' => 'cancelled', 'fulfilled_at' => null]);
+
+        // A card-to-card payment asked while no card could be shown.
+        $method = $db->table('payment_methods')->insertGetId(['driver' => 'manual', 'label' => 'کارت', 'config' => '{"instructions":"رسید را بفرستید."}']);
+        $db->table('payment_cards')->insert(['payment_method_id' => $method, 'number' => '6037997700001119', 'holder' => 'Sara']);
+        foreach ([$bought, $late] as $paid) {
+            $db->table('payments')->insert(['order_id' => $paid, 'payment_method_id' => $method, 'status' => 'paid', 'amount' => '120000', 'paid_at' => '2026-12-19 12:00:00']);
+        }
+
+        // Lines of a wallet alike in all but what tells them apart: without a key, and one key from two customers.
+        $other = $db->table('users')->insertGetId(['telegram_id' => 2]);
+        foreach ([[$user, null], [$user, null], [$user, 'one-press'], [$other, 'one-press']] as [$of, $key]) {
+            $db->table('wallet_transactions')->insert(['user_id' => $of, 'type' => 'credit', 'amount' => '1000', 'balance_after' => '1000', 'request_key' => $key]);
+        }
+
+        // A grant under way: a part with a service to come, and one whose only service moved as it was issued.
+        $grant = $db->table('grants')->insertGetId(['days' => 5, 'audience' => 'all', 'upto_subscription_id' => 99]);
+        $part = $db->table('grant_parts')->insertGetId(['grant_id' => $grant, 'server_id' => $berlin, 'status' => 'running', 'total' => 1]);
+        $db->table('grant_parts')->insert(['grant_id' => $grant, 'server_id' => $paris, 'status' => 'running', 'total' => 0]);
+        $db->table('grant_shares')->insert(['grant_id' => $grant, 'grant_part_id' => $part, 'subscription_id' => $lowered]);
+
+        return $db;
+    }
+
+    /**
+     * What 0.13.0 fills in from: `$purchases` paid by three customers against the order of their ids, one not paid; and two
+     * grants under way on three servers, their parts' cursors between their services but one's, which is over.
+     */
+    private static function purchasesAndGrants(Connection $db, int $purchases): void
+    {
+        $method = $db->table('payment_methods')->insertGetId(['driver' => 'card', 'label' => 'کارت', 'config' => '']);
+        $users = array_map(static fn(int $telegram): int => $db->table('users')->insertGetId(['telegram_id' => $telegram]), [1, 2, 3]);
+        $db->table('orders')->insert(['user_id' => $users[0], 'type' => 'purchase', 'status' => 'pending', 'amount' => '120000']);
+        $first = (int) $db->table('orders')->max('id') + 1;
+        $orders = $payments = [];
+        for ($i = 0; $i < $purchases; $i++) {
+            $orders[] = ['id' => $first + $i, 'user_id' => $users[$i % 3], 'type' => 'purchase', 'status' => 'fulfilled', 'amount' => '120000'];
+            $payments[] = ['order_id' => $first + $i, 'payment_method_id' => $method, 'status' => 'paid', 'amount' => '120000', 'paid_at' => gmdate('Y-m-d H:i:s', 1_790_000_000 - $i)];
+        }
+        foreach (array_chunk($orders, 100) as $at => $rows) {
+            $db->table('orders')->insert($rows);
+            $db->table('payments')->insert(array_chunk($payments, 100)[$at]);
+        }
+
+        // The server of each grant's part, its status, and the place of the last service it came to.
+        $parts = [['berlin', 0, 'done', 8], ['paris', 0, 'running', 4], ['rome', 1, 'running', 5]];
+        $servers = array_map(static fn(array $part): int => $db->table('servers')->insertGetId(['name' => $part[0], 'driver' => 'fake', 'base_url' => "https://{$part[0]}.test"]), $parts);
+        $services = [];
+        for ($i = 0; $i < 9; $i++) {
+            $services[] = $db->table('subscriptions')->insertGetId(['user_id' => $users[$i % 3], 'server_id' => $servers[$i % 3], 'remote_name' => "s_{$i}", 'status' => 'active']);
+        }
+        $grants = array_map(static fn(int $days): int => $db->table('grants')->insertGetId(['days' => $days, 'audience' => 'all', 'upto_subscription_id' => max($services)]), [5, 7]);
+        foreach ($parts as $at => [, $grant, $status, $came]) {
+            $db->table('grant_parts')->insert(['grant_id' => $grants[$grant], 'server_id' => $servers[$at], 'status' => $status, 'last_subscription_id' => $services[$came], 'total' => 3]);
+        }
+    }
+
+    /**
+     * Every row of every table, as the database holds it, but the moments an upgrade stamps what it writes with: of a
+     * service reached and a work ended, that it was.
+     *
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private static function rows(Connection $db): array
+    {
+        $row = static fn(object $row): array => array_replace($row = array_diff_key((array) $row, ['created_at' => true, 'updated_at' => true]), array_map(static fn(mixed $at): bool => $at !== null, array_intersect_key($row, ['reached_at' => true, 'finished_at' => true])));
+        $rows = [];
+        foreach ($db->getSchemaBuilder()->getTableListing(schemaQualified: false) as $listed) {
+            $table = substr($listed, strlen($db->getTablePrefix()));
+            $rows[$table] = array_values($db->table($table)->get()->map($row)->all());
+        }
+
+        return $rows;
     }
 
     /**

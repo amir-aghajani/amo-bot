@@ -37,14 +37,14 @@ group is put right, make a new one.
 
 | Topic | What it hears |
 |---|---|
-| «خریدها» | A service sold and delivered: the customer, the plan, the location, the service, the amount and the way it was paid, the referrer's commission; a service a customer added to their account by its link: the customer, the service and its location ([Services added by their link](Service-Claims.md#who-gets-it)); a service handed to another customer: from whom, to whom, the service, its location, and whether its customer or support did it ([Services](Services.md#handing-a-service-to-another-customer)); under an order support made by hand, «🎧 ثبت دستی توسط پشتیبانی» and how it was paid ([Orders and payments](Orders-And-Payments.md)); in the main bot's group, a purchase from a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs says so, under «⚠️» ([what customers get](Servers.md#what-customers-get)) |
-| «تمدیدها» | A renewal — by which method, unless «تمدید پلن فعلی» — and the new end; extra traffic, time or devices bought for a service («حجم، زمان و کاربر اضافه»), and what the service has now |
+| «خریدها» | A service sold and delivered: the customer, the plan, the location, the service, the amount and the way it was paid, the referrer's commission, the [gifts that came with it](Purchase-Gifts.md) («🎁 هدیه: …»); a service a customer added to their account by its link: the customer, the service and its location ([Services added by their link](Service-Claims.md#who-gets-it)); a service handed to another customer: from whom, to whom, the service, its location, and whether its customer or support did it ([Services](Services.md#handing-a-service-to-another-customer)); under an order support made by hand, «🎧 ثبت دستی توسط پشتیبانی» and how it was paid ([Orders and payments](Orders-And-Payments.md)); in the main bot's group, a purchase from a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs says so, under «⚠️» ([what customers get](Servers.md#what-customers-get)); the nightly draw's result; and a prize of the wheel or the draw whose server gave no answer («⏳»), then what was found («✅» it was there, «⚠️» it was not: [a spin](Gift-Codes-And-Lucky-Wheel.md#a-spin)) |
+| «تمدیدها» | A renewal — by which method, unless «افزایش روز و حجم» — and the new end; onto another plan, «🔀 پلن: A ← B» (A the plan left); each renewal it replaced before its period began, «↪️ جایگزین تمدید #12 · plan · term — مبلغش برنگشت» (that last words only for one that had a price) ([Services](Services.md#renewals)); the gifts it brought («🎁 هدیه: …»); extra traffic, time or devices bought for a service («حجم، زمان و کاربر اضافه»), and what the service has now |
 | «اکانت‌های تست» | A free test taken — on the bot, the website or the mini app: the customer, the service, its location, its traffic and end, and how many tests the customer has taken in the shop ([Test accounts](Test-Accounts.md#what-a-test-is)) |
-| «حذف سرویس‌ها» | A service support deleted («🗑»): the customer, the service and its plan («اکانت تست» for a test), its location, the traffic and time it still had (or that its panel had lost it already), who of support and their note, a client left on its panel when «حذف فقط از فروشگاه» was chosen, and «💰 بازگشت به کیف پول مشتری: …» when money went back with it ([Services](Services.md#money-back-with-a-delete)); a purchase's service a refund took back, with its order ([Services](Services.md#a-services-dialog)); and the ended services «حذف خودکار سرویس‌های منقضی‌شده» removed («🧹»), one report a run: each by its client, customer and location, as many as fit a message, then how many more. A test the clean-up removes is not reported — its taking was |
-| «شارژ کیف پول» | A wallet top-up, and the balance; money one customer sent another («انتقال موجودی»), with both balances; an online payment that came after its order closed, its amount gone to the customer's wallet («💳 پرداخت آنلاین پس از بسته شدن سفارش») |
+| «حذف سرویس‌ها» | A service support deleted («🗑»): the customer, the service and its plan («اکانت تست» for a test), its location, the traffic and time it still had (or that its panel had lost it already), who of support and their note, a client left on its panel when «حذف فقط از فروشگاه» was chosen, and «💰 بازگشت به کیف پول مشتری: …» when money went back with it ([Services](Services.md#money-back-with-a-delete)); a purchase's service a refund took back, with its order ([Services](Services.md#a-services-dialog)); and the ended services «حذف خودکار سرویس‌های منقضی‌شده» removed («🧹»), one report a run: each by its client, customer and location, as many as fit a message, then how many more. A test the clean-up removes is not reported — its taking was. A «پرداخت به ازای مصرف» service says what it used and cost in all in place of what was left — one its customer deleted («مشتری سرویسش را حذف کرد»), one support did, one removed for being off too long («سرویس خاموش‌مانده به‌خاطر موجودی حذف شد»), one whose client was gone from its panel («🧹») ([Pay as you go](Pay-As-You-Go.md#deleting-one)) |
+| «شارژ کیف پول» | A wallet top-up, and the balance; money one customer sent another («انتقال موجودی»), with both balances; an online payment that came after its order closed, its amount gone to the customer's wallet («💳 پرداخت آنلاین پس از بسته شدن سفارش»); a renewal paid but not delivered because another renewal of the service came first, which its checkout had not shown — «♻️ تمدید انجام نشد؛ مبلغ به کیف پول رفت» with the amount, the method and the balance, or «♻️ تمدید رایگان انجام نشد» ([Orders and payments](Orders-And-Payments.md#a-renewal-not-delivered)) |
 | «رسیدها» | A copy of each card receipt with what it pays for and the card it was shown («🏦 کارت: …», or «🏦 کارت در پیوی پشتیبانی داده شد» for one taken in support's private chat), «✅ تایید» and «❌ رد»; then its verdict as a reply to it; receipts support dismissed at once («🗑»): how many, and support's note; and the bank deposits (an SMS ForApp forwarded, or one Rikhtam reported) that approved nothing while «تایید خودکار واریز» is on — «💰 واریز بدون پرداخت», «⚠️ واریز با چند پرداخت هم‌مبلغ» ([Payment methods](Payment-Methods.md#confirmed-by-the-banks-sms)) |
 | «کاربران جدید» | A newcomer, and who brought them; a referrer whose referrals look made up ([Referrals](Referrals.md)) |
-| «خطاها» | A paid order whose delivery failed, with why and «🔁 تلاش دوباره برای تحویل»; an online payment held for support, once («⚠️ پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد»): the customer, what it pays for, the amount and the method, its id at the gateway, why and what the gateway said, and — when support's «استعلام از درگاه» is what found it — who asked; for one opened under a merchant code or key changed since, whether still waiting or not, that the shop never asks the gateway about it with that code or key and the customer may have paid with it, to look it up in the gateway's panel under the old one; and, for one still waiting, that its order takes no other payment and is never cancelled by itself until you look at it — for one held after its order closed, that the gateway reported money (or, for one the gateway gives back, that it is giving the money back; for one under an old merchant code or key, that its order had closed, beside the words above), to check in the gateway's panel before «لغو پرداخت» ([Payment methods](Payment-Methods.md#a-payment-held-for-you)); a transaction id a customer's return named — or support gave — that the shop will not ask the gateway about again («⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»: dropped for newer ones, not kept, or the gateway out of reach as it was asked once more — three a payment a day at most): the customer, what it pays for, the amount and the method, its id at the gateway, the id («🔢 شماره تراکنش»), why and where it came from, for support to look it up in the gateway's panel and give it with «ثبت شماره تراکنش» where the gateway takes it ([Payment methods](Payment-Methods.md#every-online-gateway)); money a gateway has on an online payment settled already besides what paid it («⚠️ پول دیگری روی پرداخت آنلاین تسویه‌شده»: another payment of a NOWPayments invoice), never settled nor held by the shop, for you to check at the gateway and give the customer what is theirs by hand ([Payment methods](Payment-Methods.md#nowpayments)); in the main bot's group also a server's panel that stopped answering («🔴») and answers again («🟢»), and a move of a server's services to another starting («🚚») and ending — done («✅»), stopped because the target could take no more («⛔️»), or cancelled («⏹») — with its numbers ([Servers](Servers.md#moving-its-services)) |
+| «خطاها» | What waits for a person: a delivery that failed, a payment held for support, a server or a rate source that stopped answering, a scheduled task that breaks ([report by report](#the-errors-topic)) |
 | «نمایندگی» | The main bot's group alone: a request to become an agent — or an agent's to renew their agency («🔄», with their bot and its end) — with its buttons, then the verdict; a purchase of traffic; an agent's selling suspended («⛔️», with why and what opens it again) and opened again («✅») ([Agency](Agency.md)) |
 | «تیکت‌ها» | A ticket opened, then every later message, its closing, opening again and rating — [Support tickets](Support-Tickets.md#from-the-report-group) |
 | «نظرات» | A review written on the website: its number, name, stars, where they use the service from, who wrote it, the words — no buttons: it is decided on the panel's «نظرات» ([Reviews](Reviews.md)) |
@@ -54,15 +54,64 @@ group is put right, make a new one.
 «بخش‌های گزارش», on the same screen, has a switch for each (all on) — «پشتیبان‌گیری»'s is on «تنظیمات پنل ›
 پشتیبان‌گیری» too. A topic switched off sends nothing, and its topic stays in the group.
 
+**A payment asked in another currency** — NOWPayments' dollars ([Orders and
+payments](Orders-And-Payments.md#a-payment-in-another-currency)) — is said by what it was worth, its sum beside it: «💳
+مبلغ: ۳۰۰٬۰۰۰ تومان (3.00 USD) · NOWPayments» in a sale or a renewal, «💰 …» for money gone to the wallet. Where support
+may act on it — a payment held for support, money besides its order, a transaction id not asked — both are said,
+«💳 مبلغ: ارزش ۳۰۰٬۰۰۰ تومان (3.00 USD)؛ سفارش ۵۰۰٬۰۰۰ تومان · NOWPayments»: what came in is what to give back by hand,
+never the order's Toman.
+
+### The errors topic
+
+«خطاها», in every shop's group:
+
+- **A paid order whose delivery failed** — whose it is, why, and «🔁 تلاش دوباره برای تحویل». In your group the reason has
+  the panel's own words; an agent's group reads a plain summary.
+- **«🎁 هدیه سفارش #… داده نشد»** — a gift given up on after three days: give it with «دوباره بده» on its order
+  ([Gifts with a purchase](Purchase-Gifts.md#giving-a-gift-again)).
+- **«⚠️ پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد»** — an online payment the shop would not settle by itself, said
+  once: the customer, what it pays for, the amount, the method, its id at the gateway, why, and what the gateway said —
+  and who asked, when support's «استعلام از درگاه» found it. The report says what to do for its case: while the order is
+  open it takes no other payment and is never cancelled by itself; after the order closed, look in the gateway's panel
+  before «لغو پرداخت»; opened under a merchant code or key changed since, look it up there under the old one
+  ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+- **«⚠️ شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد»** — a transaction id the shop will not ask the gateway about again,
+  with the id («🔢 شماره تراکنش»), why, and where it came from: look it up in the gateway's panel, and give it with «ثبت
+  شماره تراکنش» where the gateway takes it. Three a payment a day at most
+  ([Payment methods](Payment-Methods.md#every-online-gateway)).
+- **«⚠️ پول دیگری روی پرداخت آنلاین تسویه‌شده»** — a second payment of one NOWPayments invoice: the shop neither settles
+  nor holds it; check it at the gateway and give the customer what is theirs by hand
+  ([Payment methods](Payment-Methods.md#nowpayments)).
+
+In the main bot's group alone:
+
+- **A server's panel** that stopped answering («🔴») and answers again («🟢»).
+- **«🧹 شاید کلاینتی روی پنل سرور «…» مانده باشد»** — a client a sale, a free test or a move, in any shop, may have left on
+  the panel: made without the shop knowing it, not taken back, or another client by the same name. The report names it
+  and says what to do: for an order, its retry looks for the client and hands it over; else delete it on the panel if it
+  is nobody's service.
+- **«⚠️ کلاینت سرویس … پیدا نمی‌شود»** — a move of the service was cut short, and its client is on neither server: its
+  customer has nothing that works. Told once; the service waits for you to rescue it or give its money back
+  ([Servers](Servers.md#moving-its-services)).
+- **A move of a server's services** starting («🚚») and ending — done («✅»), stopped because the target could take no more
+  («⛔️»), or cancelled («⏹») — with its numbers ([Servers](Servers.md#moving-its-services)).
+- **A scheduled task that breaks** («🔴 کار زمان‌بندی‌شده «…» با خطا روبه‌رو شد»), in any shop — told once, however many
+  runs it fails, and once more when it runs clean in every shop again («🟢»). What went wrong is in the
+  [log](Running-In-Production.md#health-and-logs), never in the group.
+- **The exchange rates** — a rate too old («🔴 نرخ «…» به‌روز نیست») and fresh again («🟢»), a new rate held past the spike
+  bound («⚠️»), a first rate waiting for you («🆕»), a source failing three readings in a row («🔴 منبع نرخ «…» جواب
+  نمی‌دهد») and answering again («🟢») ([Exchange rates](Exchange-Rates.md#alerts-in-the-report-group)).
+
 ### The daily report
 
 Once a day, from «ساعت گزارش روزانه» (under its switch; 00:00, just after midnight, unless you set another time — any
 hour and minute; it goes at the first run of «گزارش روزانه» from then, every 10 minutes by default — a time late in the
 day (23:55) still sends after midnight, at the first run after it), the «گزارش روزانه» topic gets the day that ended —
 its calendar day on the shop's clock, midnight to midnight even on a day the clock moves; its figures are the
-dashboard's for that day (whose chart, on such a day, may put an hour around the change on the next):
+dashboard's for that day:
 
-- **«درآمد»** — money that came in: card and online payments, top-ups among them, as the dashboard counts it; against
+- **«درآمد»** — money that came in: card and online payments, top-ups among them, as the dashboard counts it — a payment
+  asked in another currency counting what it was worth —; against
   the day before («📈 ۱۸٪ بیشتر از روز قبل (…)», «کمتر از ۱٪» for a change that rounds to none, «➖ هم‌اندازه روز قبل»
   for the same amount alone), and by payment method (the four largest, then «سایر»). A purchase paid from the wallet
   is no income — its money came in with the top-up —, so it is in the sales and not here: the two never add up.
@@ -73,6 +122,10 @@ dashboard's for that day (whose chart, on such a day, may put an hour around the
   a prize, a referral's gift, support's free order — is no sale, here or below.
 - **«پرفروش‌ترین پلن‌ها»** — the five plans sold most in purchases and renewals, with their amount («سرویس دلخواه یا پلن
   حذف‌شده» for services customers built and plans deleted since), and the three servers sold on most.
+- **«پرداخت به ازای مصرف»** — on a day it charged anyone: the traffic used, what it took from the wallets and how many
+  customers' («📶»); in the main bot's group, the agents' shops' together, a line of its own; in an agent's, the traffic
+  it drew from theirs. It is in neither the income nor the sales: the money came in with the top-ups, and the month's
+  order, which gathers the same charges, is left out of the sales.
 - New customers, buyers and free tests of the day; the services running now; what waits on you now — receipts to
   review, stuck orders, open tickets, reviews.
 - **«فروش نماینده‌ها»** — in the main bot's group alone: what each agent's bot sold its own customers that day, its
@@ -91,25 +144,35 @@ is not sent ([the task
 schedule](Running-In-Production.md#the-task-schedule)). In the bot the hour is set on «🧵 بخش‌های گزارش» while the topic
 is on.
 
-Who of support did something — handed a service on, dismissed receipts, made an order by hand, began moving a server's
-services, asked a gateway about a payment that was then held («🎧 استعلام توسط پشتیبانی») — is said as «🎧 توسط
-پشتیبانی» and, for an admin or an agent, their name after it. What you did carries no name: never your panel login
-(the group's members are not all you).
+### Who reads it
+
+**Everyone in the group reads every report**, admin or not: customers' names, Telegram ids and phone numbers, their
+balances and orders, the receipts' pictures, the daily figures — and can download the backup. Keep the group to people you
+would show the panel to.
+
+What no post carries: a service's username and password, the configs of a service, a password, a token or a gateway's key,
+and your panel login. Who of support did something — handed a service on, dismissed receipts, made an order by hand, began
+moving a server's services, asked a gateway about a payment that was then held («🎧 استعلام توسط پشتیبانی») — is said as
+«🎧 توسط پشتیبانی» and, for an admin or an agent, their name after it; what you did carries no name.
 
 ## Acting from the group
 
 The buttons and replies work for **whoever manages the shop from its bot** alone — the bot's admins (customers given the
 role on «کاربران»), your Telegram account linked as the owner in the main bot's group, and the agent in their own bot's —,
 recognised by the Telegram account that pressed; being in the group is not enough
-([Customers](Customers.md#the-bots-admins)). Anyone else, or anyone banned, is told so in a popup. They do what the panel does — the same rules, the customer told the same way, whoever decided
-first standing; a decision made elsewhere takes the buttons off. The group keeps its own rules for them, below; in the
-bot's private chat the same admins manage much more, with the owner's access in the main bot
+([Customers](Customers.md#the-bots-admins)). Anyone else, or anyone banned, is told so in a popup, and nothing changes.
+They do what the panel does — the same rules, the customer told the same way, whoever decided first standing; a decision
+made elsewhere takes the buttons off. The group keeps its own rules for them, below; in the bot's private chat the same
+admins manage much more, with the owner's access in the main bot
 ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)).
 
 - **A receipt** — «✅ تایید» approves it and delivers the order; a delivery that fails says why in a popup, and «خطاها»
   hears it with its retry. «❌ رد» offers «❌ رد بدون توضیح», «✍️ رد با نوشتن دلیل» and «⬅️ بازگشت»: with a reason, the bot
   asks under the receipt, and your **reply to that question** (words, 300 characters at most) is the customer's reason.
-  An admin never approves their own payment: another admin does.
+  An admin never approves their own payment: another admin does. A picture sent for another payment too is said on the
+  report with that payment's number, and «✅ تایید» — on the first one's report as well, sent before the second came —
+  says it in a popup and asks again: «✅ با وجود رسید تکراری تایید شود»
+  ([receipts](Orders-And-Payments.md#receipts)).
 - **A failed delivery** — «🔁 تلاش دوباره برای تحویل» delivers it again; failing again, the popup says why, and the new
   report takes the button over. A delivery that works later, from anywhere, is said under the failure.
 - **An agency request** (the main bot's group) — «✅ تایید» offers a button per level and approves with the program's
@@ -186,7 +249,8 @@ back to the front:
 - **«🧾 سوابق»** — their latest ten orders, payments and tickets, and their referrals — who brought them, whom they
   brought and who of those bought, the commission it earned them —, each with its total. The purchases' total leaves
   wallet top-ups out and counts each order at what it kept — less what a service's delete gave back —, as loyalty and
-  the daily report do; the payments' total leaves the wallet's own payments out: money is counted once.
+  the daily report do; the payments' total leaves the wallet's own payments out — money is counted once — and counts
+  what each was worth. A payment asked in another currency reads «ارزش ۳۰۰٬۰۰۰ تومان (3.00 USD)؛ سفارش ۵۰۰٬۰۰۰ تومان».
 - **«🔐 ورود به سایت»** — how they sign in to the website: Telegram, email, a password, Google, two-factor, the devices
   signed in. «🔓 خاموش کردن ورود دو مرحله‌ای» (they are told) and «🚪 خروج از همه دستگاه‌ها» (nobody is told), each asked
   first.
@@ -217,13 +281,16 @@ so; press the card's button again for another change.
 
 Every press rewrites the card as the account now stands, so whoever reads the group sees the same; the panel shows the
 change as well, and the log keeps who made it. From the group an admin never changes **their own account**, **an
-agent's**, nor an account linked as the owner or the agent's own account in their bot — the card shows them with «🔒» and why, and only what reads: services, wallet, payment methods, history, website sign-in —,
-never bans an admin (take the role first), puts one in a «همکار» group, changes an admin's own discount or website
+agent's**, nor an account linked as the owner or the agent's own account in their bot — the card shows them with «🔒»
+and why, and only what reads: services, wallet, payment methods, history, website sign-in —, never bans an admin (take the role first), puts one in a «همکار» group, changes an admin's own discount or website
 sign-in, or makes an admin of someone with their own discount or in a «همکار» group (take those off first, or make
 them an admin from the panel or the bot's management): those are the panel's, and the bot's management's
 ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)). `/manage` works in the connected report group
 alone — written in another group it does nothing — and, like the buttons, for whoever manages the shop from its bot
-alone. An agent's group manages that shop's customers only.
+alone. An agent's group manages that shop's customers only. Once the shop reports to another group, the buttons left in the
+former one do nothing and say so. A button pressed late does nothing its message did not ask: «✅ تایید» under a receipt
+rejected since leaves it rejected (approve it from the payment's own screen), and a delete, a debit into debt or a level
+whose price changed is asked again as it now is.
 
 **Write as yourself**: a message sent anonymously, as the group ("Remain anonymous"), is refused — the bot cannot tell
 who wrote it.
@@ -239,13 +306,22 @@ verdict, a delivery, a ticket's turn, a server going down or coming back, a newc
 kept without its report waiting to go, and a report the database will not keep fails the change with it.
 
 Telegram takes about 20 messages a minute in a group; the shop sends 18 at most — receipts and failed deliveries
-first, then the rest, reviews last; within each, the oldest first. A burst of one ticket's messages folds into one report. While
-Telegram asks to wait, or the group has a problem, the reports wait and nothing is lost; a report not sent within a day
-is given up. The reports go out after each update the bot handles, every minute by the scheduler, and — for what was
-done in the mini app, on the website or in the panel, a receipt sent from the mini app among them — as soon as that
-request's answer is out, on a host whose PHP can close a request early (PHP-FPM, LiteSpeed; elsewhere they wait for the
-scheduler). The day and the minute are defaults, set in [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule) — as is how long a sent report is
-kept (a week), so a reply to it is still known.
+first, then the rest, reviews last; within each, the oldest first. A burst of one ticket's messages folds into one report.
+The reports go out after each update the bot handles, every minute by the scheduler, and — for what was done in the mini
+app, on the website or in the panel, a receipt sent from the mini app among them — as soon as that request's answer is
+out, on a host whose PHP can close a request early (PHP-FPM, LiteSpeed; elsewhere they wait for the scheduler).
+
+**Each report is meant to be read once.** While Telegram asks to wait, or the group has a problem, the reports wait and
+nothing is lost. What ends the wait:
+
+- a report not sent within a day is given up;
+- one Telegram gave no answer for may be in the group already, so it is sent three times at most, not all day: now and then
+  you may see one twice;
+- one the shop itself fails three times to send (a picture its files would not give) is given up, and one Telegram refuses
+  outright is dropped, with a line in the shop's log.
+
+The day and the minute are defaults, set in [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule) — as is how
+long a sent report is kept (a week), so a reply to it is still known.
 
 **A picture that cannot go with its report** holds nothing up: the report goes as text, its buttons working as ever,
 with a line under it that says why, and the picture is on the panel:
@@ -263,5 +339,5 @@ with a line under it that says why, and the picture is on the panel:
 - **An agent's group** hears its own shop's reports alone — its sales, renewals, top-ups, receipts, newcomers, failed
   deliveries, tickets and reviews, and its own shop's backup —, never a server's, nor the agency's: those are the main
   bot's group's.
-- **Everyone in the group can download a backup**, and a backup holds the shop's customers: keep the group to your team,
-  or switch «پشتیبان‌گیری» off.
+- **Everyone in the group can download a backup** ([who reads it](#who-reads-it)): keep the group to your team, or switch
+  «پشتیبان‌گیری» off.

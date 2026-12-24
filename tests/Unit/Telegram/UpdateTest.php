@@ -127,6 +127,24 @@ final class UpdateTest extends TestCase
         self::assertNull((new Update(['update_id' => 1, 'message' => ['chat' => ['id' => -5, 'type' => 'channel']]]))->memberStatus());
     }
 
+    /** An agent can post anything to its bot's webhook: a field of another shape reads as missing, never as an error. */
+    public function testAFieldOfAnotherShapeReadsAsMissing(): void
+    {
+        $update = new Update(['update_id' => 1, 'message' => 'x', 'callback_query' => 'y', 'my_chat_member' => ['chat' => 'z', 'from' => 5]]);
+        self::assertNull($update->message());
+        self::assertNull($update->chatId());
+        self::assertNull($update->fromId());
+        self::assertFalse($update->isPrivateChat());
+        self::assertFalse($update->isGroupChat());
+
+        $update = new Update(['update_id' => 1, 'message' => ['text' => ['/start'], 'document' => 'file', 'photo' => ['small']], 'callback_query' => ['id' => [1], 'data' => ['plan:1']]]);
+        self::assertNull($update->text());
+        self::assertNull($update->document());
+        self::assertNull($update->photo());
+        self::assertNull($update->callbackId());
+        self::assertNull($update->callbackData());
+    }
+
     public function testWhatAMessageCarries(): void
     {
         $message = static fn(array $fields): Update => new Update(['update_id' => 1, 'message' => $fields + ['message_id' => 1, 'chat' => ['id' => 1, 'type' => 'private']]]);
@@ -150,8 +168,8 @@ final class UpdateTest extends TestCase
         $message = static fn(array $fields): Update => new Update(['update_id' => 1, 'message' => $fields + ['message_id' => 1, 'chat' => ['id' => 1, 'type' => 'private']]]);
         $isPicture = static fn(array $document): bool => ($document['mime_type'] ?? null) === 'image/png';
 
-        self::assertSame(['file_id' => 'big', 'name' => null], $message(['photo' => [['file_id' => 'small'], ['file_id' => 'big']]])->picture($isPicture), 'the largest size');
-        self::assertSame(['file_id' => 'd', 'name' => 'receipt.png'], $message(['document' => ['file_id' => 'd', 'file_name' => 'receipt.png', 'mime_type' => 'image/png']])->picture($isPicture));
+        self::assertSame(['file_id' => 'big', 'unique_id' => 'b', 'name' => null], $message(['photo' => [['file_id' => 'small', 'file_unique_id' => 's'], ['file_id' => 'big', 'file_unique_id' => 'b']]])->picture($isPicture), 'the largest size');
+        self::assertSame(['file_id' => 'd', 'unique_id' => null, 'name' => 'receipt.png'], $message(['document' => ['file_id' => 'd', 'file_name' => 'receipt.png', 'mime_type' => 'image/png']])->picture($isPicture));
         self::assertNull($message(['document' => ['file_id' => 'd', 'mime_type' => 'application/pdf']])->picture($isPicture), 'a file that is no picture');
         self::assertNull($message(['animation' => ['file_id' => 'a'], 'document' => ['file_id' => 'a', 'mime_type' => 'image/png']])->picture($isPicture), 'a GIF is an animation, not a picture');
         self::assertNull($message(['text' => 'hi'])->picture($isPicture));
@@ -188,8 +206,27 @@ final class UpdateTest extends TestCase
         self::assertSame([], CallbackData::args('menu:subs', 'menu:subs'));
         self::assertNull(CallbackData::args('menu:subsX', 'menu:subs'), 'not that prefix, though it starts the same');
 
-        $this->expectException(\LogicException::class);
-        CallbackData::build('plan:', str_repeat('x', CallbackData::MAX_BYTES));
+        self::assertSame(63, strlen(CallbackData::build('plan:', str_repeat('ب', 29))));
+        foreach (['a byte more' => str_repeat('x', CallbackData::MAX_BYTES - strlen('plan:') + 1), '35 characters, 65 bytes' => str_repeat('ب', 30)] as $case => $argument) {
+            try {
+                CallbackData::build('plan:', $argument);
+                self::fail("{$case}: Telegram would refuse the button.");
+            } catch (\LogicException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /** What a confirming button is about, read back: another subject, or a button that says nothing, is not it. */
+    public function testAConfirmingButtonIsAboutItsSubjectAlone(): void
+    {
+        $args = CallbackData::args(CallbackData::build('drop:', 7, CallbackData::mark('a', 12)), 'drop:') ?? [];
+
+        self::assertTrue(CallbackData::isAbout($args, 'a', 12));
+        self::assertFalse(CallbackData::isAbout($args, 'a', 13), 'it changed since');
+        self::assertFalse(CallbackData::isAbout($args, 'a1', 2), 'apart, not run together');
+        self::assertFalse(CallbackData::isAbout(['7'], 'a', 12), 'one that says nothing');
+        self::assertFalse(CallbackData::isAbout([], 'a', 12));
     }
 
     public function testAnEnumsCaseIsItsPlaceAmongTheCases(): void

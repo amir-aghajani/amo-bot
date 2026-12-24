@@ -30,9 +30,10 @@ account. The panel follows the runs and controls them, and so does the bot's man
      سایت - https://example.com | پشتیبانی - https://t.me/support
      ```
    Sending another message replaces the message and keeps the rest.
-3. **«✅ ارسال به n نفر»** asks once more, in the card's place — «❓ ارسال به n نفر شود؟», what goes, to whom, pinned or
+3. **«✅ ارسال به n نفر»** asks once more, in the card's place — «❓ به n نفر ارسال شود؟», what goes, to whom, pinned or
    not, and that a message once received stays —: **«✔️ بله، ارسال شود»** sends it, «✖️ انصراف» goes back to the card.
-   «❌ انصراف» on the card drops the draft.
+   «❌ انصراف» on the card drops the draft. A question left further up the chat, asked before the message, its audience or
+   anything else of the draft changed, sends nothing: it says so and shows the draft as it is now.
 
 **Who is reached**: customers who are not banned and have a Telegram account — website customers without one are
 neither counted nor reached. One who blocked the bot is counted («مسدود») and not sent to. Nobody gets it twice.
@@ -46,6 +47,14 @@ the scheduler, up to 600 a run, and a run every minute by default
 ([«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule)) — **without the cron or the poller running, a broadcast
 stops at its first 50** ([Running in production](Running-In-Production.md)). When the scheduler finishes a run, the
 admin who sent it gets a summary.
+
+**While Telegram is out of reach, or refuses the bot's token**, a run stands still where it is, and goes on by itself from
+the same customer once messages go again: nobody is counted as «نرسید» for it, and the run in the panel (and in the bot's
+management) says why it waits. A message Telegram did not answer for in time may have arrived all the same: it is not
+sent again, and its customer counts as «نرسید». So does a customer whose own message Telegram keeps failing while it
+answers the bot otherwise: the run waits for them three batches (some three minutes), then goes on without them. And so does the customer a run was cut
+short at — the host stopped its process mid-send —: nobody can say whether the message reached them, so it is not sent
+again, and the run says so under its numbers («ارسال به … نفر نیمه‌کاره ماند …»), in the panel and in the bot.
 
 ### The runs in the panel
 
@@ -68,8 +77,10 @@ From the panel, «ادامه» leaves the next batch to the scheduler. An agent'
 
 «شروع هدیه» gives it as **one part per server**, each worked through on its own — service by service, the panel's word
 deciding at each one's turn, exactly as a server's «افزودن زمان و حجم» (a service the days would end after
-[the last day](Services.md#watch-out-for) is passed by): a panel out of reach holds its own server's part only, and the
-rest go on. It reaches the services of every shop that existed as you gave it — never a free test —, and
+[the last day](Services.md#watch-out-for) is passed by): a panel out of reach holds up the services on it only, and the
+rest go on. A service that moves to another server meanwhile gets the gift once, wherever it is at its turn, and is
+counted in the part it began in. It reaches the services of every shop that existed as you gave it — never a free test, nor a «پرداخت به ازای
+مصرف» service, which has no quota and no end to add to —, and
 each customer is told by their own shop's bot. A server that sells packages takes no traffic, and days only where its
 panel adds them ([Servers](Servers.md#a-server-that-sells-packages)): a gift its services can take nothing of leaves
 that server out (the dialog counts none of the services of one that takes no gift at all), and «سرویس‌های یک سرور» on

@@ -13,6 +13,7 @@ import { api, ApiError } from '@/lib/api'
 import type { MiniAppSettings, UserRow } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
 import { formatDate } from '@/lib/format'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /** How long a preview lasts (the server's: `POST /mini-app/preview`). */
 const PREVIEW_MS = 30 * 60_000
@@ -96,8 +97,9 @@ export function PreviewSection({ miniApp, saves }: PreviewSectionProps) {
     if (user !== null) open(user)
   }
 
+  const pressed = usePressHold()
   const again = () => {
-    if (customer !== null) open(customer)
+    if (customer !== null) pressed.press(() => open(customer))
   }
 
   useEffect(() => {
@@ -123,7 +125,7 @@ export function PreviewSection({ miniApp, saves }: PreviewSectionProps) {
       <PhoneMessage
         icon={TimerOff}
         title="زمان پیش‌نمایش تمام شد"
-        description="هر پیش‌نمایش ۳۰ دقیقه باز می‌ماند؛ برای دیدن دوباره، آن را دوباره باز کنید."
+        description="هر پیش‌نمایش ۳۰ دقیقه باز می‌ماند؛ برای ادامه، دوباره بازش کنید."
         action={
           <PhoneAction onClick={again} busy={opening.isPending}>
             باز کردن دوباره

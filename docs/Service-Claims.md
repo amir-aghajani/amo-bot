@@ -12,7 +12,7 @@ extras for them like any service the shop sold. The main shop's alone, and off u
 «تنظیمات ربات › افزودن سرویس با لینک» ([Bot settings](Bot-Settings.md#services-added-by-their-link)), in the main shop:
 
 - **«مشتری‌ها بتوانند سرویس را با لینکش اضافه کنند»** (off) — on, a customer may send a service's link to add it to
-  their account; off, a link sent to the bot is an unknown message, as it always was, and the services added already
+  their account; off, a link sent to the bot is a message it does not understand, and the services added already
   stay. Its notes link to the report group and to the services added this way.
 
 An agent's shop never takes one: its services are sold from the agent's traffic, and the clients made by hand are on
@@ -69,6 +69,7 @@ A link the bot does not take is said in a word, every one a bot text you may rew
 | None of the panels has the client | after «➕ افزودن سرویس»: no service was found with this link; sent at no step, it is any message the bot does not understand |
 | Another customer has it already | it is in another account; if it is theirs, they contact support |
 | It is the customer's own already | it is in their services already, with «📊 مشاهده سرویس» |
+| Another service of that server has the same name but for its letters' case («Reza_1» and «reza_1»), which the shop's database takes for one | to contact support: rename one of them on the panel, or, when the other is gone from its panel («حذف‌شده»), delete it from the shop |
 | The panel serves no subscription link for it, on a server that hands over the link | to contact support: a customer there gets the subscription link ([Servers](Servers.md#what-customers-get)) |
 | A panel that might have it did not answer, or could not look through all its users | to try again a little later |
 | More than 10 links in 10 minutes | to try again in so many minutes: each link sent asks every panel |
@@ -91,6 +92,14 @@ move left on a panel, to be removed once that panel answers ([Services](Services
 service is on its new server, and the link is refused as that service's — the customer's own already, or another's —,
 or, that service deleted since, as found on no server.
 
+A panel added twice, to sell two locations, is one panel here: a client sold on either of its servers is kept already.
+**Only the address tells**, so give both servers the same one: a panel added under two addresses (its name and its IP,
+say) is taken for two, and a customer's service on one could then be added by whoever has its link through the other
+([one panel as two servers](Servers.md#one-panel-as-two-servers)).
+
+**A «پرداخت به ازای مصرف» service** whose client is on its panel again is not added back by its link: the bot says it was
+such a service, and to contact support. Nor is any client added by its link ever put on such a plan.
+
 Every service added this way is reported in the report group's «خریدها» topic: who, which client, which server
 ([Report group](Telegram-Group.md#the-topics)). A service in the wrong account is put right from its dialog in the
 panels: «حذف فقط از فروشگاه (کلاینت روی پنل می‌ماند)» removes it from the shop and leaves its client working on the
@@ -100,13 +109,14 @@ panel; the right customer then sends the link again. The list of services finds 
 ## Renewing one
 
 A service added by its link has no plan. Its first renewal — «تمدید» on its screen, or «♻️ تمدید سرویس» in the menu —
-asks the customer to pick one among the plans on sale on its server — whether or not the server takes new sales now:
-a renewal makes no new client —, each at their renewal price, their category asked first when they are in more than
+asks the customer to pick one among the plans offered in renewals on its server («در تمدید», a plan only renewed too:
+[Plans](Plans.md#where-it-is-sold)) — whether or not the server takes new sales now: a renewal makes no new client —,
+each at their renewal price, their category asked first when they are in more than
 one ([Bot guide](Bot-Guide.md#renewing)). The renewal then goes as any other, and **the plan they paid for becomes the
 service's plan**: its next renewal is on it, and «تمدید خودکار» may renew it. While the builder
 is on, the customer may renew it with a package they build instead, and it keeps having no plan
-([Custom services](Custom-Services.md#renewing-a-built-service)). With neither a plan on sale on its server nor the
-builder, it cannot be renewed («فعلا پلنی برای تمدید این سرویس فروخته نمی‌شود …»). A refund of that
+([Custom services](Custom-Services.md#renewing-a-built-service)). With neither such a plan on its server nor the
+builder, it cannot be renewed («فعلا پلنی برای تمدید این سرویس نداریم …»). A refund of that
 first renewal ([Orders and payments](Orders-And-Payments.md#refunds)) takes the plan back with the time and traffic it
 gave: the service has no plan again, to pick at its next renewal. Extra traffic, time and devices work from the start, at the shop's prices ([Bot settings](Bot-Settings.md#extra-traffic-time-and-devices)).
 

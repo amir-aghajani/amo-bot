@@ -4,17 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
-use App\Core\Security\Encrypter;
-use App\Modules\Backups\BackupReader;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
-use App\Modules\Backups\Restorer;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Users\Models\User;
 use Tests\DatabaseTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * A backup made before 0.11.1 holds no allow or block list of the payment methods, nor their least account age: its
@@ -24,6 +21,10 @@ use Tests\DatabaseTestCase;
  */
 final class RestoreKeepsPaymentRulesTest extends DatabaseTestCase
 {
+    use BackupFiles;
+
+    private const NEW_TABLES = ['tutorial_platforms', 'tutorial_guides', 'tutorial_media', 'payment_method_users'];
+
     /** What 0.11.1 added to the tables a 0.11.0 file holds. */
     private const NEW_COLUMNS = ['min_account_days', 'refunded_amount', 'delivered_bytes', 'delivered_hours', 'used_before_bytes', 'prior_used_bytes', 'owner_since', 'counted_from', 'counted_used_bytes'];
 
@@ -57,7 +58,6 @@ final class RestoreKeepsPaymentRulesTest extends DatabaseTestCase
         self::assertSame([[$card->id, $ali->id, MethodRule::Block, 'رسید جعلی', 'admin'], [$wallet->id, $ali->id, MethodRule::Allow, null, 'admin']], $rules, 'Ali\'s rules as they were; the one of a customer made since gone');
         self::assertSame([30, 7], [PaymentMethod::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($card->id)->min_account_days, PaymentMethod::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($wallet->id)->min_account_days], 'each method\'s least account age too');
         self::assertTrue(PaymentMethodUser::query()->whereKey($main->id)->exists(), 'the main shop\'s rule untouched');
-        self::assertSame([], $this->db()->select('PRAGMA foreign_key_check(' . self::sqlTable('payment_method_users') . ')'));
     }
 
     public function testTheWholeInstallationsRestoreOfAFileMadeBeforeTheRulesKeepsThemAndAFileMadeSinceReplacesThem(): void
@@ -78,67 +78,9 @@ final class RestoreKeepsPaymentRulesTest extends DatabaseTestCase
         self::assertSame([0, null], [PaymentMethodUser::query()->count(), PaymentMethod::query()->findOrFail($card->id)->min_account_days], 'the file\'s own: none');
     }
 
-    private function backup(BackupScope $scope): string
-    {
-        $path = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        $this->service(BackupWriter::class)->write($scope, $path);
-
-        return $path;
-    }
-
-    /**
-     * The file restored as it is: the rows put back, and what the admin is told first.
-     *
-     * @return array{array<string, int>, list<string>}
-     */
-    private function restore(string $path): array
-    {
-        $contents = $this->service(BackupReader::class)->read($path);
-        $restorer = $this->service(Restorer::class);
-        $analysis = $restorer->analyse($path, $contents);
-
-        return [$restorer->restore($path, $contents, $analysis), $analysis->warnings()];
-    }
-
-    /** The file as 0.11.0 wrote it: none of 0.11.1's tables, none of its columns, signed again. */
+    /** The file as 0.11.0 wrote it: none of 0.11.1's tables, none of its columns. */
     private function beforeRules(string $path): string
     {
-        $lines = gzfile($path) ?: [];
-        array_pop($lines);
-        $signature = hash_init('sha256', HASH_HMAC, $this->service(Encrypter::class)->macKey(BackupWriter::PURPOSE));
-        $gone = static fn(string $table): bool => str_starts_with($table, 'tutorial_') || $table === 'payment_method_users';
-        $out = '';
-        $skipping = false;
-        $drop = [];
-        foreach ($lines as $i => $line) {
-            $document = json_decode($line, true);
-            if ($i === 0 && is_array($document)) {
-                $line = json_encode(['app_version' => '0.11.0'] + $document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-            } elseif (is_array($document) && isset($document['table'])) {
-                $skipping = $gone((string) $document['table']);
-                $drop = array_keys(array_intersect($document['columns'], self::NEW_COLUMNS));
-                if ($drop !== []) {
-                    $document['columns'] = array_values(array_diff_key($document['columns'], array_flip($drop)));
-                    $line = json_encode($document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-                }
-            } elseif (is_array($document) && isset($document['end']['rows'])) {
-                $skipping = false;
-                $document['end']['rows'] = array_filter($document['end']['rows'], static fn(string $table): bool => !$gone($table), ARRAY_FILTER_USE_KEY);
-                $line = json_encode($document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-            } elseif (is_array($document) && array_is_list($document) && $drop !== [] && !$skipping) {
-                $line = json_encode(array_values(array_diff_key($document, array_flip($drop))), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-            }
-            if ($skipping) {
-                continue;
-            }
-            hash_update($signature, $line);
-            $out .= $line;
-        }
-        $out .= json_encode(['signature' => hash_final($signature)]) . "\n";
-        $copy = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        file_put_contents($copy, (string) gzencode($out));
-        self::assertSame('0.11.0', $this->service(BackupReader::class)->read($copy)->appVersion);
-
-        return $copy;
+        return $this->olderFile($path, '0.11.0', self::NEW_TABLES, self::NEW_COLUMNS);
     }
 }

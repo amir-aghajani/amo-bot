@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Check, CloudOff, X } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { ErrorState } from '@/components/error-state'
@@ -44,12 +45,19 @@ interface ProgressCardProps {
  */
 export function ProgressCard({ state, runner, onCancel, cancelling }: ProgressCardProps) {
   const reading = state.phase === 'reading'
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  // The retry goes with the failure once a step goes through: the heading takes the focus from it.
+  const retry = () => {
+    heading.current?.focus()
+    runner.retry()
+  }
 
   return (
     <Card>
       <CardHeader>
         <CardHeading>
-          <CardTitle tabIndex={-1} data-phase-heading="" className="text-heading outline-none">
+          <CardTitle ref={heading} tabIndex={-1} data-phase-heading="" className="text-heading outline-none">
             {reading ? 'در حال خواندن داده‌ها' : 'در حال انتقال'}
           </CardTitle>
           <CardDescription>
@@ -78,7 +86,7 @@ export function ProgressCard({ state, runner, onCancel, cancelling }: ProgressCa
               <span>آخرین قدم انجام نشد؛ کمی بعد خودکار دوباره تلاش می‌شود.</span>
               <span className="text-footnote text-muted-foreground">{messageOf(runner.trouble.error)}</span>
               <div>
-                <Button variant="secondary" size="sm" onClick={runner.retry}>
+                <Button variant="secondary" size="sm" onClick={retry}>
                   تلاش دوباره
                 </Button>
               </div>
@@ -89,7 +97,7 @@ export function ProgressCard({ state, runner, onCancel, cancelling }: ProgressCa
           <div className="grid gap-2">
             <ErrorState error={runner.trouble.error} title="انتقال متوقف ماند" />
             <div>
-              <Button variant="secondary" size="sm" onClick={runner.retry}>
+              <Button variant="secondary" size="sm" onClick={retry}>
                 تلاش دوباره
               </Button>
             </div>

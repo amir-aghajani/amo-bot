@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\Support\Amounts;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
@@ -18,7 +20,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «📦 پلن‌ها» (the panel's «پلن‌ها»): the catalogue in the order customers see it, each plan a button that is its row —
- * its chip (🟢 sold, ⏸ inactive, ⚠️ active but not seen in the bot), its name and its price — to its page (PlanScreen);
+ * its chip (🟢 sold, ⏸ inactive, ⚠️ active but not seen in the bot), its name, «فقط تمدید» / «فقط خرید» for a plan sold
+ * in one of them only, and its price (one priced in another currency: the Toman and the price as written; a usage plan
+ * «مصرفی» and its price per GB) — to its page (PlanScreen);
  * over them only how many there are, what narrows them and how many active plans the bot does not show. Then
  * «➕ افزودن پلن» (PlanEditScreen), «💹 تغییر گروهی قیمت» (PlanPricesScreen), and a draft left half made, to go on with.
  * Narrowed to a category by its chips, or searched by name. The panel's route answers every plan at once: the pages are
@@ -32,6 +36,9 @@ final class PlansScreen extends BaseScreen
     public const ID = 'pl';
 
     public const TITLE = Icons::PLANS . ' پلن‌ها';
+
+    /** A usage plan's row says so («پرداخت به ازای مصرف», short where space is tight). */
+    public const USAGE = 'مصرفی';
 
     /** The chip of every category, and of the plans in none. */
     public const ANY = '_';
@@ -63,7 +70,7 @@ final class PlansScreen extends BaseScreen
             ->total(count($shown), 'پلن', match ($filter) {
                 self::ANY => '',
                 self::NONE => 'بی‌دسته',
-                default => CatalogFmt::name($categories[(int) $filter]),
+                default => Fmt::name($categories[(int) $filter]),
             }, $search === '' ? '' : '🔎 «' . $search . '»');
         $unseen = count(array_filter($shown, self::unseen(...)));
         if ($unseen > 0) {
@@ -81,7 +88,7 @@ final class PlansScreen extends BaseScreen
         $draft = PlanEditScreen::draft($admin);
         $draftName = is_scalar($draft['name'] ?? null) ? (string) $draft['name'] : '';
         if ($draft !== null && (int) ($admin->state(PlanEditScreen::ID)['id'] ?? 0) === 0 && $draftName !== '') {
-            $view->row(Button::to('📝 ادامه پیش‌نویس: ' . CatalogFmt::name($draftName, 26), PlanEditScreen::ID, 'sum'));
+            $view->row(Button::to('📝 ادامه پیش‌نویس: ' . Fmt::name($draftName, 26), PlanEditScreen::ID, 'sum'));
         }
         $view->row(
             Button::to(Words::add('پلن'), PlanEditScreen::ID, 'new')->success(),
@@ -90,7 +97,7 @@ final class PlansScreen extends BaseScreen
         if ($categories !== []) {
             $chips = [Button::to(($filter === self::ANY ? Words::CHIP : '') . 'همه', self::ID, 'cat', self::ANY)];
             foreach ($categories as $id => $name) {
-                $chips[] = Button::to(($filter === (string) $id ? Words::CHIP : '') . CatalogFmt::name($name, 30), self::ID, 'cat', $id);
+                $chips[] = Button::to(($filter === (string) $id ? Words::CHIP : '') . Fmt::name($name, 30), self::ID, 'cat', $id);
             }
             $chips[] = Button::to(($filter === self::NONE ? Words::CHIP : '') . 'بی‌دسته', self::ID, 'cat', self::NONE);
             $view->paged(3, $chips, (int) ($state['cp'] ?? 1), static fn(int $at): array => [self::ID, 'cp', [$at]]);
@@ -158,12 +165,32 @@ final class PlansScreen extends BaseScreen
     }
 
     /**
-     * A plan's row as its button: its chip, its name and its price.
+     * A plan's row as its button: its chip, its name, where it is sold when not both (CatalogFmt::soldOnly()) and its price.
      *
      * @param array<string, mixed> $plan
      */
     private static function label(array $plan): string
     {
-        return CatalogFmt::dot((bool) ($plan['is_active'] ?? false), self::unseen($plan)) . ' ' . CatalogFmt::name((string) ($plan['name'] ?? ''), 26) . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null));
+        $only = CatalogFmt::soldOnly($plan);
+        $currency = Currencies::of($plan['price_currency'] ?? null);
+        if (CatalogFmt::usage($plan)) {
+            // Paid for as used: its price per GB in Toman, after «مصرفی» — the creation fee is on its page —, whole: the
+            // name the shorter for it.
+            $rest = ($only === null ? '' : ' · ' . $only) . ' · ' . self::USAGE . ' · '
+                . (is_scalar($plan['gb_price'] ?? null) ? Fmt::plain(Fmt::money((string) $plan['gb_price'])) . ' هر گیگابایت' : Fmt::NONE);
+            $dot = CatalogFmt::dot((bool) ($plan['is_active'] ?? false), self::unseen($plan)) . ' ';
+
+            return $dot . Fmt::name((string) ($plan['name'] ?? ''), max(8, Button::LABEL_MOST - mb_strlen($dot . $rest) - 2)) . $rest;
+        }
+        $written = Json::part($plan, 'base_prices')['price'] ?? null;
+        $toman = Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null));
+        $label = static fn(int $most, string $more): string => CatalogFmt::dot((bool) ($plan['is_active'] ?? false), self::unseen($plan)) . ' ' . Fmt::name((string) ($plan['name'] ?? ''), $most)
+            . ($only === null ? '' : ' · ' . $only) . ' · ' . $toman . $more;
+        // Priced in another currency: the price as written after the Toman, the name the shorter for it — and left out,
+        // rather than cut in the middle, when it does not fit the button.
+        $foreign = !$currency->isBase() && is_scalar($written) && !Amounts::isNothing((string) $written) ? ' (' . Currencies::plain((string) $written, $currency) . ')' : '';
+        $both = $label(16, $foreign);
+
+        return $foreign !== '' && mb_strlen($both) <= Button::LABEL_MOST ? $both : $label(26, '');
     }
 }

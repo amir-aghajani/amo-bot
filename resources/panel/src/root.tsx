@@ -2,7 +2,7 @@ import { StrictMode, Suspense } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Direction } from 'radix-ui'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, Outlet, type ClientOnErrorFunction, type RouteObject } from 'react-router'
+import { createBrowserRouter, Outlet, ScrollRestoration, type ClientOnErrorFunction, type RouteObject } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { AppLoading } from '@/components/app-status'
 import { ErrorBoundary, reportFailure, RouteError } from '@/components/error-boundary'
@@ -10,7 +10,7 @@ import { LeaveQuestion } from '@/components/leave-question'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider } from '@/lib/auth'
-import { routerBasename } from '@/lib/config'
+import { pageOf, routerBasename } from '@/lib/config'
 import { startErrorReporting } from '@/lib/error-reporting'
 import { startPrefetching } from '@/lib/prefetch'
 import { createQueryClient } from '@/lib/query-client'
@@ -63,12 +63,14 @@ export function mount(routes: RouteObject[]) {
 const failed: ClientOnErrorFunction = (error, { errorInfo }) => reportFailure(error, errorInfo)
 
 /**
- * The root of every route: the unsaved-changes guard and its question, and the loading screen while a page outside the
- * shell (the sign-in, the installer) fetches its chunk.
+ * The root of every route: the unsaved-changes guard and its question, the scroll by page, and the loading screen while
+ * a page outside the shell (the sign-in, the installer) fetches its chunk. The scroll is kept by page (pageOf): another
+ * page opens at its top — or where it was left, coming back to it —, while a page's own sections keep the place.
  */
 function Root() {
   return (
     <>
+      <ScrollRestoration getKey={(location) => pageOf(location.pathname)} />
       <NavigationGuard />
       <LeaveQuestion />
       <Suspense fallback={<AppLoading />}>

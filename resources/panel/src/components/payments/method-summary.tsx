@@ -6,7 +6,7 @@ import { formatMoney } from '@/lib/format'
 /** What a driver's line about a method (`summary`) holds apart with « · »: a masked card, its holder, its bank. */
 const SUMMARY_PARTS = ' · '
 
-/** No letter of any script: a card's digits and bullets — an identifier, set apart left to right in the mono. */
+/** No letter of any script: a card's digits and bullets — an identifier, set apart left to right. */
 const NUMBERS_ONLY = /^[^\p{L}]+$/u
 
 /**
@@ -53,7 +53,7 @@ export function CardLines({ cards, toSupport = false }: { cards: readonly Paymen
       : on.every(isFull)
         ? 'سقف روزانه کارت‌های روشن پر شده؛ تا فردا به مشتری پیشنهاد نمی‌شود.'
         : open.length === 0
-          ? 'همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری بیرون از آن گروه‌ها پیشنهاد نمی‌شود.'
+          ? 'همه کارت‌های روشن مخصوص گروه‌ها هستند؛ به مشتری بیرون از این گروه‌ها پیشنهاد نمی‌شود.'
           : open.length < on.length && open.every(isFull)
             ? 'سقف روزانه کارت‌های بدون گروه پر شده؛ تا فردا به مشتری بیرون از گروه‌ها پیشنهاد نمی‌شود.'
             : null

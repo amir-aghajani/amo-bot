@@ -5,12 +5,15 @@ declare(strict_types=1);
 use App\Core\Http\Controllers\AppController;
 use App\Core\Http\Controllers\HealthController;
 use App\Core\Http\Middleware\InstalledMiddleware;
+use App\Core\Http\Middleware\JsonBodyMiddleware;
 use App\Core\Http\Middleware\JsonCsrfMiddleware;
+use App\Core\Http\Middleware\LargeJsonBodyMiddleware;
 use App\Core\Http\Middleware\SessionMiddleware;
 use App\Core\Http\Urls;
 use App\Modules\Accounts\Http\CustomerAuthMiddleware;
 use App\Modules\Accounts\Http\OptionalCustomerMiddleware;
 use App\Modules\Accounts\Http\RecentSignInMiddleware;
+use App\Modules\Accounts\Http\StaffSignInMiddleware;
 use App\Modules\Admin\Api\AccountController;
 use App\Modules\Admin\Api\AgencyController;
 use App\Modules\Admin\Api\AgencyLevelsController;
@@ -26,6 +29,7 @@ use App\Modules\Admin\Api\CashbackRulesController;
 use App\Modules\Admin\Api\ChangesController;
 use App\Modules\Admin\Api\ClientErrorsController;
 use App\Modules\Admin\Api\ConfigSettingsController;
+use App\Modules\Admin\Api\CurrenciesController;
 use App\Modules\Admin\Api\CustomEmojisController;
 use App\Modules\Admin\Api\CustomerDiscountController;
 use App\Modules\Admin\Api\CustomerGroupsController;
@@ -33,6 +37,7 @@ use App\Modules\Admin\Api\CustomPanelsController;
 use App\Modules\Admin\Api\DashboardController;
 use App\Modules\Admin\Api\DepositsController;
 use App\Modules\Admin\Api\DiscountCodesController;
+use App\Modules\Admin\Api\ExchangeRatesController;
 use App\Modules\Admin\Api\GiftCodesController;
 use App\Modules\Admin\Api\ImportsController;
 use App\Modules\Admin\Api\KeyboardsController;
@@ -51,6 +56,7 @@ use App\Modules\Admin\Api\PlanCategoriesController;
 use App\Modules\Admin\Api\PlansController;
 use App\Modules\Admin\Api\PreferencesController;
 use App\Modules\Admin\Api\PremiumTextsController;
+use App\Modules\Admin\Api\PurchaseGiftsController;
 use App\Modules\Admin\Api\QueuesController;
 use App\Modules\Admin\Api\ReferralsController;
 use App\Modules\Admin\Api\ReportGroupController;
@@ -68,9 +74,11 @@ use App\Modules\Admin\Api\UserPaymentMethodsController;
 use App\Modules\Admin\Api\UsersController;
 use App\Modules\Admin\Api\WebsiteController;
 use App\Modules\Admin\Api\WheelController;
+use App\Modules\Auth\PanelAuthMiddleware;
 use App\Modules\Auth\StaffGrant;
 use App\Modules\Installer\Controllers\InstallerController;
 use App\Modules\Installer\Middleware\InstallKeyMiddleware;
+use App\Modules\Providers\Drivers\Custom\Detect\CustomDetect;
 use App\Modules\Store\Api\AuthController as StoreAuthController;
 use App\Modules\Store\Api\CaptchaController;
 use App\Modules\Store\Api\CatalogController;
@@ -101,13 +109,15 @@ use App\Modules\Store\Services\Storefront;
 use App\Modules\Telegram\Admin\Door\BotAdminDoor;
 use App\Modules\Tutorials\Api\TutorialsController;
 use App\Modules\Updates\Controllers\UpdateController;
+use App\Modules\Updates\Http\UpdatingMiddleware;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
 use Slim\Exception\HttpNotFoundException;
 use Slim\Routing\RouteCollectorProxy;
 
 /*
- * The JSON API. Each group's middleware is its guard, so the router decides what a request is:
+ * The JSON API. While the database waits for its upgrades every route answers that the shop is updating, but those that say
+ * UpdatingMiddleware::ANSWERS_BEHIND. Each group's middleware is its guard, so the router decides what a request is:
  * - /api/admin (the owner's panel, `panel.admin`) and /api/agent (an agent's, `panel.agent`): installed, then the CSRF
  *   header on a change, then the session. The shop's screens are registered once and mounted under both — its daily
  *   work ($operations) and its configuration ($configuration). The owner's whole-shop sections run across every shop
@@ -118,8 +128,8 @@ use Slim\Routing\RouteCollectorProxy;
  *   own; its /admin mounts $operations again — never $configuration — for the shop's admins (StaffMiddleware).
  */
 return static function (App $app): void {
-    $app->get('/health', HealthController::class);
-    $app->get('/api/app', AppController::class);
+    $app->get('/health', HealthController::class)->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+    $app->get('/api/app', AppController::class)->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
 
     $app->group('/api/install', function (RouteCollectorProxy $install): void {
         $install->get('', [InstallerController::class, 'status']);
@@ -167,6 +177,7 @@ return static function (App $app): void {
         $shop->get('/users/{id:[0-9]+}/wallet', [UsersController::class, 'wallet']);
         $shop->post('/users/{id:[0-9]+}/wallet', [UsersController::class, 'adjustWallet'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Wallet->value);
         $shop->post('/users/{id:[0-9]+}/orders', [OrdersController::class, 'store'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::ManualOrders->value);
+        $shop->get('/users/{id:[0-9]+}/orders/gifts', [OrdersController::class, 'gifts'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::ManualOrders->value);
         $shop->put('/users/{id:[0-9]+}/groups', [UsersController::class, 'groups']);
         $shop->put('/users/{id:[0-9]+}/phone-exempt', [UsersController::class, 'phoneExempt']);
         $shop->post('/users/{id:[0-9]+}/message', [UsersController::class, 'message']);
@@ -226,6 +237,7 @@ return static function (App $app): void {
         $shop->post('/subscriptions/{id:[0-9]+}/disable', [SubscriptionsController::class, 'disable']);
         $shop->post('/subscriptions/{id:[0-9]+}/enable', [SubscriptionsController::class, 'enable']);
         $shop->post('/subscriptions/{id:[0-9]+}/move', [SubscriptionsController::class, 'move']);
+        $shop->get('/subscriptions/{id:[0-9]+}/usage-charges', [SubscriptionsController::class, 'usageCharges']);
         // What a delete would give back, under the delete's grant; money given back with it asks `refunds` too (SubscriptionActions).
         $shop->get('/subscriptions/{id:[0-9]+}/refund-quote', [SubscriptionsController::class, 'refundQuote'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Delete->value);
         $shop->post('/subscriptions/{id:[0-9]+}/delete', [SubscriptionsController::class, 'delete'])->setArgument(StaffGrant::ARGUMENT, StaffGrant::Delete->value);
@@ -274,6 +286,8 @@ return static function (App $app): void {
 
         $shop->get('/bot/settings', [BotSettingsController::class, 'index']);
         $shop->put('/bot/settings/{group:[a-z_]+}', [BotSettingsController::class, 'update']);
+        // The currencies a price form offers (a plan's, the extras list's, the builder's): the owner's rates, any shop's.
+        $shop->get('/currencies', CurrenciesController::class);
         $shop->get('/bot/qr-background', [BotSettingsController::class, 'background']);
         $shop->post('/bot/qr-background', [BotSettingsController::class, 'uploadBackground']);
         $shop->delete('/bot/qr-background', [BotSettingsController::class, 'resetBackground']);
@@ -315,6 +329,8 @@ return static function (App $app): void {
         // «آموزش‌ها»: the devices, their guides and the guides' media (a file as a form), a file's preview, the defaults.
         $shop->get('/tutorials', [TutorialsController::class, 'index']);
         $shop->post('/tutorials/defaults', [TutorialsController::class, 'defaults']);
+        // In an agent's shop (refused in the main one): the main shop's guides it lacks.
+        $shop->post('/tutorials/copy-main', [TutorialsController::class, 'copyMain']);
         $shop->post('/tutorials/platforms', [TutorialsController::class, 'storePlatform']);
         $shop->post('/tutorials/platforms/reorder', [TutorialsController::class, 'reorderPlatforms']);
         $shop->put('/tutorials/platforms/{id:[0-9]+}', [TutorialsController::class, 'updatePlatform']);
@@ -325,10 +341,12 @@ return static function (App $app): void {
         $shop->put('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'updateGuide']);
         $shop->patch('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'patchGuide']);
         $shop->delete('/tutorials/guides/{id:[0-9]+}', [TutorialsController::class, 'destroyGuide']);
+        $shop->post('/tutorials/guides/{id:[0-9]+}/copy', [TutorialsController::class, 'copyGuide']);
         $shop->post('/tutorials/guides/{id:[0-9]+}/media', [TutorialsController::class, 'storeMedia']);
         $shop->post('/tutorials/guides/{id:[0-9]+}/media/reorder', [TutorialsController::class, 'reorderMedia']);
         $shop->put('/tutorials/media/{id:[0-9]+}', [TutorialsController::class, 'updateMedia']);
         $shop->delete('/tutorials/media/{id:[0-9]+}', [TutorialsController::class, 'destroyMedia']);
+        $shop->post('/tutorials/media/{id:[0-9]+}/replace', [TutorialsController::class, 'replaceMedia']);
         $shop->get('/tutorials/media/{id:[0-9]+}/file', [TutorialsController::class, 'file']);
 
         $shop->get('/website', [WebsiteController::class, 'show']);
@@ -352,6 +370,15 @@ return static function (App $app): void {
         $shop->put('/sales/{id:[0-9]+}', [SalesController::class, 'update']);
         $shop->patch('/sales/{id:[0-9]+}', [SalesController::class, 'patch']);
         $shop->delete('/sales/{id:[0-9]+}', [SalesController::class, 'destroy']);
+
+        $shop->get('/purchase-gifts', [PurchaseGiftsController::class, 'index']);
+        $shop->post('/purchase-gifts', [PurchaseGiftsController::class, 'store']);
+        $shop->get('/purchase-gifts/report', [PurchaseGiftsController::class, 'report']);
+        $shop->get('/purchase-gifts/given', [PurchaseGiftsController::class, 'given']);
+        $shop->put('/purchase-gifts/{id:[0-9]+}', [PurchaseGiftsController::class, 'update']);
+        $shop->patch('/purchase-gifts/{id:[0-9]+}', [PurchaseGiftsController::class, 'patch']);
+        $shop->delete('/purchase-gifts/{id:[0-9]+}', [PurchaseGiftsController::class, 'destroy']);
+        $shop->post('/orders/{id:[0-9]+}/gifts/{gift:[0-9]+}/give', [PurchaseGiftsController::class, 'give']);
 
         $shop->get('/gift-codes', [GiftCodesController::class, 'index']);
         $shop->post('/gift-codes', [GiftCodesController::class, 'store']);
@@ -392,12 +419,13 @@ return static function (App $app): void {
         $owner->get('/system', SystemController::class);
         $owner->post('/system/webhook', [BotWebhooksController::class, 'enable']);
         $owner->delete('/system/webhook', [BotWebhooksController::class, 'disable']);
-        $owner->get('/system/update', [UpdateController::class, 'show']);
-        $owner->post('/system/update/check', [UpdateController::class, 'check']);
-        $owner->post('/system/update/start', [UpdateController::class, 'start']);
-        $owner->post('/system/update/step', [UpdateController::class, 'step']);
-        $owner->post('/system/update/cancel', [UpdateController::class, 'cancel']);
-        $owner->post('/system/update/rollback', [UpdateController::class, 'rollback']);
+        // The update screen, which finishes what a database behind the app's files waits for: it answers meanwhile.
+        $owner->get('/system/update', [UpdateController::class, 'show'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $owner->post('/system/update/check', [UpdateController::class, 'check'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $owner->post('/system/update/start', [UpdateController::class, 'start'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $owner->post('/system/update/step', [UpdateController::class, 'step'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $owner->post('/system/update/cancel', [UpdateController::class, 'cancel'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $owner->post('/system/update/rollback', [UpdateController::class, 'rollback'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
     };
 
     // The sections that are the shop's as a whole: its servers, their grants, the moves of their services and the
@@ -409,6 +437,7 @@ return static function (App $app): void {
         $owner->post('/servers/test', [ServersController::class, 'test']);
         $owner->post('/servers/custom/trial', [CustomPanelsController::class, 'trial']);
         $owner->post('/servers/custom/try', [CustomPanelsController::class, 'try']);
+        $owner->post('/servers/custom/detect', [CustomPanelsController::class, 'detect'])->setArgument(JsonBodyMiddleware::MOST_ARGUMENT, (string) CustomDetect::BODY_MOST)->add(LargeJsonBodyMiddleware::class);
         $owner->get('/servers/{id:[0-9]+}', [ServersController::class, 'show']);
         $owner->put('/servers/{id:[0-9]+}', [ServersController::class, 'update']);
         $owner->delete('/servers/{id:[0-9]+}', [ServersController::class, 'destroy']);
@@ -439,8 +468,8 @@ return static function (App $app): void {
         $owner->post('/mass-grants/{id:[0-9]+}/cancel', [MassGrantsController::class, 'cancel']);
     };
 
-    // …and the agency, the panel's settings and the imports from another bot, in the main bot's shop (the agents are
-    // its customers; what an import brings is its).
+    // …and the agency, the panel's settings, the exchange rates and the imports from another bot, in the main bot's shop
+    // (the agents are its customers; the rates are the installation's; what an import brings is its).
     $main = static function (RouteCollectorProxy $owner): void {
         $owner->get('/agency', [AgencyController::class, 'summary']);
         $owner->get('/agency/settings', [AgencySettingsController::class, 'show']);
@@ -466,6 +495,11 @@ return static function (App $app): void {
 
         $owner->get('/schedule', [ScheduleController::class, 'show']);
         $owner->put('/schedule', [ScheduleController::class, 'update']);
+        $owner->get('/rates', [ExchangeRatesController::class, 'show']);
+        $owner->patch('/rates/settings', [ExchangeRatesController::class, 'update']);
+        $owner->post('/rates/refresh', [ExchangeRatesController::class, 'refresh']);
+        $owner->post('/rates/test', [ExchangeRatesController::class, 'test']);
+        $owner->post('/rates/accept', [ExchangeRatesController::class, 'accept']);
         $owner->get('/settings/config', [ConfigSettingsController::class, 'index']);
         $owner->get('/settings/config/cron-url', [ConfigSettingsController::class, 'cronUrl']);
         $owner->post('/settings/config/telegram/test', [ConfigSettingsController::class, 'testTelegram']);
@@ -486,6 +520,7 @@ return static function (App $app): void {
         $owner->post('/imports/{id:[0-9]+}/continue', [ImportsController::class, 'step']);
         $owner->put('/imports/{id:[0-9]+}/choices', [ImportsController::class, 'choose']);
         $owner->post('/imports/{id:[0-9]+}/start', [ImportsController::class, 'start']);
+        $owner->post('/imports/{id:[0-9]+}/cancel', [ImportsController::class, 'cancel']);
         $owner->get('/imports/{id:[0-9]+}/problems', [ImportsController::class, 'problems']);
     };
 
@@ -499,14 +534,14 @@ return static function (App $app): void {
     // The owner's panel: config.php's login (or its recovery by a key off the host's files), each request in the shop
     // it names.
     $app->group('/api/admin', function (RouteCollectorProxy $api) use ($operations, $configuration, $system, $everywhere, $main): void {
-        $api->post('/auth/login', [OwnerAuthController::class, 'login']);
-        $api->post('/auth/recovery/key', [OwnerAuthController::class, 'recoveryKey']);
-        $api->post('/auth/recovery', [OwnerAuthController::class, 'recover']);
+        $api->post('/auth/login', [OwnerAuthController::class, 'login'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $api->post('/auth/recovery/key', [OwnerAuthController::class, 'recoveryKey'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+        $api->post('/auth/recovery', [OwnerAuthController::class, 'recover'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
 
         $api->group('', function (RouteCollectorProxy $panel) use ($operations, $configuration, $system, $everywhere, $main): void {
-            $panel->get('/auth/me', [OwnerAuthController::class, 'me']);
-            $panel->post('/auth/logout', [OwnerAuthController::class, 'logout']);
-            $panel->put('/auth/credentials', [OwnerAuthController::class, 'credentials']);
+            $panel->get('/auth/me', [OwnerAuthController::class, 'me'])->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+            $panel->post('/auth/logout', [OwnerAuthController::class, 'logout'])->setArgument(PanelAuthMiddleware::HOLDS_SESSION, 'true')->setArgument(UpdatingMiddleware::ANSWERS_BEHIND, 'true');
+            $panel->put('/auth/credentials', [OwnerAuthController::class, 'credentials'])->setArgument(PanelAuthMiddleware::HOLDS_SESSION, 'true');
             $panel->get('/shops', [OwnerAuthController::class, 'shops']);
             $operations($panel);
             $configuration($panel);
@@ -522,8 +557,8 @@ return static function (App $app): void {
 
         $api->group('', function (RouteCollectorProxy $panel) use ($operations, $configuration, $agentAccount): void {
             $panel->get('/auth/me', [AgentAuthController::class, 'me']);
-            $panel->post('/auth/logout', [AgentAuthController::class, 'logout']);
-            $panel->post('/auth/sessions/end', [AgentAuthController::class, 'endSessions']);
+            $panel->post('/auth/logout', [AgentAuthController::class, 'logout'])->setArgument(PanelAuthMiddleware::HOLDS_SESSION, 'true');
+            $panel->post('/auth/sessions/end', [AgentAuthController::class, 'endSessions'])->setArgument(PanelAuthMiddleware::HOLDS_SESSION, 'true');
             $agentAccount($panel);
             $operations($panel);
             $configuration($panel);
@@ -604,7 +639,8 @@ return static function (App $app): void {
             $customer->delete('/me/sessions/{id:[0-9]+}', [MeController::class, 'endSession']);
 
             // What changes how the account is signed in to asks a recent sign-in of the session — its own, or a way in
-            // proven again (POST /me/reauthenticate): a bearer token alone takes no account over.
+            // proven again (POST /me/reauthenticate): a bearer token alone takes no account over. An account that holds a
+            // role in running a shop is asked a strong one first: a password or an SMS alone changes nothing of it.
             $customer->group('', function (RouteCollectorProxy $credentials): void {
                 $credentials->put('/me/password', [MeController::class, 'password']);
                 $credentials->post('/me/2fa/setup', [TwoFactorController::class, 'setup']);
@@ -614,7 +650,7 @@ return static function (App $app): void {
                 $credentials->post('/me/identities/email/verify', [IdentitiesController::class, 'verifyEmail']);
                 $credentials->delete('/me/identities/{kind:telegram|google|email|phone}', [IdentitiesController::class, 'remove']);
                 $credentials->post('/me/merge', [IdentitiesController::class, 'merge']);
-            })->add(RecentSignInMiddleware::class);
+            })->add(RecentSignInMiddleware::class)->add(StaffSignInMiddleware::class);
 
             $customer->get('/subscriptions', [StoreSubscriptionsController::class, 'index']);
             $customer->post('/subscriptions/claim', [StoreSubscriptionsController::class, 'claim']);
@@ -622,10 +658,13 @@ return static function (App $app): void {
             $customer->patch('/subscriptions/{id:[0-9]+}', [StoreSubscriptionsController::class, 'update']);
             $customer->post('/subscriptions/{id:[0-9]+}/refresh', [StoreSubscriptionsController::class, 'refresh']);
             $customer->post('/subscriptions/{id:[0-9]+}/rotate-link', [StoreSubscriptionsController::class, 'rotateLink']);
+            $customer->get('/subscriptions/{id:[0-9]+}/configs', [StoreSubscriptionsController::class, 'configs']);
             $customer->get('/subscriptions/{id:[0-9]+}/qr', [StoreSubscriptionsController::class, 'qr']);
             $customer->get('/subscriptions/{id:[0-9]+}/transfer', [StoreSubscriptionsController::class, 'transferRecipient']);
             // Handing a service to someone else asks a recent sign-in too: a bearer token alone gives no service away.
             $customer->post('/subscriptions/{id:[0-9]+}/transfer', [StoreSubscriptionsController::class, 'transfer'])->add(RecentSignInMiddleware::class);
+            // So does deleting one (only a service the wallet pays as it is used): a bearer token alone deletes none.
+            $customer->post('/subscriptions/{id:[0-9]+}/delete', [StoreSubscriptionsController::class, 'delete'])->add(RecentSignInMiddleware::class);
             $customer->get('/subscriptions/{id:[0-9]+}/renewal', [CheckoutController::class, 'renewal']);
             $customer->post('/subscriptions/{id:[0-9]+}/renewal', [CheckoutController::class, 'renew']);
             $customer->get('/subscriptions/{id:[0-9]+}/renewal-plans', [CheckoutController::class, 'renewalPlans']);
@@ -641,6 +680,7 @@ return static function (App $app): void {
             $customer->post('/custom-services/quote', [CustomServicesController::class, 'quote'])->setArgument(CustomerAuthMiddleware::PREVIEW_READS, 'discount_code');
             $customer->post('/custom-services/orders', [CustomServicesController::class, 'buy']);
             $customer->get('/orders/{id:[0-9]+}', [StoreOrdersController::class, 'show']);
+            $customer->get('/discount-codes', [CheckoutController::class, 'ownCodes']);
             $customer->post('/discount-codes/check', [CheckoutController::class, 'checkCode']);
             $customer->post('/payments/{id:[0-9]+}/receipt', [CheckoutController::class, 'receipt'])->setArgument(JsonBodiesMiddleware::UPLOAD, 'picture');
             $customer->post('/payments/{id:[0-9]+}/check', [CheckoutController::class, 'check']);
@@ -671,7 +711,7 @@ return static function (App $app): void {
 
         // A signed-in customer's website ways in: Telegram's redirect for them, a code to their mobile to prove it again,
         // and Telegram's and Google's own sign-ins and a mobile number added to their account under the website's own
-        // ways (a recent sign-in's alone, as above). Through the mini app these are the router's 404 before the customer
+        // ways (guarded as above). Through the mini app these are the router's 404 before the customer
         // or their sign-in is asked anything.
         $store->group('', function (RouteCollectorProxy $website): void {
             $website->post('/me/reauthenticate/phone', [MeController::class, 'reauthenticationCode']);
@@ -681,7 +721,7 @@ return static function (App $app): void {
                 $credentials->post('/me/identities/google', [IdentitiesController::class, 'google']);
                 $credentials->post('/me/identities/phone', [IdentitiesController::class, 'phone']);
                 $credentials->post('/me/identities/phone/verify', [IdentitiesController::class, 'verifyPhone']);
-            })->add(RecentSignInMiddleware::class);
+            })->add(RecentSignInMiddleware::class)->add(StaffSignInMiddleware::class);
         })->add(CustomerAuthMiddleware::class)->add(WebsiteOnlyMiddleware::class);
 
         // A signed-in customer's fingerprint in the mini app: the secret it keeps behind the device's fingerprint or

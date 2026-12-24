@@ -13,6 +13,6 @@ use App\Core\Exceptions\DomainRuleException;
 final class RewardUnavailableException extends DomainRuleException
 {
     public const NO_SERVICE = 'سرویس فعالی ندارید که این جایزه به آن اضافه شود.';
-    public const NO_SERVER = 'این سرویس در حال حاضر قابل تحویل نیست؛ با پشتیبانی در تماس باشید.';
-    public const SUSPENDED = 'این جایزه فعلا داده نمی‌شود؛ برای اطلاعات بیشتر با پشتیبانی در تماس باشید.';
+    public const NO_SERVER = 'این سرویس را الان نمی‌توانیم تحویل دهیم؛ به پشتیبانی پیام بدهید.';
+    public const SUSPENDED = 'این جایزه فعلا داده نمی‌شود؛ برای اطلاعات بیشتر به پشتیبانی پیام بدهید.';
 }

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Notifications;
 
+use App\Modules\Telegram\Api\Limits;
+use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Telegram\Texts\TelegramHtml;
+
 /**
  * A service as it goes to its customer's chat, made once (ServiceCard::delivery()) so a notice keeps the words it
  * sends: the QR card's caption — the card of its subscription link, sent as ServiceCard::send() does — when its server
@@ -26,4 +30,31 @@ final readonly class ServiceDelivery
         public bool $configs,
         public string $words,
     ) {}
+
+    /**
+     * The delivery with `$more` (Telegram HTML) said under it: in the card's caption while Telegram takes it there, else in
+     * the message after the card; without a card, at the end of its last message, or as one more when that is full.
+     */
+    public function with(string $more): self
+    {
+        if ($more === '') {
+            return $this;
+        }
+        $caption = $this->caption;
+        $messages = $this->messages;
+        if ($caption !== null) {
+            $whole = BotTexts::paragraphs($caption, $more);
+            if (TelegramHtml::visibleLength($whole) <= Limits::CAPTION) {
+                $caption = $whole;
+            } else {
+                array_unshift($messages, $more);
+            }
+        } else {
+            $last = (string) array_pop($messages);
+            $whole = BotTexts::paragraphs($last, $more);
+            array_push($messages, ...TelegramHtml::visibleLength($whole) <= Limits::MESSAGE ? [$whole] : [$last, $more]);
+        }
+
+        return new self($caption, $messages, $this->configs, BotTexts::paragraphs($this->words, $more));
+    }
 }

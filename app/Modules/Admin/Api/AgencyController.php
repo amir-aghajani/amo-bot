@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Agency\DTO\AgencyTerms;
 use App\Modules\Agency\DTO\SellingTerms;
 use App\Modules\Agency\Enums\AgencyRequestStatus;
@@ -17,7 +18,6 @@ use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Principal;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Services\AgentRestrictions;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use Illuminate\Support\Carbon;
@@ -27,10 +27,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 /**
  * «نمایندگان» (the owner's panel, in the main bot's shop, whose customers the agents are): the program's numbers, the
  * requests to become an agent (approved on a level, or rejected) and agents' renewal requests (approved with an end), and
- * the agents — terms changed (an end and a monthly
- * minimum among them), traffic set right, selling suspended or resumed, servers and plans kept from their shop, agency
- * ended. Each decision is AgencyActions' or AgencyStanding's, which tell the customer; a request decided meanwhile (in
- * the report group) is a 422 on `status`.
+ * the agents — terms changed (an end and a monthly minimum among them), traffic set right, selling suspended or resumed,
+ * servers and plans kept from their shop, agency ended. Each decision is AgencyActions' or AgencyStanding's, which tell
+ * the customer; a request decided meanwhile (in the report group) is a 422 on `status`.
  */
 final class AgencyController extends ApiController
 {
@@ -108,18 +107,16 @@ final class AgencyController extends ApiController
     }
 
     /**
-     * PUT /agency/agents/{id} — {level_id, credit_limit, expires_at?, monthly_minimum?}: the agent's level and credit
-     * (the id is the customer's) and their terms of selling (each left out kept); the answer says whether the agent was
+     * PUT /agency/agents/{id} — {level_id, credit_limit, expires_at?, monthly_minimum?, updated_at?}: the agent's level and
+     * credit (the id is the customer's) and their terms of selling (each left out kept), as they were opened; the answer says whether the agent was
      * told (`delivery`) — null: nothing changed, nobody told.
      *
      * @param array<string, string> $args
      */
     public function update(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
-        $bot = $agent->ownBot;
-        $delivery = $this->actions->change($agent, AgencyTerms::fromInput($this->input($request), $bot === null ? null : SellingTerms::of($bot)));
+        $agent = $this->agentToChange($request, $args);
+        $delivery = $this->actions->change($agent, $this->input($request));
 
         return $this->json($response, ['agent' => $this->directory->presentAgent($this->directory->agent($agent->id)), 'delivery' => $delivery?->value]);
     }
@@ -131,8 +128,7 @@ final class AgencyController extends ApiController
      */
     public function revoke(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
+        $agent = $this->agentToChange($request, $args);
         $this->actions->revoke($agent, Input::note($this->input($request), 'note'));
 
         return $this->noContent($response);
@@ -156,11 +152,10 @@ final class AgencyController extends ApiController
      */
     public function adjustTraffic(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
+        $agent = $this->agentToChange($request, $args);
         $this->actions->adjustTraffic($agent, Principal::of($request)->actor(), $this->input($request), IdempotencyKey::optional($request));
 
-        return $this->json($response, ['agent' => $this->directory->presentAgent($this->directory->agent($agent->id))]);
+        return $this->agent($response, $agent);
     }
 
     /**
@@ -171,8 +166,7 @@ final class AgencyController extends ApiController
      */
     public function suspend(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
+        $agent = $this->agentToChange($request, $args);
         $this->standing->suspendByHand($this->shopOf($agent), Input::note($this->input($request), 'note'));
 
         return $this->agent($response, $agent);
@@ -186,8 +180,7 @@ final class AgencyController extends ApiController
      */
     public function resume(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
+        $agent = $this->agentToChange($request, $args);
         $this->standing->resume($this->shopOf($agent));
 
         return $this->agent($response, $agent);
@@ -205,14 +198,13 @@ final class AgencyController extends ApiController
     }
 
     /**
-     * PUT /agency/agents/{id}/hidden — {server_ids, plan_ids}: exactly these kept from the agent's shop.
+     * PUT /agency/agents/{id}/hidden — {server_ids, plan_ids, updated_at?}: exactly these kept from the agent's shop.
      *
      * @param array<string, string> $args
      */
     public function hide(Request $request, Response $response, array $args): Response
     {
-        $agent = $this->load(User::class, $args);
-        self::notOwn($request, $agent);
+        $agent = $this->agentToChange($request, $args);
         $bot = $this->shopOf($agent);
         $this->restrictions->save($bot, $this->input($request));
 
@@ -220,16 +212,17 @@ final class AgencyController extends ApiController
     }
 
     /**
-     * Refuses one of the shop's admins who is this agent too a change of their own agency (from the bot's management,
-     * working with the owner's seat): another admin, or the owner, makes it.
+     * The agent the route names, for a change of their agency — refused to one of the shop's admins who is this agent too
+     * (from the bot's management, working with the owner's seat): another admin, or the owner, makes it.
      *
+     * @param array<string, string> $args
      * @throws ActorRefusedException 403
      */
-    private static function notOwn(Request $request, User $agent): void
+    private function agentToChange(Request $request, array $args): User
     {
-        if (Principal::of($request)->actor()->is($agent->id)) {
-            throw ActorRefusedException::ownAgency();
-        }
+        $agent = $this->load(User::class, $args);
+
+        return Principal::of($request)->actor()->is($agent->id) ? throw ActorRefusedException::ownAgency() : $agent;
     }
 
     /** The request as it stands after the decision. */
@@ -249,9 +242,7 @@ final class AgencyController extends ApiController
     {
         $errors = [];
         $terms = SellingTerms::fromInput(['expires_at' => $input['expires_at']], new SellingTerms(null, null), $errors);
-        if ($errors !== []) {
-            throw new ValidationException($errors);
-        }
+        ValidationException::ifAny($errors);
 
         return $terms?->expiresAt;
     }

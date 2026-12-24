@@ -24,7 +24,9 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\JalaliMonth;
 use App\Support\Money;
+use App\Support\Persian;
 use App\Support\Traffic;
+use Illuminate\Database\Events\QueryExecuted;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
@@ -68,6 +70,7 @@ final class AdminAgencyApiTest extends HttpTestCase
             self::assertSame(['name'], array_keys($this->decode($this->postJson('/api/admin/agency/levels', ['name' => $name, 'price_per_gb' => '2000']))['errors'] ?? []), 'none, or too long');
         }
         self::assertSame(['price_per_gb'], array_keys($this->decode($this->postJson('/api/admin/agency/levels', ['name' => 'برنزی', 'price_per_gb' => '2500.5']))['errors'] ?? []), 'whole Toman');
+        self::assertSame(['price_per_gb' => ['قیمت هر گیگابایت حداکثر ۱۰۰٬۰۰۰٬۰۰۰ تومان است.']], $this->decode($this->postJson('/api/admin/agency/levels', ['name' => 'برنزی', 'price_per_gb' => '100000001']))['errors'] ?? []);
 
         $bronze = $this->decode($this->postJson('/api/admin/agency/levels', ['name' => 'برنزی', 'price_per_gb' => '۴٬۰۰۰']))['level'];
         self::assertSame(['برنزی', '4000.00', ['agents' => 0]], [$bronze['name'], $bronze['price_per_gb'], $bronze['counts']]);
@@ -84,6 +87,44 @@ final class AdminAgencyApiTest extends HttpTestCase
         self::assertSame(409, $inUse->getStatusCode());
         self::assertNotNull(AgencyLevel::query()->find($this->gold->id));
         self::assertSame(204, $this->deleteJson("/api/admin/agency/levels/{$bronze['id']}")->getStatusCode());
+    }
+
+    public function testALevelAnAgentIsPutOnAsItIsDeletedStaysAndSaysWhoIsOnIt(): void
+    {
+        $agent = $this->agent($this->agencyLevel(['name' => 'برنزی']), overrides: ['first_name' => 'سارا', 'last_name' => null]);
+
+        // Another tab puts the agent on it right after the delete's first look at who is on it.
+        $moved = false;
+        $refused = $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use (&$moved, $agent): void {
+            if (!$moved && preg_match('/^select ("id" from \S*agency_levels"|exists\(.*agency_level_id)/', $query->sql) === 1) {
+                $moved = true;
+                $agent->newModelQuery()->whereKey($agent->id)->update(['agency_level_id' => $this->gold->id]);
+            }
+        }, fn(): array => $this->decode($this->deleteJson("/api/admin/agency/levels/{$this->gold->id}")));
+
+        self::assertSame("این سطح ۱ نماینده دارد (\u{2068}سارا\u{2069}) و حذف نمی‌شود؛ اول سطح نماینده‌هایش را عوض کنید.", $refused['message'] ?? null);
+        self::assertNotNull(AgencyLevel::query()->find($this->gold->id));
+    }
+
+    /** The level picked is deleted by another tab right after the form's first look at it: refused under its field, nothing changed. */
+    public function testALevelDeletedAsAnAgentIsPutOnItIsRefusedUnderTheForm(): void
+    {
+        $agent = $this->agent($this->gold);
+        $request = $this->agencyRequest($this->customer(['telegram_id' => 900_001]));
+        foreach (['put' => "/api/admin/agency/agents/{$agent->id}", 'post' => "/api/admin/agency/requests/{$request->id}/approve"] as $method => $url) {
+            $level = $this->agencyLevel(['name' => 'برنزی']);
+            $deleted = false;
+            $response = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$deleted, $level): void {
+                if (!$deleted && preg_match('/^select \* from \S*agency_levels"/', $query->sql) === 1) {
+                    $deleted = true;
+                    $level->newModelQuery()->whereKey($level->id)->delete();
+                }
+            }, fn(): ResponseInterface => $method === 'put' ? $this->putJson($url, ['level_id' => $level->id, 'credit_limit' => '0']) : $this->postJson($url, ['level_id' => $level->id, 'credit_limit' => '0']));
+
+            self::assertTrue($deleted, $method);
+            $this->assertRefusedUnder('level_id', 'سطح نمایندگی را انتخاب کنید.', $response, message: $method);
+        }
+        self::assertSame([$this->gold->id, 'pending', null], [$agent->refresh()->agency_level_id, $request->refresh()->status->value, $request->user->agency_level_id]);
     }
 
     public function testALevelNameTakenInTheSameMomentIsRefusedLikeAnyTakenName(): void
@@ -118,8 +159,11 @@ final class AdminAgencyApiTest extends HttpTestCase
         self::assertSame(422, $invalid->getStatusCode());
         self::assertSame(['level_id', 'credit_limit'], array_keys($this->decode($invalid)['errors']));
 
+        $reports = fn(): int => $this->decode($this->get('/api/admin/changes'))['versions']['reports'];
+        $before = $reports();
         $approved = $this->postJson("/api/admin/agency/requests/{$request->id}/approve", ['level_id' => $this->gold->id, 'credit_limit' => '۲۵۰٬۰۰۰']);
         self::assertSame(200, $approved->getStatusCode(), (string) $approved->getBody());
+        self::assertGreaterThan($before, $reports(), "the panels are told the group's queue moved");
         $row = $this->decode($approved)['request'];
         self::assertSame(['approved', ['id' => $this->gold->id, 'name' => 'طلایی', 'price_per_gb' => '3000.00'], self::ADMIN_USERNAME, true], [$row['status'], $row['level'], $row['reviewer'], $row['agent']]);
         self::assertSame([$this->gold->id, '250000.00'], [$customer->refresh()->agency_level_id, $customer->credit_limit]);
@@ -251,8 +295,15 @@ final class AdminAgencyApiTest extends HttpTestCase
                 'warn_days' => 3,
             ],
             'hidden' => ['servers' => 0, 'plans' => 0],
+            'updated_at' => null,
         ]], $rows, 'only agents; the sale drew its 30 GB from the 40');
         self::assertSame([], $this->decode($this->get('/api/admin/agency/agents?search=nobody'))['agents']);
+        $other = $this->agent($this->gold, overrides: ['telegram_id' => 900_002, 'username' => "ali_{$agent->id}"]);
+        $found = fn(string $search): array => array_column($this->decode($this->get('/api/admin/agency/agents?search=' . rawurlencode($search)))['agents'], 'id');
+        self::assertSame([[$agent->id], [$agent->id]], [$found("#{$agent->id}"), $found('#' . Persian::digits((string) $agent->id))], 'by the customer number alone: how their customer page links here');
+        self::assertSame([[], [$other->id, $agent->id]], [$found("#{$other->id}9"), $found('ali')]);
+        $this->db()->table('users')->where('id', $other->id)->update(['agency_level_id' => null]);
+        self::assertSame([], $found("#{$other->id}"), 'a customer who is no agent');
         self::assertSame([$agent->id], array_column($this->decode($this->get("/api/admin/agency/agents?level={$this->gold->id}"))['agents'], 'id'));
         self::assertSame([], $this->decode($this->get('/api/admin/agency/agents?level=' . $this->agencyLevel(['name' => 'برنزی'])->id))['agents'], 'a level nobody is on');
     }
@@ -350,7 +401,32 @@ final class AdminAgencyApiTest extends HttpTestCase
         self::assertSame([AgencyActions::AGENCY_ENDED], $this->decode($this->putJson("/api/admin/agency/agents/{$agent->id}", ['level_id' => $silver->id, 'credit_limit' => '0']))['errors']['status'], 'not an agent any more: nothing given back by it');
         self::assertNull($agent->refresh()->agency_level_id);
         self::assertSame(404, $this->postJson('/api/admin/agency/agents/999/revoke', [])->getStatusCode());
-        self::assertNull(User::query()->find(999));
+    }
+
+    /** The agents are the main shop's customers: one of an agent's own shop is nobody here, whatever is sent of them — with that shop open too. */
+    public function testACustomerOfAnAgentsShopIsNoRowOfTheAgency(): void
+    {
+        $bot = $this->agentBot($this->agent($this->gold));
+        $theirs = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 31]));
+        $url = "/api/admin/agency/agents/{$theirs->id}";
+
+        foreach ([CurrentBot::main(), $bot] as $open) {
+            $this->openShop($open);
+            foreach ([
+                $this->putJson($url, ['level_id' => $this->gold->id, 'credit_limit' => '500000']),
+                $this->postJson("{$url}/traffic", ['gb' => 5]),
+                $this->get("{$url}/traffic"),
+                $this->postJson("{$url}/suspend", []),
+                $this->postJson("{$url}/resume"),
+                $this->postJson("{$url}/revoke", []),
+                $this->get("{$url}/hidden"),
+                $this->putJson("{$url}/hidden", ['server_ids' => [], 'plan_ids' => []]),
+            ] as $i => $response) {
+                self::assertSame(404, $response->getStatusCode(), "#{$i}: {$response->getBody()}");
+            }
+        }
+        self::assertSame([null, '0.00'], [$theirs->refresh()->agency_level_id, $theirs->credit_limit], 'no credit given');
+        self::assertFalse(Bot::query()->where('user_id', $theirs->id)->exists());
     }
 
     public function testAnAgencyEndsEvenWhenTelegramWillNotTakeTheBotsWebhookDown(): void

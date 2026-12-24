@@ -17,7 +17,8 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 abstract class EveryBotCommand extends Command
 {
     /**
-     * Print each bot's outcome: `$done`'s line for a success, the redacted reason for a failure.
+     * Print each bot's outcome, redacted (a webhook's address ends in its secret): `$done`'s line for a success, the
+     * reason for a failure.
      *
      * @template T
      * @param list<BotOutcome<T>> $outcomes
@@ -32,7 +33,7 @@ abstract class EveryBotCommand extends Command
                 $io->warning(sprintf('%s: %s', self::name($outcome->bot), Redact::text($outcome->failure->getMessage())));
                 $all = false;
             } elseif ($done !== null) {
-                $io->success($done($outcome));
+                $io->success(Redact::text($done($outcome)));
             }
         }
 

@@ -1,16 +1,20 @@
-import { useQuery, type QueryKey } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { useQuery, type QueryKey, type UseQueryResult } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { CheckList } from '@/components/check-list'
+import { CheckList, optionsRead } from '@/components/check-list'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { NewGroup } from '@/components/users/new-group'
 import { api } from '@/lib/api'
 import type { CashbackRuleRow, OwnOrderType } from '@/lib/api-types'
 import { customerGroupsQuery, paymentMethodsQuery } from '@/lib/queries'
+import { queryKeys } from '@/lib/query-keys'
 import { OWN_ORDER_TYPE } from '@/lib/statuses'
-import { asSet, useForm } from '@/lib/use-form'
+import { asSet } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
+import { useRowForm } from '@/lib/use-row-form'
 
 /** The kinds of order a rule may be for, in their own order. */
 const CASHBACK_TYPES = (Object.keys(OWN_ORDER_TYPE) as OwnOrderType[]).map((type) => ({ value: type, label: OWN_ORDER_TYPE[type] }))
@@ -21,7 +25,15 @@ const STARTING_TYPES: OwnOrderType[] = ['purchase', 'renewal']
 /** The selects' value for "any" (the rule names no group or way to pay). */
 const ANY = 'any'
 
+/** A select's line while its choices are read, or could not be — it then offers "any" and the rule's own alone —; undefined once they are. */
+function unread(query: UseQueryResult, what: string): ReactNode {
+  if (query.data !== undefined) return undefined
+  const { pending, failure } = optionsRead(query, what)
+  return failure ? <span className="text-danger">{failure}</span> : pending
+}
+
 interface RuleFormProps {
+  /** The rule as the list has it now (useRowForm). */
   rule: CashbackRuleRow | null
   /** Other reads to refresh once it is saved (useRows' `invalidates`). */
   invalidates: readonly QueryKey[]
@@ -36,7 +48,8 @@ interface RuleFormProps {
 export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps) {
   const groups = useQuery(customerGroupsQuery)
   const methods = useQuery(paymentMethodsQuery)
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm(
+  const { values, set, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm(
+    rule,
     {
       percent: rule ? String(rule.percent) : '',
       order_types: rule ? [...rule.order_types] : STARTING_TYPES,
@@ -44,8 +57,9 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
       payment_method_id: rule?.payment_method ? String(rule.payment_method.id) : ANY,
     },
     // The kinds are kept as a set: the order they were ticked in is no change.
-    { reads: (draft) => ({ ...draft, order_types: asSet(draft.order_types) }) },
+    { list: queryKeys.cashbackRules, reads: (draft) => ({ ...draft, order_types: asSet(draft.order_types) }) },
   )
+  const requestKey = useRequestKey()
 
   const save = handleSubmit(async () => {
     const body = {
@@ -54,8 +68,11 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
       customer_group_id: values.customer_group_id === ANY ? null : Number(values.customer_group_id),
       payment_method_id: values.payment_method_id === ANY ? null : Number(values.payment_method_id),
     }
-    const data = await submit(() => (rule ? api.put(`/cashback/rules/${rule.id}`, body) : api.post('/cashback/rules', body)), { invalidates })
+    // Sent again after no answer, a new rule goes under the same key: made once.
+    const idempotencyKey = rule ? undefined : requestKey.keyFor(requestParts(body))
+    const data = await submit(() => (rule ? api.put(`/cashback/rules/${rule.id}`, { ...body, ...opened }) : api.post('/cashback/rules', body, { idempotencyKey })), { invalidates })
     if (data) {
+      requestKey.done()
       toast.success(rule ? 'قانون کش‌بک ذخیره شد' : 'قانون کش‌بک اضافه شد')
       onSaved(data.rule)
     }
@@ -63,7 +80,7 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
 
   return (
     <form onSubmit={save} noValidate className="grid gap-5">
-      <Field id="rule_percent" label="درصد کش‌بک" error={error('percent')} hint="از مبلغی که سفارش پرداخت کرده، بعد از تحویل به کیف پول مشتری برمی‌گردد؛ رقم به تومان پایین گرد می‌شود.">
+      <Field id="rule_percent" label="درصد کش‌بک" error={error('percent')} hint="این درصد از مبلغ پرداختی سفارش، بعد از تحویل به کیف پول مشتری برمی‌گردد؛ رو به پایین و به تومان گرد می‌شود.">
         <Input dir="ltr" inputMode="numeric" value={values.percent} onChange={(e) => set('percent', e.target.value)} placeholder="5" className="sm:max-w-28" autoFocus={!rule} />
       </Field>
 
@@ -77,16 +94,17 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
       />
 
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field id="rule_group" label="گروه مشتری" error={error('customer_group_id')} hint="فقط مشتری‌های این گروه.">
+        <Field id="rule_group" label="گروه مشتری" error={error('customer_group_id')} hint={unread(groups, 'گروه‌ها') ?? 'فقط مشتری‌های این گروه.'}>
           {(control) => (
             <>
-              <Select value={values.customer_group_id} onValueChange={(value) => set('customer_group_id', value)}>
+              {/* Radix's hidden select reports "" while the value has no item drawn (a group just made): no choice. */}
+              <Select value={values.customer_group_id} onValueChange={(value) => value !== '' && set('customer_group_id', value)}>
                 <SelectTrigger {...control} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={ANY}>همه مشتری‌ها</SelectItem>
-                  {(groups.data?.groups ?? []).map((group) => (
+                  {(groups.data?.groups ?? (rule?.customer_group ? [rule.customer_group] : [])).map((group) => (
                     <SelectItem key={group.id} value={String(group.id)}>
                       {group.name}
                     </SelectItem>
@@ -97,15 +115,15 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
             </>
           )}
         </Field>
-        <Field id="rule_method" label="روش پرداخت" error={error('payment_method_id')} hint="روشی که سفارش با آن پرداخت شده است.">
+        <Field id="rule_method" label="روش پرداخت" error={error('payment_method_id')} hint={unread(methods, 'روش‌های پرداخت') ?? 'روشی که سفارش با آن پرداخت شده است.'}>
           {(control) => (
-            <Select value={values.payment_method_id} onValueChange={(value) => set('payment_method_id', value)}>
+            <Select value={values.payment_method_id} onValueChange={(value) => value !== '' && set('payment_method_id', value)}>
               <SelectTrigger {...control} className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ANY}>همه روش‌ها</SelectItem>
-                {(methods.data?.methods ?? []).map((method) => (
+                {(methods.data?.methods ?? (rule?.payment_method ? [rule.payment_method] : [])).map((method) => (
                   <SelectItem key={method.id} value={String(method.id)}>
                     {method.label}
                   </SelectItem>
@@ -116,7 +134,8 @@ export function RuleForm({ rule, invalidates, onSaved, onCancel }: RuleFormProps
         </Field>
       </div>
 
-      <FormActions error={formError} onCancel={onCancel} submitLabel={rule ? 'ذخیره تغییرات' : 'افزودن قانون'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} keyed={!rule} onCancel={onCancel} submitLabel={rule ? 'ذخیره تغییرات' : 'افزودن قانون'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

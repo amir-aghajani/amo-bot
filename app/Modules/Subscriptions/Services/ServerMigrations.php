@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\Lease;
+use App\Core\Database\Unreachable;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Scheduling\Budget;
 use App\Modules\Auth\Actor;
@@ -19,7 +20,9 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Services\ServerHealth;
 use App\Modules\Providers\Services\ServerReadiness;
+use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Enums\MigrationMode;
 use App\Modules\Subscriptions\Enums\MigrationStatus;
 use App\Modules\Subscriptions\Enums\MoveStep;
@@ -35,10 +38,10 @@ use App\Modules\Telegram\Reports\ShopReports;
 use App\Support\Input;
 use App\Support\Persian;
 use App\Support\Text;
-use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Log\LoggerInterface;
 
@@ -58,9 +61,10 @@ use Psr\Log\LoggerInterface;
  * something left when their turn comes. Ended services stay: they have nothing to carry. Nothing moves from or onto a
  * server that sells fixed packages (packages()).
  *
- * How it runs: as a grant's part (Grants) — one service at a time past a cursor, by whoever holds the job's lease: the
- * open page a few seconds a request (run()), or Tasks\MigrationsTask every minute (runAll()). Each service is claimed
- * before any panel is touched, so none is moved twice. A panel out of reach holds the job at that service
+ * How it runs: one service at a time past a cursor, by whoever holds the job's lease: the open page a few seconds a
+ * request (run()), or Tasks\MigrationsTask every minute (runAll()). Each service is claimed before any panel is touched,
+ * so none is moved twice, and in the job's hand (`carrying`) until it is counted, so each is counted once: one whose
+ * process died half way is counted failed by whoever takes the job over (cutShort()). A panel out of reach holds the job at that service
  * (`waiting_reason`) and it goes on once the panel answers; a service another change holds is come back to on the next
  * turn; a target that can take no more (full, switched off, no links) ends it as failed, with the reason. Pause, resume,
  * cancel and the switch to rescue are compare-and-swaps on the status and mode the job's lease is held in, so whoever
@@ -80,8 +84,12 @@ final class ServerMigrations
     private const CLEAN_BATCH = 500;
     /** The most plans a job is narrowed to (the contract's `maxItems`): every shop's plans on one server, far fewer. */
     private const PLANS_MAX = 1000;
+    /** The service a waiting job is held at, after why it waits. */
+    private const TURN = ' — نوبت سرویس %s';
     /** A pause, cancel or switch that found the job over. */
     private const NOT_OPEN = 'این انتقال دیگر در جریان نیست.';
+    /** Why a service whose move was cut short (cutShort()) counts as failed, as the job's details say it. */
+    public const CUT_SHORT = 'انتقال این سرویس نیمه‌کاره ماند. وضعیتش را روی هر دو پنل ببینید؛ اگر هنوز روی سرور مبدا است، از صفحه خودش منتقلش کنید.';
 
     public function __construct(
         private readonly ProvisioningService $provisioning,
@@ -94,6 +102,7 @@ final class ServerMigrations
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
         private readonly Reviewers $reviewers,
+        private readonly ServerHealth $health,
     ) {}
 
     /**
@@ -108,7 +117,7 @@ final class ServerMigrations
      */
     public function preview(Server $source, array $input): array
     {
-        $switchedOff = self::switchOf($input, 'include_disabled', false);
+        $switchedOff = Input::switch($input, 'include_disabled', false);
         $byShop = self::services($source->id, $switchedOff, self::plansOf($input))->toBase()
             ->select('bot_id')->selectRaw('COUNT(*) AS services')->groupBy('bot_id')->pluck('services', 'bot_id');
         $byPlan = self::services($source->id, $switchedOff, null)->toBase()
@@ -154,8 +163,8 @@ final class ServerMigrations
         $mode = MigrationMode::tryFrom(Input::text($input, 'mode')) ?? throw ValidationException::on('mode', 'حالت انتقال را انتخاب کنید.');
         $target = $this->target($source, $input);
         $plans = self::plansOf($input);
-        $switchedOff = self::switchOf($input, 'include_disabled', false);
-        $notify = self::switchOf($input, 'notify', true);
+        $switchedOff = Input::switch($input, 'include_disabled', false);
+        $notify = Input::switch($input, 'notify', true);
         $incoming = ServerMigration::open()->where('target_server_id', $source->id)->with('source')->first();
         if ($incoming !== null) {
             throw ValidationException::on('migration', sprintf('سرویس‌های سرور «%s» در حال انتقال به همین سرور است؛ صبر کنید تمام شود یا آن را لغو کنید.', $incoming->source->name ?? ''));
@@ -203,23 +212,33 @@ final class ServerMigrations
 
     /**
      * The scheduler's turn until `$until`: every job a turn works on, oldest first; then the clients moves left on
-     * panels that answer again (not in backoff), removed.
+     * panels that answer again (not in backoff), removed. A job or a server that breaks is logged and stops nothing else.
      */
     public function runAll(float $until): void
     {
         foreach (ServerMigration::workable()->with(['source', 'target'])->oldest('id')->get() as $job) {
-            if (microtime(true) >= $until) {
+            if (Budget::now() >= $until) {
                 return;
             }
-            $this->process($job, $until);
+            try {
+                $this->process($job, $until);
+            } catch (\Throwable $e) {
+                $this->logger->error('Migration {id} broke: {message}', ['id' => $job->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
         }
 
         foreach (Server::query()->whereIn('id', MigrationLeftover::pending()->select('server_id'))->oldest('id')->get() as $server) {
-            if (microtime(true) >= $until) {
+            if (Budget::now() >= $until) {
                 return;
             }
-            if (!$server->isBackingOff()) {
+            if ($server->isBackingOff()) {
+                continue;
+            }
+            try {
                 $this->clean($server, $until, evenInBackoff: false);
+            } catch (\Throwable $e) {
+                Unreachable::rethrow($e);
+                $this->logger->error('The clients left on {server} could not be removed: {message}', ['server' => $server->name, 'message' => $e->getMessage(), 'exception' => $e]);
             }
         }
     }
@@ -241,7 +260,14 @@ final class ServerMigrations
 
         return $lease !== null && $lease->work(
             $until,
-            start: fn(): bool => $job->status !== MigrationStatus::Queued || $lease->write(['status' => MigrationStatus::Running, 'started_at' => $job->started_at ?? now()]),
+            start: function () use ($job, $lease): bool {
+                if ($job->status === MigrationStatus::Queued && !$lease->write(['status' => MigrationStatus::Running, 'started_at' => $job->started_at ?? now()])) {
+                    return false;
+                }
+                $this->cutShort($job);
+
+                return true;
+            },
             next: fn(): ?Subscription => self::candidates($job)->where('id', '>', $job->last_subscription_id)->with('server')->oldest('id')->first(),
             step: fn(Subscription $subscription): bool => $this->carry($job, $subscription, $lease),
             finish: fn(): bool => $this->finish($job, $lease),
@@ -302,7 +328,7 @@ final class ServerMigrations
         $switched = ServerMigration::open()->whereKey($job->id)->where('mode', MigrationMode::Migrate->value)
             ->update(['mode' => MigrationMode::Rescue, 'waiting_reason' => null]);
         if ($switched !== 1) {
-            throw ValidationException::on('status', $job->mode === MigrationMode::Rescue ? 'این انتقال همین حالا در حالت نجات است.' : self::NOT_OPEN);
+            throw ValidationException::on('status', $job->mode === MigrationMode::Rescue ? 'این انتقال از قبل در حالت نجات است.' : self::NOT_OPEN);
         }
         $this->logger->info('Migration {id} goes on as a rescue', ['id' => $job->id]);
     }
@@ -316,10 +342,15 @@ final class ServerMigrations
         $this->clean($server, Budget::screen(), evenInBackoff: true);
     }
 
-    /** Forget the clients moves left on the server's panel (it is gone for good): none is removed. Returns how many. */
+    /**
+     * Forget the clients moves left on the server's panel (it is gone for good): none is removed. Returns how many. One of
+     * a service whose move here was cut short stays: it may be all the customer has, and the clean-up finishes that move.
+     */
     public function forgetLeftovers(Server $server): int
     {
-        $forgotten = MigrationLeftover::pending()->where('server_id', $server->id)->delete();
+        $moving = Subscription::acrossShops()->whereNotNull('moving')->whereIn('id', MigrationLeftover::pending()->where('server_id', $server->id)->select('subscription_id'))->pluck('id')->all();
+        $forgotten = MigrationLeftover::pending()->where('server_id', $server->id)
+            ->where(static fn(Builder $left) => $left->whereNull('subscription_id')->orWhereNotIn('subscription_id', $moving))->delete();
         $this->logger->info('{count} clients left on {server} by rescues forgotten', ['count' => $forgotten, 'server' => $server->name]);
 
         return $forgotten;
@@ -430,22 +461,27 @@ final class ServerMigrations
         if ($this->providers->sellsPackages($source)) {
             return $this->fail($job, $lease, self::onServer('مبدا', $source, SubscriptionActions::PACKAGE_MOVE_FROM));
         }
-        $problem = $this->providers->sellsPackages($target) ? SubscriptionActions::PACKAGE_MOVE_TO : $this->readiness->problem($target);
+        $problem = $this->refusalOf($target);
         if ($problem !== null) {
             return $this->fail($job, $lease, self::onServer('مقصد', $target, $problem));
         }
         if ($target->isBackingOff()) {
-            return $this->wait($job, $lease, self::onServer('مقصد', $target, (string) $target->last_error));
+            return $this->wait($job, $subscription, $lease, self::onServer('مقصد', $target, (string) $target->last_error));
+        }
+        if (!$rescue && !$this->providers->has($source->driver)) {
+            return $this->wait($job, $subscription, $lease, self::onServer('مبدا', $source, ServerReadiness::NO_CONNECTOR));
         }
         if (!$rescue && $subscription->server->isBackingOff()) {
-            return $this->wait($job, $lease, self::onServer('مبدا', $subscription->server, (string) $subscription->server->last_error));
+            return $this->wait($job, $subscription, $lease, self::onServer('مبدا', $subscription->server, (string) $subscription->server->last_error));
         }
 
         // Claimed before any panel is touched: whatever happens next, it is never moved twice.
         $previous = $job->last_subscription_id;
-        if (!$lease->write(['last_subscription_id' => $subscription->id, 'waiting_reason' => null])) {
+        if (!$lease->write(['last_subscription_id' => $subscription->id, 'carrying' => $subscription->id, 'waiting_reason' => null])) {
             return false;
         }
+        // A move of it this job began before, past undoing when its hold was lost: move() finishes it first, and counts it.
+        $begun = KeptMove::of($subscription->moving);
 
         try {
             // A rescue's old clients — and in either mode a client a panel did not say it deleted or made — are written
@@ -458,7 +494,7 @@ final class ServerMigrations
             return false;
         } catch (ModelNotFoundException) {
             // Deleted meanwhile.
-            return $this->tally($job, 'skipped');
+            return $this->skipped($job, $subscription);
         } catch (NoServerAvailableException $e) {
             // The target as a whole changed since it was asked above (it ends the job), or what this service's plan may
             // have there (it alone fails).
@@ -466,10 +502,22 @@ final class ServerMigrations
 
             return $problem !== null ? $this->fail($job, $lease, self::onServer('مقصد', $target, $problem)) : $this->failed($job, $subscription, $e->getMessage());
         } catch (MoveException $e) {
+            if ($begun !== null && $begun->job === $job->id && $subscription->server_id === $begun->server) {
+                return true;
+            }
+
             return $this->unmoved($job, $subscription, $lease, $previous, $e);
+        } catch (\Throwable $e) {
+            // The shop's own failure (its database, a bug) ends this turn; the service, claimed, is not passed by in silence —
+            // nor counted twice, its move recorded and counted before the failure.
+            if (Subscription::acrossShops()->whereKey($subscription->id)->where('server_id', $source->id)->exists()) {
+                $this->failed($job, $subscription, self::CUT_SHORT);
+            }
+
+            throw $e;
         }
 
-        $this->tally($job, 'moved');
+        // Counted by the move itself (ProvisioningService::moveHeld()).
         if ($job->notify) {
             $this->notifier->serviceMoved($subscription);
             $this->pacer->pace();
@@ -487,7 +535,7 @@ final class ServerMigrations
     private function unmoved(ServerMigration $job, Subscription $subscription, Lease $lease, int $previous, MoveException $e): bool
     {
         if ($e->step === MoveStep::Service) {
-            return $this->tally($job, 'skipped');
+            return $this->skipped($job, $subscription);
         }
 
         $words = $e->worded(static fn(ProviderException $panel): string => ProviderErrorPresenter::describe($panel))->getMessage();
@@ -495,16 +543,50 @@ final class ServerMigrations
         if ($panel instanceof ProviderException && $panel->unavailable()) {
             $lease->move('last_subscription_id', $subscription->id, $previous);
 
-            return $this->wait($job, $lease, $words);
+            return $this->wait($job, $subscription, $lease, $words);
         }
 
         return $this->failed($job, $subscription, $words);
     }
 
-    /** One more under `$tally` (moved, skipped), by the job's key: the service was claimed, whoever holds the job now. */
-    private function tally(ServerMigration $job, string $tally): bool
+    /**
+     * The job is taken over from a process that died at work: the service it had claimed — the cursor's, in hand still
+     * (`carrying`: neither counted nor come back to) and on the source — was never finished, so it is counted failed and
+     * named, for the owner to look at: half a move may have left a client on the target, or have taken the source's. Never
+     * tried again unasked: what killed the process there may kill the next. One that moved was counted with its move; one
+     * past undoing as its process died is finished here (ProvisioningService::finishMove()), and counted so.
+     */
+    private function cutShort(ServerMigration $job): void
     {
-        ServerMigration::query()->whereKey($job->id)->increment($tally);
+        if ($job->carrying === null || $job->carrying !== $job->last_subscription_id) {
+            return;
+        }
+        $subscription = Subscription::acrossShops()->whereKey($job->carrying)->where('server_id', $job->source_server_id)->with('server')->first();
+        if ($subscription === null) {
+            return;
+        }
+        if ($subscription->status === SubscriptionStatus::Expired) {
+            // Read as ended, so nothing was made of it.
+            $this->skipped($job, $subscription);
+
+            return;
+        }
+        try {
+            // The column, not what it reads as: one kept under another key is finished too.
+            if ($subscription->getRawOriginal('moving') !== null && $this->provisioning->finishMove($subscription)) {
+                return;
+            }
+        } catch (ProviderException|ServiceBusyException|ModelNotFoundException $e) {
+            // Finished once that panel answers, by whatever comes to the service first: named for the owner meanwhile.
+            $this->logger->warning('Migration {id}: the move of subscription {subscription} that was cut short waits: {message}', ['id' => $job->id, 'subscription' => $subscription->id, 'message' => $e->getMessage()]);
+        }
+        $this->failed($job, $subscription, self::CUT_SHORT);
+    }
+
+    /** A service passed by, counted. */
+    private function skipped(ServerMigration $job, Subscription $subscription): bool
+    {
+        self::count($job, $subscription, 'skipped');
 
         return true;
     }
@@ -515,25 +597,44 @@ final class ServerMigrations
         $reason = Text::fit($reason, self::TEXT_MAX);
         $this->logger->warning('Migration {id} could not move subscription {subscription}: {reason}', ['id' => $job->id, 'subscription' => $subscription->id, 'reason' => $reason]);
         $this->db->transaction(static function () use ($job, $subscription, $reason): void {
+            if (!self::count($job, $subscription, 'failed', ['last_failure' => Text::fit("سرویس {$subscription->remote_name}: {$reason}", self::TEXT_MAX)])) {
+                return;
+            }
             MigrationFailure::query()->create([
                 'migration_id' => $job->id,
                 'subscription_id' => $subscription->id,
                 'remote_name' => $subscription->remote_name,
                 'reason' => $reason,
             ]);
-            ServerMigration::query()->whereKey($job->id)->increment('failed', 1, ['last_failure' => Text::fit("سرویس {$subscription->remote_name}: {$reason}", self::TEXT_MAX)]);
         });
 
         return true;
     }
 
-    /** A panel is out of reach: the job waits at this service with the reason, and this call stops. */
-    private function wait(ServerMigration $job, Lease $lease, string $reason): bool
+    /**
+     * Count the service the job has in hand, by the job's key whoever holds it now, and let it out of its hand in the same
+     * statement: once, though a worker thought dead comes back to count it too. False when it was counted already.
+     *
+     * @param 'failed'|'skipped' $as
+     * @param array<string, string> $values Written with it
+     */
+    private static function count(ServerMigration $job, Subscription $subscription, string $as, array $values = []): bool
     {
+        return ServerMigration::query()->whereKey($job->id)->where('carrying', $subscription->id)->increment($as, 1, ['carrying' => null] + $values) === 1;
+    }
+
+    /**
+     * A panel is out of reach: the job waits at `$subscription` with the reason — which names the service: one its panel
+     * never answers about holds the whole job, and the owner can look at that one —, and this call stops.
+     */
+    private function wait(ServerMigration $job, Subscription $subscription, Lease $lease, string $reason): bool
+    {
+        $turn = sprintf(self::TURN, Text::isolated($subscription->remote_name));
+        $reason = Text::fit($reason, self::TEXT_MAX - mb_strlen($turn)) . $turn;
         if ($job->waiting_reason === null) {
             $this->logger->warning('Migration {id} waits: {reason}', ['id' => $job->id, 'reason' => $reason]);
         }
-        $lease->write(['waiting_reason' => Text::fit($reason, self::TEXT_MAX)]);
+        $lease->write(['waiting_reason' => $reason]);
 
         return false;
     }
@@ -563,16 +664,27 @@ final class ServerMigrations
     }
 
     /**
-     * Remove the clients moves left on the server's panel, oldest first, until `$until` — while the panel answers, or
-     * even in backoff (`$evenInBackoff`, the owner's button: a panel out of reach stops it at its first contact).
+     * Remove the clients left on the server's panel — by moves, or a shop's restore (MigrationLeftover) —, those not tried
+     * yet first (clients the panel keeps refusing would fill every batch), the oldest of each first, until `$until` —
+     * while the panel answers, or even in backoff (`$evenInBackoff`, the owner's button: a panel out of reach stops it at
+     * its first contact).
      * ProvisioningService::removeLeftover() holds each one's service meanwhile: a client gone from the panel already
      * counts as removed; one by a name a service is by on that server again is not touched, only forgotten. A panel out
-     * of reach stops it; a client the panel refused, or whose service is busy, is tried again next time.
+     * of reach stops it — as one whose connector this installation does not have —; a client the panel refused, or whose
+     * service is busy, is tried again next time, as is one that breaks, logged.
      */
     private function clean(Server $server, float $until, bool $evenInBackoff): void
     {
-        foreach (MigrationLeftover::pending()->where('server_id', $server->id)->with('subscription.server')->oldest('id')->limit(self::CLEAN_BATCH)->get() as $leftover) {
-            if (microtime(true) >= $until || (!$evenInBackoff && $server->isBackingOff())) {
+        if (!$this->providers->has($server->driver)) {
+            $this->health->record($server, ServerReadiness::NO_CONNECTOR);
+            MigrationLeftover::pending()->where('server_id', $server->id)->update(['last_error' => ServerReadiness::NO_CONNECTOR]);
+
+            return;
+        }
+        $leftovers = MigrationLeftover::pending()->where('server_id', $server->id)->with('subscription.server')
+            ->orderBy(new Expression('last_error IS NOT NULL'))->oldest('id')->limit(self::CLEAN_BATCH)->get();
+        foreach ($leftovers as $leftover) {
+            if (Budget::now() >= $until || (!$evenInBackoff && $server->isBackingOff())) {
                 return;
             }
 
@@ -591,9 +703,13 @@ final class ServerMigrations
                 }
 
                 continue;
+            } catch (\Throwable $e) {
+                $this->logger->error('Client {name} left on {server} could not be removed: {message}', ['name' => $leftover->remote_name, 'server' => $server->name, 'message' => $e->getMessage(), 'exception' => $e]);
+
+                continue;
             }
             MigrationLeftover::query()->whereKey($leftover->id)->whereNull('removed_at')->update(['removed_at' => now(), 'last_error' => null]);
-            $this->logger->info('Removed client {name} a move left on {server}', ['name' => $leftover->remote_name, 'server' => $server->name]);
+            $this->logger->info('Removed client {name} left on {server}', ['name' => $leftover->remote_name, 'server' => $server->name]);
         }
     }
 
@@ -609,12 +725,12 @@ final class ServerMigrations
         if ($target->id === $source->id) {
             throw ValidationException::on('target_server_id', 'سرور مقصد باید سروری غیر از همین سرور باشد.');
         }
-        $problem = $this->providers->sellsPackages($target) ? SubscriptionActions::PACKAGE_MOVE_TO : $this->readiness->problem($target);
+        $problem = $this->refusalOf($target);
         if ($problem !== null) {
             throw ValidationException::on('target_server_id', sprintf('«%s»: %s', $target->name, $problem));
         }
         if (ServerMigration::open()->where('source_server_id', $target->id)->exists()) {
-            throw ValidationException::on('target_server_id', sprintf('سرویس‌های سرور «%s» خودش در حال انتقال است؛ سرور مقصد دیگری انتخاب کنید.', $target->name));
+            throw ValidationException::on('target_server_id', sprintf('سرویس‌های خود سرور «%s» در حال انتقال است؛ سرور مقصد دیگری انتخاب کنید.', $target->name));
         }
 
         return $target;
@@ -642,22 +758,6 @@ final class ServerMigrations
         }
 
         return array_values(array_unique($ids));
-    }
-
-    /**
-     * A switch the owner may leave out (`$default`), never read as off when it is no switch at all.
-     *
-     * @param array<string, mixed> $input
-     * @throws ValidationException on `$field`: not a boolean
-     */
-    private static function switchOf(array $input, string $field, bool $default): bool
-    {
-        $value = $input[$field] ?? $default;
-        if (!Input::isBoolean($value)) {
-            throw ValidationException::on($field, Validation::NOT_A_SWITCH);
-        }
-
-        return Input::truthy($value);
     }
 
     /**
@@ -736,6 +836,12 @@ final class ServerMigrations
             $this->providers->sellsPackages($target) => SubscriptionActions::PACKAGE_MOVE_TO,
             default => null,
         };
+    }
+
+    /** Why `$target` can take no service moved to it now: it sells fixed packages, or is not ready; null when it can. */
+    private function refusalOf(Server $target): ?string
+    {
+        return $this->providers->sellsPackages($target) ? SubscriptionActions::PACKAGE_MOVE_TO : $this->readiness->problem($target);
     }
 
     /** «سرور مقصد «هلند»: …», «سرور مبدا «آلمان»: …» — what is wrong, and with which of the two. */

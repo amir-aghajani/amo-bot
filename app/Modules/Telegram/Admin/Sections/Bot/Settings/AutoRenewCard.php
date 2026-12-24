@@ -48,7 +48,7 @@ final class AutoRenewCard extends BotCard
     protected function fields(): array
     {
         return $this->described([
-            FieldDef::number('auto_renew_days', 'چند روز پیش از پایان سرویس', 'روز', 'بین ۱ تا ۳۰ روز.'),
+            FieldDef::number('auto_renew_days', 'چند روز پیش از پایان سرویس', 'روز'),
             FieldDef::toggle('auto_renew_default', 'برای سرویس‌های جدید روشن باشد', 'روشن که باشد، هر سرویسی که از این به بعد خریده می‌شود با تمدید خودکار روشن شروع می‌شود و مشتری می‌تواند آن را خاموش کند. روی سرویس‌های فعلی اثری ندارد.'),
         ]);
     }

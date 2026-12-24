@@ -1,11 +1,10 @@
 import { keepPreviousData, useQuery, type QueryKey } from '@tanstack/react-query'
 import { ArrowLeftRight, LifeBuoy, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Field, FieldGroup } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
 import { GrantOption } from '@/components/grants/grant-terms'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { serversQuery } from '@/components/servers/queries'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
@@ -30,7 +29,7 @@ interface Values {
 const MODE_HINTS: Record<ServerMigrationMode, string> = {
   migrate: 'پنل این سرور جواب می‌دهد: هر سرویس از روی پنل خوانده می‌شود، با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته می‌شود و از این سرور حذف می‌شود.',
   rescue:
-    'پنل این سرور از دسترس خارج شده است: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و پنل این سرور پرسیده نمی‌شود. کلاینت‌های قبلی روی آن می‌مانند و وقتی دوباره جواب بدهد، خودکار حذف می‌شوند.',
+    'پنل این سرور از دسترس خارج شده است: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و از پنل این سرور چیزی پرسیده نمی‌شود. کلاینت‌های قبلی روی آن می‌مانند و وقتی دوباره جواب بدهد، خودکار حذف می‌شوند.',
 }
 
 interface MigrationFormProps {
@@ -50,7 +49,7 @@ interface MigrationFormProps {
 export function MigrationForm({ server, invalidates, onCancel, onStarted }: MigrationFormProps) {
   const servers = useQuery(serversQuery)
   const serversFailure = useReadFailure(servers)
-  const { values, patch, error, formError, busy, dirty, submit, handleSubmit } = useForm<Values>(() => ({
+  const { values, patch, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<Values>(() => ({
     target_server_id: '',
     mode: server.last_error !== null ? 'rescue' : 'migrate',
     include_disabled: false,
@@ -69,6 +68,10 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
   // Until the choices on screen are read, the counts shown are the last choices' (kept meanwhile, dimmed): the move waits
   // for its own, so it never starts on a count — or a target's room — it did not show.
   const stale = !sameData(filters, choices) || preview.isPlaceholderData
+  const previewFailure = useReadFailure(preview, filters)
+  // Ticked, then off the list as the other choices changed (its services are all switched off, say): still ticked, and
+  // said, so what narrows the move is never out of sight.
+  const unlisted = preview.data ? values.plan_ids.filter((id) => !preview.data.plans.some((plan) => plan.id === id)) : []
   const others = (servers.data?.servers ?? []).filter((other) => other.id !== server.id)
 
   const start = handleSubmit(async () => {
@@ -91,7 +94,7 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
 
   return (
     <form onSubmit={start} noValidate className="grid gap-4">
-      {serversFailure.error && <ErrorState what="لیست سرورها" error={serversFailure.error} onRetry={() => void servers.refetch()} retrying={serversFailure.retrying} />}
+      <ReadFailure what="لیست سرورها" failure={serversFailure} />
 
       <Field id="migration_target" label="سرور مقصد" error={error('target_server_id')}>
         {(control) => (
@@ -148,7 +151,7 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
         />
       </div>
 
-      {preview.data && preview.data.plans.length > 1 && (
+      {preview.data && (preview.data.plans.length > 1 || values.plan_ids.length > 0) && (
         // Its refusal (a plan gone meanwhile) under it, as a field's: the plans are one field of the request.
         <FieldGroup
           label="فقط سرویس‌های این پلن‌ها"
@@ -171,14 +174,25 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
                 onCheckedChange={(ticked) => togglePlan(plan.id, ticked)}
               />
             ))}
+            {unlisted.length > 0 && (
+              <GrantOption
+                label={`${formatNumber(unlisted.length)} پلن دیگر`}
+                hint="با این انتخاب‌ها سرویسی برای انتقال ندارند."
+                checked
+                onCheckedChange={() => patch({ plan_ids: values.plan_ids.filter((id) => !unlisted.includes(id)) })}
+              />
+            )}
           </div>
         </FieldGroup>
       )}
 
-      <Reach preview={preview.data} error={preview.error} chosen={target !== null} stale={stale} onRetry={() => void preview.refetch()} retrying={preview.isFetching} />
+      {/* A later read of the same choices that failed is said over their counts; other choices' counts are not theirs. */}
+      <ReadFailure what="شمار سرویس‌ها" failure={previewFailure} />
+      {!(previewFailure.error && stale) && <Reach preview={preview.data} chosen={target !== null} stale={stale} />}
 
       <FormActions
         error={formError}
+        failure={failure}
         onCancel={onCancel}
         submitLabel="شروع انتقال"
         busy={busy}
@@ -193,18 +207,13 @@ export function MigrationForm({ server, invalidates, onCancel, onStarted }: Migr
 
 interface ReachProps {
   preview: ServerMigrationPreview | undefined
-  error: Error | null
   chosen: boolean
   /** The choices changed since it was read: shown dimmed until they are. */
   stale: boolean
-  /** Its read asked again, after it failed. */
-  onRetry: () => void
-  retrying: boolean
 }
 
 /** What the move would carry, as the server counts it: how many, of which shops — and the target's room, or why it cannot take them. */
-function Reach({ preview, error, chosen, stale, onRetry, retrying }: ReachProps) {
-  if (error) return <ErrorState what="شمار سرویس‌ها" error={error} onRetry={onRetry} retrying={retrying} />
+function Reach({ preview, chosen, stale }: ReachProps) {
   if (!preview) return null
   if (preview.services === 0) return <p className={cn('text-body text-muted-foreground transition-opacity', stale && 'opacity-60')}>روی این سرور سرویسی با این انتخاب برای انتقال نیست.</p>
 
@@ -223,7 +232,7 @@ function Reach({ preview, error, chosen, stale, onRetry, retrying }: ReachProps)
       )}
       {chosen && room !== null && room < preview.services && (
         <Callout tone="warning" icon={TriangleAlert}>
-          ظرفیت سرور مقصد فقط برای {formatNumber(room)} سرویس دیگر جا دارد؛ بعد از آن انتقال ناتمام می‌ماند و بقیه روی همین سرور هستند.
+          سرور مقصد فقط برای {formatNumber(room)} سرویس دیگر جا دارد؛ پر که شد، انتقال ناتمام می‌ماند و بقیه روی همین سرور می‌مانند.
         </Callout>
       )}
     </div>

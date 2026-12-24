@@ -48,13 +48,21 @@ describe('units', () => {
     expect(linesOf([...installers, 'vless://a@h.example:443?type=ws#x'])).toEqual(['vless://a@h.example:443?type=ws#x'])
   })
 
+  it('passes over what is no text in a list, reads an object’s values, and finds a web address in any of a link’s url options', () => {
+    expect(linesOf([null, 'vless://a', 7])).toEqual(['vless://a'])
+    expect(linesOf({ de: 'vless://a', fr: 'trojan://b' })).toEqual(['vless://a', 'trojan://b'])
+    expect(linesOf([7, null])).toBeNull()
+    expect(linesOf([])).toEqual([])
+    expect(linesOf(['clash://install-config?url=https%3A%2F%2Fpanel.example%2Fsub&url=x'])).toEqual([])
+  })
+
   it('reads base64 of lines as UTF-8 text, leaving out a line that is no UTF-8, as the server does', () => {
     const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)))
     expect(linesOf(base64('vless://a@h.example:443#آلمان ۱\nvmess://b'))).toEqual(['vless://a@h.example:443#آلمان%20۱', 'vmess://b'])
     expect(linesOf(btoa('vless://a@h.example:443#\xff\nvmess://b'))).toEqual(['vmess://b'])
     expect(linesOf(['vless://a#\ud800', 'trojan://b'])).toEqual(['trojan://b'])
     // PHP trims and splits on ASCII blanks alone: a no-break space is part of the link.
-    expect(linesOf(['vless://a@h.example:443#x y'])).toEqual(['vless://a@h.example:443#x y'])
+    expect(linesOf(['vless://a@h.example:443#x\u00A0y'])).toEqual(['vless://a@h.example:443#x\u00A0y'])
   })
 
   it('reads a moment written without a zone in UTC', () => {
@@ -70,6 +78,9 @@ describe('finding the user in get’s answer', () => {
     })
     expect(findUser(recipe, { data: { username: 'a' } })).toEqual({ found: true, user: { username: 'a' } })
     expect(findUser(recipe, { other: 1 }).found).toBe(false)
+    // A word where the user should be is no user, as on the server.
+    expect(findUser(recipe, { data: 'ok' }).found).toBe(false)
+    expect(findUser(recipe, { data: null }).found).toBe(false)
   })
 
   it('picks the user by name from a list — none, or two, said', () => {
@@ -128,6 +139,10 @@ describe('what the shop reads of a user', () => {
     expect(preview.used).toEqual({ state: 'bad', raw: 'lots' })
     expect(preview.limit).toEqual({ state: 'missing' })
     expect(preview.expire).toEqual({ state: 'missing' })
+  })
+
+  it('reads the name trimmed, as the server keeps it', () => {
+    expect(previewUser(newRecipe(), { username: ' amo1 ' }, {}, NOW).name).toEqual({ state: 'ok', value: 'amo1' })
   })
 
   it('reads a limit below zero as none, and a link without a prefix after the panel’s origin', () => {

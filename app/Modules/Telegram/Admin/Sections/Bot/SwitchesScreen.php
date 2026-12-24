@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Sections\Bot\Channels\ChannelsScreen;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ExpiredServicesCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ExtrasCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\GeneralCard;
+use App\Modules\Telegram\Admin\Sections\Bot\Settings\PaygCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ReferralCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\RemindersCard;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\ServiceClaimsCard;
@@ -31,6 +32,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\Settings\Origin;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -71,15 +73,16 @@ final class SwitchesScreen extends BaseScreen
      * (WEBSITE, MINI_APP: their own), the card it lives on]. A bot settings switch's key is its field.
      */
     private const SECTIONS = [
-        [Icons::BOT . ' ربات و مشتری', 'روشن بودن ربات و شرط‌هایی که مشتری پیش از منو می‌گذراند.', [
+        [Icons::BOT . ' ربات و مشتری', 'روشن یا خاموش بودن ربات و شرط‌های ورود مشتری به منو.', [
             'enabled' => ['ربات', 'general', GeneralCard::ID],
             'phone_required' => ['تایید شماره موبایل', 'general', GeneralCard::ID],
             'join_required' => ['عضویت اجباری', 'channels', ChannelsScreen::ID],
         ]],
-        [Icons::SALES . ' فروش و سرویس‌ها', 'آنچه مشتری می‌خرد و با سرویس و کیف پولش می‌کند.', [
+        [Icons::SALES . ' فروش و سرویس‌ها', 'چیزهایی که مشتری می‌تواند بخرد و کارهایی که با سرویس و کیف پولش می‌تواند بکند.', [
             'test_enabled' => ['اکانت تست', 'test_accounts', TestSettingsScreen::ID],
             'extras_enabled' => ['حجم، زمان و کاربر اضافه', 'extras', ExtrasCard::ID],
             'custom_enabled' => ['سرویس دلخواه', 'custom_services', CustomServicesScreen::ID],
+            'payg_enabled' => ['پرداخت به ازای مصرف', 'payg', PaygCard::ID],
             'claim_enabled' => ['افزودن سرویس با لینک', 'service_claims', ServiceClaimsCard::ID],
             'transfer_enabled' => ['انتقال سرویس', 'service_transfers', ServiceTransfersCard::ID],
             'wallet_transfer_enabled' => ['انتقال موجودی', 'wallet_transfers', WalletTransfersCard::ID],
@@ -96,7 +99,7 @@ final class SwitchesScreen extends BaseScreen
             'traffic_reminder' => ['یادآوری پایان حجم', 'reminders', RemindersCard::ID],
             'expired_cleanup' => ['حذف سرویس منقضی', 'expired_services', ExpiredServicesCard::ID],
         ]],
-        [Icons::WEBSITE . ' وب‌سایت و مینی‌اپ', 'درهای دیگر فروشگاه به روی مشتری.', [
+        [Icons::WEBSITE . ' وب‌سایت و مینی‌اپ', 'راه‌های دیگر خرید از فروشگاه، بیرون از گفتگوی ربات.', [
             self::WEBSITE => ["\u{2068}API\u{2069} وب‌سایت", self::WEBSITE, ConnectionScreen::ID],
             self::MINI_APP => ['مینی‌اپ', self::MINI_APP, MiniAppConnectionScreen::ID],
         ]],
@@ -167,7 +170,7 @@ final class SwitchesScreen extends BaseScreen
         $on = $args[1] === '1';
         $label = self::label($key);
         if (self::state($admin, $key, $values) === $on) {
-            $admin->notice('«' . $label . '» همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+            $admin->notice('«' . $label . '» از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
 
             return $this->view($admin, $values);
         }
@@ -192,7 +195,7 @@ final class SwitchesScreen extends BaseScreen
     private function view(Admin $admin, array $values): View
     {
         $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(Words::SETTINGS))
-            ->line('امکان‌هایی که بیشتر روشن و خاموش می‌شوند، یک‌جا: هر دکمه وضعیتش را نشان می‌دهد و با یک ضربه عوضش می‌کند.');
+            ->line('مهم‌ترین امکان‌های فروشگاه را از همین‌جا روشن و خاموش کنید: هر دکمه وضعیت فعلی را نشان می‌دهد و با یک ضربه عوض می‌شود.');
         if (self::state($admin, 'enabled', $values) === false) {
             $view->line()->line('⚠️ <b>ربات خاموش است.</b> مشتری‌ها به جای منو فقط پیام «ربات فعلا غیرفعال است» می‌بینند.');
         }
@@ -210,9 +213,9 @@ final class SwitchesScreen extends BaseScreen
         }
 
         return $view->row($admin->opens(BotSettingsMenu::ID) ? Button::to(Icons::SETTINGS . ' تنظیمات کامل ربات', BotSettingsMenu::ID) : null)
-            ->help('🟢 روشن · ⏸ خاموش؛ هر دکمه با یک ضربه وضعیت را عوض می‌کند و همان لحظه روی ربات اعمال می‌شود. خاموش کردن ربات و روشن کردن تایید شماره موبایل یا عضویت اجباری اول پرسیده می‌شود، چون جلوی مشتری‌ها را می‌گیرد.'
+            ->help('🟢 روشن · ⏸ خاموش؛ هر تغییر همان لحظه اعمال می‌شود. پیش از خاموش کردن ربات و روشن کردن تایید شماره موبایل یا عضویت اجباری از شما پرسیده می‌شود، چون جلوی مشتری‌ها را می‌گیرد.'
                 . self::where($admin, $values))
-            ->back(Origin::back($admin, self::ID, 'hc'))
+            ->back(Origin::back($admin, self::ID, Screens::SETTINGS))
             ->refresh(self::ID, self::VIEW);
     }
 

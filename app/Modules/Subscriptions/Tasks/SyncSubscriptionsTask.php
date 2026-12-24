@@ -9,7 +9,10 @@ use App\Core\Scheduling\Task;
 use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\PanelBalances;
+use App\Modules\Providers\Services\ServerHealth;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use Psr\Log\LoggerInterface;
@@ -19,13 +22,18 @@ use Psr\Log\LoggerInterface;
  * server with active services (ProvisioningService::syncServer()) — and of every «پنل سفارشی» server, with services or
  * not, the shop's account on its panel (PanelBalances::read()), so one blocked there stops selling and one paid up sells
  * again. A panel in backoff is skipped — every attempt costs its connect timeout, and under bot:poll the bot waits that
- * long — and the run stops at its share of the scheduler's time.
+ * long — and the run stops at its share of the scheduler's time, in the middle of a server whose panel is asked for each
+ * client too: the servers read longest ago come first, and on each the services read longest ago, so the next runs go on
+ * with the ones it did not reach. A server that breaks is logged and stops no other; one whose connector this installation
+ * does not have reads as down, said once like any (ServerHealth).
  */
 final class SyncSubscriptionsTask implements Task
 {
     public function __construct(
         private readonly ProvisioningService $provisioning,
         private readonly PanelBalances $balances,
+        private readonly ProviderRegistry $providers,
+        private readonly ServerHealth $health,
         private readonly Budget $budget,
         private readonly LoggerInterface $logger,
     ) {}
@@ -36,10 +44,11 @@ final class SyncSubscriptionsTask implements Task
         $servers = Server::query()
             ->whereIn('id', Subscription::active(Subscription::acrossShops())->select('server_id'))
             ->orWhere('driver', CustomDriver::KEY)
+            ->oldest('last_checked_at')
             ->oldest('id')
             ->get();
         foreach ($servers as $server) {
-            if (microtime(true) >= $until) {
+            if (Budget::now() >= $until) {
                 return;
             }
             if ($server->isBackingOff()) {
@@ -47,20 +56,26 @@ final class SyncSubscriptionsTask implements Task
             }
 
             try {
-                $this->provisioning->syncServer($server);
+                $this->read($server, $until);
             } catch (ProviderException $e) {
-                $this->logger->warning('Could not sync the services on {server}: {message}', ['server' => $server->name, 'message' => $e->getMessage()]);
+                $this->logger->warning('Could not sync {server}: {message}', ['server' => $server->name, 'message' => $e->getMessage()]);
+            } catch (\Throwable $e) {
+                $this->logger->error('The sync of {server} broke: {message}', ['server' => $server->name, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
+        }
+    }
 
-                continue;
-            }
-            if ($server->driver !== CustomDriver::KEY) {
-                continue;
-            }
-            try {
-                $this->balances->read($server);
-            } catch (ProviderException $e) {
-                $this->logger->warning('Could not read the panel balance of {server}: {message}', ['server' => $server->name, 'message' => $e->getMessage()]);
-            }
+    /** @throws ProviderException when its panel cannot be asked */
+    private function read(Server $server, float $until): void
+    {
+        if (!$this->providers->has($server->driver)) {
+            $this->health->record($server, ServerReadiness::NO_CONNECTOR);
+
+            return;
+        }
+        $this->provisioning->syncServer($server, $until);
+        if ($server->driver === CustomDriver::KEY) {
+            $this->balances->read($server);
         }
     }
 }

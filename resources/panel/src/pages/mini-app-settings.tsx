@@ -2,12 +2,11 @@ import { useCallback, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CircleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { AppearanceSection } from '@/components/mini-app/appearance-section'
 import { ConnectionSection } from '@/components/mini-app/connection-section'
 import { miniAppQuery, MiniAppSavedContext } from '@/components/mini-app/mini-app-query'
 import { PreviewSection } from '@/components/mini-app/preview/preview-section'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionedPage } from '@/components/sectioned-page'
 import { MINI_APP_SETTINGS_SECTIONS } from '@/components/shell/nav'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -23,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton'
  */
 export function MiniAppSettingsPage({ appSettings }: { appSettings?: string }) {
   const read = useQuery(miniAppQuery)
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
   const [saves, setSaves] = useState(0)
   const saved = useCallback(() => setSaves((count) => count + 1), [])
@@ -36,7 +35,7 @@ export function MiniAppSettingsPage({ appSettings }: { appSettings?: string }) {
         header={() => ({ title: 'مینی‌اپ تلگرام', description: 'مشتری مینی‌اپ را از دکمه‌های ربات باز می‌کند و همان حسابی را می‌بیند که در ربات و وب‌سایت دارد.' })}
         above={() => (
           <>
-            {failure.error && <ErrorState what="تنظیمات مینی‌اپ" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+            <ReadFailure what="تنظیمات مینی‌اپ" failure={failure} />
             {!data && !failure.error && <Skeleton className="h-64 w-full rounded-xl" />}
             {data?.menu_button_error && (
               <Callout tone="warning" icon={CircleAlert} role="status">

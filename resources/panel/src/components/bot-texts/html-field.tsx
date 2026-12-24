@@ -1,19 +1,18 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Bold, Code, EyeOff, Italic, Link2, Quote, Sparkles, Strikethrough, TriangleAlert, Underline, type LucideIcon } from 'lucide-react'
 import { flushSync } from 'react-dom'
-import { PremiumEmojiPicker, premiumEmojiTag } from '@/components/bot-texts/premium-emoji-picker'
-import { visibleLength } from '@/components/bot-texts/telegram-html'
-import { telegramHtmlProblem } from '@/components/bot-texts/wording-problem'
+import { PremiumEmojiPicker } from '@/components/bot-texts/premium-emoji-picker'
 import { Field } from '@/components/field'
 import { IconButton } from '@/components/icon-button'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { premiumEmojiTag, telegramHtmlProblem, visibleLength } from '@/lib/bot-texts/wording-problem'
 import { isolateMarkup } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-/** Telegram's formatting, as the toolbar wraps a selection in it (the bot texts' editor and HtmlField). */
-export const FORMATS: { icon: LucideIcon; label: string; open: string; close: string }[] = [
+/** Telegram's formatting, as the toolbar wraps a selection in it. */
+const FORMATS: { icon: LucideIcon; label: string; open: string; close: string }[] = [
   { icon: Bold, label: 'پررنگ', open: '<b>', close: '</b>' },
   { icon: Italic, label: 'کج', open: '<i>', close: '</i>' },
   { icon: Underline, label: 'زیرخط', open: '<u>', close: '</u>' },
@@ -36,6 +35,63 @@ export function wrapSelection(textarea: HTMLTextAreaElement | null, value: strin
   flushSync(() => write(value.slice(0, start) + open + selected + close + value.slice(end)))
   textarea?.focus()
   textarea?.setSelectionRange(start + open.length, start + open.length + selected.length)
+}
+
+interface WordingToolbarProps {
+  /** Telegram's formatting too; without it (a popup's text) the premium emoji alone. */
+  formatting?: boolean
+  /** Write the two around the field's selection. */
+  onWrap: (open: string, close: string) => void
+  /** Write this in the selection's place: a premium emoji's tag. */
+  onInsert: (text: string) => void
+}
+
+/** What is written into a wording by a press, over its field: Telegram's formatting, and the shop's premium emoji in a picker that opens under it. */
+export function WordingToolbar({ formatting = true, onWrap, onInsert }: WordingToolbarProps) {
+  const pickerId = useId()
+  const [emojiOpen, setEmojiOpen] = useState(false)
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border p-0.5" role="toolbar" aria-label={formatting ? 'قالب‌بندی' : 'ایموجی'}>
+        {formatting &&
+          FORMATS.map(({ icon: Icon, label, open, close }) => (
+            <IconButton key={label} aria-label={label} title={label} className="size-7 max-md:size-11" onClick={() => onWrap(open, close)}>
+              <Icon className="size-3.5" aria-hidden />
+            </IconButton>
+          ))}
+        <Button
+          variant={emojiOpen ? 'secondary' : 'ghost'}
+          size="sm"
+          icon={Sparkles}
+          className="ms-auto h-7 gap-1.5 px-2 text-footnote max-md:h-11"
+          aria-expanded={emojiOpen}
+          aria-controls={emojiOpen ? pickerId : undefined}
+          onClick={() => setEmojiOpen((open) => !open)}
+        >
+          ایموجی پرمیوم
+        </Button>
+      </div>
+      {emojiOpen && (
+        <div id={pickerId}>
+          <PremiumEmojiPicker onPick={(emoji) => onInsert(premiumEmojiTag(emoji))} />
+        </div>
+      )}
+    </>
+  )
+}
+
+/** What a save would refuse in a wording, said under its field as it is typed; its tags kept whole and as typed in the Persian sentence (isolateMarkup). */
+export function WordingWarning({ problem }: { problem: string }) {
+  return (
+    <p className="flex items-start gap-1.5 text-footnote text-warning">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span>
+        <span className="sr-only">پیش از ذخیره: </span>
+        {isolateMarkup(problem)}
+      </span>
+    </p>
+  )
 }
 
 interface HtmlFieldProps {
@@ -62,8 +118,6 @@ interface HtmlFieldProps {
  */
 export function HtmlField({ id, label, value, onChange, limit, error, hint, optional, rows = 4, placeholder }: HtmlFieldProps) {
   const field = useRef<HTMLTextAreaElement>(null)
-  const pickerId = useId()
-  const [emojiOpen, setEmojiOpen] = useState(false)
   const length = visibleLength(value.trim())
   const tooLong = length > limit
   const problem = useMemo(() => (value.trim() === '' ? null : telegramHtmlProblem(value.trim())), [value])
@@ -75,30 +129,7 @@ export function HtmlField({ id, label, value, onChange, limit, error, hint, opti
     <Field id={id} label={label} optional={optional} error={error && isolateMarkup(error)} hint={hint}>
       {(control) => (
         <div className="grid gap-1.5">
-          <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border p-0.5" role="toolbar" aria-label="قالب‌بندی">
-            {FORMATS.map(({ icon: Icon, label: name, open, close }) => (
-              <IconButton key={name} aria-label={name} title={name} className="size-7 max-md:size-11" onClick={() => replaceSelection(open, close)}>
-                <Icon className="size-3.5" aria-hidden />
-              </IconButton>
-            ))}
-            <Button
-              type="button"
-              variant={emojiOpen ? 'secondary' : 'ghost'}
-              size="sm"
-              className="ms-auto h-7 gap-1.5 px-2 text-footnote max-md:h-11"
-              aria-expanded={emojiOpen}
-              aria-controls={emojiOpen ? pickerId : undefined}
-              onClick={() => setEmojiOpen((open) => !open)}
-            >
-              <Sparkles className="size-3.5" aria-hidden />
-              ایموجی پرمیوم
-            </Button>
-          </div>
-          {emojiOpen && (
-            <div id={pickerId}>
-              <PremiumEmojiPicker onPick={(emoji) => replaceSelection(premiumEmojiTag(emoji), '', true)} />
-            </div>
-          )}
+          <WordingToolbar onWrap={replaceSelection} onInsert={(text) => replaceSelection(text, '', true)} />
           <Textarea
             {...control}
             ref={field}
@@ -113,15 +144,7 @@ export function HtmlField({ id, label, value, onChange, limit, error, hint, opti
           <p className={cn('text-end text-caption tabular', tooLong ? 'text-danger' : 'text-muted-foreground')}>
             {formatNumber(length)} از {formatNumber(limit)} کاراکتر، بدون تگ‌ها
           </p>
-          {problem && !error && (
-            <p className="flex items-start gap-1.5 text-footnote text-warning">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-              <span>
-                <span className="sr-only">پیش از ذخیره: </span>
-                {isolateMarkup(problem)}
-              </span>
-            </p>
-          )}
+          {problem && !error && <WordingWarning problem={problem} />}
         </div>
       )}
     </Field>

@@ -23,6 +23,7 @@ final class BroadcastDirectory
 {
     public function __construct(
         private readonly BroadcastService $broadcasts,
+        private readonly BroadcastWait $wait,
         private readonly Reviewers $reviewers,
     ) {}
 
@@ -65,29 +66,27 @@ final class BroadcastDirectory
     }
 
     /**
-     * Runs as the page shows them: each group's or server's name looked up once, however many runs name it, and the
-     * names of the shop's admins who started them from its website read once for them all (Reviewers::names()).
+     * Runs as the page shows them: the names of the groups and servers they went to (Audience::namesOf()), and of the
+     * shop's admins who started them from its website (Reviewers::names()), read once for them all.
      *
      * @param Collection<int, Broadcast> $broadcasts
      * @return list<array<string, mixed>>
      */
     private function presentAll(Collection $broadcasts): array
     {
-        $labels = [];
+        $audiences = Audience::namesOf($broadcasts->map(static fn(Broadcast $broadcast): ?Broadcast => $broadcast->messageRun()));
         $names = $this->reviewers->names($broadcasts->pluck('reviewer'));
 
-        return array_values($broadcasts->map(function (Broadcast $broadcast) use (&$labels, $names): array {
-            return $this->row($broadcast, $labels, $names[$broadcast->reviewer ?? ''] ?? null);
-        })->all());
+        return array_values($broadcasts->map(fn(Broadcast $broadcast): array => $this->row($broadcast, $audiences, $names[$broadcast->reviewer ?? ''] ?? null))->all());
     }
 
     /**
      * present(), with the name of the admin who started it (`$reviewerName`).
      *
-     * @param array<string, string> $labels Group and server names looked up already, by "key:id" (Audience::labelOf())
+     * @param array<string, string> $audiences The page's group and server names (Audience::namesOf())
      * @return array<string, mixed>
      */
-    private function row(Broadcast $broadcast, array &$labels, ?string $reviewerName): array
+    private function row(Broadcast $broadcast, array $audiences, ?string $reviewerName): array
     {
         // The message run it is about, its mode and audience — unknown (null) for a row edited by hand to have none.
         $message = $broadcast->messageRun();
@@ -101,7 +100,7 @@ final class BroadcastDirectory
             'audience' => $audience === null ? null : [
                 'key' => $audience,
                 'id' => $message->audience_id,
-                'label' => Audience::labelOf($audience, $message->audience_id, $labels),
+                'label' => Audience::labelOf($audience, $message->audience_id, $audiences),
             ],
             'pin' => $broadcast->pin,
             'pinned' => $broadcast->isUnpin() ? 0 : $broadcast->pinnedCount(),
@@ -109,6 +108,8 @@ final class BroadcastDirectory
             'content' => $broadcast->content,
             'excerpt' => $broadcast->excerpt,
             'status' => $broadcast->status->value,
+            'waits' => $broadcast->status === BroadcastStatus::Sending ? $this->wait->why() : null,
+            'note' => BroadcastService::interruptedNote($broadcast),
             'total' => $broadcast->total,
             'sent' => $broadcast->sent,
             'blocked' => $broadcast->blocked,

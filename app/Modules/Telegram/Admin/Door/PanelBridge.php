@@ -31,7 +31,7 @@ final class PanelBridge
     public const ADDRESS = '192.0.2.1';
 
     /** Said of a file past what Telegram takes from a bot (file()). */
-    public const TOO_BIG = 'این فایل از ۵۰ مگابایت بزرگ‌تر است و تلگرام فایل بزرگ‌تر از آن را از ربات نمی‌گیرد؛ آن را از پنل دانلود کنید.';
+    public const TOO_BIG = 'این فایل از ۵۰ مگابایت بزرگ‌تر است و تلگرام اجازه فرستادنش را به ربات نمی‌دهد؛ آن را از پنل دانلود کنید.';
 
     public function __construct(
         private readonly Application $app,
@@ -150,7 +150,7 @@ final class PanelBridge
         $request = $this->request($method, $path, $headers);
         if ($body !== null) {
             $request = $request->withHeader('Content-Type', 'application/json')
-                ->withBody((new StreamFactory())->createStream((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION)));
+                ->withBody((new StreamFactory())->createStream(json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)));
         }
 
         return self::decode($this->send($request));

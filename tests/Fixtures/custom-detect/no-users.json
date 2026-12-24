@@ -1,0 +1,181 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "HealthController_check",
+        "summary": "Is the API up",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Up",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthDto" } } }
+          }
+        },
+        "tags": ["health"],
+        "security": []
+      }
+    },
+    "/notes": {
+      "get": {
+        "operationId": "NotesController_findAll",
+        "summary": "List notes, newest first",
+        "parameters": [
+          { "name": "page", "required": false, "in": "query", "schema": { "minimum": 1, "default": 1, "type": "number" } },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": { "minimum": 1, "maximum": 50, "default": 20, "type": "number" }
+          },
+          { "name": "tag", "required": false, "in": "query", "description": "Only notes with this tag", "schema": { "type": "string" } },
+          { "name": "q", "required": false, "in": "query", "description": "Text the title or body holds", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of notes",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotePageDto" } } }
+          }
+        },
+        "tags": ["notes"]
+      },
+      "post": {
+        "operationId": "NotesController_create",
+        "summary": "Write a note",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateNoteDto" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "The note",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteDto" } } }
+          },
+          "400": { "description": "The note did not pass validation" }
+        },
+        "tags": ["notes"]
+      }
+    },
+    "/notes/{id}": {
+      "get": {
+        "operationId": "NotesController_findOne",
+        "summary": "Read a note",
+        "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+        "responses": {
+          "200": {
+            "description": "The note",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteDto" } } }
+          },
+          "404": { "description": "No such note" }
+        },
+        "tags": ["notes"]
+      },
+      "patch": {
+        "operationId": "NotesController_update",
+        "summary": "Edit a note",
+        "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UpdateNoteDto" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The note",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteDto" } } }
+          },
+          "404": { "description": "No such note" }
+        },
+        "tags": ["notes"]
+      },
+      "delete": {
+        "operationId": "NotesController_remove",
+        "summary": "Delete a note",
+        "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+        "responses": { "204": { "description": "Deleted" }, "404": { "description": "No such note" } },
+        "tags": ["notes"]
+      }
+    },
+    "/notes/{id}/archive": {
+      "post": {
+        "operationId": "NotesController_archive",
+        "summary": "Archive a note",
+        "parameters": [{ "name": "id", "required": true, "in": "path", "schema": { "type": "string" } }],
+        "responses": {
+          "200": {
+            "description": "The note, archived",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NoteDto" } } }
+          }
+        },
+        "tags": ["notes"]
+      }
+    },
+    "/tags": {
+      "get": {
+        "operationId": "TagsController_findAll",
+        "summary": "Every tag in use",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The tags",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "type": "string" } } } }
+          }
+        },
+        "tags": ["tags"]
+      }
+    }
+  },
+  "info": { "title": "Notebook", "description": "Notes with tags, kept and searched.", "version": "1.3.0", "contact": {} },
+  "tags": [],
+  "servers": [{ "url": "/v1" }],
+  "components": {
+    "securitySchemes": { "bearer": { "scheme": "bearer", "bearerFormat": "JWT", "type": "http" } },
+    "schemas": {
+      "HealthDto": { "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"] },
+      "NoteDto": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "6f1d2c" },
+          "title": { "type": "string" },
+          "body": { "type": "string", "description": "Markdown" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "pinned": { "type": "boolean" },
+          "archived": { "type": "boolean" },
+          "createdAt": { "format": "date-time", "type": "string" },
+          "updatedAt": { "format": "date-time", "type": "string" }
+        },
+        "required": ["id", "title", "body", "tags", "pinned", "archived", "createdAt", "updatedAt"]
+      },
+      "NotePageDto": {
+        "type": "object",
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/NoteDto" } },
+          "page": { "type": "number" },
+          "limit": { "type": "number" },
+          "total": { "type": "number" }
+        },
+        "required": ["items", "page", "limit", "total"]
+      },
+      "CreateNoteDto": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "maxLength": 200 },
+          "body": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "pinned": { "type": "boolean", "default": false }
+        },
+        "required": ["title"]
+      },
+      "UpdateNoteDto": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "maxLength": 200 },
+          "body": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "pinned": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "security": [{ "bearer": [] }]
+}

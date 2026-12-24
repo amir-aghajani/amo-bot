@@ -45,6 +45,13 @@ final class RequestOriginTest extends TestCase
         self::assertSame('192.0.2.1', $origin->clientIp(self::request('192.0.2.1', '2001:db8::5')), 'a range that cannot be is trusted for nothing');
     }
 
+    public function testAnIpv4ProxyNamedAsIpv6IsThatProxy(): void
+    {
+        self::assertSame('198.51.100.1', RequestOrigin::trusting('10.0.0.0/8')->clientIp(self::request('::ffff:10.20.30.40', '198.51.100.1')), 'a web server listening on both families');
+        self::assertSame('198.51.100.1', RequestOrigin::trusting('::ffff:10.20.30.40')->clientIp(self::request('::ffff:10.20.30.40', '198.51.100.1')), 'listed as the server names it');
+        self::assertSame('::ffff:192.0.2.1', RequestOrigin::trusting('10.0.0.0/8')->clientIp(self::request('::ffff:192.0.2.1', '198.51.100.1')), 'another is trusted no more than it was');
+    }
+
     public function testARangeWhoseLengthIsNoNumberTrustsNobody(): void
     {
         // Read as /0, "10.0.0.1/" would trust every address — and anyone's X-Forwarded-For would name the browser.

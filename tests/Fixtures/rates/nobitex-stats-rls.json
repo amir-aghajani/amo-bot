@@ -1,0 +1,106 @@
+{
+ "status": "ok",
+ "stats": {
+  "usdt-rls": {
+   "isClosed": false,
+   "bestSell": "2956990",
+   "bestBuy": "2954800",
+   "volumeSrc": "1419629.1075894493",
+   "volumeDst": "4219990981601.568875432",
+   "latest": "2954800",
+   "mark": "2956090",
+   "dayLow": "2954800",
+   "dayHigh": "2989990",
+   "dayOpen": "2983080",
+   "dayClose": "2954800",
+   "dayChange": "-0.95"
+  },
+  "usdc-rls": {
+   "isClosed": false,
+   "bestSell": "2961330",
+   "bestBuy": "2955020",
+   "volumeSrc": "86329.18470714",
+   "volumeDst": "258430731078.8102986",
+   "latest": "2961330",
+   "mark": "2957860",
+   "dayLow": "2961330",
+   "dayHigh": "3017990",
+   "dayOpen": "2985010",
+   "dayClose": "2961330",
+   "dayChange": "-0.79"
+  },
+  "btc-rls": {
+   "isClosed": false,
+   "bestSell": "138092601320",
+   "bestBuy": "137840993490",
+   "volumeSrc": "26.6917783848",
+   "volumeDst": "3717799258783.120355605",
+   "latest": "138092601320",
+   "mark": "138240455100",
+   "dayLow": "135300000000",
+   "dayHigh": "142910000000",
+   "dayOpen": "142305005990",
+   "dayClose": "138092601320",
+   "dayChange": "-2.96"
+  },
+  "eth-rls": {
+   "isClosed": false,
+   "bestSell": "4269299000",
+   "bestBuy": "4268915190",
+   "volumeSrc": "291.7061366088",
+   "volumeDst": "1256138196238.60734976",
+   "latest": "4269299000",
+   "mark": "4269924200",
+   "dayLow": "4200000000",
+   "dayHigh": "4424979840",
+   "dayOpen": "4401234530",
+   "dayClose": "4269299000",
+   "dayChange": "-3"
+  },
+  "trx-rls": {
+   "isClosed": false,
+   "bestSell": "799000",
+   "bestBuy": "798410",
+   "volumeSrc": "783914.522798687",
+   "volumeDst": "631905561469.966202131",
+   "latest": "799000",
+   "mark": "795630",
+   "dayLow": "796040",
+   "dayHigh": "815950",
+   "dayOpen": "815950",
+   "dayClose": "799000",
+   "dayChange": "-2.08"
+  },
+  "ltc-rls": {
+   "isClosed": false,
+   "bestSell": "111689640",
+   "bestBuy": "111351250",
+   "volumeSrc": "1417.2590544953",
+   "volumeDst": "155326766217.240400627",
+   "latest": "111584330",
+   "mark": "111503710",
+   "dayLow": "105902140",
+   "dayHigh": "113420000",
+   "dayOpen": "106644470",
+   "dayClose": "111584330",
+   "dayChange": "4.63"
+  },
+  "doge-rls": {
+   "isClosed": false,
+   "bestSell": "138781",
+   "bestBuy": "138651",
+   "volumeSrc": "3917365.391812473",
+   "volumeDst": "550178006309.0589001633",
+   "latest": "138651",
+   "mark": "138223",
+   "dayLow": "136100",
+   "dayHigh": "144800",
+   "dayOpen": "144102",
+   "dayClose": "138651",
+   "dayChange": "-3.78"
+  }
+ },
+ "global": {
+  "binance": {}
+ }
+}

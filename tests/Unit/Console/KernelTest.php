@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Console;
 
+use App\Console\Commands\BotPollCommand;
 use App\Console\Commands\ScheduleRunCommand;
 use App\Console\Kernel;
+use App\Modules\Telegram\Api\TelegramApiException;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -54,6 +59,51 @@ final class KernelTest extends TestCase
 
         self::assertSame([ScheduleRunCommand::class], $this->made);
         self::assertSame('ran', $output->fetch());
+    }
+
+    /**
+     * A failure no command caught is printed with every one it came from; the HTTP client's names the address it called,
+     * the bot's token in it. An exception or an error, at any verbosity, and however narrow the terminal breaks its lines.
+     *
+     * @param \Closure(\Throwable): \Throwable $fail
+     */
+    #[DataProvider('failures')]
+    public function testAFailureNoCommandCaughtIsPrintedWithoutTheBotsToken(\Closure $fail): void
+    {
+        $token = '123456789:AAFakeTokenFakeTokenFakeTokenFakeToken';
+        $http = new ConnectException("cURL error 28: Connection timed out for https://api.telegram.org/bot{$token}/getUpdates", new Request('GET', "https://api.telegram.org/bot{$token}/getUpdates"));
+        $this->swap(BotPollCommand::class, new class ($fail($http)) extends Command {
+            public function __construct(private readonly \Throwable $failure)
+            {
+                parent::__construct();
+            }
+
+            protected function execute(InputInterface $input, OutputInterface $output): int
+            {
+                throw $this->failure;
+            }
+        });
+        $console = Kernel::create($this->app());
+        $console->setAutoExit(false);
+
+        foreach ([OutputInterface::VERBOSITY_NORMAL, OutputInterface::VERBOSITY_DEBUG] as $verbosity) {
+            $output = new BufferedOutput($verbosity);
+            self::assertNotSame(Command::SUCCESS, $console->run(new ArrayInput(['command' => 'bot:poll']), $output));
+
+            // Joined again: the terminal's width breaks a long address into lines.
+            $printed = (string) preg_replace('/\s+/', '', $output->fetch());
+            self::assertStringContainsString('Connectiontimedout', $printed, 'the failure underneath is still told');
+            self::assertStringContainsString('api.telegram.org/bot***/getUpdates', $printed);
+            self::assertStringNotContainsString('AAFakeToken', $printed);
+        }
+    }
+
+    /** @return iterable<string, array{\Closure(\Throwable): \Throwable}> */
+    public static function failures(): iterable
+    {
+        yield 'the bot api\'s refusal, around the http client\'s' => [static fn(\Throwable $http): \Throwable => new TelegramApiException('Telegram could not be reached', previous: $http)];
+        yield 'an error around it' => [static fn(\Throwable $http): \Throwable => new \Error('Broken', 0, $http)];
+        yield 'the client\'s own' => [static fn(\Throwable $http): \Throwable => $http];
     }
 
     /** Every command the container makes from now on is noted, and stands in for the real one: it only says it ran. */

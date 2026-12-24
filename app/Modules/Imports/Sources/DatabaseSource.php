@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Imports\Sources;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Http\LinkLocal;
 use App\Core\Security\DecryptionException;
 use App\Core\Security\Encrypter;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Contracts\Migrator;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Support\Input;
 use Illuminate\Database\Connection;
@@ -54,7 +55,7 @@ final class DatabaseSource
             throw self::refused($e, null);
         }
         if ($tables === []) {
-            throw ImportRefusedException::on('database', ImportRefusedException::EMPTY_DATABASE);
+            throw ImportRefusals::on('database', ImportRefusals::EMPTY_DATABASE);
         }
 
         $import->connection = $this->encrypter->encrypt(json_encode($connection, JSON_THROW_ON_ERROR));
@@ -89,7 +90,7 @@ final class DatabaseSource
             // statement — the staged rows, their secrets too — so it is never worded for the owner.
             throw $e;
         } catch (\PDOException $e) {
-            throw ImportRefusedException::on('connection', sprintf(ImportRefusedException::CONNECTION_LOST, trim($e->getMessage())));
+            throw ImportRefusals::on('connection', sprintf(ImportRefusals::CONNECTION_LOST, trim($e->getMessage())));
         }
     }
 
@@ -160,7 +161,7 @@ final class DatabaseSource
      */
     private function read(Import $import, \PDO $pdo, array $reading, Migrator $migrator, Budget $budget): bool
     {
-        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['connection', ImportRefusedException::ROW_TOO_LARGE]);
+        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['connection', ImportRefusals::ROW_TOO_LARGE]);
         /** @var list<array{table: string, source: string, select: array<string, string>, key: string|null, after: string|null, offset: int}> $tables */
         $tables = $reading['tables'];
         $current = (int) $reading['current'];
@@ -246,21 +247,23 @@ final class DatabaseSource
 
         $errors = [];
         if ($host === '') {
-            $errors['host'] = [ImportRefusedException::HOST_MISSING];
+            $errors['host'] = [ImportRefusals::HOST_MISSING];
         } elseif (preg_match('/^[A-Za-z0-9._:\-]{1,255}$/D', $host) !== 1) {
             // A name or an address alone: anything else would be read as more of the connection's settings.
-            $errors['host'] = [ImportRefusedException::HOST_INVALID];
+            $errors['host'] = [ImportRefusals::HOST_INVALID];
+        } elseif (LinkLocal::holds($host)) {
+            $errors['host'] = [ImportRefusals::HOST_LINK_LOCAL];
         }
         if ($port === null || $port < 1 || $port > 65535) {
-            $errors['port'] = [ImportRefusedException::PORT_INVALID];
+            $errors['port'] = [ImportRefusals::PORT_INVALID];
         }
         if ($database === '') {
-            $errors['database'] = [ImportRefusedException::DATABASE_MISSING];
+            $errors['database'] = [ImportRefusals::DATABASE_MISSING];
         } elseif (str_contains($database, ';')) {
-            $errors['database'] = [ImportRefusedException::UNKNOWN_DATABASE];
+            $errors['database'] = [ImportRefusals::UNKNOWN_DATABASE];
         }
         if ($username === '') {
-            $errors['username'] = [ImportRefusedException::USERNAME_MISSING];
+            $errors['username'] = [ImportRefusals::USERNAME_MISSING];
         }
         ValidationException::ifAny($errors);
 
@@ -281,7 +284,7 @@ final class DatabaseSource
             $kept = null;
         }
         if (!is_array($kept)) {
-            throw ImportRefusedException::on('connection', ImportRefusedException::GONE);
+            throw ImportRefusals::on('connection', ImportRefusals::GONE);
         }
 
         return [
@@ -321,13 +324,13 @@ final class DatabaseSource
         }
 
         [$fields, $message] = match (true) {
-            str_contains($e->getMessage(), 'could not find driver') => [['host'], ImportRefusedException::NO_MYSQL],
-            in_array($number, self::DENIED, true) => [['username', 'password'], ImportRefusedException::DENIED],
-            $number === self::NO_ACCESS => [['database'], ImportRefusedException::NO_ACCESS],
-            $number === self::UNKNOWN_DATABASE => [['database'], ImportRefusedException::UNKNOWN_DATABASE],
-            default => [['host'], ImportRefusedException::UNREACHABLE],
+            str_contains($e->getMessage(), 'could not find driver') => [['host'], ImportRefusals::NO_MYSQL],
+            in_array($number, self::DENIED, true) => [['username', 'password'], ImportRefusals::DENIED],
+            $number === self::NO_ACCESS => [['database'], ImportRefusals::NO_ACCESS],
+            $number === self::UNKNOWN_DATABASE => [['database'], ImportRefusals::UNKNOWN_DATABASE],
+            default => [['host'], ImportRefusals::UNREACHABLE],
         };
-        if ($message !== ImportRefusedException::NO_MYSQL) {
+        if ($message !== ImportRefusals::NO_MYSQL) {
             $message .= ' (' . trim($e->getMessage()) . ')';
         }
 

@@ -29,10 +29,10 @@ final class Reviewers
     private const MACHINES = [self::BANK_SMS];
 
     /** How agents and admins are kept; anything else is a login of the owner's, now or in the past. */
-    private const OWN = '/^(@\S+|tg:\d+|user#\d+|agent#\d+)$/';
+    private const OWN = '/^(@\S+|tg:\d+|user#\d+|agent#\d+)\z/';
 
     /** How a shop's admin is kept (forAdmin()), by what names their account: an agent's @bot reads as a handle no account has. */
-    private const ADMIN = '/^(?:@(?<handle>\S+)|tg:(?<telegram>\d+)|user#(?<id>\d+))$/';
+    private const ADMIN = '/^(?:@(?<handle>\S+)|tg:(?<telegram>\d+)|user#(?<id>\d+))\z/';
 
     public function __construct(private readonly AdminAccount $owner) {}
 

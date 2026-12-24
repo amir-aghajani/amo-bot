@@ -58,14 +58,13 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
     /** The ledger's latest lines the section shows. */
     private const LINES = 5;
 
-    /** The most of a line's description the section shows, in Telegram's units; a name the words show. */
+    /** The most of a line's description the section shows, in Telegram's units. */
     private const DESCRIPTION_MAX = 80;
-    private const NAME_MAX = 64;
 
     private const NO_LINES = 'هنوز تراکنشی ندارد.';
     private const CREDIT_QUESTION = 'چه مبلغی به کیف پول اضافه شود؟ مبلغ را به تومان در خط اول بنویسید.';
     private const DEBIT_QUESTION = 'چه مبلغی از کیف پول کم شود؟ موجودی: %s. مبلغ را به تومان در خط اول بنویسید.';
-    private const NOTE_LINE = 'اگر خواستید، در خط دوم توضیحی بنویسید که مشتری در تاریخچه کیف پولش می‌بیند (تا %s حرف).';
+    private const NOTE_LINE = 'اگر خواستید، در خط دوم توضیحی بنویسید که مشتری در تاریخچه کیف پولش می‌بیند (حداکثر %s کاراکتر).';
     private const PLACEHOLDER = 'مبلغ به تومان';
     private const NO_AMOUNT = 'مبلغ را به تومان و با رقم در خط اول بنویسید، مثلا ۵۰٬۰۰۰؛ توضیح، اگر خواستید، در خط دوم.';
     private const CREDITED = '✅ %s به کیف پول اضافه شد؛ موجودی: %s.';
@@ -79,6 +78,9 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
     private const ASK_AFTER = 'موجودی بعد از آن: <b>%s</b>';
     private const ASK_INTO_DEBT = '⚠️ موجودی از صفر کمتر می‌شود و مشتری بدهکار می‌شود؛ ثبت شود؟';
     private const ASK_DEEPER = '⚠️ بدهی مشتری بیشتر می‌شود؛ ثبت شود؟';
+    private const ASK_AGAIN = 'ثبت شود؟';
+    /** «✅ تایید» of a balance that moved since: nothing written, the debit asked again with the balance it leaves now. */
+    private const BALANCE_MOVED = 'موجودی مشتری بعد از این سوال عوض شده و چیزی ثبت نشد؛ موجودی تازه را ببینید و اگر هنوز می‌خواهید، دوباره تایید کنید.';
     private const ASKED = '⚠️ بعد از این کاهش، موجودی کمتر از صفر است؛ برای ثبت آن «✅ تایید» را روی کارت بزنید.';
 
     public function __construct(
@@ -94,7 +96,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
         if ($press === null) {
             return;
         }
-        if (in_array($press->action, [self::CONFIRM, self::CANCEL], true) && count($press->args) === 1 && preg_match('/^[0-9a-z]{6}$/', $press->args[0]) === 1) {
+        if (in_array($press->action, [self::CONFIRM, self::CANCEL], true) && count($press->args) === 1 && preg_match(CustomerCards::NONCE, $press->args[0]) === 1) {
             if ($press->action === self::CONFIRM) {
                 $this->confirmed($press, $press->args[0]);
             } else {
@@ -148,8 +150,7 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
 
         // «۵۰٬۰۰۰», «50000», «۵۰ هزار تومان».
         [$typed, $note] = array_pad(preg_split('/\R/u', $reply->text, 2) ?: [], 2, '');
-        $typed = trim((string) $typed);
-        $amount = CustomerCards::number($typed) ?? Input::amountOf($typed, Unit::Toman);
+        $amount = Input::amountOf($typed, Unit::Toman);
         if ($amount === null) {
             $this->cards->retry($reply, self::NO_AMOUNT);
 
@@ -205,34 +206,57 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
      */
     private function askDebt(CardReply $reply, int $amount, string $note, string $after): void
     {
-        $user = $reply->user;
+        $asked = self::asked($reply->user, $amount, $reply->promptId, $note, $after);
+        $this->cards->dropNonces($reply->chatId, $reply->cardId, self::PREFIX);
+        [$words, $rows] = self::debtQuestion($reply->user, $amount, $note, $after, $this->cards->replyNonce($reply, self::PREFIX, $asked));
+
+        $this->cards->done($reply, self::ASKED, $this->view($reply->user, $reply->admin) . "\n\n" . $words, $rows);
+    }
+
+    /** What «✅ تایید» on a debt writes, as recorded with its nonce — and the balance its question said it leaves (`after`). */
+    private static function asked(User $user, int $amount, int $promptId, string $note, string $after): string
+    {
+        return (string) json_encode(['customer' => $user->id, 'amount' => $amount, 'prompt' => $promptId, 'note' => $note, 'after' => $after], JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * The debit asked again: its words, and its two buttons with `$nonce`.
+     *
+     * @return array{string, list<list<array<string, mixed>>>}
+     */
+    private static function debtQuestion(User $user, int $amount, string $note, string $after, string $nonce): array
+    {
         $lines = [sprintf(self::ASK_DEBIT, Money::format($amount))];
         if ($note !== '') {
             $lines[] = sprintf(self::ASK_NOTE, htmlspecialchars($note));
         }
         $lines[] = sprintf(self::ASK_AFTER, Messages::balance($after));
-        $lines[] = Messages::isDebt($user->balance()) ? self::ASK_DEEPER : self::ASK_INTO_DEBT;
-
-        $this->cards->dropNonces($reply->chatId, $reply->cardId, self::PREFIX);
-        $nonce = $this->cards->replyNonce($reply, self::PREFIX, (string) json_encode(['customer' => $user->id, 'amount' => $amount, 'prompt' => $reply->promptId, 'note' => $note], JSON_UNESCAPED_UNICODE));
+        $lines[] = match (true) {
+            // Topped up while it was asked: no debt any more, but another balance than it said.
+            !Messages::isDebt($after) => self::ASK_AGAIN,
+            Messages::isDebt($user->balance()) => self::ASK_DEEPER,
+            default => self::ASK_INTO_DEBT,
+        };
         $rows = InlineKeyboard::make()->row(
             CustomerCards::button('⬅️ انصراف', CustomerCards::data(self::PREFIX, self::CANCEL, $user->id, $nonce)),
             CustomerCards::button('✅ تایید', CustomerCards::data(self::PREFIX, self::CONFIRM, $user->id, $nonce), 'danger'),
         )->build()['inline_keyboard'];
 
-        $this->cards->done($reply, self::ASKED, $this->view($user, $reply->admin) . "\n\n" . implode("\n", $lines), $rows);
+        return [implode("\n", $lines), $rows];
     }
 
     /**
      * «✅ تایید» on a debit that leaves a debt: what its card recorded with the nonce — for this customer, or it is an old
      * button —, written once (CustomerCards::once()) under the key its question gave it, by the wallet's rules as they now
      * stand — refused meanwhile (a locked account, a debt now past UserActions::DEBT_MAX, the button pressed already or
-     * cancelled): the wallet as it stands, with why in a popup.
+     * cancelled): the wallet as it stands, with why in a popup. A balance that moved since the question is asked again with
+     * the one it leaves now.
      */
     private function confirmed(CardPress $press, string $nonce): void
     {
         $user = $press->user;
-        $made = null;
+        [$made, $moved] = [null, null];
+        [$amount, $promptId, $note] = [0, 0, ''];
         try {
             $this->cards->mayChange($user, $press->admin);
             $asked = json_decode((string) $this->cards->recorded($press, self::PREFIX, $nonce), true);
@@ -240,7 +264,13 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
                 throw ValidationException::on('status', CustomerCards::BUTTON_OLD);
             }
             [$amount, $promptId, $note] = [$asked['amount'], $asked['prompt'], $asked['note']];
-            $this->cards->once($press, self::PREFIX, $nonce, function () use ($press, $amount, $note, $promptId, &$made): void {
+            $after = Money::subtract($user->balance(), $amount);
+            $this->cards->once($press, self::PREFIX, $nonce, function () use ($press, $asked, $amount, $note, $promptId, $after, &$made, &$moved): void {
+                if (($asked['after'] ?? null) !== $after) {
+                    $moved = $after;
+
+                    throw ValidationException::on('status', self::BALANCE_MOVED);
+                }
                 $made = $this->adjust($press->user, $press->admin, WalletTransactionType::Debit, $amount, $note, self::key((int) $press->update->chatId(), $promptId));
             });
         } catch (KeyReusedException) {
@@ -248,6 +278,14 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
 
             return;
         } catch (DomainRuleException $e) {
+            if ($moved !== null) {
+                $this->cards->dropNonces((int) $press->update->chatId(), (int) $press->update->messageId(), self::PREFIX);
+                $again = $this->cards->nonce($press, self::PREFIX, self::asked($user, $amount, $promptId, $note, $moved));
+                [$words, $rows] = self::debtQuestion($user, $amount, $note, $moved, $again);
+                $this->cards->show($press, $this->view($user, $press->admin) . "\n\n" . $words, $rows, self::BALANCE_MOVED, alert: true);
+
+                return;
+            }
             $this->cards->show($press, $this->view($user, $press->admin), $this->buttons($user, $press->admin), CustomerCards::words($e), alert: true);
 
             return;
@@ -334,12 +372,12 @@ final class CustomerWallet implements GroupHandler, AnswersPrompts
         }
 
         $who = match (true) {
-            isset($names[$reviewer]) => htmlspecialchars(mb_substr($names[$reviewer], 0, self::NAME_MAX)),
+            isset($names[$reviewer]) => CustomerCards::name($names[$reviewer]),
             $by === Reviewers::SUPPORT => $by,
-            preg_match('/^(user|agent)#(\d+)$/', $by, $kept) === 1 => ($kept[1] === 'user' ? 'کاربر' : 'نماینده') . " \u{200E}#" . $kept[2],
+            preg_match('/^(user|agent)#(\d+)\z/', $by, $kept) === 1 => ($kept[1] === 'user' ? 'کاربر' : 'نماینده') . " \u{200E}#" . $kept[2],
             str_starts_with($by, 'tg:') => "شناسه تلگرام \u{200E}" . substr($by, 3),
             // A handle, after a left-to-right mark: after the Persian words it would read «sara@».
-            default => "\u{200E}" . htmlspecialchars(mb_substr($by, 0, self::NAME_MAX)),
+            default => "\u{200E}" . CustomerCards::name($by),
         };
 
         return '🎧 ' . $who;

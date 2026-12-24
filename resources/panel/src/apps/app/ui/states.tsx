@@ -1,8 +1,10 @@
 import type { ComponentType, ReactNode } from 'react'
 import { CircleAlert, CircleCheck, Info, RefreshCw, TriangleAlert } from 'lucide-react'
-import { problemOf } from '@/apps/app/lib/store'
+import { problemOf, readProblemOf } from '@/apps/app/lib/store'
 import { Button } from '@/apps/app/ui/button'
+import { reveal } from '@/apps/app/ui/reveal'
 import { IconTile } from '@/apps/app/ui/visuals'
+import { useFocusReturn } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 /* What a screen shows while it loads, when it has nothing, and when its read failed. */
@@ -43,12 +45,12 @@ export function Empty({ icon: Icon, title, text, action }: EmptyProps) {
   )
 }
 
-/** A read that failed: why, in the customer's words, and «تلاش دوباره». */
-export function ErrorView({ error, retry }: { error: unknown; retry?: () => void }) {
+/** A failure with nothing else to show: why, in the customer's words (`words`, else problemOf()'s), and «تلاش دوباره». A read's is FirstRead's. */
+export function ErrorView({ error, words = problemOf(error), retry }: { error: unknown; words?: string; retry?: () => void }) {
   return (
-    <div className="animate-rise flex flex-col items-center gap-3 px-6 py-12 text-center" role="alert">
+    <div ref={useFocusReturn()} className="animate-rise flex flex-col items-center gap-3 px-6 py-12 text-center" role="alert">
       <IconTile icon={CircleAlert} size="xl" color="var(--app-danger)" look="soft" round />
-      <p className="max-w-xs text-body">{problemOf(error)}</p>
+      <p className="max-w-xs text-body">{words}</p>
       {retry && (
         <Button variant="secondary" size="sm" icon={<RefreshCw />} onClick={retry} className="mt-1">
           تلاش دوباره
@@ -65,9 +67,9 @@ const NOTICE = {
   danger: { color: 'var(--app-danger)', icon: CircleAlert },
 } as const
 
-/** A line of warning or news inside a screen: a card tinted by its tone, its tone's icon at its start. */
-export function Notice({ tone = 'info', children }: { tone?: keyof typeof NOTICE; children: ReactNode }) {
-  const { color, icon: Icon } = NOTICE[tone]
+/** A line of warning or news inside a screen: a card tinted by its tone, its tone's icon — or its own — at its start. */
+export function Notice({ tone = 'info', icon: Icon = NOTICE[tone].icon, children }: { tone?: keyof typeof NOTICE; icon?: ComponentType<{ className?: string }>; children: ReactNode }) {
+  const { color } = NOTICE[tone]
 
   return (
     <div
@@ -76,6 +78,63 @@ export function Notice({ tone = 'info', children }: { tone?: keyof typeof NOTICE
     >
       <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  )
+}
+
+/** What these views take of a read (react-query's). */
+interface Read {
+  data: unknown
+  error: unknown
+  refetch: () => unknown
+}
+
+/**
+ * What stands where a read has nothing to show yet: `children` (its skeletons) while it is under way, and — once it
+ * failed — why, with «تلاش دوباره». react-query calls a read failed when reading it *again* fails too, with what it read
+ * before still there, and that must stay on screen: so a single read is taken only where the screen has just found its
+ * `data` undefined (the type holds it to that), and of several, those that read something say nothing.
+ */
+export function FirstRead({ of, children }: { of: (Read & { data: undefined }) | readonly Read[]; children: ReactNode }) {
+  const unread = ('data' in of ? [of] : of).filter((read) => read.data === undefined)
+  const failed = unread.find((read) => read.error !== null)
+  if (failed === undefined) return children
+
+  return (
+    <ErrorView
+      error={failed.error}
+      words={readProblemOf(failed.error)}
+      retry={() => {
+        for (const read of unread) if (read.error !== null) void read.refetch()
+      }}
+    />
+  )
+}
+
+/** A quiet line over what was read before, where it matters that reading it again failed (a price to pay): why, and «تلاش دوباره». */
+export function NotRefreshed({ of }: { of: Pick<Read, 'error' | 'refetch'> }) {
+  return (
+    <div ref={useFocusReturn()} role="status">
+      <Notice tone="warning">
+        {`${readProblemOf(of.error)} `}
+        <button type="button" className="text-accent-text font-semibold" onClick={() => void of.refetch()}>
+          تلاش دوباره
+        </button>
+      </Notice>
+    </div>
+  )
+}
+
+/**
+ * A request's answer that is of no one field, said as it appears and scrolled to (a field's own is ui/fields
+ * FieldError): a refusal in the danger's tone, or in another; `rise` moves it in.
+ */
+export function Refusal({ tone = 'danger', rise = false, action, children }: { tone?: keyof typeof NOTICE; rise?: boolean; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div ref={reveal} role="alert" className={cn('flex flex-col gap-2', rise && 'animate-rise')}>
+      <Notice tone={tone}>{children}</Notice>
+      {/* What to do about it, under it (a button). */}
+      {action}
     </div>
   )
 }

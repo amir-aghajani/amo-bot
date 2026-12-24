@@ -1,11 +1,9 @@
 import type { QueryKey } from '@tanstack/react-query'
 import type { ConfigSettingsResponse } from '@/lib/api-types'
 import { queryKeys } from '@/lib/query-keys'
-import { useSettingsGroup, type SettingsGroup } from '@/lib/use-settings-group'
+import { useSettingsGroup, type GroupRequest, type SettingsGroup } from '@/lib/use-settings-group'
 
-interface ConfigGroupOptions<T extends object> {
-  /** The group's PUT of the draft (`api.put('/settings/config/app', values)`) — a secret in it only when typed. */
-  save: (values: T) => Promise<ConfigSettingsResponse>
+interface ConfigGroupOptions<T extends object, Body extends object> extends GroupRequest<T, Body, ConfigSettingsResponse> {
   /** The toast once it is saved. */
   saved: string
   /** Other reads the group shows in, read again once it is saved (the shop's name in the brand). */
@@ -19,9 +17,10 @@ interface ConfigGroupOptions<T extends object> {
  * replaces the screen's copy. Saved, a secret typed — or its «پاک کردن» — is the file's: its field is blank again, never
  * keeping the value to be revealed or sent with the next save (lib/use-settings-group).
  */
-export function useConfigGroup<T extends object>(initial: T, { save, saved, invalidates, reads }: ConfigGroupOptions<T>): SettingsGroup<T> {
-  return useSettingsGroup<T, ConfigSettingsResponse, ConfigSettingsResponse>({
+export function useConfigGroup<T extends object, Body extends object = T>(initial: T, { save, request, saved, invalidates, reads }: ConfigGroupOptions<T, Body>): SettingsGroup<T> {
+  return useSettingsGroup<T, ConfigSettingsResponse, ConfigSettingsResponse, Body>({
     save,
+    request,
     queryKey: queryKeys.configSettings,
     apply: (_current, result) => result,
     initial,

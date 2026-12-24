@@ -19,4 +19,15 @@ final class LongRunning
             set_time_limit($seconds);
         }
     }
+
+    /**
+     * Seconds a request may work before it answers and asks to be called again: `$seconds`, or half of PHP's own limit
+     * where that is less. The web server's limit, often shorter than PHP's, cannot be read: `$seconds` stays well within it.
+     */
+    public static function share(int $seconds): float
+    {
+        $limit = (int) ini_get('max_execution_time');
+
+        return $limit > 0 ? min($seconds, $limit / 2) : $seconds;
+    }
 }

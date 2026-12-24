@@ -11,6 +11,7 @@ import { Sheet } from '@/apps/app/ui/sheet'
 import { told } from '@/apps/app/ui/toaster'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreAccountResponse } from '@/lib/api-types'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /*
  * «کد هدیه»: the code as the customer has it — any case, dashes and spaces, Persian digits; the shop reads it —, and what
@@ -20,6 +21,7 @@ import type { StoreAccountResponse } from '@/lib/api-types'
 export function GiftCodeSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate()
   const [code, setCode] = useState('')
+  const { press } = usePressHold()
   const redeem = useMutation({
     mutationFn: (typed: string) => store.post('/gift-codes/redeem', { code: typed }),
     meta: { quiet: true },
@@ -41,8 +43,9 @@ export function GiftCodeSheet({ open, onClose }: { open: boolean; onClose: () =>
     onError: () => result('error'),
   })
   const problem = redeem.isError ? (fieldProblem(redeem.error, 'code') ?? problemOf(redeem.error)) : undefined
+  // Once, however fast it is pressed: the second would be refused as used, over the first one's success.
   const submit = () => {
-    if (code.trim() !== '' && !redeem.isPending) redeem.mutate(code)
+    if (code.trim() !== '') press(() => redeem.mutate(code))
   }
   const close = () => {
     // A refusal is forgotten; a code still being redeemed is not (opened again, the sheet waits for it).

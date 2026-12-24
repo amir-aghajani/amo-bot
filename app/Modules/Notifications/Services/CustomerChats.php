@@ -24,7 +24,7 @@ final class CustomerChats
     /**
      * Run `$send` (it sends, given the chat id) for the customer's chat, and return whether they were told: not without a
      * Telegram account, not when they turned the bot away (known, or learned now), not when Telegram refused or was out
-     * of reach (logged). Only Telegram's answers are caught: a bug in `$send` goes up.
+     * of reach (logged) — nor surely when it took the call and never answered (Unsure). Only Telegram's answers are caught: a bug in `$send` goes up.
      *
      * @param \Closure(int): mixed $send
      * @param string $about What the message is about, for the log ("payment #12")
@@ -50,7 +50,11 @@ final class CustomerChats
             $transient = $e->refusal()->isTransient();
             $this->logger->log($transient ? LogLevel::WARNING : LogLevel::ERROR, 'Could not tell user {user} about {about}: {message}', ['user' => $customer->id, 'about' => $about, 'message' => $e->getMessage()]);
 
-            return $transient ? Delivery::Unreachable : Delivery::Refused;
+            return match (true) {
+                !$transient => Delivery::Refused,
+                $e->didNothing() => Delivery::Unreachable,
+                default => Delivery::Unsure,
+            };
         }
     }
 

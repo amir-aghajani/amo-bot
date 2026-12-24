@@ -102,6 +102,12 @@ final class ReportGroupState
         $changed->update(['problem' => $problem?->value]);
     }
 
+    /** A report got through: a problem that would have stopped it is over (GroupProblem::overOnceSent()). */
+    public function reached(): void
+    {
+        ReportChat::query()->whereIn('problem', array_column(GroupProblem::overOnceSent(), 'value'))->update(['problem' => null]);
+    }
+
     /** Hold sending for this long; a longer hold already in place stands. */
     public function pause(int $seconds): void
     {

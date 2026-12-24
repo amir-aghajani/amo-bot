@@ -11,14 +11,18 @@ use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
+use App\Modules\Users\Exceptions\AccountChangedException;
 use App\Modules\Users\Models\CustomerGroup;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\Customers;
+use App\Modules\Users\Services\StaffAccounts;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Mobile;
 use App\Support\Money;
 use App\Support\Text;
+use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 
@@ -26,10 +30,11 @@ use Illuminate\Support\Carbon;
  * The customers stage, quietly: a customer of the other bot is the shop's customer of the same Telegram account —
  * linked, gaining only what they lack —, or a new one written as though they had always been here: no newcomer report,
  * no referral gift, joined on the day they joined the other bot (never Users\Services\Customers, which registers a
- * newcomer) — today when the source knows no day, which the report counts (ProblemReason::NoJoinDate). Then their group, and their balance as one wallet line — a debt as a debit their credit covers —, credited
- * once however many imports bring it. One transaction a customer, tried again on a deadlock as every money write is. An
- * account linked as the owner in the bot (OwnerLinks) is never banned nor made an admin by an import — only the owner
- * decides those of their own accounts —: the rest of it comes, and the report says so (ProblemReason::Refused).
+ * newcomer) — today when the source knows no day, which the report counts (ProblemReason::NoJoinDate). Then their group,
+ * and their balance as one wallet line — a debt as a debit their credit covers —, credited once however many imports
+ * bring it. One transaction a customer, tried again on a deadlock as every money write is. An account linked as the
+ * owner in the bot (OwnerLinks) is never banned nor made an admin by an import — only the owner decides those of their
+ * own accounts —: the rest of it comes, and the report says so (ProblemReason::Refused).
  */
 final class CustomerWriter
 {
@@ -37,7 +42,16 @@ final class CustomerWriter
     public const LINE = 'موجودی منتقل‌شده از %s';
 
     /** Why an account linked as the owner came without the other bot's ban or admin's role (its problem's detail). */
-    public const OWNERS_ACCOUNT = 'حساب تلگرام مالک در ربات است: مسدودی یا مدیر شدنش از ربات قبلی آورده نشد و بقیه اطلاعاتش آمد.';
+    public const OWNERS_ACCOUNT = 'این حساب تلگرام خود مالک است؛ مسدود یا مدیر بودنش در ربات قبلی منتقل نشد، ولی بقیه اطلاعاتش آمد.';
+
+    /** Why a customer came without the discount of their own the other bot kept (%1$s: as it stands there). */
+    public const NO_PERCENT = 'تخفیف شخصی این مشتری در ربات قبلی «%1$s» است که بین %2$d تا %3$d درصد نیست؛ برای همین بدون تخفیف آمد. اگر باید تخفیف داشته باشد، آن را در صفحه مشتری بگذارید.';
+
+    /** Why a customer came without the wallet the other bot kept (%s: as it stands there). */
+    private const NO_BALANCE = 'موجودی کیف پول این مشتری در ربات قبلی «%s» است که عدد درستی نیست؛ برای همین موجودی‌اش نیامد. اگر موجودی دارد، آن را در صفحه مشتری به کیف پولش اضافه کنید.';
+
+    /** How much of such a discount or wallet the report shows. */
+    private const SHOWN = 20;
 
     private const KIND = 'customers';
     private const BALANCES = 'balances';
@@ -57,7 +71,7 @@ final class CustomerWriter
 
     public function write(Run $run, ImportedCustomer $customer): void
     {
-        if ($customer->reseller !== null && !$run->choices->on('resellers')) {
+        if ($run->resellersOwn($customer->reseller)) {
             $run->skipped(self::KIND, $customer->key, ProblemReason::Reseller);
 
             return;
@@ -69,14 +83,14 @@ final class CustomerWriter
         }
 
         // What the transaction did is counted once it is committed: a try the database took back counts nothing.
-        [$outcome, $credited, $spared] = $this->db->transaction(function () use ($run, $customer): array {
+        [$outcome, $credited, $spared, $first] = $this->db->transaction(function () use ($run, $customer): array {
             if ($this->links->brought($run->import, Links::CUSTOMER, $customer->key)) {
                 // Merged into another account since: that one (Links::customer()).
                 $id = $this->links->customer($run->import, $customer->key);
                 $user = $id === null ? null : User::query()->find($id);
                 if ($user === null) {
                     // Deleted by the owner since: theirs to remove — never brought back, nor their balance.
-                    return ['removed', false, false];
+                    return ['removed', false, false, false];
                 }
                 // Brought before: nothing of theirs is written again, but what came to be known since — that they bought
                 // there, their group, a balance that did not come then — comes now; and an earlier join day than their
@@ -90,14 +104,14 @@ final class CustomerWriter
                 }
                 $this->join($run, $user, $customer);
 
-                return ['linked', $this->balance($run, $user, $customer), false];
+                return ['linked', $this->balance($run, $user, $customer), false, false];
             }
 
             [$user, $outcome, $spared] = $this->find($run, $customer);
             $this->join($run, $user, $customer);
             $this->links->add($run->import, Links::CUSTOMER, $customer->key, $user->id);
 
-            return [$outcome, $this->balance($run, $user, $customer), $spared];
+            return [$outcome, $this->balance($run, $user, $customer), $spared, true];
         }, Ledger::ATTEMPTS);
 
         match ($outcome) {
@@ -114,6 +128,14 @@ final class CustomerWriter
         }
         if ($spared) {
             $run->problem(self::KIND, $customer->key, ProblemReason::Refused, self::OWNERS_ACCOUNT);
+        }
+        $noPercent = self::noPercent($customer);
+        if ($first && $noPercent !== null && $run->choices->on('discounts')) {
+            $run->problem(self::KIND, $customer->key, ProblemReason::Refused, sprintf(self::NO_PERCENT, Text::isolated(Text::fit($noPercent, self::SHOWN)), Validation::PERCENT_MIN, Validation::PERCENT_MAX));
+        }
+        // With each import that was to bring it: one that can be read would come with the next.
+        if ($customer->balanceRefused !== null && $outcome !== 'removed' && $run->choices->on('balances') && !$this->links->brought($run->import, Links::BALANCE, $customer->key)) {
+            $run->problem(self::KIND, $customer->key, ProblemReason::Unreadable, sprintf(self::NO_BALANCE, Text::isolated(Text::fit($customer->balanceRefused, self::SHOWN))));
         }
     }
 
@@ -221,7 +243,14 @@ final class CustomerWriter
             'bought_elsewhere_at' => $customer->boughtBefore && !$user->boughtElsewhere() ? now() : null,
             'created_at' => self::earlier($user, $customer),
         ], static fn(mixed $value): bool => $value !== null);
-        if ($fill !== []) {
+        if (isset($fill['role'])) {
+            try {
+                StaffAccounts::change($user, static fn(): bool => $user->forceFill($fill)->save());
+            } catch (AccountChangedException|ModelNotFoundException) {
+                // Its Telegram account left it this very moment: whose it is now is found by the next step.
+                throw new TryAgain();
+            }
+        } elseif ($fill !== []) {
             $user->forceFill($fill)->save();
         }
 
@@ -284,16 +313,23 @@ final class CustomerWriter
         return $phone === null ? null : Mobile::of($phone);
     }
 
+    /** Their own discount; 0 for one that is no percent, never cut to 100: everything here would be free for them. */
     private static function percent(int $percent): int
     {
-        return max(0, min(100, $percent));
+        return $percent >= Validation::PERCENT_MIN && $percent <= Validation::PERCENT_MAX ? $percent : 0;
+    }
+
+    /** What stands for their discount in the other bot when it is no percent, for the report; null when it is one, or none. */
+    private static function noPercent(ImportedCustomer $customer): ?string
+    {
+        return $customer->discountRefused ?? ($customer->discountPercent !== 0 && self::percent($customer->discountPercent) === 0 ? (string) $customer->discountPercent : null);
     }
 
     /** What finds a customer without a Telegram account in the other bot: their username and names, when they have any. */
     private static function who(ImportedCustomer $customer): ?string
     {
         $profile = Customers::profile($customer->username, $customer->firstName, $customer->lastName);
-        $words = array_filter([$profile['username'] === null ? null : Run::isolate('@' . $profile['username']), trim(($profile['first_name'] ?? '') . ' ' . ($profile['last_name'] ?? ''))], static fn(?string $part): bool => $part !== null && $part !== '');
+        $words = array_filter([$profile['username'] === null ? null : Text::isolated('@' . $profile['username']), trim(($profile['first_name'] ?? '') . ' ' . ($profile['last_name'] ?? ''))], static fn(?string $part): bool => $part !== null && $part !== '');
 
         return $words === [] ? null : implode(' — ', $words);
     }

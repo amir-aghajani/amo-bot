@@ -73,6 +73,18 @@ final class EmailBudgetsTest extends HttpTestCase
         self::assertSame(202, $this->forgot('victim@example.com')->getStatusCode(), 'the next day');
     }
 
+    /** One mailbox, however it is typed; a plus tag is another address, which the asking network's own hour holds. */
+    public function testAnAddressInOtherLettersIsNoOtherAddress(): void
+    {
+        self::assertSame(202, $this->forgot('victim@example.com')->getStatusCode());
+
+        self::assertSame(429, $this->forgot(' Victim@EXAMPLE.com ', '198.51.100.9')->getStatusCode(), 'its minute, whoever asks');
+        for ($i = 1; $i < SignInThrottle::EMAIL_NETWORK_HOURLY; $i++) {
+            self::assertSame(202, $this->forgot("victim+{$i}@example.com")->getStatusCode(), "tag {$i}");
+        }
+        self::assertSame(429, $this->forgot('victim+more@example.com')->getStatusCode(), "the network's hour");
+    }
+
     public function testAnAddressWithoutAnAccountIsToldSoOnceADay(): void
     {
         self::assertSame(202, $this->forgot('nobody@example.com')->getStatusCode());

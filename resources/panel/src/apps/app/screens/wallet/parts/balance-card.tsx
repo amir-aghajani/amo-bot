@@ -1,13 +1,16 @@
 import { Crown, Wallet } from 'lucide-react'
+import { formatPrice, priceBalanceParts } from '@/apps/app/lib/prices'
+import { useShownPriceStyle } from '@/apps/app/lib/session'
 import { IconTile } from '@/apps/app/ui/visuals'
-import { formatBalance, formatMoney } from '@/lib/format'
+import { latinPriceUnit } from '@/lib/prices'
+import { cn } from '@/lib/utils'
 
 /*
  * The wallet's card: the balance large on a gradient of the shop's colour, lit from its top corner as a bank card is,
  * with the shop's name over it and the customer's under it, their loyalty tier beside it. Below zero it is a debt (an
  * agent's credit in use, or support's debit by hand), worded as the bot words it; an agent's credit and what the wallet
- * can spend now are said under it. Its marks are
- * washes of the card's own ink, so they hold on a light shop colour as on a dark one.
+ * can spend now are said under it. Its marks are washes of the card's own ink, so they hold on a light shop colour as on
+ * a dark one.
  */
 
 interface BalanceCardProps {
@@ -24,8 +27,9 @@ interface BalanceCardProps {
 }
 
 export function BalanceCard({ shop, holder, balance, credit, spendable, tier = null }: BalanceCardProps) {
-  // formatBalance words it as the bot does («۲۰٬۰۰۰ تومان بدهی»): the figure first, then its unit (and «بدهی»).
-  const [figure = '', ...unit] = formatBalance(balance).split(' ')
+  const style = useShownPriceStyle()
+  // Worded as the bot does, in the shop's style («۲۰٬۰۰۰ تومان بدهی»): the figure first, then its unit (and «بدهی»).
+  const { figure, unit } = priceBalanceParts(balance, style)
   const owes = Number(credit ?? 0) > 0
 
   return (
@@ -52,14 +56,14 @@ export function BalanceCard({ shop, holder, balance, credit, spendable, tier = n
 
       <div className="mt-6 flex flex-col gap-1">
         <p className="text-footnote opacity-80">موجودی کیف پول</p>
-        <p className="flex flex-wrap items-baseline gap-x-2">
+        <p className={cn('flex flex-wrap items-baseline gap-x-2', latinPriceUnit(style) && 'ltr justify-end')}>
           <span className="text-display font-extrabold">{figure}</span>
-          <span className="text-heading font-semibold opacity-85">{unit.join(' ')}</span>
+          <span className="text-heading font-semibold opacity-85">{unit}</span>
         </p>
         {owes && spendable !== undefined && credit !== undefined && (
           <p className="text-caption opacity-85">
             {/* A debt past the credit (support's debit by hand) leaves nothing to spend, never a minus. */}
-            قابل خرج: {formatMoney(Math.max(0, Number(spendable)))} · اعتبار نمایندگی: {formatMoney(credit)}
+            قابل خرج: {formatPrice(Math.max(0, Number(spendable)), style)} · اعتبار نمایندگی: {formatPrice(credit, style)}
           </p>
         )}
       </div>

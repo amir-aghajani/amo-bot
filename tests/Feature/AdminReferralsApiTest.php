@@ -115,9 +115,10 @@ final class AdminReferralsApiTest extends HttpTestCase
         // Sara came through Ali's link and paid: Ali earned it. Then her account is merged into an older one of hers, which
         // Reza's link brought: what she paid stays Ali's earning, and earns Reza nothing.
         $this->paidByCard($this->topUpOrder($this->sara, '100000'));
-        Carbon::setTestNow(now()->subYear());
+        $now = now();
+        Carbon::setTestNow($now->copy()->subYear());
         $older = $this->webCustomer(['referred_by' => $this->reza->id]);
-        Carbon::setTestNow();
+        Carbon::setTestNow($now);
         $survivor = $this->service(AccountMerger::class)->merge($this->sara, $older, AccountMerger::BY_CUSTOMER);
         self::assertSame([$older->id, $this->reza->id], [$survivor->id, $survivor->referred_by]);
 

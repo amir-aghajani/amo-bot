@@ -11,7 +11,6 @@ use PHPStan\Reflection\ClassMemberReflection;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ExtendedFunctionVariant;
 use PHPStan\Reflection\ExtendedMethodReflection;
-use PHPStan\Reflection\ExtendedParametersAcceptor;
 use PHPStan\Reflection\PassedByReference;
 use PHPStan\TrinaryLogic;
 use PHPStan\Type\Generic\TemplateTypeMap;
@@ -70,7 +69,7 @@ final class ForwardedMethodReflection implements ExtendedMethodReflection
         return [$this->getOnlyVariant()];
     }
 
-    public function getOnlyVariant(): ExtendedParametersAcceptor
+    public function getOnlyVariant(): ExtendedFunctionVariant
     {
         $arguments = new AnnotationsMethodParameterReflection(
             'arguments',

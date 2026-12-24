@@ -15,7 +15,7 @@ use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
-use App\Support\Money;
+use App\Support\Input;
 use GuzzleHttp\ClientInterface;
 
 /**
@@ -39,8 +39,8 @@ final class AtlasPayGateway implements OnlineGateway
 
     public const ORDERS = 'https://api.atlaspay.space/api/v1/orders';
 
-    /** A page AtlasPay sends a customer to: its mini app, in Telegram. */
-    private const PAGE = '~^https://t\.me/[\x21-\x7e]+$~D';
+    /** The host of a page AtlasPay sends a customer to, its mini app in Telegram (GatewayHttp::page()). */
+    private const HOST = 't.me';
 
     /** An order's tracking code at AtlasPay: what it tells the customer. */
     private const TRACKING = '/^[A-Za-z0-9]{4,64}$/D';
@@ -73,19 +73,18 @@ final class AtlasPayGateway implements OnlineGateway
     public function initiate(Payment $payment): PaymentInitiation
     {
         $invoice = $payment->invoice ?? [];
-        $asked = is_int($invoice['total'] ?? null) && $invoice['total'] > 0 ? Money::normalize($invoice['total']) : null;
-        $fee = is_int($invoice['fee'] ?? null) && $invoice['fee'] > 0 ? Money::normalize($invoice['fee']) : null;
         $card = $payment->link_expires_at?->isFuture() === true ? $this->openCard($invoice['card'] ?? null) : null;
 
-        return $this->page($payment, $asked, $card, $fee);
+        return $this->page($payment, self::sum($invoice['total'] ?? null), $card, self::sum($invoice['fee'] ?? null));
     }
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice
     {
         $order = ['merchantOrderRef' => $request->orderId, 'baseAmountToman' => $request->amount];
-        if ($request->telegramId !== null && preg_match('/^[1-9]\d{0,18}$/D', $request->telegramId) === 1) {
+        $telegramId = Input::telegramIdOf($request->telegramId);
+        if ($telegramId !== null) {
             // The order is the customer's alone at AtlasPay.
-            $order['customerTelegramId'] = (int) $request->telegramId;
+            $order['customerTelegramId'] = $telegramId;
         }
         if (str_starts_with($request->callbackUrl, 'https://')) {
             // AtlasPay calls only https; without it, the shop asks (OnlinePaymentsTask).
@@ -97,10 +96,10 @@ final class AtlasPayGateway implements OnlineGateway
             throw new GatewayUnavailableException(self::refusal('would not open an order', $status, $answer));
         }
         $id = $answer['orderId'] ?? null;
-        $url = $answer['customerStartLink'] ?? null;
+        $url = GatewayHttp::page($answer['customerStartLink'] ?? null, self::HOST);
         $total = $answer['totalAmountToman'] ?? null;
         // A total below the order's would have the customer pay less than its price, and be paid all the same.
-        if (!is_int($id) || $id <= 0 || !is_string($url) || preg_match(self::PAGE, $url) !== 1 || !is_int($total) || $total < $request->amount) {
+        if (!is_int($id) || $id <= 0 || $url === null || !is_int($total) || $total < $request->amount) {
             throw new GatewayUnavailableException(self::refusal('opened an order it did not describe', $status, $answer));
         }
         $tracking = is_string($answer['trackingCode'] ?? null) && preg_match(self::TRACKING, $answer['trackingCode']) === 1 ? $answer['trackingCode'] : null;
@@ -196,15 +195,9 @@ final class AtlasPayGateway implements OnlineGateway
     private function sealCard(array $answer): ?string
     {
         $number = is_string($answer['cardNumber'] ?? null) ? preg_replace('/[\s-]+/', '', $answer['cardNumber']) : null;
-        if ($number === null || preg_match('/^\d{16}$/D', $number) !== 1 || !$this->encrypter->isReady()) {
-            return null;
-        }
-        $words = static fn(mixed $text, int $max): string => is_string($text) ? mb_substr(trim($text), 0, $max) : '';
+        $card = self::keptCard($number, $answer['cardHolderName'] ?? null, $answer['bankName'] ?? null);
 
-        return $this->encrypter->encrypt(json_encode(
-            ['number' => $number, 'holder' => $words($answer['cardHolderName'] ?? null, 100), 'bank' => $words($answer['bankName'] ?? null, 50)],
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
-        ));
+        return $card === null || !$this->encrypter->isReady() ? null : $this->encrypter->encrypt(json_encode($card, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /** The card sealCard() kept, as the checkout shows one; none when it does not decrypt (APP_KEY changed). */
@@ -214,17 +207,10 @@ final class AtlasPayGateway implements OnlineGateway
             return null;
         }
         try {
-            $card = json_decode($this->encrypter->decrypt($sealed), true, 4, JSON_THROW_ON_ERROR);
+            return self::shownCard(json_decode($this->encrypter->decrypt($sealed), true, 4, JSON_THROW_ON_ERROR));
         } catch (\RuntimeException | \JsonException) {
             return null;
         }
-        if (!is_array($card) || !is_string($card['number'] ?? null) || preg_match('/^\d{16}$/D', $card['number']) !== 1) {
-            return null;
-        }
-        $holder = is_string($card['holder'] ?? null) && $card['holder'] !== '' ? $card['holder'] : null;
-        $bank = is_string($card['bank'] ?? null) && $card['bank'] !== '' ? $card['bank'] : null;
-
-        return new CardTransfer($card['number'], $holder, '', $bank);
     }
 
     /**

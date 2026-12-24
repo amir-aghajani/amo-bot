@@ -10,17 +10,15 @@ use App\Support\Text;
  * A wording Telegram shows as typed — a popup's (a tapped button's notice) or a button's label (TextKind::html() false) —,
  * which may still carry premium emoji, written as the panel's picker and `/emoji` write them:
  * `<tg-emoji emoji-id="…">😀</tg-emoji>`. Telegram reads no tag there, so the bot turns each into what it can show: a
- * button's one premium emoji, at the start of its label, becomes the button's icon (Telegram draws it before the label;
- * the bot's API client does this as it sends — icons()) — also one right after the label's own leading emoji, as a
- * name's comes after a wording's symbol («🌍 %server%»), which it then takes the place of, and either one after a Latin
- * name's right-to-left mark —; a notice shows each one's
- * plain emoji; and the wording sent as a message keeps them (html()).
+ * button's one premium emoji, at the start of its label, becomes the button's icon (icon(); the API client does this as
+ * it sends, icons()); a notice shows each one's plain emoji (shown()); the wording sent as a message keeps them (html()).
  */
 final class PlainWording
 {
     /**
      * A premium emoji as the wording carries it: its id — ASCII digits alone, as Telegram reads it (`\d` under `u` takes
-     * Persian digits too) —, and the plain emoji Telegram shows where the premium one cannot be.
+     * Persian digits too) —, and the plain emoji Telegram shows where the premium one cannot be. Digits that are no id
+     * (PremiumText::isId()), kept from before that rule, show their plain emoji and are refused at a save.
      */
     private const TAG = '~<tg-emoji emoji-id="([0-9]{1,20})">([^<]*)</tg-emoji>~u';
 
@@ -49,8 +47,9 @@ final class PlainWording
         preg_match_all(self::TAG, $text, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         foreach ($tags as $tag) {
             [$whole, $start] = $tag[0];
+            $emoji = htmlspecialchars($tag[2][0]);
             $html .= htmlspecialchars(substr($text, $at, $start - $at))
-                . '<tg-emoji emoji-id="' . $tag[1][0] . '">' . htmlspecialchars($tag[2][0]) . '</tg-emoji>';
+                . (PremiumText::isId($tag[1][0]) ? PremiumText::tag($tag[1][0], $emoji) : $emoji);
             $at = $start + strlen($whole);
         }
 
@@ -76,7 +75,7 @@ final class PlainWording
                 $places[] = $place + strlen(self::RTL);
             }
         }
-        if (preg_match(self::TAG, $label, $tag, PREG_OFFSET_CAPTURE) === 1 && in_array($tag[0][1], $places, true)) {
+        if (preg_match(self::TAG, $label, $tag, PREG_OFFSET_CAPTURE) === 1 && in_array($tag[0][1], $places, true) && PremiumText::isId($tag[1][0])) {
             $rest = ltrim(self::shown(substr($label, $tag[0][1] + strlen($tag[0][0]))));
             // A label of its premium emoji alone keeps it as words: Telegram takes no button without them.
             if ($rest !== '') {
@@ -130,6 +129,9 @@ final class PlainWording
         $first = null;
         $content = null;
         $rest = (string) preg_replace_callback(self::TAG, static function (array $tag) use (&$count, &$first, &$content): string {
+            if (!PremiumText::isId($tag[1])) {
+                return $tag[0];
+            }
             $count++;
             $first ??= $tag[0];
             if (!TelegramHtml::isEmoji($tag[2])) {

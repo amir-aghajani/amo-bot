@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\Core\Http;
 
 use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
 
-/** Writes every JSON body: unescaped Unicode (the payloads are Persian), and one error shape. */
+/** Writes every JSON body: unescaped Unicode (the payloads are Persian), and one error shape; and tells a JSON request. */
 final class Json
 {
     /**
@@ -15,6 +16,19 @@ final class Json
      */
     private const FLAGS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR;
 
+    /** The type a request says its body is, lower case and without its parameters; "" for none. */
+    public static function mediaType(Request $request): string
+    {
+        return strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'))[0]));
+    }
+
+    /** Whether a media type is JSON's: `application/json`, or one built on it (`application/problem+json`). */
+    public static function isJson(string $mediaType): bool
+    {
+        return $mediaType === 'application/json' || str_ends_with($mediaType, '+json');
+    }
+
+    /** `$data` as the answer's JSON body. */
     public static function respond(Response $response, mixed $data, int $status = 200): Response
     {
         $response->getBody()->write(json_encode($data, self::FLAGS));
@@ -23,17 +37,22 @@ final class Json
     }
 
     /**
-     * The error shape: {"message", "errors"?: {field: [messages]}, "request_id", "debug"?}. `request_id` is the
-     * request's (shown by the panels, carried by its log lines); `debug` comes from ErrorHandler::debug().
+     * The error shape: {"message", "errors"?: {field: [messages]}, "now"?, "request_id", "debug"?}. `now` is what settings
+     * changed by someone else hold (SettingsChangedException); `request_id` is the request's (shown by the panels, carried
+     * by its log lines); `debug` comes from ErrorHandler::debug().
      *
      * @param array<string, list<string>> $errors
      * @param array<string, mixed>|null $debug
+     * @param non-empty-array<string, mixed>|null $now
      */
-    public static function error(Response $response, string $message, int $status, array $errors = [], ?array $debug = null): Response
+    public static function error(Response $response, string $message, int $status, array $errors = [], ?array $debug = null, ?array $now = null): Response
     {
         $payload = ['message' => $message];
         if ($errors !== []) {
             $payload['errors'] = $errors;
+        }
+        if ($now !== null) {
+            $payload['now'] = $now;
         }
         $request = RequestId::current();
         if ($request !== null) {

@@ -11,7 +11,10 @@ namespace App\Core\Exceptions;
  */
 abstract class DomainRuleException extends \RuntimeException
 {
-    /** 422 refused in this state, 409 another row still holds on to it, 502 a panel or service the shop relies on failed. */
+    /**
+     * 422 refused in this state, 409 another row still holds on to it, 413 too large, 429 too many tries, 502 a panel or
+     * service the shop relies on failed, 503 not available now.
+     */
     public function status(): int
     {
         return 422;

@@ -11,17 +11,20 @@ use App\Core\Security\RateLimiter;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Telegram\Reports\ShopReports;
+use App\Modules\Users\Contracts\UnpaidUsage;
 use App\Modules\Users\Exceptions\InsufficientBalanceException;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransfer;
 use App\Support\Input;
 use App\Support\LocalTime;
 use App\Support\Money;
+use App\Support\Prices\CustomerPriceStyle;
 use App\Support\Text;
 use App\Support\Unit;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -29,11 +32,12 @@ use Psr\Log\LoggerInterface;
  * Telegram id — in the bot or on the website, once they confirmed whom and how much, while the shop lets them
  * (WalletTransferSettings). No fee: the recipient gets what the sender gave. One rule for both doors:
  * - the amount is whole Toman within the shop's bounds, at most the sender's own balance — never an agent's credit —,
- *   and with what they sent today on the shop's clock (LocalTime) within the daily cap, when the shop sets one;
+ *   and with what they sent today on the shop's clock (LocalTime) within the daily cap, when the shop sets one — the
+ *   balance once what their «پرداخت به ازای مصرف» services used is charged (UnpaidUsage), before it is weighed or moved;
  * - the recipient is a customer of the same shop (CustomerLookup), not the sender, not banned;
  * - a customer is rate-limited: their lookups with every other (CustomerLookup), TRANSFERS sent per TRANSFER_WINDOW.
- * Refusals are 422s worded for the customer: the recipient under `telegram_id`, the money under `amount`, the shop
- * offering none under `status`.
+ * Refusals are 422s worded for the customer, their amounts in the price style they read (CustomerPriceStyle): the
+ * recipient under `telegram_id`, the money under `amount`, the shop offering none under `status`.
  *
  * One transaction moves it: both customers' rows locked in id order (as Core\Database\Ledger::merge() locks two), the
  * daily cap and the balance read under them, the sender's debit and the recipient's credit (WalletService, each line
@@ -63,7 +67,8 @@ final class WalletTransfers
     public const NOT_CREDIT = ' اعتبار نمایندگی منتقل نمی‌شود.';
     public const DAILY = 'سقف انتقال روزانه %s است و امروز تا %s دیگر می‌توانید منتقل کنید.';
     public const DAILY_SPENT = 'سقف انتقال روزانه شما (%s) امروز پر شده است؛ فردا دوباره امتحان کنید.';
-    public const KEY_REUSED = 'این Idempotency-Key پیش‌تر برای انتقال دیگری به کار رفته است.';
+    /** The key of another transfer, in the customer's words: a website's developer has the field's name, `idempotency_key`. */
+    public const KEY_REUSED = 'این درخواست پیش‌تر با مبلغ یا گیرنده دیگری فرستاده شده بود و این بار چیزی منتقل نشد. اول در کیف پولتان ببینید انتقال قبلی انجام شده یا نه؛ اگر این انتقال را هم می‌خواهید، از نو شروع کنید.';
 
     /**
      * The two ledger lines, each naming the other customer (User::shownAs()) after a left-to-right mark (U+200E): one
@@ -81,6 +86,7 @@ final class WalletTransfers
     public function __construct(
         private readonly WalletTransferSettings $settings,
         private readonly WalletService $wallet,
+        private readonly UnpaidUsage $usage,
         private readonly CustomerLookup $lookup,
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
@@ -119,11 +125,14 @@ final class WalletTransfers
         return $cap === null ? null : Money::atLeastZero(Money::subtract($cap, $this->sentToday($from)));
     }
 
-    /** The most `$from` may send now: the shop's most, their own balance (never an agent's credit), today's cap left. */
+    /**
+     * The most `$from` may send now: the shop's most, their own balance (never an agent's credit) less what their usage
+     * owes, today's cap left. Only a figure, the wallet page's too: the usage is set aside, and charged by transfer().
+     */
     public function most(User $from): string
     {
         [, $most] = $this->bounds();
-        foreach ([Money::atLeastZero($from->balance()), $this->leftToday($from)] as $limit) {
+        foreach ([Money::atLeastZero($this->own($from)), $this->leftToday($from)] as $limit) {
             if ($limit !== null && Money::compare($limit, $most) < 0) {
                 $most = $limit;
             }
@@ -132,7 +141,10 @@ final class WalletTransfers
         return $most;
     }
 
-    /** Whether `$from` may send `$amount` now, as far as can be told before it is done: at least the least, at most most(). */
+    /**
+     * Whether `$from` may send `$amount` now, as far as can be told before it is done: at least the least, at most what
+     * most() says.
+     */
     public function allows(User $from, int|string $amount): bool
     {
         [$min] = $this->bounds();
@@ -140,9 +152,15 @@ final class WalletTransfers
         return Money::compare($amount, $min) >= 0 && Money::compare($amount, $this->most($from)) <= 0;
     }
 
+    /** What of `$from`'s balance is theirs to send: less what their usage owes and is not charged yet. */
+    private function own(User $from): string
+    {
+        return Money::subtract($from->balance(), $this->usage->owed($from));
+    }
+
     /**
      * Refuse unless `$from` may send someone the least now — asked before whom to (recipient() asks it before any id is
-     * looked up), and again at each amount the bot reads.
+     * looked up), and again at each amount the bot reads. Nothing is charged: a lookup is a read.
      *
      * @throws ValidationException 422 on `status` while the shop offers none; on `amount` when today's cap or their
      *                             balance leaves them less than the least
@@ -153,11 +171,11 @@ final class WalletTransfers
         [$min] = $this->bounds();
         $left = $this->leftToday($from);
         if ($left !== null && Money::compare($left, $min) < 0) {
-            throw ValidationException::on('amount', sprintf(self::DAILY_SPENT, Money::format((string) $this->dailyCap())));
+            throw ValidationException::on('amount', sprintf(self::DAILY_SPENT, self::money((string) $this->dailyCap())));
         }
-        $balance = $from->balance();
+        $balance = $this->own($from);
         if (Money::compare($balance, $min) < 0) {
-            throw ValidationException::on('amount', self::short($balance, sprintf(self::TOO_LITTLE, Money::format($min))) . self::notCredit($from));
+            throw ValidationException::on('amount', self::short($balance, sprintf(self::TOO_LITTLE, self::money($min))) . self::notCredit($from));
         }
     }
 
@@ -183,7 +201,8 @@ final class WalletTransfers
     /**
      * The website's door, which confirms nothing first: the request its Idempotency-Key `$key` made before is answered
      * by the transfer it made, whatever changed since — never a second —, one sent with another recipient or amount
-     * refused; otherwise recipient(), then transfer().
+     * refused; otherwise recipient(), then transfer(). A refusal looks the key up once more: the same request may have
+     * committed its transfer meanwhile, and be what emptied the wallet or filled the day's cap.
      *
      * @throws ValidationException 422 on `status` while the shop offers none, or on `telegram_id`, `amount` or
      *                             `idempotency_key`
@@ -191,19 +210,25 @@ final class WalletTransfers
      */
     public function transferById(User $from, mixed $telegramId, mixed $amount, string $key): WalletTransfer
     {
-        $earlier = $this->earlier($from, $key);
-        if ($earlier !== null) {
-            return self::same($earlier, Input::telegramIdOf($telegramId), Input::amountOf($amount, Unit::Toman));
+        $answered = fn(): ?WalletTransfer => ($earlier = $this->earlier($from, $key)) === null ? null : self::same($earlier, Input::telegramIdOf($telegramId), Input::amountOf($amount, Unit::Toman));
+        $made = $answered();
+        if ($made !== null) {
+            return $made;
         }
 
-        return $this->transfer($from, $this->recipient($from, $telegramId), $amount, $key);
+        try {
+            return $this->transfer($from, $this->recipient($from, $telegramId), $amount, $key);
+        } catch (ValidationException|TooManyAttemptsException $refused) {
+            return $answered() ?? throw $refused;
+        }
     }
 
     /**
      * Send `$amount` (whole Toman, as typed or as the API writes it) from `$from`'s wallet to `$to`'s by the rules above,
-     * in one transaction; then both told. `$key` is the website request's Idempotency-Key — null from the bot, which
-     * answered the sender in place. Returns the transfer, its `sender` and `recipient` as they were locked; with a key,
-     * the one it made before when another request with it got there first.
+     * in one transaction, once the usage `$from` owes is charged (in its own); then both told. `$key` is the website
+     * request's Idempotency-Key — null from the bot, which answered the sender in place. Returns the transfer, its
+     * `sender` and `recipient` as they were locked; with a key, the one it made before when another request with it got
+     * there first.
      *
      * @throws ValidationException 422 on `status` while the shop offers none, or on `telegram_id`, `amount` or
      *                             `idempotency_key`
@@ -215,6 +240,7 @@ final class WalletTransfers
         self::receives($from, $to);
         $amount = $this->amountOf($amount);
         $this->limiter->enforce([['wallet|transfer|' . $from->id, self::TRANSFERS, self::TRANSFER_WINDOW]], self::TOO_MANY_TRANSFERS);
+        $this->usage->charge($from);
 
         [$transfer, $made] = $this->db->transaction(function () use ($from, $to, $amount, $key): array {
             // In id order: two customers sending each other money at once wait in turn, never on each other.
@@ -223,8 +249,9 @@ final class WalletTransfers
             $recipient = $locked->get($to->id) ?? throw ValidationException::on('telegram_id', CustomerLookup::UNKNOWN);
             self::receives($sender, $recipient);
 
-            // Another request with the key got here first, its transfer committed before the lock was ours.
-            $earlier = $key === null ? null : $this->earlier($sender, $key, lock: true);
+            // Another request with the key got here first, its transfer committed before the lock was ours. The first plain
+            // read comes after that lock, so it and the day's sum see all that was committed under it, and lock no gap.
+            $earlier = $key === null ? null : $this->earlier($sender, $key);
             if ($earlier !== null) {
                 return [self::same($earlier, $recipient->telegram_id, $amount), false];
             }
@@ -233,7 +260,7 @@ final class WalletTransfers
             try {
                 $debit = $this->wallet->debit($sender, $amount, self::line(self::LINE_SENT, $recipient));
             } catch (InsufficientBalanceException $e) {
-                throw ValidationException::on('amount', self::short($e->balance, sprintf(self::SHORT, Money::format($e->balance))) . self::notCredit($sender));
+                throw ValidationException::on('amount', self::short($e->balance, sprintf(self::SHORT, self::money($e->balance))) . self::notCredit($sender));
             }
             $credit = $this->wallet->credit($recipient, $amount, self::line(self::LINE_RECEIVED, $sender));
 
@@ -261,10 +288,34 @@ final class WalletTransfers
             'amount' => $transfer->amount,
             'id' => $transfer->id,
         ]);
-        $this->notifier->walletReceived($transfer);
-        $this->notifier->walletSent($transfer, answered: $key === null);
+        $this->tell($transfer, $this->notifier->walletReceived(...));
+        $this->tell($transfer, fn(WalletTransfer $made) => $this->notifier->walletSent($made, answered: $key === null));
 
         return $transfer;
+    }
+
+    /**
+     * Tells one of the two customers of a transfer that is made: a notice that fails is logged, never the request's
+     * failure — its money has moved. One whose customer's account was merged into another in that moment (Accounts\
+     * Services\AccountMerger took the transfer along) is told to the account that stays.
+     *
+     * @param \Closure(WalletTransfer): mixed $notice
+     */
+    private function tell(WalletTransfer $transfer, \Closure $notice): void
+    {
+        try {
+            try {
+                $notice($transfer);
+            } catch (QueryException|ModelNotFoundException $e) {
+                $now = WalletTransfer::query()->withoutGlobalScope(CurrentBot::SCOPE)->with(['sender', 'recipient'])->find($transfer->id);
+                if ($now === null || ($now->sender_id === $transfer->sender_id && $now->recipient_id === $transfer->recipient_id)) {
+                    throw $e;
+                }
+                $notice($now);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->error('Wallet transfer #{id} was made, but one of its customers was not told: {message}', ['id' => $transfer->id, 'message' => $e->getMessage(), 'exception' => $e]);
+        }
     }
 
     /**
@@ -280,10 +331,10 @@ final class WalletTransfers
         }
         [$min, $max] = $this->bounds();
         if (Money::compare($whole, $min) < 0) {
-            throw ValidationException::on('amount', sprintf(self::BELOW, Money::format($min)));
+            throw ValidationException::on('amount', sprintf(self::BELOW, self::money($min)));
         }
         if (Money::compare($whole, $max) > 0) {
-            throw ValidationException::on('amount', sprintf(self::ABOVE, Money::format($max)));
+            throw ValidationException::on('amount', sprintf(self::ABOVE, self::money($max)));
         }
 
         return Money::normalize($whole);
@@ -302,32 +353,29 @@ final class WalletTransfers
             return;
         }
 
-        $left = Money::subtract($cap, $this->sentToday($sender, lock: true));
+        $left = Money::subtract($cap, $this->sentToday($sender));
         if (Money::compare($amount, $left) > 0) {
             [$min] = $this->bounds();
             throw ValidationException::on('amount', Money::compare($left, $min) < 0
-                ? sprintf(self::DAILY_SPENT, Money::format($cap))
-                : sprintf(self::DAILY, Money::format($cap), Money::format($left)));
+                ? sprintf(self::DAILY_SPENT, self::money($cap))
+                : sprintf(self::DAILY, self::money($cap), self::money($left)));
         }
     }
 
-    /** What `$from` sent since today began on the shop's clock (a locking read under their row's lock, for the cap). */
-    private function sentToday(User $from, bool $lock = false): string
+    /** What `$from` sent since today began on the shop's clock. */
+    private function sentToday(User $from): string
     {
-        $today = WalletTransfer::query()
+        return Money::normalize((string) WalletTransfer::query()
             ->withoutGlobalScope(CurrentBot::SCOPE)
             ->where('sender_id', $from->id)
-            ->where('created_at', '>=', LocalTime::midnight());
-
-        return Money::normalize((string) ($lock ? $today->lockForUpdate() : $today)->sum('amount'));
+            ->where('created_at', '>=', LocalTime::midnight())
+            ->sum('amount'));
     }
 
     /** The transfer `$from` made with the website's key `$key`, if any. */
-    private function earlier(User $from, string $key, bool $lock = false): ?WalletTransfer
+    private function earlier(User $from, string $key): ?WalletTransfer
     {
-        $made = WalletTransfer::query()->withoutGlobalScope(CurrentBot::SCOPE)->with('recipient')->where('sender_id', $from->id)->where('request_key', $key);
-
-        return ($lock ? $made->lockForUpdate() : $made)->first();
+        return WalletTransfer::query()->withoutGlobalScope(CurrentBot::SCOPE)->with('recipient')->where('sender_id', $from->id)->where('request_key', $key)->first();
     }
 
     /**
@@ -379,12 +427,18 @@ final class WalletTransfers
     /** A wallet of `$balance` that cannot send: `$words` (TOO_LITTLE, SHORT) — IN_DEBT with its debt below zero. */
     private static function short(string $balance, string $words): string
     {
-        return Money::compare($balance, 0) < 0 ? sprintf(self::IN_DEBT, Money::format(Money::subtract(0, $balance))) : $words;
+        return Money::compare($balance, 0) < 0 ? sprintf(self::IN_DEBT, self::money(Money::subtract(0, $balance))) : $words;
     }
 
     /** NOT_CREDIT for an agent with credit, whose refusal would otherwise read as if the credit were short. */
     private static function notCredit(User $user): string
     {
         return Money::isPositive($user->credit()) ? self::NOT_CREDIT : '';
+    }
+
+    /** An amount in a refusal, in the style of the customer the work answers (CustomerPriceStyle): full Toman outside one. */
+    private static function money(string $toman): string
+    {
+        return CustomerPriceStyle::orCanonical()->format($toman);
     }
 }

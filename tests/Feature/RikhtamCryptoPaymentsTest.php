@@ -74,7 +74,7 @@ final class RikhtamCryptoPaymentsTest extends HttpTestCase
         $id = $this->rikhtam->onlyInvoice();
         self::assertSame("https://rikhtam.com/pay/{$id}", $result->payLink()->url);
         self::assertSame(['123456.00', null, null], [$result->payLink()->amount, $result->payLink()->fee, $result->payLink()->card], 'the order\'s own sum: the coin\'s is Rikhtam\'s page\'s to show');
-        self::assertEqualsWithDelta(time() + 60 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5, 'no end given before a coin is chosen: an hour');
+        self::assertSame(now()->addHour()->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp(), 'no end given before a coin is chosen: an hour');
 
         $payment = $result->payment()->refresh();
         $invoices = $this->service(OnlineInvoices::class);
@@ -97,7 +97,7 @@ final class RikhtamCryptoPaymentsTest extends HttpTestCase
         $id = $this->rikhtam->onlyInvoice();
 
         self::assertSame('usdt_trc20', $this->rikhtam->invoices[$id]['body']['coin']);
-        self::assertEqualsWithDelta(time() + 1800, $result->payLink()->expiresAt?->getTimestamp(), 5, 'the end Rikhtam gave, in Unix seconds');
+        self::assertSame(now()->addMinutes(30)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp(), 'the end Rikhtam gave, in Unix seconds');
         $kept = $result->payment()->refresh()->invoice;
         self::assertSame(['usdt_trc20', 'TXYZ1234567890abcdefghijklmnopqrs', '3.25', substr($id, 4)], [$kept['coin'], $kept['address'], $kept['coin_amount'], $kept['comment']]);
     }
@@ -112,14 +112,15 @@ final class RikhtamCryptoPaymentsTest extends HttpTestCase
 
     public function testThePageEndIsUnixSecondsOrTehransMomentWhileItLiesAheadElseAnHour(): void
     {
-        self::assertEqualsWithDelta(time() + 600, RikhtamGateway::until(time() + 600)->getTimestamp(), 1);
-        self::assertEqualsWithDelta(time() + 600, RikhtamGateway::until((string) (time() + 600))->getTimestamp(), 1);
+        $now = now()->getTimestamp();
+        self::assertSame($now + 600, RikhtamGateway::until($now + 600)->getTimestamp());
+        self::assertSame($now + 600, RikhtamGateway::until((string) ($now + 600))->getTimestamp());
         $tehran = now()->addMinutes(20)->setTimezone('Asia/Tehran')->format('Y-m-d H:i:s');
-        self::assertEqualsWithDelta(time() + 1200, RikhtamGateway::until($tehran)->getTimestamp(), 1, 'a moment with no zone is Tehran\'s');
-        self::assertEqualsWithDelta(time() + 1200, RikhtamGateway::until(gmdate('Y-m-d\TH:i:s\Z', time() + 1200))->getTimestamp(), 1, 'one naming its zone is read in it');
+        self::assertSame($now + 1200, RikhtamGateway::until($tehran)->getTimestamp(), 'a moment with no zone is Tehran\'s');
+        self::assertSame($now + 1200, RikhtamGateway::until(gmdate('Y-m-d\TH:i:s\Z', $now + 1200))->getTimestamp(), 'one naming its zone is read in it');
 
-        foreach ([null, '', 'soon', time() - 60, time() + 3 * 86400, '1700000000000'] as $misread) {
-            self::assertEqualsWithDelta(time() + 3600, RikhtamGateway::until($misread)->getTimestamp(), 5, 'past, too far or unreadable: an hour');
+        foreach ([null, '', 'soon', $now - 60, $now + 3 * 86400, '1700000000000'] as $misread) {
+            self::assertSame($now + 3600, RikhtamGateway::until($misread)->getTimestamp(), 'past, too far or unreadable: an hour');
         }
     }
 
@@ -173,7 +174,7 @@ final class RikhtamCryptoPaymentsTest extends HttpTestCase
         $id = $this->rikhtam->onlyInvoice();
         $payment->forceFill(['link_expires_at' => now()->subMinute()])->save();
 
-        $this->rikhtam->pick($id, 'usdt_ton', $until = time() + 1200);
+        $this->rikhtam->pick($id, 'usdt_ton', $until = now()->getTimestamp() + 1200);
         self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment), 'the shop\'s page closed, but the address Rikhtam gave still takes money');
         self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
         self::assertSame($until, $payment->link_expires_at?->getTimestamp(), 'its end is the page\'s now: the shop asks on, and keeps the order');

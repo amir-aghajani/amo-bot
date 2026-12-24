@@ -7,13 +7,14 @@ namespace App\Modules\Telegram\Texts;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Providers\Models\Server;
+use App\Support\Text;
 
 /**
  * Words of the shop's own that may carry a premium emoji — a plan's, a category's or a server's name, its leading emoji
- * the premium one the shop chose for it (`emoji_id`; a server's in its `meta`) — as a bot text's value: BotTexts fills it in by the text's kind, escaped with
- * its premium emoji kept in a text Telegram reads as HTML, as it is in a button (the API client sends a label's leading
- * premium emoji as the button's icon) or a popup (which shows it plain), set apart for a Persian line (inLine()). Its
- * `text` goes into a button's label as it is.
+ * the premium one the shop chose for it (`emoji_id`; a server's in its `meta`) — as a bot text's value. BotTexts fills
+ * it in by the text's kind: escaped, its premium emoji kept, in a text Telegram reads as HTML; as it is in a button (the
+ * API client sends a label's leading premium emoji as the button's icon) or a popup (which shows it plain); set apart
+ * for a Persian line (inLine()). Its `text` goes into a button's label as it is.
  *
  * The name itself stays plain everywhere — the panels, the mini app, the website, the reports —, its leading emoji the
  * plain one; only the bot draws it premium.
@@ -26,6 +27,9 @@ final readonly class PremiumText implements \Stringable
 
     /** A letter written left to right: one outside the right-to-left scripts (inLine()). */
     private const LEFT_TO_RIGHT = '/(?![\p{Arabic}\p{Hebrew}\p{Syriac}\p{Thaana}\p{Nko}])\p{L}/u';
+
+    /** A flag's letters (regional indicators): left to right, though no letter of a script (inLine()). */
+    private const FLAG = '/[\x{1F1E6}-\x{1F1FF}]/u';
 
     /** @param string $text Plain words, a premium emoji in them as PlainWording writes one */
     private function __construct(public string $text) {}
@@ -48,15 +52,36 @@ final readonly class PremiumText implements \Stringable
         return self::name($server->name, $server->emojiId());
     }
 
-    /** A name with its leading emoji as the premium emoji `$emojiId` names, when it has both; else as it is. */
+    /**
+     * A name with its leading emoji as the premium emoji `$emojiId` names, when it has both; else as it is — one kept that
+     * is no id (isId()) counts as none.
+     */
     public static function name(string $name, ?string $emojiId): self
     {
         $leading = self::leadingEmoji($name);
-        if ($emojiId === null || $leading === null) {
+        if (!self::isId($emojiId) || $leading === null) {
             return new self($name);
         }
 
-        return new self('<tg-emoji emoji-id="' . $emojiId . '">' . $leading . '</tg-emoji>' . substr($name, strlen($leading)));
+        return new self(self::tag($emojiId, $leading) . substr($name, strlen($leading)));
+    }
+
+    /**
+     * Whether `$id` is a premium emoji's id as Telegram reads one: a signed 64-bit number above zero, in ASCII digits,
+     * written without a leading zero. Any other makes Telegram refuse the whole message.
+     *
+     * @phpstan-assert-if-true =string $id
+     */
+    public static function isId(mixed $id): bool
+    {
+        // Read back as it was written: PHP holds a number past 64 bits to the most, which is another text.
+        return is_string($id) && preg_match('/^[1-9][0-9]{0,18}\z/', $id) === 1 && (string) (int) $id === $id;
+    }
+
+    /** A premium emoji's tag: the emoji `$id` names, `$emoji` (escaped where it is to be) the plain one it stands for. */
+    public static function tag(string $id, string $emoji): string
+    {
+        return '<tg-emoji emoji-id="' . $id . '">' . $emoji . '</tg-emoji>';
     }
 
     /** The emoji a name starts with — one as a reader sees it, its modifiers and joiners with it —, or null. */
@@ -89,7 +114,7 @@ final readonly class PremiumText implements \Stringable
         if ($id === null || $id === '') {
             return null;
         }
-        if (!is_string($id) || preg_match('/^\d{1,20}$/D', $id) !== 1) {
+        if (!self::isId($id)) {
             $errors['emoji_id'][] = self::ID_REFUSED;
 
             return null;
@@ -104,16 +129,19 @@ final readonly class PremiumText implements \Stringable
     }
 
     /**
-     * The words set apart for a line of the bot's (what BotTexts fills in): a name with a left-to-right letter in it goes
-     * between right-to-left marks. Telegram lays a line out in the direction of its first letter, and Persian digits count
-     * as numbers that follow the Latin letters before them: bare, «Atom — ۱۵ گیگابایت / …» is laid out left to right, its
-     * «۱۵» beside the name. The first mark keeps the line right to left when the name starts it, the last keeps what
-     * follows off the name. The first goes before a leading emoji: a flag's letters are left to right, and would set the
-     * line's direction — a premium one's too, wherever it is not lifted out as a button's icon: in a message, and wherever
-     * it shows plain (a message or a button sent plain). A premium one also takes a mark after itself and its spaces, so a
-     * button whose icon it becomes still starts with one (PlainWording::icon() sees through the mark before it). A name
-     * that starts left to right («Atom», «2X Pro») also takes a left-to-right mark on each side, inside those, to keep its
-     * own order (a bracket at its end included). A name without a left-to-right letter is left as it is.
+     * The words set apart for a line of the bot's (what BotTexts fills in). Telegram lays a line out in the direction of
+     * its first strong letter, and Persian digits count as numbers that follow the Latin letters before them: bare,
+     * «Atom — ۱۵ گیگابایت / … — ۸۸۰٬۰۰۰ تومان» is laid out left to right, its «۱۵» after the price. So words with a
+     * left-to-right letter go in an isolate (FSI … PDI): they keep their own order inside it (a bracket at their end
+     * included), and to the line around them they are one neutral piece — the line takes its direction from its own
+     * words, and what follows looks past them. A right-to-left mark (RLM) goes first, before a leading emoji: it keeps the
+     * line right to left where the name starts it, and a flag's letters are left to right — a flag before Persian words
+     * takes the mark too —, a premium one's as well wherever it is not lifted out as a button's icon (in a message, or a
+     * button sent plain). A premium one also takes a mark after itself and its spaces, so a button whose icon it becomes
+     * still starts with one (PlainWording::icon() sees through the mark before it).
+     *
+     * Never two LRM/RLM side by side: Telegram turns all but the last of such a run into a zero-width non-joiner (tdlib's
+     * replace_offending_characters()), so a mark in a run does nothing. The isolates pass as they are.
      */
     public function inLine(): string
     {
@@ -124,14 +152,15 @@ final readonly class PremiumText implements \Stringable
         $lead += strspn($this->text, ' ', $lead);
         $emoji = substr($this->text, 0, $lead);
         $words = substr($this->text, $lead);
-        if (preg_match(self::LEFT_TO_RIGHT, $words) !== 1) {
+        $latin = preg_match(self::LEFT_TO_RIGHT, $words) === 1;
+        if (!$latin && preg_match(self::FLAG, $emoji) !== 1) {
             return $this->text;
         }
 
         $opened = "\u{200F}" . $emoji . ($premium ? "\u{200F}" : '');
-        $rightToLeft = preg_match('/\p{L}/u', $words, $first) === 1 && preg_match(self::LEFT_TO_RIGHT, $first[0]) !== 1;
 
-        return $rightToLeft ? $opened . $words . "\u{200F}" : $opened . "\u{200E}" . $words . "\u{200E}\u{200F}";
+        // The isolate takes the place of the marks of direction the name carries.
+        return $latin ? $opened . Text::isolated(Text::undirected($words)) : $opened . $words;
     }
 
     /** The words as they are, a premium emoji's tag and all: what goes into a button's label. */

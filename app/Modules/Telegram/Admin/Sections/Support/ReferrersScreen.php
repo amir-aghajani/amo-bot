@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
+use App\Support\Money;
 
 /**
  * «🧲 معرف‌ها» (the referrals page's first section, GET /referrals/referrers): the customers whose link brought someone,
@@ -68,7 +71,7 @@ final class ReferrersScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'هنوز لینکی کسی را نیاورده است. اولین مشتری‌ای که با لینک دعوت یک نفر وارد ربات شود، معرفش این‌جا می‌آید.';
+        return 'هنوز لینکی کسی را نیاورده است. اولین مشتری‌ای که با لینک دعوت یک نفر وارد ربات شود، معرفش اینجا می‌آید.';
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -88,11 +91,11 @@ final class ReferrersScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $user = is_array($row['user'] ?? null) ? $row['user'] : null;
+        $user = Json::object($row, 'user');
         $earned = Words::figure($row['earned'] ?? null);
 
         return Button::to(
-            ((int) ($row['alerts'] ?? 0) > 0 ? '⚠️ ' : '') . Fmt::cut(Words::name($user), 24) . ' · ' . Fmt::number((int) ($row['referrals'] ?? 0)) . ' نفر' . ((float) $earned > 0 ? ' · ' . Fmt::plain(Fmt::money($earned)) : ''),
+            ((int) ($row['alerts'] ?? 0) > 0 ? '⚠️ ' : '') . Customer::short($user, 24) . ' · ' . Fmt::number((int) ($row['referrals'] ?? 0)) . ' نفر' . (Money::isPositive($earned) ? ' · ' . Fmt::plain(Fmt::money($earned)) : ''),
             ReferrerScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),

@@ -10,11 +10,14 @@ use App\Modules\Accounts\Http\CustomerAuthMiddleware;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Store\Contracts\Door;
 use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\MiniApps;
 use App\Modules\Store\Services\Websites;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceSurface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -25,7 +28,9 @@ use Slim\Routing\RouteContext;
 /**
  * The Store API's door: the store key in the address (`{store}`) names a shop's open website or its open Telegram mini
  * app — each has a key of its own —, and the request runs in that shop (CurrentBot) with the door attached (door()). A key
- * of neither is a 404, whatever the address under it.
+ * of neither is a 404, whatever the address under it. It answers a customer in the shop's web price style, either door
+ * alike (CustomerPriceStyle: PriceDisplay's «مینی‌اپ و وب‌سایت»), so a refusal worded deep in a service says an amount as
+ * the screen shows it; the admins' API under it reads full Toman (StaffMiddleware).
  *
  * Most of the API is the same through either door. What only one of them has is a route group behind WebsiteOnlyMiddleware
  * (the website's ways in, its captcha, its admins' API) or MiniAppOnlyMiddleware (the launch data's sign-in, the logo,
@@ -52,6 +57,7 @@ final class StoreMiddleware implements MiddlewareInterface
         private readonly MiniApps $miniApps,
         private readonly CustomerSessions $sessions,
         private readonly ResponseFactoryInterface $responses,
+        private readonly PriceDisplay $prices,
     ) {}
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
@@ -68,7 +74,10 @@ final class StoreMiddleware implements MiddlewareInterface
             return Json::error($this->responses->createResponse(), self::CLOSED, 404);
         }
 
-        return CurrentBot::run($door->shop(), static fn(): ResponseInterface => $handler->handle($request->withAttribute(self::ATTRIBUTE, $door)));
+        return CurrentBot::run($door->shop(), fn(): ResponseInterface => CustomerPriceStyle::run(
+            $this->prices->style(PriceSurface::Web),
+            static fn(): ResponseInterface => $handler->handle($request->withAttribute(self::ATTRIBUTE, $door)),
+        ));
     }
 
     /** The door of a request that passed this middleware: the website or the mini app its key opened. */

@@ -76,10 +76,10 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertStringNotContainsString('آخرین بررسی', $screen);
         self::assertStringContainsString('«' . PremiumTextsScreen::CHECK . '» را بزنید', $screen);
         self::assertStringContainsString(self::NAME . ': <b>' . Words::OFF . '</b>', $screen);
-        self::assertStringContainsString('پرمیوم شده: <b>۱ از ۱۰۰</b>', $screen);
+        self::assertStringContainsString('پرمیوم‌شده: <b>۱ از ۱۰۰</b>', $screen);
         self::assertStringContainsString('خاموش است: تا روشن نشود', $screen);
-        self::assertSame(PremiumTextsScreen::LOCKED, $this->button(Nav::to('txp', 'on', 1))['text'] ?? null, 'the switch says what it waits for');
-        self::assertNotNull($this->button(Nav::to('txp', 'chk')));
+        self::assertSame(PremiumTextsScreen::LOCKED, $this->windowButton(Nav::to('txp', 'on', 1))['text'] ?? null, 'the switch says what it waits for');
+        self::assertContains(Nav::to('txp', 'chk'), $this->windowButtons());
 
         $this->service(PremiumEmojiStatus::class)->record(false);
         $this->tapAs(Nav::to('txp'));
@@ -87,7 +87,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertStringContainsString('ربات: <b>⚠️ نمی‌تواند ایموجی پرمیوم بفرستد</b>', $screen, 'found unable');
         self::assertStringContainsString('آخرین بررسی: <b>', $screen);
         self::assertStringContainsString('⚠️ ' . PremiumTextsScreen::WHY, $screen, 'why, in plain words');
-        self::assertSame(PremiumTextsScreen::LOCKED, $this->button(Nav::to('txp', 'on', 1))['text'] ?? null);
+        self::assertSame(PremiumTextsScreen::LOCKED, $this->windowButton(Nav::to('txp', 'on', 1))['text'] ?? null);
 
         $this->service(PremiumEmojiStatus::class)->record(true);
         $this->tapAs(Nav::to('txp'));
@@ -95,7 +95,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertStringContainsString('ربات: <b>✅ می‌تواند ایموجی پرمیوم بفرستد</b>', $screen, 'found able');
         self::assertStringContainsString('آخرین بررسی: <b>', $screen);
         self::assertStringNotContainsString('⚠️ ' . PremiumTextsScreen::WHY, $screen, 'no warning');
-        self::assertSame(Words::turn(true, self::NAME), $this->button(Nav::to('txp', 'on', 1))['text'] ?? null);
+        self::assertSame(Words::turn(true, self::NAME), $this->windowButton(Nav::to('txp', 'on', 1))['text'] ?? null);
     }
 
     public function testTheListHasTheEmojiTheTextsCarryInTheApisOrderPagedWithWhereEachIs(): void
@@ -116,7 +116,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         $this->tapAs(Nav::to('txp'));
         $carried = count(array_filter($rows, static fn(array $row): bool => $row['texts'] + $row['menu'] > 0));
         self::assertStringContainsString('ایموجی‌های متن‌ها: <b>' . Fmt::number($carried) . '</b>', $this->lastSaid());
-        self::assertStringContainsString('پرمیوم شده: <b>۲ از ۱۰۰</b>', $this->lastSaid());
+        self::assertStringContainsString('پرمیوم‌شده: <b>۲ از ۱۰۰</b>', $this->lastSaid());
         self::assertContains(Nav::to(Screens::PAGE, 'show', 1, $pages), $this->offered());
         $this->assertFits();
 
@@ -157,15 +157,15 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         $page = $this->listPage('🦄');
 
         $this->tapAs(Nav::to('txp', 'page', $page));
-        self::assertSame('🦄', $this->button(Nav::to('txp', 'e', $unicorn, $page))['text'] ?? null, 'nothing swapped in: the emoji alone');
+        self::assertSame('🦄', $this->windowButton(Nav::to('txp', 'e', $unicorn, $page))['text'] ?? null, 'nothing swapped in: the emoji alone');
 
         $this->tapAs(Nav::to('txp', 'e', $unicorn, $page));
         $screen = $this->lastSaid();
         self::assertStringContainsString('<b>ایموجی 🦄</b>', $screen);
         self::assertStringContainsString('استفاده: <b>در ۱ متن</b>', $screen);
         self::assertStringContainsString('ایموجی پرمیوم: <b>ندارد</b>', $screen);
-        self::assertSame(PremiumTextsScreen::PICK, $this->button(Nav::to('txp', 'ch', $unicorn))['text'] ?? null);
-        self::assertNull($this->button(Nav::to('txp', 'un', $unicorn)), 'nothing to take off');
+        self::assertSame(PremiumTextsScreen::PICK, $this->windowButton(Nav::to('txp', 'ch', $unicorn))['text'] ?? null);
+        self::assertNotContains(Nav::to('txp', 'un', $unicorn), $this->windowButtons(), 'nothing to take off');
         self::assertContains(Nav::to('txp', 'page', $page), $this->offered(), 'back to the page it was opened from');
 
         // Picked from the library.
@@ -178,12 +178,12 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertSame(['enabled' => false, 'items' => [['emoji' => '🦄', 'emoji_id' => '111']]], $this->stored());
         self::assertSame('✅ ایموجی پرمیوم 🦄 ذخیره شد', $this->popup());
         self::assertStringContainsString('ایموجی پرمیوم: <b><tg-emoji emoji-id="111">🦄</tg-emoji></b>', $this->lastSaid());
-        self::assertSame(PremiumTextsScreen::CHANGE, $this->button(Nav::to('txp', 'ch', $unicorn))['text'] ?? null);
-        $remove = $this->button(Nav::to('txp', 'un', $unicorn));
+        self::assertSame(PremiumTextsScreen::CHANGE, $this->windowButton(Nav::to('txp', 'ch', $unicorn))['text'] ?? null);
+        $remove = $this->windowButton(Nav::to('txp', 'un', $unicorn));
         self::assertSame([PremiumTextsScreen::UNSWAP, 'danger'], [$remove['text'] ?? null, $remove['style'] ?? null]);
 
         $this->tapAs(Nav::to('txp', 'page', $page));
-        self::assertSame('🦄 ' . PremiumTextsScreen::SWAPPED, $this->button(Nav::to('txp', 'e', $unicorn, $page))['text'] ?? null, 'marked on the list');
+        self::assertSame('🦄 ' . PremiumTextsScreen::SWAPPED, $this->windowButton(Nav::to('txp', 'e', $unicorn, $page))['text'] ?? null, 'marked on the list');
 
         // Changed: a premium emoji standing for another plain emoji is not offered; its item keeps its place.
         $this->service(EmojiMap::class)->save(['items' => [['emoji' => '🦄', 'emoji_id' => '111'], ['emoji' => '🦉', 'emoji_id' => '333']]]);
@@ -210,12 +210,12 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         $this->tapAs(Nav::to('txp', 'un', $unicorn));
         self::assertStringContainsString('❓ ایموجی پرمیوم این ایموجی برداشته شود؟', $this->lastSaid());
         self::assertStringContainsString('🦄 ← <tg-emoji emoji-id="222">🦄</tg-emoji>', $this->lastSaid());
-        $yes = $this->button(Nav::to('txp', 'und', $unicorn));
+        $yes = $this->windowButton(Nav::to('txp', 'und', $unicorn, self::mark('222')));
         self::assertSame([Words::yes('برداشته شود', '🗑'), 'danger'], [$yes['text'] ?? null, $yes['style'] ?? null]);
         self::assertContains(Nav::to('txp', 'e', $unicorn), $this->offered(), '«✖️ انصراف»: its page');
         self::assertCount(2, $this->stored()['items']);
         $this->service(EmojiMap::class)->save(['items' => [['emoji' => '🦉', 'emoji_id' => '333'], ['emoji' => '🦄', 'emoji_id' => '222']]]);
-        $this->tapAs(Nav::to('txp', 'und', $unicorn));
+        $this->tapAs(Nav::to('txp', 'und', $unicorn, self::mark('222')));
         self::assertSame(['enabled' => false, 'items' => [['emoji' => '🦉', 'emoji_id' => '333']]], $this->stored());
         self::assertSame('🗑 ایموجی پرمیوم 🦄 برداشته شد', $this->popup());
         self::assertStringContainsString('ایموجی پرمیوم: <b>ندارد</b>', $this->lastSaid(), 'still carried: its page');
@@ -229,7 +229,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertCount(1, $this->stored()['items']);
 
         // One no text carries, taken off: the list, which has it no more.
-        $this->tapAs(Nav::to('txp', 'und', PremiumTextsScreen::token('🦉')));
+        $this->tapAs(Nav::to('txp', 'und', PremiumTextsScreen::token('🦉'), self::mark('333')));
         self::assertSame(['enabled' => false, 'items' => []], $this->stored());
         self::assertSame('🗑 ایموجی پرمیوم 🦉 برداشته شد', $this->popup());
         self::assertStringContainsString('<b>' . PremiumTextsScreen::TITLE . '</b>', $this->lastSaid());
@@ -380,11 +380,11 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertSame(['enabled' => true, 'items' => [['emoji' => '✅', 'emoji_id' => '111']]], $this->stored(), 'on, the map as it was');
         self::assertSame('✅ ' . self::NAME . ' روشن شد', $this->popup());
         self::assertStringContainsString(self::NAME . ': <b>' . Words::ON . '</b>', $this->lastSaid());
-        self::assertSame(Words::turn(false, self::NAME), $this->button(Nav::to('txp', 'on', 0))['text'] ?? null);
+        self::assertSame(Words::turn(false, self::NAME), $this->windowButton(Nav::to('txp', 'on', 0))['text'] ?? null);
 
         $this->tapAs(Nav::to('txp', 'on', 1));
         self::assertTrue($this->stored()['enabled'], 'an older window\'s «on» never turns it off');
-        self::assertSame(self::NAME . ' همین حالا روشن است', $this->popup());
+        self::assertSame('«' . self::NAME . '» از قبل روشن است', $this->popup());
 
         $this->tapAs(Nav::to('txp', 'on', 0));
         self::assertSame(['enabled' => false, 'items' => [['emoji' => '✅', 'emoji_id' => '111']]], $this->stored());
@@ -402,12 +402,12 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         $this->tapAs(Nav::to('txp'));
         self::assertStringContainsString(self::NAME . ': <b>' . Words::ON . '</b>', $this->lastSaid());
         self::assertStringContainsString('⚠️ ' . PremiumTextsScreen::WHY, $this->lastSaid(), 'customers see plain emoji meanwhile');
-        self::assertSame(Words::turn(false, self::NAME), $this->button(Nav::to('txp', 'on', 0))['text'] ?? null, 'and it may be turned off');
+        self::assertSame(Words::turn(false, self::NAME), $this->windowButton(Nav::to('txp', 'on', 0))['text'] ?? null, 'and it may be turned off');
 
         $this->tapAs(Nav::to('txp', 'to', PremiumTextsScreen::token('🦄'), '333'));
         self::assertSame(['enabled' => true, 'items' => [['emoji' => '✅', 'emoji_id' => '111'], ['emoji' => '❤️', 'emoji_id' => '222'], ['emoji' => '🦄', 'emoji_id' => '333']]], $this->stored(), 'the list alone sent: still on');
 
-        $this->tapAs(Nav::to('txp', 'und', PremiumTextsScreen::token('✅')));
+        $this->tapAs(Nav::to('txp', 'und', PremiumTextsScreen::token('✅'), self::mark('111')));
         self::assertSame(['enabled' => true, 'items' => [['emoji' => '❤️', 'emoji_id' => '222'], ['emoji' => '🦄', 'emoji_id' => '333']]], $this->stored());
     }
 
@@ -462,7 +462,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         }
 
         $this->tapAs(Nav::to('txp'));
-        self::assertSame(PremiumTextsScreen::OTHER, $this->button(Nav::to('txp', 'add'))['text'] ?? null);
+        self::assertSame(PremiumTextsScreen::OTHER, $this->windowButton(Nav::to('txp', 'add'))['text'] ?? null);
 
         $this->tapAs(Nav::to('txp', 'add'));
         self::assertStringContainsString('<b>' . PremiumTextsScreen::OTHER . '</b>', $this->lastSaid());
@@ -474,7 +474,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
 
         $this->tapAs(Nav::to('txp', 'add', 2));
         self::assertNotContains(Nav::to('txp', 'pk', '1030'), $this->offered());
-        self::assertSame('۳۰ 🔥', $this->button(Nav::to('txp', 'pk', '1001'))['text'] ?? null, 'numbered as it is drawn');
+        self::assertSame('۳۰ 🔥', $this->windowButton(Nav::to('txp', 'pk', '1001'))['text'] ?? null, 'numbered as it is drawn');
         self::assertStringContainsString('۳۰ <tg-emoji emoji-id="1001">🔥</tg-emoji>', $this->lastSaid());
 
         $this->tapAs(Nav::to('txp', 'pk', '1001'));
@@ -482,7 +482,7 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         self::assertStringContainsString('✍️ ایموجی معمولی', $question);
         self::assertStringContainsString(Words::CURRENT . ': <code>🔥</code>', $question, 'its own plain emoji, the value now');
         self::assertStringContainsString('<tg-emoji emoji-id="1001">🔥</tg-emoji>', $question);
-        self::assertSame('✔️ همین 🔥 بماند', $this->button(Nav::to('txp', 'keep', '1001'))['text'] ?? null);
+        self::assertSame('✔️ همین 🔥 بماند', $this->windowButton(Nav::to('txp', 'keep', '1001'))['text'] ?? null);
         self::assertSame(Admin::INPUT, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'waiting for the plain emoji');
 
         // Its own kept, at a tap: its page.
@@ -624,22 +624,6 @@ final class BotAreaPremiumTextsTest extends BotTestCase
         foreach ($this->calls() as $index => $method) {
             if ($method === 'sendMessage' && str_contains($this->params($index)['text'] ?? '', self::PROBE)) {
                 return $index;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The window's button whose data is `$data` — its label and colour —, as the bot last drew it; null for none.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function button(string $data): ?array
-    {
-        foreach (array_merge(...$this->inlineKeyboard($this->windowCall())) as $button) {
-            if (($button['callback_data'] ?? null) === $data) {
-                return $button;
             }
         }
 

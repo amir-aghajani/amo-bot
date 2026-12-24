@@ -2,24 +2,30 @@ import { useState } from 'react'
 import { keepPreviousData, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { CreditCard, Globe, Plus, Wallet, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router'
+import { CURRENCY_NAMES, currencyAmount, formatPrice, methodAsks, priceBalance } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
+import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
 import { tap } from '@/apps/app/telegram/haptics'
+import { FieldError } from '@/apps/app/ui/fields'
 import { Section } from '@/apps/app/ui/section'
-import { ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { FirstRead, Notice, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { ACCENT_FILL } from '@/apps/app/ui/visuals'
 import type { GatewayKind, OwnOrderType, StorePaymentMethod, StorePaymentMethodsResponse, StoreWalletResponse } from '@/lib/api-types'
-import { amountDraft, formatBalance, formatMoney } from '@/lib/format'
+import { amountDraft } from '@/lib/format'
+import { subtractAmounts } from '@/lib/money'
 
 /*
  * How the customer pays an order: the ways the shop takes for that kind of order at its price (`GET /payment-methods`,
  * in the bot's order), each with what it means — the wallet with its balance and whether it covers the price (what it
  * can spend, `GET /wallet`: an agent's credit in it; a way to top it up when it falls short), a card transfer and its
- * receipt, an online gateway's page. The first way that can pay is picked until the customer picks another. Every
- * ordering screen uses the same choice: `usePaymentChoice(kind, amount)` reads it, <PaymentMethods> draws it, and
- * `method` is what the order sends.
+ * receipt, an online gateway's page — and a way whose gateway asks in another currency than Toman (NOWPayments' dollars)
+ * what it asks there for this order, «5.00 USD» (lib/prices' methodAsks(): the order's price as written exactly in that
+ * currency, `priced`, else the Toman converted), or — no amount yet, or the order's `priced` not known (an extra's
+ * amount typed under a discount: the pay screen says it) — the currency it asks in. The first way
+ * that can pay is picked until the customer picks another. Every ordering screen uses the same choice:
+ * `usePaymentChoice(kind, amount, priced)` reads it, <PaymentMethods> draws it, and `method` is what the order sends.
  */
 
 /** The kinds of order a way to pay is asked for (`?for=`). */
@@ -28,6 +34,11 @@ type PaymentKind = OwnOrderType | 'wallet_topup'
 interface PaymentChoice {
   /** The amount to pay, as `usePaymentChoice` was given it. */
   amount: string | null | undefined
+  /**
+   * What that amount comes to where its price is written exactly in other currencies (`priced`), by code — `{}` known
+   * to be none —; undefined while it is not known (lib/prices' methodAsks()).
+   */
+  priced: Readonly<Record<string, string>> | undefined
   methods: UseQueryResult<StorePaymentMethodsResponse>
   /** The ways offered for this amount (the last answer's while the next is read). */
   list: StorePaymentMethod[]
@@ -52,9 +63,11 @@ interface PaymentChoice {
  * pick. A free order (0) is asked at 0: every way switched on (or on the customer's allow list), whatever its bounds and
  * the customer's block list or account age — the shop settles it with nothing taken. `null`: every way of the kind the
  * customer may use, whatever its bounds (an amount not chosen yet); `undefined`: the order is not priced yet, and
- * nothing is read.
+ * nothing is read. `priced` is what the amount comes to in the currencies its price is written exactly in (a plan's, a
+ * quote's `priced`; `{}` for none, as a top-up's): a way asked in one of them asks that. Left undefined — not known —, a
+ * way in another currency says only which (methodAsks()).
  */
-export function usePaymentChoice(kind: PaymentKind, amount: string | null | undefined): PaymentChoice {
+export function usePaymentChoice(kind: PaymentKind, amount: string | null | undefined, priced: Readonly<Record<string, string>> | undefined): PaymentChoice {
   const asked = amount === null || amount === undefined ? null : amountDraft(amount)
   const methods = useQuery({
     queryKey: [...keys.paymentMethods, kind, asked],
@@ -71,7 +84,7 @@ export function usePaymentChoice(kind: PaymentKind, amount: string | null | unde
 
   const free = list.find((candidate) => candidate.kind !== 'manual') ?? list[0] ?? null
 
-  return { amount, methods, list, wallet: wallet.data ?? null, method, free, ready: methods.isSuccess && !methods.isPlaceholderData, covers, choose: setChosen }
+  return { amount, priced, methods, list, wallet: wallet.data ?? null, method, free, ready: methods.data !== undefined && !methods.isPlaceholderData, covers, choose: setChosen }
 }
 
 /** Each kind of way: its icon, its square's colour and what it means. */
@@ -97,21 +110,18 @@ interface PaymentMethodsProps {
 export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
   const { methods, list, wallet, method, amount } = choice
   const autoConfirmed = useShop().data?.shop.card_auto_confirmed === true
+  const style = useShownPriceStyle()
 
-  if (methods.isPending) {
+  // A read again that failed leaves the ways already read: the shop judges the one picked all the same.
+  if (methods.data === undefined) {
     return (
       <Section title="روش پرداخت">
-        <div className="flex flex-col gap-3 p-4" role="status" aria-label="در حال بارگذاری">
-          <Skeleton className="rounded-control h-10" />
-          <Skeleton className="rounded-control h-10" />
-        </div>
-      </Section>
-    )
-  }
-  if (methods.isError) {
-    return (
-      <Section title="روش پرداخت">
-        <ErrorView error={methods.error} retry={() => void methods.refetch()} />
+        <FirstRead of={methods}>
+          <div className="flex flex-col gap-3 p-4" role="status" aria-label="در حال بارگذاری">
+            <Skeleton className="rounded-control h-10" />
+            <Skeleton className="rounded-control h-10" />
+          </div>
+        </FirstRead>
       </Section>
     )
   }
@@ -120,12 +130,8 @@ export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
   if (list.length === 0) {
     return (
       <>
-        {error !== undefined && (
-          <div role="alert">
-            <Notice tone="danger">{error}</Notice>
-          </div>
-        )}
-        <Notice tone="warning">الان روش پرداختی برای این سفارش نیست؛ مبلغ دیگری را امتحان کنید یا با پشتیبانی تماس بگیرید.</Notice>
+        {error !== undefined && <Refusal>{error}</Refusal>}
+        <Notice tone="warning">الان روش پرداختی برای این سفارش نیست؛ مبلغ دیگری را امتحان کنید یا به پشتیبانی پیام بدهید.</Notice>
       </>
     )
   }
@@ -139,33 +145,41 @@ export function PaymentMethods({ choice, error }: PaymentMethodsProps) {
         onChange={choice.choose}
         options={list.map((option) => {
           const { icon, tint, text } = option.kind === null ? UNKNOWN : KINDS[option.kind]
-          const short = !choice.covers(option) && wallet !== null && typeof amount === 'string' ? Number(amount) - Number(wallet.spendable) : null
+          const short = !choice.covers(option) && wallet !== null && typeof amount === 'string' ? subtractAmounts(amount, wallet.spendable) : null
+          // Its gateway asked in another currency: what it asks there, at the row's end — or, no amount known yet, in what.
+          const asks = methodAsks(option, choice.priced)
+          const foreign = option.currency === 'IRT' ? null : CURRENCY_NAMES[option.currency]
+          const said = option.kind === 'instant' && wallet !== null ? `موجودی: ${priceBalance(wallet.balance, style)}` : option.kind === 'manual' && autoConfirmed ? AUTO_CONFIRMED : text
 
           return {
             value: option.id,
             title: <span className="block truncate">{option.label}</span>,
-            detail: option.kind === 'instant' && wallet !== null ? `موجودی: ${formatBalance(wallet.balance)}` : option.kind === 'manual' && autoConfirmed ? AUTO_CONFIRMED : text,
+            detail: foreign !== null && asks === null ? `${said} به ${foreign}` : said,
             icon,
             tint,
+            end:
+              asks === null ? undefined : (
+                <bdi dir="ltr" className="font-medium">
+                  {currencyAmount(asks, option.currency)}
+                </bdi>
+              ),
             disabled: short !== null,
             below: short !== null && <Shortfall short={short} />,
           }
         })}
       />
-      {error !== undefined && (
-        <p className="px-4 pb-3 text-caption text-danger" role="alert">
-          {error}
-        </p>
-      )}
+      {error !== undefined && <FieldError className="pb-3">{error}</FieldError>}
     </Section>
   )
 }
 
 /** Under a wallet that does not cover the amount — from where its row's words start (60px) —: by how much, and the way to top it up. */
-function Shortfall({ short }: { short: number }) {
+function Shortfall({ short }: { short: string }) {
+  const style = useShownPriceStyle()
+
   return (
     <div className="flex items-center justify-between gap-3 ps-15 pe-4 pb-3">
-      <span className="text-footnote text-danger">موجودی کافی نیست؛ {formatMoney(short)} کم است.</span>
+      <span className="text-footnote text-danger">موجودی کافی نیست؛ {formatPrice(short, style)} کم است.</span>
       <Link
         to="/wallet/top-up"
         onClick={() => tap()}

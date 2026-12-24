@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
+use App\Support\Money;
 
 /**
  * «🙋 زیرمجموعه‌ها» (GET /referrals/invitees): the customers who came through a link, ordered by when they came or what
@@ -87,7 +90,7 @@ final class InviteesScreen extends ListScreen
     {
         return $this->referrer > 0
             ? 'این معرف هنوز کسی را نیاورده است.'
-            : 'هنوز کسی با لینک دعوت نیامده است. کسی که اولین بار با لینک دعوت یک نفر وارد ربات شود، این‌جا می‌آید.';
+            : 'هنوز کسی با لینک دعوت نیامده است. کسی که اولین بار با لینک دعوت یک نفر وارد ربات شود، اینجا می‌آید.';
     }
 
     protected function summary(array $meta): array
@@ -115,12 +118,12 @@ final class InviteesScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $user = is_array($row['user'] ?? null) ? $row['user'] : null;
-        $referrer = is_array($row['referrer'] ?? null) ? $row['referrer'] : null;
+        $user = Json::object($row, 'user');
+        $referrer = Json::object($row, 'referrer');
         $earned = Words::figure($row['earned'] ?? null);
 
         return Button::to(
-            Fmt::cut(Words::name($user), 16) . ($referrer !== null && $this->referrer === 0 ? ' · معرف: ' . Fmt::cut(Words::name($referrer), 16) : '') . ((float) $earned > 0 ? ' · ' . Fmt::plain(Fmt::money($earned)) : ''),
+            Customer::short($user, 16) . ($referrer !== null && $this->referrer === 0 ? ' · معرف: ' . Customer::short($referrer, 16) : '') . (Money::isPositive($earned) ? ' · ' . Fmt::plain(Fmt::money($earned)) : ''),
             InviteeScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),

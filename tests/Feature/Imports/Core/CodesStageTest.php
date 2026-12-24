@@ -8,7 +8,11 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Discounts\Enums\DiscountType;
 use App\Modules\Discounts\Models\DiscountCode;
+use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Imports\Choices;
+use App\Modules\Imports\Contracts\Migrator;
+use App\Modules\Imports\Migrators\Faoxima\FaoximaMigrator;
+use App\Modules\Imports\Migrators\MirzaBot\MirzaBotMigrator;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedDiscountCode;
 use App\Modules\Imports\Records\ImportedGiftCode;
@@ -18,6 +22,8 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Rewards\Enums\GiftCodeKind;
 use App\Modules\Rewards\Models\GiftCode;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Fakes\ArrayStaged;
 use Tests\Fakes\FakeMigrator;
 
 /**
@@ -118,6 +124,94 @@ final class CodesStageTest extends ImportTestCase
         self::assertFalse(DiscountCode::query()->where('code', 'FREE')->value('enabled'), 'off as it was');
         self::assertSame([['d3', 'code_taken'], ['d4', 'refused']], array_map(static fn(array $row): array => [$row['key'], $row['reason']], self::problemRows($import)));
         self::assertSame(['used_up' => 1, 'expired' => 1, 'code_taken' => 1, 'refused' => 1], array_column($this->imports()->present($import)['problems']['by_reason'], 'count', 'reason'));
+    }
+
+    /** What a code is worth, when it is no percent or amount a code may be: the code is refused and named, never made at another worth. */
+    public function testACodeWorthWhatNoCodeMayBeIsNamedNotMade(): void
+    {
+        $worths = [['percent', '150'], ['percent', '0'], ['percent', '-10'], ['percent', 'ده'], ['percent', '1,5'], ['percent', ''], ['fixed', '0'], ['fixed', '-5000'], ['fixed', '50000x'], ['fixed', '99999999999']];
+        foreach ($worths as $i => [$type, $value]) {
+            $this->migrator->discountCodes[] = new ImportedDiscountCode("d{$i}", "CODE{$i}", $type, $value);
+        }
+        foreach (['-50000', 'پنجاه هزار', '50,00', '', '99999999999'] as $i => $amount) {
+            $this->migrator->giftCodes[] = new ImportedGiftCode("g{$i}", "GIFT{$i}", $amount);
+        }
+
+        $import = $this->importAll();
+
+        self::assertSame([0, 0], [DiscountCode::query()->count(), GiftCode::query()->count()]);
+        $named = array_map(static fn(array $row): array => [$row['key'], $row['reason']], self::problemRows($import));
+        self::assertSame([...array_map(static fn(int $i): array => ["d{$i}", 'refused'], array_keys($worths)), ...array_map(static fn(int $i): array => ["g{$i}", 'refused'], range(0, 4))], $named);
+    }
+
+    public function testAFractionOfAWorthIsCutAndUsesPastTheMostAreHeldToIt(): void
+    {
+        $this->migrator->discountCodes = [new ImportedDiscountCode('d1', 'CUT', 'percent', '10.9', usesLeft: PHP_INT_MAX, perUser: PHP_INT_MAX)];
+        $this->migrator->giftCodes = [new ImportedGiftCode('g1', 'CUTGIFT', '50000.9')];
+
+        $this->importAll();
+
+        $code = DiscountCode::query()->sole();
+        self::assertSame(['10.00', DiscountCodes::USES_MAX, DiscountCodes::USES_MAX], [$code->value, $code->max_uses, $code->per_user]);
+        self::assertSame('50000.00', GiftCode::query()->sole()->amount);
+    }
+
+    public function testACodeOfFaoximaWithAnUnreadableLimitIsNeverMadeWithoutOne(): void
+    {
+        $staged = new ArrayStaged([
+            'DiscountSell' => [['codeDiscount' => 'ODD', 'price' => '10', 'limitDiscount' => '1,5', 'usedDiscount' => '0', 'agent' => 'allusers', 'section' => 'all', 'status' => 'active']],
+            'Discount' => [['code' => 'ODDGIFT', 'price' => '50000', 'limituse' => '1', 'limitused' => '1x', 'status' => 'active']],
+        ]);
+        $this->migrator->discountCodes = array_values(iterator_to_array((new FaoximaMigrator())->discountCodes($staged)));
+        $this->migrator->giftCodes = array_values(iterator_to_array((new FaoximaMigrator())->giftCodes($staged)));
+
+        $import = $this->importAll();
+
+        self::assertSame([0, 0], [DiscountCode::query()->count(), GiftCode::query()->count()]);
+        self::assertSame([['ODD', 'unreadable'], ['ODDGIFT', 'unreadable']], array_map(static fn(array $row): array => [$row['key'], $row['reason']], self::problemRows($import)));
+    }
+
+    /** A row without its code is counted in the review and named by its row's number, in both bots: nothing vanishes unnamed. */
+    #[TestWith([FaoximaMigrator::class, 'DiscountSell', 'Discount'])]
+    #[TestWith([MirzaBotMigrator::class, 'discountsell', 'discount'])]
+    public function testACodeWithoutItsCodeIsNamedByItsRow(string $class, string $discounts, string $gifts): void
+    {
+        $migrator = new $class();
+        self::assertInstanceOf(Migrator::class, $migrator);
+        $staged = new ArrayStaged([
+            $discounts => [['id' => '7', 'codeDiscount' => '', 'price' => '10'], ['id' => '8', 'codeDiscount' => 'none', 'price' => '10'], ['codeDiscount' => null, 'price' => '10']],
+            $gifts => [['id' => '4', 'code' => ' ', 'price' => '50000', 'limituse' => '1', 'limitused' => '0', 'status' => 'active']],
+        ]);
+        $this->migrator->discountCodes = array_values(iterator_to_array($migrator->discountCodes($staged)));
+        $this->migrator->giftCodes = array_values(iterator_to_array($migrator->giftCodes($staged)));
+
+        self::assertSame([3, 1], [$migrator->survey($staged)->counts['discount_codes'], $migrator->survey($staged)->counts['gift_codes']]);
+        $import = $this->importAll();
+
+        self::assertSame([0, 0], [DiscountCode::query()->count(), GiftCode::query()->count()]);
+        self::assertSame([['#7', 'unreadable'], ['#8', 'unreadable'], ['#3', 'unreadable'], ['#4', 'unreadable']], array_map(static fn(array $row): array => [$row['key'], $row['reason']], self::problemRows($import)));
+    }
+
+    public function testACodeWhoseLimitsCannotBeReadStaysBehindAndIsNamed(): void
+    {
+        $this->migrator->discountCodes = [
+            new ImportedDiscountCode('d1', 'ODD', 'percent', '10', readable: false),
+            new ImportedDiscountCode('d2', 'ODDNONE', 'percent', '10', usesLeft: 0, readable: false),
+            new ImportedDiscountCode('d3', 'ODDPAST', 'percent', '10', endsAt: new \DateTimeImmutable('2026-01-01'), readable: false),
+        ];
+        $this->migrator->giftCodes = [
+            new ImportedGiftCode('g1', 'ODDGIFT', '50000', readable: false),
+            new ImportedGiftCode('g2', 'ODDOFF', '50000', enabled: false, readable: false),
+        ];
+
+        $import = $this->importAll();
+
+        self::assertSame([0, 0], [DiscountCode::query()->count(), GiftCode::query()->count()]);
+        self::assertSame([
+            ['d1', 'unreadable', "\u{2068}ODD\u{2069}"],
+            ['d2', 'unreadable', "\u{2068}ODDNONE\u{2069}"],
+            ['g1', 'unreadable', "\u{2068}ODDGIFT\u{2069} — ۵۰٬۰۰۰ تومان"],
+        ], array_map(static fn(array $row): array => [$row['key'], $row['reason'], $row['detail']], self::problemRows($import)), 'one past its end or switched off would not have come either way: only counted');
     }
 
     public function testAGiftCodeWithOneUseLeftBecomesOneOfTheShopsWalletCodes(): void

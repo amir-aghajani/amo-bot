@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react'
+import { useAppActive } from '@/apps/app/telegram/active'
+import { reducedMotion } from '@/apps/app/ui/reveal'
 
 /*
  * A row of full-width slides that snaps as the finger leaves it, moving on by itself every few seconds — never while a
@@ -9,11 +11,6 @@ import { useCallback, useEffect, useRef, useState, type FocusEvent } from 'react
 
 /** How long a slide stays before the next. */
 const DWELL_MS = 5_000
-
-/** Whether the device asks for less motion. */
-function reducedMotion(): boolean {
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
 
 /** The slide whose middle is nearest the track's. */
 function nearest(track: HTMLElement): number {
@@ -38,7 +35,7 @@ export function useCarousel(count: number) {
   const [at, setAt] = useState(0)
   const [held, setHeld] = useState(false)
   const [focused, setFocused] = useState(false)
-  const [hidden, setHidden] = useState(() => document.hidden)
+  const active = useAppActive()
   const [still] = useState(reducedMotion)
   const frame = useRef(0)
   const index = Math.min(at, Math.max(0, count - 1))
@@ -57,22 +54,15 @@ export function useCarousel(count: number) {
     [still],
   )
 
-  useEffect(() => {
-    const seen = () => setHidden(document.hidden)
-    document.addEventListener('visibilitychange', seen)
-
-    return () => document.removeEventListener('visibilitychange', seen)
-  }, [])
-
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
 
   // On by itself: a new slide (by itself or by the finger) starts the wait afresh.
   useEffect(() => {
-    if (count < 2 || held || focused || hidden || still) return
+    if (count < 2 || held || focused || !active || still) return
     const timer = setTimeout(() => go((index + 1) % count), DWELL_MS)
 
     return () => clearTimeout(timer)
-  }, [count, held, focused, hidden, still, index, go])
+  }, [count, held, focused, active, still, index, go])
 
   /** What the track listens to: its scroll (which slide is in view), and a finger or a pointer on it. */
   const handlers = {
@@ -85,6 +75,7 @@ export function useCarousel(count: number) {
     onPointerDown: () => setHeld(true),
     onPointerUp: () => setHeld(false),
     onTouchEnd: () => setHeld(false),
+    onTouchCancel: () => setHeld(false),
     onMouseLeave: () => setHeld(false),
   }
 

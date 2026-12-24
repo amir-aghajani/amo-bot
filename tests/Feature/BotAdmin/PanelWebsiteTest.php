@@ -9,6 +9,7 @@ use App\Modules\Store\Services\Websites;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use Tests\BotTestCase;
 
@@ -54,11 +55,66 @@ final class PanelWebsiteTest extends BotTestCase
         $key = $this->site()->key;
         self::assertStringContainsString($key, $this->said()[0], 'the store key to hand over');
         $this->tapAs(Nav::to('wsc', 'key'));
-        self::assertContains(Nav::to('wsc', 'rekey'), $this->callbacks(0), 'asked first');
-        self::assertSame($key, $this->site()->key);
-        $this->tapAs(Nav::to('wsc', 'rekey'));
-        self::assertNotSame($key, $this->site()->key, 'a new key');
-        self::assertStringContainsString($this->site()->key, $this->said()[0]);
+        $yes = $this->marked(Nav::to('wsc', 'rekey'));
+        self::assertSame($key, $this->site()->key, 'asked first');
+        $this->send($this->tap($yes, chat: self::OWNER, message: ['message_id' => 41]));
+        self::assertStringContainsString(Words::OLD_WINDOW, $this->lastSaid());
+        self::assertSame($key, $this->site()->key, 'its very yes, in a message left from before: no new key');
+        $this->tapAs($yes);
+        $new = $this->site()->key;
+        self::assertNotSame($key, $new, 'a new key');
+        self::assertStringContainsString($new, $this->said()[0]);
+        $this->tapAs($yes);
+        self::assertSame($new, $this->site()->key, 'tapped twice, one new key: the address handed over still works');
+    }
+
+    /** Two of them at the same question: the second yes is of a key gone since, and the one the first handed over stays. */
+    public function testAKeyRenewedByAnotherAdminMeanwhileIsNotRenewedAgain(): void
+    {
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $this->tapAs(Nav::to('wsc', 'key'));
+        $owners = $this->marked(Nav::to('wsc', 'rekey'));
+        $this->send($this->tap(Nav::to('wsc', 'key'), chat: 7100));
+        $this->send($this->tap($this->marked(Nav::to('wsc', 'rekey')), chat: 7100));
+        $new = $this->site()->key;
+
+        $this->tapAs($owners);
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
+        self::assertSame($new, $this->site()->key);
+        self::assertStringContainsString($new, $this->lastSaid(), 'the key in force');
+    }
+
+    /** What is no web address a browser's request comes from is asked again: another scheme, a login in it, two lines. */
+    public function testWhatIsNoWebAddressIsAskedAgain(): void
+    {
+        $this->tapAs(Nav::to('wsc', 'e', 'url'));
+        foreach (['shop.example', 'javascript:alert(1)', 'ftp://shop.example', 'https://', 'https://root:s3cret@shop.example', "https://shop.example\nhttps://evil.example", 'https://shop.example/?a=1', 'https://shop.example/' . str_repeat('a', 255)] as $typed) {
+            $this->sayAs($typed);
+            self::assertStringContainsString('⚠️', $this->lastSaid(), $typed);
+            self::assertStringContainsString('✍️', $this->lastSaid(), "{$typed}: asked again");
+            self::assertStringNotContainsString('s3cret', $this->lastSaid());
+            self::assertNull($this->site()->url, $typed);
+        }
+        $this->sayAs(' https://shop.example:۸۴۴۳/ ');
+        self::assertSame('https://shop.example:8443', $this->site()->url);
+
+        $this->tapAs(Nav::to('wsc', 'e', 'origins'));
+        $this->sayAs("http://localhost:3000\nhttps://root:s3cret@evil.example");
+        self::assertStringContainsString('⚠️', $this->lastSaid());
+        self::assertSame([], $this->site()->origins ?? [], 'the list whole or none');
+    }
+
+    /** Email and SMS are set up by the owner themselves alone: an admin with their seat is told so, not sent to a card they have not. */
+    public function testAnAdminIsToldEmailAndSmsAreTheOwnersToSetUp(): void
+    {
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        foreach (['wsp' => 'تنظیمات پنل › پیامک', 'wse' => 'تنظیمات پنل › ایمیل'] as $screen => $where) {
+            $this->tapAs(Nav::to($screen));
+            self::assertStringContainsString($where, $this->said()[0], 'the owner: where to fix it');
+            $this->send($this->tap(Nav::to($screen), chat: 7100));
+            self::assertStringContainsString('مالک فروشگاه', $this->said()[0], 'an admin: whose it is');
+            self::assertStringNotContainsString($where, $this->said()[0]);
+        }
     }
 
     public function testASecretTypedIsNeverShownBackAndAGrantIsSwitchedAlone(): void
@@ -130,6 +186,14 @@ final class PanelWebsiteTest extends BotTestCase
         $this->sendTo($bot, $this->message('1234567890-abc123.apps.googleusercontent.com', chat: self::AGENT_TELEGRAM_ID));
         self::assertSame('1234567890-abc123.apps.googleusercontent.com', Website::query()->withoutGlobalScopes()->where('bot_id', $bot->id)->sole()->googleClientId(), 'their shop\'s website');
         self::assertNull(Website::query()->first()?->googleClientId(), 'not the main shop\'s');
+
+        // Their key is their own to renew: the main shop's stays.
+        $this->tapAs(Nav::to('ws'));
+        $keys = fn(): array => Website::query()->withoutGlobalScopes()->orderBy('bot_id')->pluck('key', 'bot_id')->all();
+        $before = $keys();
+        $this->sendTo($bot, $this->tap(Nav::to('wsc', 'key'), chat: self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->tap($this->marked(Nav::to('wsc', 'rekey')), chat: self::AGENT_TELEGRAM_ID));
+        self::assertSame([$bot->id], array_keys(array_diff_assoc($keys(), $before)));
 
         // The main shop's admin: the main shop's website, as the owner sets it.
         $staff = $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);

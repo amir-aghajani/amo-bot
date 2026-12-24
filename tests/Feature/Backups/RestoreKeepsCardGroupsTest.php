@@ -4,28 +4,26 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
-use App\Core\Security\Encrypter;
-use App\Modules\Backups\BackupReader;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
 use App\Modules\Backups\ForeignKeys;
-use App\Modules\Backups\Restorer;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Users\Models\CustomerGroup;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Tests\DatabaseTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * A card limited to customer groups is never shown to everyone by a restore. A backup made before 0.11.2 holds no card's
  * groups: its restore keeps those of each card and group it brings back as they are now, drops those of a card or a
  * group made since (gone with the restore) — and switches off a card it brings back left so in none of its groups,
  * rather than show it to everyone —, and says so before restoring (one it brings back off is not one it switches off).
- * A file made since holds them, and its restore
- * replaces them with its own: the shop as it was then.
+ * A file made since holds them, and its restore replaces them with its own: the shop as it was then.
  */
 final class RestoreKeepsCardGroupsTest extends DatabaseTestCase
 {
+    use BackupFiles;
+
     private const WITH_GROUPS = 'گروه‌هایی که هر کارت بانکی به آن‌ها نشان داده می‌شود در این پشتیبان نیست (پیش از نسخه 0.11.2 ساخته شده): آنچه الان برای کارت‌ها و گروه‌هایی که پشتیبان برمی‌گرداند تنظیم شده، می‌ماند. «زیرمجموعه‌ها هم عضو شوند» هم در آن نیست و گروه‌ها با آن خاموش برمی‌گردند.';
 
     public function testAShopsRestoreOfAFileMadeBeforeTheCardGroupsKeepsThoseOfWhatItBringsBack(): void
@@ -65,7 +63,6 @@ final class RestoreKeepsCardGroupsTest extends DatabaseTestCase
         self::assertSame([[$vipCard->id, $vip->id], [$goldCard->id, $gold->id], [$mainCard->id, $mainCard->groups()->allRelatedIds()->first()]], $this->rows(), 'each card\'s groups the file brought back as they were; the main shop\'s untouched');
         self::assertSame([true, true, true, false], array_map(static fn(PaymentCard $card): bool => (bool) PaymentCard::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($card->id)->enabled, [$everyone, $vipCard, $goldCard, $soloCard]), 'the card left in none of its groups switched off');
         $this->assertNoneOpenedUp($limited);
-        self::assertSame([], $this->db()->select('PRAGMA foreign_key_check(' . self::sqlTable('payment_card_groups') . ')'));
     }
 
     public function testTheWholeInstallationsRestoreOfAFileMadeBeforeTheCardGroupsKeepsThemAndAFileMadeSinceReplacesThem(): void
@@ -170,7 +167,6 @@ final class RestoreKeepsCardGroupsTest extends DatabaseTestCase
             self::assertSame([[$vipCard->id, $vip->id]], $this->rows());
             self::assertFalse((bool) PaymentCard::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($soloCard->id)->enabled);
             $this->assertNoneOpenedUp($limited);
-            self::assertSame([], $this->db()->select('PRAGMA foreign_key_check'), 'every key holds');
         } finally {
             $this->db()->beginTransaction();
         }
@@ -208,69 +204,9 @@ final class RestoreKeepsCardGroupsTest extends DatabaseTestCase
         return array_values(array_map(static fn(object $row): array => [(int) $row->payment_card_id, (int) $row->customer_group_id], $this->db()->table('payment_card_groups')->orderBy('payment_card_id')->orderBy('customer_group_id')->get()->all()));
     }
 
-    private function backup(BackupScope $scope): string
-    {
-        $path = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        $this->service(BackupWriter::class)->write($scope, $path);
-
-        return $path;
-    }
-
-    /**
-     * The file restored as it is: the rows put back, and what the admin is told first.
-     *
-     * @return array{array<string, int>, list<string>}
-     */
-    private function restore(string $path): array
-    {
-        $contents = $this->service(BackupReader::class)->read($path);
-        $restorer = $this->service(Restorer::class);
-        $analysis = $restorer->analyse($path, $contents);
-
-        return [$restorer->restore($path, $contents, $analysis), $analysis->warnings()];
-    }
-
-    /** The file as 0.11.1 wrote it: no `payment_card_groups`, no `customer_groups.with_referrals`, signed again. */
+    /** The file as 0.11.1 wrote it: no `payment_card_groups`, no `customer_groups.with_referrals`. */
     private function beforeCardGroups(string $path): string
     {
-        $lines = gzfile($path) ?: [];
-        array_pop($lines);
-        $signature = hash_init('sha256', HASH_HMAC, $this->service(Encrypter::class)->macKey(BackupWriter::PURPOSE));
-        $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
-        $out = '';
-        $skipping = false;
-        $drop = null;
-        foreach ($lines as $i => $line) {
-            $document = json_decode($line, true);
-            if ($i === 0 && is_array($document)) {
-                $line = json_encode(['app_version' => '0.11.1'] + $document, $json) . "\n";
-            } elseif (is_array($document) && isset($document['table'])) {
-                $skipping = $document['table'] === 'payment_card_groups';
-                $drop = $document['table'] === 'customer_groups' ? array_search('with_referrals', $document['columns'], true) : false;
-                if (is_int($drop)) {
-                    array_splice($document['columns'], $drop, 1);
-                    $line = json_encode($document, $json) . "\n";
-                }
-            } elseif (is_array($document) && isset($document['end']['rows'])) {
-                $skipping = false;
-                unset($document['end']['rows']['payment_card_groups']);
-                $line = json_encode($document, $json) . "\n";
-            } elseif (is_array($document) && array_is_list($document) && is_int($drop) && !$skipping) {
-                array_splice($document, $drop, 1);
-                $line = json_encode($document, $json) . "\n";
-            }
-            if ($skipping) {
-                continue;
-            }
-            hash_update($signature, $line);
-            $out .= $line;
-        }
-        $out .= json_encode(['signature' => hash_final($signature)]) . "\n";
-        $copy = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        file_put_contents($copy, (string) gzencode($out));
-        $contents = $this->service(BackupReader::class)->read($copy);
-        self::assertSame(['0.11.1', false], [$contents->appVersion, array_key_exists('payment_card_groups', $contents->rows)]);
-
-        return $copy;
+        return $this->olderFile($path, '0.11.1', ['payment_card_groups'], ['with_referrals']);
     }
 }

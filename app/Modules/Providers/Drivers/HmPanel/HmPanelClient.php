@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\HmPanel;
 
-use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
@@ -39,6 +39,9 @@ final class HmPanelClient
     /** Where the panel serves its API (Nest's global prefix). */
     private const API = '/api';
 
+    /** The route that finds a client by any of its values: its name, its token, its UUID. */
+    public const LOOKUP = '/v1/clients/lookup';
+
     /** HMPanel's 404 for a client it does not have, or not within the key's admin's. */
     private const CLIENT_NOT_FOUND = 'Client not found';
 
@@ -52,12 +55,12 @@ final class HmPanelClient
     private const UNKNOWN_ROUTE = '/^Cannot [A-Z]+ \//';
 
     /** How HMPanel words a key without the scope a route needs. */
-    private const MISSING_SCOPE = '/^Missing scope: (\S+)$/';
+    private const MISSING_SCOPE = '/^Missing scope: (\S+)$/D';
 
     /** What to do about a refused key, in HMPanel's own terms — appended to the generic explanation. */
     private const HINT_KEY = 'کلید API پیدا نشد یا لغو شده است، یا ادمینی که کلید به نام اوست در HMPanel غیرفعال یا منقضی شده؛ در «تنظیمات ← API» پنل کلید تازه‌ای بسازید یا آن ادمین را فعال کنید.';
     private const HINT_ADDRESS = "آدرس پنل همان آدرس صفحه ورود HMPanel است، بدون مسیرهایی مثل \u{2068}/api\u{2069} یا \u{2068}/dashboard\u{2069} (مثل https://panel.example.com)، و نسخه پنل باید 2.5 یا بالاتر باشد.";
-    private const HINT_REDIRECT = 'معمولا https به‌جای http، یا آدرس دیگری برای پنل.';
+    private const HINT_REDIRECT = 'معمولا https به جای http، یا آدرس دیگری برای پنل.';
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا آدرس یکی از صفحه‌های پنل یا سایتی دیگر.';
 
     public function __construct(
@@ -74,6 +77,18 @@ final class HmPanelClient
     public function get(string $path, array $query = []): array
     {
         return $this->request('GET', $path, $query === [] ? [] : ['query' => $query]);
+    }
+
+    /**
+     * The client HMPanel finds by `$value`, a part of a link a customer sent (its token, a config's UUID): a page or a
+     * redirect in place of the answer may quote the query, so no failure repeats it.
+     *
+     * @return array<string, mixed>
+     * @throws ProviderException
+     */
+    public function byLink(#[\SensitiveParameter] string $value): array
+    {
+        return $this->request('GET', self::LOOKUP, ['query' => ['key' => $value], PanelHttp::CARRIES => [$value]]);
     }
 
     /**
@@ -105,14 +120,16 @@ final class HmPanelClient
     /**
      * A client's configs as HMPanel lists them for its subscription (GET /api/subscriptions/{token}/nodes): a list of
      * `{link, protocol, tag}`. The token travels in the path, which no message repeats; a token no client has is the
-     * contract's NotFoundException.
+     * contract's NotFoundException, an answer that is no list a failure, never "no configs".
      *
-     * @return array<mixed>
+     * @return list<mixed>
      * @throws ProviderException
      */
     public function nodes(string $token): array
     {
-        return $this->request('GET', '/subscriptions/' . rawurlencode($token) . '/nodes', [], self::NODES);
+        $nodes = $this->request('GET', '/subscriptions/' . rawurlencode($token) . '/nodes', [PanelHttp::CARRIES => [$token]], self::NODES);
+
+        return array_is_list($nodes) ? $nodes : throw new UnexpectedResponseException(200, 'an answer that is not the list of nodes', hint: self::HINT_NOT_API);
     }
 
     /**
@@ -147,8 +164,8 @@ final class HmPanelClient
     }
 
     /**
-     * The answer's JSON body, or the typed failure it stands for. `$method` and `$path` name the call in the log. A
-     * success that is no object (a bare `true`) is an empty one.
+     * The answer's JSON body (PanelHttp::json()), or the typed failure it stands for. `$method` and `$path` name the call
+     * in the log.
      *
      * @return array<string, mixed>
      * @throws ProviderException
@@ -156,27 +173,21 @@ final class HmPanelClient
     private function decode(string $method, string $path, ResponseInterface $response): array
     {
         $status = $response->getStatusCode();
-        if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
+        try {
+            $body = PanelHttp::json($response, $method !== 'GET', new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_ADDRESS, notApi: self::HINT_NOT_API));
+        } catch (UnexpectedResponseException $e) {
+            // The key's calls a minute run out, said in no JSON (a limiter in front of the panel): still that.
+            throw $status === 429 ? HmPanelApiException::rateLimited($method, $path, '') : $e;
         }
-
-        // Every answer of the API is JSON, its refusals included; anything else came from something else.
-        $raw = trim((string) $response->getBody());
-        if ($raw === '' && $status < 300) {
-            return [];
-        }
-        if ($raw === '' || !json_validate($raw)) {
-            throw PanelHttp::notTheApi($response, self::HINT_ADDRESS, self::HINT_NOT_API);
-        }
-        $body = json_decode($raw, true);
         if ($status < 300) {
-            return is_array($body) ? $body : [];
+            return $body;
         }
 
-        $said = self::said(is_array($body) ? $body : []);
+        // Nest's sentence, or its validation's list.
+        $said = Raw::line($body['message'] ?? $body['error'] ?? null);
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_KEY, httpStatus: 401),
+            $status === 401 => AuthenticationException::rejectedToken(401, self::HINT_KEY, $said),
             $status === 403 && preg_match(self::MISSING_SCOPE, $said, $scope) === 1 => AuthenticationException::insufficientScope($said, self::scopeHint([$scope[1]])),
             $status === 404 && $said === self::CLIENT_NOT_FOUND => new NotFoundException("HMPanel {$method} {$path}: {$said}"),
             $status === 404 && $said === self::SUBSCRIPTION_NOT_FOUND && $path === self::NODES => new NotFoundException("HMPanel {$method} {$path}: {$said}"),
@@ -184,22 +195,6 @@ final class HmPanelClient
             $status === 404 && preg_match(self::UNKNOWN_ROUTE, $said) === 1 => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
             $status === 429 => HmPanelApiException::rateLimited($method, $path, $said),
             default => new HmPanelApiException($method, $path, $status, $said),
-        };
-    }
-
-    /**
-     * The panel's `message` as one line: Nest's sentence, or its validation's list.
-     *
-     * @param array<mixed> $body
-     */
-    private static function said(array $body): string
-    {
-        $message = $body['message'] ?? $body['error'] ?? null;
-
-        return match (true) {
-            is_array($message) => implode('; ', Raw::stringsOf($message)),
-            is_scalar($message) => (string) $message,
-            default => '',
         };
     }
 }

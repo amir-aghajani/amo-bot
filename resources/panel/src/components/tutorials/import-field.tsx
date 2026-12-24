@@ -11,7 +11,7 @@ function problemWords(problem: ImportProblem): string {
     case 'long':
       return `آدرس حداکثر ${formatNumber(IMPORT_MAX)} کاراکتر است.`
     case 'blank':
-      return 'آدرس فاصله یا نویسه نامرئی ندارد؛ آن را بدون فاصله بنویسید.'
+      return 'آدرس فاصله یا کاراکتر نامرئی ندارد؛ آن را بدون فاصله بنویسید.'
     case 'scheme':
       return 'آدرس باید با نام برنامه و دو نقطه شروع شود؛ مثل happ://'
     case 'case':
@@ -19,7 +19,7 @@ function problemWords(problem: ImportProblem): string {
     case 'refused':
       return 'این نوع آدرس برنامه‌ای را باز نمی‌کند و پذیرفته نمی‌شود.'
     case 'placeholder':
-      return `{${problem.placeholder}} شناخته نیست؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.`
+      return `{${problem.placeholder}} معنایی ندارد؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.`
     case 'link':
       return 'آدرس باید {link} یا {link_encoded} را داشته باشد تا لینک اشتراک جای آن بنشیند.'
     case 'address':

@@ -1,4 +1,4 @@
-import { ReportedInPurchases, SwitchCard } from '@/components/bot/settings/switch-card'
+import { ReportedIn, SwitchCard } from '@/components/bot/settings/switch-card'
 import { TextLink } from '@/components/text-link'
 import { api } from '@/lib/api'
 import type { BotSettingsData } from '@/lib/api-types'
@@ -24,7 +24,7 @@ export function ServiceTransfersSection({ settings }: { settings: BotSettingsDat
       <li>لینک هم با سرویس می‌رود و دستگاه‌های صاحب قبلی وصل می‌مانند تا گیرنده «تغییر لینک» را بزند؛ پیام گیرنده این را به او می‌گوید.</li>
       <li>گیرنده باید یک بار ربات را استارت کرده باشد. اکانت تست، سرویسی که کلاینتش دیگر روی سرور نیست و سرویسی که سفارشی از آن هنوز باز است (در انتظار پرداخت یا تحویل) منتقل نمی‌شود.</li>
       <li>
-        <ReportedInPurchases what="هر انتقال" />
+        <ReportedIn what="هر انتقال" topic="خریدها" />
       </li>
       <li>
         پشتیبانی همیشه، حتی وقتی این گزینه خاموش است، سرویس را از پنجره آن در{' '}

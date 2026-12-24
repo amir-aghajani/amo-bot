@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Orders\Models\Order;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Channels\ChannelMembership;
 use App\Modules\Telegram\Channels\JoinPrompt;
@@ -82,6 +83,59 @@ final class BotChannelsTest extends BotTestCase
         self::assertSame([self::text(BotText::JoinPrompt)], $this->said());
         self::assertSame(['getChatMember', 'getChatMember', 'sendMessage', 'answerCallbackQuery'], $this->calls(), 'acknowledged once the gate answered');
         self::assertNull($this->popup());
+    }
+
+    /** A checkout drawn before the shop asked its channels: its pay button buys nothing until the customer is in them. */
+    public function testAPayButtonDrawnBeforeTheChannelsWereAskedBuysNothingUntilTheyAreJoined(): void
+    {
+        $this->withoutQr();
+        $server = $this->sellingServer();
+        $plan = $this->plan(on: $server);
+        $ali = $this->wallet($this->customer(), '500000.00');
+        $pay = $this->payButton($plan, $server, $this->walletMethod());
+        $this->botSettings('channels', ['join_required' => false]);
+        $this->send($this->tap($this->checkoutOf($plan, $server)));
+        $this->botSettings('channels', ['join_required' => true]);
+
+        $this->telegram()->reply(['status' => 'left'], ['status' => 'member']);
+        $this->send($this->tap($pay));
+        self::assertSame([self::text(BotText::JoinPrompt)], $this->said());
+        self::assertSame([0, '500000.00'], [Order::query()->count(), $ali->balance()], 'nothing ordered, nothing taken');
+
+        // «عضو شدم» pressed without having joined opens nothing either.
+        $this->telegram()->reply(['status' => 'left'], ['status' => 'member']);
+        $this->send($this->tap(JoinPrompt::CHECK));
+        $this->telegram()->reply(['status' => 'left'], ['status' => 'member']);
+        $this->send($this->tap($pay));
+        self::assertSame([0, '500000.00'], [Order::query()->count(), $ali->balance()]);
+
+        $this->telegram()->reply(['status' => 'member'], ['status' => 'member']);
+        $this->send($this->tap(JoinPrompt::CHECK));
+        $this->send($this->tap($this->checkoutOf($plan, $server)));
+        $this->send($this->tap($pay));
+        self::assertSame([1, '380000.00'], [Order::query()->count(), $ali->balance()], 'joined: bought');
+    }
+
+    /** @return iterable<string, array{array<string, mixed>}> What Telegram says of someone who is not in the channel now */
+    public static function notInTheChannel(): iterable
+    {
+        yield 'left' => [['status' => 'left']];
+        yield 'thrown out' => [['status' => 'kicked']];
+        yield 'restricted, and out of it' => [['status' => 'restricted', 'is_member' => false]];
+        yield 'a word of no kind known' => [['status' => 'visitor']];
+        yield 'nothing said' => [[]];
+    }
+
+    /** @param array<string, mixed> $member */
+    #[DataProvider('notInTheChannel')]
+    public function testOnlyWhoIsInTheChannelNowHasJoinedIt(array $member): void
+    {
+        $this->telegram()->reply($member, ['status' => 'creator']);
+
+        $this->send($this->message('/start'));
+
+        self::assertSame([self::text(BotText::JoinPrompt)], $this->said());
+        self::assertSame('https://t.me/news', $this->inlineKeyboard(2)[0][0]['url']);
     }
 
     public function testAMemberGetsThroughAndIsNotLookedUpAgainForAWhile(): void
@@ -224,9 +278,17 @@ final class BotChannelsTest extends BotTestCase
         self::assertTrue(BotChannel::query()->where('chat_id', -1001)->firstOrFail()->bot_is_admin, 'nothing is wrong with the channel: everyone else is still looked up');
     }
 
-    public function testTelegramOutOfReachForAMomentLetsTheCustomerThroughWithoutFlaggingTheChannel(): void
+    /** @return iterable<string, array{int, string}> Failures of the bot's own way to Telegram, whatever the channel */
+    public static function failuresOfTheBotItself(): iterable
     {
-        $this->telegram()->fail(502, 'Bad Gateway');
+        yield 'Telegram out of reach for a moment' => [502, 'Bad Gateway'];
+        yield 'a token Telegram no longer takes' => [401, 'Unauthorized'];
+    }
+
+    #[DataProvider('failuresOfTheBotItself')]
+    public function testAFailureOfTheBotItselfLetsTheCustomerThroughWithoutFlaggingTheChannel(int $code, string $refusal): void
+    {
+        $this->telegram()->fail($code, $refusal);
         $this->telegram()->reply(['status' => 'member']);
 
         $this->send($this->message('/start'));

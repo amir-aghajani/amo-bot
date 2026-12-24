@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Deposits\Sources;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Payments\Deposits\Contracts\DepositSource;
 use App\Modules\Payments\Deposits\DTO\IncomingDeposit;
+use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
 
 /**
@@ -70,26 +71,24 @@ final class ForApp implements DepositSource
     }
 
     /**
-     * When the phone got it: `received_at_ms`, else `received_at`, else now (an app that sends neither).
+     * When the phone got it: `received_at_ms`, else `received_at`, else now (neither sent, or no moment the shop can keep).
      *
      * @param array<string, mixed> $body
      */
     private static function when(array $body): Carbon
     {
         $ms = $body['received_at_ms'] ?? null;
-        if (is_int($ms) && $ms > 0) {
-            return Carbon::createFromTimestampMs($ms)->utc();
-        }
+        $moment = is_int($ms) ? IncomingDeposit::moment(intdiv($ms, 1000)) : null;
         $at = $body['received_at'] ?? null;
-        if (is_string($at) && $at !== '') {
+        if ($moment === null && is_string($at) && $at !== '') {
             try {
-                return Carbon::parse($at)->utc();
-            } catch (\Throwable) {
+                $moment = IncomingDeposit::moment(Carbon::parse($at)->getTimestamp());
+            } catch (InvalidFormatException) {
                 // Not a time: now, as below.
             }
         }
 
-        return now()->utc();
+        return $moment ?? now()->utc();
     }
 
     /** A bank's or a sender's name, trimmed and cut to LABEL_MAX; null for none. */

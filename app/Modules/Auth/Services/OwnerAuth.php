@@ -152,13 +152,18 @@ final class OwnerAuth implements PanelAuth
      * ends with the old fingerprint, and every Telegram account linked as the owner is let go, with any open link
      * (OwnerLinks::revokeAll()): what the old login made — a session stolen, an account linked with it — ends with it.
      *
-     * @throws ValidationException when config.php cannot be written; nothing changed then
+     * The accounts go before the login changes: whichever write fails, no account is left linked under a login its
+     * holder was to be shut out of. A database that fails leaves both as they were; a config.php that fails after all
+     * leaves the old login with no account linked, to be linked again.
+     *
+     * @throws ValidationException when config.php cannot be written: the login is as it was
      */
     public function changeCredentials(Credentials $credentials, Bot $shop): Principal
     {
-        $this->account->save($credentials);
+        $this->account->mustBeWritable();
         $open = $this->links->openUntil() !== null;
         $let = $this->links->revokeAll();
+        $this->account->save($credentials);
         if ($let !== [] || $open) {
             $this->logger->warning('The panel\'s login changed: every Telegram account linked as the owner was let go ({accounts}); the open link: {link}.', [
                 'accounts' => $let === [] ? 'none was linked' : 'Telegram ids ' . implode(', ', $let),

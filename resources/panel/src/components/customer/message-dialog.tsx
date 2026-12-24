@@ -11,11 +11,11 @@ import { TextLink } from '@/components/text-link'
 import { userLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { Delivery, UserMessageRequest, UserRow } from '@/lib/api-types'
+import { USER_ACTIONS } from '@/lib/limits'
 import { botSettingsQuery } from '@/lib/queries'
+import { sentUnsure } from '@/lib/statuses'
 import { useForm } from '@/lib/use-form'
-
-/** The longest message the server takes (Users\Services\UserActions::MESSAGE_MAX), in UTF-16 units as `.length` counts them. */
-const TEXT_MAX = 3500
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 /** Where the bot settings' «عنوان پیام پشتیبانی» is switched. */
 const HEADER_SETTING = '/bot-settings/general'
@@ -49,12 +49,16 @@ export function MessageDialog({ customer, onClose }: MessageDialogProps) {
 
 function MessageForm({ customer, onClose }: { customer: UserRow; onClose: () => void }) {
   const id = useId()
-  const { values, set, error, formError, busy, dirty, submit, handleSubmit } = useForm<UserMessageRequest>(BLANK)
+  const { values, set, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<UserMessageRequest>(BLANK)
+  const requestKey = useRequestKey()
   const empty = values.text.trim() === ''
 
   const send = handleSubmit(async () => {
-    const answer = await submit(() => api.post(`/users/${customer.id}/message`, values))
+    // Sent again after no answer, the same words go under the same key: they reach the customer once.
+    const idempotencyKey = requestKey.keyFor(requestParts(values))
+    const answer = await submit(() => api.post(`/users/${customer.id}/message`, values, { idempotencyKey }))
     if (!answer) return
+    requestKey.done()
     told(answer.delivery, customer)
     onClose()
   })
@@ -63,12 +67,22 @@ function MessageForm({ customer, onClose }: { customer: UserRow; onClose: () => 
     <form onSubmit={send} noValidate className="grid gap-4">
       {/* Held while it goes: what is typed meanwhile would not go with it. */}
       <Field id={`${id}-text`} label="متن پیام" error={error('text')} hint="متن ساده؛ خط‌ها همان‌طور که می‌نویسید می‌رسند.">
-        <NoteInput dir="auto" max={TEXT_MAX} rows={6} value={values.text} onChange={(event) => set('text', event.target.value)} readOnly={busy} placeholder="پیام خود را بنویسید" />
+        <NoteInput dir="auto" max={USER_ACTIONS.MESSAGE_MAX} rows={6} value={values.text} onChange={(event) => set('text', event.target.value)} readOnly={busy} placeholder="پیام خود را بنویسید" />
       </Field>
 
       <Heading />
 
-      <FormActions error={formError} onCancel={onClose} submitLabel="ارسال پیام" icon={SendIcon} busy={busy} disabled={empty || values.text.length > TEXT_MAX} dirty={dirty} />
+      <FormActions
+        error={formError}
+        failure={failure}
+        keyed
+        onCancel={onClose}
+        submitLabel="ارسال پیام"
+        icon={SendIcon}
+        busy={busy}
+        disabled={empty || values.text.length > USER_ACTIONS.MESSAGE_MAX}
+        dirty={dirty}
+      />
     </form>
   )
 }
@@ -112,17 +126,21 @@ function told(delivery: Delivery, customer: UserRow) {
       toast.success(customer.telegram_id === null ? 'پیام به ایمیل کاربر رفت.' : 'کاربر در تلگرام در دسترس نبود؛ پیام به ایمیلش رفت.')
       return
     case 'turned_away':
-      toast.warning('کاربر ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در وب‌سایتش می‌ماند.')
+      toast.warning('کاربر ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در حساب او در وب‌سایت می‌ماند.')
       return
     case 'unreachable':
       // Without Telegram the message was to go by email: its server is what could not be reached.
       toast.warning(customer.telegram_id === null ? 'سرور ایمیل در دسترس نبود و پیام نرسید؛ کمی بعد دوباره بفرستید.' : 'تلگرام در دسترس نبود و پیام نرسید؛ کمی بعد دوباره بفرستید.')
+      return
+    case 'unsure':
+      // Telegram took the call and never answered: sent again it could arrive twice, so the server keeps it as sent.
+      toast.warning(sentUnsure('پیام', 'کاربر'))
       return
     case 'refused':
       toast.error('تلگرام پیام را نپذیرفت.')
       return
     case 'no_telegram':
       // An email they have did not go: the shop's email is not set up.
-      toast.info(customer.email ? 'کاربر تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در وب‌سایتش می‌ماند.' : 'کاربر تلگرام و ایمیل ندارد؛ پیام فقط در وب‌سایتش می‌ماند.')
+      toast.info(customer.email ? 'کاربر تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در حساب او در وب‌سایت می‌ماند.' : 'کاربر تلگرام و ایمیل ندارد؛ پیام فقط در حساب او در وب‌سایت می‌ماند.')
   }
 }

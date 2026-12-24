@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Info } from 'lucide-react'
+import { Info, RefreshCw } from 'lucide-react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { AppLoading } from '@/components/app-status'
 import { Callout } from '@/components/callout'
@@ -7,7 +7,8 @@ import { ConfirmModal } from '@/components/confirm-modal'
 import { FormError } from '@/components/form-footer'
 import { PublicPanel, PublicScreen } from '@/components/public-screen'
 import { TextLink } from '@/components/text-link'
-import { api, ApiError } from '@/lib/api'
+import { Button } from '@/components/ui/button'
+import { api, ApiError, unanswered } from '@/lib/api'
 import { useAppName } from '@/lib/app-info'
 import { afterSignIn, useAuth, type LoginArrival } from '@/lib/auth'
 import { isolate } from '@/lib/direction'
@@ -38,10 +39,11 @@ export function LoginPage() {
   // The link's code, as it lands — the first, or a fresh link opened while this page is on screen.
   const linked = new URLSearchParams(location.hash.slice(1)).get('code')
   const [code, setCode] = useState(linked)
-  // The link's outcome: being checked, or refused (with the failure, whose wait may count down).
-  const [link, setLink] = useState<{ checking: boolean; error: string | null; failure?: unknown }>({ checking: linked !== null, error: null })
+  // The link's outcome: being checked, or refused (with the failure, whose wait may count down) — or no answer came, and
+  // its code may be tried again (`again`).
+  const [link, setLink] = useState<{ checking: boolean; error: string | null; failure?: unknown; again?: string }>({ checking: linked !== null, error: null })
   // Another agent's link, waiting for the agent's word: replace the session open here, or keep it.
-  const [asking, setAsking] = useState<{ code: string; signingIn: boolean; error: string | null } | null>(null)
+  const [asking, setAsking] = useState<{ code: string; signingIn: boolean; failure: unknown } | null>(null)
   if (linked !== null && linked !== code) {
     setCode(linked)
     setLink({ checking: true, error: null })
@@ -75,9 +77,12 @@ export function LoginPage() {
     signIn(code).catch((failure: unknown) => {
       if (anotherAgent(failure)) {
         setLink({ checking: false, error: null })
-        setAsking({ code, signingIn: false, error: null })
+        setAsking({ code, signingIn: false, failure: null })
       } else {
-        setLink({ checking: false, error: messageOf(failure), failure })
+        setLink({ checking: false, error: messageOf(failure), failure, again: unanswered(failure) ? code : undefined })
+        // Forgotten with its failure: a link no answer came to may be unspent, and tried or opened again here is sent again.
+        tried.current = null
+        setCode(null)
       }
     })
   }, [code, loading, signIn])
@@ -92,21 +97,40 @@ export function LoginPage() {
 
   /** The agent agreed to replace the session open here. */
   const replace = (question: { code: string }) => {
-    setAsking({ code: question.code, signingIn: true, error: null })
-    signIn(question.code, true).catch((failure: unknown) => setAsking({ code: question.code, signingIn: false, error: messageOf(failure) }))
+    setAsking({ code: question.code, signingIn: true, failure: null })
+    signIn(question.code, true).catch((failure: unknown) => setAsking({ code: question.code, signingIn: false, failure }))
   }
-  const open = session ? isolate(session.name) : ''
+  // Unnamed on a tab whose own session another agent's replaced: the one open is not this tab's to read.
+  const open = session ? isolate(session.name) : null
 
   return (
     <PublicScreen title={`پنل نمایندگی ${appName}`}>
       <div className="mb-4 grid gap-4 empty:hidden">
         <FormError message={link.error} failure={link.failure} />
+        {link.again !== undefined && (
+          <Button
+            variant="secondary"
+            icon={RefreshCw}
+            className="w-full"
+            onClick={() => {
+              setLink({ checking: true, error: null })
+              setCode(link.again ?? null)
+            }}
+          >
+            تلاش دوباره
+          </Button>
+        )}
         {session && asking === null && (
           <Callout tone="info" icon={Info}>
             هنوز با <bdi dir="ltr">{session.name}</bdi> وارد پنل هستید.{' '}
             <TextLink to="/" inline className="font-medium">
               رفتن به پنل
             </TextLink>
+          </Callout>
+        )}
+        {arrival?.replaced && !link.error && (
+          <Callout tone="info" icon={Info}>
+            در این مرورگر نماینده دیگری وارد پنل خودش شده، برای همین پنل شما اینجا بسته شد. برای برگشتن، از ربات لینک تازه‌ای بگیرید.
           </Callout>
         )}
         {expired && !link.error && (
@@ -132,14 +156,17 @@ export function LoginPage() {
           setLink({ checking: false, error: null })
         }}
         title="ورود به پنل نمایندگی دیگر"
-        description={`در این مرورگر با ${open} وارد پنل هستید و این لینک ورود مال پنل نمایندگی دیگری است.`}
+        description={
+          open === null ? 'در این مرورگر نماینده دیگری وارد پنل خودش شده و این لینک ورود مال او نیست.' : `در این مرورگر با ${open} وارد پنل هستید و این لینک ورود مال پنل نمایندگی دیگری است.`
+        }
         confirmLabel="ورود با این لینک"
-        cancelLabel={`ماندن در پنل ${open}`}
+        cancelLabel={open === null ? 'انصراف' : `ماندن در پنل ${open}`}
         pending={asking?.signingIn ?? false}
-        error={asking?.error}
+        failure={asking?.failure}
         onConfirm={() => asking && replace(asking)}
       >
-        با این لینک از پنل {open} خارج می‌شوید و هر چه از این به بعد در این مرورگر ثبت کنید در پنل دیگر ثبت می‌شود. اگر این لینک را کس دیگری برایتان فرستاده، با آن وارد نشوید.
+        با این لینک {open === null ? 'پنل او در این مرورگر بسته می‌شود' : `از پنل ${open} خارج می‌شوید`} و هر چه از این به بعد در این مرورگر ثبت کنید در پنل دیگر ثبت می‌شود. اگر این لینک را کس دیگری
+        برایتان فرستاده، با آن وارد نشوید.
       </ConfirmModal>
     </PublicScreen>
   )

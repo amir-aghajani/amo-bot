@@ -127,7 +127,7 @@ final class StoreShownPriceTest extends HttpTestCase
         FakeProvider::mirror($subscription);
         $this->extrasOnSale();
         $shown = $this->decode($this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/extras")))['extras']['traffic']['options'][0];
-        self::assertSame(['quantity' => 10, 'price' => '18000.00', 'offer_price' => '18000.00'], $shown);
+        self::assertSame(['quantity' => 10, 'price' => '18000.00', 'offer_price' => '18000.00', 'priced' => []], $shown);
         $this->extrasOnSale(['extra_traffic_options' => [['quantity' => 10, 'price' => '20000']]]);
 
         $this->assertRepriced('20000', $this->extraTraffic($subscription, $shown['offer_price']));

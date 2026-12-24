@@ -20,13 +20,14 @@ export function AppLoading({ label = 'در حال بارگذاری…' }: { labe
 
 /**
  * A panel's routes once it knows the shop (/api/app — asked first), or the screens while it is asked or when it cannot
- * be: what came instead, and a way to ask again.
+ * be: what came instead, and a way to ask again. Known once, a later read that fails (the settings saved, a backup
+ * restored) leaves the routes as they are: in their place, every draft on screen would be lost.
  */
 export function AppReady() {
   const info = useAppInfo()
 
   if (info.isPending) return <AppLoading />
-  if (info.isError) return <ErrorState variant="screen" error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
+  if (info.data === undefined) return <ErrorState variant="screen" error={info.error} onRetry={() => void info.refetch()} retrying={info.isFetching} />
   return <Outlet />
 }
 

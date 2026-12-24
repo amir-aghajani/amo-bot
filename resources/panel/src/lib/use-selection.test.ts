@@ -53,4 +53,15 @@ describe('a list’s ticks', () => {
 
     expect(result.current.size).toBe(0)
   })
+
+  it('do not come back with the scope they were made in: a list opened again starts with nothing ticked', () => {
+    const row = { id: 1, status: 'waiting' } as const
+    const { result, rerender } = list({ rows: [row] })
+    act(() => result.current.set([row], true))
+
+    rerender({ rows: [row], scope: 'search' })
+    rerender({ rows: [row], scope: 'all' })
+
+    expect(result.current.size).toBe(0)
+  })
 })

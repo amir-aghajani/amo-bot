@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { PowerOff } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { extraPricesAs, extraPricesIn, NO_EXTRA_PRICES, shopExtraPricesDraft, unpricedWithin, type ExtraPricesAs } from '@/components/extras/draft'
+import { extraPricesAs, extraPricesIn, NO_EXTRA_PRICES, shopExtraPricesDraft, unpricedWithin, type ExtraPricesAs, type ListPricing } from '@/components/extras/draft'
 import { ExtraPricesFields } from '@/components/extras/extra-prices-fields'
 import { FieldGroup } from '@/components/field'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
 import { TextLink } from '@/components/text-link'
+import { TOMAN } from '@/lib/currencies'
 import { botSettingsQuery } from '@/lib/queries'
 import type { Form } from '@/lib/use-form'
 
@@ -33,13 +34,17 @@ interface PlanExtrasProps {
   form: Pick<Form<PlanExtrasValues>, 'values' | 'patch' | 'error'>
   /** The section is on screen: the shop's switch is read then, to say when nothing is sold at all. */
   shown: boolean
+  /** The plan's currency, which its own list is written in, and what a price in it comes to in Toman now. */
+  listPricing: ListPricing
+  /** The plan's currency's name: what its own list's prices are written in. */
+  currencyName: string
 }
 
 /**
  * A plan's «خرید اضافه» section (extra traffic, time and devices): its services buy extras at the shop's prices or at
  * the plan's own list, which then replaces the shop's entirely. The shop's switch rules both: while it is off nothing is sold, and the section says so.
  */
-export function PlanExtras({ form, shown }: PlanExtrasProps) {
+export function PlanExtras({ form, shown, listPricing, currencyName }: PlanExtrasProps) {
   const settings = useQuery({ ...botSettingsQuery, enabled: shown })
   const pricing = form.values.extras
   const shop = settings.data?.settings
@@ -75,14 +80,14 @@ export function PlanExtras({ form, shown }: PlanExtrasProps) {
               تعیین کنید.
             </>
           ) : (
-            'این قیمت‌ها فقط برای سرویس‌های همین پلن است و جای قیمت‌های فروشگاه را می‌گیرد؛ چیزی که این‌جا قیمت ندارد برای این پلن فروخته نمی‌شود.'
+            `این قیمت‌ها فقط برای سرویس‌های همین پلن است و جای قیمت‌های فروشگاه را می‌گیرد؛ چیزی که اینجا قیمت ندارد برای این پلن فروخته نمی‌شود.${listPricing.currency.code === TOMAN ? '' : ` قیمت‌ها مثل قیمت پلن به ${currencyName} است و هنگام فروش با نرخ فعلی به تومان (گرد به بالا) حساب می‌شود.`}`
           )
         }
       >
         <PageTabs as="choice" size="sm" className="w-fit" aria-label="قیمت حجم، زمان و کاربر اضافه" value={pricing} tabs={PRICINGS} onChange={choose} />
       </FieldGroup>
 
-      {pricing === 'own' && <ExtraPricesFields form={form} prefix={PLAN_EXTRAS} />}
+      {pricing === 'own' && <ExtraPricesFields form={form} prefix={PLAN_EXTRAS} pricing={listPricing} />}
     </>
   )
 }

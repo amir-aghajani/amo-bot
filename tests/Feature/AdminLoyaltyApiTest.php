@@ -42,7 +42,7 @@ final class AdminLoyaltyApiTest extends HttpTestCase
         $gold = $this->postJson('/api/admin/loyalty/tiers', ['name' => ' طلایی ', 'min_spent' => '۵۰۰٬۰۰۰', 'discount_percent' => 5, 'cashback_percent' => '۲']);
         self::assertSame(201, $gold->getStatusCode(), (string) $gold->getBody());
         $goldId = $this->decode($gold)['tier']['id'];
-        self::assertSame(['طلایی', '500000.00', 5, 2, 0], array_values(array_diff_key($this->decode($gold)['tier'], ['id' => 0])));
+        self::assertSame(['طلایی', '500000.00', 5, 2, 0], array_values(array_diff_key($this->decode($gold)['tier'], ['id' => 0, 'updated_at' => 0])));
         $this->customer();
         $bronze = $this->decode($this->postJson('/api/admin/loyalty/tiers', ['name' => 'برنزی', 'min_spent' => '0', 'discount_percent' => 0, 'cashback_percent' => 0]))['tier'];
         self::assertSame(1, $bronze['customers'], 'a tier from nothing spent holds every customer, one who bought nothing too');
@@ -178,9 +178,9 @@ final class AdminLoyaltyApiTest extends HttpTestCase
         $order = $this->purchaseOrder($ali, $plan, $server, ['status' => OrderStatus::Fulfilled, 'fulfilled_at' => '2026-10-10 12:00:00']);
         $this->cardPayment($order, $this->cardMethod(), ['status' => PaymentStatus::Paid, 'paid_at' => '2026-10-10 12:00:00']);
         $this->lotteryOn(['lottery_wallet' => '20000']);
-        Carbon::setTestNow('2026-10-09 22:30:00');
+        Carbon::setTestNow(self::shopTime('2026-10-09 22:30:00'));
         $this->service(Lottery::class)->drawIfDue();
-        Carbon::setTestNow('2026-10-10 22:30:00');
+        Carbon::setTestNow(self::shopTime('2026-10-10 22:30:00'));
         $this->service(Lottery::class)->drawIfDue();
 
         $response = $this->get('/api/admin/lottery/draws');

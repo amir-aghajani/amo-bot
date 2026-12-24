@@ -43,13 +43,13 @@ export function standingConcern(standing: AgencyStanding | null | undefined): Co
   return null
 }
 
-/** «خرید حجم مهر ۱۴۰۵: ۲۵۰٬۰۰۰ از ۵۰۰٬۰۰۰ تومان» — this month's purchases against the minimum; '' without one. */
+/** «۲۵۰٬۰۰۰ تومان از ۵۰۰٬۰۰۰ تومان» — this month's purchases against the minimum; '' without one. */
 export function monthWords(standing: AgencyStanding): string {
   if (standing.monthly_minimum === null) return ''
   return `${formatMoney(standing.month.purchased)} از ${formatMoney(standing.monthly_minimum)}`
 }
 
-/** An agency's end now as a renewal is read by it: «بدون پایان», its day and the time left, or its day and that it passed. */
+/** An agency's end in words: «بدون پایان», its day and the time left, or its day and that it passed. */
 export function agencyEndWords(expiresAt: string | null): string {
   if (expiresAt === null) return 'بدون پایان'
   return `${formatDate(expiresAt)} (${new Date(expiresAt).getTime() <= Date.now() ? 'گذشته است' : timeLeft(expiresAt)})`
@@ -179,7 +179,7 @@ export function OwnerSellingNotice({ standing, help }: { standing: AgencyStandin
  * `renewal` goes under the end: the agent's own word on renewing it (their account).
  */
 export function StandingFacts({ standing, renewal }: { standing: AgencyStanding; renewal?: ReactNode }) {
-  const end = standing.expires_at === null ? 'بدون پایان' : `${formatDate(standing.expires_at)} (${timeLeft(standing.expires_at)})`
+  const end = agencyEndWords(standing.expires_at)
 
   return (
     <>

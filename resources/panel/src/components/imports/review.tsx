@@ -3,11 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, Info, Play, ServerOff, Settings2, Tags, TriangleAlert, Users, X } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { Field, FormPart } from '@/components/field'
 import { FormError, INVALID_FIELD } from '@/components/form-footer'
 import { SourceWords } from '@/components/imports/progress-card'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { serversQuery } from '@/components/servers/queries'
 import { StatCard, StatGrid } from '@/components/stat-card'
 import { SwitchRow } from '@/components/switch-row'
@@ -16,51 +15,28 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, unanswered } from '@/lib/api'
 import type { ImportChoices, ImportPanelChoice, ImportState, ImportSurvey, ImportSurveyCounts, ImportSurveyPanel, ServerRow } from '@/lib/api-types'
 import { handleLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatAmount, formatMoney, formatNumber, MONEY_UNIT } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
+import { sameData } from '@/lib/utils'
 
 /** The switches of what to bring: every one of ImportChoices but the panels'. */
 type Toggle = Exclude<keyof ImportChoices, 'panels'>
-
-/** The choices the review starts from when the import has none saved and the server proposed none: every panel left behind. */
-function fallback(survey: ImportSurvey): ImportChoices {
-  return {
-    panels: Object.fromEntries(survey.panels.map((panel) => [panel.key, { action: 'skip', server_id: null }])),
-    balances: true,
-    banned: true,
-    phones: true,
-    referrals: true,
-    discounts: true,
-    groups: true,
-    admins: false,
-    resellers: false,
-    services: true,
-    tests: true,
-    plans: true,
-    plans_on: false,
-    discount_codes: true,
-    gift_codes: true,
-    channels: false,
-    cards: true,
-    payment_methods: true,
-    settings: true,
-    tutorials: true,
-    tickets: true,
-    emojis: true,
-  }
-}
 
 /** The choices as the screen shows them: a switch held off by the one it goes with is sent off. */
 function shownChoices(choices: ImportChoices): ImportChoices {
   return { ...choices, tests: choices.services && choices.tests, plans_on: choices.plans && choices.plans_on }
 }
 
+/** Whether a name is one of the choices' switches. */
+const isToggle = (name: string, choices: ImportChoices): name is Toggle => name !== 'panels' && name in choices
+
 /** The refusals of a choices' save, by what they are under: a panel's, a switch's, and those under neither (the import's). */
-function refusalsOf(error: unknown, survey: ImportSurvey) {
+function refusalsOf(error: unknown, survey: ImportSurvey, choices: ImportChoices) {
   const errors = error instanceof ApiError ? error.errors : {}
   const panels: Record<string, string> = {}
   const toggles: Partial<Record<Toggle, string>> = {}
@@ -69,8 +45,9 @@ function refusalsOf(error: unknown, survey: ImportSurvey) {
     const message = messages[0]
     if (message === undefined) continue
     const panel = survey.panels.find((each) => field === `choices.panels.${each.key}` || field.startsWith(`choices.panels.${each.key}.`))
+    const name = field.replace(/^choices\./, '')
     if (panel) panels[panel.key] ??= message
-    else if (field.startsWith('choices.') && !field.startsWith('choices.panels')) toggles[field.slice('choices.'.length) as Toggle] ??= message
+    else if (isToggle(name, choices)) toggles[name] ??= message
     else rest.push(message)
   }
   return { panels, toggles, rest }
@@ -78,7 +55,9 @@ function refusalsOf(error: unknown, survey: ImportSurvey) {
 
 interface ReviewProps {
   state: ImportState & { survey: ImportSurvey }
-  /** Started: the import as the server has it now (importing). */
+  /** The choices it starts from: the import's saved ones, else the server's proposal. */
+  initial: ImportChoices
+  /** Started:the import as the server has it now (importing). */
   onStarted: (state: ImportState) => void
   /** «لغو انتقال»: asks first. */
   onCancel: () => void
@@ -89,13 +68,13 @@ interface ReviewProps {
  * The review, before anything is written: what the other bot holds, where each of its panels' services go — one of the
  * shop's servers on the same connector, the panel added as a new server, or nowhere —, what to bring, what never comes,
  * and the warnings; then «شروع انتقال», which asks first and saves the choices — as the screen shows them — before it
- * starts; refused, the focus goes to the first choice refused. The choices start from the import's saved ones, else from
- * the server's proposal.
+ * starts; refused, the focus goes to the first choice refused. Choices changed and not started are not left without a
+ * question.
  */
-export function Review({ state, onStarted, onCancel, cancelling }: ReviewProps) {
+export function Review({ state, initial, onStarted, onCancel, cancelling }: ReviewProps) {
   const { survey } = state
   const queryClient = useQueryClient()
-  const [choices, setChoices] = useState<ImportChoices>(() => state.choices ?? state.proposed ?? fallback(survey))
+  const [choices, setChoices] = useState(initial)
   const [asking, setAsking] = useState(false)
   const start = useMutation({
     mutationFn: async (chosen: ImportChoices) => {
@@ -104,13 +83,16 @@ export function Review({ state, onStarted, onCancel, cancelling }: ReviewProps) 
     },
     meta: { quiet: true },
     onSuccess: (started) => onStarted(started),
-    // Refused because the import moved on meanwhile (another tab started or cancelled it): it is read again.
+    // Refused because the import moved on meanwhile (another tab started or cancelled it), or with no answer, it may have
+    // started: it is read again.
     onError: (error) => {
-      if (error instanceof ApiError && error.field('import') !== undefined) void queryClient.invalidateQueries({ queryKey: queryKeys.imports })
+      if (unanswered(error) || (error instanceof ApiError && error.field('import') !== undefined)) void queryClient.invalidateQueries({ queryKey: queryKeys.imports })
     },
     onSettled: () => setAsking(false),
   })
-  const refusals = refusalsOf(start.error, survey)
+  // Choices changed are kept by the start alone: leaving before it asks. Compared as the start would send them.
+  useUnsavedGuard(!start.isPending && !sameData(shownChoices(choices), shownChoices(initial)))
+  const refusals = refusalsOf(start.error, survey, choices)
   const placed = Object.keys(refusals.panels).length + Object.keys(refusals.toggles).length
 
   // A refused start: the first choice refused takes the focus — on a phone it is cards above the button.
@@ -173,7 +155,7 @@ export function Review({ state, onStarted, onCancel, cancelling }: ReviewProps) 
         onConfirm={() => start.mutate(shownChoices(choices))}
       >
         روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند و به مشتری‌ها پیامی فرستاده نمی‌شود. انتقال ممکن است چند دقیقه طول بکشد؛ تا تمام شود، این صفحه را باز نگه دارید. اگر این فروشگاه از قبل مشتری یا
-        سرویس دارد، اول از «تنظیمات پنل › پشتیبان‌گیری» یک پشتیبان بگیرید تا در صورت نیاز به همین حالت برگردید.
+        سرویس دارد، اول از «تنظیمات پنل › پشتیبان‌گیری» یک پشتیبان بگیرید تا اگر لازم شد به همین حالت برگردید.
       </ConfirmModal>
     </div>
   )
@@ -268,7 +250,7 @@ function PanelsCard({ panels, choices, errors, onChoose }: PanelsCardProps) {
         </CardHeading>
       </CardHeader>
       <CardContent className="grid gap-3">
-        {failure.error && <ErrorState what="سرورها" error={failure.error} onRetry={() => void servers.refetch()} retrying={failure.retrying} />}
+        <ReadFailure what="سرورها" failure={failure} />
         {servers.data ? (
           <ul aria-label="پنل‌های ربات قبلی" className="grid divide-y divide-border overflow-hidden rounded-xl border border-border">
             {panels.map((panel, place) => (
@@ -359,7 +341,8 @@ function PanelRow({
           hint={hint}
         >
           {(control) => (
-            <Select value={value} onValueChange={(picked) => onChoose(choiceOf(picked))}>
+            // The select says '' of itself while its value is a server not in the list: no choice of the owner's.
+            <Select value={value} onValueChange={(picked) => picked !== '' && onChoose(choiceOf(picked))}>
               <SelectTrigger {...control} className="w-full sm:max-w-sm">
                 <SelectValue />
               </SelectTrigger>
@@ -394,8 +377,8 @@ interface ToggleSpec {
 /** What each part of «چه چیزهایی منتقل شود» offers, worded from the survey. */
 function partsOf(survey: ImportSurvey): { title: string; icon: typeof Users; about: string; toggles: ToggleSpec[] }[] {
   const count = (kind: keyof ImportSurveyCounts) => formatNumber(survey.counts[kind])
-  const groups = survey.groups.map((group) => `${group.name} (${formatNumber(group.customers)} نفر${group.agent_pricing ? '، قیمت نماینده' : ''})`).join('، ')
-  const admins = survey.admins.map((admin) => `${admin.username ? handleLabel(admin.username) : admin.telegram_id}${admin.role ? ` (${admin.role})` : ''}`).join('، ')
+  const groups = survey.groups.map((group) => `${isolate(group.name)} (${formatNumber(group.customers)} نفر${group.agent_pricing ? '، قیمت نماینده' : ''})`).join('، ')
+  const admins = survey.admins.map((admin) => `${admin.username ? handleLabel(admin.username) : admin.telegram_id}${admin.role ? ` (${isolate(admin.role)})` : ''}`).join('، ')
 
   return [
     {
@@ -408,7 +391,7 @@ function partsOf(survey: ImportSurvey): { title: string; icon: typeof Users; abo
           label: 'موجودی کیف پول',
           hint: `موجودی هر مشتری به کیف پولش اضافه می‌شود و بدهی، بدهی می‌ماند. ${count('balances')} مشتری موجودی دارند؛ جمع: ${formatMoney(survey.balance_total)}.`,
         },
-        { name: 'banned', label: 'مسدودی‌ها', hint: 'مشتری‌هایی که در ربات قبلی مسدود بودند، این‌جا هم مسدود می‌شوند.' },
+        { name: 'banned', label: 'مسدودی‌ها', hint: 'مشتری‌هایی که در ربات قبلی مسدود بودند، اینجا هم مسدود می‌شوند.' },
         { name: 'phones', label: 'شماره موبایل‌ها', hint: 'شماره موبایلی که مشتری در ربات قبلی فرستاده بود.' },
         { name: 'referrals', label: 'معرف‌ها', hint: 'هر مشتری زیرمجموعه همان کسی می‌شود که در ربات قبلی معرفش بود؛ هدیه معرفی داده نمی‌شود.' },
         { name: 'discounts', label: 'تخفیف شخصی', hint: 'درصد تخفیفی که برای هر مشتری جدا تعیین شده بود.' },

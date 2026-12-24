@@ -4,15 +4,22 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Update;
 
+use App\Core\Database\Refused;
+use App\Core\Exceptions\RequestCrossedException;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Context;
+use App\Modules\Telegram\ForAdmins;
 use App\Modules\Telegram\Gates\Gate;
 use App\Modules\Telegram\Handler;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Session\SessionStore;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\UserResolver;
+use App\Modules\Users\Models\User;
+use App\Support\Prices\CustomerPriceStyle;
 use Invoker\InvokerInterface;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
@@ -31,13 +38,14 @@ use Psr\Log\LoggerInterface;
  *                            words being its answer)
  *   6. text pattern         (a text message one matches — a link sent outside any step: navigation)
  *   7. fallback             (the menu: navigation)
- * Navigation leaves the flow in progress. An admin-only route answers anyone else nothing. A tap the handler left
+ * Navigation leaves the flow in progress, whatever comes of its handler (navigate()). An admin-only route answers anyone else nothing. A tap the handler left
  * unanswered is acknowledged afterwards, and a failure is reported on the button or, once the tap was answered, in a message.
+ * A customer's handler runs in the shop's message price style, one ForAdmins outside any (handle()).
  */
 final class Dispatcher
 {
     /** What a t.me link's `?start=` can carry (Telegram's deep-link payload); other text after /start was typed. */
-    private const START_PAYLOAD = '/^[A-Za-z0-9_-]{1,64}$/';
+    private const START_PAYLOAD = '/^[A-Za-z0-9_-]{1,64}$/D';
 
     /** @var list<class-string<Gate>> In the order they run. */
     private array $gates = [];
@@ -78,6 +86,7 @@ final class Dispatcher
         private readonly UserResolver $users,
         private readonly SessionStore $sessions,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -113,7 +122,10 @@ final class Dispatcher
 
     /**
      * @param class-string<Handler> $handler
-     * @param bool $navigation A tap on it leaves the flow in progress, as a command does (the menu's screens)
+     * @param bool $navigation A tap on it leaves the flow in progress, as a command does: a button that opens a screen of
+     *                         its own, or ends in one, and reads nothing of the chat's step. One on a step's own screen,
+     *                         or that only answers with a popup, is none; a handler whose buttons are of both kinds
+     *                         leaves the step itself (ChatSession::leave())
      * @param bool $adminOnly For the bot's admins only: anyone else gets no answer at all
      */
     public function callback(string $prefix, string $handler, bool $navigation = false, bool $adminOnly = false): self
@@ -232,10 +244,14 @@ final class Dispatcher
             }
 
             $ctx = new Context($update, $this->api, $user, $this->sessions->load($chatId));
+            $owed = $ctx->session->isOwed();
             $this->serve($ctx);
             $ctx->session->save();
             // A tap nobody answered still needs its spinner stopped.
             $ctx->answer();
+            if ($owed) {
+                $this->sendOwed($user);
+            }
         } catch (\Throwable $e) {
             $this->logger->error('Telegram update {id} failed: {message}', [
                 'id' => $update->id(),
@@ -243,7 +259,17 @@ final class Dispatcher
                 'exception' => $e,
             ]);
 
-            $this->reportFailure($update, $chatId, $ctx);
+            $this->reportFailure($e, $update, $chatId, $ctx);
+        }
+    }
+
+    /** What the chat was owed, after the update's own answer; a failure of it is no failure of the update. */
+    private function sendOwed(User $user): void
+    {
+        try {
+            $this->container->get(OwedMessages::class)->sendKept($user);
+        } catch (\Throwable $e) {
+            $this->logger->error('What user {user} is owed was not sent: {message}', ['user' => $user->id, 'message' => $e->getMessage(), 'exception' => $e]);
         }
     }
 
@@ -253,10 +279,11 @@ final class Dispatcher
      */
     public function atNoStep(Context $ctx): void
     {
-        $ctx->session->clear();
         $route = $this->route($ctx->update, null, $ctx->isAdmin());
-        if ($route !== null) {
-            $this->container->get($route->handler)->handle($ctx);
+        if ($route === null) {
+            $ctx->session->clear();
+        } else {
+            $this->navigate($ctx, $route);
         }
     }
 
@@ -335,11 +362,50 @@ final class Dispatcher
             return;
         }
 
-        if ($route->navigation) {
-            $ctx->session->clear();
-        }
+        $route->navigation ? $this->navigate($ctx, $route) : $this->handle($ctx, $route);
+    }
 
-        $this->container->get($route->handler)->handle($ctx);
+    /**
+     * The route's handler with the flow in progress left — also when it fails: the customer went elsewhere, so what they
+     * type next is no answer to the step they were at. Nothing else a failed handler kept in the chat is written.
+     */
+    private function navigate(Context $ctx, Route $route): void
+    {
+        $step = $ctx->session->state();
+        $ctx->session->clear();
+        try {
+            $this->handle($ctx, $route);
+        } catch (\Throwable $e) {
+            if ($step !== null) {
+                $ctx->session->leaveAfterFailure($step);
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * `$handler` serving the update as a customer's: in the shop's message price style (CustomerPriceStyle), so a refusal
+     * worded deep in the shop's services reads as the bot's messages do — also where a ForAdmins handler finds its
+     * sender manages nothing and answers as the menu does.
+     */
+    public function asCustomer(Context $ctx, Handler $handler): void
+    {
+        CustomerPriceStyle::run($this->prices->messages(), static fn() => $handler->handle($ctx));
+    }
+
+    /**
+     * The route's handler: a customer's as asCustomer() serves it, one ForAdmins outside any customer's style — in full
+     * Toman, even reached from a customer's handler (atNoStep()).
+     */
+    private function handle(Context $ctx, Route $route): void
+    {
+        $handler = $this->container->get($route->handler);
+        if ($handler instanceof ForAdmins) {
+            CustomerPriceStyle::without(static fn() => $handler->handle($ctx));
+        } else {
+            $this->asCustomer($ctx, $handler);
+        }
     }
 
     /**
@@ -356,18 +422,23 @@ final class Dispatcher
     }
 
     /**
-     * Tell the customer something broke: on the button while the tap is unanswered, else in a message. A failure while
-     * telling is only logged.
+     * Tell the customer something broke — or that it only met another request on the same rows (Refused::crossed()) —: on
+     * the button while the tap is unanswered, else in a message. One that came after what they asked was done says that it
+     * is done (Context::done()). A failure while telling is only logged.
      */
-    private function reportFailure(Update $update, int $chatId, ?Context $ctx): void
+    private function reportFailure(\Throwable $failure, Update $update, int $chatId, ?Context $ctx): void
     {
         try {
+            $done = $ctx?->doneWords();
+            $words = $done ?? ($failure instanceof RequestCrossedException || Refused::crossed($failure) ? BotText::Crossed : BotText::Error);
             // The admin's wording when it can be read; the failure may be the settings table's own.
             try {
-                $text = $this->texts->get(BotText::Error);
+                $text = is_string($words) ? $words : $this->texts->get($words);
             } catch (\Throwable) {
-                $text = BotText::Error->spec()->default;
+                $text = $words->spec()->default;
             }
+            // done()'s are a message's words (Telegram HTML), the others a popup's, plain as they are.
+            $text = $done === null ? $text : strip_tags($text);
 
             $tap = $update->callbackId();
             if ($tap !== null && !($ctx?->answered() ?? false) && $this->api->answerCallbackQuery($tap, $text, true)) {

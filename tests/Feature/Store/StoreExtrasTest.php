@@ -74,7 +74,7 @@ final class StoreExtrasTest extends HttpTestCase
             'traffic' => self::undiscounted(['price' => '2000.00', 'options' => [['quantity' => 10, 'price' => '18000.00'], ['quantity' => 50, 'price' => '100000.00']], 'custom' => ['min' => 1, 'max' => 100], 'days' => null]),
             'time' => self::undiscounted(['price' => '1000.00', 'options' => [['quantity' => 7, 'price' => '7000.00'], ['quantity' => 30, 'price' => '25000.00']], 'custom' => ['min' => 1, 'max' => 60], 'days' => null]),
             'devices' => null,
-        ]], $this->decode($this->get($this->extrasOf($this->subscription))), 'each amount offered with what it costs — its own price, or the price of a GB or a day times it —, and any amount between the bounds; no devices priced');
+        ], 'paused' => null], $this->decode($this->get($this->extrasOf($this->subscription))), 'each amount offered with what it costs — its own price, or the price of a GB or a day times it —, and any amount between the bounds; no devices priced');
 
         self::assertSame(['traffic' => true, 'time' => true, 'devices' => false], $this->row($this->subscription)['extras']);
         self::assertSame(0, Order::query()->count(), 'nothing ordered for a look');
@@ -99,10 +99,11 @@ final class StoreExtrasTest extends HttpTestCase
             'price' => '2000.00',
             'offer_price' => $charged[0],
             'discount' => $discount,
-            'options' => [['quantity' => 10, 'price' => '18000.00', 'offer_price' => $charged[1]], ['quantity' => 50, 'price' => '100000.00', 'offer_price' => $charged[2]]],
+            'options' => [['quantity' => 10, 'price' => '18000.00', 'offer_price' => $charged[1], 'priced' => []], ['quantity' => 50, 'price' => '100000.00', 'offer_price' => $charged[2], 'priced' => []]],
             'custom' => ['min' => 1, 'max' => 100],
             'days' => null,
-        ], $traffic, 'the shop\'s prices, and what the order charges for each');
+            'offer_priced' => [],
+        ], $traffic, 'the shop\'s prices, and what the order charges for each; in Toman alone');
 
         $offered = $this->showing(10, $traffic['options'][0]['offer_price'], 'shown-1');
         self::assertSame(['settled', $charged[1]], [$offered['outcome'] ?? null, $offered['order']['amount'] ?? null], 'the amount offered, paid at the price shown');
@@ -157,7 +158,7 @@ final class StoreExtrasTest extends HttpTestCase
             'traffic' => self::undiscounted(['price' => null, 'options' => [['quantity' => 20, 'price' => '30000.00']], 'custom' => null, 'days' => null]),
             'time' => null,
             'devices' => self::undiscounted(['price' => '10000.00', 'options' => [], 'custom' => ['min' => 1, 'max' => 2], 'days' => 30]),
-        ]], $this->decode($this->get($this->extrasOf($own))));
+        ], 'paused' => null], $this->decode($this->get($this->extrasOf($own))));
         self::assertSame(['traffic' => true, 'time' => false, 'devices' => true], $this->row($own)['extras']);
 
         $shops = $this->buying($own, ExtraKind::Traffic, 10, $this->walletMethod());
@@ -174,7 +175,7 @@ final class StoreExtrasTest extends HttpTestCase
     {
         $this->extrasOnSale(['extras_enabled' => false]);
 
-        self::assertSame(['extras' => ['traffic' => null, 'time' => null, 'devices' => null]], $this->decode($this->get($this->extrasOf($this->subscription))));
+        self::assertSame(['extras' => ['traffic' => null, 'time' => null, 'devices' => null], 'paused' => null], $this->decode($this->get($this->extrasOf($this->subscription))), 'switched off: no word of a currency');
         self::assertSame(['traffic' => false, 'time' => false, 'devices' => false], $this->row($this->subscription)['extras']);
         foreach (ExtraKind::cases() as $kind) {
             $response = $this->buying($this->subscription, $kind, 10, $this->walletMethod(), "off-{$kind->value}");
@@ -316,7 +317,7 @@ final class StoreExtrasTest extends HttpTestCase
             self::assertSame([422, [RequestKeyReusedException::MESSAGE]], [$response->getStatusCode(), $this->decode($response)['errors']['idempotency_key'] ?? null], $why);
         }
         $otherWay = $this->buying($this->subscription, ExtraKind::Traffic, 10, $this->card, 'once');
-        self::assertSame([422, [RequestKeyReusedException::OTHER_METHOD]], [$otherWay->getStatusCode(), $this->decode($otherWay)['errors']['idempotency_key'] ?? null]);
+        self::assertSame($first['order']['id'], $this->decode($otherWay)['checkout']['order']['id'] ?? null, 'paid, it is the answer whatever way to pay is asked now');
         self::assertSame(1, Order::query()->count());
     }
 
@@ -391,7 +392,7 @@ final class StoreExtrasTest extends HttpTestCase
 
     public function testTheWaysToPayExtrasAreTheCheckoutsWalletAmongThem(): void
     {
-        $unbound = ['min_amount' => null, 'max_amount' => null];
+        $unbound = ['min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null];
         $both = [['id' => $this->walletMethod()->id, 'label' => 'کیف پول', 'kind' => 'instant'] + $unbound, ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual'] + $unbound];
 
         foreach (['extra_traffic', 'extra_time', 'extra_devices'] as $for) {
@@ -560,9 +561,10 @@ final class StoreExtrasTest extends HttpTestCase
             'price' => $offer['price'],
             'offer_price' => $offer['price'],
             'discount' => null,
-            'options' => array_map(static fn(array $option): array => $option + ['offer_price' => $option['price']], $offer['options']),
+            'options' => array_map(static fn(array $option): array => $option + ['offer_price' => $option['price'], 'priced' => []], $offer['options']),
             'custom' => $offer['custom'],
             'days' => $offer['days'],
+            'offer_priced' => [],
         ];
     }
 

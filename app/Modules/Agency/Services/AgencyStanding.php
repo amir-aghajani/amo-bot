@@ -67,9 +67,8 @@ final class AgencyStanding
     public function defaults(): SellingTerms
     {
         $days = $this->settings->termDays();
-        $end = $days === null ? null : LocalTime::of(Carbon::now()->addDays($days));
 
-        return new SellingTerms($end === null ? null : Carbon::instance($end->setTime((int) $end->format('G'), 0))->utc(), $this->settings->monthlyMinimum());
+        return new SellingTerms($days === null ? null : self::termFromNow($days), $this->settings->monthlyMinimum());
     }
 
     /**
@@ -103,28 +102,26 @@ final class AgencyStanding
         if ($bot->agency_expires_at !== null && $bot->agency_expires_at->isFuture()) {
             return $bot->agency_expires_at->copy()->addDays($days)->utc();
         }
-        $end = LocalTime::of(Carbon::now()->addDays($days));
 
-        return Carbon::instance($end->setTime((int) $end->format('G'), 0))->utc();
+        return self::termFromNow($days);
     }
 
     /**
      * Moves the shop's end to `$end` (null: none) — warned of afresh —, in the caller's transaction: a renewal approved
-     * (AgencyActions::renew()), whose extended() follows once it is committed. Nothing when it is the end the shop has.
+     * (AgencyActions::renew()), whose settle() follows once it is committed. False when it is the end the shop has.
      */
-    public function moveEnd(Bot $bot, ?Carbon $end): void
+    public function moveEnd(Bot $bot, ?Carbon $end): bool
     {
-        if (!(new SellingTerms($end, null))->same(new SellingTerms($bot->agency_expires_at, null))) {
-            $bot->forceFill(['agency_expires_at' => $end, 'expiry_warned_at' => null])->save();
-        }
+        return $this->change($bot, new SellingTerms($end, SellingTerms::of($bot)->minimum));
     }
 
     /**
-     * After a shop's end was moved (moveEnd(), committed): a suspension for an end passed lifts when the new one lies ahead
-     * (or there is none) — but for last month's minimum, judged then (liftEnd()) —, and what the end calls for now is done
-     * at once (judge()). Nothing for a shop whose agency ended meanwhile.
+     * After a shop's terms were written (change(), moveEnd()) and committed — it tells people —: a suspension for an end
+     * passed lifts when the new one lies ahead (or there is none) — but for last month's minimum, judged then (liftEnd())
+     * —, one for the minimum when there is none any more, and what the terms call for now — an end already passed or near
+     * — is done at once (judge()). Nothing for a shop whose agency ended meanwhile.
      */
-    public function extended(Bot $bot): void
+    public function settle(Bot $bot): void
     {
         $bot->refresh();
         if (!($bot->agent?->isAgent() ?? false)) {
@@ -133,14 +130,16 @@ final class AgencyStanding
         if ($bot->agency_expires_at === null || $bot->agency_expires_at->isFuture()) {
             $this->liftEnd($bot, Carbon::now());
         }
+        if ($bot->monthly_minimum === null) {
+            $this->lift($bot, SellingSuspension::Minimum);
+        }
         $this->judge($bot->refresh(), Carbon::now());
     }
 
     /**
-     * Gives the agent's shop new terms (the owner's agents page); false when they are the ones it has. A new end is warned
-     * of afresh, and lifts a suspension for an end passed when it lies ahead (or there is none) — but for last month's
-     * minimum, judged then (liftEnd()); a new or changed minimum is first judged on the next whole month, and none lifts a
-     * suspension for one. What the new terms call for now — an end already passed or near — is done at once (judge()).
+     * Writes the agent's shop its new terms (the owner's agents page), in the caller's transaction, whose settle() follows
+     * once it is committed; false when they are the ones it has. A new end is warned of afresh; a new or changed minimum is
+     * first judged on the next whole month.
      */
     public function change(Bot $bot, SellingTerms $terms): bool
     {
@@ -158,14 +157,6 @@ final class AgencyStanding
         }
         $bot->forceFill($changes)->save();
 
-        if ($terms->expiresAt === null || $terms->expiresAt->isFuture()) {
-            $this->liftEnd($bot, Carbon::now());
-        }
-        if ($terms->minimum === null) {
-            $this->lift($bot, SellingSuspension::Minimum);
-        }
-        $this->judge($bot->refresh(), Carbon::now());
-
         return true;
     }
 
@@ -177,7 +168,7 @@ final class AgencyStanding
     public function suspendByHand(Bot $bot, ?string $note): void
     {
         if (!$this->suspend($bot, SellingSuspension::Manual, $note)) {
-            throw ValidationException::on('status', 'فروش این نماینده همین حالا به دست شما متوقف است.');
+            throw ValidationException::on('status', 'فروش این نماینده از قبل به‌صورت دستی متوقف شده است.');
         }
     }
 
@@ -427,6 +418,14 @@ final class AgencyStanding
         }
 
         return true;
+    }
+
+    /** `$days` from now, to the hour on the shop's clock. */
+    private static function termFromNow(int $days): Carbon
+    {
+        $end = LocalTime::of(Carbon::now()->addDays($days));
+
+        return Carbon::instance($end->setTime((int) $end->format('G'), 0))->utc();
     }
 
     /** @return Builder<Order> The agents' traffic orders delivered in the month, in the main shop, refunds aside. */

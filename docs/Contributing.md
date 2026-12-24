@@ -62,10 +62,8 @@ What you contribute is published under the project's MIT license.
 Everything a user sees — the bots, the panels, the installer, the API's messages — is Persian, by design; code,
 comments, console output and these pages are English (their translations aside: [languages](#languages)).
 
-- Persian is written plainly, without Arabic diacritics: no tanwin or harakat (`لطفا`, not `لطفاً`), no hamza-ezafe
-  (`نسخه ۳`, not `نسخهٔ ۳`), and `تایید` rather than `تأیید`; the zero-width non-joiner in compounds (`می‌شود`) stays.
-- Technical terms keep their Latin form or the transliteration everyone uses (`Webhook`, `Session`, `دیتابیس`, `توکن`),
-  never a formal calque. A customer reads «پشتیبانی», never «مدیر».
+- How that Persian is written — no Arabic diacritics, technical words in their usual form, one word for each thing — is in
+  [Conventions](Conventions.md#persian-text), and holds for the Persian pages too.
 - What the bot says to a customer is a bot text the owner may reword ([Extending](Extending.md#a-bot-command-or-screen)).
 - In the English pages, Persian appears only where it is the product's own words — a button, a message —, quoted in «»
   as the panels show them, or in code as the API sends them.

@@ -3,12 +3,12 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { BookOpen, LifeBuoy, MessageCircle, Star } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
 import { problemOf, store } from '@/apps/app/lib/store'
-import { backTo, TICKET_STATE, ticketPages } from '@/apps/app/screens/support/parts/words'
+import { TICKET_STATE, ticketPages } from '@/apps/app/screens/support/parts/words'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { ACCENT_FILL, Badge, IconTile } from '@/apps/app/ui/visuals'
 import type { StoreTicket, StoreTicketsResponse } from '@/lib/api-types'
 import { formatNumber, timeAgo } from '@/lib/format'
@@ -32,23 +32,21 @@ export default function TicketsScreen() {
   const unread = list.data?.pages[0]?.meta.unread ?? 0
 
   return (
-    <Screen back={backTo('/')} title="پشتیبانی" subtitle={unread > 0 ? `${formatNumber(unread)} تیکت با پاسخ تازه` : undefined}>
+    <Screen back title="پشتیبانی" subtitle={unread > 0 ? `${formatNumber(unread)} تیکت با پاسخ تازه` : undefined}>
       <Section>
         <Row icon={BookOpen} tint="#34c759" title="آموزش و راهنمای اتصال" subtitle="جواب بیشتر سوال‌ها همین‌جاست" to="/tutorial" />
       </Section>
 
       {list.data === undefined ? (
-        list.isError ? (
-          <ErrorView error={list.error} retry={() => void list.refetch()} />
-        ) : (
+        <FirstRead of={list}>
           <div className="flex flex-col gap-2" role="status" aria-label="در حال بارگذاری">
             {[0, 1, 2].map((index) => (
               <Skeleton key={index} className="h-19" />
             ))}
           </div>
-        )
+        </FirstRead>
       ) : tickets.length === 0 ? (
-        <Empty icon={LifeBuoy} title="هنوز تیکتی ندارید" text="سوال یا مشکلی دارید؟ تیکت تازه‌ای باز کنید تا پشتیبانی همین‌جا پاسخ دهد." />
+        <Empty icon={LifeBuoy} title="هنوز تیکتی ندارید" text="سوال یا مشکلی دارید؟ تیکت تازه‌ای باز کنید تا پشتیبانی همین‌جا جواب بدهد." />
       ) : (
         <Section title="تیکت‌های شما">
           {tickets.map((ticket) => (
@@ -56,7 +54,7 @@ export default function TicketsScreen() {
           ))}
         </Section>
       )}
-      {list.isFetchNextPageError && <Notice tone="danger">{problemOf(list.error)}</Notice>}
+      {list.isFetchNextPageError && <Refusal>{problemOf(list.error)}</Refusal>}
       {list.hasNextPage && (
         <Button variant="secondary" block busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
           تیکت‌های بیشتر
@@ -93,7 +91,7 @@ function TicketRow({ ticket }: { ticket: StoreTicket }) {
           <Badge tone={state.tone}>{state.label}</Badge>
           {ticket.subscription !== null && <span className="text-hint ltr min-w-0 truncate text-footnote">{ticket.subscription.name}</span>}
           {ticket.rating !== null && (
-            <span className="text-hint inline-flex shrink-0 items-center gap-1 text-footnote leading-none" aria-label={`امتیاز شما: ${formatNumber(ticket.rating)} از ۵`}>
+            <span className="text-hint inline-flex shrink-0 items-center gap-1 text-footnote leading-none" role="img" aria-label={`امتیاز شما: ${formatNumber(ticket.rating)} از ۵`}>
               <Star aria-hidden className="size-3.5 fill-current text-warning" />
               {formatNumber(ticket.rating)}
             </span>

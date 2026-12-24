@@ -9,6 +9,9 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Telegram\Texts\TextCatalog;
+use App\Modules\Telegram\Texts\TextKind;
+use App\Modules\Telegram\Texts\TextSpec;
+use App\Support\Validation;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -59,6 +62,23 @@ final class TextCatalogTest extends TestCase
     {
         foreach (BotText::cases() as $text) {
             self::assertNull(BotTexts::problem($text->spec(), $text->spec()->default), $text->value);
+        }
+    }
+
+    /** The limit is of units, as Telegram counts them: a wording exactly at it is taken, one unit more is not. */
+    public function testAWordingIsTakenUpToItsKindsLimitAndNotAUnitPastIt(): void
+    {
+        foreach (TextKind::cases() as $kind) {
+            $spec = new TextSpec('main', $kind, 'x', 'x', 'x');
+            $full = str_repeat('ب', $kind->limit());
+
+            self::assertNull(BotTexts::problem($spec, $full), "{$kind->value}: Persian letters, two bytes each");
+            self::assertSame(Validation::tooLong('متن', $kind->limit()), BotTexts::problem($spec, $full . 'ب'), $kind->value);
+            self::assertNull(BotTexts::problem($spec, mb_substr($full, 2) . '😀'), "{$kind->value}: an emoji is two units");
+            self::assertSame(Validation::tooLong('متن', $kind->limit()), BotTexts::problem($spec, mb_substr($full, 1) . '😀'), "{$kind->value}: as many characters as fit, a unit too many");
+            if ($kind->html()) {
+                self::assertNull(BotTexts::problem($spec, "<b>{$full}</b>"), "{$kind->value}: tags cost nothing");
+            }
         }
     }
 

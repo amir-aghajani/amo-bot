@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Forms;
 
-use App\Core\Security\Encrypter;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Words as OwnerWords;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
-use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\DescribedScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -26,19 +26,19 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * what it does (a switch the state a tap sets, «✏️ …» the rest), the advanced ones behind «⚙️ تنظیمات پیشرفته», and one
  * save: the whole form in one API call, as the panel saves it. Its one way out: «⬅️ بازگشت» while nothing is changed,
  * else «🗑 کنار گذاشتن», asked first. A form the API refuses (422) is said under the card, field by field, and the draft
- * stays.
+ * stays — one on a row someone else saved since it was opened with «🔄 دیدن نسخه تازه» in the save's place: the form anew.
  *
  * State (the screen's): `key` (the row edited; 0 for a new one), `driver`, `draft`, `initial`, `stored` (the row's
- * values as the API presents them; null for a new one), `walk` (the field being asked, while walking), `adv`, `errors`,
- * `probe` (a screen's own answer to show: a connection test).
+ * values as the API presents them; null for a new one), `opened` (the row's `updated_at` then: opened()), `walk` (the
+ * field being asked, while walking), `adv`, `errors`, `probe` (a screen's own answer to show: a connection test).
  *
- * Actions: `e` (i: edit field i), `c` (i, n: field i's choice n), `t` (i, 0/1: switch field i), `p` (i, n: field i's
- * preset n typed), `s` (i: skip field i in the walk), `x` (i: clear field i — a kept secret emptied), `k` (i: a
- * secret's kept one again), `df` (i: field i back to its default), `sum` (the walk ended), `adv` (1/0: the advanced
- * fields shown or hidden), `save`, `quit` (the way out — an older window's «⬅️ بازگشت», a walk's «✖️ انصراف» —: a
- * changed draft asked first), `gone` (the draft dropped).
+ * Actions, a field named by its API name (DescribedFields::place()): `e` (field: edited), `c` (field, n: its choice n),
+ * `t` (field, 0/1: switched), `p` (field, n: its preset n typed), `s` (field: skipped in the walk), `x` (field: cleared —
+ * a kept secret emptied), `k` (field: a secret's kept one again), `df` (field: back to its default), `sum` (the walk
+ * ended), `adv` (1/0: the advanced fields shown or hidden), `save`, `quit` (the way out — an older window's
+ * «⬅️ بازگشت», a walk's «✖️ انصراف» —: a changed draft asked first), `gone` (the draft dropped).
  */
-abstract class FormScreen extends BaseScreen
+abstract class FormScreen extends DescribedScreen
 {
     /** The longest choice label laid two a row: more is cut on a phone's half row. */
     private const HALF_ROW = 20;
@@ -48,11 +48,6 @@ abstract class FormScreen extends BaseScreen
 
     /** The fields behind a fold on the card: its section's heading and the button that opens it. */
     private const ADVANCED = Icons::SETTINGS . ' تنظیمات پیشرفته';
-
-    public function __construct(protected readonly Encrypter $crypt) {}
-
-    /** The screen's id, as Screens registers it. */
-    abstract protected function screen(): string;
 
     /**
      * The draft's form — its driver's described fields, with the screen's own —; null when it has none any more.
@@ -155,7 +150,7 @@ abstract class FormScreen extends BaseScreen
      */
     protected function begin(Admin $admin, array $state, DescribedForm $form, bool $walk): View
     {
-        $stored = is_array($state['stored'] ?? null) ? $state['stored'] : null;
+        $stored = Json::object($state, 'stored');
         $state['draft'] = $form->draft($stored);
         $state['initial'] = $state['draft'];
         $state['walk'] = $walk ? self::next($form, $state['draft'], -1) : null;
@@ -181,9 +176,8 @@ abstract class FormScreen extends BaseScreen
         if ($form === null) {
             return $this->action($admin, $action, $args, $state, new DescribedForm([], $this->crypt));
         }
-        $draft = self::draftOf($state);
-        $index = self::id($args);
-        $field = $form->shown($draft)[$index] ?? null;
+        $index = DescribedForm::place($form->fields, $args) ?? -1;
+        $field = $form->shown(self::draftOf($state))[$index] ?? null;
         $name = $field === null ? '' : DescribedForm::name($field);
 
         switch ($action) {
@@ -200,7 +194,7 @@ abstract class FormScreen extends BaseScreen
 
                 return is_array($preset) ? $this->changed($admin, $state, $form, $index, [$name => (string) ($preset['value'] ?? '')]) : $this->card($admin, $state, $form);
             case 's':
-                return $this->changed($admin, $state, $form, $index, []);
+                return $index < 0 ? $this->card($admin, $state, $form) : $this->changed($admin, $state, $form, $index, []);
             case 'x':
                 if ($field === null) {
                     break;
@@ -210,9 +204,9 @@ abstract class FormScreen extends BaseScreen
             case 'k':
                 return $field === null ? $this->card($admin, $state, $form) : $this->changed($admin, $state, $form, $index, [$name => '', 'clear_' . $name => false]);
             case 'df':
-                $default = $field['default'] ?? null;
+                $default = $field === null ? null : self::defaultOf($field);
 
-                return $field === null || !is_scalar($default) || is_bool($default) ? $this->card($admin, $state, $form) : $this->changed($admin, $state, $form, $index, [$name => (string) $default]);
+                return $default === null ? $this->card($admin, $state, $form) : $this->changed($admin, $state, $form, $index, [$name => $default]);
             case 'sum':
                 $state['walk'] = null;
                 $admin->remember($this->screen(), ['walk' => null]);
@@ -253,7 +247,7 @@ abstract class FormScreen extends BaseScreen
             return $this->leave($admin, $state);
         }
         $draft = self::draftOf($state);
-        $index = self::id($args);
+        $index = DescribedForm::place($form->fields, $args) ?? -1;
         $field = $form->shown($draft)[$index] ?? null;
         if ($action !== 'v' || $field === null) {
             return $this->card($admin, $state, $form);
@@ -272,7 +266,7 @@ abstract class FormScreen extends BaseScreen
         $view = View::make($this->title($state), ...$this->path($state));
         $this->intro($view, $admin, $state);
         $draft = self::draftOf($state);
-        $stored = is_array($state['stored'] ?? null) ? $state['stored'] : null;
+        $stored = Json::object($state, 'stored');
         $errors = is_array($state['errors'] ?? null) ? $state['errors'] : [];
         $shown = $form->shown($draft);
         $names = array_map(DescribedForm::name(...), $shown);
@@ -299,20 +293,18 @@ abstract class FormScreen extends BaseScreen
             $name = DescribedForm::name($field);
             $label = DescribedForm::label($field);
             $facts[$part][$label] = $form->display($field, $draft, $stored);
-            if (is_string($field['hint'] ?? null) && $field['hint'] !== '') {
-                $hints[] = '<b>' . Fmt::e($label) . '</b>: ' . Fmt::e($field['hint']);
-            }
+            $hints[] = self::helpOf($label, $field) ?? '';
             if ($form->moved($field, $draft, $stored) && is_string($field['moved'] ?? null)) {
-                $refused[] = '⚠️ ' . Fmt::e($label) . ': ' . Fmt::e($field['moved']);
+                $refused[] = Fmt::refused($label, $field['moved']);
             }
             foreach ((array) ($errors[$name] ?? []) as $message) {
-                $refused[] = '⚠️ ' . Fmt::e($label) . ': ' . Fmt::e(is_scalar($message) ? (string) $message : '');
+                $refused[] = Fmt::refused($label, is_scalar($message) ? (string) $message : '');
             }
             // A switch's button carries the value it sets: a stale card or a second tap never flips it back.
             $on = ($draft[$name] ?? false) === true;
             $buttons[$part][] = ($field['type'] ?? null) === 'toggle'
-                ? Button::to(Words::turn(!$on, $label), $this->screen(), 't', $index, $on ? 0 : 1)
-                : Button::to(Words::edit($label), $this->screen(), 'e', $index);
+                ? Button::to(Words::turn(!$on, $label), $this->screen(), 't', $name, $on ? 0 : 1)
+                : Button::to(Words::edit($label), $this->screen(), 'e', $name);
         }
         $view->card($facts['basic']);
         if ($facts['more'] !== []) {
@@ -323,7 +315,7 @@ abstract class FormScreen extends BaseScreen
         }
         $changed = self::edited($state);
         if (!self::isNew($state) && $changed) {
-            $view->line()->line('✏️ <b>تغییرها هنوز ذخیره نشده‌اند.</b>');
+            $view->line()->line('<b>' . Words::UNSAVED . '</b>');
         }
 
         $view->tiles(...$buttons['basic']);
@@ -332,7 +324,13 @@ abstract class FormScreen extends BaseScreen
         }
         $view->tiles(...$buttons['more']);
         $this->extra($view, $admin, $state);
-        OwnerWords::wayOut($view, $this->screen(), $changed, $this->ready($state) ? Button::to($this->saveLabel($state), $this->screen(), 'save')->success() : null)
+        $main = match (true) {
+            // Someone else saved it since: this draft is never saved over theirs.
+            isset($errors['updated_at'], $state['opened']) => Button::to(Words::SEE_FRESH, $this->screen(), 'edit', (int) $state['key']),
+            $this->ready($state) => Button::to($this->saveLabel($state), $this->screen(), 'save')->success(),
+            default => null,
+        };
+        OwnerWords::wayOut($view, $this->screen(), $changed, $main)
             ->help(implode("\n\n", array_filter([$this->folded($state), ...$hints], static fn(string $part): bool => $part !== '')));
 
         return $view;
@@ -363,6 +361,19 @@ abstract class FormScreen extends BaseScreen
     protected static function isNew(array $state): bool
     {
         return (int) ($state['key'] ?? 0) === 0;
+    }
+
+    /**
+     * What an edit's save sends beside the form: when the row was last saved as the form was opened on it (`opened`), for
+     * the API to refuse it once anyone has saved it since (OpenedRow). Nothing for a new row, nor for a draft begun before
+     * it was kept.
+     *
+     * @param array<string, mixed> $state
+     * @return array{updated_at?: string}
+     */
+    protected static function opened(array $state): array
+    {
+        return isset($state['opened']) ? ['updated_at' => (string) $state['opened']] : [];
     }
 
     /**
@@ -424,7 +435,7 @@ abstract class FormScreen extends BaseScreen
     private function edit(Admin $admin, array $state, DescribedForm $form, int $index): View
     {
         $draft = self::draftOf($state);
-        $stored = is_array($state['stored'] ?? null) ? $state['stored'] : null;
+        $stored = Json::object($state, 'stored');
         $field = $form->shown($draft)[$index] ?? null;
         if ($field === null) {
             return $this->card($admin, $state, $form);
@@ -446,8 +457,8 @@ abstract class FormScreen extends BaseScreen
             $view->lines(...$hint);
             $on = ($draft[$name] ?? false) === true;
             $choices = $type === 'toggle'
-                ? [Button::to(($on ? Words::PICKED : '') . 'روشن', $this->screen(), 't', $index, 1), Button::to(($on ? '' : Words::PICKED) . 'خاموش', $this->screen(), 't', $index, 0)]
-                : array_map(fn(int $n, string $value): Button => Button::to((($draft[$name] ?? '') === $value ? Words::PICKED : '') . (DescribedForm::option($field, $value) ?? $value), $this->screen(), 'c', $index, $n), array_keys(DescribedForm::values($field)), DescribedForm::values($field));
+                ? [Button::to(($on ? Words::PICKED : '') . 'روشن', $this->screen(), 't', $name, 1), Button::to(($on ? '' : Words::PICKED) . 'خاموش', $this->screen(), 't', $name, 0)]
+                : array_map(fn(int $n, string $value): Button => Button::to((($draft[$name] ?? '') === $value ? Words::PICKED : '') . (DescribedForm::option($field, $value) ?? $value), $this->screen(), 'c', $name, $n), array_keys(DescribedForm::values($field)), DescribedForm::values($field));
             // Two a row only while each label fits half a phone's row: a longer one would be cut where choices differ
             // («تتر روی شبکه ترون (TRC20)»).
             $short = max([0, ...array_map(static fn(Button $choice): int => mb_strlen($choice->label), $choices)]) <= self::HALF_ROW;
@@ -455,7 +466,7 @@ abstract class FormScreen extends BaseScreen
             if ($walking) {
                 // The walk's way out is its typed steps' «✖️ انصراف»: a «⬅️ بازگشت» here would read as a step back, yet drop
                 // the draft.
-                return $view->row(Button::to(Words::SKIP, $this->screen(), 's', $index), Button::to(self::SUMMARY, $this->screen(), 'sum'))
+                return $view->row(Button::to(Words::SKIP, $this->screen(), 's', $name), Button::to(self::SUMMARY, $this->screen(), 'sum'))
                     ->row(Button::to(Words::CANCEL, $this->screen(), 'quit'));
             }
 
@@ -467,12 +478,12 @@ abstract class FormScreen extends BaseScreen
         $value = is_string($draft[$name] ?? null) ? (string) $draft[$name] : '';
         if ($secret) {
             if ($kept) {
-                $hint[] = 'برای عوض کردنش، تازه‌اش را بفرستید.';
+                $hint[] = 'برای عوض کردنش، مقدار تازه را بفرستید.';
             }
-            $hint[] = 'پیامتان بعد از خواندن پاک می‌شود و دیگر نشان داده نمی‌شود.';
+            $hint[] = Words::SECRET_READ;
         }
         if ($type === 'premium_emoji') {
-            $hint[] = 'یک ایموجی پرمیوم بفرستید؛ ایموجی معمولی آن جای اول نام می‌نشیند.';
+            $hint[] = 'یک ایموجی پرمیوم بفرستید؛ شکل معمولی همان ایموجی هم اول نام گذاشته می‌شود.';
         }
         if ($type === 'list') {
             $hint[] = 'عددها را با فاصله یا «،» جدا کنید.';
@@ -482,58 +493,48 @@ abstract class FormScreen extends BaseScreen
             DescribedForm::label($field),
             $this->screen(),
             'v',
-            [$index],
+            [$name],
             implode("\n", $hint),
             $walking ? Button::to(Words::CANCEL, $this->screen(), 'quit') : Button::to(Words::CANCEL, $this->screen(), Nav::SHOW),
             file: $type === 'premium_emoji',
         );
+        $prompt->secret($secret)->example(self::exampleOf($field))->limits(self::limitsOf($field));
         // The value now: a secret only whether one is kept (never the draft's, typed or sealed), a premium emoji whether it
-        // has one; a number in Persian digits, any other as typed — to copy. Nothing yet, nothing said.
+        // has one; a number in Persian digits (never a port's: `ltr`), any other as typed — to copy. Nothing yet, nothing said.
         if ($secret || $type === 'premium_emoji') {
             if ($kept || $value !== '' || ($draft['clear_' . $name] ?? false) === true) {
                 $prompt->current(Fmt::plain($form->display($field, $draft, $stored)), false);
             }
         } elseif ($value !== '') {
-            $prompt->current(in_array($type, ['number', 'decimal', 'amount'], true) ? Fmt::digits($value) : $value);
-        }
-        // A placeholder as the panel's input shows it («مثلا آلمان ۱»), said as the example its question gives.
-        $example = is_string($field['placeholder'] ?? null) ? trim((string) preg_replace('/^مثلا\s*:?\s*/u', '', $field['placeholder'])) : '';
-        if ($example !== '') {
-            $prompt->example($example);
-        }
-        if (in_array($type, ['number', 'decimal'], true) && is_numeric($field['min'] ?? null) && is_numeric($field['max'] ?? null)) {
-            $prompt->limits('از ' . Fmt::plain(Fmt::number($field['min'])) . ' تا ' . Fmt::plain(Fmt::number($field['max'])) . (is_string($field['unit'] ?? null) && $field['unit'] !== '' ? ' ' . $field['unit'] : ''));
+            $prompt->current(in_array($type, ['number', 'decimal', 'amount'], true) && ($field['ltr'] ?? false) !== true ? Fmt::digits(str_replace('.', '٫', $value)) : $value);
         }
         $choices = [];
         foreach ((array) ($field['presets'] ?? []) as $n => $preset) {
             if (is_array($preset)) {
-                $choices[] = Button::to((string) ($preset['label'] ?? ''), $this->screen(), 'p', $index, (int) $n);
+                $choices[] = Button::to((string) ($preset['label'] ?? ''), $this->screen(), 'p', $name, (int) $n);
             }
         }
         if ($secret) {
             if ($kept && ($value !== '' || ($draft['clear_' . $name] ?? false) === true)) {
-                $choices[] = Button::to('↩️ همان قبلی بماند', $this->screen(), 'k', $index);
+                $choices[] = Button::to('↩️ همان قبلی بماند', $this->screen(), 'k', $name);
             }
             if ($kept && ($field['required'] ?? false) !== true && ($draft['clear_' . $name] ?? false) !== true) {
-                $prompt->clearable($this->screen(), 'x', $index);
+                $prompt->clearable($this->screen(), 'x', $name);
             }
             if (!$kept && $value !== '') {
-                $prompt->clearable($this->screen(), 'k', $index);
+                $prompt->clearable($this->screen(), 'k', $name);
             }
         } else {
             if (!$walking && $value !== '' && ($field['required'] ?? false) !== true) {
-                $prompt->clearable($this->screen(), 'x', $index);
+                $prompt->clearable($this->screen(), 'x', $name);
             }
-            $default = $field['default'] ?? null;
-            if (is_scalar($default) && !is_bool($default) && (string) $default !== '' && (string) $default !== $value) {
-                $prompt->resettable($this->screen(), 'df', $index);
-            }
+            $this->resettable($prompt, $field, $name, $value);
         }
         // The walk's ways on, a row of their own: past this field — a required one too while it holds a value already (a
         // default: a method's label) — and straight to the summary.
         if ($walking) {
             $prompt->ways(
-                DescribedForm::optional($field) || $value !== '' ? Button::to(Words::SKIP, $this->screen(), 's', $index) : null,
+                DescribedForm::optional($field) || $value !== '' ? Button::to(Words::SKIP, $this->screen(), 's', $name) : null,
                 Button::to(self::SUMMARY, $this->screen(), 'sum'),
             );
         }

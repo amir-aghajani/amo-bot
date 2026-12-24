@@ -11,25 +11,30 @@ declare(strict_types=1);
 
 use App\Support\Timezones;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
-
 if (PHP_SAPI !== 'cli') {
     exit;
 }
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
 if (!class_exists(IntlTimeZone::class)) {
     fwrite(STDERR, "ext-intl is not loaded: run `php -d extension=intl scripts/timezones.php`.\n");
     exit(1);
 }
 
 $rows = collect_zones();
-file_put_contents(dirname(__DIR__) . '/' . Timezones::DATA_FILE, export_zones($rows));
+if (file_put_contents(dirname(__DIR__) . '/' . Timezones::DATA_FILE, export_zones($rows)) === false) {
+    fwrite(STDERR, 'Could not write ' . Timezones::DATA_FILE . ".\n");
+    exit(1);
+}
 fwrite(STDOUT, sprintf("%d zones written to %s\n", count($rows), Timezones::DATA_FILE));
 
 /** @return list<array{id: string, offset: int, name: string, ids: list<string>}> */
 function collect_zones(): array
 {
     $known = array_flip(DateTimeZone::listIdentifiers());
-    $plain = static fn(string $s): string => (string) preg_replace('/[\x{064B}-\x{0655}\x{0670}]/u', '', str_replace("\u{06C0}", "\u{0647}", $s));
+    // No diacritics, and «آمریکا» and «آفریقا» under one spelling: ICU writes them both ways.
+    $plain = static fn(string $s): string => (string) preg_replace(['/[\x{064B}-\x{0655}\x{0670}]/u', '/(?<!\p{L})ا(?=مریکا|فریقا)/u'], ['', 'آ'], str_replace("\u{06C0}", "\u{0647}", $s));
     $farsi = static fn(string $s): bool => $s !== '' && preg_match('/\p{Arabic}/u', $s) === 1 && !str_contains($s, '/');
 
     $groups = [];

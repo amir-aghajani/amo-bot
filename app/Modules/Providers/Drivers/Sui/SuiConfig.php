@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Drivers\Sui;
 
 use Ramsey\Uuid\Uuid;
+use Random\Randomizer;
 
 /**
  * A client's `config` on S-UI: its credentials for each of the panel's protocols, which the panel never makes itself —
@@ -33,7 +34,8 @@ final class SuiConfig
      */
     public static function fresh(string $name): array
     {
-        $password = self::random(self::PASSWORD_LENGTH);
+        $random = new Randomizer(); // the system's secure generator
+        $password = $random->getBytesFromString(self::ALPHABET, self::PASSWORD_LENGTH);
         $uuid = Uuid::uuid4()->toString();
         $key32 = base64_encode(random_bytes(32));
         $login = ['username' => $name, 'password' => $password];
@@ -53,7 +55,7 @@ final class SuiConfig
             'hysteria' => ['name' => $name, 'auth_str' => $password],
             'tuic' => ['name' => $name, 'uuid' => $uuid, 'password' => $password],
             'hysteria2' => ['name' => $name, 'password' => $password],
-            'snell' => ['name' => $name, 'userkey' => self::random(self::SNELL_KEY_LENGTH)],
+            'snell' => ['name' => $name, 'userkey' => $random->getBytesFromString(self::ALPHABET, self::SNELL_KEY_LENGTH)],
         ];
     }
 
@@ -95,16 +97,5 @@ final class SuiConfig
         }
 
         return array_map(strval(...), array_keys($secrets));
-    }
-
-    /** `$length` characters of ALPHABET, each drawn by the system's secure generator. */
-    private static function random(int $length): string
-    {
-        $text = '';
-        for ($i = 0; $i < $length; $i++) {
-            $text .= self::ALPHABET[random_int(0, strlen(self::ALPHABET) - 1)];
-        }
-
-        return $text;
     }
 }

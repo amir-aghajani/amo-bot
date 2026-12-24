@@ -17,6 +17,7 @@ use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Users\Services\WalletService;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * A Rebecca panel through the generic code, against a fake of its API shaped as its Go handlers answer: added and checked
@@ -55,7 +56,7 @@ final class RebeccaConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Rebecca', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no username or password',
         );
@@ -147,6 +148,22 @@ final class RebeccaConnectorTest extends HttpTestCase
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(self::GIB, $subscription->usedBytes());
         self::assertSame(1, (int) $subscription->ip_limit, 'the list does not say the device limit: the shop\'s stays');
+    }
+
+    /** A sale whose answer never came: the user Rebecca made, on hold for the term asked, is the service — sent once. */
+    public function testASaleWhoseAnswerWasLostIsTheUserThePanelMade(): void
+    {
+        $server = $this->rebeccaServer();
+        $germany = $this->inbound($server, '3', ['tag' => 'Germany', 'remark' => 'Germany', 'protocol' => null, 'port' => null]);
+        $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]);
+        $this->planEntry($plan, $server, [$germany->id]);
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(self::user()));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $plan, $server);
+
+        self::assertSame(['POST /api/user', 'GET /api/user/amir_1'], $this->panelHttp()->calls());
+        self::assertSame(['amir_1', 'https://rb.example:8000/sub/' . self::CREDENTIAL, 720], [$order->subscription?->remote_name, $order->subscription?->subscription_url, $order->subscription?->duration_hours]);
     }
 
     public function testAnAdminWhoSeesOnlyItsOwnUsersIsSyncedUserByUser(): void

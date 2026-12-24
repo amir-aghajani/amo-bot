@@ -19,7 +19,8 @@ use GuzzleHttp\ClientInterface;
  * the gateway's merchant id (payments/request) and the customer sent to its page, where the card is entered on the
  * bank's, then back to the shop's callback address in their browser — only a reason to ask, whatever its query says
  * (Bluepal documents none of it). What came of it is verify's word, asked by the track id kept on the payment: result 100
- * with status `success` is paid now, 201 verified before (both paid, the amount it names held to the order's); 202 —
+ * with status `success` is paid now, 201 verified before (both paid, the amount it names held to the order's — one that
+ * names none is held for support); 202 —
  * failed, nothing taken, the customer may try again — or a status other than success is not paid yet while its page
  * takes money, closed after. Bluepal is young and writes little down: its result is read as a number or as text, and a
  * track id as either too. Its details kept on the payment (`payments.invoice`): the track id and the Toman it was
@@ -53,9 +54,9 @@ final class BluepalGateway implements OnlineGateway
     private const DESCRIPTION_MAX = 255;
 
     /** Bluepal's results: done (a payment requested, verified now), verified before, failed. */
-    private const DONE = '100';
-    private const VERIFIED_BEFORE = '201';
-    private const FAILED = '202';
+    private const DONE = 100;
+    private const VERIFIED_BEFORE = 201;
+    private const FAILED = 202;
 
     /** verify's status of a payment paid. */
     private const SUCCESS = 'success';
@@ -83,10 +84,10 @@ final class BluepalGateway implements OnlineGateway
             'callback_url' => $request->callbackUrl,
             'description' => mb_substr($request->description, 0, self::DESCRIPTION_MAX),
         ]]);
-        if (($status !== 200 && $status !== 201) || self::code($answer) !== self::DONE) {
+        if (($status !== 200 && $status !== 201) || GatewayHttp::code($answer['result'] ?? null) !== self::DONE) {
             throw new GatewayUnavailableException(self::refusal('would not open a payment', $status, $answer));
         }
-        $track = self::track($answer['track_id'] ?? null);
+        $track = GatewayHttp::id($answer['track_id'] ?? null, self::TRACK);
         $url = GatewayHttp::page($answer['payment_url'] ?? null, self::HOST);
         if ($track === null || $url === null) {
             throw new GatewayUnavailableException(self::refusal('opened a payment it did not describe', $status, $answer));
@@ -101,20 +102,22 @@ final class BluepalGateway implements OnlineGateway
     public function check(Payment $payment): OnlineVerdict
     {
         $invoice = $payment->invoice ?? [];
-        $track = self::track($invoice['track_id'] ?? null);
+        $track = GatewayHttp::id($invoice['track_id'] ?? null, self::TRACK);
         $amount = $invoice['amount'] ?? null;
         if ($track === null || !is_int($amount)) {
             throw new GatewayUnavailableException("Payment #{$payment->id} keeps no Bluepal track id and amount.");
         }
 
         [$status, $answer] = $this->call('GET', self::VERIFY . rawurlencode($track));
-        $code = self::code($answer);
+        $code = GatewayHttp::code($answer['result'] ?? null);
         $state = is_string($answer['status'] ?? null) ? strtolower(trim($answer['status'])) : null;
         $paid = ($code === self::DONE && $state === self::SUCCESS && $status >= 200 && $status < 300) || ($code === self::VERIFIED_BEFORE && $status < 500);
         if ($paid) {
-            if (($answer['amount'] ?? null) !== null && GatewayHttp::whole($answer['amount']) !== $amount) {
-                // Paid, but not what was asked: never the shop's to take as this payment.
-                throw new GatewayUnavailableException(self::refusal(sprintf('verified track %s for %s Toman, not payment #%d\'s %d', $track, json_encode($answer['amount']), $payment->id, $amount), $status, $answer), held: true);
+            if (GatewayHttp::whole($answer['amount'] ?? null) !== $amount) {
+                // Paid, but not what was asked, or without saying how much: never the shop's to take as this payment.
+                $said = ($answer['amount'] ?? null) === null ? 'without saying for how much, so not as' : sprintf('for %s Toman, not', json_encode($answer['amount']));
+
+                throw new GatewayUnavailableException(self::refusal(sprintf('verified track %s %s payment #%d\'s %d', $track, $said, $payment->id, $amount), $status, $answer), held: true);
             }
 
             return OnlineVerdict::paid($track);
@@ -145,27 +148,6 @@ final class BluepalGateway implements OnlineGateway
     }
 
     /**
-     * Its answer's result (100, 202…) as text — written as a number in its samples, the same read from text —; null for
-     * none.
-     *
-     * @param array<string, mixed> $answer
-     */
-    private static function code(array $answer): ?string
-    {
-        $result = $answer['result'] ?? null;
-
-        return is_int($result) || (is_string($result) && preg_match('/^\s*-?\d{1,6}\s*$/D', $result) === 1) ? trim((string) $result) : null;
-    }
-
-    /** A track id as Bluepal writes one — text, or the digits alone as a number —; null for anything else. */
-    private static function track(mixed $track): ?string
-    {
-        $track = is_int($track) && $track > 0 ? (string) $track : $track;
-
-        return is_string($track) && preg_match(self::TRACK, $track) === 1 ? $track : null;
-    }
-
-    /**
      * A log line of what Bluepal said: the HTTP status, its result and message cut short, and what the result — or, with
      * none, the status — means for the merchant.
      *
@@ -173,14 +155,14 @@ final class BluepalGateway implements OnlineGateway
      */
     private static function refusal(string $what, int $status, array $answer): string
     {
-        $code = self::code($answer);
+        $code = GatewayHttp::code($answer['result'] ?? null);
         $said = GatewayHttp::said($answer['message'] ?? $answer['error'] ?? null);
         $meaning = match ($code) {
-            '102' => ' — a field Bluepal requires is missing: is the merchant id set in the payment method?',
-            '105' => ' — the merchant is not active at Bluepal: its account is not verified yet, or it is blocked',
-            '202' => ' — the payment failed: nothing was taken from the customer, who may try again',
-            '404' => ' — Bluepal knows no such transaction: the track id is wrong, or another merchant\'s (was the method\'s key changed?)',
-            '429' => ' — too many requests just now',
+            102 => ' — a field Bluepal requires is missing: is the merchant id set in the payment method?',
+            105 => ' — the merchant is not active at Bluepal: its account is not verified yet, or it is blocked',
+            202 => ' — the payment failed: nothing was taken from the customer, who may try again',
+            404 => ' — Bluepal knows no such transaction: the track id is wrong, or another merchant\'s (was the method\'s key changed?)',
+            429 => ' — too many requests just now',
             default => match ($status) {
                 401 => ' — the API key is wrong or revoked: set the one Bluepal\'s dashboard shows in the payment method',
                 403 => ' — Bluepal refused the request: with its allowed domains or IP whitelist set, the shop\'s domain and this server\'s outgoing IP must be on them',

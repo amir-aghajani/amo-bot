@@ -48,6 +48,26 @@ final class TemplatesTest extends TestCase
         self::assertStringContainsString('"proxies":{"vless":{}}', Templates::json($json, $vars), 'an empty object stays an object');
     }
 
+    /**
+     * A quota in each unit at its edges. One the shop keeps at a single byte — a service whose traffic a refund took back
+     * (ServiceTerms::takeBack()) — is the least the unit writes, never 0: a panel reads that as unlimited.
+     */
+    public function testAQuotaIsWrittenInEachUnitAndNeverAsNoneWhenThereIsOne(): void
+    {
+        $json = '{"bytes": "{{traffic_bytes}}", "kb": "{{traffic_kb}}", "mb": "{{traffic_mb}}", "gb": "{{traffic_gb}}"}';
+        foreach ([
+            'a byte left' => [1, ['bytes' => 1, 'kb' => 0.000977, 'mb' => 0.000001, 'gb' => 0.000001]],
+            'half a gigabyte' => [512 * 1024 ** 2, ['bytes' => 536870912, 'kb' => 524288, 'mb' => 512, 'gb' => 0.5]],
+            'a gigabyte' => [self::GIB, ['bytes' => 1073741824, 'kb' => 1048576, 'mb' => 1024, 'gb' => 1]],
+            'the largest plan' => [1_000_000 * self::GIB, ['bytes' => 1073741824000000, 'kb' => 1048576000000, 'mb' => 1024000000, 'gb' => 1000000]],
+        ] as $case => [$bytes, $written]) {
+            $vars = Vars::client(new ClientSpec('ali_1', $bytes), new Values());
+
+            self::assertSame($written, json_decode(Templates::json($json, $vars), true), $case);
+        }
+        self::assertSame('gb=0.000001', Templates::text('gb={{traffic_gb}}', Vars::client(new ClientSpec('ali_1', 1), new Values())), 'in a form or an address too');
+    }
+
     public function testNoLimitIsSentAsZeroNullOrLeftOut(): void
     {
         $spec = new ClientSpec('ali_1', 0, Expiry::never(), telegramId: null);
@@ -99,7 +119,7 @@ final class TemplatesTest extends TestCase
         self::assertSame('/api/user/0', Templates::path('/api/user/{{id}}', Vars::named('a', 0)));
 
         // A value that came out empty or only dots would reach another path of the panel: the users' collection, its parent.
-        foreach ([['/api/user/{{id}}', Vars::named('a', null)], ['/api/user/{{id}}/x', Vars::named('a', '')], ['/api/user/{{username}}/x', Vars::named('..')], ['/api/user/{{username}}', Vars::named('.')], ['/api/user/x{{id}}', Vars::named('a', null)]] as [$template, $vars]) {
+        foreach ([['/api/user/{{id}}', Vars::named('a', null)], ['/api/user/{{id}}/x', Vars::named('a', '')], ['/api/user/{{username}}/x', Vars::named('..')], ['/api/user/{{username}}', Vars::named('.')], ['/api/user/x{{id}}', Vars::named('a', null)], ['/api/user/{{id}}', Vars::named('a', '1/../../admin')], ['/api/user/{{id}}', Vars::named('a', '..\\admin')]] as [$template, $vars]) {
             try {
                 Templates::path($template, $vars);
                 self::fail("{$template} was written");
@@ -131,8 +151,8 @@ final class TemplatesTest extends TestCase
         $one = Vars::panel();
         $two = Vars::panel();
 
-        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', Vars::named('a')->text('uuid'));
-        self::assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $one->text('random'));
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', Vars::named('a')->text('uuid'));
+        self::assertMatchesRegularExpression('/^[0-9a-f]{16}\z/', $one->text('random'));
         self::assertNotSame($one->text('random'), $two->text('random'));
         self::assertSame((string) Carbon::now()->getTimestamp(), $one->text('now_unix'));
         self::assertSame('••••', Vars::login('admin', 'secret')->masked()->text('password'));

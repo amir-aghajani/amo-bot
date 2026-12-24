@@ -5,19 +5,12 @@ import { useCustomEmojis } from '@/components/bot-texts/custom-emojis'
 import { PremiumEmoji } from '@/components/bot-texts/premium-emoji'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { CustomEmojiRow, CustomEmojisResponse } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
 import { cn } from '@/lib/utils'
-
-/** A premium emoji as a text carries it: its id, and the plain emoji Telegram shows where the premium one cannot be. */
-export function premiumEmojiTag(emoji: CustomEmojiRow): string {
-  return `<tg-emoji emoji-id="${emoji.id}">${emoji.emoji}</tg-emoji>`
-}
 
 interface PremiumEmojiPickerProps {
   onPick: (emoji: CustomEmojiRow) => void
@@ -35,7 +28,7 @@ interface PremiumEmojiPickerProps {
 export function PremiumEmojiPicker({ onPick, selected, except = [] }: PremiumEmojiPickerProps) {
   const queryClient = useQueryClient()
   const read = useCustomEmojis()
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
   const choosing = selected !== undefined
   const offered = data?.emojis.filter((emoji) => !except.includes(emoji.id)) ?? []
@@ -89,7 +82,7 @@ export function PremiumEmojiPicker({ onPick, selected, except = [] }: PremiumEmo
 
       {!data ? (
         failure.error ? (
-          <ErrorState what="ایموجی‌های پرمیوم" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+          <ReadFailure what="ایموجی‌های پرمیوم" failure={failure} />
         ) : (
           <Skeleton className="h-9 w-full" aria-busy="true" aria-label="در حال بارگذاری ایموجی‌های پرمیوم" />
         )
@@ -158,7 +151,7 @@ export function PremiumEmojiPicker({ onPick, selected, except = [] }: PremiumEmo
         confirmLabel="برداشتن"
         destructive
         pending={forget.isPending}
-        error={forget.error && messageOf(forget.error)}
+        failure={forget.error}
         onConfirm={() => asking && forget.mutate(asking)}
       >
         <p className="text-body text-muted-foreground">

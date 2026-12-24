@@ -299,7 +299,7 @@ final class TelegramHtml
      */
     private static function premiumEmoji(string $text, int $end, array $attributes): ?string
     {
-        if (preg_match('/^\d{1,20}$/D', $attributes['emoji-id'] ?? '') !== 1) {
+        if (!PremiumText::isId($attributes['emoji-id'] ?? null)) {
             return self::EMOJI_ID;
         }
         // No end tag: reported at the end, like any tag left open.
@@ -370,11 +370,12 @@ final class TelegramHtml
     /** One emoji — a pictograph with its modifiers and joiners, a flag, a keycap — rather than text. */
     public static function isEmoji(string $text): bool
     {
-        if ($text === '' || mb_strlen($text) > 16 || preg_match('/[\s\p{L}<>&]/u', $text) === 1) {
+        // ℹ (U+2139) is a letter to Unicode, and an emoji.
+        if ($text === '' || mb_strlen($text) > 16 || preg_match('/(?!\x{2139})[\s\p{L}<>&]/u', $text) === 1) {
             return false;
         }
         // A digit, a sign or a bare arrow is text; a keycap (1️⃣) and an emoji arrow (↔️) carry their marks.
-        if (preg_match('/^[\p{N}\p{P}\p{Sm}]+$/u', $text) === 1) {
+        if (preg_match('/^[\p{N}\p{P}\p{Sm}]+\z/u', $text) === 1) {
             return false;
         }
 
@@ -396,7 +397,7 @@ final class TelegramHtml
             return null;
         }
         if ($code !== null) {
-            return "«{$entity}» نیمی از یک نویسه است و تلگرام پیامی با آن را نمی‌پذیرد؛ خود نویسه را بنویسید، یا عدد کامل آن را مثل &#128512;.";
+            return "«{$entity}» نیمی از یک کاراکتر است و تلگرام پیامی با آن را نمی‌پذیرد؛ خود کاراکتر را بنویسید، یا عدد کامل آن را مثل &#128512;.";
         }
         if (preg_match(self::LOOKS_LIKE_ENTITY, $text, $meant, 0, $i) === 1) {
             return "تلگرام «{$meant[0]}» را نمی‌شناسد و همان‌طور که نوشته شده نشان می‌دهد؛ فقط &lt; و &gt; و &amp; و &quot; و نمادهای عددی مثل &#128512; یا &#x1F600; خوانده می‌شوند. برای خود نماد & بنویسید &amp;.";

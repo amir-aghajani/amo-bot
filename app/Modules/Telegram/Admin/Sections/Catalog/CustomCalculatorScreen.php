@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\Support\Amounts;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
@@ -20,7 +22,8 @@ use App\Support\Unit;
 
 /**
  * «ماشین حساب قیمت» of «سرویس دلخواه»: what a customer pays for the GB and days typed here, before their discounts, by
- * the tiers and bounds as they are saved — each quantity's rate and total, and their sum, or why there is none.
+ * the tiers and bounds as they are saved — each quantity's rate and total, and their sum, or why there is none —, in the
+ * tiers' currency; one other than Toman with what the sum comes to in whole Toman at its rate now, as the builder sells.
  *
  * Actions: `gb` (asks), `days` (asks).
  */
@@ -44,19 +47,21 @@ final class CustomCalculatorScreen extends BaseScreen
         $gb = (int) ($state['gb'] ?? self::START['gb']);
         $days = (int) ($state['days'] ?? self::START['days']);
         $settings = BotGroupSource::settings($admin);
+        $currency = CustomPricing::currency($settings);
         $traffic = CustomPricing::quote($settings, 'traffic', $gb);
         $time = CustomPricing::quote($settings, 'days', $days);
 
         $line = static fn(array|string $quote, int $amount, string $unit): string => is_string($quote)
             ? '⚠️ ' . Fmt::e($quote)
-            : Persian::number($amount) . ' ' . $unit . ' × ' . Fmt::money($quote['unit']) . ' = ' . Fmt::money($quote['total']);
+            : Persian::number($amount) . ' ' . $unit . ' × ' . Currencies::amount($quote['unit'], $currency) . ' = ' . Currencies::amount($quote['total'], $currency);
+        $total = is_string($traffic) || is_string($time) ? null : Amounts::add($traffic['total'], $time['total'], $currency);
         $view = View::make(self::TITLE, ...CatalogFmt::under(Fmt::bare(CustomServicesScreen::TITLE)))
             ->card([
                 CustomPricing::QUANTITIES['traffic']['title'] => $line($traffic, $gb, 'گیگابایت'),
                 CustomPricing::QUANTITIES['days']['title'] => $line($time, $days, 'روز'),
-                'قیمت سرویس' => is_string($traffic) || is_string($time) ? Words::NONE : Fmt::money($traffic['total'] + $time['total']),
+                'قیمت سرویس' => $total === null ? Words::NONE : Currencies::withToman($total, $currency, $currency->isBase() ? ['currencies' => [], 'step' => 1] : Currencies::read($admin), plan: false),
             ])
-            ->note('پیش از تخفیف‌های مشتری؛ با پله‌ها و مرزهای ذخیره‌شده.')
+            ->note('این قیمت پیش از تخفیف‌های مشتری است و با پله‌های قیمت و کمترین و بیشترینی که ذخیره شده حساب می‌شود.')
             ->row(Button::to(Words::edit('حجم'), self::ID, 'gb'), Button::to(Words::edit('مدت'), self::ID, 'days'));
 
         return CustomServicesScreen::backTo($view, CustomServicesScreen::opener($admin, self::ID, $args[0] ?? null));

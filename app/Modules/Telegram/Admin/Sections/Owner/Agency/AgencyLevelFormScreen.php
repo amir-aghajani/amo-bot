@@ -9,8 +9,10 @@ use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
+use App\Support\Money;
 
 /**
  * An agency level added or edited (the panel's LevelForm): its name and what a GB of the traffic their bots sell costs
@@ -59,7 +61,7 @@ final class AgencyLevelFormScreen extends FormScreen
     {
         $price = (int) (self::draftOf($state)['price_per_gb'] ?? 0);
         if ($price > 0) {
-            $view->line('<i>۱۰۰ گیگابایت برای نماینده‌های این سطح ' . Fmt::money((string) ($price * 100)) . ' است.</i>');
+            $view->line('<i>۱۰۰ گیگابایت برای نماینده‌های این سطح ' . Fmt::money($price * 100) . ' است.</i>');
         }
     }
 
@@ -74,11 +76,11 @@ final class AgencyLevelFormScreen extends FormScreen
             return $this->begin($admin, ['key' => 0, 'stored' => null], $this->form($admin, []), walk: true);
         }
         if ($action === 'edit') {
-            foreach ((array) ($admin->api->get('/agency/levels')['levels'] ?? []) as $level) {
-                if (is_array($level) && (int) ($level['id'] ?? 0) === self::id($args)) {
-                    $stored = ['name' => (string) ($level['name'] ?? ''), 'price_per_gb' => (string) (int) round((float) ($level['price_per_gb'] ?? 0))];
+            foreach (Json::rows($admin->api->get('/agency/levels'), 'levels') as $level) {
+                if ((int) ($level['id'] ?? 0) === self::id($args)) {
+                    $stored = ['name' => (string) ($level['name'] ?? ''), 'price_per_gb' => Money::digits((string) ($level['price_per_gb'] ?? '0'))];
 
-                    return $this->begin($admin, ['key' => self::id($args), 'name' => $stored['name'], 'stored' => $stored], $this->form($admin, []), walk: false);
+                    return $this->begin($admin, ['key' => self::id($args), 'name' => $stored['name'], 'stored' => $stored, 'opened' => (string) ($level['updated_at'] ?? '')], $this->form($admin, []), walk: false);
                 }
             }
 
@@ -93,7 +95,7 @@ final class AgencyLevelFormScreen extends FormScreen
         $body = $form->payload(self::draftOf($state));
         $level = self::isNew($state)
             ? (array) ($admin->api->post('/agency/levels', $body)['level'] ?? [])
-            : (array) ($admin->api->put('/agency/levels/' . (int) $state['key'], $body)['level'] ?? []);
+            : (array) ($admin->api->put('/agency/levels/' . (int) $state['key'], $body + self::opened($state))['level'] ?? []);
         $admin->forget(self::ID);
         $admin->notice(self::isNew($state) ? '✅ سطح اضافه شد' : '✅ سطح ذخیره شد');
 

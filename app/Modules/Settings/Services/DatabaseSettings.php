@@ -11,9 +11,11 @@ use App\Core\Database\Drivers\DatabaseDriver;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
 use App\Core\Drivers\Registry;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Support\Input;
 
 /**
@@ -84,6 +86,31 @@ final class DatabaseSettings
     }
 
     /**
+     * Whether the settings are still as the form was opened on them (OpenedSettings), by the driver it had then.
+     *
+     * @param array<string, mixed> $input
+     * @throws SettingsChangedException
+     */
+    public function askOpened(array $input): void
+    {
+        $current = $this->current();
+        $opened = $this->drivers->find(Input::text(OpenedSettings::values($input), 'driver')) ?? $current;
+        $form = $opened->describe()->form;
+        $kept = Form::keptFor($opened->key(), $current->key(), $this->configOf($opened));
+        OpenedSettings::ask(
+            $input,
+            ['driver' => $current->key()] + $form->present($kept),
+            static fn(array $sent): array => array_intersect_key($sent, ['driver' => true]) + $form->readings($sent, $kept),
+        );
+    }
+
+    /** Whether `$key` (config.php's DB_CONNECTION) is a driver's. */
+    public function knows(string $key): bool
+    {
+        return $this->drivers->has($key);
+    }
+
+    /**
      * Probe a database with `$config` (validate()'s settings, or config.php's): what answered.
      *
      * @param array<string, mixed> $config
@@ -92,7 +119,7 @@ final class DatabaseSettings
     public function probe(array $config): ProbeResult
     {
         $key = is_string($config['DB_CONNECTION'] ?? null) ? $config['DB_CONNECTION'] : '';
-        if (!$this->drivers->has($key)) {
+        if (!$this->knows($key)) {
             throw new ProbeFailedException("DB_CONNECTION={$key} نوع دیتابیسی نیست که فروشگاه بشناسد.");
         }
 

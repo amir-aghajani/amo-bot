@@ -22,13 +22,14 @@ written from the same file.
   booleans. A family of drivers is saved by a `oneOf` with one closed shape per driver ([Drivers](Drivers.md)), so a
   request is checked against exactly its driver's fields; what a driver's form keeps is answered as `DriverValues`.
 - **Paths shared by both panels** are described once, under `/api/{panel}/…` with the `Panel` path parameter (admin,
-  agent); what only one panel has is under `/api/admin/…` or `/api/agent/…`. Every operation of the owner's panel takes
-  the `X-Shop` header (the shop its tab shows), and a file read takes the `shop` query parameter instead — an `<img>`
-  sends no header.
+  agent); what only one panel has is under `/api/admin/…` or `/api/agent/…`. Every operation of either
+  panel but an agent's sign-in takes the `X-Shop` header (the shop its tab shows), and a file read takes the `shop`
+  query parameter instead — an `<img>` sends no header.
 - **The `Idempotency-Key` header** of a write that may be sent again is a parameter of its own for each kind of write
   (`IdempotencyKey` for a checkout, `TransferKey`, `ManualOrderKey`, `WalletAdjustmentKey`, `TrafficAdjustmentKey`,
-  `TicketAnswerKey`): required where the server refuses the request without one, and its description says what a
-  repeat is answered with and which change of the request is refused.
+  `TicketAnswerKey` and `TicketMessageKey`, and `OnceKey` and `CustomerOnceKey` for those kept by
+  `Core\Database\KeyedRequests`): required where the server refuses the request without one, its description saying what
+  a repeat is answered with and which change of the request is refused ([Conventions](Conventions.md#only-once)).
 - **Extension markers**:
   - `x-staff` on an operation of the shop's daily work that the website's admins have too — `true`, or the
     `StaffGrant` the shop must give for it — and `x-staff-recent: true` where it asks a recent sign-in without a grant
@@ -48,17 +49,19 @@ written from the same file.
 ## How the PHP side is held to it
 
 - **Every HTTP test** (`Tests\HttpTestCase::handle()`, with `league/openapi-psr7-validator`) validates the request
-  before it goes in — path, query, headers, body, and no body where the operation takes none — and the answer as it
-  comes back: status, content type, every field. An address that is nobody's route may only answer 404 or 405. A test
-  whose point is a request no client sends (a wrong type, a missing field) sends it through `unchecked()`; its answer is
-  still validated, and an unchecked request that turns out to match fails the test.
+  before it goes in — path, query, headers, body, no body where the operation takes none and no query parameter it
+  does not name — and the answer as it comes back: status, content type, every field. An address that is nobody's route
+  may only answer 404 or 405. A test whose point is a request no client sends (a wrong type, a missing field) sends it
+  through `unchecked()`; its answer is still validated, and an unchecked request that turns out to match fails the test.
 - **`tests/Unit/Http/ApiDescriptionTest`** checks:
   - the file is valid OpenAPI, and a website's own tools read it as it is (`league/openapi-psr7-validator` straight
     from the YAML, with the YAML parser's default limits — see the pitfalls below);
   - it names exactly the app's routes (a `{panel}` path once per panel, each shared path declaring its panels);
   - every change describes its body or says it takes none;
   - every object is closed, or a map (`testEveryObjectIsClosed`);
-  - every owner's path takes `X-Shop`, and the store's paths declare their key and token;
+  - every field of an answer is required, or one of those that come only sometimes (its `SOMETIMES`) — so a field the
+    server never sends fails the first test that reads the answer;
+  - every panel's path takes `X-Shop` (but an agent's sign-in), and the store's paths declare their key and token;
   - a body with a `captcha` says its action;
   - `routes/api.php` mounts for the websites' admins exactly the marked operations, with their grants;
   - what `routes/api.php` puts behind `WebsiteOnlyMiddleware` or `MiniAppOnlyMiddleware` is exactly what is marked
@@ -104,12 +107,15 @@ YAML pitfalls:
 
 - In a one-line `{ … }` mapping, a description containing a comma must be quoted.
 - A `$ref` takes no sibling: wrap it (`{ allOf: [{ $ref: … }], description: … }`).
-- Shared property sets use anchors with `<<:` merge keys, the anchor above its aliases.
+- A whole schema used again is a component, named by `$ref`.
+- A long set of properties several closed objects have beside their own (a payment method's rows, a server's forms) is
+  shared by an anchor with `<<:` merge keys, the anchor above its aliases: a closed object cannot take its fields from
+  an `allOf`. A few short ones are written out.
 - A single field repeated elsewhere shares its **wording** by an anchor on its description's text
   (`description: &paymentGateway '…'`, then `description: *paymentGateway`), never by an anchor on the whole field. The
   YAML parser's guard against an alias bomb allows at most 128 aliases of a shared mapping or list, and a website's own
   tools read the file with that guard as it comes: past it, they refuse the file. An alias of a plain text is not
-  counted. `tests/Support/ApiDescription::read()` reads the file the same way, so the tests fail first.
+  counted. The tests read the file the same way, and `ApiDescriptionTest` fails past 96, while there is room.
 
 ## Where to start
 

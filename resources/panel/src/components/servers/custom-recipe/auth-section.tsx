@@ -3,7 +3,7 @@ import { PageTabs } from '@/components/page-tabs'
 import { CodeInput, Hints, SectionIntro, WholeInput } from '@/components/servers/custom-recipe/parts'
 import { RequestEditor } from '@/components/servers/custom-recipe/request-editor'
 import { hintsAt, MINUTES, type Hint } from '@/lib/custom-panel/check'
-import { newLogin, newSend, newToken, type AuthMode, type Recipe, type TokenSend } from '@/lib/custom-panel/recipe'
+import { newLogin, newToken, type AuthMode, type Recipe, type TokenSend } from '@/lib/custom-panel/recipe'
 
 const MODES: { value: AuthMode; label: string }[] = [
   { value: 'none', label: 'بدون ورود' },
@@ -50,7 +50,7 @@ export function AuthSection({ recipe, onChange, hints, id }: AuthSectionProps) {
   const setAuth = (changes: Partial<Recipe['auth']>) => onChange({ ...recipe, auth: { ...auth, ...changes } })
   const setToken = (changes: Partial<typeof token>) => setAuth({ token: { ...token, ...changes } })
   const setLogin = (changes: Partial<typeof login>) => setAuth({ login: { ...login, ...changes } })
-  const send = login.send ?? newSend()
+  const send: TokenSend = login.send ?? newToken()
   const setSend = (changes: Partial<TokenSend>) => setLogin({ send: { ...send, ...changes } })
   const hintsOf = (at: string) => hints.filter((hint) => hint.at === at)
 

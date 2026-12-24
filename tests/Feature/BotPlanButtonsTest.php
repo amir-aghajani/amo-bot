@@ -86,7 +86,7 @@ final class BotPlanButtonsTest extends BotTestCase
 
     public function testALatinNameIsSetApartSoItsButtonStaysRightToLeft(): void
     {
-        $apart = "\u{200F}\u{200E}Atom\u{200E}\u{200F}";
+        $apart = "\u{200F}\u{2068}Atom\u{2069}";
         $this->plan->forceFill(['name' => 'Atom'])->save();
 
         $this->send($this->tap(MainMenu::PLANS));
@@ -109,7 +109,7 @@ final class BotPlanButtonsTest extends BotTestCase
      */
     public function testALatinPlansPremiumFlagIsItsIconAndShownPlainItStaysAfterTheFirstMark(): void
     {
-        $apart = "\u{200F}\u{200E}Germany\u{200E}\u{200F}";
+        $apart = "\u{200F}\u{2068}Germany\u{2069}";
         $this->plan->forceFill(['name' => '🇩🇪 Germany', 'emoji_id' => '111'])->save();
 
         $this->send($this->tap(MainMenu::PLANS));
@@ -139,18 +139,18 @@ final class BotPlanButtonsTest extends BotTestCase
         $buttons = array_column(array_merge(...$this->inlineKeyboard(0)), null, 'callback_data');
         $berlin = $buttons[PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)];
         self::assertSame(
-            ["\u{200F}\u{200E}Berlin\u{200E}\u{200F}", '333'],
+            ["\u{200F}\u{2068}Berlin\u{2069}", '333'],
             [$berlin['text'], $berlin['icon_custom_emoji_id'] ?? null],
             "its premium flag, the icon in the wording's 🌍's place; the marks after it",
         );
         self::assertSame(
-            "🌍 \u{200F}🇫🇷 \u{200E}Paris\u{200E}\u{200F}",
+            "🌍 \u{200F}🇫🇷 \u{2068}Paris\u{2069}",
             $buttons[PurchaseHandler::serverCallback($this->plan->id, $paris->id)]['text'],
             'a plain flag after the first mark: its letters are left to right, and the line would take their direction',
         );
 
         // In a message the premium flag stays in the words, Telegram reading its plain one first where it cannot draw it.
-        $line = "\u{200F}<tg-emoji emoji-id=\"333\">🇩🇪</tg-emoji> \u{200F}\u{200E}Berlin\u{200E}\u{200F}";
+        $line = "\u{200F}<tg-emoji emoji-id=\"333\">🇩🇪</tg-emoji> \u{200F}\u{2068}Berlin\u{2069}";
         self::assertStringStartsWith(
             "🌍 <b>{$line}</b>: ",
             $this->service(BotTexts::class)->part(BotText::TestServerLine, ['server' => PremiumText::server($this->berlin), 'traffic' => '۱ گیگابایت', 'duration' => '۱ روز', 'hold' => ''])->html,
@@ -169,12 +169,12 @@ final class BotPlanButtonsTest extends BotTestCase
         $this->send($this->tap(PurchaseHandler::planCallback($this->plan->id)));
         $buttons = array_column(array_merge(...$this->inlineKeyboard(0)), null, 'callback_data');
         $berlin = $buttons[PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)];
-        self::assertSame(['برلین', '333'], [$berlin['text'], $berlin['icon_custom_emoji_id'] ?? null], "the location's premium emoji, as the icon, in the wording's 🌍's place");
+        self::assertSame(["\u{200F}برلین", '333'], [$berlin['text'], $berlin['icon_custom_emoji_id'] ?? null], "the location's premium flag, as the icon, in the wording's 🌍's place; the words after it start with their mark");
         $other = $buttons[PurchaseHandler::serverCallback($this->plan->id, $paris->id)];
         self::assertSame([self::text(BotText::ServerButton, ['server' => PremiumText::server($paris)]), null], [$other['text'], $other['icon_custom_emoji_id'] ?? null], 'one without: as it was');
 
         $this->send($this->tap(PurchaseHandler::serverCallback($this->plan->id, $this->berlin->id)));
-        self::assertStringContainsString('<tg-emoji emoji-id="333">🇩🇪</tg-emoji> برلین', implode(PHP_EOL, $this->said()));
+        self::assertStringContainsString("\u{200F}<tg-emoji emoji-id=\"333\">🇩🇪</tg-emoji> \u{200F}برلین", implode(PHP_EOL, $this->said()));
     }
 
     public function testALocationsButtonTakesItsServersColourAndRow(): void

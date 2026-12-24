@@ -89,7 +89,7 @@ final class DatabaseScreen extends ConfigScreen
             return parent::action($admin, $action, $args, $form, $driver, $values);
         }
         try {
-            $database = (array) ($admin->api->post('/settings/config/database/test', $form->payload($driver, $values, $this->crypt))['database'] ?? []);
+            $database = Json::part($admin->api->post('/settings/config/database/test', $form->payload($driver, $values, $this->crypt)), 'database');
             $admin->remember(self::ID, ['test' => '✅ <b>اتصال برقرار شد:</b> ' . Fmt::ltr((string) ($database['version'] ?? '')) . ' · ' . Fmt::number((int) ($database['tables'] ?? 0)) . ' جدول']);
             $admin->notice('✅ اتصال برقرار شد.');
         } catch (ApiRefusal $refusal) {
@@ -101,9 +101,9 @@ final class DatabaseScreen extends ConfigScreen
         return $this->card($admin, $form);
     }
 
-    protected function keep(Admin $admin, string $driver, array $values, array $errors): void
+    protected function keep(Admin $admin, DraftForm $form, string $driver, array $values, array $errors): void
     {
-        parent::keep($admin, $driver, $values, $errors);
+        parent::keep($admin, $form, $driver, $values, $errors);
         // What the test said was about the values it tried.
         $admin->remember(self::ID, ['test' => null]);
     }

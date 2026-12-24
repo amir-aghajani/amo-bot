@@ -77,10 +77,12 @@ use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\CustomerExtras;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Support\Enums\TicketAuthor;
 use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Models\TicketMessage;
+use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 use App\Modules\Telegram\Models\BotChannel;
 use App\Modules\Telegram\Models\ReportTopic;
@@ -177,6 +179,26 @@ trait Fixtures
     protected function admin(array $overrides = []): User
     {
         return User::query()->create($overrides + ['telegram_id' => self::TELEGRAM_ID, 'first_name' => 'Boss', 'role' => UserRole::Admin]);
+    }
+
+    /** `$telegramId` becomes the owner in the main bot, as opening the panel's one-time link (OwnerLinks) makes it. */
+    protected function linkOwner(int $telegramId): void
+    {
+        self::assertTrue($this->service(OwnerLinks::class)->redeem($this->ownerLink(), $telegramId));
+    }
+
+    /** A new one-time link to the shop's management, ending any open one: what opening it sends the bot (startOf()). */
+    protected function ownerLink(): string
+    {
+        $link = $this->service(OwnerLinks::class)->link() ?? self::fail('No owner\'s link: the main bot has no @username (telegram.username).');
+
+        return self::startOf($link['url']);
+    }
+
+    /** What opening a link of the bot's (`https://t.me/…?start=…`) sends it with /start. */
+    protected static function startOf(string $url): string
+    {
+        return substr($url, (int) strpos($url, '=') + 1);
     }
 
     /**
@@ -813,7 +835,10 @@ trait Fixtures
      */
     protected function sellingTerms(Bot $bot, ?Carbon $expiresAt, ?string $minimum = null): Bot
     {
-        $this->service(AgencyStanding::class)->change($bot, new SellingTerms($expiresAt, $minimum));
+        $standing = $this->service(AgencyStanding::class);
+        if ($standing->change($bot, new SellingTerms($expiresAt, $minimum))) {
+            $standing->settle($bot);
+        }
 
         return $bot->refresh();
     }
@@ -1011,7 +1036,7 @@ trait Fixtures
      */
     protected function buy(User $user, Plan $plan, Server $server): Order
     {
-        if ((float) $plan->price > 0) {
+        if (Money::isPositive($plan->price)) {
             $this->service(WalletService::class)->credit($user, $plan->price, 'test');
         }
         $order = $this->service(OrderService::class)->openPurchase($user, $plan, $server);
@@ -1024,13 +1049,18 @@ trait Fixtures
 
     /**
      * A wallet-paid renewal of the service on the plan (its own unless another is given): credited, ordered, paid — and
-     * delivered by its panel, or the test stops here. The service is read again afterwards.
+     * delivered by its panel, or the test stops here. The service is read again afterwards. `$replacing`: its customer
+     * was shown the renewals ahead it replaces (CustomerRenewal::ahead()), as a door that warned passes them on — without
+     * it, one with a renewal ahead lands in the wallet.
      */
-    protected function renew(Subscription $subscription, ?Plan $plan = null): Order
+    protected function renew(Subscription $subscription, ?Plan $plan = null, bool $replacing = false): Order
     {
         $plan ??= $subscription->plan ?? self::fail('The service has no plan to renew on.');
         $this->service(WalletService::class)->credit($subscription->user, $plan->price, 'test');
         $order = $this->service(OrderService::class)->createRenewal($subscription->user, $subscription, $plan);
+        if ($replacing) {
+            $order->forceFill(['replaces_seen' => CustomerRenewal::ahead($subscription)->modelKeys()])->save();
+        }
         $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
 
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, (string) $order->notes);
@@ -1221,7 +1251,7 @@ trait Fixtures
     protected function loyaltyTier(string $name = 'طلایی', string $minSpent = '500000', int $discount = 5, int $cashback = 2, array $overrides = []): LoyaltyTier
     {
         $tier = new LoyaltyTier();
-        $tier->forceFill($overrides + ['name' => $name, 'min_spent' => $minSpent, 'discount_percent' => $discount, 'cashback_percent' => $cashback, 'sort' => Sorting::next(LoyaltyTier::class)])->save();
+        $tier->forceFill($overrides + ['name' => $name, 'min_spent' => $minSpent, 'discount_percent' => $discount, 'cashback_percent' => $cashback])->save();
 
         return $tier->refresh();
     }
@@ -1294,11 +1324,14 @@ trait Fixtures
         return $sale->refresh();
     }
 
-    /** The name as a host label: its Latin letters and digits, or "fake" for a name without any. */
+    /**
+     * The name as a host label: its Latin letters and digits, with a mark of its own for a name that has others — two
+     * servers at one address are one panel (Server::ofItsPanel()).
+     */
     private static function slug(string $name): string
     {
         $slug = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($name)), '-');
 
-        return $slug === '' ? 'fake' : $slug;
+        return preg_match('/[^\x20-\x7e]/', $name) === 1 ? ltrim($slug . '-', '-') . 'n' . hash('crc32b', $name) : $slug;
     }
 }

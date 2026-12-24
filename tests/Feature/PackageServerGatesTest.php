@@ -24,8 +24,13 @@ use App\Modules\Providers\Services\PanelBalances;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Rewards\DTO\Reward;
+use App\Modules\Rewards\Enums\PrizeState;
+use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
+use App\Modules\Rewards\Models\WheelSpin;
+use App\Modules\Rewards\Services\LuckyWheel;
 use App\Modules\Rewards\Services\Rewards;
+use App\Modules\Rewards\Tasks\GiveGiftsTask;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\MigrationStatus;
 use App\Modules\Subscriptions\Enums\TestRefusal;
@@ -46,7 +51,7 @@ use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakePackageDriver;
 use Tests\Fakes\FakeProvider;
-use Tests\Support\FakeConnectix;
+use Tests\Support\FakePackagePanel;
 use Tests\Unit\Providers\Custom\RecipeTest;
 
 /**
@@ -75,17 +80,10 @@ final class PackageServerGatesTest extends DatabaseTestCase
         $this->terms = $this->sellingServer('آلمان');
         $this->packages = new FakePackageDriver();
         $this->service(ProviderRegistry::class)->register($this->packages);
-        $this->package = $this->fakeServer('کانکتیکس', ['driver' => FakePackageDriver::KEY]);
+        $this->package = $this->fakeServer('فروشنده', ['driver' => FakePackageDriver::KEY]);
         $this->inbound($this->package, 'pkg-15');
         $this->ali = $this->customer(['telegram_id' => 1001, 'username' => 'ali']);
         $this->plan = $this->plan();
-    }
-
-    protected function tearDown(): void
-    {
-        $this->service(ProviderRegistry::class)->unregister(FakePackageDriver::KEY);
-
-        parent::tearDown();
     }
 
     public function testAServiceOnAPackageServerBuysNoTrafficNorDevicesAndDaysOnlyWhereItsPanelAddsThem(): void
@@ -112,7 +110,6 @@ final class PackageServerGatesTest extends DatabaseTestCase
         self::assertNull($extras->refusal($onPackage, ExtraKind::Time), 'its panel adds days');
         self::assertNotNull($extras->offer($onPackage, ExtraKind::Time));
         self::assertSame(CustomerExtras::PACKAGE_TRAFFIC, $extras->refusal($onPackage, ExtraKind::Traffic));
-
     }
 
     public function testStaffGiveAServiceOnAPackageServerDaysAloneAndOnlyWhereItsPanelAddsThem(): void
@@ -143,7 +140,7 @@ final class PackageServerGatesTest extends DatabaseTestCase
         $owner = $this->panelActor();
 
         self::assertSame([true, false], [$actions->allowed($onTerms)['move'], $actions->allowed($onPackage)['move']]);
-        self::assertSame(['server_id' => ['«کانکتیکس»: ' . SubscriptionActions::PACKAGE_MOVE_TO]], $this->refusedWith(fn() => $actions->move($onTerms, $owner, $this->package->id, false)), 'about the target: a batch stops');
+        self::assertSame(['server_id' => ['«فروشنده»: ' . SubscriptionActions::PACKAGE_MOVE_TO]], $this->refusedWith(fn() => $actions->move($onTerms, $owner, $this->package->id, false)), 'about the target: a batch stops');
         self::assertSame(['status' => [SubscriptionActions::PACKAGE_MOVE_FROM]], $this->refusedWith(static fn() => $actions->move($onPackage, $owner, $netherlands->id, false)), 'about the service: a batch moves on');
         self::assertSame([], FakeProvider::$created);
 
@@ -163,7 +160,7 @@ final class PackageServerGatesTest extends DatabaseTestCase
         self::assertSame(SubscriptionActions::PACKAGE_MOVE_FROM, $migrations->preview($this->package, ['target_server_id' => $netherlands->id])['target']['problem'] ?? null);
         self::assertSame(['problem' => null, 'room' => null], $migrations->preview($this->terms, ['target_server_id' => $netherlands->id])['target']);
         self::assertSame(['migration' => [SubscriptionActions::PACKAGE_MOVE_FROM]], $this->refusedWith(fn() => $migrations->start($this->package, ['target_server_id' => $netherlands->id, 'mode' => 'migrate'], $owner)));
-        self::assertSame(['target_server_id' => ['«کانکتیکس»: ' . SubscriptionActions::PACKAGE_MOVE_TO]], $this->refusedWith(fn() => $migrations->start($this->terms, ['target_server_id' => $this->package->id, 'mode' => 'rescue'], $owner)));
+        self::assertSame(['target_server_id' => ['«فروشنده»: ' . SubscriptionActions::PACKAGE_MOVE_TO]], $this->refusedWith(fn() => $migrations->start($this->terms, ['target_server_id' => $this->package->id, 'mode' => 'rescue'], $owner)));
 
         // A target that took to selling packages after the job started ends it before any panel is asked.
         $job = $migrations->start($this->terms, ['target_server_id' => $netherlands->id, 'mode' => 'migrate', 'notify' => false], $owner);
@@ -206,8 +203,8 @@ final class PackageServerGatesTest extends DatabaseTestCase
 
     public function testDaysAPackagePanelMayHaveSoldThoughItsAnswerWasLostAreSaidSoAndNeverSentAgain(): void
     {
-        $panel = $this->outgoingFake(FakeConnectix::class);
-        [$server, $service] = $this->connectixService();
+        $panel = $this->outgoingFake(FakePackagePanel::class);
+        [$server, $service] = $this->packagePanelService();
         $grants = $this->service(Grants::class);
         $owner = $this->panelActor();
 
@@ -223,9 +220,47 @@ final class PackageServerGatesTest extends DatabaseTestCase
             $this->service(SubscriptionActions::class)->extend($service->refresh(), $owner, ['days' => 3, 'notify' => false]);
             self::fail('Days whose answer was lost were taken for given.');
         } catch (PanelFailedException $e) {
-            self::assertSame('پنل «Connectix»: ' . ProvisioningService::PACKAGE_MAYBE_BOUGHT, $e->getMessage());
+            self::assertSame('پنل «Reseller»: ' . ProvisioningService::PACKAGE_MAYBE_BOUGHT, $e->getMessage());
         }
         self::assertCount(2, array_filter($panel->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'), 'each sent once');
+    }
+
+    public function testDaysWonThatAPackagePanelMayHaveSoldStayUnsureForSupport(): void
+    {
+        $panel = $this->outgoingFake(FakePackagePanel::class);
+        [$server, $service] = $this->packagePanelService();
+        $this->wheelOn(['wheel_cost' => 5000]);
+        $this->wheelPrize('۳ روز', ['kind' => RewardKind::Days, 'amount' => '3']);
+        $winner = $this->wallet($service->user, '5000');
+        $panel->loses = 'POST /clients/extend-plan';
+
+        self::assertTrue($this->service(LuckyWheel::class)->spin($winner)->unsure());
+        $server->forceFill(['last_error' => null])->save();
+        Carbon::setTestNow(now()->addHours(2));
+        $this->service(GiveGiftsTask::class)->run();
+        $this->service(GiveGiftsTask::class)->run();
+
+        self::assertSame([PrizeState::Unsure, '0.00'], [WheelSpin::query()->sole()->state(), $winner->balance()], 'it cannot be looked for: neither given nor given back');
+        self::assertCount(1, array_filter($panel->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'), 'sent once');
+        self::assertSame(0, $this->db()->table('kept_gifts')->count(), 'nothing left to look for');
+    }
+
+    public function testDaysAPackagePanelMayHaveSoldStayUnsureThoughTheirServiceIsDeletedSince(): void
+    {
+        $panel = $this->outgoingFake(FakePackagePanel::class);
+        [, $service] = $this->packagePanelService();
+        $this->wheelOn(['wheel_cost' => 5000]);
+        $this->wheelPrize('۳ روز', ['kind' => RewardKind::Days, 'amount' => '3']);
+        $winner = $this->wallet($service->user, '5000');
+        $panel->loses = 'POST /clients/extend-plan';
+        self::assertTrue($this->service(LuckyWheel::class)->spin($winner)->unsure());
+
+        $service->delete();
+        Carbon::setTestNow(now()->addHours(2));
+        $this->service(GiveGiftsTask::class)->run();
+
+        self::assertSame([PrizeState::Unsure, '0.00'], [WheelSpin::query()->sole()->state(), $winner->balance()], 'support\'s: nobody can say it was not given');
+        self::assertSame(0, $this->db()->table('kept_gifts')->count());
     }
 
     public function testAPrizeOfTrafficGoesToNoServiceOnAPackageServerAndOfDaysOnlyWhereItsPanelAddsThem(): void
@@ -324,7 +359,7 @@ final class PackageServerGatesTest extends DatabaseTestCase
 
     public function testNoServiceIsBuiltOnAPackageServer(): void
     {
-        self::assertSame(['custom_servers' => ['«کانکتیکس»: ' . CustomServices::PACKAGE]], $this->refusedWith(fn() => $this->customServicesOn([$this->terms, $this->package])), 'not one of the builder\'s');
+        self::assertSame(['custom_servers' => ['«فروشنده»: ' . CustomServices::PACKAGE]], $this->refusedWith(fn() => $this->customServicesOn([$this->terms, $this->package])), 'not one of the builder\'s');
 
         // One that took to selling packages after it was set is left out.
         $later = $this->sellingServer('فرانسه');
@@ -357,10 +392,10 @@ final class PackageServerGatesTest extends DatabaseTestCase
 
     public function testTheSyncKeepsWhatACustomPanelSaysOfTheShopsAccountTheLastOneWhenAReadFails(): void
     {
-        $panel = $this->outgoingFake(FakeConnectix::class);
+        $panel = $this->outgoingFake(FakePackagePanel::class);
         $panel->wallet = 250_000;
-        $raw = RecipeTest::connectix();
-        $server = $this->connectixServer($raw);
+        $raw = RecipeTest::packagePanel();
+        $server = $this->packagePanelServer($raw);
         $readiness = $this->service(ServerReadiness::class);
         self::assertNull($readiness->problem($server), 'sold before anything is read');
 
@@ -396,20 +431,21 @@ final class PackageServerGatesTest extends DatabaseTestCase
     }
 
     /**
-     * A «پنل سفارشی» server on the fake Connectix by `$raw`, passed for its delivery (so it sells), no service on it.
+     * A «پنل سفارشی» server on the fake package panel by `$raw`, passed for its delivery (so it sells), no service on
+     * it.
      *
      * @param array<string, mixed> $raw
      */
-    private function connectixServer(array $raw): Server
+    private function packagePanelServer(array $raw): Server
     {
-        $url = 'https://connectix.example' . FakeConnectix::BASE;
+        $url = 'https://panel.example' . FakePackagePanel::BASE;
         $recipe = Recipe::parse($raw);
 
         return Server::query()->create([
-            'name' => 'Connectix',
+            'name' => 'Reseller',
             'driver' => 'custom',
             'base_url' => $url,
-            'api_token' => FakeConnectix::TOKEN,
+            'api_token' => FakePackagePanel::TOKEN,
             'is_active' => true,
             'serves_subscriptions' => true,
             'meta' => ['recipe' => $recipe->toArray(), 'delivery' => Delivery::Subscription->value, CustomPass::META => CustomPass::fingerprint($recipe, $url, Delivery::Subscription)],
@@ -417,18 +453,19 @@ final class PackageServerGatesTest extends DatabaseTestCase
     }
 
     /**
-     * A service of the customer's sold on the fake Connectix: its 15 GB package paired with a plan, bought by the wallet.
+     * A service of the customer's sold on the fake package panel: its 15 GB package paired with a plan, bought by the
+     * wallet.
      *
      * @return array{Server, Subscription}
      */
-    private function connectixService(): array
+    private function packagePanelService(): array
     {
-        $server = $this->connectixServer(RecipeTest::connectix());
+        $server = $this->packagePanelServer(RecipeTest::packagePanel());
         $servers = $this->service(ServerService::class);
         $servers->syncInbounds($server);
-        $package = ServerInbound::query()->where('server_id', $server->id)->where('remote_key', FakeConnectix::PLAN_15)->firstOrFail();
+        $package = ServerInbound::query()->where('server_id', $server->id)->where('remote_key', FakePackagePanel::PLAN_15)->firstOrFail();
         $servers->setSelectable($package, true);
-        $plan = $this->plan(['name' => 'CX 15', 'price' => '60000.00', 'traffic_gb' => 15, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
+        $plan = $this->plan(['name' => 'Package 15', 'price' => '60000.00', 'traffic_gb' => 15, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
         $this->planEntry($plan, $server, [$package->id]);
 
         return [$server, $this->buy($this->ali, $plan, $server)->subscription ?? self::fail('no service')];

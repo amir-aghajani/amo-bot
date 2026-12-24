@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/empty-state'
 import { Dash, ListView, PhoneFacts, RowMenu } from '@/components/list-view'
 import { ProgressBar } from '@/components/progress-bar'
 import { Reviewer } from '@/components/reviewer'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge } from '@/components/status-badge'
 import { TimeAgo } from '@/components/time-ago'
 import { Badge } from '@/components/ui/badge'
@@ -26,7 +27,7 @@ const CONTENT: Record<string, { label: string; icon: LucideIcon }> = {
   text: { label: 'متن', icon: Type },
   photo: { label: 'عکس', icon: Image },
   video: { label: 'ویدیو', icon: Video },
-  animation: { label: 'گیف', icon: Film },
+  animation: { label: 'GIF', icon: Film },
   document: { label: 'فایل', icon: File },
   audio: { label: 'آهنگ', icon: Music },
   voice: { label: 'پیام صوتی', icon: Mic },
@@ -92,7 +93,7 @@ export function BroadcastsList() {
             title="هنوز ارسالی نشده است"
             description={
               <>
-                مدیرهای ربات با <bdi dir="ltr">/broadcast</bdi> در ربات پیام همگانی می‌فرستند؛ هر ارسال با پیشرفتش این‌جا می‌آید.
+                مدیرهای ربات با <bdi dir="ltr">/broadcast</bdi> در ربات پیام همگانی می‌فرستند؛ هر ارسال با پیشرفتش اینجا می‌آید.
               </>
             }
           />
@@ -106,9 +107,7 @@ export function BroadcastsList() {
               <TableHead className="hidden md:table-cell">پیشرفت</TableHead>
               <TableHead className="hidden md:table-cell">وضعیت</TableHead>
               <TableHead className="hidden lg:table-cell">فرستنده</TableHead>
-              <TableHead className="w-10">
-                <span className="sr-only">عملیات</span>
-              </TableHead>
+              <ActionsHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -230,7 +229,7 @@ function Chip({ children }: { children: ReactNode }) {
   )
 }
 
-/** How far it got: a bar, «۴۵۰ از ۱۲۰۰», and what became of them. */
+/** How far it got: a bar, «۴۵۰ از ۱۲۰۰», what became of them, why it stands still while Telegram takes nothing, and whom it was cut short at. */
 function Progress({ broadcast }: { broadcast: BroadcastRow }) {
   const reached = Math.min(broadcast.sent + broadcast.blocked + broadcast.failed, broadcast.total)
   const parts =
@@ -244,6 +243,8 @@ function Progress({ broadcast }: { broadcast: BroadcastRow }) {
       <span className="text-footnote text-muted-foreground tabular">
         {formatNumber(reached)} از {formatNumber(broadcast.total)} · {parts.filter(Boolean).join(' · ')}
       </span>
+      {broadcast.waits !== null && <span className="max-w-72 text-footnote whitespace-normal text-warning">{broadcast.waits}</span>}
+      {broadcast.note !== null && <span className="max-w-72 text-footnote whitespace-normal text-muted-foreground">{broadcast.note}</span>}
     </div>
   )
 }

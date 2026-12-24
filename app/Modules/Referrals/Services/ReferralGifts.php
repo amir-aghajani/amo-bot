@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Referrals\Services;
 
 use App\Core\Database\Ledger;
+use App\Core\Database\Unreachable;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Models\Order;
@@ -13,6 +14,7 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Referrals\Enums\StartGiftTrigger;
 use App\Modules\Referrals\Models\ReferralBonus;
 use App\Modules\Referrals\Models\ReferralReward;
+use App\Modules\Rewards\DTO\Given;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Services\Rewards;
@@ -31,8 +33,8 @@ use Psr\Log\LoggerInterface;
  * - the plan reward («جایزه دعوت»): each time the referrer's referrals who bought something with a price reach another
  *   multiple of the admin's number, the referrer gets the plan's service free. Each referral's first purchase takes the
  *   next milestone its count reached, above every one claimed so far — one ReferralReward row a milestone, claimed under
- *   a lock on the referrer before anything is given —, so two first purchases at once that cross two milestones give
- *   both, and lowering the number never pays out several at once.
+ *   a lock on the referrer with its service's order, which is settled after —, so two first purchases at once that cross
+ *   two milestones give both, and lowering the number never pays out several at once.
  * "Bought" here is Order::keptPurchases(): neither a free plan nor a purchase refunded since unlocks these.
  * While an alert on the referrer stands (ReferralAlerts), both are withheld and recorded as decided, so clearing the
  * alert never pays them later.
@@ -45,8 +47,11 @@ final class ReferralGifts
     /** The newcomer's wallet line. */
     public const LINE_INVITEE = 'هدیه شروع (عضویت با لینک دعوت)';
 
-    /** What the plan reward is given for, in the log. */
-    public const REWARD_REASON = 'جایزه دعوت';
+    /** `orders.notes` of a plan reward's order that could not be settled. */
+    public const NOTE_NOT_MADE = 'سرویس این جایزه دعوت ساخته نشد؛ با اولین خرید زیرمجموعه بعدی دوباره داده می‌شود';
+
+    /** The mark (`payments.invoice`) of a first purchase's payment that took its milestone, or found none to take. */
+    private const COUNTED = 'milestone_counted';
 
     public function __construct(
         private readonly ReferralSettings $settings,
@@ -74,8 +79,9 @@ final class ReferralGifts
     }
 
     /**
-     * A payment settled (called once, by the call that won it): when it paid a referred customer's first purchase with a
-     * price (Order::keptPurchases(), paid any way) — a free plan neither counts nor uses the gift up, and one refunded
+     * A payment settled, its order's delivery ended — asked again by whoever finishes a delivery a dead process left
+     * (OrderService), so each gift says by itself that it was decided: when it paid a referred customer's first purchase with
+     * a price (Order::keptPurchases(), paid any way) — a free plan neither counts nor uses the gift up, and one refunded
      * since leaves the next purchase their first — gives the start gift (when paid on purchase) and the plan reward.
      */
     public function purchased(Payment $payment): void
@@ -93,7 +99,7 @@ final class ReferralGifts
         if ($this->settings->startWhen() === StartGiftTrigger::Purchase) {
             $this->startGift($customer, $referrer, StartGiftTrigger::Purchase);
         }
-        $this->planReward($referrer);
+        $this->planReward($referrer, $payment);
     }
 
     /** Decides the newcomer's start gift once; pays and announces it unless an alert withholds it. */
@@ -108,6 +114,7 @@ final class ReferralGifts
 
         try {
             $this->db->transaction(function () use ($invitee, $referrer, $trigger, $forReferrer, $forInvitee, $withheld): void {
+                User::lockAll($invitee->id, $referrer->id);
                 ReferralBonus::query()->create([
                     'invitee_id' => $invitee->id,
                     'referrer_id' => $referrer->id,
@@ -143,7 +150,7 @@ final class ReferralGifts
     }
 
     /** Gives the referrer's plan reward when their referrals who bought reached a milestone not given yet. */
-    private function planReward(User $referrer): void
+    private function planReward(User $referrer, Payment $payment): void
     {
         $every = $this->settings->rewardEvery();
         $planId = $this->settings->rewardPlanId();
@@ -157,53 +164,93 @@ final class ReferralGifts
             return;
         }
 
-        $reward = $this->claimMilestone($referrer, $every);
+        try {
+            [$reward, $order] = $this->claimMilestone($referrer, $every, $plan, $payment);
+        } catch (RewardUnavailableException $e) {
+            // Nothing claimed: the milestone is left for the next referral's first purchase.
+            $this->logger->warning('The referral reward of user {referrer} could not be given: {reason}', ['referrer' => $referrer->id, 'reason' => $e->getMessage()]);
+
+            return;
+        }
         if ($reward === null) {
             return;
         }
-        $milestone = $reward->milestone;
-        if ($this->alerts->flagged($referrer)) {
-            $this->logger->info('The referral reward of user {referrer} at {milestone} withheld: an alert on them stands', ['referrer' => $referrer->id, 'milestone' => $milestone]);
+        if ($order === null) {
+            $this->logger->info('The referral reward of user {referrer} at {milestone} withheld: an alert on them stands', ['referrer' => $referrer->id, 'milestone' => $reward->milestone]);
 
             return;
         }
-
-        try {
-            $given = $this->rewards->give($referrer, Reward::plan($plan), self::REWARD_REASON, tell: false);
-        } catch (\Throwable $e) {
-            // Nothing given: the milestone is left for the next referral's first purchase to try again.
-            $reward->delete();
-            if (!$e instanceof RewardUnavailableException) {
-                throw $e;
-            }
-            $this->logger->warning('The referral reward of user {referrer} at {milestone} could not be given: {reason}', ['referrer' => $referrer->id, 'milestone' => $milestone, 'reason' => $e->getMessage()]);
-
-            return;
-        }
-
-        $order = $given->order ?? throw new \LogicException('A plan given without its order.');
-        $reward->update(['order_id' => $order->id]);
-        $this->notifier->referralRewarded($referrer, PremiumText::plan($plan), $milestone);
-        $this->rewards->sendService($given);
+        $this->deliver($reward, $order, $referrer, $plan);
     }
 
     /**
      * Claims the milestone this first purchase brings the referrer: the lowest multiple of `$every` above the highest one
-     * claimed so far that their referrals who bought (Order::keptPurchases()) have reached — null for none. Under a lock
-     * on the referrer, so first purchases settled at once take their milestones one after the other, each the next: none
-     * is lost when two cross two at once, nor taken twice. One whose plan could not be given was deleted again, so the
-     * next first purchase claims it — unless one above it was claimed meanwhile.
+     * claimed so far that their referrals who bought (Order::keptPurchases()) have reached — null for none. Its service's
+     * order is made with it, in one transaction: both, or neither — none while an alert on the referrer withholds it.
+     * Under a lock on the referrer, so first purchases settled at once take their milestones one after the other, each the
+     * next: none is lost when two cross two at once, nor taken twice. One purchase claims once, whatever it brought: its
+     * payment, locked first as its commission locks it (ReferralService::reward()), is marked in the same transaction
+     * (COUNTED) — where the count stands ahead, asking again would claim another.
+     *
+     * @return array{ReferralReward|null, Order|null}
+     * @throws RewardUnavailableException the plan cannot be given now
      */
-    private function claimMilestone(User $referrer, int $every): ?ReferralReward
+    private function claimMilestone(User $referrer, int $every, Plan $plan, Payment $payment): array
     {
-        return $this->db->transaction(static function () use ($referrer, $every): ?ReferralReward {
+        return $this->db->transaction(function () use ($referrer, $every, $plan, $payment): array {
+            $invoice = Payment::query()->whereKey($payment->id)->lockForUpdate()->first(['id', 'invoice'])->invoice ?? [];
+            if (isset($invoice[self::COUNTED])) {
+                return [null, null];
+            }
+            // Written whole: a JSON path set in an empty column stays empty on MySQL. No news of the payment (its updated_at).
+            Payment::query()->whereKey($payment->id)->toBase()->update(['invoice' => json_encode([self::COUNTED => true] + $invoice, JSON_THROW_ON_ERROR)]);
             User::query()->whereKey($referrer->id)->lockForUpdate()->value('id');
             // A referral who bought in the bot the shop came from bought there first: no milestone of theirs here.
             $buyers = Order::keptPurchases()->whereIn('user_id', $referrer->referrals()->whereNull('bought_elsewhere_at')->select('id'))->distinct()->count('user_id');
             $claimed = (int) ReferralReward::query()->where('referrer_id', $referrer->id)->max('milestone');
             $milestone = (intdiv($claimed, $every) + 1) * $every;
+            if ($milestone > $buyers) {
+                return [null, null];
+            }
+            $order = $this->alerts->flagged($referrer) ? null : $this->rewards->openPlan($referrer, $plan);
 
-            return $milestone > $buyers ? null : ReferralReward::query()->create(['referrer_id' => $referrer->id, 'milestone' => $milestone]);
+            return [ReferralReward::query()->create(['referrer_id' => $referrer->id, 'milestone' => $milestone, 'order_id' => $order?->id]), $order];
         }, Ledger::ATTEMPTS);
+    }
+
+    /**
+     * Settles the claimed milestone's order and delivers it, the referrer told what it is for, then sent it. An order that
+     * cannot be settled is cancelled and the milestone freed: the next referral's first purchase claims it — unless one
+     * above it was claimed meanwhile.
+     */
+    private function deliver(ReferralReward $reward, Order $order, User $referrer, Plan $plan): void
+    {
+        $payment = $this->rewards->settleOpened($order, self::NOTE_NOT_MADE, static fn(): ?bool => $reward->delete());
+        $this->logger->info('Referral reward given to user {referrer} at {milestone}: order {order}', ['referrer' => $referrer->id, 'milestone' => $reward->milestone, 'order' => $order->id]);
+        $this->notifier->referralRewarded($referrer, PremiumText::plan($plan), $reward->milestone);
+        $this->rewards->sendService(new Given(Reward::plan($plan), subscription: $order->subscription, order: $order, payment: $payment));
+    }
+
+    /**
+     * The current shop's milestones whose service's order was made and never settled — the process died in between
+     * (Rewards::leftOpen()) —, until `$until` (microtime): settled, delivered and told now (Rewards\Tasks\GiveGiftsTask).
+     */
+    public function resume(float $until): void
+    {
+        foreach (Rewards::leftOpen(ReferralReward::query()->whereNotNull('order_id')->select('order_id'))->load(['user', 'plan']) as $order) {
+            if (microtime(true) >= $until) {
+                return;
+            }
+            try {
+                $reward = ReferralReward::query()->where('order_id', $order->id)->first();
+                if ($reward === null || $order->plan === null) {
+                    continue;
+                }
+                $this->deliver($reward, $order, $order->user, $order->plan);
+            } catch (\Throwable $e) {
+                Unreachable::rethrow($e);
+                $this->logger->error('The referral reward of order {order}, left by a process that died, failed: {message}', ['order' => $order->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
+        }
     }
 }

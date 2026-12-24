@@ -367,6 +367,21 @@ final class ServiceTerms
     }
 
     /**
+     * The row as these terms leave it once its panel takes them as sent — its quota, deadline or waiting term, counters
+     * started afresh, and what columns() writes —: a copy keeping the row's id and status, nothing saved. What a renewal
+     * goes on from once the renewals ahead are taken off (TakeBacks::renewed()).
+     */
+    public function onto(Subscription $subscription): Subscription
+    {
+        $deadline = $this->expiry->deadline();
+
+        return (clone $subscription)->forceFill([
+            'traffic_limit_bytes' => $this->totalBytes,
+            'expires_at' => $deadline !== null ? Carbon::instance($deadline) : null,
+        ] + $this->columns() + ($this->resetCounters ? ['upload_bytes' => 0, 'download_bytes' => 0] : []));
+    }
+
+    /**
      * What these terms decide on the row itself, beside what the panel answers: the term, the device limit (a panel that
      * keeps none answers none), the queued period, when the clock starts anew, and when the device limit went back to a
      * package's.
@@ -466,7 +481,7 @@ final class ServiceTerms
      * a package's since they were bought (devicesGone()): they went with their period. A service that never ends, or is
      * unlimited, keeps that part — but a refunded renewal that gave it its term (`$noTerm`) or its quota (`$noQuota`)
      * leaves it never ending, or unlimited, again; one that ended its term or quota comes as a copy of the row with them
-     * put back (ProvisioningService::undone()). Less than nothing — what a reset replaced beyond what it gave — is given
+     * put back (TakeBacks::undone()). Less than nothing — what a reset replaced beyond what it gave — is given
      * back: the deadline or the waiting term moves on, the quota grows. A queued renewal period loses the traffic taken
      * (no cap left once none is left of it; traffic given back is the period in use's, the cap stays), and goes once
      * nothing of it is queued; an extra's days move it back as they had moved it forward, a renewal's leave it where it

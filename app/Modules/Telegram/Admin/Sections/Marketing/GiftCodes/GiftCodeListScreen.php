@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\GiftCodes;
 
+use App\Modules\Rewards\Enums\GiftCodeStatus;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -12,6 +13,7 @@ use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Text;
 
 /**
  * «🎟 همه کدها» (the panel's list on «کدهای هدیه»): every code, newest first, by the panel's status tabs (chips), searched
@@ -25,11 +27,17 @@ final class GiftCodeListScreen extends ListScreen
 {
     public const ID = 'gcl';
 
-    /** The panel's status tabs, «همه» first. */
-    public const STATUSES = [self::ANY => 'همه', 'unused' => '🟢 استفاده‌نشده', 'redeemed' => '✅ استفاده‌شده', 'expired' => '⌛️ منقضی‌شده'];
+    /** A code's state in its row's chip. */
+    private const MARKS = ['unused' => '🟢', 'redeemed' => '✅', 'expired' => '⌛️'];
 
     /** The batch the list is narrowed to, read from the state as each update opens it; '' for every one. */
     private string $batch = '';
+
+    /** @return array<string, string> A code's states as chips, by the API's value: the panel's tabs after «همه» */
+    public static function statuses(): array
+    {
+        return Words::chips(self::MARKS, static fn(string $status): string => GiftCodeStatus::from($status)->label());
+    }
 
     public function show(Admin $admin, array $args): View
     {
@@ -66,7 +74,7 @@ final class GiftCodeListScreen extends ListScreen
 
     protected function filters(): array
     {
-        return ['status' => self::STATUSES];
+        return ['status' => [self::ANY => 'همه', ...self::statuses()]];
     }
 
     protected function fixed(): array
@@ -101,7 +109,7 @@ final class GiftCodeListScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        return Button::to(explode(' ', self::STATUSES[(string) ($row['status'] ?? '')] ?? '')[0] . ' ' . Marketing::iso((string) ($row['code'] ?? '')) . ' · ' . self::worth($row), GiftCodeScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        return Button::to((self::MARKS[(string) ($row['status'] ?? '')] ?? '') . ' ' . Text::isolated((string) ($row['code'] ?? '')) . ' · ' . self::worth($row), GiftCodeScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function tools(Admin $admin): array

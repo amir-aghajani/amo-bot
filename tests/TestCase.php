@@ -11,24 +11,31 @@ use App\Core\Database\Drivers\DatabaseDriver;
 use App\Core\Drivers\Registry;
 use App\Core\Http\RequestId;
 use App\Core\Scheduling\Budget;
+use App\Core\Scheduling\Scheduler;
 use App\Core\Support\FileCache;
 use App\Core\Support\Files;
 use App\Core\Support\Sleeper;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Rates\Services\RateSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\LocalTime;
 use App\Support\PhpVersion;
+use DI\Container;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Monolog\Handler\NullHandler;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase as BaseTestCase;
@@ -64,10 +71,10 @@ use Tests\Support\FakeZibal;
  * The base of every test: one booted application per process, kept off this machine (its own config.php, files and
  * no network). A test gets its doubles by swapping a leaf, never what was built around it: a fake transport under the
  * HTTP clients (panelHttp(), telegramLogin(), googleLogin(), turnstile(), cubePay(), zarinpal(), zibal(), atlasPay(),
- * aban(), aqayePardakht(), bitPayIr(), nextPay(), variza(), bluepal(), rialit(), rikhtam(), nowPayments(), vandar() —
- * outgoingFake() for any other, PayPing's among them —,
- * telegram()), the mail server (mail()), a log handler (logs()), config.php (configFile()), a database probe
- * (probedDatabase()), configuration (config()). Everything is put back in tearDown.
+ * aban(), aqayePardakht(), bitPayIr(), nextPay(), variza(), bluepal(), rialit(), rikhtam(), nowPayments(), vandar(),
+ * outgoingFake() for any other — the last one made answers —, telegram()), the mail server (mail()), a log handler (logs()), config.php (configFile()), a database probe
+ * (probedDatabase()), configuration (config()). Everything is put back in tearDown, and every service the test made is
+ * forgotten: each test starts from the container as the boot left it, its clock standing still.
  */
 abstract class TestCase extends BaseTestCase
 {
@@ -79,6 +86,9 @@ abstract class TestCase extends BaseTestCase
         'config.file' => 'config.php',
         'config.lock' => 'config.lock',
         'schedule.state' => 'schedule.json',
+        'held.time' => 'held-time.json',
+        'held.requests' => 'held-requests',
+        'shop.works' => 'works',
         'throttle.path' => 'throttle',
         'files.cache' => 'files',
         'jwks.path' => 'jwks',
@@ -91,18 +101,19 @@ abstract class TestCase extends BaseTestCase
         'tickets.path' => 'tickets',
         'tutorials.path' => 'tutorials',
         'poller.lock' => 'bot-poll.lock',
+        'rates.lock' => 'rates.lock',
     ];
 
     /**
-     * The config.php every test process boots with (never this machine's): in-memory SQLite, a fixed APP_KEY, UTC, no
-     * bot token, no panel login — every setting that changes behaviour pinned.
+     * The config.php every test process boots with (never this machine's): in-memory SQLite, a fixed APP_KEY, ZONE,
+     * no bot token, no panel login — every setting that changes behaviour pinned.
      */
     private const CONFIG = [
         'APP_DEBUG' => true,
         'APP_URL' => 'http://localhost',
         'APP_BASE_PATH' => '',
         'APP_KEY' => 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-        'APP_TIMEZONE' => 'UTC',
+        'APP_TIMEZONE' => self::ZONE,
         'OUTGOING_HTTP_TIMEOUT' => 1,
         'TRUSTED_PROXIES' => '',
         // The SQLite driver's database, in memory: made fresh for every test process.
@@ -116,9 +127,17 @@ abstract class TestCase extends BaseTestCase
         // No panel login until a test sets one.
         'ADMIN_USERNAME' => '',
         'ADMIN_PASSWORD_HASH' => '',
+        // What the boot itself logs, if anything; from then on the log goes nowhere (app()).
         'LOG_LEVEL' => 'debug',
         'LOG_FILE' => 'tests.log',
     ];
+
+    /**
+     * The shop's time zone, as nearly every shop's is: three and a half hours ahead of the UTC the app keeps, so a time
+     * read, shown or cut at midnight in the wrong one of the two fails a test. A test of another zone — a night the clock
+     * moves, a shop elsewhere — calls LocalTime::use(); tearDown puts this one back.
+     */
+    public const ZONE = 'Asia/Tehran';
 
     /** The PHP every test plays the host as (PhpVersion::setTestHost()): one without known holes, whatever runs the suite. */
     public const HOST_PHP = '8.4.27';
@@ -135,7 +154,13 @@ abstract class TestCase extends BaseTestCase
     /** Every transport the app sends outgoing HTTP through: the panels' and checks' client, and Telegram's. */
     private const TRANSPORTS = ['http.transport', ...self::TELEGRAM];
 
+    /** What swap() makes before it puts a double in: singletons that hold the real one, by its entry. */
+    private const MADE_FIRST = [Scheduler::class => [RateSettings::class]];
+
     private static ?Application $app = null;
+
+    /** @var array<string, mixed> The container's entries as the boot left them: what every test starts from (app()) */
+    private static array $booted = [];
 
     /** The run's own folder: made at boot, emptied after every test, gone when the process ends. */
     private static ?string $runDir = null;
@@ -157,25 +182,48 @@ abstract class TestCase extends BaseTestCase
     /** @var array<class-string, object> The fakes this test put under the outgoing client (outgoingFake()), by class */
     private array $outgoing = [];
 
+    /** @var array{path: string, instead: Response|null}|null The answer this test loses on its way (answerLost()), until it is lost */
+    private ?array $lost = null;
+
     private ?TestHandler $logs = null;
 
     private bool $fakePanel = false;
+
+    /**
+     * The shop's clock stands at the second the test began, until the test moves it (Carbon::setTestNow()): a run slow
+     * enough to pass into the next second — or a chat's pace, a limit's window — changes nothing. No panel's session is
+     * open (in memory on the command line).
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Carbon::setTestNow(Carbon::now()->startOfSecond());
+        $_SESSION = [];
+    }
 
     protected function tearDown(): void
     {
         Carbon::setTestNow();
         PhpVersion::setTestHost(self::HOST_PHP);
+        Budget::setTestNow(null);
         // The current shop and request id are process-wide: the next test starts with neither.
         CurrentBot::reset();
-        RequestId::reset();
-        // So is the shop's clock: a test that read times in another zone leaves the next one on the suite's UTC.
-        LocalTime::use('UTC');
+        RequestId::restore(null);
+        // So is the shop's zone: a test that chose another leaves the next one in the suite's.
+        LocalTime::use(self::ZONE);
 
         foreach ($this->swapped as $id) {
             $this->app()->container()->set($id, $this->definition($id));
         }
         $this->swapped = [];
+        // Whatever the test made is forgotten — around a double, or holding what it read of rows that are gone —: the next
+        // one starts from the container as the boot left it, as every request of a live shop does.
+        if (self::$app !== null) {
+            self::entries()->setValue(self::$app->container(), self::$booted);
+        }
 
+        $faults = $this->telegram->faults ?? [];
         if ($this->telegram !== null) {
             foreach (self::TELEGRAM as $transport) {
                 self::transport($transport)->setHandler(self::offline(...));
@@ -204,24 +252,28 @@ abstract class TestCase extends BaseTestCase
         $this->configured = [];
         self::empty(self::runDir());
 
-        // The panel registry is one per process and keeps a client per server id, and ids come round again: forget them,
-        // and unregister a test's fake panel driver, or it would show in the next test's driver catalogue.
-        if (self::$app !== null) {
-            $registry = $this->service(ProviderRegistry::class);
-            $this->fakePanel ? $registry->unregister(FakeProvider::driver()) : $registry->flush();
-        }
         if ($this->fakePanel) {
             FakeProvider::reset();
             $this->fakePanel = false;
         }
 
         parent::tearDown();
+
+        // Last, the rest set back first — and failed, never asserted: an assertion made here would count as the test's own,
+        // and no test that asserts nothing would be told of (phpunit.xml's failOnRisky).
+        if ($faults !== []) {
+            self::fail("Telegram would refuse these calls, or change their words:\n" . implode("\n", $faults));
+        }
+        if ($this->lost !== null) {
+            self::fail("No call was made to «{$this->lost['path']}», whose answer the test lost (answerLost()).");
+        }
     }
 
     /**
      * The process's application, booted the first time: on CONFIG (its config.php deleted once read, so a test starts
      * with none, as a fresh upload does), every file it writes (FILES) in the run's own folder, the router's table in one
-     * beside it kept for the whole run, no network for any outgoing call until a test hands it a fake, and no sleeping.
+     * beside it kept for the whole run, no network for any outgoing call until a test hands it a fake, no sleeping, and no
+     * log written.
      */
     protected function app(): Application
     {
@@ -229,6 +281,8 @@ abstract class TestCase extends BaseTestCase
             $config = new ConfigFile(self::runDir() . '/' . self::FILES['config.file'], self::runDir() . '/' . self::FILES['config.lock']);
             $config->setMany(self::CONFIG);
             self::$app = Application::boot(dirname(__DIR__), $config->path());
+            // A model a test made before the app was there was booted without its events, for the whole process: again.
+            Model::clearBootedModels();
             self::empty(self::runDir());
             // Every table behind a prefix, as on a shop sharing its database (DB_PREFIX): SQL that names a table bare
             // fails here, not there.
@@ -260,6 +314,15 @@ abstract class TestCase extends BaseTestCase
             foreach (self::TRANSPORTS as $transport) {
                 self::transport($transport)->setHandler(self::offline(...));
             }
+            // The app's log goes nowhere (each line still made whole, with its request and actor): a test that asks what was
+            // logged adds a handler of its own (logs()). PHP's own log goes beside the run's folder, gone with it.
+            $this->logger()->setHandlers([new NullHandler()]);
+            ini_set('error_log', self::runDir() . '-php-errors.log');
+            // The web app and the console are kept by the Application, whatever test asks first: made here, so that what
+            // they hold is made on the suite's configuration and stays for the run.
+            self::$app->http();
+            self::$app->console();
+            self::$booted = self::entries()->getValue($container);
         }
 
         return self::$app;
@@ -277,14 +340,16 @@ abstract class TestCase extends BaseTestCase
 
     /**
      * Put a double in the container for this test, rebuilding the entries that hold the real one (from their
-     * bootstrap/container.php definitions). Restored in tearDown, dependents first. The helpers above swap a leaf
-     * instead and need no such list.
+     * bootstrap/container.php definitions). The helpers above swap a leaf instead and need no such list. tearDown
+     * defines each as it was and forgets every entry the test made, so no double outlives its test. Those of MADE_FIRST
+     * are made before the double, to hold the real one during the test as well.
      *
-     * @param string ...$rebuild Container entries whose singleton holds `$id`
+     * @param string ...$rebuild Container entries this test may have made whose singleton holds `$id`
      */
     protected function swap(string $id, object $instance, string ...$rebuild): void
     {
         $container = $this->app()->container();
+        array_map($container->get(...), self::MADE_FIRST[$id] ?? []);
         $container->set($id, $instance);
         foreach ($rebuild as $dependent) {
             $container->set($dependent, $this->definition($dependent));
@@ -293,12 +358,25 @@ abstract class TestCase extends BaseTestCase
         $this->swapped = array_values(array_unique([...$rebuild, ...$this->swapped, $id]));
     }
 
+    /**
+     * The entries the container has made. PHP-DI keeps them to itself (`resolvedEntries`), hence the reflection: a
+     * version that renames the property fails here, loudly.
+     */
+    private static function entries(): \ReflectionProperty
+    {
+        return new \ReflectionProperty(Container::class, 'resolvedEntries');
+    }
+
     /** How bootstrap/container.php defines an entry: its factory or wiring there, autowiring otherwise. */
     private function definition(string $id): mixed
     {
-        self::$definitions ??= require $this->app()->basePath('bootstrap/container.php');
+        return $this->definitions()[$id] ?? \DI\autowire($id);
+    }
 
-        return self::$definitions[$id] ?? \DI\autowire($id);
+    /** @return array<string, mixed> bootstrap/container.php's definitions, by entry */
+    private function definitions(): array
+    {
+        return self::$definitions ??= require $this->app()->basePath('bootstrap/container.php');
     }
 
     /** A table as the statements the app sends name it, quoted behind the tables' prefix: `"amo_orders"`. */
@@ -315,7 +393,7 @@ abstract class TestCase extends BaseTestCase
 
     /**
      * Register the fake connector "fake" (FakePanelDriver, its clients FakeProvider) for this test, its state emptied;
-     * unregistered in tearDown. Asked again in the same test, it changes nothing.
+     * gone with the test's own registry. Asked again in the same test, it changes nothing.
      */
     protected function fakePanel(): void
     {
@@ -334,6 +412,7 @@ abstract class TestCase extends BaseTestCase
     protected function telegram(): FakeTelegram
     {
         if ($this->telegram === null) {
+            $this->app();
             $this->telegram = new FakeTelegram();
             foreach (self::TELEGRAM as $transport) {
                 self::transport($transport)->setHandler($this->telegram);
@@ -487,12 +566,38 @@ abstract class TestCase extends BaseTestCase
     {
         $fake = $this->outgoing[$class] ?? null;
         if (!$fake instanceof $class) {
+            // Boot first: the client is the app's, and this may be the process's first call.
+            $this->app();
             $fake = new $class();
             $this->outgoing[$class] = $fake;
-            self::transport('http.transport')->setHandler($fake);
+            self::transport('http.transport')->setHandler(fn(RequestInterface $request, array $options): PromiseInterface => $this->arrived($request, $fake($request, $options)));
         }
 
         return $fake;
+    }
+
+    /**
+     * The outgoing fake does the next call to an address holding `$path`, and its answer is lost on the way: `$instead`
+     * comes in its place — a proxy's page, an error after the work was done —, or nothing in time. A test that ends with
+     * no such call made fails.
+     */
+    protected function answerLost(string $path, ?Response $instead = null): void
+    {
+        $this->lost = ['path' => $path, 'instead' => $instead];
+    }
+
+    /** What reaches the app of a fake's answer to `$request`: the answer, unless the test lost it (answerLost()). */
+    private function arrived(RequestInterface $request, PromiseInterface $answer): PromiseInterface
+    {
+        if ($this->lost === null || !str_contains($request->getUri()->getPath(), $this->lost['path'])) {
+            return $answer;
+        }
+        $instead = $this->lost['instead'];
+        $this->lost = null;
+
+        return $instead !== null
+            ? new FulfilledPromise($instead)
+            : new RejectedPromise(new NetworkTimeoutException("cURL error 28: Operation timed out after 1001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$request->getUri()}", $request));
     }
 
     /**
@@ -536,7 +641,7 @@ abstract class TestCase extends BaseTestCase
         }
     }
 
-    /** What the app logs during this test, on top of its log file: a handler to ask (hasWarningThatContains()…). */
+    /** What the app logs during this test, kept from here on: a handler to ask (hasWarningThatContains()…). */
     protected function logs(): TestHandler
     {
         if ($this->logs === null) {
@@ -575,6 +680,12 @@ abstract class TestCase extends BaseTestCase
         return $probed->answer();
     }
 
+    /** The moment the shop's clock shows `$local` ("2026-10-10 22:30:00", in LocalTime's zone), in UTC, as the app keeps it. */
+    protected static function shopTime(string $local): Carbon
+    {
+        return Carbon::parse($local, LocalTime::zone())->utc();
+    }
+
     /** A folder of this test's own, gone with everything in it once the test is over. */
     protected function scratchDir(): string
     {
@@ -589,7 +700,7 @@ abstract class TestCase extends BaseTestCase
     /** Age everything in FileCache past its time. */
     protected function fileCacheExpired(): void
     {
-        foreach (glob($this->app()->container()->get('files.cache') . '/*') ?: [] as $file) {
+        foreach (Files::in($this->app()->container()->get('files.cache')) as $file) {
             touch($file, time() - FileCache::KEEP_SECONDS - 1);
         }
     }
@@ -654,17 +765,23 @@ abstract class TestCase extends BaseTestCase
                         @rmdir($folder);
                     }
                 }
+                Files::delete($dir . '-php-errors.log');
             }, self::$runDir);
         }
 
         return self::$runDir;
     }
 
-    /** Everything in a folder — files, folders and what they hold — deleted; the folder stays. */
+    /**
+     * Everything in a folder — files, folders and what they hold — deleted; the folder stays. A link a test left goes as
+     * a link, never followed: one to a folder reads as a folder only while that folder is still there — which of the two
+     * comes first is the disk's order —, and is no folder to remove (but on Windows, where it goes as one).
+     */
     private static function empty(string $dir): void
     {
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
-            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            $folder = $entry->isDir() && (!$entry->isLink() || PHP_OS_FAMILY === 'Windows');
+            $folder ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
         }
     }
 }

@@ -74,7 +74,7 @@ final class AdminCredentialsApiTest extends HttpTestCase
         $this->linked(7003, raise: true);
         // Made an admin by hand since, in «کاربران»: the owner's choice.
         $this->service(UserActions::class)->setRole($chosen, Actor::system(), ['role' => UserRole::Admin->value]);
-        $open = $links->link() ?? self::fail('No link: the main bot has no username.');
+        $open = $this->ownerLink();
         $logs = $this->logs();
         $seats = $this->service(AdminSeats::class);
         self::assertNotNull($seats->of($chosen->refresh()), 'a seat in the bot\'s management before');
@@ -84,7 +84,7 @@ final class AdminCredentialsApiTest extends HttpTestCase
         self::assertSame(200, $changed->getStatusCode(), (string) $changed->getBody());
         self::assertSame([], $links->ids(), 'no account is the owner in the bot any more');
         self::assertNull($links->openUntil(), 'the open link ended');
-        self::assertFalse($links->redeem(self::payload($open['url']), 7004), 'and opens nothing');
+        self::assertFalse($links->redeem($open, 7004), 'and opens nothing');
         self::assertSame(UserRole::Customer, $raised->refresh()->role, 'the admin role a link gave goes with it');
         // An admin manages the shop from the bot with the owner's seat: a linked account's role kept would keep it.
         self::assertSame(UserRole::Customer, $before->refresh()->role, 'an admin before the link is let go too');
@@ -108,6 +108,53 @@ final class AdminCredentialsApiTest extends HttpTestCase
         self::assertSame(422, $this->putJson(self::URL, $this->change(['current_password' => 'guess', 'username' => 'boss']))->getStatusCode());
 
         self::assertSame([7001], $this->service(OwnerLinks::class)->ids());
+    }
+
+    /**
+     * The database fails while the linked accounts are let go — as the first is, or as the last role is taken back: the
+     * login is not changed over accounts still linked, and what was let go is linked again, so the next try finds it all.
+     */
+    public function testADatabaseThatFailsLeavesTheLoginAndTheLinkedAccountsAsTheyAre(): void
+    {
+        $this->config(['telegram.username' => 'amo_shop_bot']);
+        $raised = $this->customer(['telegram_id' => 7001]);
+        $this->linked(7001, raise: true);
+        $links = $this->service(OwnerLinks::class);
+
+        $failing = 'no statement';
+        $this->db()->beforeExecuting(static function (string $query) use (&$failing): void {
+            if (str_starts_with($query, $failing)) {
+                throw new \RuntimeException('server has gone away');
+            }
+        });
+        foreach (['settings', 'users'] as $write) {
+            $failing = 'update ' . self::sqlTable($write);
+            $failed = $this->putJson(self::URL, $this->change(['username' => 'boss']));
+            $failing = 'no statement';
+
+            self::assertSame(500, $failed->getStatusCode(), $write);
+            self::assertSame(self::ADMIN_USERNAME, $this->service(AdminAccount::class)->username(), "{$write}: the login is as it was");
+            self::assertFalse($this->file()->exists(), "{$write}: nothing written");
+            self::assertSame([[7001], UserRole::Admin], [$links->ids(), $raised->refresh()->role], $write);
+        }
+
+        self::assertSame(200, $this->putJson(self::URL, $this->change(['username' => 'boss']))->getStatusCode());
+        self::assertSame([[], UserRole::Customer], [$links->ids(), $raised->refresh()->role]);
+    }
+
+    /** config.php fails after all (it looked writable): the login is as it was, and no account of the old one is linked. */
+    public function testAFileThatFailsAfterAllLeavesNoAccountLinked(): void
+    {
+        $this->config(['telegram.username' => 'amo_shop_bot']);
+        $this->customer(['telegram_id' => 7001]);
+        $this->linked(7001, raise: false);
+        // A folder stands where config.php would be written: its own folder takes files, the write fails.
+        mkdir($this->file()->path());
+
+        self::assertSame(422, $this->putJson(self::URL, $this->change(['username' => 'boss']))->getStatusCode());
+
+        self::assertSame(self::ADMIN_USERNAME, $this->service(AdminAccount::class)->username());
+        self::assertSame([], $this->service(OwnerLinks::class)->ids(), 'the safer half: access taken away, to be given again');
     }
 
     public function testABlankPasswordChangesTheUsernameAloneInTheShopThatIsOpen(): void
@@ -234,19 +281,11 @@ final class AdminCredentialsApiTest extends HttpTestCase
     /** `$telegramId` linked as the owner, as opening a fresh link from that account does — made the bot's admin by it with `$raise`. */
     private function linked(int $telegramId, bool $raise): void
     {
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link() ?? self::fail('No link: the main bot has no username.');
-        self::assertTrue($links->redeem(self::payload($link['url']), $telegramId));
+        $this->linkOwner($telegramId);
         if ($raise) {
             User::query()->where('telegram_id', $telegramId)->firstOrFail()->forceFill(['role' => UserRole::Admin])->save();
-            $links->raised($telegramId);
+            $this->service(OwnerLinks::class)->raised($telegramId);
         }
-    }
-
-    /** What a link's /start carries. */
-    private static function payload(string $url): string
-    {
-        return substr($url, (int) strpos($url, '=') + 1);
     }
 
     private function signIn(string $username, string $password): int

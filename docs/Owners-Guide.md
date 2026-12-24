@@ -27,7 +27,8 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
    «وضعیت سیستم» card says whether the bot gets its updates and the scheduler runs.
 2. **A server** — «سرورها» › «افزودن سرور»: a VPN panel's address and its API token (or a username and password),
    tested, then saved; then mark which of its inbounds the shop sells on ([Servers](Servers.md)) — a panel none of the
-   connectors speaks is a «پنل سفارشی» ([Custom panel](Custom-Panel.md)). Its customers get
+   connectors speaks is a «پنل سفارشی», its recipe built from the panel's API description where it publishes one
+   ([Custom panel](Custom-Panel.md)). Its customers get
    each service's subscription link; «تحویل سرویس» hands them its configs instead, or both — or, on a panel that gives
    them, a username and password ([what customers get](Servers.md#what-customers-get)).
 3. **A plan** — «فروشگاه › پلن‌ها» › «افزودن پلن»: its name, price, traffic, days and devices, and the server it is sold
@@ -43,11 +44,14 @@ A new shop sells once it has a bot, a server, a plan and a way to pay. In order:
    ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md)); how to connect, device by device, in «ربات › آموزش‌ها» —
    the shop starts with guides to the common apps; add your own pictures and videos ([Tutorials](Tutorials.md)).
 6. **The report group** — a Telegram group of you and your team, where sales, receipts, failed deliveries and tickets
-   arrive with buttons to act on them, and the shop's backup once a day ([Report group](Telegram-Group.md)). Only the bot's admins can use the buttons, so
-   make yourself one: start the bot from your own Telegram account, then «فروش › کاربران» › your row's menu › «مدیر ربات
-   کردن».
-7. **Then, as the shop grows**: [free test accounts](Test-Accounts.md), [discounts](Discounts.md),
-   [loyalty tiers and cashback](Loyalty-Cashback-And-Draws.md),
+   arrive with buttons to act on them, and the shop's backup once a day ([Report group](Telegram-Group.md)). The buttons
+   work only for whoever manages the shop from its bot, so link your own Telegram account first: «تنظیمات پنل › ورود به
+   پنل», card «مدیریت از ربات», «ساخت لینک» ([Panel settings](Panel-Settings.md#the-panels-login)). A helper of yours starts
+   the bot, then becomes its admin from their row's menu in «فروش › کاربران» («مدیر ربات کردن») — which gives them your
+   access in the main bot, too.
+7. **Then, as the shop grows**: [free test accounts](Test-Accounts.md), plans
+   [paid as they are used](Pay-As-You-Go.md), [discounts](Discounts.md),
+   [gifts with a purchase or a renewal](Purchase-Gifts.md), [loyalty tiers and cashback](Loyalty-Cashback-And-Draws.md),
    [gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md), the [referral program](Referrals.md),
    [agents](Agency.md) with bots of their own, the shop's [mini app](Mini-App.md) inside Telegram, and a
    [website](Website.md) of the shop's own.
@@ -79,8 +83,8 @@ approve it in the panel.
 | The day's figures | Every day in the report group's «گزارش روزانه» topic: income, sales, the plans sold most, the agents' sales ([Report group](Telegram-Group.md#the-daily-report)); any range on the dashboard |
 | A backup | Every day in the report group's «پشتیبان‌گیری» topic; at any time, and a restore, in «تنظیمات پنل › پشتیبان‌گیری» — keep `config.php` and `storage/uploads/` with them ([Backups](Backups.md)) |
 
-The menu counts what waits beside its entries — «پشتیبانی», «نظرات», «سفارش‌ها», «پرداخت‌ها» —, and every list follows the shop
-live: there is no need to reload.
+The menu counts what waits beside its entries — «پشتیبانی», «نظرات», «سفارش‌ها», «پرداخت‌ها» —, and every list follows the
+shop live: there is no need to reload.
 
 ## The pages
 
@@ -89,9 +93,11 @@ live: there is no need to reload.
 | [The panels](Panels.md) | Signing in, the shop on screen, the menu, the dashboard, lists, live updates, failures |
 | [Managing the shop from the bot](Bot-Management.md) | «⚙️ مدیریت» in the bot's private chat: your Telegram account linked, an agent's, the shop's admins and their seat, the home — its queues, the bot's switch, «⚡️ کلیدهای اصلی» —, the search and the settings search, the menus, typed answers |
 | [Servers](Servers.md) | The VPN panels the shop sells on: adding one, what its customers get (the subscription link, configs, both, or a username and password), the packages of a panel that sells them, its inbounds, its health, days and traffic for its services, moving them all to another server |
-| [Custom panel](Custom-Panel.md) | «پنل سفارشی»: a panel none of the connectors speaks, its HTTP API described in a recipe — the editor, the placeholders, the full test run that lets it sell, what it offers, a worked example |
+| [Custom panel](Custom-Panel.md) | «پنل سفارشی»: a panel none of the connectors speaks, its HTTP API described in a recipe — built from the panel's API description, the editor, the placeholders, the full test run that lets it sell or selling without it, what it offers, a worked example |
 | [Plans](Plans.md) | Plans, the servers they are sold on, and their categories |
+| [Pay as you go](Pay-As-You-Go.md) | «پرداخت به ازای مصرف»: plans without a term or a quota, whose usage the customer's wallet pays as it is used — making one, the servers that can carry it, the charges, when a service goes off and comes back, agents' shops |
 | [Payment methods](Payment-Methods.md) | The wallet, card-to-card, the automatic approval of receipts, and the online gateways |
+| [Exchange rates](Exchange-Rates.md) | «نرخ ارز»: the rates a price written in dollars, Tether or another currency comes to Toman at, and a payment method in another currency asks at — their sources, rules and alerts, and what waits while a rate is not usable |
 | [Customers](Customers.md) | The customers, a customer's page, bans and the bot's admins, groups, the wallet |
 | [Orders and payments](Orders-And-Payments.md) | Receipts, approvals, rejections, refunds, reminders, stuck orders |
 | [Services](Services.md) | Customers' services: read, extended, switched, moved, deleted — and what runs by itself |
@@ -101,6 +107,7 @@ live: there is no need to reload.
 | [Support tickets](Support-Tickets.md) | Answering customers, from the panel and from the report group |
 | [Reviews](Reviews.md) | Customers' reviews from the website and the mini app: approved, rejected, deleted |
 | [Discounts](Discounts.md) | Discount codes, timed sales and a customer's own discount, and how they add up |
+| [Gifts with a purchase](Purchase-Gifts.md) | «هدیه همراه خرید»: days, traffic, devices, wallet credit, a free service or a code that come with a plan bought or renewed — all of them, one the customer picks, or a lucky box; ready recipes, when each arrives, refunds, the report |
 | [Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md) | Loyalty tiers, cashback rules and the nightly draw |
 | [Gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md) | Codes worth Toman or a free service, and the bot's wheel |
 | [Referrals](Referrals.md) | Invite links, commissions, start gifts, plan rewards and fake-referral alerts |

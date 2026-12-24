@@ -59,7 +59,18 @@ export function Quantity({ label, value, min, max, options, format, onChange, fo
           <StepButton label={`افزودن ${label}`} icon={Plus} disabled={value >= max} onClick={() => step(value + 1)} />
         </div>
         <div className="flex flex-col">
-          <input type="range" min={min} max={max} step={1} value={value} aria-label={label} onChange={(event) => step(Number(event.target.value))} className={SLIDER} style={track} />
+          <input
+            type="range"
+            min={min}
+            max={max}
+            step={1}
+            value={value}
+            aria-label={label}
+            aria-valuetext={format(value)}
+            onChange={(event) => step(Number(event.target.value))}
+            className={SLIDER}
+            style={track}
+          />
           <div className="text-hint flex justify-between text-caption">
             <span>{format(min)}</span>
             <span>{format(max)}</span>
@@ -83,7 +94,14 @@ export function Quantity({ label, value, min, max, options, format, onChange, fo
 /** A round − or + beside the value: a 40px circle, tapped over 44px. */
 function StepButton({ label, icon, disabled, onClick }: { label: string; icon: ComponentType<{ className?: string }>; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} disabled={disabled} onClick={onClick} className="press tap-target relative grid shrink-0 place-items-center rounded-full disabled:opacity-35">
+    // At its bound it is held, not disabled: the focus stays on it.
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : onClick}
+      className="press tap-target relative grid shrink-0 place-items-center rounded-full aria-disabled:pointer-events-none aria-disabled:opacity-35"
+    >
       <IconTile icon={icon} size="lg" look="soft" round />
     </button>
   )

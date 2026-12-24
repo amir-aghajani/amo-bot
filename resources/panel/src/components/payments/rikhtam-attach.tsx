@@ -1,16 +1,17 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { Check, Inbox, Paperclip, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { FormActions } from '@/components/form-footer'
 import { IconButton } from '@/components/icon-button'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { TextLink } from '@/components/text-link'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api, ApiError, isTransportError, stateChanged } from '@/lib/api'
+import { useRadioGroup } from '@/components/use-radio-group'
+import { api, ApiError, stateChanged, unanswered } from '@/lib/api'
 import type { PaymentRikhtamAttachResponse, PaymentRikhtamResponse, PaymentRow, RikhtamDeposit } from '@/lib/api-types'
-import { idLabel, isRtl } from '@/lib/direction'
+import { idLabel } from '@/lib/direction'
 import { formatDate, formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
@@ -56,6 +57,7 @@ export function RikhtamAttach({ payment, invalidates, onCancel, onAttached, onSt
     staleTime: 0,
     gcTime: 0,
   })
+  const readFailure = useReadFailure(read)
   const { values, set, error, formError, failure, busy, submit, handleSubmit } = useForm({ uid: '' })
   const deposits = read.data?.connected ? read.data.deposits : []
   // Only one that covers the order's own price pays it: one short of it is shown, never picked.
@@ -97,13 +99,15 @@ export function RikhtamAttach({ payment, invalidates, onCancel, onAttached, onSt
 
   return (
     <form ref={form} onSubmit={attach} noValidate tabIndex={-1} aria-label="پیوست واریز ریختم" className="grid gap-4 outline-none">
-      {read.isPending ? (
-        <div className="grid gap-2" aria-busy="true" aria-label="در حال خواندن واریزها از ریختم">
-          <Skeleton className="h-14 w-full rounded-lg" />
-          <Skeleton className="h-14 w-full rounded-lg" />
-        </div>
-      ) : read.isError ? (
-        <ErrorState what="واریزهای ریختم" error={read.error} onRetry={() => void read.refetch()} retrying={read.isFetching} />
+      {/* A list read before stays under a later read's failure, its pick with it. */}
+      <ReadFailure what="واریزهای ریختم" failure={readFailure} />
+      {read.data === undefined ? (
+        !readFailure.error && (
+          <div className="grid gap-2" aria-busy="true" aria-label="در حال خواندن واریزها از ریختم">
+            <Skeleton className="h-14 w-full rounded-lg" />
+            <Skeleton className="h-14 w-full rounded-lg" />
+          </div>
+        )
       ) : !read.data.connected ? (
         <Callout tone="warning" icon={TriangleAlert}>
           ریختم دیگر به فروشگاه وصل نیست؛ کلید امنیتی درگاه را در{' '}
@@ -137,7 +141,15 @@ export function RikhtamAttach({ payment, invalidates, onCancel, onAttached, onSt
         </p>
       )}
 
-      <FormActions error={isTransportError(failure) ? NO_ANSWER : (formError ?? error('uid'))} onCancel={onCancel} submitLabel="پیوست و تایید" busy={busy} held={picked === null} icon={Paperclip} />
+      <FormActions
+        error={unanswered(failure) ? NO_ANSWER : (formError ?? error('uid'))}
+        failure={failure}
+        onCancel={onCancel}
+        submitLabel="پیوست و تایید"
+        busy={busy}
+        held={picked === null}
+        icon={Paperclip}
+      />
     </form>
   )
 }
@@ -181,31 +193,17 @@ interface DepositPickerProps {
  */
 function DepositPicker({ deposits, amount, value, onChange, refreshing, onRefresh }: DepositPickerProps) {
   const label = useId()
-  const radios = useRef(new Map<string, HTMLButtonElement>())
-  const pickable = deposits.filter((deposit) => deposit.covers)
-  // Nothing picked yet: the first (the closest) that pays takes the Tab stop — or the first, to be read, when none does.
-  const current = pickable.some((deposit) => deposit.uid === value) ? value : (pickable[0]?.uid ?? deposits[0]?.uid ?? '')
+  const short = new Set(deposits.filter((deposit) => !deposit.covers).map((deposit) => deposit.uid))
+  const choice = useRadioGroup({ values: deposits.map((deposit) => deposit.uid), value, onChange, held: (uid) => short.has(uid) })
 
   // Drawn once Rikhtam answered: a focus waiting on the strip (or lost) moves to the pick; one put elsewhere stays.
   const group = useRef<HTMLDivElement>(null)
-  const first = useRef(current)
+  const focusFirst = useRef(choice.focus)
   useEffect(() => {
     const active = document.activeElement
     const waiting = !(active instanceof HTMLElement) || active === document.body || (group.current !== null && active !== group.current && active.contains(group.current))
-    if (waiting) radios.current.get(first.current)?.focus()
+    if (waiting) focusFirst.current()
   }, [])
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const [forward, backward] = isRtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft']
-    const step = event.key === 'ArrowDown' || event.key === forward ? 1 : event.key === 'ArrowUp' || event.key === backward ? -1 : 0
-    if (step === 0) return
-    event.preventDefault()
-    const index = pickable.findIndex((deposit) => deposit.uid === current)
-    const next = pickable[(index + step + pickable.length) % pickable.length]
-    if (!next) return
-    onChange(next.uid)
-    radios.current.get(next.uid)?.focus()
-  }
 
   return (
     <div className="grid gap-2">
@@ -219,24 +217,13 @@ function DepositPicker({ deposits, amount, value, onChange, refreshing, onRefres
         <IconButton aria-label="تازه‌سازی" title="تازه‌سازی" icon={RefreshCw} busy={refreshing} onClick={onRefresh} />
       </div>
       {/* Padded out of its own margin: a focused deposit's ring is not cut by the scrolling edge. */}
-      <div ref={group} role="radiogroup" aria-labelledby={label} onKeyDown={onKeyDown} className="-m-1 grid max-h-72 scrollbar-thin gap-2 overflow-y-auto p-1">
+      <div ref={group} {...choice.group} aria-labelledby={label} className="-m-1 grid max-h-72 scrollbar-thin gap-2 overflow-y-auto p-1">
         {deposits.map((deposit) => {
           const selected = deposit.covers && deposit.uid === value
           return (
             <button
               key={deposit.uid}
-              ref={(element) => {
-                if (element) radios.current.set(deposit.uid, element)
-                else radios.current.delete(deposit.uid)
-              }}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              aria-disabled={!deposit.covers || undefined}
-              tabIndex={deposit.uid === current ? 0 : -1}
-              onClick={() => {
-                if (deposit.covers) onChange(deposit.uid)
-              }}
+              {...choice.radio(deposit.uid)}
               className={cn(
                 'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-start transition-colors duration-150 outline-none focus-visible:focus-ring',
                 selected ? 'border-selected bg-info-soft/40' : deposit.covers ? 'border-border bg-card hover:bg-fill' : 'cursor-not-allowed border-border bg-card text-muted-foreground',
@@ -262,7 +249,7 @@ function DepositPicker({ deposits, amount, value, onChange, refreshing, onRefres
           )
         })}
       </div>
-      {pickable.length === 0 && <p className="text-footnote text-muted-foreground">هیچ‌کدام از این واریزها به اندازه مبلغ سفارش نیست و این پرداخت با آن‌ها تایید نمی‌شود.</p>}
+      {short.size === deposits.length && <p className="text-footnote text-muted-foreground">هیچ‌کدام از این واریزها به اندازه مبلغ سفارش نیست و این پرداخت با آن‌ها تایید نمی‌شود.</p>}
     </div>
   )
 }

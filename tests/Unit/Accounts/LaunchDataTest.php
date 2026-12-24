@@ -90,7 +90,7 @@ final class LaunchDataTest extends TestCase
             'made longer ago than it may be used' => [$signed(['auth_date' => (string) self::now()->subSeconds(self::MAX_AGE + 1)->getTimestamp()])],
             'made over a minute ahead of the shop\'s clock' => [$signed(['auth_date' => (string) self::now()->addSeconds(61)->getTimestamp()])],
             'made at no time' => [$signed(['auth_date' => null])],
-            'made at a time that is no number' => [$signed(['auth_date' => '1761566400.5'])],
+            'made at a time that is no number' => [$signed(['auth_date' => self::now()->subMinutes(5)->getTimestamp() . '.5'])],
             'about no account' => [$signed(['user' => null])],
             'an account that is no JSON' => [$signed(['user' => '{"id":5151'])],
             'an account without an id' => [$signed(['user' => (string) json_encode(['first_name' => 'Ali'])])],
@@ -121,6 +121,17 @@ final class LaunchDataTest extends TestCase
 
         self::assertNotNull(LaunchData::read($initData, FakeTelegram::TOKEN, 900, self::now()), 'exactly as old as it may be');
         self::assertNull(LaunchData::read($initData, FakeTelegram::TOKEN, 899, self::now()), 'a second older than that');
+    }
+
+    public function testLaunchDataIsReadUpToItsMostBytes(): void
+    {
+        $rest = strlen(TelegramLaunch::initData(5151, self::now(), startParam: ''));
+        $most = TelegramLaunch::initData(5151, self::now(), startParam: str_repeat('a', LaunchData::MAX_BYTES - $rest));
+        $past = TelegramLaunch::initData(5151, self::now(), startParam: str_repeat('a', LaunchData::MAX_BYTES - $rest + 1));
+
+        self::assertSame(LaunchData::MAX_BYTES, strlen($most));
+        self::assertSame(5151, LaunchData::read($most, FakeTelegram::TOKEN, self::MAX_AGE, self::now())?->telegramId);
+        self::assertNull(LaunchData::read($past, FakeTelegram::TOKEN, self::MAX_AGE, self::now()), 'a byte more');
     }
 
     public function testAClockAMinuteAheadIsTakenAndItsLaunchMadeNowAsFarAsTheShopKnows(): void

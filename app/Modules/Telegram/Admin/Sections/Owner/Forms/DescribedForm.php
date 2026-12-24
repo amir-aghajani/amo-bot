@@ -9,8 +9,9 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\DescribedFields;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\NameEmoji;
 use App\Modules\Telegram\Admin\Ui\Words;
-use App\Modules\Telegram\Texts\PremiumText;
+use App\Support\BankCard;
 use App\Support\Persian;
 use App\Support\Unit;
 
@@ -195,14 +196,33 @@ final class DescribedForm
 
         return match ($field['type']) {
             'choice' => Fmt::e(self::option($field, $text) ?? $text),
-            'number', 'decimal' => Fmt::number(is_numeric(Persian::latinDigits($text)) ? Persian::latinDigits($text) : 0) . (is_string($field['unit'] ?? null) && $field['unit'] !== '' ? ' ' . Fmt::e($field['unit']) : ''),
+            // A port: an identifier, its digits Latin and never grouped (docs/Conventions.md).
+            'number', 'decimal' => (($field['ltr'] ?? false) === true ? Fmt::e(Persian::latinDigits($text)) : self::number(Persian::latinDigits($text))) . (is_string($field['unit'] ?? null) && $field['unit'] !== '' ? ' ' . Fmt::e($field['unit']) : ''),
             'amount' => is_numeric(Persian::latinDigits($text)) ? Fmt::money(Persian::latinDigits($text)) : Fmt::e($text),
-            'card' => Fmt::ltr(trim(chunk_split(preg_replace('/\D/', '', $text) ?? '', 4, ' '))),
+            'card' => Fmt::ltr(self::grouped(BankCard::normalize($text))),
             'premium_emoji' => '✅ دارد',
-            'url', 'email', 'path', 'list' => Fmt::ltr($text),
+            'url', 'host', 'email', 'path', 'list' => Fmt::ltr($text),
             'textarea' => Fmt::e(Fmt::cut($text, 60)),
             default => ($field['ltr'] ?? false) === true ? Fmt::ltr(Fmt::cut($text, 60)) : Fmt::e(Fmt::cut($text, 60)),
         };
+    }
+
+    /** A card's number as the panel's form shows it, in groups of four («6037 9977 0000 1119»). */
+    public static function grouped(string $number): string
+    {
+        return trim(chunk_split($number, 4, ' '));
+    }
+
+    /** A number as a draft holds it, said with every decimal it has («۱٬۵۰۰», «۱٫۵»), none rounded away (HTML). */
+    private static function number(string $number): string
+    {
+        if (!is_numeric($number)) {
+            return Fmt::e($number);
+        }
+        $parts = explode('.', $number, 2);
+        $fraction = rtrim($parts[1] ?? '', '0');
+
+        return Fmt::number($parts[0]) . ($fraction === '' ? '' : '٫' . Fmt::digits($fraction));
     }
 
     /**
@@ -232,15 +252,18 @@ final class DescribedForm
         $name = self::name($field);
         $refused = static fn(string $message): ApiRefusal => ApiRefusal::typed($name, $message);
         if ($field['type'] === 'premium_emoji') {
-            return $this->emoji($field, $answer, $draft) ?? throw $refused('یک ایموجی پرمیوم بفرستید؛ ایموجی معمولی شناسه پرمیوم ندارد.');
+            $for = (string) (((array) ($field['bound_to'] ?? []))[0] ?? 'name');
+            [$title, $emoji] = NameEmoji::read($answer, (string) ($draft[$for] ?? ''));
+
+            return [$name => $emoji, $for => $title];
         }
         $value = match ($field['type']) {
             'number' => (string) ($answer->integer() ?? throw $refused(Words::NOT_NUMBER)),
-            'decimal' => $answer->decimal() ?? throw $refused('یک عدد بنویسید؛ مثل ۱۰ یا ۱٫۵.'),
+            'decimal' => $answer->decimal() ?? throw $refused('یک عدد بنویسید، مثل ۱۰ یا ۱٫۵.'),
             'amount' => (string) ($answer->amount(Unit::Toman) ?? throw $refused(Words::NOT_TOMAN)),
             'list' => $answer->numbers() !== [] ? implode(', ', $answer->numbers()) : throw $refused('عددها را با فاصله یا «،» جدا بنویسید.'),
-            'card' => preg_replace('/\D/', '', $answer->latin()) ?? '',
-            'url', 'email', 'path' => $answer->latin(),
+            'card' => BankCard::normalize($answer->text()) ?: throw $refused('شماره کارت را به عدد بنویسید.'),
+            'url', 'host', 'email', 'path' => $answer->latin(),
             'toggle' => self::yes($answer->text()) ?? throw $refused('«بله» یا «خیر» بنویسید، یا یکی از دکمه‌ها را بزنید.'),
             'choice' => self::pick($field, $answer->text()) ?? throw $refused('یکی از دکمه‌ها را بزنید.'),
             default => self::isSecret($field) ? self::seal($answer->text(), $this->crypt) : (($field['ltr'] ?? false) === true ? $answer->latin() : $answer->text()),
@@ -302,43 +325,8 @@ final class DescribedForm
     }
 
     /**
-     * A premium emoji sent: its id, and its plain emoji at the start of the name it is for (in place of the one there).
-     *
-     * @param array<string, mixed> $field
-     * @param array<string, string|bool> $draft
-     * @return array<string, string|bool>|null
-     */
-    private function emoji(array $field, Answer $answer, array $draft): ?array
-    {
-        $message = $answer->message();
-        $text = (string) ($message['text'] ?? $message['caption'] ?? '');
-        foreach ((array) ($message['entities'] ?? $message['caption_entities'] ?? []) as $entity) {
-            if (!is_array($entity) || ($entity['type'] ?? null) !== 'custom_emoji' || !is_string($entity['custom_emoji_id'] ?? null)) {
-                continue;
-            }
-            $plain = self::utf16($text, (int) ($entity['offset'] ?? 0), (int) ($entity['length'] ?? 0));
-            $for = (string) (((array) ($field['bound_to'] ?? []))[0] ?? 'name');
-            $name = trim((string) ($draft[$for] ?? ''));
-            $leading = PremiumText::leadingEmoji($name);
-            $rest = trim($leading === null ? $name : substr($name, strlen($leading)));
-
-            return [self::name($field) => $entity['custom_emoji_id'], $for => trim($plain . ' ' . $rest)];
-        }
-
-        return null;
-    }
-
-    /** The part of `$text` a Telegram entity marks: its offset and length are counted in UTF-16 code units. */
-    private static function utf16(string $text, int $offset, int $length): string
-    {
-        $units = mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
-
-        return mb_convert_encoding(substr($units, $offset * 2, $length * 2), 'UTF-8', 'UTF-16LE');
-    }
-
-    /**
      * What identifies a field's value, as the API compares a bound secret's fields: a number its digits, an address its
-     * origin, a proxy's host in lower case.
+     * origin, a host in lower case, without brackets.
      *
      * @param array<string, mixed> $field
      */
@@ -346,10 +334,10 @@ final class DescribedForm
     {
         $text = trim(Persian::latinDigits(is_scalar($value) ? (string) $value : ''));
 
-        return match (true) {
-            self::name($field) === 'proxy_host' => trim(strtolower($text), '[]'),
-            $field['type'] === 'number' => preg_replace('/\D/', '', $text) ?? '',
-            $field['type'] === 'url' => self::origin($text),
+        return match ($field['type']) {
+            'host' => trim(strtolower($text), '[]'),
+            'number' => preg_replace('/\D/', '', $text) ?? '',
+            'url' => self::origin($text),
             default => $text,
         };
     }

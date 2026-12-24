@@ -21,10 +21,9 @@ use Illuminate\Database\Connection;
  * Which of the admin's groups a customer is in (the panel's «گروه‌ها» card and dialog): a switch per group — ✅ they are
  * in it, ▫️ not, each labelled as on the groups list (GroupsScreen::label()) —, saved at a tap as the panel saves the
  * dialog (PUT /users/{id}/groups, every group they are in), read and saved under a lock on the customer's row; a group
- * deleted since the window was drawn is refused, said over the groups again. A
- * «همکار» group sets their prices as the plans do; a group that takes referrals in («با زیرمجموعه‌ها») takes theirs in
- * with them, how many said. Many groups go by pages, the page kept while switches are tapped; the
- * groups they are in are named over the switches then, as a page shows only some. On the seat's own account
+ * deleted since the window was drawn is refused, said over the groups again. A group that takes referrals in
+ * («با زیرمجموعه‌ها») takes theirs in with them, how many said. Many groups go by pages, the page kept while switches are
+ * tapped, and the groups they are in on the other pages named over the switches. On the seat's own account
  * (Customer::own()) a «همکار» group they are not in has no switch: their own prices are another admin's.
  *
  * Opened with the customer's id. Actions: `sw` (id, group, 1|0: in or out), `pg` (id, n: the groups' page n). State:
@@ -99,7 +98,7 @@ final class CustomerGroupsScreen extends BaseScreen
             $admin->api->put("/users/{$id}/groups", ['group_ids' => $next]);
             $after = self::group($admin, $group);
         }
-        $name = Fmt::name(Customer::text($before, 'name') ?? UsersScreen::GONE_GROUP);
+        $name = Fmt::name(Json::text($before, 'name') ?? UsersScreen::GONE_GROUP);
         if (!$in) {
             return '▫️ از «' . $name . '» برداشته شد';
         }
@@ -146,8 +145,6 @@ final class CustomerGroupsScreen extends BaseScreen
             return $view->back(CustomerScreen::ID, Nav::SHOW, $id);
         }
 
-        // The page of switches shown — one a group, in order —: the groups they are in elsewhere are named over it, as
-        // their switches do not show.
         // The page kept is this customer's: another's groups open on the first.
         if (($admin->state(self::ID)['user'] ?? null) !== $id) {
             $admin->remember(self::ID, ['user' => $id, 'page' => 1]);
@@ -158,17 +155,18 @@ final class CustomerGroupsScreen extends BaseScreen
         $own = Customer::own($admin, $id);
         $offered = $own ? array_values(array_filter($groups, static fn(array $group): bool => !Json::on($group, 'agent_pricing') || in_array(Customer::int($group, 'id'), $in, true))) : $groups;
         $shown = Customer::ids(View::slice($offered, $page, View::CHOICES_MOST)[0]);
+        // The groups they are in on other pages, whose switches do not show.
         $elsewhere = [];
         $switches = [];
         foreach ($offered as $group) {
             $groupId = Customer::int($group, 'id');
             $member = in_array($groupId, $in, true);
             if ($member && !in_array($groupId, $shown, true)) {
-                $elsewhere[] = Fmt::name(Customer::text($group, 'name'));
+                $elsewhere[] = Fmt::name(Json::text($group, 'name'));
             }
             $switches[] = Button::to(GroupsScreen::label($group, $member ? Words::PICKED : '▫️ '), self::ID, 'sw', $id, $groupId, $member ? 0 : 1);
         }
-        $view->total(count($groups), 'گروه', 'عضو ' . Fmt::plain(Fmt::number(count($in))), $elsewhere === [] ? '' : 'در صفحه‌های دیگر: ' . implode('، ', $elsewhere));
+        $view->total(count($groups), 'گروه', 'عضو ' . Fmt::number(count($in)), $elsewhere === [] ? '' : 'در صفحه‌های دیگر: ' . implode('، ', $elsewhere));
         if (count($offered) < count($groups)) {
             $view->note('این حساب خود شماست؛ گذاشتنش در گروه «همکار» با مدیر دیگری است.');
         }

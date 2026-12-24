@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Gifts;
 
+use App\Modules\Subscriptions\Enums\GrantStatus;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -13,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
+use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «🎁 هدیه همگانی» (the owner's, as the owner's broadcasts page has it): days and traffic for running services on every
@@ -23,10 +25,16 @@ final class MassGiftsScreen extends BaseScreen
 {
     public const ID = 'mg';
 
-    /** Each state's mark (the panel's GRANT_STATUS). */
-    public const MARKS = ['running' => '🟢', 'done' => '✅', 'cancelled' => '🔴'];
+    /** Each state's mark. */
+    private const MARKS = ['running' => '🟢', 'done' => '✅', 'cancelled' => '🔴'];
 
     public const TITLE = Icons::MASS_GIFT . ' هدیه همگانی';
+
+    /** @return array<string, string> A gift's states as chips, by the API's value */
+    public static function statuses(): array
+    {
+        return Words::chips(self::MARKS, static fn(string $status): string => GrantStatus::from($status)->label());
+    }
 
     public function allows(AdminSeat $seat): bool
     {
@@ -48,13 +56,13 @@ final class MassGiftsScreen extends BaseScreen
             $view->row(Button::to((self::MARKS[(string) ($grant['status'] ?? '')] ?? '•') . ' ' . self::gift($grant) . ' · ' . self::audience($grant), MassGiftScreen::ID, 'show', (int) ($grant['id'] ?? 0)));
         }
         if ($running) {
-            $view->line()->line('<i>هدیه تازه بعد از تمام شدن یا لغو هدیه در حال انجام.</i>');
+            $view->line()->line('<i>تا هدیه در حال انجام تمام یا لغو نشود، هدیه تازه‌ای شروع نمی‌شود.</i>');
         } else {
             $view->row(Button::to('➕ هدیه تازه', MassGiftWizard::ID, 'new')->success());
         }
 
-        return $view->help('روز و حجم اضافه برای سرویس‌های فعال همه سرورها یکجا — یا فقط نماینده‌ها، مشتری‌های یک گروه یا یک سرور — با پیامی که هر مشتری در تلگرام یا با ایمیل می‌گیرد. هر هدیه روی هر سرور جدا اجرا می‌شود؛ سروری که در دسترس نباشد فقط بخش خودش را نگه می‌دارد و بخش هر سرور در صفحه همان سرور هم دیده می‌شود. '
-            . self::MARKS['running'] . ' در حال انجام · ' . self::MARKS['done'] . ' انجام‌شده · ' . self::MARKS['cancelled'] . ' لغوشده')
+        return $view->help('روز و حجم اضافه برای سرویس‌های فعال همه سرورها یک‌جا — یا فقط نماینده‌ها، مشتری‌های یک گروه یا یک سرور — با پیامی که هر مشتری در تلگرام یا با ایمیل می‌گیرد. هر هدیه روی هر سرور جدا اجرا می‌شود؛ سروری که در دسترس نباشد فقط بخش خودش را نگه می‌دارد و بخش هر سرور در صفحه همان سرور هم دیده می‌شود. '
+            . implode(' · ', self::statuses()))
             ->back(BotScreens::MENU)
             ->refresh(self::ID);
     }
@@ -79,12 +87,12 @@ final class MassGiftsScreen extends BaseScreen
      */
     public static function audience(array $grant): string
     {
-        $server = is_array($grant['server'] ?? null) ? $grant['server'] : null;
-        $group = is_array($grant['group'] ?? null) ? $grant['group'] : null;
+        $server = Json::object($grant, 'server');
+        $group = Json::object($grant, 'group');
 
         return match ($grant['audience'] ?? 'all') {
-            'server' => 'سرویس‌های «' . (string) ($server['name'] ?? 'سرور حذف‌شده') . '»',
-            'group' => $group !== null ? 'سرویس‌های گروه «' . (string) ($group['name'] ?? '') . '»' : 'سرویس‌های گروهی که حذف شد',
+            'server' => 'سرویس‌های «' . Fmt::name((string) ($server['name'] ?? 'سرور حذف‌شده')) . '»',
+            'group' => $group !== null ? 'سرویس‌های گروه «' . Fmt::name((string) ($group['name'] ?? '')) . '»' : 'سرویس‌های گروهی که حذف شد',
             'agents' => 'سرویس‌های نماینده‌ها',
             default => 'همه سرویس‌ها',
         };

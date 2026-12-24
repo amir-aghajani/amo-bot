@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Lottery;
 
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
-use App\Modules\Telegram\Admin\Sections\Marketing\Links;
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
+use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -50,9 +51,9 @@ final class LotteryDrawScreen extends BaseScreen
             $place = Fmt::number($n + 1);
             $view->line($place . '. ' . Fmt::e(Marketing::customer($winner['customer'] ?? null)) . (is_string($winner['outcome'] ?? null) && $winner['outcome'] !== '' ? ': ' . Fmt::e($winner['outcome']) : ''));
             $view->row(
-                $customer > 0 ? Links::to($admin, Icons::CUSTOMERS . ' برنده ' . $place, Links::CUSTOMER, 'show', $customer) : null,
+                $customer > 0 ? $admin->link(Icons::CUSTOMERS . ' برنده ' . $place, CustomerScreen::ID, 'show', $customer) : null,
                 // The service's «⬅️ بازگشت» comes back here (CustomerRowsScreen::origin()).
-                $service > 0 ? Links::to($admin, Icons::SERVICES . ' سرویس برنده ' . $place, Links::SERVICE, 'show', $service, ...CustomerRowsScreen::origin($admin, self::ID, (int) ($row['id'] ?? 0), Links::SERVICE, $service)) : null,
+                $service > 0 ? $admin->link(Icons::SERVICES . ' سرویس برنده ' . $place, SubscriptionScreen::ID, 'show', $service, ...CustomerRowsScreen::origin($admin, self::ID, (int) ($row['id'] ?? 0), SubscriptionScreen::ID, $service)) : null,
             );
         }
 

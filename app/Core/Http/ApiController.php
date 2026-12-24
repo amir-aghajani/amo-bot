@@ -8,7 +8,6 @@ use App\Core\Database\PageRequest;
 use App\Core\Database\Sorting;
 use App\Core\Exceptions\ValidationException;
 use App\Support\Input;
-use App\Support\Validation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -99,18 +98,24 @@ abstract class ApiController
     }
 
     /**
-     * A switch the request sets under `$field`: a 422 when it is missing or not a boolean — never read as "off".
+     * The picture a multipart form uploaded under `file`.
+     *
+     * @throws ValidationException 422 on `file`: none
+     */
+    protected function uploadedPicture(Request $request): UploadedFileInterface
+    {
+        return $this->uploadedFile($request) ?? throw ValidationException::on('file', 'تصویری انتخاب نشده است.');
+    }
+
+    /**
+     * A switch the request sets under `$field` (Input::switch()): a 422 when it is not a boolean, or is missing without a
+     * `$default` of its own.
      *
      * @throws ValidationException
      */
-    protected function switch(Request $request, string $field): bool
+    protected function switch(Request $request, string $field, ?bool $default = null): bool
     {
-        $value = $this->input($request)[$field] ?? null;
-        if (!Input::isBoolean($value)) {
-            throw ValidationException::on($field, Validation::NOT_A_SWITCH);
-        }
-
-        return Input::truthy($value);
+        return Input::switch($this->input($request), $field, $default);
     }
 
     /** @return array<string, mixed> */

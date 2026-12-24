@@ -36,6 +36,19 @@ final class Json
     }
 
     /**
+     * A nested object of a row's that may be none (a plan deleted, an order without one): null then.
+     *
+     * @param array<string, mixed>|null $row
+     * @return array<string, mixed>|null
+     */
+    public static function object(?array $row, string $key): ?array
+    {
+        $value = $row[$key] ?? null;
+
+        return is_array($value) ? $value : null;
+    }
+
+    /**
      * A list of a row's (its payments, the rows of a list answered), each an object: the ones that are, in order.
      *
      * @param array<string, mixed> $row

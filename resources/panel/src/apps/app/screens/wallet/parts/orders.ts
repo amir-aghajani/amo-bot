@@ -1,8 +1,12 @@
-import { CalendarPlus, Gauge, Package, RefreshCw, Smartphone, Wallet, Zap, type LucideIcon } from 'lucide-react'
+import { Activity, CalendarPlus, Gauge, Package, RefreshCw, Smartphone, Wallet, Zap, type LucideIcon } from 'lucide-react'
+import { giftFacts, giftsByOffer } from '@/apps/app/lib/gifts'
+import { formatPrice, NO_PRICE, paymentAsked, priceNumber } from '@/apps/app/lib/prices'
 import { orderNumber } from '@/apps/app/screens/pay/parts/order-words'
 import type { Tone } from '@/apps/app/ui/visuals'
 import type { OrderStatus, OrderType, PaymentStatus, StoreOrder, StorePayment } from '@/lib/api-types'
-import { formatAmount, formatBytes, formatDate, formatDays, formatDevices, formatMoney, MONEY_UNIT } from '@/lib/format'
+import { formatBytes, formatDate, formatDays, formatDevices } from '@/lib/format'
+import { addAmounts } from '@/lib/money'
+import { withPriceUnit, type PriceStyleData } from '@/lib/prices'
 import { ORDER_PRICING, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS, type Tone as StatusTone } from '@/lib/statuses'
 
 /*
@@ -31,20 +35,35 @@ export const ORDER_ICON: Record<OrderType, LucideIcon> = {
   extra_devices: Smartphone,
   wallet_topup: Wallet,
   traffic: Zap,
+  usage: Activity,
 }
+
+/** What was bought by its name: the package's, else the plan's; null for an order of neither. */
+const subjectOf = (order: StoreOrder): string | null => order.package_name ?? order.plan?.name ?? null
 
 /** What the order was, in a few words: a purchase's package, another kind's word and its package — else the kind alone. */
 export function orderTitle(order: StoreOrder): string {
-  const subject = order.package_name ?? order.plan?.name ?? null
+  const subject = subjectOf(order)
   if (subject === null) return ORDER_TYPE[order.type]
   return order.type === 'purchase' ? subject : `${ORDER_TYPE[order.type]} · ${subject}`
 }
 
 /** Why a failed order failed, as the bot tells the customer. */
 export const FAILURE: Record<NonNullable<StoreOrder['failure']>, string> = {
-  delivery: 'پرداخت انجام شده و تحویل سفارش به پشتیبانی سپرده شد؛ پشتیبانی آن را کامل می‌کند و نیازی به پرداخت دوباره نیست.',
+  delivery: 'پرداخت انجام شده و تحویل سفارش به پشتیبانی سپرده شد؛ پشتیبانی آن را کامل می‌کند و لازم نیست دوباره پرداخت کنید.',
   first_purchase_used: 'پرداخت انجام شده، اما این سفارش دیگر خرید اول شما نیست و تحویل داده نمی‌شود؛ پشتیبانی درباره مبلغ آن با شما هماهنگ می‌کند.',
   service_changed_hands: 'پرداخت انجام شده، اما سرویس این سفارش به حساب دیگری منتقل شده و چیزی به آن اضافه نشد؛ پشتیبانی درباره مبلغ آن با شما هماهنگ می‌کند.',
+}
+
+/** The invoice's last line, of a paidPurchase(). */
+export const THANKS = 'با سپاس از خرید شما'
+
+/**
+ * Whether the order bought something and was paid for it, so the invoice thanks the customer: not one unpaid, cancelled,
+ * refunded or never delivered, nor a top-up (their own money in their own wallet), a usage's charge or a free one.
+ */
+export function paidPurchase(order: StoreOrder): boolean {
+  return ['paid', 'processing', 'fulfilled'].includes(order.status) && order.type !== 'wallet_topup' && order.type !== 'usage' && Number(order.amount) > 0
 }
 
 /** The payment an invoice names: the one that paid it, else the latest. */
@@ -70,11 +89,15 @@ export interface InvoiceGroup {
   rows: InvoiceRow[]
 }
 
-/** The invoice's facts under its header (its number, date and status), by group: what was bought, the amounts, its payment. */
-export function invoiceGroups(order: StoreOrder): InvoiceGroup[] {
+/**
+ * The invoice's facts under its header (its number, date and status), by group: what was bought, the gifts that came with
+ * it by their offer's name (each with what became of it), the amounts in the shop's style, its payment.
+ */
+export function invoiceGroups(order: StoreOrder, style: PriceStyleData): InvoiceGroup[] {
   const bought: InvoiceRow[] = [{ label: 'نوع سفارش', value: ORDER_TYPE[order.type] }]
-  const subject = order.package_name ?? order.plan?.name ?? null
+  const subject = subjectOf(order)
   if (subject !== null) bought.push({ label: 'بسته', value: subject })
+  if (order.gift_of !== null) bought.push({ label: 'هدیه سفارش', value: orderNumber(order.gift_of), ltr: true })
   if (order.server !== null) bought.push({ label: 'موقعیت', value: order.server.name })
   if (order.subscription !== null) bought.push({ label: 'سرویس', value: order.subscription.name, ltr: true })
   if (order.traffic_bytes !== null) bought.push({ label: 'حجم', value: formatBytes(order.traffic_bytes) })
@@ -84,28 +107,34 @@ export function invoiceGroups(order: StoreOrder): InvoiceGroup[] {
 
   const amounts: InvoiceRow[] = []
   if (Number(order.discount_amount) > 0) {
-    amounts.push({ label: 'مبلغ پایه', value: formatMoney(Number(order.amount) + Number(order.discount_amount)) })
+    amounts.push({ label: 'مبلغ پایه', value: formatPrice(addAmounts(order.amount, order.discount_amount), style) })
     // The signed figure set apart left to right (LRI … PDI): its minus stays before its digits in a right-to-left line.
-    for (const line of order.discounts) amounts.push({ label: line.label, value: `\u2066−${formatAmount(line.amount)}\u2069 ${MONEY_UNIT}`, tone: 'success' })
+    for (const line of order.discounts) {
+      const figure = priceNumber(line.amount, style)
+      amounts.push({ label: line.label, value: figure === NO_PRICE ? NO_PRICE : withPriceUnit(`\u2066−${figure}\u2069`, style), tone: 'success' })
+    }
   }
   const pricing = ORDER_PRICING[order.pricing]
   if (pricing !== null) amounts.push({ label: 'نوع قیمت', value: pricing })
-  amounts.push({ label: 'مبلغ کل', value: Number(order.amount) === 0 ? 'رایگان' : formatMoney(order.amount), strong: true })
+  amounts.push({ label: 'مبلغ کل', value: Number(order.amount) === 0 ? 'رایگان' : formatPrice(order.amount, style), strong: true })
 
   const groups: InvoiceGroup[] = [
     { title: 'شرح خرید', rows: bought },
+    ...giftsByOffer(order.gifts).map(({ offer, gifts }) => ({ title: offer.includes('هدیه') ? offer : `هدیه: ${offer}`, rows: gifts.flatMap((gift) => giftFacts(gift, style)) })),
     { title: 'مبلغ', rows: amounts },
   ]
 
   const payment = invoicePayment(order)
   if (payment !== null) {
+    // Asked of its gateway in another currency: what it was asked there beside its Toman, set apart left to right (LRI … PDI).
+    const asked = paymentAsked(payment)
     groups.push({
       title: 'پرداخت',
       rows: [
         { label: 'روش پرداخت', value: payment.method.label },
         // An online payment's tracking code at its gateway: what the customer quotes to the gateway or to support.
         ...(payment.reference === null ? [] : [{ label: 'کد رهگیری', value: payment.reference, ltr: true }]),
-        { label: 'مبلغ پرداخت', value: formatMoney(payment.amount) },
+        { label: 'مبلغ پرداخت', value: asked === null ? formatPrice(payment.amount, style) : `${formatPrice(payment.amount, style)} (\u2066${asked}\u2069)` },
         { label: 'وضعیت پرداخت', value: paymentStatus(payment.status).label },
         ...(payment.paid_at === null ? [] : [{ label: 'زمان پرداخت', value: formatDate(payment.paid_at) }]),
       ],

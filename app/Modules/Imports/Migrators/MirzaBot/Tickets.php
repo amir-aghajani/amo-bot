@@ -93,16 +93,10 @@ final class Tickets
         return count(self::census($staged, $marked));
     }
 
-    /** How many of the threads that come were still waiting on support: they come closed. */
-    public static function awaiting(Staged $staged, bool $marked = false): int
-    {
-        return count(array_filter(self::census($staged, $marked)));
-    }
-
     /** @return list<string> What the owner is told of the threads: those still waiting on support, which come closed. */
     public static function warnings(Staged $staged, bool $marked = false): array
     {
-        $awaiting = self::awaiting($staged, $marked);
+        $awaiting = count(array_filter(self::census($staged, $marked)));
 
         return $awaiting > 0 ? [sprintf(self::AWAITING_NOTE, Persian::number($awaiting))] : [];
     }
@@ -311,17 +305,18 @@ final class Tickets
 
     /**
      * A row's time: the bot's `Y/m/d H:i:s` in Tehran's time, or unix seconds; null for anything else — a Jalali date
-     * among them, which the line never writes here.
+     * among them, which the line never writes here —, and for a time before 2000 or still to come, which no message has.
      */
     private static function moment(?string $value): ?\DateTimeImmutable
     {
         $text = trim((string) $value);
-        if (preg_match('#^\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2}:\d{2}$#', $text) !== 1) {
-            return Cell::moment($text);
+        $at = Cell::moment($text);
+        if (preg_match('#^\d{4}/\d{1,2}/\d{1,2} \d{1,2}:\d{2}:\d{2}$#D', $text) === 1) {
+            $at = \DateTimeImmutable::createFromFormat('!Y/m/d H:i:s', $text, new \DateTimeZone(self::ZONE)) ?: null;
+            // A day no month has is read as the next month's, with a warning.
+            $at = \DateTimeImmutable::getLastErrors() === false ? $at : null;
         }
-        $at = \DateTimeImmutable::createFromFormat('!Y/m/d H:i:s', $text, new \DateTimeZone(self::ZONE));
-        $errors = \DateTimeImmutable::getLastErrors();
 
-        return $at !== false && ($errors === false || $errors['warning_count'] + $errors['error_count'] === 0) && (int) $at->format('Y') >= 2000 ? $at : null;
+        return $at !== null && (int) $at->format('Y') >= 2000 && $at <= new \DateTimeImmutable() ? $at : null;
     }
 }

@@ -1,7 +1,7 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { PrizeAmountField } from '@/components/rewards/prize-fields'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
@@ -9,10 +9,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { api } from '@/lib/api'
 import type { WheelPrizeKind, WheelPrizeRequest, WheelPrizeRow } from '@/lib/api-types'
 import { decimalOf, formatGb, formatMoney, formatNumber, wholeOf } from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
 import { WHEEL_PRIZE_KIND } from '@/lib/statuses'
-import { useForm } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface PrizeFormProps {
+  /** The slice as the list has it now (useRowForm). */
   prize: WheelPrizeRow | null
   /** Other reads to refresh once it is saved (useRows' `invalidates`). */
   invalidates: readonly QueryKey[]
@@ -54,7 +57,8 @@ function requestOf(draft: Draft): WheelPrizeRequest {
 
 /** A wheel slice created or edited: its label, what it gives (nothing, Toman, GB, days or a free service) and its weight. */
 export function PrizeForm({ prize, invalidates, onSaved, onCancel }: PrizeFormProps) {
-  const { values, set, patch, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(
+  const { values, set, patch, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<Draft>(
+    prize,
     {
       label: prize?.label ?? '',
       kind: prize?.kind ?? 'wallet',
@@ -65,8 +69,9 @@ export function PrizeForm({ prize, invalidates, onSaved, onCancel }: PrizeFormPr
       weight: prize ? String(prize.weight) : '1',
       enabled: prize?.enabled ?? true,
     },
-    { reads: requestOf },
+    { list: queryKeys.wheelPrizes, reads: requestOf },
   )
+  const requestKey = useRequestKey()
   const amountField = AMOUNTS[values.kind]
   const amount = amountField?.decimal ? decimalOf(values.amount) : wholeOf(values.amount)
 
@@ -75,8 +80,11 @@ export function PrizeForm({ prize, invalidates, onSaved, onCancel }: PrizeFormPr
 
   const save = handleSubmit(async () => {
     const body = requestOf(values)
-    const data = await submit(() => (prize ? api.put(`/wheel/prizes/${prize.id}`, body) : api.post('/wheel/prizes', body)), { invalidates })
+    // Sent again after no answer, a new slice goes under the same key: two of one would double its odds.
+    const idempotencyKey = prize ? undefined : requestKey.keyFor(requestParts(body))
+    const data = await submit(() => (prize ? api.put(`/wheel/prizes/${prize.id}`, { ...body, ...opened }) : api.post('/wheel/prizes', body, { idempotencyKey })), { invalidates })
     if (data) {
+      requestKey.done()
       toast.success(prize ? 'جایزه ذخیره شد' : 'جایزه اضافه شد')
       onSaved(data.prize)
     }
@@ -133,7 +141,8 @@ export function PrizeForm({ prize, invalidates, onSaved, onCancel }: PrizeFormPr
       </Field>
 
       <SwitchRow label="فعال" hint="جایزه غیرفعال روی گردونه نمی‌آید." checked={values.enabled} onCheckedChange={(checked) => set('enabled', checked)} error={error('enabled')} bordered={false} />
-      <FormActions error={formError} onCancel={onCancel} submitLabel={prize ? 'ذخیره تغییرات' : 'افزودن جایزه'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} keyed={!prize} onCancel={onCancel} submitLabel={prize ? 'ذخیره تغییرات' : 'افزودن جایزه'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

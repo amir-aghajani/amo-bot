@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { api, apiClient, ApiError, isTransportError, mediaUrl, onUnauthorized, rootApi, shopMissing, stateChanged } from '@/lib/api'
+import { api, apiClient, ApiError, isTransportError, mediaUrl, onSessionEnd, rootApi, sessionReplaced, shopMissing, showShop, stateChanged, unanswered } from '@/lib/api'
 import type { CustomerGroupResponse, PanelWrite } from '@/lib/api-types'
 import { html, json, noContent, offline, refusal, server, silent, withHeaders } from '@/test/server'
 
@@ -129,18 +129,36 @@ describe('the shop a request names', () => {
     expect(server().requests.map((request) => request.headers['x-shop'])).toEqual(['1', '1'])
   })
 
-  it('is none from an agent’s panel: their shop is their bot', async () => {
+  it('stays the address’s in the owner’s tab, whatever shop the session was answered in', () => {
+    showShop(9)
+
+    expect(mediaUrl('/payments/7/receipt')).toBe('/api/admin/payments/7/receipt?shop=1')
+  })
+
+  it('is the shop an agent’s session was opened in, once it is known — so another agent’s session, in its place, does nothing this tab asks', async () => {
     // The agent's page, as its index.html sets it up before anything loads.
     window.history.replaceState(null, '', '/agent/orders')
     document.head.append(Object.assign(document.createElement('base'), { href: '/agent/' }))
     vi.resetModules()
     const agents = await import('@/lib/api')
-    server().on('GET', '/api/agent/orders', json({ orders: [] }))
+    server()
+      .on('GET', '/api/agent/orders', json({ orders: [] }))
+      .on('POST', '/api/agent/customer-groups', json(VIP, 201))
 
     await agents.api.get('/orders')
-
-    expect(server().sent('GET', '/api/agent/orders')[0]?.headers['x-shop']).toBeUndefined()
     expect(agents.mediaUrl('/payments/7/receipt')).toBe('/api/agent/payments/7/receipt')
+    agents.showShop(7)
+    await agents.api.get('/orders')
+    await agents.api.post('/customer-groups', { name: 'VIP' })
+
+    expect(server().requests.map((request) => request.headers['x-shop'])).toEqual([undefined, '7', '7'])
+    expect(agents.mediaUrl('/payments/7/receipt')).toBe('/api/agent/payments/7/receipt?shop=7')
+  })
+
+  it('is recognised when the session is another agent’s now: a 403 on the shop, no other refusal', () => {
+    expect(sessionReplaced(new ApiError(403, 'x', { shop: ['x'] }))).toBe(true)
+    expect(sessionReplaced(new ApiError(403, 'x'))).toBe(false)
+    expect(sessionReplaced(new ApiError(404, 'x', { shop: ['x'] }))).toBe(false)
   })
 
   it('is recognised when it does not exist: the tab is at the address of a missing shop', () => {
@@ -215,12 +233,12 @@ describe('a file the browser asks for itself — a picture, a video, a download'
 
 describe('a failure', () => {
   it('with no answer at all is a transport error, saying which request it was', async () => {
-    server().on('GET', '/api/admin/plans', offline)
+    server().on('GET', '/api/admin/orders', offline)
 
-    const error = await api.get('/plans', new URLSearchParams({ search: 'رضا' })).catch((failure: unknown) => failure)
+    const error = await api.get('/orders', new URLSearchParams({ search: 'رضا' })).catch((failure: unknown) => failure)
 
     expect(error).toBeInstanceOf(ApiError)
-    expect(error).toMatchObject({ status: 0, facts: { endpoint: 'GET /api/admin/plans', foreign: true, timedOut: false, offline: false } })
+    expect(error).toMatchObject({ status: 0, facts: { endpoint: 'GET /api/admin/orders', foreign: true, timedOut: false, offline: false } })
     expect(isTransportError(error)).toBe(true)
   })
 
@@ -274,6 +292,12 @@ describe('a failure', () => {
     expect(isTransportError(error)).toBe(false)
   })
 
+  it('refuses an empty success, which is no answer of the API’s: nothing to say is a 204', async () => {
+    server().on('GET', '/api/admin/plans', html(''))
+
+    await expect(api.get('/plans')).rejects.toMatchObject({ status: 200, facts: { foreign: true, endpoint: 'GET /api/admin/plans' } })
+  })
+
   it('carries the API’s message and its field errors', async () => {
     server().on('POST', '/api/admin/agency/levels', refusal(422, 'نام سطح را وارد کنید.', { name: ['نام سطح را وارد کنید.', 'second'], price_per_gb: ['قیمت معتبر نیست.'] }))
 
@@ -322,25 +346,30 @@ describe('a failure', () => {
     await expect(api.get('/plans')).rejects.toMatchObject({ facts: { debug: 'RuntimeException: disk on fire' } })
   })
 
-  it('tells whoever listens that the session is gone on a 401, and only on a 401', async () => {
+  it('tells whoever listens that the session is gone on a 401 or a 403 on the shop, and on nothing else', async () => {
     const listener = vi.fn()
-    const stop = onUnauthorized(listener)
-    server().on('GET', '/api/admin/plans', refusal(401, 'ابتدا وارد شوید.')).on('GET', '/api/admin/servers', refusal(403, 'دسترسی ندارید.'))
+    const stop = onSessionEnd(listener)
+    server()
+      .on('GET', '/api/admin/plans', refusal(401, 'ابتدا وارد شوید.'))
+      .on('GET', '/api/admin/servers', refusal(403, 'دسترسی ندارید.'))
+      .on('GET', '/api/admin/orders', refusal(403, 'این پنل فقط فروشگاه ربات خودتان را باز می‌کند.', { shop: ['این پنل فقط فروشگاه ربات خودتان را باز می‌کند.'] }))
 
     await api.get('/servers').catch(() => undefined)
     expect(listener).not.toHaveBeenCalled()
 
     await expect(api.get('/plans')).rejects.toMatchObject({ status: 401, message: 'ابتدا وارد شوید.' })
     expect(listener).toHaveBeenCalledTimes(1)
+    await expect(api.get('/orders')).rejects.toMatchObject({ status: 403 })
+    expect(listener).toHaveBeenCalledTimes(2)
 
     stop()
     await api.get('/plans').catch(() => undefined)
-    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a sign-in’s 401 to itself: it refuses the attempt, not a session open meanwhile', async () => {
     const listener = vi.fn()
-    const stop = onUnauthorized(listener)
+    const stop = onSessionEnd(listener)
     server().on('POST', '/api/admin/auth/login', refusal(401, 'نام کاربری یا رمز عبور اشتباه است.'))
 
     await expect(api.post('/auth/login', { username: 'owner', password: 'wrong' }, { signIn: true })).rejects.toMatchObject({ status: 401 })
@@ -363,5 +392,8 @@ describe('reading a failure', () => {
     expect(isTransportError(new ApiError(0, 'x'))).toBe(true)
     expect(isTransportError(new ApiError(500, 'x'))).toBe(false)
     expect(isTransportError(new TypeError('Failed to fetch'))).toBe(false)
+    // Nobody can say whether it was done: no answer, or a proxy's page in its place. The API's own word, a 500 too, is one.
+    expect([new ApiError(0, 'x'), new ApiError(504, 'x', {}, { foreign: true }), new ApiError(502, 'x', {}, { foreign: true })].map(unanswered)).toEqual([true, true, true])
+    expect([new ApiError(500, 'x'), new ApiError(413, 'x', {}, { foreign: true }), new ApiError(422, 'x'), new TypeError('x'), null].map(unanswered)).toEqual([false, false, false, false, false])
   })
 })

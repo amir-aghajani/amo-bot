@@ -24,7 +24,8 @@ final class BackupFormatsTest extends StagingTestCase
             $read[$file] = $this->read((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/imports/faoxima/' . $file));
         }
 
-        self::assertSame(8, count($read['backup-php.sql']['customers']), 'the fixture is read whole');
+        self::assertCount(8, $read['backup-php.sql']['customers'], 'the fixture is read whole');
+        self::assertSame([], array_keys(array_filter($read['backup-php.sql'], static fn(array $records): bool => $records === [])), 'some of every kind: an empty one would be alike whatever was read');
         foreach (['backup-mysqldump.sql', 'backup-mariadb.sql'] as $file) {
             self::assertSame($read['backup-php.sql'], $read[$file], $file);
         }

@@ -20,7 +20,7 @@ final class RuledTest extends TestCase
         $form = new Form('site', [
             new Text('host', 'host', '', label: 'سرور', max: 255),
             new Ruled(
-                new Secret('password', 'password', '', pattern: '/^.+$/', mismatch: 'x', boundTo: ['host' => null], moved: 'رمز را دوباره وارد کنید.'),
+                new Secret('password', 'password', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['host' => null], moved: 'رمز را دوباره وارد کنید.'),
                 static fn(array $values): ?string => $values['host'] === 'refused.example' ? 'این سرور پذیرفته نیست.' : null,
             ),
         ]);
@@ -29,6 +29,17 @@ final class RuledTest extends TestCase
         self::assertSame(['host' => 'mail.example.com', 'password' => 'kept'], $form->check(['host' => 'mail.example.com'], $kept), 'kept while what it belongs with stays');
         self::assertSame(['password' => ['این سرور پذیرفته نیست.']], self::refused($form, ['host' => 'refused.example', 'password' => 'new'], $kept), 'its own rule');
         self::assertSame(['password' => ['رمز را دوباره وارد کنید.']], self::refused($form, ['host' => 'elsewhere.example'], $kept), "its field's: the kept one goes nowhere new");
+    }
+
+    public function testTheSecretItWrapsIsBoundToFieldsOfItsFormToo(): void
+    {
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('"host"');
+
+        new Form('site', [new Ruled(
+            new Secret('password', 'password', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['host' => null], moved: 'x'),
+            static fn(array $values): ?string => null,
+        )]);
     }
 
     /**

@@ -25,6 +25,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -192,10 +193,10 @@ final class SearchScreen extends BaseScreen
         $from = CustomerRowsScreen::FROM . self::ID . '.' . self::FOUND;
 
         return match ($list) {
-            UsersScreen::ID => Button::to(Customer::label($row), CustomerScreen::ID, 'show', $id),
-            OrdersScreen::ID => Button::to(Icons::ORDERS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, OrderScreen::ID, 'show', $id, $from),
-            PaymentsScreen::ID => Button::to(Icons::PAYMENTS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, PaymentScreen::ID, 'show', $id, $from),
-            default => Button::to(Icons::SERVICES . ' ' . implode(' · ', array_filter([(string) ($row['name'] ?? ''), $who])), SubscriptionScreen::ID, 'show', $id, $from),
+            UsersScreen::ID => Button::to(Customer::label($row), CustomerScreen::ID, Nav::SHOW, $id),
+            OrdersScreen::ID => Button::to(Icons::ORDERS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, OrderScreen::ID, Nav::SHOW, $id, $from),
+            PaymentsScreen::ID => Button::to(Icons::PAYMENTS . ' ' . Fmt::id($id) . ' · ' . Fmt::money(Json::text($row, 'amount')) . ' · ' . $who, PaymentScreen::ID, Nav::SHOW, $id, $from),
+            default => Button::to(Icons::SERVICES . ' ' . implode(' · ', array_filter([(string) ($row['name'] ?? ''), $who])), SubscriptionScreen::ID, Nav::SHOW, $id, $from),
         };
     }
 
@@ -207,7 +208,7 @@ final class SearchScreen extends BaseScreen
     {
         $term = trim(Persian::latinDigits($typed));
         $digits = (string) preg_replace('/[\s\-()]/', '', $term);
-        if (preg_match('/^(?:\+?98|0)(9\d{9})$/', $digits, $phone) === 1) {
+        if (preg_match('/^(?:\+?98|0)(9\d{9})$/D', $digits, $phone) === 1) {
             return $phone[1];
         }
 

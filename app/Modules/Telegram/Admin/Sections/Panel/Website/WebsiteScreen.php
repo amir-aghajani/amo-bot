@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
@@ -67,6 +68,6 @@ final class WebsiteScreen extends BaseScreen
                 'مدیران سایت' => Fmt::onOff($values['staff_enabled'] === true),
             ])
             ->grid(2, ...array_map(static fn(array $section): Button => Button::to($section[1], $section[0]), self::SECTIONS))
-            ->back('hc');
+            ->back(Screens::SETTINGS);
     }
 }

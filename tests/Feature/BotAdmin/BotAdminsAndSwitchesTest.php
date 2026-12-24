@@ -38,10 +38,13 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
     /** One of the main shop's admins: the owner's seat. */
     private const STAFF = 7100;
 
-    /** Every switch of «⚡️ کلیدهای اصلی» the main shop has, by its field, in the screen's order. */
+    /**
+     * Every switch of «⚡️ کلیدهای اصلی» the main shop has, by its field: all the screen offers but the website's and the
+     * mini app's (`web`, `app`), which are saved through their own pages.
+     */
     private const SWITCHES = [
         'enabled', 'phone_required', 'join_required',
-        'test_enabled', 'extras_enabled', 'custom_enabled', 'claim_enabled', 'transfer_enabled', 'wallet_transfer_enabled',
+        'test_enabled', 'extras_enabled', 'custom_enabled', 'payg_enabled', 'claim_enabled','transfer_enabled', 'wallet_transfer_enabled',
         'referral_enabled', 'gift_codes_enabled', 'wheel_enabled', 'cashback_enabled', 'lottery_enabled',
         'expiry_reminder', 'traffic_reminder', 'expired_cleanup',
     ];
@@ -63,7 +66,7 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $ali = $this->customer(['telegram_id' => 1111, 'first_name' => 'Ali']);
 
         $this->send($this->tap(Nav::to('hc'), chat: self::OWNER));
-        self::assertContains(Nav::to('ba'), $this->window(), 'in the settings menu');
+        self::assertContains(Nav::to('ba'), $this->windowButtons(), 'in the settings menu');
 
         $this->send($this->tap(Nav::to('ba'), chat: self::OWNER));
         $screen = $this->screen();
@@ -72,16 +75,16 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         self::assertStringContainsString('با دسترسی مالک', $screen, 'what an admin of the main shop has');
         self::assertStringContainsString('ورود به پنل، حساب‌های تلگرام مالک، آدرس سایت، توکن و نام کاربری ربات اصلی، آدرس Bot API، رمز Webhook، دیتابیس، تنظیمات Session پنل‌ها، پشتیبان‌های ساخته‌شده پیش از نسخه 0.11.0 و برگرداندن به نسخه قبلی که با خود مالک می‌ماند', $screen, 'what stays the owner\'s alone');
         self::assertStringContainsString('به نام خودش ثبت می‌شود', $screen, 'their decisions under their own name');
-        self::assertContains(Nav::to('usv', 'show', $owner->id), $this->window());
-        self::assertContains(Nav::to('usv', 'show', $staff->id), $this->window());
-        self::assertNotContains(Nav::to('usv', 'show', $ali->id), $this->window(), 'a customer is no admin');
-        self::assertContains(Nav::to('ba', 'add'), $this->window());
+        self::assertContains(Nav::to('usv', 'show', $owner->id), $this->windowButtons());
+        self::assertContains(Nav::to('usv', 'show', $staff->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('usv', 'show', $ali->id), $this->windowButtons(), 'a customer is no admin');
+        self::assertContains(Nav::to('ba', 'add'), $this->windowButtons());
         self::assertContains(BotAdminsScreen::ADD, $this->buttonLabels($this->windowCall()));
-        self::assertContains(Nav::to('hc'), $this->window(), 'back to the settings menu');
+        self::assertContains(Nav::to('hc'), $this->windowButtons(), 'back to the settings menu');
 
         // An admin has the owner's seat: the same list.
         $this->send($this->tap(Nav::to('ba'), chat: self::STAFF));
-        self::assertContains(Nav::to('usv', 'show', $owner->id), $this->window());
+        self::assertContains(Nav::to('usv', 'show', $owner->id), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('usv', 'show', $staff->id), chat: self::OWNER));
         self::assertStringContainsString('<code>' . self::STAFF . '</code>', $this->screen(), 'a row opens the customer\'s page');
@@ -102,20 +105,22 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         self::assertStringContainsString('Ali', $screen);
         self::assertStringContainsString('با دسترسی مالک', $screen, 'what is handed over');
         self::assertStringContainsString('فقط کسی را مدیر کنید که کاملا به او اعتماد دارید', $screen);
-        self::assertSame(['callback_data' => Nav::to('ba', 'set', $ali->id), 'style' => 'danger'], array_intersect_key($this->button(Nav::to('ba', 'set', $ali->id)), ['callback_data' => 1, 'style' => 1]), 'red');
-        self::assertContains(Nav::to('ba'), $this->window(), '«✖️ انصراف» back to the list');
+        self::assertSame(['callback_data' => Nav::to('ba', 'set', $ali->id), 'style' => 'danger'], array_intersect_key($this->windowButton(Nav::to('ba', 'set', $ali->id)), ['callback_data' => 1, 'style' => 1]), 'red');
+        self::assertContains(Nav::to('ba'), $this->windowButtons(), '«✖️ انصراف» back to the list');
         self::assertSame(UserRole::Customer, $ali->refresh()->role, 'asked, not made');
 
         $this->send($this->tap(Nav::to('ba', 'set', $ali->id), chat: self::OWNER));
         self::assertSame(UserRole::Admin, $ali->refresh()->role, 'made through the panel\'s route');
         self::assertSame("✅ \u{2068}Ali\u{2069} مدیر ربات شد", $this->popup());
-        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window(), 'the list again, them in it');
+        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->windowButtons(), 'the list again, them in it');
+        $this->send($this->tap(Nav::to('ba', 'set', $ali->id), chat: self::OWNER));
+        self::assertSame("ℹ️ \u{2068}Ali\u{2069} از قبل مدیر ربات است.", $this->popup(), 'a second yes makes nobody anything');
 
         // By their number now: already one.
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('#' . $ali->id, chat: self::OWNER));
-        self::assertStringContainsString("\u{2068}Ali\u{2069} همین حالا مدیر ربات است", $this->screen());
-        self::assertNotContains(Nav::to('ba', 'set', $ali->id), $this->window());
+        self::assertStringContainsString("\u{2068}Ali\u{2069} از قبل مدیر ربات است", $this->screen());
+        self::assertNotContains(Nav::to('ba', 'set', $ali->id), $this->windowButtons());
     }
 
     public function testATelegramIdFindsTheOneAndSeveralAreOfferedAndNoneIsAskedAgain(): void
@@ -128,20 +133,27 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('۱۲۳۴۵۶۷۸۹', chat: self::OWNER));
         self::assertStringContainsString('این کاربر مدیر ربات شود؟', $this->screen(), 'a Telegram id typed in Persian digits');
-        self::assertContains(Nav::to('ba', 'set', $ali->id), $this->window());
+        self::assertContains(Nav::to('ba', 'set', $ali->id), $this->windowButtons());
+
+        // A handle copied from one of the bot's messages carries the marks that set its direction: still that one alone.
+        $longer = $this->customer(['telegram_id' => 2223, 'first_name' => 'Sara', 'username' => 'reza_a_2']);
+        $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
+        $this->send($this->message("\u{2068}@reza_a\u{2069}", chat: self::OWNER));
+        self::assertContains(Nav::to('ba', 'set', $first->id), $this->windowButtons());
+        $longer->delete();
 
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('reza', chat: self::OWNER));
         self::assertStringContainsString('کدام کاربر؟', $this->screen());
         self::assertStringContainsString('۲ کاربر', $this->screen());
-        self::assertContains(Nav::to('usv', 'show', $first->id), $this->window(), 'each to their page');
-        self::assertContains(Nav::to('usv', 'show', $second->id), $this->window());
-        self::assertContains(Nav::to('ba', 'add'), $this->window(), 'and the question again');
+        self::assertContains(Nav::to('usv', 'show', $first->id), $this->windowButtons(), 'each to their page');
+        self::assertContains(Nav::to('usv', 'show', $second->id), $this->windowButtons());
+        self::assertContains(Nav::to('ba', 'add'), $this->windowButtons(), 'and the question again');
         self::assertSame(UserRole::Customer, $first->refresh()->role);
 
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('@reza_b', chat: self::OWNER));
-        self::assertContains(Nav::to('ba', 'set', $second->id), $this->window(), 'a whole handle is the one it names');
+        self::assertContains(Nav::to('ba', 'set', $second->id), $this->windowButtons(), 'a whole handle is the one it names');
 
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('@nobody_here', chat: self::OWNER));
@@ -161,7 +173,7 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->send($this->tap(Nav::to('ba', 'add'), chat: self::OWNER));
         $this->send($this->message('@ali', chat: self::OWNER));
         self::assertStringContainsString('این کاربر مدیر ربات شود؟', $this->screen(), 'the one typed, past the first page');
-        self::assertContains(Nav::to('ba', 'set', $ali->id), $this->window());
+        self::assertContains(Nav::to('ba', 'set', $ali->id), $this->windowButtons());
         self::assertStringContainsString("(\u{2068}@ali\u{2069} · <code>3000</code>) مدیر ربات می‌شود", $this->screen(), 'who exactly: the same name is others\' too');
         self::assertStringContainsString('دکمه‌های گروه گزارش‌ها را هم دارد', $this->screen(), 'in the customer page\'s words');
 
@@ -183,8 +195,8 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->sendTo($bot, $this->tap(Nav::to('ba'), chat: self::AGENT_TELEGRAM_ID));
         self::assertStringContainsString('نماینده در ربات خودش', $this->screen(), 'what an admin of an agent\'s bot has');
         self::assertStringNotContainsString('با دسترسی مالک', $this->screen());
-        self::assertContains(Nav::to('usv', 'show', $mina->id), $this->window());
-        self::assertNotContains(Nav::to('usv', 'show', $main->id), $this->window(), 'the main shop\'s admins are not theirs');
+        self::assertContains(Nav::to('usv', 'show', $mina->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('usv', 'show', $main->id), $this->windowButtons(), 'the main shop\'s admins are not theirs');
 
         $this->sendTo($bot, $this->tap(Nav::to('ba', 'add'), chat: self::AGENT_TELEGRAM_ID));
         $this->sendTo($bot, $this->message('@omid_k', chat: self::AGENT_TELEGRAM_ID));
@@ -194,7 +206,7 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
 
         // An admin of theirs works the same list, with the agent's seat.
         $this->sendTo($bot, $this->tap(Nav::to('ba'), chat: 8800));
-        self::assertContains(Nav::to('usv', 'show', $omid->id), $this->window());
+        self::assertContains(Nav::to('usv', 'show', $omid->id), $this->windowButtons());
 
         // The main shop's customers — the agent's own account there among them — are none of theirs: neither found nor
         // made admins, by a forged button either.
@@ -233,10 +245,10 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         self::assertTrue($this->service(BotSettings::class)->enabled(), 'asked, not done');
         $asked = $this->screen();
         self::assertStringContainsString('ربات خاموش شود؟', $asked);
-        self::assertContains(Nav::to(Screens::HOME, 'bot', 0, 'y'), $this->window());
-        self::assertContains(Nav::to(Screens::HOME), $this->window(), '«✖️ انصراف» back home');
-        self::assertSame('danger', $this->button(Nav::to(Screens::HOME, 'bot', 0, 'y'))['style'] ?? null);
-        $this->send($this->tap(Nav::to('bsg', 'e', 0, 0), chat: self::OWNER));
+        self::assertContains(Nav::to(Screens::HOME, 'bot', 0, 'y'), $this->windowButtons());
+        self::assertContains(Nav::to(Screens::HOME), $this->windowButtons(), '«✖️ انصراف» back home');
+        self::assertSame('danger', $this->windowButton(Nav::to(Screens::HOME, 'bot', 0, 'y'))['style'] ?? null);
+        $this->send($this->tap(Nav::to('bsg', 'e', 'enabled', 0), chat: self::OWNER));
         self::assertSame(self::detail($this->screen()), self::detail($asked), 'the words «عمومی» asks with');
 
         $this->send($this->tap(Nav::to(Screens::HOME, 'bot', 0, 'y'), chat: self::OWNER));
@@ -244,11 +256,11 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         self::assertSame('⏸ ربات خاموش شد', $this->popup());
         self::assertStringContainsString('🔴 <b>ربات خاموش است</b>', $this->screen());
         self::assertStringContainsString('ربات فعلا غیرفعال است', $this->screen());
-        self::assertContains(Nav::to(Screens::HOME, 'bot', 1), $this->window());
+        self::assertContains(Nav::to(Screens::HOME, 'bot', 1), $this->windowButtons());
         self::assertContains(HomeScreen::TURN_ON, $this->buttonLabels($this->windowCall()));
 
         $this->send($this->tap(Nav::to(Screens::HOME, 'bot', 0, 'y'), chat: self::OWNER));
-        self::assertStringContainsString('همین حالا خاموش است', (string) $this->popup(), 'a stale button sets what it said, never the opposite');
+        self::assertStringContainsString('از قبل خاموش است', (string) $this->popup(), 'a stale button sets what it said, never the opposite');
         self::assertFalse($this->service(BotSettings::class)->enabled());
 
         $this->send($this->tap(Nav::to(Screens::HOME, 'bot', 1), chat: self::OWNER));
@@ -258,10 +270,10 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
 
         // «⚡️ کلیدهای اصلی» opened from the home goes back there, across its own switches.
         $this->send($this->tap(Nav::to('sw', 'show', 'from.h'), chat: self::OWNER));
-        self::assertNotContains(Nav::to('hc'), $this->window());
+        self::assertNotContains(Nav::to('hc'), $this->windowButtons());
         $this->send($this->tap(Nav::to('sw', 't', 'transfer_enabled', 0), chat: self::OWNER));
-        self::assertNotContains(Nav::to('hc'), $this->window(), 'still, after a switch');
-        self::assertContains(Nav::to(Screens::HOME), $this->window());
+        self::assertNotContains(Nav::to('hc'), $this->windowButtons(), 'still, after a switch');
+        self::assertContains(Nav::to(Screens::HOME), $this->windowButtons());
     }
 
     public function testTheHomeSaysNothingOfTheBotWhenThePanelWillNot(): void
@@ -313,22 +325,24 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->owner(UserRole::Admin);
 
         $this->send($this->tap(Nav::to('hc'), chat: self::OWNER));
-        self::assertContains(Nav::to('sw'), $this->window(), 'in the settings menu');
+        self::assertContains(Nav::to('sw'), $this->windowButtons(), 'in the settings menu');
         $this->send($this->tap(Nav::to('sw'), chat: self::OWNER));
         self::assertStringContainsString('کلیدهای اصلی', $this->screen());
-        self::assertContains(Nav::to('hc'), $this->window(), 'opened from the settings menu: back there');
-        self::assertContains(Nav::to('bs'), $this->window(), 'the way to the full cards');
+        self::assertContains(Nav::to('hc'), $this->windowButtons(), 'opened from the settings menu: back there');
+        self::assertContains(Nav::to('bs'), $this->windowButtons(), 'the way to the full cards');
+        $offered = array_values(array_filter(array_map(static fn(string $data): ?string => preg_match('/^a:sw:t:([a-z_]+):[01]\z/', $data, $switch) === 1 ? $switch[1] : null, $this->windowButtons())));
+        self::assertEqualsCanonicalizing([...self::SWITCHES, 'web', 'app'], $offered, 'every switch the screen has is tried here');
 
         foreach (self::SWITCHES as $field) {
             // Each switch past the chat's pace of taps (ReceivedUpdates::FLOOD_UPDATES), as an owner trying them would be.
             Carbon::setTestNow(now()->addSeconds(ReceivedUpdates::FLOOD_SECONDS + 1));
             $before = $this->settings()[$field] === true;
-            self::assertContains(Nav::to('sw', 't', $field, (int) !$before), $this->window(), "{$field}: a button carrying the state a tap sets");
+            self::assertContains(Nav::to('sw', 't', $field, (int) !$before), $this->windowButtons(), "{$field}: a button carrying the state a tap sets");
             if ((self::ASKED[$field] ?? null) === !$before) {
                 $this->send($this->tap(Nav::to('sw', 't', $field, (int) !$before), chat: self::OWNER));
                 self::assertSame($before, $this->settings()[$field] === true, "{$field}: asked, not done");
-                self::assertContains(Nav::to('sw', 't', $field, (int) !$before, 'y'), $this->window());
-                self::assertContains(Nav::to('sw', 'v'), $this->window(), "{$field}: «✖️ انصراف» back to the screen");
+                self::assertContains(Nav::to('sw', 't', $field, (int) !$before, 'y'), $this->windowButtons());
+                self::assertContains(Nav::to('sw', 'v'), $this->windowButtons(), "{$field}: «✖️ انصراف» back to the screen");
                 $this->send($this->tap(Nav::to('sw', 't', $field, (int) !$before, 'y'), chat: self::OWNER));
             } else {
                 $this->send($this->tap(Nav::to('sw', 't', $field, (int) !$before), chat: self::OWNER));
@@ -336,11 +350,11 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
             self::assertSame(!$before, $this->settings()[$field] === true, "{$field}: saved in its card's group");
             self::assertStringContainsString(!$before ? 'روشن شد' : 'خاموش شد', (string) $this->popup(), $field);
             self::assertStringContainsString('کلیدهای اصلی', $this->screen(), "{$field}: back to the screen");
-            self::assertContains(Nav::to('sw', 't', $field, (int) $before), $this->window(), "{$field}: its button turned the other way");
+            self::assertContains(Nav::to('sw', 't', $field, (int) $before), $this->windowButtons(), "{$field}: its button turned the other way");
         }
 
         $this->send($this->tap(Nav::to('sw', 't', 'transfer_enabled', (int) $this->settings()['transfer_enabled']), chat: self::OWNER));
-        self::assertStringContainsString('همین حالا', (string) $this->popup(), 'a stale button changes nothing');
+        self::assertStringContainsString('از قبل', (string) $this->popup(), 'a stale button changes nothing');
     }
 
     public function testTheSwitchesThatHoldCustomersBackAskInTheirCardsWords(): void
@@ -349,13 +363,13 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sw', 't', 'enabled', 0), chat: self::OWNER));
         $ours = $this->screen();
-        self::assertSame('danger', $this->button(Nav::to('sw', 't', 'enabled', 0, 'y'))['style'] ?? null, 'off is red');
-        $this->send($this->tap(Nav::to('bsg', 'e', 0, 0), chat: self::OWNER));
+        self::assertSame('danger', $this->windowButton(Nav::to('sw', 't', 'enabled', 0, 'y'))['style'] ?? null, 'off is red');
+        $this->send($this->tap(Nav::to('bsg', 'e', 'enabled', 0), chat: self::OWNER));
         self::assertSame(self::detail($this->screen()), self::detail($ours), 'the bot off');
 
         $this->send($this->tap(Nav::to('sw', 't', 'phone_required', 1), chat: self::OWNER));
         $ours = $this->screen();
-        $this->send($this->tap(Nav::to('bsg', 'e', 1, 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'phone_required', 1), chat: self::OWNER));
         self::assertSame(self::detail($this->screen()), self::detail($ours), 'the phone rule on');
 
         $this->send($this->tap(Nav::to('sw', 't', 'join_required', 1), chat: self::OWNER));
@@ -374,18 +388,18 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->owner(UserRole::Admin);
 
         $this->send($this->tap(Nav::to('sw'), chat: self::OWNER));
-        self::assertContains(Nav::to('sw', 't', 'web', 1), $this->window());
-        self::assertContains(Nav::to('sw', 't', 'app', 1), $this->window());
+        self::assertContains(Nav::to('sw', 't', 'web', 1), $this->windowButtons());
+        self::assertContains(Nav::to('sw', 't', 'app', 1), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('sw', 't', 'web', 1), chat: self::OWNER));
         self::assertSame(Websites::URL_NEEDED, $this->popup(), 'refused as its card is refused: no address yet');
         self::assertFalse(Website::query()->sole()->enabled);
 
-        $this->send($this->tap(Nav::to('wsc', 'e', 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('wsc', 'e', 'url'), chat: self::OWNER));
         $this->send($this->message('https://shop.example', chat: self::OWNER));
         $this->send($this->tap(Nav::to('sw', 't', 'web', 1), chat: self::OWNER));
         self::assertTrue(Website::query()->sole()->enabled, 'PATCH /website');
-        self::assertContains(Nav::to('sw', 't', 'web', 0), $this->window());
+        self::assertContains(Nav::to('sw', 't', 'web', 0), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('sw', 't', 'app', 1), chat: self::OWNER));
         self::assertStringContainsString('فقط از آدرس https باز می‌کند', (string) $this->popup(), 'refused as its card is refused: the shop\'s address no https one');
@@ -394,7 +408,7 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->config(['app.url' => 'https://shop.example']);
         $this->send($this->tap(Nav::to('sw', 't', 'app', 1), chat: self::OWNER));
         self::assertTrue($this->service(MiniApps::class)->current()->refresh()->enabled, 'PATCH /mini-app');
-        self::assertContains(Nav::to('sw', 't', 'app', 0), $this->window());
+        self::assertContains(Nav::to('sw', 't', 'app', 0), $this->windowButtons());
     }
 
     public function testTheMainShopsOwnSwitchesAreNowhereInAnAgentsShop(): void
@@ -402,7 +416,7 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $bot = $this->agentBot();
 
         $this->sendTo($bot, $this->tap(Nav::to('sw'), chat: self::AGENT_TELEGRAM_ID));
-        $offered = $this->window();
+        $offered = $this->windowButtons();
         self::assertContains(Nav::to('sw', 't', 'enabled', 0), $offered, 'their bot\'s own switch');
         self::assertContains(Nav::to('sw', 't', 'test_enabled', 1), $offered);
         self::assertContains(Nav::to('sw', 't', 'web', 1), $offered);
@@ -424,8 +438,8 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         $this->owner(UserRole::Admin);
         $this->send($this->tap(Nav::to('shop', 'pick', $bot->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('sw'), chat: self::OWNER));
-        self::assertContains(Nav::to('sw', 't', 'test_enabled', 0), $this->window(), 'the agent\'s shop as it stands');
-        self::assertSame([], array_filter($this->window(), static fn(string $data): bool => str_starts_with($data, Nav::to('sw', 't', 'claim_enabled')) || str_starts_with($data, Nav::to('sw', 't', 'custom_enabled'))));
+        self::assertContains(Nav::to('sw', 't', 'test_enabled', 0), $this->windowButtons(), 'the agent\'s shop as it stands');
+        self::assertSame([], array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, Nav::to('sw', 't', 'claim_enabled')) || str_starts_with($data, Nav::to('sw', 't', 'custom_enabled'))));
     }
 
     public function testTheCustomersPageSaysWhatTheRoleHandsOverInTheShopItIsIn(): void
@@ -439,14 +453,14 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         self::assertStringContainsString('با دسترسی مالک', $screen);
         self::assertStringContainsString('فقط کسی را مدیر کنید که کاملا به او اعتماد دارید', $screen);
         self::assertStringNotContainsString('کارهای روزانه', $screen, 'no daily work alone any more');
-        self::assertSame('danger', $this->button(Nav::to('usv', 'rs', $ali->id, 'admin'))['style'] ?? null);
+        self::assertSame('danger', $this->windowButton(Nav::to('usv', 'rs', $ali->id, 'admin'))['style'] ?? null);
 
         // An older window's button for a role that already stands: said, the page again.
         $staff = $this->staff();
         $this->send($this->tap(Nav::to('usv', 'role', $staff->id, 'admin'), chat: self::OWNER));
-        self::assertSame("\u{2068}Staff\u{2069} همین حالا مدیر ربات است", $this->popup());
-        self::assertNotContains(Nav::to('usv', 'rs', $staff->id, 'admin'), $this->window());
-        self::assertContains(Nav::to('usv', 'role', $staff->id, 'customer'), $this->window(), 'their page');
+        self::assertSame("\u{2068}Staff\u{2069} از قبل مدیر ربات است", $this->popup());
+        self::assertNotContains(Nav::to('usv', 'rs', $staff->id, 'admin'), $this->windowButtons());
+        self::assertContains(Nav::to('usv', 'role', $staff->id, 'customer'), $this->windowButtons(), 'their page');
 
         $bot = $this->agentBot();
         $omid = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 8801, 'first_name' => 'Omid']));
@@ -486,31 +500,10 @@ final class BotAdminsAndSwitchesTest extends BotTestCase
         return $this->service(BotSettingsScreen::class)->present();
     }
 
-    /** @return list<string> The window's buttons, as the last screen drew them. */
-    private function window(): array
-    {
-        return $this->callbacks($this->windowCall());
-    }
-
     /** What the window says now. */
     private function screen(): string
     {
         return $this->params($this->windowCall())['text'] ?? '';
-    }
-
-    /**
-     * The window's button of `$data`, as Telegram has it.
-     *
-     * @return array<string, mixed>
-     */
-    private function button(string $data): array
-    {
-        foreach (array_merge(...$this->inlineKeyboard($this->windowCall())) as $button) {
-            if (($button['callback_data'] ?? null) === $data) {
-                return $button;
-            }
-        }
-        self::fail("No button {$data} in the window.");
     }
 
     /** A confirmation's words without its title and the path it was asked from (when it has one): what it says the change does. */

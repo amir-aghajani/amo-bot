@@ -10,6 +10,7 @@ use App\Core\Database\DatabaseManager;
 use App\Core\Http\Controllers\HealthController;
 use App\Core\Http\Middleware\SecurityHeadersMiddleware;
 use App\Core\Http\RequestOrigin;
+use App\Core\Http\Urls;
 use App\Core\Installation;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Psr\Http\Message\ResponseInterface;
@@ -53,6 +54,58 @@ final class SecurityHeadersTest extends HttpTestCase
         self::assertSame(404, $missing->getStatusCode());
         self::assertSame('DENY', $missing->getHeaderLine('X-Frame-Options'));
         self::assertStringContainsString('sandbox', $missing->getHeaderLine('Content-Security-Policy'));
+    }
+
+    public function testAFailureOfTheServersOwnAndAMethodNoRouteTakesCarryThemToo(): void
+    {
+        $this->swap(HealthController::class, new class {
+            public function __invoke(): never
+            {
+                throw new \RuntimeException('a fault of the shop\'s own');
+            }
+        });
+
+        foreach (['GET' => 500, 'DELETE' => 405] as $method => $status) {
+            $answer = $this->app()->http()->handle((new ServerRequestFactory())->createServerRequest($method, 'http://localhost/health'));
+            self::assertSame($status, $answer->getStatusCode());
+            foreach (SecurityHeadersMiddleware::HEADERS as $name => $value) {
+                self::assertSame($value, $answer->getHeaderLine($name), "{$status}: {$name}");
+            }
+        }
+    }
+
+    /** Every route's answer, whatever it comes to: a header one sets itself still runs no script and lets nobody frame it. */
+    public function testEveryRoutesAnswerCarriesThem(): void
+    {
+        $asked = 0;
+        foreach ($this->app()->http()->getRouteCollector()->getRoutes() as $route) {
+            $path = (string) preg_replace(Urls::PLACEHOLDER, '1', $route->getPattern());
+            foreach ($route->getMethods() as $method) {
+                $answer = $this->app()->http()->handle((new ServerRequestFactory())->createServerRequest($method, 'http://localhost' . $path));
+                foreach (array_keys(SecurityHeadersMiddleware::HEADERS) as $name) {
+                    self::assertCount(1, $answer->getHeader($name), "{$method} {$path}: {$name}");
+                }
+                self::assertSame(['nosniff', 'DENY'], [$answer->getHeaderLine('X-Content-Type-Options'), $answer->getHeaderLine('X-Frame-Options')], "{$method} {$path}");
+                $policy = $answer->getHeaderLine('Content-Security-Policy');
+                self::assertStringContainsString("default-src 'none'", $policy, "{$method} {$path}");
+                self::assertStringNotContainsString('script-src', $policy, "{$method} {$path}");
+                $asked++;
+            }
+        }
+        self::assertGreaterThan(300, $asked);
+    }
+
+    /** What the owner downloads — the database whole — is a file to keep, never a page, and in no cache. */
+    public function testABackupsDownloadIsAFileNothingKeepsOrRuns(): void
+    {
+        $this->loginAsAdmin();
+
+        $file = $this->get('/api/admin/backups/download');
+
+        self::assertSame(200, $file->getStatusCode(), (string) $file->getBody());
+        self::assertStringStartsWith('attachment', $file->getHeaderLine('Content-Disposition'));
+        self::assertStringContainsString('no-store', $file->getHeaderLine('Cache-Control'));
+        self::assertSame(['nosniff', SecurityHeadersMiddleware::HEADERS['Content-Security-Policy']], [$file->getHeaderLine('X-Content-Type-Options'), $file->getHeaderLine('Content-Security-Policy')]);
     }
 
     public function testAnAnswerThatSetsAHeaderOfItsOwnKeepsItsWord(): void
@@ -100,7 +153,7 @@ final class SecurityHeadersTest extends HttpTestCase
         mkdir($file = $this->scratchDir() . '/shop.sqlite');
         $capsule = new Capsule();
         $capsule->addConnection(['driver' => 'sqlite', 'database' => $file, 'prefix' => '']);
-        $down = new DatabaseManager($this->service(Config::class), $capsule, $this->app()->container()->get('database.drivers'), $this->service(LoggerInterface::class));
+        $down = new DatabaseManager($this->service(Config::class), $capsule, $this->app()->container()->get('database.drivers'), $this->service(LoggerInterface::class), $this->app()->container()->get('installation.lock'));
         $this->swap(HealthController::class, new HealthController($this->service(Installation::class), $down));
         $logs = $this->logs();
 

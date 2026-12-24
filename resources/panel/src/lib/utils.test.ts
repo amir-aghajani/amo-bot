@@ -35,6 +35,7 @@ describe('an address’s origin', () => {
   it('is the text itself when it is no address', () => {
     expect(originOf(' panel.example.com ')).toBe('panel.example.com')
     expect(originOf('')).toBe('')
+    expect(originOf('panel.example.com:2053'), 'its host read as a scheme').toBe('panel.example.com:2053')
   })
 })
 

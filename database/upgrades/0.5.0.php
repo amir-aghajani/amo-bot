@@ -170,7 +170,8 @@ return static function (Builder $schema, Connection $db): void {
     // made with the method was shown it. The number is read as its form read a kept one — Persian digits, spaces and
     // dashes allowed —, and one it would read as none (not 16 digits passing the Luhn check) makes no row: the method is
     // then offered to nobody until a card is added to it. A method that has a card row already (a run that stopped
-    // half-way) keeps it.
+    // half-way) keeps it. One with no number in its settings is past this — the last step takes it out —: a payment of it
+    // without a card was shown none.
     $luhn = static function (string $digits): bool {
         $sum = 0;
         foreach (array_reverse(str_split($digits)) as $i => $char) {
@@ -188,10 +189,12 @@ return static function (Builder $schema, Connection $db): void {
     }
     foreach ($db->table('payment_methods')->where('driver', 'manual')->orderBy('id')->get(['id', 'bot_id', 'config']) as $method) {
         $config = json_decode((string) $method->config, true);
-        $config = is_array($config) ? $config : [];
+        if (!is_array($config) || !array_key_exists('card_number', $config)) {
+            continue;
+        }
         $card = $db->table('payment_cards')->where('payment_method_id', $method->id)->orderBy('sort')->orderBy('id')->value('id');
-        $number = is_string($config['card_number'] ?? null) ? (string) preg_replace('/\D+/', '', strtr($config['card_number'], $latin)) : '';
-        if ($card === null && preg_match('/^\d{16}$/', $number) === 1 && $luhn($number)) {
+        $number = is_string($config['card_number']) ? (string) preg_replace('/\D+/', '', strtr($config['card_number'], $latin)) : '';
+        if ($card === null && preg_match('/^\d{16}\z/', $number) === 1 && $luhn($number)) {
             $holder = is_string($config['card_holder'] ?? null) ? mb_substr(trim($config['card_holder']), 0, 100) : '';
             $now = gmdate('Y-m-d H:i:s');
             $card = $db->table('payment_cards')->insertGetId([
@@ -203,8 +206,6 @@ return static function (Builder $schema, Connection $db): void {
             $db->table('payments')->where('payment_method_id', $method->id)->whereNull('card_id')->update(['card_id' => $card]);
         }
     }
-
-    // —— Card-to-card payments and receipts ——
 
     // —— Orders made by support ——
     // Who made an order by hand for its customer, and their note.

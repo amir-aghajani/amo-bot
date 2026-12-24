@@ -7,7 +7,10 @@ namespace App\Modules\Reviews\Services;
 use App\Core\Captcha\CaptchaSite;
 use App\Core\Captcha\CaptchaUnavailableException;
 use App\Core\Captcha\Verifier;
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
 use App\Core\Database\Transitions;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\RequestOrigin;
@@ -22,15 +25,15 @@ use App\Modules\Reviews\Models\Review;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
+use App\Support\Text;
 use App\Support\Validation;
-use Illuminate\Database\ConnectionInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Customers' reviews of the shop («نظرات»): written on the website by a guest or a signed-in customer, kept waiting on
- * support (the report group hears of it), then approved (the website shows it), rejected (it does not) — either way again
- * later — or deleted. One service for the panels and the website's admin API. Every status change is one conditional
+ * Customers' reviews of the shop («نظرات»): written on the website by a guest or a signed-in customer, or in the mini app,
+ * kept waiting on support (the report group hears of it), then approved (both show it), rejected (neither does) — either
+ * way again later — or deleted. One service for the panels and the website's admin API. Every status change is one conditional
  * update (Transitions), so of two decisions at once one stands and the other is refused by the state it found. A shop
  * admin never decides about a review they wrote themselves.
  *
@@ -82,17 +85,17 @@ final class Reviews
     private const REJECTABLE = [ReviewStatus::Pending, ReviewStatus::Approved];
 
     /** An avatar: a key of the website's own set — never an address the website would load a picture from. */
-    private const AVATAR = '/^[a-z0-9_-]{1,32}$/';
+    private const AVATAR = '/^[a-z0-9_-]{1,32}$/D';
 
     private const NAME_MISSING = 'نام خود را بنویسید.';
     private const NAME_SHORT = 'نام حداقل ' . self::NAME_MIN . ' کاراکتر است.';
     private const BODY_MISSING = 'متن نظر را بنویسید.';
     private const BODY_SHORT = 'متن نظر حداقل ' . self::BODY_MIN . ' کاراکتر است.';
     private const AVATAR_INVALID = 'آواتار باید کلید یکی از آواتارهای خود وب‌سایت باشد: 1 تا 32 حرف کوچک لاتین، عدد، - یا _.';
-    private const TOO_MANY = 'نظر زیادی ثبت شده است';
+    private const TOO_MANY = 'نظرهای زیادی ثبت شده است';
 
     public function __construct(
-        private readonly ConnectionInterface $db,
+        private readonly KeyedRequests $requests,
         private readonly Verifier $captcha,
         private readonly RateLimiter $limiter,
         private readonly RequestOrigin $origin,
@@ -101,19 +104,22 @@ final class Reviews
     ) {}
 
     /**
-     * A review written on the website — `name`, `rating`, `body`, a line of `context`, one of the site's `avatar`s — by
+     * A review written on the website or in the mini app — `name`, `rating`, `body`, a line of `context`, one of the site's `avatar`s — by
      * `$writer` (null for a guest, taken only while the site asks a captcha). In order: every field refusal at once; the
      * shop's room for one more; the windows counted; the captcha judged (while the site asks one); then kept, waiting on
-     * support, and the report group told.
+     * support, and the report group told. Under the request's Idempotency-Key `$key`, when it sent one, the same review
+     * asked again is the one the key wrote, before the room, the windows and the captcha — whose token is good once — are
+     * asked.
      *
      * @param array<string, mixed> $input
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      * @throws SignInToReviewException 403: a guest's, while the site asks no captcha
      * @throws ValidationException 422 on a field — every one at once —, then on `captcha`
      * @throws ReviewsFullException 503: the shop keeps PENDING_MAX waiting on support
      * @throws TooManyAttemptsException 429: the network's, the customer's or the guests' window is full
      * @throws CaptchaUnavailableException 503: the captcha could not be judged
      */
-    public function submit(CaptchaSite $site, ServerRequestInterface $request, ?User $writer, array $input): Review
+    public function submit(CaptchaSite $site, ServerRequestInterface $request, ?User $writer, array $input, ?string $key = null): Review
     {
         if ($writer === null && !$this->captcha->asks($site)) {
             throw new SignInToReviewException();
@@ -127,6 +133,11 @@ final class Reviews
             'avatar' => self::avatar($input, $errors),
         ];
         ValidationException::ifAny($errors);
+        $keyed = KeyedRequest::of($key, CurrentBot::id(), 'review', $fields, $writer->id ?? 0);
+        $earlier = $this->requests->answered($keyed);
+        if ($earlier !== null) {
+            return Review::query()->findOrFail((int) $earlier);
+        }
         if (Review::query()->where('status', ReviewStatus::Pending->value)->count() >= self::PENDING_MAX) {
             throw new ReviewsFullException();
         }
@@ -155,13 +166,16 @@ final class Reviews
             throw $e;
         }
 
-        return $this->db->transaction(function () use ($writer, $fields): Review {
+        $review = null;
+        $earlier = $this->requests->record($keyed, function () use ($writer, $fields, &$review): int {
             $review = Review::query()->create(['user_id' => $writer?->id] + $fields);
             $review->setRelation('user', $writer);
             $this->reports->reviewWritten($review);
 
-            return $review;
+            return $review->id;
         });
+
+        return $review ?? Review::query()->findOrFail((int) $earlier);
     }
 
     /**
@@ -247,10 +261,10 @@ final class Reviews
      */
     private static function name(array $input, array &$errors): string
     {
-        $name = self::line($input, 'name');
+        $name = Input::line($input, 'name');
         $length = mb_strlen($name);
         $problem = match (true) {
-            $length === 0 => self::NAME_MISSING,
+            Text::blank($name) => self::NAME_MISSING,
             $length < self::NAME_MIN => self::NAME_SHORT,
             $length > self::NAME_MAX => Validation::tooLong('نام', self::NAME_MAX),
             default => null,
@@ -286,10 +300,10 @@ final class Reviews
      */
     private static function body(array $input, array &$errors): string
     {
-        $body = str_replace(["\r\n", "\r"], "\n", Input::text($input, 'body'));
+        $body = Input::lines($input, 'body');
         $length = mb_strlen($body);
         $problem = match (true) {
-            $length === 0 => self::BODY_MISSING,
+            Text::blank($body) => self::BODY_MISSING,
             $length < self::BODY_MIN => self::BODY_SHORT,
             $length > self::BODY_MAX => Validation::tooLong('متن نظر', self::BODY_MAX),
             default => null,
@@ -309,7 +323,7 @@ final class Reviews
      */
     private static function context(array $input, array &$errors): ?string
     {
-        $context = self::line($input, 'context');
+        $context = Input::line($input, 'context');
         if (mb_strlen($context) > self::CONTEXT_MAX) {
             $errors['context'] = [Validation::tooLong('مشخصات', self::CONTEXT_MAX)];
         }
@@ -331,15 +345,5 @@ final class Reviews
         }
 
         return $avatar === '' ? null : $avatar;
-    }
-
-    /**
-     * A one-line field (a name, the context): trimmed, every run of whitespace one space.
-     *
-     * @param array<string, mixed> $input
-     */
-    private static function line(array $input, string $field): string
-    {
-        return (string) preg_replace('/\s+/u', ' ', Input::text($input, $field));
     }
 }

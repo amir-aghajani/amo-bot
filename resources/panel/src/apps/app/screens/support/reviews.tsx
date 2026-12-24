@@ -1,20 +1,22 @@
 import { useState } from 'react'
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
 import { MapPin, MessageSquareOff, MessagesSquare } from 'lucide-react'
+import { customerName } from '@/apps/app/lib/customer'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { useAccount, useShop } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
-import { StarPicker, Stars } from '@/apps/app/screens/support/parts/stars'
-import { backTo } from '@/apps/app/screens/support/parts/words'
+import { averageOf, StarPicker, Stars } from '@/apps/app/screens/support/parts/stars'
 import { result } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
-import { Field, TextArea, TextInput } from '@/apps/app/ui/fields'
+import { Field, FieldError, TextArea, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Sheet } from '@/apps/app/ui/sheet'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Notice, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { ApiError } from '@/lib/api'
 import type { StoreAccountResponse, StoreReview, StoreReviewsResponse } from '@/lib/api-types'
 import { formatDate, formatNumber, initials } from '@/lib/format'
+import { REVIEWS } from '@/lib/limits'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 /*
  * «نظرات»: what the shop's customers say — the approved reviews, newest first (`GET /reviews`, a page at a time), under
@@ -24,17 +26,8 @@ import { formatDate, formatNumber, initials } from '@/lib/format'
  * reviews answering 404), the screen says reviews are off.
  */
 
-/** The shop's bounds (Reviews\Services\Reviews): a name of 2 to 64 characters, words of 10 to 600, a context of 100 at most. */
-const NAME_MOST = 64
-const BODY_LEAST = 10
-const BODY_MOST = 600
-const CONTEXT_MOST = 100
-
 /** The fields the shop refuses by name; any other refusal is said apart. */
 const FIELDS = ['name', 'rating', 'body', 'context'] as const
-
-/** An average of stars as it reads: one decimal, «۴٫۶». */
-const averageFormat = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 })
 
 /** The reviews' pages, under keys.reviews. */
 const reviewPages = [...keys.reviews, 'pages'] as const
@@ -55,6 +48,10 @@ const reviewsOff = (error: unknown) => error instanceof ApiError && error.status
 export default function ReviewsScreen() {
   const [writing, setWriting] = useState(false)
   const [written, setWritten] = useState(false)
+  const review = useReview(() => {
+    setWriting(false)
+    setWritten(true)
+  })
   const { data: shop } = useShop()
   // The shop says whether this door shows reviews; one switched off since answers 404 all the same.
   const shown = shop?.shop.programs.reviews ?? true
@@ -70,30 +67,28 @@ export default function ReviewsScreen() {
   const off = !shown || (list.isError && reviewsOff(list.error))
 
   return (
-    <Screen back={backTo('/')} title="نظرات مشتریان">
+    <Screen back title="نظرات مشتریان">
       {written && (
         <div role="status">
-          <Notice tone="success">نظر شما ثبت شد و پس از تایید پشتیبانی نمایش داده می‌شود.</Notice>
+          <Notice tone="success">نظر شما ثبت شد و بعد از تایید پشتیبانی همین‌جا نمایش داده می‌شود.</Notice>
         </div>
       )}
 
       {off ? (
         <Empty icon={MessageSquareOff} title="نظرات فعال نیست" text="این فروشگاه فعلا نظر مشتریان را نشان نمی‌دهد و نظر تازه‌ای نمی‌گیرد." />
       ) : list.data === undefined ? (
-        list.isError ? (
-          <ErrorView error={list.error} retry={() => void list.refetch()} />
-        ) : (
+        <FirstRead of={list}>
           <div className="flex flex-col gap-3" role="status" aria-label="در حال بارگذاری">
             <Skeleton className="h-28" />
             <Skeleton className="h-32" />
             <Skeleton className="h-32" />
           </div>
-        )
+        </FirstRead>
       ) : (
         <>
           {summary !== undefined && summary.average !== null && (
             <div className="card animate-rise flex items-center gap-4 p-4">
-              <span className="text-display font-extrabold">{averageFormat.format(summary.average)}</span>
+              <span className="text-display font-extrabold">{averageOf(summary.average)}</span>
               <span className="flex flex-col gap-1">
                 <Stars value={summary.average} size="md" />
                 <span className="text-hint text-footnote">{`از ${formatNumber(summary.count)} نظر`}</span>
@@ -104,12 +99,12 @@ export default function ReviewsScreen() {
             <Empty icon={MessagesSquare} title="هنوز نظری نیست" text="اولین نفری باشید که از تجربه‌اش می‌گوید." />
           ) : (
             <div className="flex flex-col gap-3">
-              {reviews.map((review) => (
-                <ReviewCard key={review.id} review={review} />
+              {reviews.map((each) => (
+                <ReviewCard key={each.id} review={each} />
               ))}
             </div>
           )}
-          {list.isFetchNextPageError && <Notice tone="danger">{problemOf(list.error)}</Notice>}
+          {list.isFetchNextPageError && <Refusal>{problemOf(list.error)}</Refusal>}
           {list.hasNextPage && (
             <Button variant="secondary" block busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
               نظرات بیشتر
@@ -120,12 +115,7 @@ export default function ReviewsScreen() {
 
       <MainAction text={off || list.isPending ? null : 'ثبت نظر'} onClick={() => setWriting(true)} />
       <Sheet open={writing} onClose={() => setWriting(false)} title="ثبت نظر">
-        <ReviewForm
-          onWritten={() => {
-            setWriting(false)
-            setWritten(true)
-          }}
-        />
+        <ReviewForm review={review} />
       </Sheet>
     </Screen>
   )
@@ -157,66 +147,88 @@ function ReviewCard({ review }: { review: StoreReview }) {
   )
 }
 
-/** The name a review starts signed with: the customer's own. */
-function nameOf(account: StoreAccountResponse | undefined): string {
-  if (account === undefined) return ''
-
-  return [account.customer.first_name, account.customer.last_name].filter(Boolean).join(' ').slice(0, NAME_MOST)
+/** A review being written. `name` is null until the customer changes it: their own meanwhile. */
+interface Draft {
+  rating: number
+  name: string | null
+  body: string
+  context: string
 }
 
-function ReviewForm({ onWritten }: { onWritten: () => void }) {
+const BLANK: Draft = { rating: 0, name: null, body: '', context: '' }
+
+/** The name a review starts signed with: the customer's own, cut by whole characters (half an emoji is no text the shop can read). */
+function ownName(account: StoreAccountResponse | undefined): string {
+  return account === undefined ? '' : [...(customerName(account.customer) ?? '')].slice(0, REVIEWS.NAME_MAX).join('')
+}
+
+/**
+ * The review being written and its sending, held by the screen rather than by the sheet it is written in: the sheet
+ * closes at a tap outside it, and opened again it finds what was written — or the review still on its way.
+ */
+function useReview(onWritten: () => void) {
   const { data: account } = useAccount()
-  const [rating, setRating] = useState(0)
-  const [name, setName] = useState(() => nameOf(account))
-  const [body, setBody] = useState('')
-  const [context, setContext] = useState('')
+  const [draft, setDraft] = useState(BLANK)
+  const name = draft.name ?? ownName(account)
+  const requestKey = useRequestKey()
   const write = useMutation({
     mutationFn: () => {
-      const where = context.trim()
-      const review = { name: name.trim(), rating, body: body.trim() }
+      const where = draft.context.trim()
+      const words = { name: name.trim(), rating: draft.rating, body: draft.body.trim() }
+      const review = where === '' ? words : { ...words, context: where }
 
-      return store.post('/reviews', where === '' ? review : { ...review, context: where })
+      // Sent again after no answer, the same review goes under the same key: the shop keeps one.
+      return store.post('/reviews', review, { idempotencyKey: requestKey.keyFor(requestParts(review)) })
     },
     meta: { quiet: true },
     onSuccess: () => {
+      requestKey.done()
       result('success')
       void queryClient.invalidateQueries({ queryKey: keys.reviews })
+      setDraft(BLANK)
       onWritten()
     },
     onError: () => result('error'),
   })
-  const problem = (field: (typeof FIELDS)[number]) => fieldProblem(write.error, field)
-  // A refusal is of what was sent: anything changed, it says nothing of it any more. One on its way keeps its busy button.
-  const edit = <T,>(set: (value: T) => void, value: T) => {
-    if (write.isError) write.reset()
-    set(value)
+
+  return {
+    ...draft,
+    name,
+    write,
+    // A refusal is of what was sent: anything changed, it says nothing of it any more. One on its way keeps its busy button.
+    edit: (change: Partial<Draft>) => {
+      if (write.isError) write.reset()
+      setDraft((now) => ({ ...now, ...change }))
+    },
   }
+}
+
+function ReviewForm({ review: { rating, name, body, context, write, edit } }: { review: ReturnType<typeof useReview> }) {
+  const problem = (field: (typeof FIELDS)[number]) => fieldProblem(write.error, field)
   const general = write.error !== null && FIELDS.every((field) => problem(field) === undefined) ? problemOf(write.error) : null
   const length = [...body.trim()].length
-  const ready = rating > 0 && [...name.trim()].length >= 2 && length >= BODY_LEAST
+  const ready = rating > 0 && [...name.trim()].length >= 2 && length >= REVIEWS.BODY_MIN
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col items-center gap-2">
-        <StarPicker value={rating} onChange={(value) => edit(setRating, value)} />
+        <StarPicker value={rating} onChange={(value) => edit({ rating: value })} />
         {problem('rating') !== undefined ? (
-          <p className="text-caption text-danger" role="alert">
-            {problem('rating')}
-          </p>
+          <FieldError>{problem('rating')}</FieldError>
         ) : (
           <p className="text-hint text-caption">{rating === 0 ? 'چند ستاره می‌دهید؟' : `${formatNumber(rating)} از ۵ ستاره`}</p>
         )}
       </div>
       <Field label="نام" hint="با این نام نمایش داده می‌شود" error={problem('name')}>
-        {(id) => <TextInput id={id} value={name} maxLength={NAME_MOST} onChange={(event) => edit(setName, event.target.value)} invalid={problem('name') !== undefined} />}
+        {(id) => <TextInput id={id} value={name} maxLength={REVIEWS.NAME_MAX} onChange={(event) => edit({ name: event.target.value })} invalid={problem('name') !== undefined} />}
       </Field>
-      <Field label="نظر شما" hint={`${formatNumber(length)} از ${formatNumber(BODY_MOST)} کاراکتر؛ حداقل ${formatNumber(BODY_LEAST)}`} error={problem('body')}>
+      <Field label="نظر شما" hint={`${formatNumber(length)} از ${formatNumber(REVIEWS.BODY_MAX)} کاراکتر؛ حداقل ${formatNumber(REVIEWS.BODY_MIN)}`} error={problem('body')}>
         {(id) => (
           <TextArea
             id={id}
             value={body}
-            maxLength={BODY_MOST}
-            onChange={(event) => edit(setBody, event.target.value)}
+            maxLength={REVIEWS.BODY_MAX}
+            onChange={(event) => edit({ body: event.target.value })}
             placeholder="از کیفیت اتصال، سرعت و پشتیبانی بگویید"
             invalid={problem('body') !== undefined}
           />
@@ -227,18 +239,14 @@ function ReviewForm({ onWritten }: { onWritten: () => void }) {
           <TextInput
             id={id}
             value={context}
-            maxLength={CONTEXT_MOST}
-            onChange={(event) => edit(setContext, event.target.value)}
+            maxLength={REVIEWS.CONTEXT_MAX}
+            onChange={(event) => edit({ context: event.target.value })}
             placeholder="ایرانسل · اندروید · Happ"
             invalid={problem('context') !== undefined}
           />
         )}
       </Field>
-      {general !== null && (
-        <div role="alert">
-          <Notice tone="danger">{general}</Notice>
-        </div>
-      )}
+      {general !== null && <Refusal>{general}</Refusal>}
       <Button block busy={write.isPending} disabled={!ready} onClick={() => write.mutate()}>
         ثبت نظر
       </Button>

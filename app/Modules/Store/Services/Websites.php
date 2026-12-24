@@ -6,6 +6,7 @@ namespace App\Modules\Store\Services;
 
 use App\Core\Captcha\CaptchaDriver;
 use App\Core\Captcha\Verifier;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Ruled;
@@ -14,6 +15,7 @@ use App\Core\Forms\Fields\Text;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Fields\Url;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Core\Http\Urls;
 use App\Core\Mail\Mailer;
 use App\Core\Sms\Sms;
@@ -42,10 +44,10 @@ final class Websites
     public const ORIGINS_MAX = 10;
 
     /** The refusal of email sign-up switched on while no email goes out: the owner sets mail up in their panel. */
-    public const MAIL_OFF = 'ارسال ایمیل در این نصب راه نیفتاده است؛ مالک فروشگاه باید آن را در تنظیمات پنل › ایمیل راه بیندازد.';
+    public const MAIL_OFF = 'ارسال ایمیل هنوز راه نیفتاده است؛ مالک فروشگاه باید آن را در تنظیمات پنل › ایمیل راه بیندازد.';
 
     /** The refusal of sign-in by SMS switched on while the installation sends none: the owner sets SMS up in their panel. */
-    public const SMS_OFF = 'ارسال پیامک در این نصب راه نیفتاده است؛ مالک فروشگاه باید آن را در تنظیمات پنل › پیامک راه بیندازد.';
+    public const SMS_OFF = 'ارسال پیامک هنوز راه نیفتاده است؛ مالک فروشگاه باید آن را در تنظیمات پنل › پیامک راه بیندازد.';
 
     /** The refusal of sign-in by SMS switched on on an agent's site the owner does not text codes for. */
     public const SMS_NOT_FOR_AGENTS = 'مالک فروشگاه پیامک را برای سایت نماینده‌ها باز نکرده است.';
@@ -64,7 +66,7 @@ final class Websites
     private const NO_SUCH_CAPTCHA = 'تایید امنیتی را از گزینه‌ها انتخاب کنید.';
 
     /** What a Google client id is: the number of its project, a dash, and Google's own name for it. */
-    private const GOOGLE_CLIENT_ID = '/^[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com$/';
+    private const GOOGLE_CLIENT_ID = '/^[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com$/D';
 
     /** The longest address, Telegram Client ID and Google client id kept. */
     private const URL_MAX = 255;
@@ -105,9 +107,31 @@ final class Websites
      * checked by its driver's form, refused under `captcha.<field>`. Every refusal comes at once, before anything is kept.
      *
      * @param array<string, mixed> $input any of {enabled, url, origins, telegram_login, telegram_client_id, telegram_client_secret, clear_telegram_client_secret, email_signup, phone_login, google_client_id, captcha, reviews_enabled, staff_enabled, staff_strong_sign_in, staff_grants}
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function update(Website $website, array $input): Website
+    {
+        return $website->getConnection()->transaction(function () use ($website, $input): Website {
+            $website->setRawAttributes(Website::query()->lockForUpdate()->findOrFail($website->id)->getAttributes(), sync: true);
+            $form = $this->form($website);
+            $kept = static fn(Field $field): mixed => $website->getAttribute($field->key);
+            OpenedSettings::ask(
+                $input,
+                $form->present($kept) + ['captcha' => ['driver' => $website->captchaDriver() ?? self::NO_CAPTCHA] + $website->captchaConfig()],
+                fn(array $sent): array => $form->readings($sent, $kept) + $this->captchaReadings($website, $sent['captcha'] ?? null),
+            );
+
+            return $this->keep($website, $input);
+        });
+    }
+
+    /**
+     * update()'s work, on the website as it is kept now.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException
+     */
+    private function keep(Website $website, array $input): Website
     {
         $errors = [];
         $values = [];
@@ -213,11 +237,11 @@ final class Websites
             new Origins('origins', 'origins', self::ORIGINS_MAX),
             new Toggle('telegram_login', 'telegram_login', false),
             new Ruled(
-                new Text('telegram_client_id', 'telegram_client_id', '', label: 'Client ID', max: self::CLIENT_ID_MAX, pattern: '/^\d+$/', mismatch: 'Client ID باید فقط عدد باشد.', normalize: Persian::latinDigits(...)),
+                new Text('telegram_client_id', 'telegram_client_id', '', label: 'Client ID', max: self::CLIENT_ID_MAX, pattern: '/^\d+$/D', mismatch: 'Client ID باید فقط عدد باشد.', normalize: Persian::latinDigits(...)),
                 static fn(array $values): ?string => ($values['telegram_login'] ?? false) === true && $values['telegram_client_id'] === '' ? self::CLIENT_ID_NEEDED : null,
             ),
             // It goes to Telegram as HTTP Basic: printable Latin characters, as @BotFather shows it.
-            new Secret('telegram_client_secret', 'telegram_client_secret', '', pattern: '/^[\x21-\x7e]{1,255}$/', mismatch: 'Client Secret را همان‌طور که BotFather نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.'),
+            new Secret('telegram_client_secret', 'telegram_client_secret', '', pattern: '/^[\x21-\x7e]{1,255}$/D', mismatch: 'Client Secret را همان‌طور که BotFather نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.'),
             // Only switching it on asks for mail: one already on is not refused because mail stopped going out since.
             new Ruled(new Toggle('email_signup', 'email_signup', false), fn(array $values): ?string => $values['email_signup'] === true && !$website->email_signup && !$this->mailer->ready() ? self::MAIL_OFF : null),
             // Only switching it on asks for SMS, as email sign-up asks for mail.
@@ -256,6 +280,26 @@ final class Websites
 
             throw new ValidationException($errors);
         }
+    }
+
+    /**
+     * The captcha a card sends as it would be kept (OpenedSettings), each field under the name it is refused by.
+     *
+     * @return array<string, mixed>
+     */
+    private function captchaReadings(Website $website, mixed $sent): array
+    {
+        if (!is_array($sent)) {
+            return [];
+        }
+        $key = Input::text($sent, 'driver');
+        $readings = ['captcha.driver' => $key];
+        $fields = $this->captchas->driver($key)?->describe()->form->readings($sent, Form::keptFor($key, $website->captchaDriver(), $website->captchaConfig()));
+        foreach ($fields ?? [] as $name => $value) {
+            $readings["captcha.{$name}"] = $value;
+        }
+
+        return $readings;
     }
 
     /**

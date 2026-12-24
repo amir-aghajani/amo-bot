@@ -1,10 +1,9 @@
-import { useCallback, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useId, useRef, useState } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Plus, Server as ServerIcon, X } from 'lucide-react'
-import { ErrorState } from '@/components/error-state'
 import { FieldGroup } from '@/components/field'
 import { IconButton } from '@/components/icon-button'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { PageTabs } from '@/components/page-tabs'
 import { TextLink } from '@/components/text-link'
 import { Badge } from '@/components/ui/badge'
@@ -12,10 +11,12 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useRadioGroup } from '@/components/use-radio-group'
 import type { InboundPackage, PlanInboundRef, PlanOptions, PlanServerEntryInput } from '@/lib/api-types'
-import { idLabel, isolate, isRtl } from '@/lib/direction'
+import { idLabel, isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { packageTerms } from '@/lib/packages'
+import { usageRefusal } from '@/lib/plans'
 import { cn } from '@/lib/utils'
 
 /** What the form sends: one row per server, either the whole server or a set of its inbounds — every field said. */
@@ -42,6 +43,11 @@ interface ServerEntriesProps {
   addServers?: string
   /** A package server's entry added while no other entry is on one: the package picked, for the plan's quota to follow. */
   onFirstPackage?: (terms: InboundPackage) => void
+  /**
+   * The plan is «پرداخت به ازای مصرف»: only a server whose panel switches a client off and on and sells no packages may
+   * be added (lib/plans' usageRefusal); any other is offered held with why, and one added already says the save refuses it.
+   */
+  usage?: boolean
 }
 
 /** An inbound sold whole-server: enabled on the panel and marked for sale on the server's page. */
@@ -66,9 +72,9 @@ function inboundAddress(inbound: PlanInboundRef): string {
  * sellable, judged at purchase time) or chosen inbounds — a server whose panel has none (`sold_whole`) only whole, one
  * that sells fixed packages (`sells_packages`) exactly one of its packages on sale, the first such told to the form
  * (`onFirstPackage`). A server that cannot sell now stays listed with its `unsellable_reason`; customers simply do not
- * see it until it can.
+ * see it until it can. A usage plan's (`usage`) takes only servers that switch a client off and on and sell no packages.
  */
-export function ServerEntries({ entries, onChange, options, errors = [], addServers, onFirstPackage }: ServerEntriesProps) {
+export function ServerEntries({ entries, onChange, options, errors = [], addServers, onFirstPackage, usage = false }: ServerEntriesProps) {
   const servers = options.data?.servers ?? []
   const failure = useReadFailure(options)
   const [serverId, setServerId] = useState('')
@@ -78,14 +84,18 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
   const serverPages = addServers !== undefined
 
   const remaining = servers.filter((s) => !entries.some((e) => e.server_id === s.id))
-  const chosen = servers.find((s) => String(s.id) === serverId)
+  // Why a usage plan cannot be sold on a server; null where it can, and for any server of a plan by the term.
+  const refusal = (server: Parameters<typeof usageRefusal>[0]) => (usage ? usageRefusal(server) : null)
+  const chosen = servers.find((s) => String(s.id) === serverId && refusal(s) === null)
   const sellableCount = chosen ? chosen.inbounds.filter(sellable).length : 0
   // A server sold whole has no inbounds to pick: whole, whatever was chosen before it. One selling packages is never
   // whole: one package of it, picked.
   const soldWhole = chosen?.sold_whole === true
   const packages = chosen?.sells_packages === true
   const how: Mode = soldWhole ? 'all' : packages ? 'pick' : mode
-  const canAdd = !!chosen && (packages ? picked.length === 1 : how === 'all' || picked.length > 0)
+  // The package picked, while it can still be sold: a fresh read of the servers may have taken it off.
+  const pickedPackage = packages ? chosen.inbounds.find((inbound) => inbound.id === picked[0] && packageHeld(inbound, serverPages) === null) : undefined
+  const canAdd = !!chosen && (packages ? pickedPackage !== undefined : how === 'all' || picked.length > 0)
 
   // The add that took the last server leaves no adder: its word «همه سرورها…» takes the focus the button had.
   const tookLast = useRef(false)
@@ -97,10 +107,9 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
   const add = () => {
     if (!chosen || !canAdd) return
     tookLast.current = remaining.length === 1
-    const sold = packages ? chosen.inbounds.find((inbound) => inbound.id === picked[0])?.package : null
     const another = entries.some((entry) => servers.find((s) => s.id === entry.server_id)?.sells_packages === true)
     onChange([...entries, { server_id: chosen.id, all_inbounds: how === 'all', inbound_ids: how === 'all' ? [] : picked }])
-    if (sold && !another) onFirstPackage?.(sold)
+    if (pickedPackage?.package && !another) onFirstPackage?.(pickedPackage.package)
     setServerId('')
     setMode('all')
     setPicked([])
@@ -141,6 +150,8 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                             : `${formatNumber(inbounds.length)} اینباند انتخاب‌شده`}
                     </span>
                   </div>
+                  {/* Added before the plan was made a usage one: the save refuses it until it is taken off. */}
+                  {server && refusal(server) !== null && <p className="text-footnote text-danger">{refusal(server)} آن را از پلن بردارید.</p>}
                   {server?.unsellable_reason && <p className="text-footnote text-warning">{server.unsellable_reason} تا درست نشود، مشتری این سرور را نمی‌بیند.</p>}
                   {/* Not among the choices: a server the main shop's owner keeps from this (an agent's) shop. */}
                   {!server && options.data ? (
@@ -181,7 +192,7 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
 
       {options.data === undefined ? (
         failure.error ? (
-          <ErrorState what="سرورها" error={failure.error} onRetry={() => void options.refetch()} retrying={failure.retrying} />
+          <ReadFailure what="سرورها" failure={failure} />
         ) : (
           <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری سرورها" />
         )
@@ -217,12 +228,14 @@ export function ServerEntries({ entries, onChange, options, errors = [], addServ
                   <SelectItem
                     key={s.id}
                     value={String(s.id)}
+                    disabled={refusal(s) !== null}
                     hint={
-                      s.unsellable_reason
+                      refusal(s) ??
+                      (s.unsellable_reason
                         ? `${s.unsellable_reason} تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.`
                         : s.sold_whole
                           ? `کل سرور؛ ${SOLD_WHOLE}`
-                          : `${formatNumber(s.inbounds.filter(sellable).length)} ${s.sells_packages ? 'پکیج' : 'اینباند'} قابل فروش`
+                          : `${formatNumber(s.inbounds.filter(sellable).length)} ${s.sells_packages ? 'پکیج' : 'اینباند'} قابل فروش`)
                     }
                   >
                     <bdi>{s.name}</bdi>
@@ -321,22 +334,8 @@ interface PackagePickerProps {
  */
 function PackagePicker({ inbounds, value, onChange, serverPages }: PackagePickerProps) {
   const label = useId()
-  const radios = useRef(new Map<number, HTMLButtonElement>())
-  const pickable = inbounds.filter((inbound) => packageHeld(inbound, serverPages) === null)
-  // Nothing picked yet: the first that can be sold takes the Tab stop.
-  const current = pickable.some((inbound) => inbound.id === value) ? value : (pickable[0]?.id ?? null)
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const [forward, backward] = isRtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft']
-    const step = event.key === 'ArrowDown' || event.key === forward ? 1 : event.key === 'ArrowUp' || event.key === backward ? -1 : 0
-    if (step === 0) return
-    event.preventDefault()
-    const index = pickable.findIndex((inbound) => inbound.id === current)
-    const next = pickable[(index + step + pickable.length) % pickable.length]
-    if (!next) return
-    onChange(next.id)
-    radios.current.get(next.id)?.focus()
-  }
+  const unsold = new Set(inbounds.filter((inbound) => packageHeld(inbound, serverPages) !== null).map((inbound) => inbound.id))
+  const choice = useRadioGroup({ values: inbounds.map((inbound) => inbound.id), value, onChange, held: (id) => unsold.has(id) })
 
   if (inbounds.length === 0) {
     return <p className="text-footnote text-muted-foreground">این سرور هنوز پکیجی ندارد؛ {serverPages ? 'از صفحه سرور به‌روزرسانی کنید.' : 'از پشتیبانی بخواهید آن را به‌روزرسانی کند.'}</p>
@@ -347,25 +346,14 @@ function PackagePicker({ inbounds, value, onChange, serverPages }: PackagePicker
       <span id={label} className="text-footnote font-medium">
         پکیج
       </span>
-      <div role="radiogroup" aria-labelledby={label} onKeyDown={onKeyDown} className="grid gap-2">
+      <div {...choice.group} aria-labelledby={label} className="grid gap-2">
         {inbounds.map((inbound) => {
           const held = packageHeld(inbound, serverPages)
           const selected = held === null && inbound.id === value
           return (
             <button
               key={inbound.id}
-              ref={(element) => {
-                if (element) radios.current.set(inbound.id, element)
-                else radios.current.delete(inbound.id)
-              }}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              aria-disabled={held !== null || undefined}
-              tabIndex={inbound.id === current ? 0 : -1}
-              onClick={() => {
-                if (held === null) onChange(inbound.id)
-              }}
+              {...choice.radio(inbound.id)}
               className={cn(
                 'grid gap-0.5 rounded-lg border px-3 py-2 text-start transition-colors duration-150 outline-none focus-visible:focus-ring',
                 selected ? 'border-selected bg-info-soft/40' : held === null ? 'border-border bg-card hover:bg-fill' : 'cursor-not-allowed border-border bg-card text-muted-foreground',

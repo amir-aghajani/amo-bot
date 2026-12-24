@@ -25,6 +25,7 @@ token ([tokens and sessions](Store-API-Sign-In.md#tokens-and-sessions)).
     "balance": "150000.00",
     "created_at": "2026-10-01T14:05:09+00:00"
   },
+  "phone_refused": false,
   "unread_notifications": 3,
   "staff": null,
   "perks": true,
@@ -44,15 +45,16 @@ token ([tokens and sessions](Store-API-Sign-In.md#tokens-and-sessions)).
 | `telegram` | their Telegram account (`id`, and `username` without the @ or `null`); `null` for one who never linked Telegram |
 | `email` | their email, always proven — a code sent to it typed back, or Google vouching for it; `null` without one |
 | `google` | a Google account signs them in |
-| `has_password` | their email and a password sign them in |
+| `has_password` | their email and a password sign them in; `false` for a Google sign-up, and after [a sign-up two people made](Store-API-Sign-In.md#signing-up-with-an-email): offer to set one ([password](#password)) |
 | `two_factor` | the password sign-in asks a second step ([two-factor sign-in](#two-factor-sign-in)) |
 | `phone` | their verified mobile in E.164 — as they shared it with the bot, or proved by a texted code on the website; while the website signs in by SMS it is a way in ([ways in](#ways-in-adding-and-removing)); `null` without one |
 | `phone_exempt` | the shop's phone rule never asks them for their number (`GET /`'s `shop.phone_required`, `shop.phone_moments`), through either key: support excused them, or they are the bot's admin — ask them nothing, whatever the shop asks |
 | `balance` | the wallet in Toman; below zero a debt (an agent's credit in use, or support's debit by hand) |
 | `created_at` | since when they are the shop's customer |
+| `phone_refused` | the number on file (`phone`) is one the shop does not take now — another country's, while it takes Iranian numbers alone (`shop.phone_iran_only`) —: ask for another, as of a customer with none; `false` with no number, and for one never asked (`phone_exempt`) |
 | `unread_notifications` | the count for the site's bell ([notifications](Store-API-Notifications.md)) |
 | `staff` | what the shop's admin API lets them do — their grants, whether this session is signed in strongly enough, until when it works the admin API and until when it counts as recent —; `null` for a customer who is no admin of the shop, while the website lets no admin in, through the mini app, which has no admin API, and for a session the mini app signed in, which the admin API refuses on the website too ([the shop's admins](Store-API-Admins.md#signing-in)) |
-| `perks` | whether the customers' perks reach them: `false` while «همکارها فقط با قیمت همکاری بخرند» is on and they pay agent prices (an agent, or in a «همکار» group) — whatever they buy, no sale (`GET /sales` with their token lists none), loyalty tier, discount code, first-purchase price, cashback, lucky wheel or nightly draw; a plan's agent price where it has one, the regular price elsewhere; their own discount stays. Hide the code field, the wheel, the draw and cashback while it is `false` ([Discounts](Discounts.md#agents-and-colleagues)) |
+| `perks` | whether the customers' perks reach them: `false` while «همکارها فقط با قیمت همکاری بخرند» is on and they pay agent prices (an agent, or in a «همکار» group) — whatever they buy, no sale (`GET /sales` with their token lists none), loyalty tier, discount code, first-purchase price, gift that comes with a plan, cashback, lucky wheel or nightly draw; a plan's agent price where it has one, the regular price elsewhere; their own discount stays. Hide the code field, the wheel, the draw and cashback while it is `false` ([Discounts](Discounts.md#agents-and-colleagues)) |
 | `loyalty` | their loyalty tier — `tier` (its name, the discount it gives at their checkouts and the extra cashback it adds) or `null` below the first —, what they `spent` (purchases, renewals and extras paid and not given back, Toman), and the `next` tier with what is still `missing` to reach it, `null` at the top; a shop with no tier has both `null` ([loyalty tiers](Loyalty-Cashback-And-Draws.md#loyalty-tiers)) |
 | `session` | this session: `method`, how it was signed in or the stronger way proven on it since (`telegram`, `mini_app`, `google`, `phone`, `password`, `password_2fa` — or `preview`, a panel's look at the mini app as this customer: read only, through the mini app's key alone, for 30 minutes, [a panel's preview](Store-API-Sign-In.md#a-panels-preview)); `biometric`, whether the mini app keeps a fingerprint secret for it ([fingerprint or face](#fingerprint-or-face)); and `recent_until`, until when it counts as recently signed in — `null` once that has passed: prove a way in again before what asks it ([a recent sign-in](#a-recent-sign-in)) |
 
@@ -63,8 +65,9 @@ or a proof lasts, a merge offer.
 
 ## A recent sign-in
 
-What changes how the account is signed in to, and what gives a service or money to another customer, ask more of a
-session than its token, so a token that leaked takes no account over and gives nothing away:
+What changes how the account is signed in to, what gives a service or money to another customer, and what deletes a
+service ask more of a session than its token, so a token that leaked takes no account over, gives nothing away and
+deletes nothing:
 
 | Asks a recent sign-in | See |
 |---|---|
@@ -74,6 +77,7 @@ session than its token, so a token that leaked takes no account over and gives n
 | `POST /me/merge` | [the merge offer](#the-merge-offer) |
 | `PUT /me/biometric`, which makes a secret that proves a way in (the mini app's alone) | [fingerprint or face](#fingerprint-or-face) |
 | `POST /subscriptions/{id}/transfer`, which gives a service away | [handing a service to another customer](Store-API-After-Buying.md#handing-a-service-to-another-customer) |
+| `POST /subscriptions/{id}/delete`, which deletes a service for good | [deleting a service](Store-API-After-Buying.md#deleting-a-service) |
 | `POST /wallet/transfer`, which sends money away | [sending money to another customer](Store-API-After-Buying.md#sending-money-to-another-customer) |
 
 The session's sign-in must be at most 15 minutes old, or a way into the account proven again on it since. Otherwise the
@@ -148,13 +152,34 @@ The refusals:
 Adding a way in ([ways in](#ways-in-adding-and-removing)) proves only the way being added: it does not renew the 15
 minutes.
 
-A session remembers how it was signed in, too. One signed in with a password or a texted code alone becomes a strong
-one — what the shop's admin API asks of its admins ([the shop's admins](Store-API-Admins.md#signing-in)) — once a strong
-way is proven on it here: Telegram, Google, the mini app's launch data, or the password with its code. A password or a
-texted code proven again alone renews the sign-in — the 15 minutes, and the 12 hours an admin's session works the admin
-API — but does not make it a strong one; nor does the fingerprint secret, which proves the session's own holder again and leaves its `method` as it
-was. A strong `method` stays for the session's life, `mini_app` among them — and a session whose `method` is `mini_app`
-works no admin API, the mini app being the customer side alone.
+A session remembers how it was signed in, too. A customer's session signed in with a password or a texted code alone becomes a strong
+one once a strong way is proven on it here: Telegram, Google, the mini app's launch data, or the password with its code.
+A password or a texted code proven again alone renews the sign-in — the 15 minutes, and the 12 hours an admin's session
+works the admin API — but does not make it a strong one; nor does the fingerprint secret, which proves the session's own
+holder again and leaves its `method` as it was. A strong `method` stays for the session's life, `mini_app` among them —
+and a session whose `method` is `mini_app` works no admin API, the mini app being the customer side alone.
+
+### An account that holds a role
+
+An account that holds a role in running the shop — an admin's ([the shop's admins](Store-API-Admins.md)), an agent's, one
+linked as the owner — changes how it is signed in to only from a session that was *signed in* strongly: every request of
+the table above from `PUT /me/password` to `POST /me/merge`. Nothing proven on its session since makes that session
+strong: `POST /me/reauthenticate` renews its 15 minutes and leaves `session.method` as it was. On a session signed in with
+a password or a texted code alone these are a `403` before anything is done:
+
+`POST /me/2fa/setup` → `403`
+```json
+{ "message": "این حساب در مدیریت فروشگاه نقش دارد؛ برای تغییر روش‌های ورودش، با تلگرام یا گوگل وارد شوید، یا با رمز عبور یا کد پیامکی همراه کد ورود دو مرحله‌ای.", "request_id": "9b3f6c2e8d1a7045" }
+```
+
+with `WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"`.
+Show the sign-in with those ways, sign the old token out, and send the change with the new one: proving a way in again
+does not help (`needsStrongSignIn` in the [minimal client](Store-API.md#a-minimal-client)). Its Telegram account is not
+removed at all, nor is it merged from another account ([ways in](#ways-in-adding-and-removing),
+[the merge offer](#the-merge-offer)), and a forgotten password's code sets it no password without two-factor sign-in
+([a forgotten password](Store-API-Sign-In.md#a-forgotten-password)).
+
+### On the site
 
 The site's part: send the change; on that `403`, ask the customer to prove a way in, then send the change again —
 refused before it ran, it now runs for the first time.
@@ -165,7 +190,7 @@ export async function withRecentSignIn<T>(change: () => Promise<T>, reprove: () 
   try {
     return await change()
   } catch (e) {
-    if (!(e instanceof StoreError) || !e.needsRecentSignIn) throw e
+    if (!(e instanceof StoreError) || !e.needsRecentSignIn) throw e // e.needsStrongSignIn: to the sign-in page
     await reprove() // your dialog: the password (and code), or Telegram's or Google's button → POST /me/reauthenticate
     return change()
   }
@@ -181,7 +206,7 @@ once it is `null`, ask first, so the customer meets one prompt rather than a pro
 **Every such change is told the customer** — a way in added or taken away, a password set or changed, two-factor
 sign-in turned on or off, two accounts merged, the second step failed until it waits, the codes emailed to their address
 failed until none goes for a while: as a notice ([notice types](Store-API-Notifications.md#notice-types)), and on every
-door the account has — its Telegram chat *and* its email, since whoever made the change may hold one of them.
+door the account had before it — its Telegram chat *and* its email, since whoever made the change may hold one of them.
 
 ## Names
 
@@ -196,8 +221,8 @@ which the bot reads afresh. Hide the form while `customer.telegram` is not `null
 account must have an email (else `422` `اول یک ایمیل به حساب اضافه کنید.`); `current_password` is required while it has
 a password (`has_password`), and a wrong one is `422` on `current_password` (`رمز عبور درست نیست.`) counted as a failed
 sign-in. Without a password yet — a Google sign-up, say — this sets one. The new password follows the sign-up's rule
-([signing up with an email](Store-API-Sign-In.md#signing-up-with-an-email)). Every other session of the customer ends;
-this one stays, and the customer is told (`password_changed`).
+([signing up with an email](Store-API-Sign-In.md#signing-up-with-an-email)). Every other session of the customer ends,
+and so does a sign-in still waiting at its second step; this one stays, and the customer is told (`password_changed`).
 
 ## Two-factor sign-in
 
@@ -303,7 +328,7 @@ number. Each is proven the way it signs in; adding and removing one ask a recent
 - `202` — it belongs to another account of this shop: a merge offer ([the merge offer](#the-merge-offer)). For Google,
   that is also when the Google account is new to the shop but the address it speaks for is another account's.
 - `422` — the account has another of that kind (`این حساب به حساب تلگرام دیگری وصل است؛ اول آن را جدا کنید.`,
-  `این حساب به حساب گوگل دیگری وصل است؛ اول آن را جدا کنید.`, `این حساب ایمیل دارد.`,
+  `این حساب به حساب گوگل دیگری وصل است؛ اول آن را جدا کنید.`, `این حساب از قبل ایمیل دارد؛ برای ایمیل تازه، اول آن را جدا کنید.`,
   `این حساب شماره موبایل دارد؛ برای شماره تازه، اول آن را جدا کنید.`), a merge the rules refuse
   ([the merge offer](#the-merge-offer)), the website's Telegram, Google or SMS sign-in switched off, or Telegram's redirect not
   set up (`ورود با redirect برای این وب‌سایت آماده نیست؛ Client Secret تلگرام در پنل وارد نشده است.`) — those three with
@@ -335,7 +360,9 @@ email goes with its password and two-factor sign-in, and the address is emailed 
 Telegram leaves the services with this account, and the bot will know that Telegram account as a new customer from its
 next message — say so before the customer confirms. Through the mini app's key it is refused, a `422` on `kind`
 (`حساب تلگرام از داخل مینی‌اپ جدا نمی‌شود؛ …`): the app and the bot know the customer by that account — the website
-removes it. Removing the number in a shop whose bot asks customers' numbers (`shop.phone_required`, or at the moments of
+removes it. And from [an account that holds a role](#an-account-that-holds-a-role) it is refused on the website too, a
+`422` with no field (`این حساب در مدیریت فروشگاه نقش دارد و این نقش به همین حساب تلگرام داده شده است؛ …`): the role was given to that
+Telegram account, and only the owner's side gives it to another. Removing the number in a shop whose bot asks customers' numbers (`shop.phone_required`, or at the moments of
 `shop.phone_moments`) has the bot ask it again — unless the customer is excused (`phone_exempt`). There is no "change
 email" nor "change number": remove it (another way in must remain) and add the new one.
 
@@ -390,12 +417,16 @@ minutes and nothing changes.
 ```
 
 Refused at the offer, with no ticket (`422`): either account is banned; both have a *different* account of one kind
-(`هر دو حساب به یک نوع روش ورود متفاوت وصل هستند (تلگرام)؛ اول یکی را جدا کنید.` — one must be removed first); both are
+(`هر کدام از دو حساب تلگرام جداگانه دارد؛ اول آن را از یکی از حساب‌ها جدا کنید.` — one must be removed first); both are
 agents; or the other account was reached through its email alone — an emailed code, or the address Google speaks for —
 and has two-factor sign-in on (`این ایمیل به حسابی با ورود دو مرحله‌ای وصل است؛ برای یکی کردن دو حساب، با همان ایمیل
 وارد شوید و روش ورود این حساب را از آنجا وصل کنید.`), or through its mobile number alone, a texted code
 (`این شماره به حسابی با ورود دو مرحله‌ای وصل است؛ برای یکی کردن دو حساب، به همان حساب وارد شوید و روش ورود این حساب را از آنجا وصل کنید.`):
-the customer signs in to that account and adds this one's way in from there. At `POST /me/merge`, `422`
+the customer signs in to that account and adds this one's way in from there. So it is, however the other account was
+reached, when it [holds a role](#an-account-that-holds-a-role)
+(`این روش ورود مال حساب دیگری است و آن حساب از اینجا با این یکی ادغام نمی‌شود؛ با تلگرام به همان حساب وارد شوید و روش ورود این حساب را از آنجا وصل کنید.`):
+the two are merged from that account's own strong session, and the other's sessions then end instead of moving. At
+`POST /me/merge`, `422`
 `این پیشنهاد ادغام دیگر معتبر نیست؛ دوباره تلاش کنید.` means the ticket is spent, expired or not this account's, or the
 other account no longer has that way in: start over. The merge is judged again there too, so the refusals of the offer
 may come back — the other account banned, or given a way in of a kind this one has, or reached by its address and its

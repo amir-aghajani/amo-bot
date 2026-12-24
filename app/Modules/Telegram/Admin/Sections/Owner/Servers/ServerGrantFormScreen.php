@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
 use App\Modules\Telegram\Admin\AdminSeat;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\FormScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -83,7 +84,7 @@ final class ServerGrantFormScreen extends FormScreen
         $view->line('به سرویس‌های «' . Fmt::e(Fmt::name((string) ($state['name'] ?? ''))) . '»');
         $view->line($total > 0
             ? ($running + $unstarted > $total ? 'از ' . Fmt::number($running + $unstarted) . ' سرویس فعال روی این سرور، به ' . Fmt::number($total) . ' سرویس' : 'به ' . Fmt::number($total) . ' سرویس روی این سرور') . ' اضافه می‌شود؛ ' . $untouched
-            : 'فعلا سرویسی روی این سرور نیست که این به آن اضافه شود؛ ' . $untouched . ($unstarted > 0 ? ' سرویس‌های در انتظار اولین اتصال را پایین‌تر می‌شود شامل کرد.' : ''));
+            : 'فعلا سرویسی روی این سرور نیست که چیزی به آن اضافه شود؛ ' . $untouched . ($unstarted > 0 ? ' می‌توانید پایین‌تر سرویس‌های در انتظار اولین اتصال را هم انتخاب کنید.' : ''));
         if ($unstarted === 0) {
             $view->line('سرویسی روی این سرور در انتظار اولین اتصال نیست.');
         }
@@ -99,7 +100,7 @@ final class ServerGrantFormScreen extends FormScreen
             $id = self::id($args);
             $server = (array) ($admin->api->get("/servers/{$id}")['server'] ?? []);
             $reach = (array) ($admin->api->get("/servers/{$id}/grants")['audience'] ?? []);
-            $state = ['key' => 0, 'server' => $id, 'name' => (string) ($server['name'] ?? ''), 'reach' => $reach, 'packages' => ServerWords::sellsPackages($server), 'stored' => null];
+            $state = ['key' => 0, 'server' => $id, 'name' => (string) ($server['name'] ?? ''), 'reach' => $reach, 'packages' => ServerWords::sellsPackages($server), 'stored' => null, 'nonce' => bin2hex(random_bytes(8))];
 
             return $this->begin($admin, $state, $this->form($admin, $state), walk: true);
         }
@@ -110,7 +111,9 @@ final class ServerGrantFormScreen extends FormScreen
     protected function save(Admin $admin, array $state, DescribedForm $form): View
     {
         $id = (int) ($state['server'] ?? 0);
-        $admin->api->post("/servers/{$id}/grants", $form->payload(self::draftOf($state)));
+        $body = $form->payload(self::draftOf($state));
+        // Once, under the key the form keeps for these very values.
+        $admin->api->post("/servers/{$id}/grants", $body, Customer::onceKey($state, $body));
         $admin->forget(self::ID);
         $admin->notice('✅ افزودن زمان و حجم شروع شد');
 

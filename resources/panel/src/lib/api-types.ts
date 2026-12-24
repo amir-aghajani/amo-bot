@@ -10,6 +10,8 @@ export interface ErrorResponse {
   message: string
   /** Field errors, keyed by the field they are about */
   errors?: Record<string, string[]>
+  /** Only when settings changed since their form was opened (OpenedSettings): what each changed one holds now, by the name its field is refused by. */
+  now?: Record<string, unknown>
   /** The request's id, the same as the `X-Request-Id` header and the id on every log line of the request. The panel shows it on a server failure («کد پیگیری») so the request can be found in the log. */
   request_id: string
   /** Debug details. Only on a server failure (a 500, or the 503 of a database out of reach; never a refusal), with APP_DEBUG on, and only for a request made directly from the server's own machine (never one forwarded by a proxy or tunnel). Paths are relative to the app's folder; call arguments are never included. */
@@ -47,6 +49,50 @@ export interface UserRef {
 /** A whole number as a form sends it: a JSON number, or text (Persian or Arabic digits accepted). */
 export type WholeNumberInput = number | string
 
+/** When the row was last saved, another with every save that changed it: send it back with the form of an update (OpenedAt). Null for a row written outside AmoBot without it. */
+export type SavedAt = string | null
+
+/** For an update: the row's `updated_at` as the form was opened on it, null when it had none. Saved by anyone since — its switch turned, too —, it is a 422 on `updated_at` alone, nothing changed: read the row again. Left out, not asked; ignored for a new row. */
+export type OpenedAt = string | null
+
+/** For a settings form: what it was opened on. A setting it sends that changed since — in the bot, in another tab, by another admin — refuses the save, a 422 on `opened` alone, nothing kept, with the settings as they are now in `now`; one that already holds what the form sends does not. A secret is never compared. Left out, not asked: the last save wins. */
+export interface OpenedSettings {
+  /** The form as it would be sent untouched: this request's own fields, as they were when it was opened — or, to save over a change its reader was shown, as that newer copy has them: only what changed since then refuses the save. */
+  values: Record<string, unknown>
+  /** True once the person saving was told of the change and chose their own values: they replace it, whatever it is now. */
+  save_over?: boolean
+}
+
+/** A currency of the catalog as a price form offers it. */
+export interface CurrencyOption {
+  code: CurrencyCode
+  /** Its Persian name («تومان», «دلار آمریکا», «تتر»…). */
+  name: string
+  /** Its sign in Latin script ($, €, or its code). */
+  symbol: string
+  /** Decimals an amount in it may carry (0 for the Toman). */
+  scale: number
+  /** Whether its rate is usable now: a price may be saved in it, and things priced in it are sold. Always true for IRT. */
+  usable: boolean
+  /** Why it is not usable now (switched off in «نرخ ارز», stale, held, waiting for the owner), in the owner's words; null when usable. */
+  reason: string | null
+  /** Toman per unit a price in it comes to now, before the shop's rounding; "1" for IRT; null while not usable. */
+  pricing_rate: string | null
+}
+
+export interface CurrenciesResponse {
+  /** IRT first, then the catalog in its order: every currency, usable or not (a plan already priced in one not usable now still shows it). */
+  currencies: CurrencyOption[]
+  /** Toman a converted price is rounded up to (1, 100, 1000 or 10000). */
+  rounding_step: number
+}
+
+/** A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies. */
+export type CurrencyCode = 'IRT' | 'USD' | 'EUR' | 'GBP' | 'AED' | 'TRY' | 'USDT' | 'USDC' | 'BTC' | 'ETH' | 'TRX' | 'TON' | 'LTC' | 'DOGE'
+
+/** An amount in a currency as a form sends it: a JSON number, or text (Persian or Arabic digits and thousands separators accepted). Toman (IRT) are whole numbers ("120000.00" accepted); another currency takes at most its decimals (`scale` of `GET /rates`: 2 for the dollar and Tether, 8 for BTC). */
+export type CurrencyAmountInput = number | string
+
 /** An amount as a form sends it: a JSON number, or text (Persian or Arabic digits and thousands separators accepted). Toman are whole numbers: the API's own output form "120000.00" is accepted, any other fraction is refused. Gigabytes may have up to two decimals. */
 export type AmountInput = number | string
 
@@ -58,9 +104,25 @@ export interface NoteRequest {
   note?: string
 }
 
-/** Support's note on a refund. It is a line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none. */
+/** A refund: support's note on it, and what its question showed. */
 export interface RefundRequest {
+  /** A line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none. */
   note?: string
+  /** The row's `refund_fingerprint` as the question showed it: a refund that would do otherwise by now — its order delivered since (its service would go), another amount, other gifts — is a 409 on `status`, nothing refunded: read the payment again and ask again. Left out, the refund is made as it stands. */
+  refund_fingerprint?: string | null
+}
+
+/** What the screen an approval is made from showed. */
+export interface PaymentApproveRequest {
+  /** The payment's status as the screen showed it: another one now is a 409 on `status`, nothing changed. Left out, none is held to. */
+  expected_status?: PaymentStatus | null
+}
+
+/** Support's note to the customer with a payment's cancellation, at most 300 characters (blank for none), and what the question showed. */
+export interface PaymentCancelRequest {
+  note?: string
+  /** As `PaymentApproveRequest.expected_status`. */
+  expected_status?: PaymentStatus | null
 }
 
 /** The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on `ids` for an empty list, more than 1000, or anything in it that is not an id (a fraction, «2abc», a list, a boolean, 0 or less: «یکی از شناسه‌ها درست نیست؛ صفحه را دوباره باز کنید.»). An id of no row is passed over, and rows left out keep their place after the listed ones. */
@@ -74,11 +136,12 @@ export interface ActivationRequest {
 }
 
 export interface Health {
-  status: 'ok' | 'degraded'
+  /** `degraded`: the database does not answer, or none is set. `updating`: the shop answers that it is updating until its database's upgrades are done. */
+  status: 'ok' | 'degraded' | 'updating'
   version: string
   installed: boolean
-  /** Never the reason; that is in the log. */
-  database: 'ok' | 'unavailable'
+  /** `not_set`: `config.php` names no database yet, and none is connected to. `unavailable`: never the reason; that is in the log. */
+  database: 'ok' | 'unavailable' | 'not_set'
 }
 
 /** The answer of `GET /api/app`, which the panels call first. */
@@ -87,12 +150,14 @@ export interface AppInfo {
   name: string
   /** False until the web installer has finished; the panel then shows the installer. */
   installed: boolean
+  /** The database is older than the app's files: its upgrades are running, were cut short, or wait for files put in place by hand. Until they are done every other request gets a 503 with `Retry-After`, but the owner's sign-in and `/api/admin/system/update`; the owner's panel then shows the update screen alone. */
+  updating: boolean
   /** The shop's time zone (APP_TIMEZONE, an IANA name such as Asia/Tehran). The panels show every date and time in it, as the bot does. */
   timezone: string
 }
 
-/** A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it). */
-export type FieldType = 'text' | 'number' | 'amount' | 'list' | 'toggle' | 'choice' | 'secret' | 'email' | 'url' | 'path' | 'textarea' | 'card' | 'premium_emoji' | 'panel_recipe'
+/** A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a host (`host`: a host name or an IP address alone, kept in lower case, an IPv6 address without its brackets), a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it). */
+export type FieldType = 'text' | 'number' | 'amount' | 'list' | 'toggle' | 'choice' | 'secret' | 'email' | 'url' | 'host' | 'path' | 'textarea' | 'card' | 'premium_emoji' | 'panel_recipe'
 
 /** One field of a driver's form, described for a generic form (`Field::describe()`), so the screens need no driver-specific code. */
 export interface FieldDescription {
@@ -162,6 +227,7 @@ export type DatabaseRequest = DatabaseMysqlRequest | DatabaseSqliteRequest
 
 /** MySQL or MariaDB: the server, the account, the database and an optional table prefix. */
 export interface DatabaseMysqlRequest {
+  opened?: OpenedSettings
   driver: 'mysql'
   host: string
   port: WholeNumberInput
@@ -179,6 +245,7 @@ export interface DatabaseMysqlRequest {
 
 /** SQLite: a database file. */
 export interface DatabaseSqliteRequest {
+  opened?: OpenedSettings
   driver: 'sqlite'
   /** The file's path, relative to the application folder or absolute; never under public/. */
   path: string
@@ -204,8 +271,10 @@ export interface InstallStatus {
     drivers: DriverDescription[]
     values: DriverValues
     connected: boolean
-    /** Every table of database/schema.php exists. */
+    /** Every table of database/schema.php exists with its indexes and keys, or the database is an older version's (`older`). */
     tables: boolean
+    /** The version the database is at when it already holds a shop of an older version: no table is made, and its upgrades run from the update screen after the first sign-in. Null for a new database, or one at the running version. */
+    older: string | null
     /** Why the database does not answer, for the admin */
     error: string | null
   }
@@ -329,6 +398,7 @@ export interface ChangesResponse {
     plans?: number
     /** The payment methods and their cards. */
     payment_methods?: number
+    /** The orders, and the gifts that came with them. */
     orders?: number
     payments?: number
     subscriptions?: number
@@ -350,10 +420,12 @@ export interface ChangesResponse {
     tickets?: number
     /** The customers' reviews of the shop. */
     reviews?: number
-    /** Gift codes, the lucky wheel's slices and spins, loyalty tiers, cashback rules, and the nightly draws with their winners. */
+    /** Gift codes, the lucky wheel's slices and spins, loyalty tiers, cashback rules, the nightly draws with their winners, and the offers of gifts that come with a purchase. */
     rewards?: number
     /** Discount codes and timed sales. A code's use count changes with orders. */
     discounts?: number
+    /** Every setting: the bot's, the website's, the mini app's, the keyboards, the premium texts, the installation's (config.php too). A server's test terms move `servers`. */
+    settings?: number
     /** «آموزش»: the devices, their guides and the guides' media. The bot moves it too when it keeps the Telegram file id of a file it sent the first time. */
     tutorials?: number
   }
@@ -409,6 +481,8 @@ export interface UserRow {
   email: string | null
   /** In E.164 form, once shared with the bot. */
   phone: string | null
+  /** `phone` is one the shop's phone rule does not take now — another country's, while only Iranian numbers count (`phone_iran_only`) —, so they are asked for another. False with no number, and for one the rule never asks: excused (`phone_exempt`), or managing the shop. */
+  phone_refused: boolean
   /** Excused from the shop's phone rule: never asked for their phone number. */
   phone_exempt: boolean
   status: UserStatus
@@ -549,6 +623,7 @@ export interface CustomerReferral {
 /** A customer group («گروه»), in the admin's order. A broadcast can target one. */
 export interface CustomerGroupRow {
   id: number
+  updated_at: SavedAt
   name: string
   /** Its members pay the plans' agent prices («قیمت نماینده»), as agents do (a «همکار» group). */
   agent_pricing: boolean
@@ -577,6 +652,7 @@ export interface CustomerGroupSavedResponse {
 
 /** A customer group to add or update. */
 export interface CustomerGroupRequest {
+  updated_at?: OpenedAt
   /** Unique within the shop. */
   name: string
   /** Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. */
@@ -621,6 +697,8 @@ export interface WalletAdjustmentRequest {
   amount: AmountInput
   /** The ledger line, at most 190 characters. Blank for the default wording. */
   description?: string
+  /** The balance the page showed the admin, as the API gave it (`balance`, "-20000.00" for a debt). Sent, the change is made at that balance alone: another one now is a 409 on `expected_balance` naming it («موجودی این کاربر از وقتی صفحه را دیدید عوض شده و الان …»), nothing written — read the wallet again and show it: a debit may leave a debt the page did not say. The same change sent again under its `Idempotency-Key` is still answered by the line it wrote. Left out or blank: at whatever the balance is. */
+  expected_balance?: string
 }
 
 export type RangeDays = 7 | 30 | 90
@@ -637,6 +715,8 @@ export interface DashboardResponse {
     revenue: {
       value: string
       previous: string
+      /** A day of the range on average, to a whole Toman. */
+      average: string
     }
     orders: CountKpi
     new_users: CountKpi
@@ -677,6 +757,8 @@ export interface DashboardResponse {
 export interface CountKpi {
   value: number
   previous: number
+  /** A day of the range on average, to a tenth. */
+  average: number
 }
 
 export interface SeriesPoint {
@@ -688,11 +770,11 @@ export interface SeriesPoint {
 
 export type OrderStatus = 'pending' | 'paid' | 'processing' | 'fulfilled' | 'cancelled' | 'failed' | 'refunded'
 
-/** Which price a purchase or renewal was made at: `regular`, the plan's price (also used for every other order type); `first_purchase`, its first-purchase price («قیمت خرید اول», for a customer who had bought no service); `agent`, its agent price («قیمت نماینده», for an agent or a member of a group with agent prices); or `gift`, free (a prize, or a service from a gift code or referral reward). */
+/** Which price a purchase or renewal was made at: `regular`, the plan's price (also used for every other order type); `first_purchase`, its first-purchase price («قیمت خرید اول», for a customer who had bought no service); `agent`, its agent price («قیمت نماینده», for an agent or a member of a group with agent prices); or `gift`, free (a prize, a service from a gift code, a referral reward or another order's gifts, or a free order support made by hand). */
 export type OrderPricing = 'regular' | 'first_purchase' | 'agent' | 'gift'
 
-/** What an order buys: a plan (`purchase`), a service's `renewal`, a `wallet_topup`, `traffic` for an agent's bot (main bot only), or `extra_traffic`, `extra_time` or `extra_devices` for an existing service. */
-export type OrderType = 'purchase' | 'renewal' | 'wallet_topup' | 'traffic' | 'extra_traffic' | 'extra_time' | 'extra_devices'
+/** What an order buys: a plan (`purchase`), a service's `renewal`, a `wallet_topup`, `traffic` for an agent's bot (main bot only), or `extra_traffic`, `extra_time` or `extra_devices` for an existing service — or a customer's month of `usage` («پرداخت به ازای مصرف»): the wallet charges of their usage services that month, gathered into one fulfilled order once it is over (its money was taken from the wallet as the traffic was used); never paid at a checkout, nor discounted. */
+export type OrderType = 'purchase' | 'renewal' | 'wallet_topup' | 'traffic' | 'extra_traffic' | 'extra_time' | 'extra_devices' | 'usage'
 
 export interface RecentOrder {
   id: number
@@ -757,7 +839,11 @@ export interface SystemStatus {
   }
   main_bot: BotRuntime
   cron: {
+    /** When the scheduler last ran; null when it never did. */
     last_run_at: string | null
+    /** Whether the scheduler runs: false once its last run is 90 minutes old — the host's cron stopped —, or when it never ran. */
+    running: boolean
+    /** How many tasks it runs. */
     tasks: number
   }
 }
@@ -796,6 +882,10 @@ export interface UpdateStatus {
   available: boolean
   /** Why the shop cannot update itself (no release key, PHP without the sodium or zip extension, PHP not allowed to change the app's files, or a release without its signed files), with the alternative: a manual update (docs/Upgrading.md). Null when nothing blocks it. */
   blocker: string | null
+  /** What is wrong, and the way out: the app's files are older than the database (an older version put in place by hand; the shop goes on meanwhile), or `storage/installed.lock` does not say the database's version (the shop is held until it does, and `run` is null). Null when they agree, and while an update is running. */
+  mismatch: string | null
+  /** The unique and foreign keys an update could not add to a table, since its rows already break them: which table lacks which and how many rows stand in the way, a line each. The shop goes on without them. Null when none is missing, and while an update is running. */
+  missing_keys: string | null
   /** The current or last update; null when there is none. */
   run: UpdateRun | null
 }
@@ -805,8 +895,10 @@ export interface ReleaseInfo {
   /** Its version (the tag without the v). */
   version: string
   published_at: string | null
-  /** Its release notes as plain text, line breaks kept. Never render them as HTML. */
+  /** Its release notes as plain text, line breaks kept, 125,000 characters at most. Never render them as HTML. */
   notes: string
+  /** Whether `notes` are only the start of them, cut at the end of a paragraph or a list item: the whole is on its page (`url`). */
+  notes_cut: boolean
   /** Its page on GitHub. */
   url: string
 }
@@ -820,7 +912,7 @@ export interface UpdateRun {
   /** The version running when it started; a rollback restores it. */
   from: string
   step: UpdateStep
-  /** Progress of the current step, in percent. */
+  /** Progress of the current step, in percent; of an install, how far its longest database upgrade is (0 until one says). */
   progress: number
   /** Why the step last failed; null when nothing is wrong. */
   error: string | null
@@ -863,10 +955,18 @@ export interface PaymentRow {
   summary: string | null
   /** The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). */
   reference: string | null
-  /** The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. */
+  /** The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, or with its gateway not answering whether it was paid — «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …» —, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. */
   description: string | null
   user: UserRef
   order: {
+    /** The order it came with as a gift («هدیه همراه خرید»): a free service's own order. Null for any other. */
+    gift_of: number | null
+    /** A renewal whose period had not begun when a newer renewal was delivered: that renewal's order id — its days and traffic were taken off already and its money kept, unless support refunded it since (its `status` refunded: the money only, nothing changes on the service). Null for any other. */
+    replaced_by: number | null
+    /** The orders this renewal replaced (`replaced_by` this order), oldest first; empty for none. Refunding it leaves them replaced. */
+    replaced: number[]
+    /** The name of the plan the service had before this renewal changed it («پلن: A ← B»); null when unchanged, none, or the plan is gone. */
+    plan_was: string | null
     id: number
     type: OrderType
     status: OrderStatus
@@ -876,7 +976,7 @@ export interface PaymentRow {
     server: string | null
     /** The service it bought, renewed or extended; null for none, or once the service is deleted. */
     subscription_id: number | null
-    /** The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; null otherwise. */
+    /** The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; the traffic a `usage` order charges for; null otherwise. */
     traffic_bytes: number | null
     /** The days it adds to a service (extra time), or a built service's term; null otherwise. */
     days: number | null
@@ -897,6 +997,8 @@ export interface PaymentRow {
     note: string | null
     sent_at: string | null
   } | null
+  /** Another payment of the shop the very same receipt picture was sent for (a paid one first, else the first): one transfer may be claimed twice, so neither is ever approved by its review window. The same Telegram photo, or the same uploaded file; a copy saved again or cropped is not found. Null for none. */
+  same_receipt: number | null
   auto_approved: boolean
   /** Who decided it by hand — or who of support gave the transaction id an online payment was settled by (`POST …/transaction`): the agent's @bot, a bot admin's @username, tg:<id> or user#<id> (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». */
   reviewer: string | null
@@ -908,8 +1010,10 @@ export interface PaymentRow {
   link_expires_at: string | null
   /** An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then. */
   checked_at: string | null
-  /** Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. */
+  /** Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. Or its order was refused at its delivery by the shop's own rule — a renewal overtaken (`not_renewed`), no longer a first purchase, its service handed to another customer —, whatever paid it, `description` saying which. It paid nothing of the order: it is neither retried nor refunded here. */
   to_wallet: boolean
+  /** A renewal's payment whose money went to the customer's wallet (`to_wallet` too) because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it: its order is cancelled and nothing was delivered for it — no delivery to retry, no refund to give. */
+  not_renewed: boolean
   /** An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. */
   held: boolean
   created_at: string | null
@@ -929,6 +1033,48 @@ export interface PaymentRow {
     /** Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). */
     rikhtam: boolean
   }
+  /** The currency its gateway was asked in when it is not Toman (NOWPayments' USD); null for Toman. `amount` is always the order's Toman. */
+  currency: CurrencyCode | null
+  /** What the gateway was asked in `currency` (decimal text at its scale): the order's exact price in it, or its Toman at `currency_rate`; null for Toman. */
+  currency_amount: string | null
+  /** The Toman per unit of `currency` (without the owner's markup) the payment was converted at — or, for the order's exact price in it, what that price was worth: money it brings back (a late payment or a renewal not delivered credited to the wallet, a refund) is never more than `currency_amount` at this rate, nor more than `amount`. Null for Toman. */
+  currency_rate: string | null
+  /** What the payment was worth in Toman: its `amount` for Toman, or `currency_amount` at `currency_rate` (never above `amount`) — what a refund, a credit to the wallet, cashback and commission are counted from, and what the shop's takings count. */
+  worth: string
+  /** The cashback its order earned (Rewards), which a refund of this payment takes back first (`refund_amount`). Null for none. */
+  cashback: string | null
+  /** What a refund of this payment would do with the gifts its order came with («هدیه همراه خرید»). Null for an order with none, and for a payment that is not paid. */
+  gifts: PaymentGifts | null
+  /** What a refund of this payment would put in its customer's wallet, in Toman, as the refund itself works it out: `worth` less `cashback` and `gifts.wallet`, never below 0; 0 for a wallet top-up, whose money support gives back outside the shop. Null for a payment with none to give: not paid (refunded since, too), or gone to the wallet already (`to_wallet`). Whether it may be refunded now is `actions.refund`. */
+  refund_amount: string | null
+  /** Names what a refund would do now — whether its order is delivered, `refund_amount`, `gifts`, `commission_back`: send it back with the refund (`RefundRequest.refund_fingerprint`), which is refused once it would do otherwise. Null where `refund_amount` is. */
+  refund_fingerprint: string | null
+  /** The commission the top-up earned its customer's referrer, in Toman, which its refund takes back out of the referrer's wallet — and is refused once the referrer spent it. Null for none: nobody's commission, a payment that is not paid, or any other order's, whose refund leaves its commission. */
+  commission_back: string | null
+}
+
+/** What a refund would do with an order's gifts, for its confirmation: the wallet credit they gave comes off what goes back; a free service is deleted and a discount code switched off; days, traffic and devices go with the service; one not given yet never is. What a code used took off, and a free service paid for since or handed to another customer, stand. A prorated refund (`SubscriptionRefundQuote.gifts`) leaves every free service and code standing. */
+export interface PaymentGifts {
+  /** The wallet credit they gave, in Toman: the refund gives this much less. */
+  wallet: string
+  items: PaymentGift[]
+}
+
+export interface PaymentGift {
+  /** The order's gift. */
+  id: number
+  /** Null for a lucky box not drawn yet. */
+  kind: GiftKind | null
+  /** What it gave, in Persian (Toman in full), or its offer's name for a lucky box not drawn yet. */
+  words: string
+  /** Whether the customer has it. False for one still to be given: with `back`, it never is — nothing of it is taken back. */
+  given: boolean
+  /** Whether the refund leaves the customer without it: taken back (`given`), or never given. */
+  back: boolean
+  /** Days, traffic or devices of a renewal a newer one replaced: they went off the service then, so this refund takes nothing of them from it. */
+  replaced: boolean
+  /** Why it stands, in Persian — or, with `back`, that a free service was deleted since («دیگر نیست»): nothing of it is left to take. Null for any other taken back or never given. */
+  why: string | null
 }
 
 /** The payments list's sort keys: creation time (the default) or amount. */
@@ -943,6 +1089,8 @@ export interface PaymentsResponse {
     last_page: number
     sort: PaymentSort
     dir: SortDirection
+    /** The moment the list was read, by the server's clock: `until` of the first `POST /payments/dismiss` of `all`, so it takes no receipt sent since. */
+    as_of: string
     /** Receipts waiting for review, regardless of the filters. */
     awaiting_review: number
     /** Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the `held` tab) —, regardless of the filters. */
@@ -958,8 +1106,8 @@ export interface PaymentResponse {
   payment: PaymentRow
 }
 
-/** What happened to a notice the bot sent a customer: `told` (delivered in Telegram); `emailed` (Telegram could not reach them, because they have no Telegram account or blocked the bot, so it was emailed); `turned_away` (they blocked the bot or their account is gone, and no email went); `unreachable` (Telegram, or the mail server for an email, could not be reached); `refused` (Telegram refused it); `no_telegram` (no Telegram account and no email went, so nothing was sent). Either way the notice is kept for their website. */
-export type Delivery = 'told' | 'emailed' | 'turned_away' | 'unreachable' | 'refused' | 'no_telegram'
+/** What happened to a notice the bot sent a customer: `told` (delivered in Telegram); `emailed` (Telegram could not reach them, because they have no Telegram account or blocked the bot, so it was emailed); `turned_away` (they blocked the bot or their account is gone, and no email went); `unreachable` (Telegram, or the mail server for an email, could not be reached); `unsure` (Telegram took the call and never answered: it may have arrived, so ask before you send it again); `refused` (Telegram refused it); `no_telegram` (no Telegram account and no email went, so nothing was sent). Either way the notice is kept for their website. */
+export type Delivery = 'told' | 'emailed' | 'turned_away' | 'unreachable' | 'unsure' | 'refused' | 'no_telegram'
 
 export interface ReminderResponse {
   payment: PaymentRow
@@ -987,7 +1135,7 @@ export interface DismissReceiptsRequest {
   ids?: number[]
   /** True for every receipt waiting for review that had come by `until`, the oldest first — at most 100 a request (`left` says how many of them still wait). */
   all?: boolean
-  /** With `all`: the previous answer's `until`, so the next round takes no receipt sent since the first began. Left out, now; never later than now. */
+  /** With `all`: the `meta.as_of` of the list the admin saw (`GET /payments`), then each answer's `until`, so no round takes a receipt sent since. Left out, now; never later than now. */
   until?: string
   note?: string
 }
@@ -1005,6 +1153,15 @@ export interface DismissReceiptsResponse {
 
 /** An order, as a row of the orders screen: what the customer asked for, and how far it got. */
 export interface OrderRow {
+  /** A renewal whose period had not begun when a newer renewal of the service was delivered: that renewal's order id. Its days and traffic were taken off and its money kept (it is no refund) — unless support refunded it since (`status` refunded: the money only, nothing changes on the service). Null for any other. */
+  replaced_by: number | null
+  /** The orders this renewal replaced (`replaced_by` this order), oldest first; empty for none. */
+  replaced: number[]
+  /** The plan the service had before this renewal put it on its plan («پلن: A ← B»); null when it kept its plan, had none, or the plan is gone. */
+  plan_was: {
+    id: number
+    name: string
+  } | null
   id: number
   type: OrderType
   status: OrderStatus
@@ -1019,6 +1176,10 @@ export interface OrderRow {
   discounts: DiscountLine[]
   /** The discount code used; it counts as one of the code's uses unless the order is cancelled. Null for none. */
   discount_code: OrderDiscountCode | null
+  /** The gifts it was promised as it was made («هدیه همراه خرید»), each with what became of it; empty for none. */
+  gifts: OrderGift[]
+  /** The order it came with as a gift: a free service's own order (`OrderGift.order_id` of a gift of that one). Null for any other. */
+  gift_of: number | null
   user: UserRef
   /** The plan of a purchase or renewal; for extras, the service's plan. Null for a top-up, an agent's traffic, a service the customer built and an extra of a service without a plan. A plan an order names is never deleted (`DELETE /plans/{id}` refuses it). */
   plan: NamedRef | null
@@ -1033,7 +1194,7 @@ export interface OrderRow {
     name: string
     status: SubscriptionStatus
   } | null
-  /** The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; null otherwise. */
+  /** The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; the traffic a `usage` order charges for; null otherwise. */
   traffic_bytes: number | null
   /** The days it adds to a service (extra time), or a built service's term; null otherwise. */
   days: number | null
@@ -1052,6 +1213,8 @@ export interface OrderRow {
     retry: boolean
     cancel: boolean
   }
+  /** What the order came to in currencies other than Toman where its price was written exactly in them (its plan's `price_currency` and `fixed_prices`, an extras list's or the builder's currency), by code, after its discounts took the same share; a payment in one of them is asked exactly that. Empty for none: a payment in another currency is the Toman `amount` at that currency's pricing rate. */
+  priced: Record<string, string>
 }
 
 /** A reference by id and name: a plan, a server, a customer group, or a service by its client's name on its panel. */
@@ -1119,6 +1282,8 @@ export interface OrderManual {
 export interface ManualOrderRequest {
   /** A plan of the shop, switched on or off; left out or null for support's own numbers. */
   plan_id?: number | null
+  /** Required for a `usage` plan («پرداخت به ازای مصرف»), ignored for any other order: the price per GB the screen showed whoever makes the order, in Toman — the plan's `gb_price` —, since the customer's wallet will pay it for every GB. Left out (a client that does not know those plans reads one as free and unlimited), or another than it is now: a 422 on `expected_gb_price` saying the price now, with nothing made. A request repeated with its `Idempotency-Key` is answered by its order. */
+  expected_gb_price?: AmountInput | null
   /** Whole gigabytes, 0 (unlimited) to 10000. Not in an agent's shop: 0, or more than the agent has left. */
   traffic_gb?: WholeNumberInput
   /** Whole days from the first connection, 0 (never ends) to 365. */
@@ -1134,6 +1299,39 @@ export interface ManualOrderRequest {
   amount?: AmountInput
   /** Support's note, kept on the order and said in the report group; at most 300 characters. */
   note?: string
+  /** Whether the order gets the shop's gifts that hold for it («هدیه همراه خرید»); left out, true. A `free` order and one of support's own numbers get none. */
+  with_gifts?: boolean
+  /** The gifts picked where an offer lets the customer choose one (`PurchaseGift.mode` `choice`), by their ids (`PurchaseGiftItem.id`), one of each offer; an offer with none picked gives its first. Ignored without gifts (`with_gifts` false). */
+  gift_picks?: number[]
+  /** The `gifts_key` of the gifts the screen showed (`GET /users/{id}/orders/gifts` at this plan, server and amount): others now are a 409 on `expected_gifts`, nothing made. Left out, the order gets what holds as it is made. Ignored for an order that gets none. */
+  expected_gifts?: string | null
+}
+
+/** What one offer («هدیه همراه خرید») gives an order made by hand. */
+export interface ManualOrderGiftOffer {
+  offer_id: number
+  name: string
+  mode: GiftMode
+  /** The gifts the order can be given, in the offer's order; what its plan, server or amount cannot take is left out. */
+  gifts: ManualOrderGift[]
+}
+
+export interface ManualOrderGift {
+  /** What `gift_picks` names it by (`PurchaseGiftItem.id`). */
+  id: number
+  /** In an agent's shop `traffic` and `service` come out of the agent's traffic too, with the order's own. */
+  kind: GiftKind
+  /** It in words, a percent as what it comes to: «۳ گیگابایت حجم اضافه». */
+  words: string
+  /** Of a `choice`, the one given as things are: the one picked, else the first. False in any other mode. */
+  picked: boolean
+}
+
+export interface ManualOrderGiftsResponse {
+  /** The offers that give the order something, all together; empty for none. */
+  gifts: ManualOrderGiftOffer[]
+  /** What names those gifts, none too: `expected_gifts` of the order. */
+  gifts_key: string
 }
 
 export interface ManualOrderResponse {
@@ -1152,7 +1350,7 @@ export interface SubscriptionRow {
   name: string
   /** The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). */
   link: string | null
-  /** The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. */
+  /** The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the scheduled sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. */
   configs: string[] | null
   /** The username and password its customer signs in with (a server delivering `credentials` or `subscription_credentials`), as last read from its panel — on creation and whenever a change or support's «به‌روزرسانی از پنل» reads it — and kept encrypted: a gone service's too, and those kept on a server whose delivery no longer hands them over. Null while none were read (a connector that gives none, `credentials` not among its traits). */
   credentials: ServiceCredentials | null
@@ -1197,9 +1395,13 @@ export interface SubscriptionRow {
   disabled_at: string | null
   /** When it ended: the deadline it passed, or when the shop found its traffic used up or its client gone from the panel. Null while it runs, and past a deadline until the shop next reads its panel. */
   ended_at: string | null
-  /** When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A moment already past: it goes at the next check (every 15 minutes by default, «زمان‌بندی کارها»), unless an order of it is still open. */
+  /** When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. */
   removes_at: string | null
   created_at: string | null
+  /** A service the wallet pays as it is used («پرداخت به ازای مصرف»): its meter. Null for any other service. Such a service has no quota (`traffic.limit` 0) and no end; it stays `active` while switched off for the wallet (`meter.off_at`), and `extend` and `transfer` are never allowed. */
+  meter: SubscriptionMeter | null
+  /** A move of it to another server was cut short and nobody could finish it yet: its client may be on that server alone. While that server does not answer, or has no such client, a move with `leave_previous` may be to its own server (`server`) too: its client is made anew there. */
+  move_cut_short: boolean
   /** Which operations its current state allows (the server decides). */
   actions: {
     sync: boolean
@@ -1212,6 +1414,49 @@ export interface SubscriptionRow {
     /** Adding days and traffic: for an active service with an end date or a quota. */
     extend: boolean
   }
+}
+
+/** The meter of a service the wallet pays as it is used («پرداخت به ازای مصرف»), in the words its customer reads it (`StoreServiceMeter`): what it used is read from its panel every minute by default («خواندن مصرف و برداشت از کیف پول» in «زمان‌بندی کارها») and charged to its customer's wallet at `gb_price` — the wallet may go below zero by what was used between two readings. While the wallet cannot pay (at or below the shop's `payg_stop_balance`; in an agent's shop, also while the agent's traffic is used up) it is switched off on its panel, never deleted, and on again once topped up. Its charges are listed by `GET /subscriptions/{id}/usage-charges`. */
+export interface SubscriptionMeter {
+  /** `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up. `status` stays `active` while it is off for the wallet. */
+  state: 'running' | 'off_for_balance' | 'paused' | 'disabled'
+  /** While `paused`: the agent's traffic of its shop is used up (at or below zero) — what keeps it off, whatever its customer's wallet; it is switched on once the agent buys traffic. False otherwise, and always in the main shop. */
+  pool_out: boolean
+  /** «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used`) may differ: it may start afresh, and what it read before the service was made is not this service's. */
+  used_bytes: number
+  /** Of `used_bytes`, what is not charged yet: it waits for the next charge (at least the shop's least charge, or a day after the last), and less than a Toman of it stays for the one after. */
+  unbilled_bytes: number
+  /** «هزینه تا الان»: the Toman charged to the wallet for it in all. */
+  spent: string
+  /** «قیمت هر گیگابایت»: what each GB it uses is charged now, in Toman — its plan's `gb_price` as last worked out (while its currency's rate is not usable, the last one stands), else the price it was last charged at; null when neither is known (nothing is charged then). */
+  gb_price: string | null
+  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. */
+  off_at: string | null
+  /** Whether its client is switched off on its panel, as the panel last took it: true with `off_at` null for a moment after a top-up (switched on at the meter's next run), false with `off_at` set while its panel has not taken the switch yet (tried again every run). */
+  panel_off: boolean
+  /** When the wallet was last charged for it; null before its first charge. */
+  charged_at: string | null
+}
+
+/** One wallet charge of a service the wallet pays as it is used: the traffic it charged for, the Toman, and the price per GB it was charged at; in an agent's shop, the agent's traffic it drew too — or that alone, `bytes` and `amount` 0: no charge to the customer (what the service used that came to no Toman yet, as the agent's traffic ran out). A customer's charges of a month are gathered into one `usage` order once the month is over (`order_id`). */
+export interface UsageChargeRow {
+  id: number
+  /** The traffic charged for; 0 where only the agent's traffic was drawn (`pool_bytes`). */
+  bytes: number
+  /** Toman taken from the wallet; 0 where only the agent's traffic was drawn. */
+  amount: string
+  /** Toman per GB it was charged at. */
+  gb_price: string
+  /** The agent's traffic it drew, in an agent's shop; 0 in the main shop. */
+  pool_bytes: number
+  /** The month's `usage` order that gathered it; null until the month is over, or the customer's last such service is deleted. */
+  order_id: number | null
+  created_at: string
+}
+
+export interface UsageChargesResponse {
+  charges: UsageChargeRow[]
+  meta: PageMeta
 }
 
 /** The username and password a customer signs in with on a panel that hands them over (an SSH or OpenVPN account, an app login): as the panel gave them, or as the shop made them (a «پنل سفارشی» recipe's `secret`, the one sent kept). A part the panel never gave is null; a read that leaves one out keeps the one kept. */
@@ -1232,7 +1477,7 @@ export interface SubscriptionExtensionRequest {
   notify?: boolean
 }
 
-/** Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable. */
+/** Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable — or the one a move of it cut short was to (`SubscriptionRow.move_cut_short`), which alone lets a service be moved to its own server. */
 export interface SubscriptionMoveRequest {
   server_id: number
   leave_previous?: boolean
@@ -1244,17 +1489,17 @@ export interface SubscriptionDeleteRequest {
   leave_panel?: boolean
   /** What to give back to the customer's wallet with the delete, whole Toman from 0 to what was paid for its current period (`SubscriptionRefundQuote.paid`, worked out again now); the panels offer `SubscriptionRefundQuote.amount`. Left out, blank or 0: nothing. Refused for a service that ended. A refund above 0 also closes the service's other standing orders to a later full refund (`POST /payments/{id}/refund` refuses them). */
   refund_amount?: string
-  /** With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. */
+  /** With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Sent with nothing to give back too, the delete is held to it alike: a renewal paid since, or a service over that runs again, refuses it, nothing deleted. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. */
   refund_fingerprint?: string
 }
 
 /** What deleting a service would give back now (`GET /subscriptions/{id}/refund-quote`). */
 export interface SubscriptionRefundQuote {
-  /** What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. */
+  /** What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned and the wallet credit its gifts gave — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. */
   paid: string
   /** The share of the traffic paid for that is left, 0 to 1: of the traffic the counted orders delivered to its current traffic count, what is left once what the count used is taken from it first and from what came free last — or, with no counted order that delivered traffic, of the count's whole (its quota and what it used before a move or a renewed period begun started the panel's counters afresh). Null for unlimited traffic, which is not counted. */
   traffic_left: number | null
-  /** The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. */
+  /** The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize, an order's gift) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. */
   time_left: number | null
   /** The share of `paid` that is left by `basis`, 0 to 1, before the fee: each counted order is worth what is left of what it delivered itself — the time (its days left ÷ its days; extra devices, what is left of the period they last), the traffic (its traffic left ÷ its traffic), or for `both` the less of those it has (a purchase or renewal both, extra traffic the traffic alone, extra time and devices the time alone); an order without the measure the rule names, or delivered before that measure's period began, is worth nothing. 0 when `reason` says why nothing goes back. */
   fraction: number
@@ -1267,27 +1512,29 @@ export interface SubscriptionRefundQuote {
   reason: RefundReason | null
   /** When the service's usage was last read from its panel — the numbers the quote is worked out from; null when never. */
   synced_at: string | null
-  /** Names the orders counted, what each counts towards `paid`, `basis` and `fee_percent` (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with a delete that gives money back (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, or the shop's rule or fee changed. */
+  /** Names the orders counted, what each counts towards `paid`, `basis`, `fee_percent` and whether the service has ended (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with the delete (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, the shop's rule or fee changed, or a service that was over runs again. */
   fingerprint: string
   /** The orders counted, in the order they were delivered, each with its own share left and what that is worth — each order counts the unused part of what it delivered itself, so `fraction` is their worths over `paid`, not a product of `traffic_left` and `time_left`; empty for a service with none. */
   orders: {
     id: number
     type: OrderType
-    /** What it counts towards `paid`, in Toman: its amount less the cashback it earned. */
+    /** What it counts towards `paid`, in Toman: its amount less the cashback it earned and the wallet credit its gifts gave. */
     amount: string
     /** Its own share left by `basis`, 0 to 1 as a decimal to four places, rounded down (for example `0.8333`): of the time it delivered, of its traffic, or for `both` the less of those it has — the same rules as `fraction`. `0.0000` on every line of a quote whose `reason` gives nothing back. */
     left: string
     /** What that share is worth before the fee, in Toman to the cent, rounded down: `amount` × its exact share left. The worths add up to `paid` × `fraction` (before rounding) — `0.00` on every line when `reason` gives nothing back; a delete giving money back splits `refund_amount` over the orders by them. */
     worth: string
   }[]
+  /** What a delete giving money back does with the gifts the counted orders came with («هدیه همراه خرید»): a free service and a discount code stay with the customer (`back` false, `why`); days, traffic and devices go with the service; `wallet`, the wallet credit they gave or are still to give, is off `paid` already — one still to be given is given all the same —, and anything else not given yet never is. Null for none. */
+  gifts: PaymentGifts | null
 }
 
 export interface SubscriptionRefundQuoteResponse {
   quote: SubscriptionRefundQuote
 }
 
-/** Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left. */
-export type RefundReason = 'nothing_paid' | 'ended' | 'not_counted' | 'used_up' | 'unknown_usage'
+/** Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left; `metered` the wallet pays it as it is used («پرداخت به ازای مصرف»): it has no period to take a share of, whatever its creation fee was — `paid` 0, and a `refund_amount` above 0 is refused. */
+export type RefundReason = 'nothing_paid' | 'ended' | 'not_counted' | 'used_up' | 'unknown_usage' | 'metered'
 
 /** What of a deleted service is left to give back («بازگشت وجه»): `both` the less of the traffic and the time left — the customer used more of one, and that one counts —, `time` the time left alone, `traffic` the traffic left alone. */
 export type RefundBasis = 'both' | 'time' | 'traffic'
@@ -1513,7 +1760,16 @@ export interface ServerRow {
   }
   /** Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can. */
   unsellable_reason: string | null
-  /** The shop's credit on a package panel («اعتبار پنل»: every sale and renewal there buys a package with it), as the 15-minute sync last read it — on a «پنل سفارشی» whose recipe has the `balance` request; null on every other server, and until first read. */
+  /** What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full. Null when it can take a client. Unknown values may be added. */
+  unsellable_code: 'no_connector' | 'connector' | 'switched_off' | 'unchecked' | 'no_links' | 'no_configs' | 'no_credentials' | 'blocked' | 'full' | null
+  /** A «پنل سفارشی» server a pass of a full test run sells: one kept with it (`recipe_pass`) for the recipe, address and delivery it holds now. False otherwise — on every other server too. */
+  recipe_passed: boolean
+  /** A «پنل سفارشی» server its owner chose to sell without a full test run («بدون آزمایش کامل بفروش», `sell_untried` on a save), while that is what lets it sell: kept for the recipe, address and delivery it was chosen with (a change of any drops it), and a pass of a full test run saved since takes its place. Null otherwise — on every other server too. */
+  sold_untried: {
+    /** When it was chosen (by the owner: who chose it is kept, not shown). */
+    at: string
+  } | null
+  /** The shop's credit on a package panel («اعتبار پنل»: every sale and renewal there buys a package with it), as the scheduled sync (every 15 minutes by default) last read it — on a «پنل سفارشی» whose recipe has the `balance` request; null on every other server, and until first read. */
   panel_balance: {
     /** The credit left, as the panel writes it, in the panel's own currency (shown, never compared); null when the recipe does not map it. */
     available: string | null
@@ -1531,7 +1787,7 @@ export interface ServerRow {
     shop_active_subscriptions: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** An inbound as the panel reports it, from a probe or from the stored copy. */
@@ -1676,6 +1932,7 @@ export type ServerRequest =
 /** A server on a 3X-UI panel: its API token, or an admin's username and password plus the two-factor secret when the panel asks for a code. */
 export interface ServerThreeXuiRequest {
   driver: '3x-ui'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1708,6 +1965,8 @@ export interface ServerThreeXuiRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1733,6 +1992,7 @@ export interface ServerThreeXuiRequest {
 /** A server on a PasarGuard panel: its API key, or an admin's username and password. */
 export interface ServerPasarGuardRequest {
   driver: 'pasarguard'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1765,6 +2025,8 @@ export interface ServerPasarGuardRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1786,6 +2048,7 @@ export interface ServerPasarGuardRequest {
 /** A server on an HMPanel panel (2.5 and later): its `hmp_…` API key, the one way in. */
 export interface ServerHmPanelRequest {
   driver: 'hmpanel'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1818,6 +2081,8 @@ export interface ServerHmPanelRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1833,6 +2098,7 @@ export interface ServerHmPanelRequest {
 /** A server on a Rebecca panel (1.0 and later): an admin's `rk_…` API key, the one way Rebecca asks bots in. */
 export interface ServerRebeccaRequest {
   driver: 'rebecca'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1865,6 +2131,8 @@ export interface ServerRebeccaRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1880,6 +2148,7 @@ export interface ServerRebeccaRequest {
 /** A server on a Remnawave panel (2.1 and later): an API token made in the panel, the one way in — Remnawave refuses an admin's own sign-in for API calls —, and for a panel behind an auth portal (Caddy's, TinyAuth) the portal's key. */
 export interface ServerRemnawaveRequest {
   driver: 'remnawave'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1912,6 +2181,8 @@ export interface ServerRemnawaveRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1931,6 +2202,7 @@ export interface ServerRemnawaveRequest {
 /** A server on an NX-Panel panel (0.1 and later): an API token made in the panel, the one way in. */
 export interface ServerNxPanelRequest {
   driver: 'nxpanel'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -1963,6 +2235,8 @@ export interface ServerNxPanelRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -1978,6 +2252,7 @@ export interface ServerNxPanelRequest {
 /** A server on a Hiddify Manager panel (10.50 and later): its address is the admin link up to the admin's UUID (the host and the admin path), and that UUID is its API key, the one way in. */
 export interface ServerHiddifyRequest {
   driver: 'hiddify'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2010,6 +2285,8 @@ export interface ServerHiddifyRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2027,6 +2304,7 @@ export interface ServerHiddifyRequest {
 /** A server on an S-UI panel (1.6.8 and later): an API token made in the panel, or an admin's username and password. */
 export interface ServerSuiRequest {
   driver: 's-ui'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2059,6 +2337,8 @@ export interface ServerSuiRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2080,6 +2360,7 @@ export interface ServerSuiRequest {
 /** A server on a Guard panel (ErfJab's Go panel, not the older GuardCore): an admin's API key from its profile, or the admin's username and password. */
 export interface ServerGuardRequest {
   driver: 'guard'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2112,6 +2393,8 @@ export interface ServerGuardRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2130,9 +2413,10 @@ export interface ServerGuardRequest {
   clear_password?: boolean
 }
 
-/** A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save. */
+/** A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with — send the run's `pass` as `recipe_pass` with the save —, or once it is saved with `sell_untried` and the read-only checks passed. */
 export interface ServerCustomRequest {
   driver: 'custom'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2171,6 +2455,8 @@ export interface ServerCustomRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2183,11 +2469,14 @@ export interface ServerCustomRequest {
   button_row?: '1' | '2' | '3'
   /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
   recipe_pass?: string
+  /** «بدون آزمایش کامل بفروش»: sell on the server without a full test run (on a package panel that run buys a package and renews it once). True, on a server no pass sells: unless it was chosen already for the very recipe, address and delivery saved and the panel is reached the same way (the same token, username and password, TLS, timeout and proxy), the save first asks the panel, on the form's credentials, read-only — the connection test, the packages when the recipe sells them (one at least read), the credit when it reads one, and, when none of them proves the address (no `test` request, «کاربر پیدا نشد» a status alone, neither packages nor credit), the list's first page as the recipe reads it (no list either: refused, asking for the panel's «کاربر پیدا نشد» words or a list or test request); within 60 seconds together —, and a failure refuses the save (422 on `sell_untried`, the panel's failure as a check of the server says it; the 60 seconds run out, said so); all passed, the server sells (`sold_untried` says since when; who chose it is kept), the credit read kept as the sync keeps it (`panel_balance`: a blocked account sells nothing). False: the choice is dropped. Left out (the bot's save): the choice kept stays while the recipe, address and delivery stay. A change of any of them drops it; a pass saved takes its place. A save that checks the panel lets go of the session first; a new server's first check then has what is left of 85 seconds (45 at most, 10 at least). */
+  sell_untried?: boolean
 }
 
 /** A server on a Marzban panel (0.8 and later): an admin's username and password, the one way in — Marzban's API has no keys. The server form's fields without the token's. */
 export interface ServerMarzbanRequest {
   driver: 'marzban'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2222,6 +2511,8 @@ export interface ServerMarzbanRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2253,6 +2544,7 @@ export interface ServerThreeXuiTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: '3x-ui'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2285,6 +2577,8 @@ export interface ServerThreeXuiTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2312,6 +2606,7 @@ export interface ServerPasarGuardTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'pasarguard'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2344,6 +2639,8 @@ export interface ServerPasarGuardTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2367,6 +2664,7 @@ export interface ServerHmPanelTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'hmpanel'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2399,6 +2697,8 @@ export interface ServerHmPanelTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2416,6 +2716,7 @@ export interface ServerNxPanelTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'nxpanel'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2448,6 +2749,8 @@ export interface ServerNxPanelTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2465,6 +2768,7 @@ export interface ServerHiddifyTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'hiddify'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2497,6 +2801,8 @@ export interface ServerHiddifyTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2516,6 +2822,7 @@ export interface ServerSuiTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 's-ui'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2548,6 +2855,8 @@ export interface ServerSuiTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2571,6 +2880,7 @@ export interface ServerGuardTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'guard'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2603,6 +2913,8 @@ export interface ServerGuardTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2626,6 +2938,7 @@ export interface ServerMarzbanTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'marzban'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2660,6 +2973,8 @@ export interface ServerMarzbanTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2677,6 +2992,7 @@ export interface ServerRebeccaTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'rebecca'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2709,6 +3025,8 @@ export interface ServerRebeccaTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2726,6 +3044,7 @@ export interface ServerRemnawaveTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'remnawave'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2758,6 +3077,8 @@ export interface ServerRemnawaveTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2779,6 +3100,7 @@ export interface ServerCustomTestRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'custom'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -2817,6 +3139,8 @@ export interface ServerCustomTestRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -2827,8 +3151,10 @@ export interface ServerCustomTestRequest {
   button_style?: '' | 'primary' | 'success' | 'danger'
   /** How many location buttons share its row in the bot. Left out: a row of its own. */
   button_row?: '1' | '2' | '3'
-  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  /** Not read here: a pass is kept by a save of the server alone. */
   recipe_pass?: string
+  /** Not read here: a save of the server alone takes it. */
+  sell_untried?: boolean
 }
 
 /**
@@ -2860,7 +3186,7 @@ export interface ServerCustomTestRequest {
  * `page` or `offset` is asked page after page — `list.page_size` or `packages.page_size` items each, which it then
  * needs — until a page gives fewer items than
  * that, none, the total (`list.total`) is reached, or 100 pages were asked — past them a list is read client by
- * client by the sync, and a catalogue fails whole, never taken in part; without them it is asked once, as before.
+ * client by the sync, and a catalogue fails whole, never taken in part; without them it is asked once.
  *
  * In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one
  * placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word
@@ -2893,10 +3219,9 @@ export interface ServerCustomTestRequest {
  * has none of `packages`, `renew` and `add_days`. A create, renewal or days added whose answer may have been lost
  * is never sent again.
  *
- * Every part added since the first recipes (`secret`, `packages`, `balance`, a request's new kinds, `auth.mode`
- * basic, a multipart body, `user.total`, `user.second_id`, `user.ended`, `user.credentials`, `list.page_size`,
- * `errors.no_credit`) is left out of the kept recipe while unused, so a recipe saved before them is kept as it
- * was, and the pass of its test run (`recipe_pass`) still counts.
+ * The optional parts (`secret`, `packages`, `balance`, `user.total`, `user.second_id`, `user.ended`,
+ * `user.credentials`, `list.page_size`, `errors.no_credit`) are left out of the kept recipe while unused: a recipe
+ * without them is kept the same by every save, and the pass of its test run (`recipe_pass`) goes on counting.
  */
 export interface CustomPanelRecipe {
   version: 1
@@ -2993,7 +3318,7 @@ export interface CustomPanelRequests {
   renew?: CustomPanelRequest
   /** «افزودن روز»: `{{add_days}}` whole days added to the user's term — extra days and grants of days on a package panel. A package panel's recipe only; without it neither is offered there. */
   add_days?: CustomPanelRequest
-  /** «اعتبار پنل»: the shop's credit on the panel (read with `balance`), read by the 15-minute sync and shown on the server (`panel_balance`); an account blocked stops its sales. */
+  /** «اعتبار پنل»: the shop's credit on the panel (read with `balance`), read by the scheduled sync and shown on the server (`panel_balance`); an account blocked stops its sales. */
   balance?: CustomPanelRequest
 }
 
@@ -3001,7 +3326,7 @@ export interface CustomPanelRequests {
 export interface CustomPanelRequest {
   /** get, list, configs, test, packages and balance only read: GET or POST, never PUT, PATCH or DELETE. */
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-  /** A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. */
+  /** A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not, between slashes, encoded slashes or backslashes), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. */
   path: string
   /** Query parameters: [name, template]. */
   query: CustomPanelPair[]
@@ -3167,7 +3492,7 @@ export interface CustomPanelPackages {
   page_size?: number
 }
 
-/** Where the shop's credit is in the answer of the «اعتبار پنل» request (required with `requests.balance`): what is left to spend (`available`, the panel's own number, shown as it is) and whether the panel blocks the shop's account (`blocked`, an unpaid invoice: the server then sells nothing) — one of the two at least. Read by the 15-minute sync into the server's `panel_balance`. */
+/** Where the shop's credit is in the answer of the «اعتبار پنل» request (required with `requests.balance`): what is left to spend (`available`, the panel's own number, shown as it is) and whether the panel blocks the shop's account (`blocked`, an unpaid invoice: the server then sells nothing) — one of the two at least. Read by the scheduled sync into the server's `panel_balance`. */
 export interface CustomPanelBalance {
   available?: string
   blocked?: CustomPanelFlag
@@ -3178,6 +3503,7 @@ export interface CustomPanelTrialRequest {
   /** The saved server this form belongs to. */
   id?: number
   driver: 'custom'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -3216,6 +3542,8 @@ export interface CustomPanelTrialRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -3226,8 +3554,10 @@ export interface CustomPanelTrialRequest {
   button_style?: '' | 'primary' | 'success' | 'danger'
   /** How many location buttons share its row in the bot. Left out: a row of its own. */
   button_row?: '1' | '2' | '3'
-  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  /** Not read here: a pass is kept by a save of the server alone. */
   recipe_pass?: string
+  /** Not read here: a save of the server alone takes it. */
+  sell_untried?: boolean
   /** For a package panel's recipe (required there): the key of the package the test user is made on and renewed with, one the packages request lists. Not read for any other recipe. */
   package?: string
   /** For a package panel's recipe (true required there): the owner agrees the run buys that package and renews it once, on the shop's credit on the panel. Not read for any other recipe. */
@@ -3237,6 +3567,7 @@ export interface CustomPanelTrialRequest {
 /** One read-only request to try on a «پنل سفارشی» draft, to see a real answer to map fields from: the server form as for `POST /servers/custom/trial` (`recipe` as far as it is written: only the sign-in and the request tried are read), and which request — `login` (the sign-in itself), `get` and `configs` (of the user `user` names; one using `{{id}}` or `{{second_id}}` reads it by get first, unseen), `list`, `test`, `packages` (the catalogue), `balance` (the shop's credit) — a list or a catalogue that pages asked its first page, of its answer part's `page_size` (required then). None of the recipe's writes is sent, and get, list, configs, test, packages and balance are a GET or a POST. */
 export interface CustomPanelTryRequest {
   driver: 'custom'
+  updated_at?: OpenedAt
   /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
   name?: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
@@ -3275,6 +3606,8 @@ export interface CustomPanelTryRequest {
   clear_proxy_password?: boolean
   /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
   delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
   /** How many active services it takes. Blank for no limit; 0 for full. */
   capacity?: WholeNumberInput
   /** The owner's notes, at most 1000 characters. */
@@ -3285,8 +3618,10 @@ export interface CustomPanelTryRequest {
   button_style?: '' | 'primary' | 'success' | 'danger'
   /** How many location buttons share its row in the bot. Left out: a row of its own. */
   button_row?: '1' | '2' | '3'
-  /** The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. */
+  /** Not read here: a pass is kept by a save of the server alone. */
   recipe_pass?: string
+  /** Not read here: a save of the server alone takes it. */
+  sell_untried?: boolean
   /** The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. */
   id?: number
   request: 'login' | 'get' | 'list' | 'configs' | 'test' | 'packages' | 'balance'
@@ -3314,7 +3649,7 @@ export interface CustomPanelTryResponse {
  * deadline as sent, the deadline within a day's rounding; switched on; that IP limit; a link when the delivery has
  * one, configs when it has them, a username and password when it hands them over), `configs` (the configs
  * request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit
- * of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched
+ * of 2 when sent) and `get_updated` (those read back, the deadline moved on, still switched on), `disable` and `get_disabled` (switched
  * off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (what the customer is handed changed: the
  * link where `user.link` is mapped, else the configs' credentials — those of the configs request read again when
  * they come from it —; for a delivery of the username and password, that or the username and password: either
@@ -3387,6 +3722,123 @@ export interface CustomPanelStep {
   problem: string | null
 }
 
+/** A «پنل سفارشی» recipe to build from the panel's API description (`POST /servers/custom/detect`): the server form's connection as for `POST /servers/custom/try` (its recipe not read), the source of the description, and whether to try the built recipe's reads on the panel. */
+export interface CustomPanelDetectRequest {
+  driver: 'custom'
+  updated_at?: OpenedAt
+  /** The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. */
+  name?: string
+  /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. */
+  emoji_id?: string
+  /** The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. */
+  base_url?: string
+  /** For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). */
+  api_token?: string
+  /** True empties the stored token. */
+  clear_api_token?: boolean
+  /** For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. */
+  username?: string
+  /** For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. */
+  password?: string
+  /** True empties the stored password. */
+  clear_password?: boolean
+  /** Not read: the recipe is built from the description. */
+  recipe?: Record<string, unknown>
+  /** Whether to verify the panel's TLS certificate; off for a self-signed one. */
+  verify_tls: boolean
+  /** Request timeout in seconds, 5 to 120. */
+  timeout: WholeNumberInput
+  /** A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. */
+  subscription_url?: string
+  /** Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. */
+  proxy_enabled: boolean
+  /** With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. */
+  proxy_host?: string
+  /** With `proxy_enabled`: the proxy's port, 1 to 65535. */
+  proxy_port?: WholeNumberInput
+  /** With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. */
+  proxy_username?: string
+  /** With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). */
+  proxy_password?: string
+  /** True empties the stored proxy password. */
+  clear_proxy_password?: boolean
+  /** What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. */
+  delivery?: 'subscription' | 'configs' | 'both' | 'credentials' | 'subscription_credentials'
+  /** «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. */
+  link_configs?: boolean
+  /** How many active services it takes. Blank for no limit; 0 for full. */
+  capacity?: WholeNumberInput
+  /** The owner's notes, at most 1000 characters. */
+  notes?: string
+  /** Off: no new service is placed on it. */
+  is_active?: boolean
+  /** The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. */
+  button_style?: '' | 'primary' | 'success' | 'danger'
+  /** How many location buttons share its row in the bot. Left out: a row of its own. */
+  button_row?: '1' | '2' | '3'
+  /** Not read here: a pass is kept by a save of the server alone. */
+  recipe_pass?: string
+  /** Not read here: a save of the server alone takes it. */
+  sell_untried?: boolean
+  /** The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. */
+  id?: number
+  /** `file`: the description is `document`. `address`: it is looked for at `base_url` (required then). */
+  source: 'file' | 'address'
+  /** For `file` (required there): the API description's text as the file holds it — OpenAPI 3.0 / 3.1 or Swagger 2.0, JSON or YAML —, at most 2 MiB (the route takes a body of up to 3 MiB, for the JSON escaping of it). Not read for `address`. */
+  document?: string
+  /** Whether to try the built recipe's reads on the panel (the sign-in, the connection test, the list's first page, the packages, the credit) when the form has the credentials its sign-in needs and an address. Left out: true. */
+  check?: boolean
+}
+
+/** A «پنل سفارشی» recipe built from the panel's API description. `source` is where the description came from (`url`: where it was found at the panel's address; null for a file). `panel` is what the description says of itself (`standard` as written: `OpenAPI 3.0.3`, `OpenAPI 3.1.0`, `Swagger 2.0`). `connector` names the shop's own connector the description seems to be of — by that panel's own routes, its title breaking a tie — (its key, as `driver` takes it, and its label): recognition alone, the recipe is built and checked the same. `address.suggested` is the address the recipe's paths are joined to, from the description's first server not on a developer's machine (absolute, or relative to where it was found or to the given address's origin): never another origin than the one given — its scheme, host and port keep, the server's path taken —; with no address given, an absolute server as it is. Null when the given address already fits or none can be told — `note` says why either way. `recipe` is the recipe as built (CustomPanelRecipe, parts of it unfinished where a finding is `missing`; null when the description has no users at all), corrected by the checks' real answers. `findings` say how each part was found: `found` (the description says it plainly), `guessed` (by names and shapes, or from the panel's real answer), `confirm` (the owner must confirm it: a unit or a format the description does not state, a guessed convention), `missing` (to fill in the editor) — `part` the recipe's place, `label` the editor's words, `source` the operation or component it came from. `checks` are the reads tried on the panel, in order (null when none ran: `check` false, no address, a credential the sign-in needs missing, a sign-in not whole or not sure, the suggested address on another origin — a note says which; an empty list when the recipe makes no sign-in request and every read was passed over — POSTs, reads named as writes —, the notes saying why). `notes` are what was left out of the description and anything passed over. */
+export interface CustomPanelDetectResponse {
+  source: {
+    kind: 'file' | 'address'
+    url: string | null
+  }
+  panel: {
+    title: string
+    version: string
+    standard: string
+  }
+  connector: {
+    key: string
+    label: string
+  } | null
+  address: {
+    suggested: string | null
+    note: string
+  }
+  recipe: Record<string, unknown> | null
+  findings: CustomPanelDetectFinding[]
+  checks: CustomPanelDetectCheck[] | null
+  notes: string[]
+}
+
+/** How one part of a built recipe was found (CustomPanelDetectResponse). */
+export interface CustomPanelDetectFinding {
+  /** The recipe's place: `auth`, `requests.create`, `user.used`, `user.used.unit`, `errors.not_found`, `names` … */
+  part: string
+  /** The editor's words for it. */
+  label: string
+  state: 'found' | 'guessed' | 'confirm' | 'missing'
+  /** Why, or what to do, in the owner's words. */
+  note: string
+  /** The description's operation or component it came from (`POST /clients/store`, `components.securitySchemes.BearerAuth`); null for none. */
+  source: string | null
+}
+
+/** One read of a built recipe tried on the panel (CustomPanelDetectResponse): `sign_in`, `test` (the connection test), `list` (its first page), `packages`, `balance`. `request` is what was sent, its method and its path and query under the panel's address (null when nothing was: a token sign-in, a request whose time was gone); `status` and `excerpt` the panel's answer (null when none came) — the start of its body, every secret masked (••••). `note` says what was read when it passed, why it failed when not. */
+export interface CustomPanelDetectCheck {
+  step: 'sign_in' | 'test' | 'list' | 'packages' | 'balance'
+  label: string
+  ok: boolean
+  note: string
+  request: string | null
+  status: number | null
+  excerpt: string | null
+}
+
 /** Whether an inbound is sold on plans that sell the whole server. */
 export interface InboundSellableRequest {
   is_selectable: boolean
@@ -3414,6 +3866,7 @@ export interface ServerTestAccountResponse {
 
 /** A server's test terms, saved whole. Every refusal is returned at once, under its field. */
 export interface ServerTestAccountRequest {
+  opened?: OpenedSettings
   test_enabled: boolean
   /** 1 to 102,400 MB. */
   test_traffic_mb: WholeNumberInput
@@ -3441,13 +3894,15 @@ export interface ServerGrantRow {
   /** Services still waiting for their first connection get it too, not only running ones. */
   include_unstarted: boolean
   status: ServerGrantStatus
-  /** The active services it goes through, counted when issued. The panel decides for each one, at its turn, whether it takes the grant. granted + skipped + failed is the progress. */
+  /** The active services it goes through: those on the server when it was issued, wherever they move meanwhile. The panel decides for each one, at its turn, whether it takes the grant. granted + skipped + failed is the progress. */
   total: number
   granted: number
   /** Services it did not apply to when their turn came (switched off, gone, ended, or still waiting for their first connection without `include_unstarted`). */
   skipped: number
   failed: number
-  /** Why it is paused at its current service: what keeps the shop from using the panel (unreachable, a credential refused or missing…). It retries by itself. Null while it is moving. */
+  /** Of granted, skipped and failed, how many had been moved to another server by their turn; each was dealt with there and is counted here alone. */
+  moved: number
+  /** Why some of its services wait: what keeps the shop from using their panel (unreachable, a credential refused or missing…). It retries by itself; the other services go on. Null when none waits. */
   waiting_reason: string | null
   /** The last service the panel refused, and why. */
   last_failure: string | null
@@ -3509,7 +3964,7 @@ export interface ServerMigrationRow {
   skipped: number
   /** The clients it left on a panel still there to be removed — the old ones a rescue left on the source's, any a panel did not say it deleted or made. Those removed since no longer count. */
   left_behind: number
-  /** Why it is held at its current service: a panel out of reach (the target's, or the source's in a migration). It tries again by itself. Null while it moves. */
+  /** Why it is held at its current service: a panel out of reach (the target's, or the source's in a migration), and that service's client by name. It tries again by itself. Null while it moves. */
   waiting_reason: string | null
   /** Whose panel it waits for: `target`, or — in a migration only — `source`. When both are down, a panel in backoff is named before one whose last request failed, and the target before the source. Only a wait on the source is helped by «ادامه با حالت نجات» (`POST …/rescue`), since a rescue never asks the source. Null while it moves, or once the panel it waited for answers again (it goes on at its next turn). */
   waiting_on: 'source' | 'target' | null
@@ -3527,7 +3982,7 @@ export interface ServerMigrationRow {
   finished_at: string | null
 }
 
-/** The old clients that moves of services left on the server's panel (a rescue's, mostly), still to remove: they would work again once it answers. The scheduler removes them once the panel answers again. */
+/** The old clients that moves of services left on the server's panel (a rescue's, mostly), and those of the «پرداخت به ازای مصرف» services that a restore of a shop's backup left out, still to remove: they would work again once it answers. The scheduler removes them once the panel answers again. */
 export interface ServerMigrationLeftovers {
   pending: number
   /** Why the last try to remove one failed. */
@@ -3635,6 +4090,8 @@ export interface MassGrantPart {
   granted: number
   skipped: number
   failed: number
+  /** Same as `ServerGrantRow.moved`. */
+  moved: number
   /** Same as `ServerGrantRow.waiting_reason`. */
   waiting_reason: string | null
   last_failure: string | null
@@ -3658,6 +4115,8 @@ export interface MassGrantRow {
   granted: number
   skipped: number
   failed: number
+  /** Same as `ServerGrantRow.moved`. */
+  moved: number
   parts: MassGrantPart[]
   reviewer: string | null
   /** The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. */
@@ -3745,6 +4204,10 @@ export interface BroadcastRow {
   /** Its text or caption, shortened. */
   excerpt: string | null
   status: BroadcastStatus
+  /** Why a run being sent stands still, in words for the shop's admins: Telegram is out of reach, or refuses the bot's token. It goes on by itself from the same recipient. Null while messages go, and for a run that is not `sending`. */
+  waits: string | null
+  /** Of its `failed`, the recipients a worker that died was at, in words for the shop's admins: whether the message reached them is not known, and it is not sent again. Null for none. */
+  note: string | null
   /** Recipients when it started; sent + blocked + failed is the progress. */
   total: number
   sent: number
@@ -3936,6 +4399,7 @@ export interface DatabaseCheckResponse {
 export type ConfigSettingsRequest = ConfigAppRequest | ConfigTelegramRequest | ConfigMailRequest | ConfigSmsRequest | ConfigAdvancedRequest | DatabaseRequest
 
 export interface ConfigAppRequest {
+  opened?: OpenedSettings
   name: string
   url: string
   debug: boolean
@@ -3944,6 +4408,7 @@ export interface ConfigAppRequest {
 }
 
 export interface ConfigTelegramRequest {
+  opened?: OpenedSettings
   /** Left out or blank: the stored token stays, as long as the Bot API address (`api_url`) stays on the same host. */
   token?: string
   clear_token?: boolean
@@ -3965,11 +4430,13 @@ export type ConfigMailRequest = MailNoneRequest | MailSmtpRequest | MailNativeRe
 
 /** No email. The drivers' stored settings are kept, so they can be switched back on. */
 export interface MailNoneRequest {
+  opened?: OpenedSettings
   transport: 'none'
 }
 
 /** An account on a mail server, over SMTP. */
 export interface MailSmtpRequest {
+  opened?: OpenedSettings
   transport: 'smtp'
   /** Such as mail.example.com, without scheme or port. */
   host: string
@@ -3990,6 +4457,7 @@ export interface MailSmtpRequest {
 
 /** The host's own mail, sent with PHP's mail(). */
 export interface MailNativeRequest {
+  opened?: OpenedSettings
   transport: 'native'
   /** An email address (stored in lower case). */
   from_address: string
@@ -3999,6 +4467,7 @@ export interface MailNativeRequest {
 
 /** Resend's API. */
 export interface MailResendRequest {
+  opened?: OpenedSettings
   transport: 'resend'
   /** Resend's API key (re_…, from resend.com › API Keys). Left out or blank: the stored key stays. A key is required. */
   resend_key?: string
@@ -4026,11 +4495,13 @@ export type ConfigSmsRequest = SmsNoneRequest | SmsIppanelRequest
 
 /** No SMS. The drivers' stored settings, and whether agents may send codes, are kept, so they can be switched back on. */
 export interface SmsNoneRequest {
+  opened?: OpenedSettings
   driver: 'none'
 }
 
 /** IPPanel's pattern sending (its Edge API). */
 export interface SmsIppanelRequest {
+  opened?: OpenedSettings
   driver: 'ippanel'
   /** IPPanel's access key (its panel's «توسعه‌دهندگان ← کلیدهای دسترسی»), sent as it is. Left out or blank: the stored key stays, as long as `api_url` stays on the same origin. A key is required. */
   api_key?: string
@@ -4075,6 +4546,7 @@ export interface SmsCreditResponse {
 }
 
 export interface ConfigAdvancedRequest {
+  opened?: OpenedSettings
   /** One of `meta.log_levels`; anything else is refused. */
   log_level: string
   /** Minutes, 5 to 43200. A change is the owner's themselves alone: an admin of the main bot is refused it (403). */
@@ -4118,10 +4590,14 @@ export interface PlanInboundRef {
 export interface PlanServerEntry {
   server: PlanServerRef
   all_inbounds: boolean
+  /** This install lacks the server's connector: nothing is known of its panel, and no gift of days, traffic or devices is given on it. */
+  connector_missing: boolean
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. */
   sold_whole: boolean
   /** The server's panel sells fixed packages (`packages` among its capabilities): the entry is the one package a purchase is made on and a renewal buys again (`inbounds`, its `package`), whose traffic, duration and devices are the plan's. False for a connector this install lacks. */
   sells_packages: boolean
+  /** The server's panel holds a service to its number of devices (`ip_limit` among its capabilities): without it no gift of devices is given on it. False for a connector this install lacks. */
+  limits_devices: boolean
   inbounds: PlanInboundRef[]
   /** Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. */
   unsellable_reason: string | null
@@ -4145,7 +4621,7 @@ export interface PlanCategoryRow {
     plans: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A plan, as the list shows it. */
@@ -4157,6 +4633,7 @@ export interface PlanRow {
   /** The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id): on its buttons as their icon, in its texts in the emoji's place. The name itself stays plain everywhere else. Null for none. */
   emoji_id: string | null
   description: string | null
+  /** Toman. For a plan priced in another currency (`price_currency`), what `base_prices` come to at that currency's pricing rate, rounded up to the shop's step («نرخ ارز»), kept up to date as the rate moves. */
   price: string
   /** The price of a customer's first purchase in the shop («قیمت خرید اول»), below `price`; "0.00" makes the first purchase free. Null for none: everyone pays `price`. Renewals are always at `price`. */
   first_purchase_price: string | null
@@ -4178,12 +4655,16 @@ export interface PlanRow {
   traffic_gb: number
   /** Devices at once; 0 for unlimited */
   ip_limit: number
-  /** The plan's own prices for extra traffic, time and devices; null to use the shop's (the bot settings' `extra_…`). */
+  /** The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's (the bot settings' `extra_…`). */
   extras: ExtraPrices | null
   servers: PlanServerEntry[]
-  /** Why the bot does not offer the plan now, apart from its switch: it has no server, the owner keeps it from an agent's shop, an agent's selling is suspended, none of its servers can sell (each entry says why — a server the owner keeps from the shop among them), or an agent's traffic does not cover it. Null when it is offered. */
+  /** Why the bot does not offer the plan now, apart from its switch: its currency's rate is not usable now (stale, held, or waiting for the owner — `GET /rates` says why), it has no server, the owner keeps it from an agent's shop, an agent's selling is suspended, none of its servers can sell (each entry says why — a server the owner keeps from the shop among them), or an agent's traffic does not cover it. Null when it is offered. */
   unsellable_reason: string | null
   is_active: boolean
+  /** «در خرید»: offered to new purchases (the bot's, the mini app's and the website's plan lists). Off: a renewal-only plan. */
+  for_purchase: boolean
+  /** «در تمدید»: offered in renewals — its own customers renew on it, and others may switch to it. Off: its customers do not renew on it — they pick another plan of the same server with the same inbounds while «تغییر پلن در تمدید» is on (`renewal_plan_change`) and one is offered, else their renewal is refused —, and auto-renewal stops. */
+  for_renewal: boolean
   /** An agent's plan the owner keeps from sale (the agent's panel: «پنهان‌شده توسط پشتیبانی»), whatever its switch: only the owner's agents page (`PUT /agency/agents/{id}/hidden`) changes it; a copy keeps it. Always false in the main shop. */
   hidden_by_owner: boolean
   sort: number
@@ -4198,7 +4679,24 @@ export interface PlanRow {
     subscriptions: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
+  /** «ارز قیمت»: the currency the plan's prices are written in; IRT for Toman. */
+  price_currency: CurrencyCode
+  /** The plan's prices as written in `price_currency` (decimal text at its scale); null for a Toman plan. `price`, `first_purchase_price`, `agent_price` and `gb_price` are what they come to in Toman. */
+  base_prices: {
+    price: string
+    first_purchase_price: string | null
+    agent_price: string | null
+    /** A `usage` plan's price per GB; null for a plan by the term. */
+    gb_price: string | null
+  } | null
+  /** «قیمت ثابت ارزی»: the plan's regular price in other currencies, by code (decimal text), charged as it is by a payment method in that currency (NOWPayments' dollars) instead of converting its Toman; a first-purchase or agent price and any discount take the same share off it. Empty for none. */
+  fixed_prices: Record<string, string>
+  /** The pricing rate (Toman per unit of `price_currency`) its Toman prices were last worked out at; null for a Toman plan. */
+  priced_rate: string | null
+  billing: PlanBilling
+  /** «قیمت هر گیگابایت»: a `usage` plan's price per GB, in Toman — for a plan priced in another currency what `base_prices.gb_price` comes to at its pricing rate, rounded up to whole Toman (never the shop's rounding step), kept up to date as the rate moves; while the rate is not usable the last one stands, and its services are charged at it (the plan is not sold meanwhile). `price` is then a one-time creation fee. Null for a plan by the term. */
+  gb_price: string | null
 }
 
 export interface PlanOptionServer {
@@ -4208,10 +4706,16 @@ export interface PlanOptionServer {
   /** As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). */
   serves_subscriptions: boolean | null
   driver_label: string
+  /** This install lacks the server's connector: nothing is known of its panel, and no gift of days, traffic or devices is given on it. */
+  connector_missing: boolean
   /** The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. */
   sold_whole: boolean
   /** The server's panel sells fixed packages (`packages` among its capabilities): its inbounds are those packages (each with its `package`), and an entry on it picks exactly one — on sale, its traffic, duration (days × 24 hours) and devices the plan's —, never `all_inbounds`. False for a connector this install lacks. */
   sells_packages: boolean
+  /** The server's panel holds a service to its number of devices (`ip_limit` among its capabilities): without it no gift of devices is given on it. False for a connector this install lacks. */
+  limits_devices: boolean
+  /** The server's panel switches a client off and on (`switches` among its capabilities; a «پنل سفارشی» recipe that cannot switch, false): a `usage` plan («پرداخت به ازای مصرف») is sold only on such a server that sells no packages — any other is refused under `servers`. False for a connector this install lacks. */
+  switches: boolean
   inbounds: PlanInboundRef[]
   /** Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. */
   unsellable_reason: string | null
@@ -4241,13 +4745,14 @@ export interface PlanCategoryResponse {
 
 /** A plan's whole form, to add or update it: its texts, its price, what it gives (0 means no limit for the term, the traffic and the devices), its category, and the servers it is sold on (the list replaces the current one). */
 export interface PlanRequest {
+  updated_at?: OpenedAt
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. */
   emoji_id?: string | null
   /** Shown with the plan in the bot; blank for none. */
   description?: string
-  /** Whole Toman; 0 for a free plan. */
-  price: AmountInput
+  /** In `price_currency`: whole Toman, or at most that currency's decimals; 0 for a free plan. A `usage` plan's is its one-time creation fee: blank is 0. */
+  price: CurrencyAmountInput
   /** The term in hours from the first connection (a daily plan's is days × 24); 0 never ends. This or `duration_days` is required; when both are sent, this one is used. */
   duration_hours?: WholeNumberInput
   /** The term in whole days (the older alternative to `duration_hours`); 0 never ends. */
@@ -4256,10 +4761,10 @@ export interface PlanRequest {
   traffic_gb: AmountInput
   /** Devices at once; 0 for unlimited. */
   ip_limit: WholeNumberInput
-  /** The price of a customer's first purchase in the shop («قیمت خرید اول»), whole Toman below `price`; 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
-  first_purchase_price?: AmountInput | null
-  /** The price for agents and members of groups with agent prices («قیمت نماینده»), whole Toman below `price`. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
-  agent_price?: AmountInput | null
+  /** The price of a customer's first purchase in the shop («قیمت خرید اول»), in `price_currency` below `price` (in Toman too, after rounding); 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
+  first_purchase_price?: CurrencyAmountInput | null
+  /** The price for agents and members of groups with agent prices («قیمت نماینده»), in `price_currency` below `price` (in Toman too, after rounding). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
+  agent_price?: CurrencyAmountInput | null
   /** A note shown under the bot's checkout for this plan, at most 500 characters. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
   checkout_note?: string | null
   /** The colour of its button in the bot's plan list: blue, green or red. Blank or null for the client's default. Left out: the default for a new plan, unchanged for an existing one. */
@@ -4268,7 +4773,7 @@ export interface PlanRequest {
   button_row?: WholeNumberInput
   /** The label its card wears in the mini app and on the website (a PlanBadge). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. */
   badge?: '' | 'bestseller' | 'recommended' | 'vip' | null
-  /** The plan's own prices for extra traffic, time and devices; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. */
+  /** The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. */
   extras?: ExtraPricesRequest | null
   /** A category id (`PlanCategoryRow.id`); blank or 0 for none. */
   category_id?: WholeNumberInput
@@ -4276,6 +4781,18 @@ export interface PlanRequest {
   servers: PlanServerEntryInput[]
   /** Left out: on for a new plan, unchanged for an existing one. */
   is_active?: boolean
+  /** «در خرید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). Both off is refused — switch the plan off with `is_active` instead. */
+  for_purchase?: boolean | null
+  /** «در تمدید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). */
+  for_renewal?: boolean | null
+  /** «ارز قیمت». Left out: IRT for a new plan, unchanged for an existing Toman one; an existing plan priced in another currency is refused without it (a 422 on `price_currency`: a form that knows of no currencies would send Toman as that currency's numbers). A currency whose rate is not usable now is refused (a 422 on `price_currency` saying why): its prices would come to no Toman. */
+  price_currency?: CurrencyCode
+  /** «قیمت ثابت ارزی»: the regular price in other currencies, by code, each above zero at most at its decimals; not IRT nor `price_currency`. Null or {} for none. Left out: none for a new plan, unchanged for an existing one. Refusals under `fixed_prices.<CODE>`. */
+  fixed_prices?: Record<string, CurrencyAmountInput> | null
+  /** How the plan is paid for (PlanBilling). Blank, null or left out: `term` for a new plan, unchanged for an existing one. Changed only while no order or service points at the plan, and to `usage` only while no prize or gift gives it (else a 422 on `billing`, which says where it is given). A `usage` plan has no term (`duration_hours`/`duration_days` 0, blank or left out), no traffic (`traffic_gb` 0, blank or left out — in an agent's shop too), no renewals (`for_renewal` left out is off; on is a 422), no `extras` of its own (anything but null is a 422), and is sold only on servers whose panel switches a client off and on and sells no packages (a 422 on `servers`); `price` is its one-time creation fee (0: free). */
+  billing?: '' | 'term' | 'usage' | null
+  /** «قیمت هر گیگابایت» of a `usage` plan, in `price_currency`, above zero: whole Toman, or up to that currency's decimals and 4 at least (0.025 dollars) — in Toman it comes to whole Toman, rounded up, at most 100,000,000 (more is a 422 on `gb_price`; past it at a later rate the plan is not sold). Required for a new usage plan; blank, null or left out, an existing usage plan keeps its own — but not one written in the currency the save changes from (a 422 on `gb_price`). Ignored for a plan by the term. */
+  gb_price?: CurrencyAmountInput | null
 }
 
 /** A bulk change of several plans' prices: raise or lower the named prices by a percent or a number of Toman, rounding each new price to the nearest step. A plan without one of the named prices still has none afterwards. */
@@ -4289,8 +4806,8 @@ export interface PlanPricesRequest {
   value: AmountInput
   /** Each new price is rounded to the nearest multiple of this; 1 means whole Toman. */
   round_to: 1 | 100 | 1000 | 10000
-  /** Which prices change: the price, the first-purchase price, the agent price. */
-  prices: ('price' | 'first_purchase_price' | 'agent_price')[]
+  /** Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). */
+  prices: ('price' | 'first_purchase_price' | 'agent_price' | 'gb_price')[]
 }
 
 /** A bulk change of several plans' prices as it is made: the change previewed (PlanPricesRequest) and, to make exactly the change the preview showed, each plan's prices as the preview showed them. */
@@ -4304,12 +4821,18 @@ export interface PlanPricesChangeRequest {
   value: AmountInput
   /** Each new price is rounded to the nearest multiple of this; 1 means whole Toman. */
   round_to: 1 | 100 | 1000 | 10000
-  /** Which prices change: the price, the first-purchase price, the agent price. */
-  prices: ('price' | 'first_purchase_price' | 'agent_price')[]
+  /** Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). */
+  prices: ('price' | 'first_purchase_price' | 'agent_price' | 'gb_price')[]
   /** Each plan's prices as the preview showed them: its `changes`' `id` and `before`. Sent, the change is the one previewed or none: a plan whose prices moved since (another change meanwhile, or this one sent again) is refused with a 422 on `plan_ids` naming it. Left out, the change is applied to the prices as they are. */
   previewed?: {
     id: number
-    before: PlanPrices
+    /** The plan's prices as `before` of the preview gave them (PlanPrices). `gb_price` left out reads as null, as a plan by the term has none. */
+    before: {
+      price: string
+      first_purchase_price: string | null
+      agent_price: string | null
+      gb_price?: string | null
+    }
   }[]
 }
 
@@ -4317,6 +4840,8 @@ export interface PlanPrices {
   price: string
   first_purchase_price: string | null
   agent_price: string | null
+  /** A `usage` plan's price per GB; null for a plan by the term. */
+  gb_price: string | null
 }
 
 export interface PlanPricesPreviewResponse {
@@ -4326,7 +4851,7 @@ export interface PlanPricesPreviewResponse {
     name: string
     before: PlanPrices
     after: PlanPrices
-    /** Why the plan cannot take the change: a price below zero or above the maximum, or a first-purchase or agent price no longer below the price. Null when it can. */
+    /** Why the plan cannot take the change: a price below zero or above the maximum, one that comes to 0 only by its rounding (all of it taken off is taken as meant), or a first-purchase or agent price no longer below the price. Null when it can. */
     problem: string | null
   }[]
 }
@@ -4342,6 +4867,7 @@ export interface PlanServerEntryInput {
 
 /** A plan category to add or update. */
 export interface PlanCategoryRequest {
+  updated_at?: OpenedAt
   /** Unique in the shop. */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. */
@@ -4409,7 +4935,7 @@ export interface WalletMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A card-to-card method, with its cards: each payment is shown one of them at random, among those switched on whose daily cap leaves room for its amount, and always that one after — none while `to_support`. */
@@ -4444,7 +4970,7 @@ export interface ManualMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
   /** In their order. None switched on with room left: the method is not offered — unless `to_support`. */
   cards: PaymentCardRow[]
   /** The shop takes card payments in support's private chat now (`BotSettingsData.card_to_support`, with a support contact): no card is shown nor picked, so the cards' switches and daily caps do not hold the method back. */
@@ -4483,7 +5009,7 @@ export interface CubePayMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Zarinpal method (zarinpal.com), an online gateway: the customer pays with any bank card on Zarinpal's page and is sent back to the shop; Zarinpal confirms it, with no receipt and no review. */
@@ -4518,7 +5044,7 @@ export interface ZarinpalMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Zibal method (zibal.ir), an online gateway: the customer pays with any bank card on Zibal's page — reached from a page on the shop's own address — and is sent back to the shop; Zibal confirms it, with no receipt and no review. */
@@ -4553,7 +5079,7 @@ export interface ZibalMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** An AtlasPay method (atlaspay.space), an online gateway: the customer pays by card transfer in AtlasPay's mini app in Telegram, and AtlasPay confirms it from the bank's text message, with no receipt and no review — one paid short, the customer having accepted paying less, is held for support. */
@@ -4588,7 +5114,7 @@ export interface AtlasPayMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** An AbanGateway method (abangateway.ir), an online gateway: the customer transfers the exact sum its page asks to the merchant's own card, and AbanGateway confirms it from the bank's text message, with no receipt and no review. */
@@ -4623,7 +5149,7 @@ export interface AbanMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; AqayePardakht confirms it, with no receipt and no review. */
@@ -4658,7 +5184,7 @@ export interface AqayePardakhtMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A BitPay.ir method (bitpay.ir, «بیت‌پی» — not bitpay.com), an online gateway: the customer pays with any bank card on BitPay's and the bank's pages and is sent back to the shop with the transaction's id, which the shop verifies with BitPay — no receipt and no review. */
@@ -4693,7 +5219,7 @@ export interface BitPayIrMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A PayPing method (payping.ir), an online gateway: the customer pays with any bank card on PayPing's page and is sent back to the shop; PayPing confirms it, with no receipt and no review. */
@@ -4728,7 +5254,7 @@ export interface PayPingMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A NextPay method (nextpay.org), an online gateway: the customer pays with any Shetab bank card on the bank's page through Shaparak and is sent back to the shop; NextPay confirms it, with no receipt and no review. */
@@ -4763,7 +5289,7 @@ export interface NextPayMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Vandar method (vandar.io), an online gateway: the customer pays with any bank card on the bank's page through Shaparak — reached from a page on the shop's own address — and is sent back to the shop; Vandar confirms it, with no receipt and no review. */
@@ -4798,7 +5324,7 @@ export interface VandarMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Variza method (variza.ir), an online gateway: the customer transfers the exact sum its page asks to the merchant's card (or Variza's), and Variza confirms it from the bank's text message — its word a webhook it signs, to the shop's address for it —, with no receipt and no review. */
@@ -4833,7 +5359,7 @@ export interface VarizaMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Bluepal method (bluepal.ir), an online gateway: the customer pays with any bank card on the bank's page, reached from Bluepal's, and is sent back to the shop; Bluepal confirms it, with no receipt and no review. */
@@ -4868,7 +5394,7 @@ export interface BluepalMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Rialit method (rialit.io), an online gateway: the customer pays on Rialit's page — the order's sum and any fee its merchant passes on to the payer in Rialit's dashboard —, and Rialit confirms it, with no receipt and no review. Its webhook, to the shop's address for it, only names a payment: the shop asks Rialit about it. */
@@ -4903,7 +5429,7 @@ export interface RialitMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A Rikhtam crypto method (rikhtam.com), an online gateway for crypto: the customer pays on Rikhtam's page in the owner's coin, or one they pick there — TON's Gram, Tether on TON or on TRON, or TRX —, straight to the merchant's own wallet, and Rikhtam confirms it on its chain, with no receipt and no review. An order is asked of Rikhtam in Toman. */
@@ -4938,10 +5464,10 @@ export interface RikhtamMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
-/** A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars, at the owner's rate; its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name. */
+/** A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars: its exact dollar price when it has one (`OrderRow.priced`), else its Toman at the method's own rate (`usd_rate`) or the shop's dollar rate («نرخ ارز»); its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name. */
 export interface NowPaymentsMethodRow {
   id: number
   driver: 'nowpayments'
@@ -4973,7 +5499,7 @@ export interface NowPaymentsMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A method whose driver is no longer installed. No checkout offers it, even when switched on; it can only be switched off or deleted. */
@@ -5010,7 +5536,7 @@ export interface UnregisteredMethodRow {
     blocked: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 /** A card-to-card method's settings (`ManualMethodRow.config`): the manual driver's form values as stored. A field added after the method was saved shows its default. Its cards are rows of their own (`ManualMethodRow.cards`). */
@@ -5106,7 +5632,7 @@ export interface VandarGatewayConfig {
 export interface NowPaymentsGatewayConfig {
   api_key: SecretState
   ipn_secret: SecretState
-  /** Toman a US dollar is: an order's Toman are asked of NOWPayments in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice. */
+  /** This method's own Toman per US dollar, or 0 to use the shop's dollar rate («نرخ ارز», USD). An order with an exact dollar price (`OrderRow.priced`, a plan's `fixed_prices` or a dollar-priced plan) is asked exactly that; any other is its Toman in dollars at this rate (or the shop's), a cent rounded up. While it is 0 and the shop's dollar rate is not usable, the method is not offered. */
   usd_rate: number
   /** The one coin its page asks for, by NOWPayments' ticker ("usdttrc20", "btc"); "" for the customer to pick among the coins switched on in NOWPayments' dashboard. */
   coin: string
@@ -5181,6 +5707,8 @@ export interface PaymentMethodWebhookResponse {
 export interface PaymentMethodWebhookRequest {
   /** Put the shop's address in place of another the gateway sends its webhooks to — only when the gateway's account is this shop's alone. Left out: false, another address left as it is. */
   replace?: boolean
+  /** The other address the owner was asked about (`GatewayWebhookState.url` as the screen showed it): with `replace`, only that one is replaced. Another has taken its place since: nothing changes, and the answer is `elsewhere` with the new address and why (`message`). Left out or empty: whatever address is there is replaced. */
+  expected?: string
 }
 
 /** Where a method's gateway sends its webhooks — one address for the merchant's whole account at the gateway (Rialit) — beside the shop's own address for them (the same for every shop and method of the installation). */
@@ -5197,7 +5725,8 @@ export interface GatewayWebhookState {
 
 /** A card-to-card method's form: the label customers pick it by, its switch, the amounts it is offered for, the manual driver's form (the note under the card, and how long a receipt may wait for review) and its cards. */
 export interface ManualMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5217,6 +5746,7 @@ export interface ManualMethodRequest {
 
 /** The wallet, the built-in method: its label, its switch and the amounts it is offered for. */
 export interface WalletMethodRequest {
+  updated_at?: OpenedAt
   label?: string
   enabled?: boolean
   /** The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. */
@@ -5227,7 +5757,8 @@ export interface WalletMethodRequest {
 
 /** A CubePay method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API token from CubePay's bot (@cubepy_bot, «🔗 پنل من») — `token` (blank keeps the kept one) or `clear_token` —, and the fee passed on to customers (`fee_percent`, `fee_fixed`). It always names `fee_fixed`, as the panels' form does with every save: that tells it from the wallet's form. */
 export interface CubePayMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5249,7 +5780,8 @@ export interface CubePayMethodRequest {
 
 /** A Zarinpal method's form: the label customers pick it by, its switch, the amounts it is offered for (Zarinpal takes 100 to 100,000,000 Toman), the merchant's code from Zarinpal's panel, and the sandbox switch. It names `merchant_id` (blank keeps the kept one) or `clear_merchant_id`, as the panels' form does with every save. */
 export interface ZarinpalMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5269,7 +5801,8 @@ export interface ZarinpalMethodRequest {
 
 /** A Zibal method's form: the label customers pick it by, its switch, the amounts it is offered for (Zibal takes 100 to 400,000,000 Toman, or less if it set the gateway a lower limit), the test switch, and — while it is off — the gateway's merchant code from Zibal's panel. It names `merchant` (blank keeps the kept one) or `clear_merchant` while the test switch is off, as the panels' form does with every save. */
 export interface ZibalMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5289,7 +5822,8 @@ export interface ZibalMethodRequest {
 
 /** An AtlasPay, Rialit, NextPay or Vandar method's form — the drivers' forms are alike —: the label customers pick it by, its switch, the amounts it is offered for (Rialit takes 50,000 to 10,000,000 Toman; Vandar at least 100 Toman, at most what the business's level there allows), and the merchant's API key from AtlasPay, or from Rialit's dashboard, or the gateway's api_key from NextPay's panel, or the gateway's API key from Vandar's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
 export interface AtlasPayMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5307,7 +5841,8 @@ export interface AtlasPayMethodRequest {
 
 /** A Variza method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and webhook signing secret from Variza's profile, and the card its payments go to. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save. */
 export interface VarizaMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5331,7 +5866,8 @@ export interface VarizaMethodRequest {
 
 /** A Rikhtam crypto method's form: the label customers pick it by, its switch, the amounts it is offered for, the gateway's «کلید امنیتی» from Rikhtam's panel («درگاه‌ها»), and the coin. It names `secret` (blank keeps the kept one) or `clear_secret`, as the panels' form does with every save. */
 export interface RikhtamMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5351,7 +5887,8 @@ export interface RikhtamMethodRequest {
 
 /** A Bluepal method's form: the label customers pick it by, its switch, the amounts it is offered for, and the gateway's merchant id and API key from Bluepal's dashboard. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save. */
 export interface BluepalMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5371,7 +5908,8 @@ export interface BluepalMethodRequest {
 
 /** An AqayePardakht method's form: the label customers pick it by, its switch, the amounts it is offered for (AqayePardakht takes 1,000 to 400,000,000 Toman), and the gateway's pin from AqayePardakht's panel. It names `pin` (blank keeps the kept one) or `clear_pin`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
 export interface AqayePardakhtMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5389,7 +5927,8 @@ export interface AqayePardakhtMethodRequest {
 
 /** A BitPay.ir method's form: the label customers pick it by, its switch, the amounts it is offered for (BitPay takes 500 Toman and more), and the gateway's API key from BitPay's panel. It names `api` (blank keeps the kept one) or `clear_api`, as the panels' form does with every save: a body of the label, the switch and the bounds alone is the wallet's form. */
 export interface BitPayIrMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5407,7 +5946,8 @@ export interface BitPayIrMethodRequest {
 
 /** A PayPing method's form: the label customers pick it by, its switch, the amounts it is offered for (PayPing takes 1,000 to 400,000,000 Toman), the merchant's token from PayPing's panel, and whether the shop calls PayPing's server abroad. It names `token` (blank keeps the kept one) or `clear_token`, as the panels' form does with every save. */
 export interface PayPingMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5427,7 +5967,8 @@ export interface PayPingMethodRequest {
 
 /** A NOWPayments method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key and IPN secret from NOWPayments' dashboard (Settings › Payments), how many Toman a dollar is, and the one coin its page asks for. It names each secret (blank keeps the kept one) or its `clear_*`, as the panels' form does with every save. */
 export interface NowPaymentsMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5445,7 +5986,7 @@ export interface NowPaymentsMethodRequest {
   ipn_secret?: string
   /** True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead). */
   clear_ipn_secret?: boolean
-  /** Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars. */
+  /** This method's own Toman per US dollar, 1,000 to 100,000,000, or 0 to use the shop's dollar rate («نرخ ارز»). An order with an exact dollar price is asked exactly that. */
   usd_rate: WholeNumberInput
   /** NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case ("USDTTRC20" is "usdttrc20"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard. */
   coin?: string
@@ -5453,7 +5994,8 @@ export interface NowPaymentsMethodRequest {
 
 /** An AbanGateway method's form: the label customers pick it by, its switch, the amounts it is offered for, the merchant's API key from AbanGateway's panel, and whether the card is shown in the bot and on the site. It names `api_key` (blank keeps the kept one) or `clear_api_key`, as the panels' form does with every save. */
 export interface AbanMethodRequest {
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label?: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5475,7 +6017,8 @@ export interface AbanMethodRequest {
 export interface ManualMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'manual'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5497,7 +6040,8 @@ export interface ManualMethodCreateRequest {
 export interface CubePayMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'cubepay'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5521,7 +6065,8 @@ export interface CubePayMethodCreateRequest {
 export interface ZarinpalMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'zarinpal'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5543,7 +6088,7 @@ export interface ZarinpalMethodCreateRequest {
 export interface ZibalMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'zibal'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5565,7 +6110,8 @@ export interface ZibalMethodCreateRequest {
 export interface AtlasPayMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'atlaspay'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5585,7 +6131,7 @@ export interface AtlasPayMethodCreateRequest {
 export interface RialitMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'rialit'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5605,7 +6151,8 @@ export interface RialitMethodCreateRequest {
 export interface VarizaMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'variza'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5631,7 +6178,8 @@ export interface VarizaMethodCreateRequest {
 export interface BluepalMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'bluepal'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5653,7 +6201,8 @@ export interface BluepalMethodCreateRequest {
 export interface AqayePardakhtMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'aqayepardakht'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5673,7 +6222,8 @@ export interface AqayePardakhtMethodCreateRequest {
 export interface BitPayIrMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'bitpayir'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5693,7 +6243,7 @@ export interface BitPayIrMethodCreateRequest {
 export interface PayPingMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'payping'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5715,7 +6265,7 @@ export interface PayPingMethodCreateRequest {
 export interface NextPayMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'nextpay'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5735,7 +6285,7 @@ export interface NextPayMethodCreateRequest {
 export interface VandarMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'vandar'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5755,7 +6305,8 @@ export interface VandarMethodCreateRequest {
 export interface NowPaymentsMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'nowpayments'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5773,7 +6324,7 @@ export interface NowPaymentsMethodCreateRequest {
   ipn_secret?: string
   /** True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead). */
   clear_ipn_secret?: boolean
-  /** Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars. */
+  /** This method's own Toman per US dollar, 1,000 to 100,000,000, or 0 to use the shop's dollar rate («نرخ ارز»). An order with an exact dollar price is asked exactly that. */
   usd_rate: WholeNumberInput
   /** NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case ("USDTTRC20" is "usdttrc20"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard. */
   coin?: string
@@ -5783,7 +6334,8 @@ export interface NowPaymentsMethodCreateRequest {
 export interface RikhtamMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'rikhtam'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5805,7 +6357,8 @@ export interface RikhtamMethodCreateRequest {
 export interface AbanMethodCreateRequest {
   /** A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. */
   driver: 'abangateway'
-  /** The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. */
+  updated_at?: OpenedAt
+  /** The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. */
   label: string
   /** Left out: on for a new method, unchanged for an existing one. */
   enabled?: boolean
@@ -5859,7 +6412,7 @@ export type PaymentMethodUpdateRequest =
   | BluepalMethodRequest
   | NowPaymentsMethodRequest
 
-/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise). */
+/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface PaymentMethodSwitchRequest {
   enabled: boolean
 }
@@ -5961,7 +6514,7 @@ export interface KeyboardButtonSpec {
   /** The button text, one line: a line break with the spaces around it, or any other control character, is saved as one space, and the label trimmed. On a reply keyboard, also what a tap sends. */
   label: string
   style: ButtonStyle | null
-  /** A premium emoji's id (see CustomEmojiRow), shown before the label (Telegram's `icon_custom_emoji_id`). It shows only while the bot's owner has Telegram Premium. Null for none. */
+  /** A premium emoji's id (see CustomEmojiRow), at most 9223372036854775807, shown before the label (Telegram's `icon_custom_emoji_id`). It shows only while the bot's owner has Telegram Premium. Null for none. */
   icon: string | null
 }
 
@@ -6004,6 +6557,7 @@ export interface KeyboardResponse {
 
 /** A new keyboard layout: its type and its rows in reading order (the first button is the rightmost). Empty rows are dropped. */
 export interface KeyboardRequest {
+  opened?: OpenedSettings
   type: KeyboardType
   rows: KeyboardButtonInput[][]
 }
@@ -6127,6 +6681,7 @@ export interface PremiumTextUse {
 }
 
 export interface PremiumTextsRequest {
+  opened?: OpenedSettings
   /** Left out: as it is. */
   enabled?: boolean
   /** The whole map, in order; left out: as it is. */
@@ -6137,7 +6692,7 @@ export interface PremiumTextsResponse {
   premium_texts: {
     /** The texts draw the mapped emoji premium — every text's own words, the default and the reworded alike; a premium emoji a text carries itself wins. */
     enabled: boolean
-    /** In the admin’s order. */
+    /** In the admin's order. */
     items: PremiumTextRow[]
     /** Every plain emoji the shop's texts and its inline start menu carry, the most carried first, with the premium emoji swapped in; then the map's emoji nothing carries any more, in its order. */
     emojis: PremiumTextUse[]
@@ -6170,6 +6725,7 @@ export interface TutorialLink {
 /** A guide's picture, video, GIF, file or link, as the editors show it. A file item is held by a file on the host (`has_file`), by a Telegram file id of the shop's bot (`in_telegram`), or both: with neither — its file gone from the host (backups hold no tutorial files), a file id of a bot whose token changed — it is «فایل در دسترس نیست», skipped wherever it is shown until it is sent again. */
 export interface TutorialMedia {
   id: number
+  updated_at: SavedAt
   kind: TutorialMediaKind
   /** The name the file was uploaded, or sent to the bot, with (cleaned); null for a link or a file sent with none. */
   file_name: string | null
@@ -6183,6 +6739,8 @@ export interface TutorialMedia {
   in_telegram: boolean
   /** A picture on the host Telegram takes as no photo for its size — width and height together over 10000 pixels, or one side over 20 times the other (a long scrolling screenshot) —: the bot sends it as a file, on its own, never in the album; the mini app and the website show it as a picture. False for anything else. */
   as_file: boolean
+  /** Where its file is could not be read this time (the host refused a check; the shop's log says why): `has_file`, `in_telegram` and `as_file` are false for it, which says nothing of the file itself — «وضعیت فایل خوانده نشد», not «فایل در دسترس نیست». False for a link. */
+  check_failed: boolean
   /** A link's address; null for a file. */
   url: string | null
   /** A link's button text («🎬 دیدن ویدیو» when left blank); null for a file. */
@@ -6195,6 +6753,7 @@ export interface TutorialMedia {
 /** A guide of a platform, usually one VPN app: its steps, where it is installed from, the address that hands it a subscription link, and its media. */
 export interface TutorialGuide {
   id: number
+  updated_at: SavedAt
   /** The platform it is under. */
   platform_id: number
   /** The app's name (v2rayNG), unique on its platform. */
@@ -6218,6 +6777,7 @@ export interface TutorialGuide {
 /** A device customers pick under «📚 آموزش» («دستگاه»), with its guides. */
 export interface TutorialPlatform {
   id: number
+  updated_at: SavedAt
   /** Unique in the shop; a plain emoji may lead it («🤖 اندروید»). */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id): on its button as its icon, in its text in the emoji's place. Null for none. */
@@ -6235,6 +6795,8 @@ export interface TutorialPlatform {
 export interface TutorialsResponse {
   /** Every platform, switched off ones too, in the shop's order. */
   platforms: TutorialPlatform[]
+  /** An agent's shop — the agent's own panel, or the owner's opened on it —: «کپی از فروشگاه اصلی» (`POST /tutorials/copy-main`) is offered. False in the main shop. */
+  from_main: boolean
   /** What the shop's «آموزش» holds at most; past it, a change is refused (a 422). */
   limits: {
     /** Platforms a shop: 20. */
@@ -6256,8 +6818,8 @@ export interface TutorialsResponse {
   }
   /** What the shop's files on the host take. */
   usage: {
-    /** Their bytes, all together. */
-    bytes: number
+    /** Their bytes, all together; null when they could not be measured this time (the shop's log says why). */
+    bytes: number | null
     /** The most an agent's shop's files may take in all (300 MB); null for the main shop, which has no quota. */
     quota: number | null
   }
@@ -6281,6 +6843,37 @@ export interface TutorialMediaResponse {
   media: TutorialMedia
 }
 
+/** Where a guide is copied to, and the copy's title. */
+export interface TutorialGuideCopyRequest {
+  /** A platform of the shop: the guide's own, or another. */
+  platform_id: number
+  /** 1 to 64 characters, unique on that platform. Left out or blank: the guide's own when free there, else «… (کپی)», «… (کپی ۲)» and on. */
+  title?: string
+}
+
+export interface TutorialGuideCopyResponse {
+  guide: TutorialGuide
+  /** Media items not copied: their file is neither on the host nor held by the bot (or could not be checked). */
+  left_out: number
+}
+
+export interface TutorialCopyMainResponse {
+  /** What «کپی از فروشگاه اصلی» added to the agent's shop. */
+  added: {
+    platforms: number
+    /** To the platforms it added and to the shop's own. */
+    guides: number
+    media: number
+  }
+  /** The added guides' media items not copied. */
+  left_out: {
+    /** Files only the main bot holds (its Telegram file id is no other bot's). */
+    bot_only: number
+    /** Files past the agent's 300 MB. */
+    no_room: number
+  }
+}
+
 export interface TutorialDefaultsResponse {
   /** What «بازگرداندن پیش‌فرض‌ها» added. */
   added: {
@@ -6292,6 +6885,7 @@ export interface TutorialDefaultsResponse {
 
 /** A platform to add or update. */
 export interface TutorialPlatformRequest {
+  updated_at?: OpenedAt
   /** 1 to 64 characters, unique in the shop; a plain emoji may lead it («🤖 اندروید»). */
   name: string
   /** The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. */
@@ -6306,6 +6900,7 @@ export interface TutorialPlatformRequest {
 
 /** A guide to add or update. */
 export interface TutorialGuideRequest {
+  updated_at?: OpenedAt
   /** A platform of the shop. Another than the guide's own moves it there, after its guides. */
   platform_id: number
   /** 1 to 64 characters, unique on its platform. */
@@ -6351,6 +6946,7 @@ export interface TutorialMediaUploadRequest {
 
 /** A media item's words: a field sent changes, one left out stays. */
 export interface TutorialMediaRequest {
+  updated_at?: OpenedAt
   /** Telegram HTML shown with it, at most 1024 characters as shown. Blank or null for none. */
   caption?: string | null
   /** A link's address: http or https, written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). A file has none. */
@@ -6455,6 +7051,7 @@ export type WheelPrizeKind = 'nothing' | 'wallet' | 'traffic' | 'days' | 'plan'
 
 /** A lucky wheel («گردونه شانس») slice. Its chance is its weight divided by the total weight of the enabled slices the customer can receive at the moment of the spin. */
 export interface WheelPrizeRow {
+  updated_at: SavedAt
   id: number
   /** The text the wheel shows. */
   label: string
@@ -6463,6 +7060,8 @@ export interface WheelPrizeRow {
   amount: string | null
   /** For a plan slice: the plan; null once the plan is deleted (then nobody can win it). */
   plan: NamedRef | null
+  /** Whether the plan was hidden from the agent's sale after it was picked: nobody can win the slice until another plan is picked, and its share goes to the rest. */
+  plan_hidden: boolean
   weight: number
   enabled: boolean
   sort: number
@@ -6478,12 +7077,13 @@ export interface WheelPrizeResponse {
 
 /** A wheel slice to add or update. Every refusal is returned at once, under its field. */
 export interface WheelPrizeRequest {
+  updated_at?: OpenedAt
   /** The text the wheel shows, at most 32 characters. */
   label: string
   kind: WheelPrizeKind
   /** For wallet: whole Toman, at least 1,000. For traffic: GB above zero, up to two decimals, at most 10000. For days: whole days, 1 to 3650. Ignored for nothing and plan. */
   amount?: AmountInput
-  /** For a plan slice: the plan whose service it gives. */
+  /** For a plan slice: the plan whose service it gives — one of this shop, on sale or not, that the wallet does not pay as it is used and, unless the slice had it already, the owner has not hidden from the shop. */
   plan_id?: number
   /** 1 to 10000. */
   weight: WholeNumberInput
@@ -6491,10 +7091,13 @@ export interface WheelPrizeRequest {
   enabled?: boolean
 }
 
-/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise). */
+/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface WheelPrizeSwitchRequest {
   enabled: boolean
 }
+
+/** What became of a prize of the wheel or the draw: `given`; `not_given` — a spin's cost was refunded and the spin counts for no cooldown; a winner's is for support to add by hand —; or `unsure`: the service's panel did not say whether it took the traffic or days, or the shop stopped in the middle. It is held then, neither given again nor given back: the panel is asked a few minutes later and it becomes one of the two (on a panel that sells packages it stays, for support). */
+export type PrizeState = 'given' | 'unsure' | 'not_given'
 
 /** A lucky wheel spin: the slice it landed on (as the slice was then) and the result. */
 export interface WheelSpinRow {
@@ -6503,9 +7106,10 @@ export interface WheelSpinRow {
   label: string
   kind: WheelPrizeKind
   amount: string | null
-  /** The prize was given (for a plan: ordered). False when it could not be: the cost was refunded and the spin does not count for the cooldown. */
+  /** The prize was given (for a plan: ordered): `state` is `given`. */
   given: boolean
-  /** Why it was not given; null when it was. */
+  state: PrizeState
+  /** Why it was not given, or that it is not known; null when it was given. */
   outcome: string | null
   /** For a plan slice: the order that delivered its service. */
   order: RewardOrderRef | null
@@ -6657,7 +7261,7 @@ export interface TestAccountRow {
     /** Null while it waits for the first connection. */
     expires_at: string | null
   } | null
-  /** The customer bought a service with a price after taking it. */
+  /** The customer bought a service with a price after taking it, or paid for a GB or more of usage since. */
   bought_after: boolean
   created_at: string | null
   /** When its service was made; null while it is being made. */
@@ -6693,6 +7297,7 @@ export interface TestServersResponse {
 
 /** A loyalty tier («سطح وفاداری»). A customer is on the highest tier whose `min_spent` they reached; it gives them a discount on purchases and extra cashback on payments. */
 export interface LoyaltyTierRow {
+  updated_at: SavedAt
   id: number
   name: string
   /** Toman a customer must have spent: paid and unrefunded purchases, renewals and extras. */
@@ -6716,6 +7321,7 @@ export interface LoyaltyTierResponse {
 
 /** A loyalty tier to add or update. Every refusal is returned at once, under its field. */
 export interface LoyaltyTierRequest {
+  updated_at?: OpenedAt
   /** At most 32 characters, unique within the shop. */
   name: string
   /** Whole Toman, 0 or more; no two tiers may share a threshold. 0 puts every customer on it from the start. */
@@ -6752,6 +7358,7 @@ export type OwnOrderType = 'purchase' | 'renewal' | 'extra_traffic' | 'extra_tim
 
 /** A cashback rule («کش‌بک»): this percent of what a delivered order paid goes back to the customer's wallet, for the listed order types, for members of its customer group (null: anyone) who paid with its payment method (null: any). Of the enabled rules matching an order, the highest percent applies; the customer's loyalty tier adds its own. */
 export interface CashbackRuleRow {
+  updated_at: SavedAt
   id: number
   percent: number
   order_types: OwnOrderType[]
@@ -6775,6 +7382,7 @@ export interface CashbackRuleResponse {
 
 /** A cashback rule to add or update. Every refusal is returned at once, under its field. */
 export interface CashbackRuleRequest {
+  updated_at?: OpenedAt
   /** 1 to 100. */
   percent: WholeNumberInput
   /** At least one. */
@@ -6787,7 +7395,7 @@ export interface CashbackRuleRequest {
   enabled?: boolean
 }
 
-/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise). */
+/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface CashbackRuleSwitchRequest {
   enabled: boolean
 }
@@ -6818,7 +7426,8 @@ export interface LotteryDrawRow {
 export interface LotteryWinnerRow {
   id: number
   customer: UserRef
-  /** What they were given, as they read it. */
+  state: PrizeState
+  /** What they were given, as they read it; for another `state`, what is known of it, for the admin. */
   outcome: string | null
   /** For a plan prize: the order that delivered its service. */
   order_id: number | null
@@ -6834,7 +7443,7 @@ export interface LotteryDrawsResponse {
 /** What a discount code takes off: a `percent` of the amount (capped at `max_discount` Toman when set), a `fixed` number of Toman (never more than the amount), or the whole amount (`free`). */
 export type DiscountType = 'percent' | 'fixed' | 'free'
 
-/** A code's or sale's current state: `active`, switched `off`, `scheduled` (not started), `ended`, or (codes only) `used_up`. */
+/** A code's, sale's or gift offer's current state: `active`, switched `off`, `scheduled` (not started), `ended`, or (never a sale) `used_up`. */
 export type DiscountState = 'active' | 'off' | 'scheduled' | 'ended' | 'used_up'
 
 /** Where a discount came from: a timed `sale` («فروش ویژه»), the customer's `personal` percent («تخفیف اختصاصی») or their loyalty `tier` (only the largest of these three applies, never two together), or the `code` they typed, applied to the remaining amount. */
@@ -6857,14 +7466,15 @@ export interface OrderDiscountCode {
   code: string
 }
 
-/** What a purchase or a renewal buys, in words — the one wording the bot and the report group use too: its plan's name, or a service the customer built («سرویس دلخواه») as «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز». Extra traffic, time or devices: its service's plan's name (null for a service without a plan). Null for any other order (a wallet top-up, an agent's traffic). */
+/** What a purchase or a renewal buys, in words — the one wording the bot and the report group use too: its plan's name, or a service the customer built («سرویس دلخواه») as «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز». Extra traffic, time or devices: its service's plan's name (null for a service without a plan). Null for any other order (a wallet top-up, an agent's traffic, a month of `usage`). */
 export type OrderPackageName = string | null
 
 /** A discount code («کد تخفیف») a customer types at checkout, in the bot or on the website. Stored and matched in upper case. */
 export interface DiscountCodeRow {
+  updated_at: SavedAt
   id: number
   code: string
-  /** The admin's private note about it. */
+  /** The admin's private note about it; a gifted code's names the order it came with. */
   note: string | null
   type: DiscountType
   /** For `percent`: the whole percent; for `fixed`: Toman; null for `free`. */
@@ -6896,6 +7506,12 @@ export interface DiscountCodeRow {
   /** Whether `DELETE /discount-codes/{id}` would delete it: false while any order but a cancelled one names it — refunded ones too, which count no use — and it is kept for their history (switch it off instead). The delete is a 409 then. */
   deletable: boolean
   state: DiscountState
+  /** Whether an order's gift made it («هدیه همراه خرید») rather than an admin. */
+  gifted: boolean
+  /** The one customer who may use it: a gift for their own next order. To anyone else it is no code at all. Null for any other code. */
+  user: UserRef | null
+  /** The customer who was given it for a friend, and may not use it themselves: anyone else may, on a first purchase. Null for any other code. */
+  giver: UserRef | null
   created_at: string | null
 }
 
@@ -6910,6 +7526,7 @@ export interface DiscountCodeResponse {
 
 /** A discount code's whole form. Every refusal is returned at once, under its field. A field left out, null or blank means what its description says. */
 export interface DiscountCodeRequest {
+  updated_at?: OpenedAt
   /** 3 to 32 letters, digits, `-` and `_`, unique within the shop. Stored in upper case, with Persian digits converted. */
   code: string
   /** At most 191 characters. */
@@ -6941,13 +7558,14 @@ export interface DiscountCodeRequest {
   enabled: boolean
 }
 
-/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise). */
+/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
 export interface DiscountSwitchRequest {
   enabled: boolean
 }
 
 /** A timed sale («فروش ویژه»): a percent off the listed plans and the plans of the listed categories, for the listed order types, between its start and end. It is one of the automatic discounts; at checkout the largest applies. */
 export interface SaleRow {
+  updated_at: SavedAt
   id: number
   /** The name customers see, such as «فروش ویژه نوروز». */
   name: string
@@ -6975,6 +7593,7 @@ export interface SaleResponse {
 
 /** A sale's whole form. Every refusal is returned at once, under its field. */
 export interface SaleRequest {
+  updated_at?: OpenedAt
   /** At most 64 characters. */
   name: string
   /** 1 to 100. */
@@ -6992,12 +7611,294 @@ export interface SaleRequest {
   enabled: boolean
 }
 
+/** What a gift that comes with a purchase or a renewal gives: `days`, `traffic` or `devices` more on the service itself, credit to the `wallet`, a free `service` of a plan (an order of its own), or a discount `code`. */
+export type GiftKind = 'days' | 'traffic' | 'devices' | 'wallet' | 'service' | 'code'
+
+/** How an offer's gifts go to an order: `all` of them; one the customer picks (`choice`; the first when nobody picks); or one drawn by weight as the order is delivered (`random`, «جعبه شانس»). */
+export type GiftMode = 'all' | 'choice' | 'random'
+
+/** One gift of an offer, as the owner wrote it. */
+export interface PurchaseGiftItem {
+  id: number
+  kind: GiftKind
+  /** Whole days or devices, GB (`traffic`), Toman (`wallet`, `code`) — or, with `percent`, a whole percent. Null for a `service`. */
+  amount: string | null
+  /** `amount` is a percent: of the plan's traffic (`traffic`), of what is paid (`wallet`), or off an order (`code`). */
+  percent: boolean
+  /** The most Toman a percent of what is paid, or a percent code, comes to; null for no limit. */
+  max_amount: string | null
+  /** A `service`'s plan, on sale or not; null for another kind, and once that plan is deleted (the gift is given no more). */
+  plan: NamedRef | null
+  /** How many days a `code` is good for, from when it is given; null for another kind. */
+  code_days: number | null
+  /** A `code` for the first purchase of a friend of the buyer's, not for the buyer's next order. */
+  code_for_friend: boolean
+  /** Its weight in a lucky box's draw (`mode` `random`); 1 otherwise. */
+  weight: number
+  /** It in words: «۵ روز زمان اضافه», «۲۰٪ حجم اضافه», «سرویس رایگان «یک‌ماهه»». */
+  words: string
+}
+
+/** An offer of gifts that come with a purchase or a renewal («هدیه همراه خرید»). Every offer that holds for an order gives its gifts, together. An order keeps what it was promised as it was made, whatever its offer says since. */
+export interface PurchaseGift {
+  id: number
+  /** What the customer reads it as, such as «هدیه نوروز». */
+  name: string
+  mode: GiftMode
+  /** It holds for a purchase of the plans. */
+  on_purchase: boolean
+  /** It holds for a renewal on the plans. */
+  on_renewal: boolean
+  /** «تمدید زودهنگام»: a renewal takes it only while the period in use has at least this many days left, and when it replaces no renewal ahead; null for any renewal. */
+  early_days: number | null
+  /** The plans it names one by one; null for none. With `categories` null too, every plan (a service the customer builds is no plan, and gets none). */
+  plans: NamedRef[] | null
+  /** The plan categories it names: it holds for every plan filed under one at checkout; null for none. Plans and categories deleted since are left out; an offer whose own are all gone reaches no plan (an empty list is not null). */
+  categories: NamedRef[] | null
+  /** Only for customers who have not bought a service yet. */
+  first_purchase_only: boolean
+  starts_at: string | null
+  ends_at: string | null
+  /** How many orders may take it in all; null for no limit. */
+  max_uses: number | null
+  /** How many orders of one customer may take it; null for no limit. */
+  per_user: number | null
+  enabled: boolean
+  state: DiscountState
+  /** Orders that take it: those it gave its gifts, or promised them while they are neither cancelled nor refunded. */
+  uses: number
+  /** Its gifts, in the owner's order. */
+  items: PurchaseGiftItem[]
+  /** What makes it, or one of its gifts, reach nobody or cost more than it looks, in words for the owner; no refusals. Empty for none, and for an offer switched off or ended. */
+  warnings: string[]
+  created_at: string | null
+  updated_at: SavedAt
+}
+
+export interface PurchaseGiftsResponse {
+  offers: PurchaseGift[]
+}
+
+export interface PurchaseGiftResponse {
+  offer: PurchaseGift
+}
+
+export interface PurchaseGiftDeletedResponse {
+  /** How many orders took it (`PurchaseGift.uses` as it was deleted); they keep their gifts. */
+  orders: number
+}
+
+/** One gift of the form. A field that does not belong to its kind, or to the offer's mode, is ignored. */
+export interface PurchaseGiftItemRequest {
+  /** The gift it is, when it was the offer's already; left out or null for a new one. An id that is not one of the offer's gifts is refused. */
+  id?: number | null
+  kind: GiftKind
+  /** For `days`: 1 to 365. `traffic`: 0.01 to 10000 GB, up to two decimals, or 1 to 500 percent. `devices`: 1 to 100. `wallet`: whole Toman, at least 1,000, or 1 to 100 percent. `code`: whole Toman, at least 1,000, or 1 to 100 percent. Ignored for `service`. */
+  amount?: AmountInput | null
+  /** Left out, false. Read for `traffic`, `wallet` and `code`. */
+  percent?: boolean
+  /** The ceiling of a percent `wallet` or `code`: whole Toman, at least 1,000; blank or null for none. */
+  max_amount?: AmountInput | null
+  /** A `service`'s plan: one of this shop, on sale or not, that the owner has not hidden from it and that the wallet does not pay as it is used. The one the gift had already is never refused, gone (null) or not. */
+  plan_id?: number | null
+  /** For a `code`: 1 to 365 days. */
+  code_days?: WholeNumberInput | null
+  /** For a `code`; left out, false. */
+  code_for_friend?: boolean
+  /** In a lucky box (`mode` `random`): 1 to 1000. Ignored otherwise. */
+  weight?: WholeNumberInput | null
+}
+
+/** An offer's whole form. Every refusal is returned at once, under its field; a gift's under `items.<its place, from 0>.<field>`. */
+export interface PurchaseGiftRequest {
+  updated_at?: OpenedAt
+  /** At most 64 characters. */
+  name: string
+  mode: GiftMode
+  /** At least one of `on_purchase` and `on_renewal` is needed. */
+  on_purchase: boolean
+  on_renewal: boolean
+  /** 1 to 365; blank or null for any renewal. Ignored without `on_renewal`. */
+  early_days?: WholeNumberInput | null
+  /** Plan ids named one by one; null for none. With `category_ids` null too, every plan. A choice of nothing is refused under `plan_ids`: either list sent empty while the other is empty, null or left out (say every plan with null for both) — but for an offer whose own plans and categories were all deleted since, which stays so until others are named. */
+  plan_ids?: number[] | null
+  /** Plan category ids: every plan filed under one at checkout, besides the plans of `plan_ids`. Null for none; a category deleted since is a 422 on it. */
+  category_ids?: number[] | null
+  /** Refused with `on_renewal`: a renewal is no first purchase. */
+  first_purchase_only: boolean
+  /** A local date and time in the shop's time zone, such as 2026-03-20T00:00. Blank or null: from now. */
+  starts_at?: string | null
+  /** The same format, after `starts_at`. Blank or null: no end. */
+  ends_at?: string | null
+  /** 1 or more; blank or null for no limit. */
+  max_uses?: WholeNumberInput | null
+  /** 1 or more; blank or null for no limit. */
+  per_user?: WholeNumberInput | null
+  enabled: boolean
+  /** Its gifts in order, 1 to 10; at least 2 for `choice` and `random`. */
+  items: PurchaseGiftItemRequest[]
+}
+
+/** A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise). */
+export interface PurchaseGiftSwitchRequest {
+  enabled: boolean
+}
+
+/** The span of the gifts' report: so many days up to today, or all there is. */
+export type PurchaseGiftRange = '7' | '30' | '90' | 'all'
+
+/** How often one gift of an offer was given in the span. */
+export interface PurchaseGiftReportItem {
+  /** Null for gifts that were removed from the offer since, or whose offer was deleted, counted together by kind. */
+  item_id: number | null
+  kind: GiftKind
+  /** The gift as it is now; for a removed one, its kind. */
+  words: string
+  /** How many times it was given: with every order of an `all` offer, as often as it was picked of a `choice`, or drawn of a `random`. */
+  given: number
+  /** The percent of the offer's orders that got it, each counted once however many of a kind it got, to one decimal. */
+  share: number
+}
+
+export interface PurchaseGiftReportOffer {
+  /** Null for an offer deleted since, by the name it had. */
+  offer_id: number | null
+  name: string
+  mode: GiftMode
+  /** How many orders it gave gifts. */
+  orders: number
+  /** What those orders kept, in Toman. An order several offers gave to is counted under each. */
+  sales: string
+  /** What its gifts cost in Toman, where that is known (`PurchaseGiftReport.cost`). */
+  cost: string
+  /** How many gifts it gave. */
+  given: number
+  /** Its gifts in the owner's order — those nobody got too —, then the removed ones. */
+  items: PurchaseGiftReportItem[]
+}
+
+export interface PurchaseGiftReport {
+  range: PurchaseGiftRange
+  /** The first day counted, on the shop's calendar; null for `all`. */
+  from: string | null
+  /** How many orders got gifts in the span, each once. */
+  orders: number
+  /** What those orders kept, in Toman (`meta.sold_amount` of `GET /orders` counts them the same way). */
+  sales: string
+  /** What the gifts cost in Toman, where that is known: `wallet_cost`, `service_cost` and `code_cost` together. Traffic, days and devices have no Toman of their own. */
+  cost: string
+  /** Wallet credit given and not taken back. */
+  wallet_cost: string
+  /** Free services, each at its plan's price as it was promised. */
+  service_cost: string
+  /** What the discount codes given really took off paid orders, so far. */
+  code_cost: string
+  /** Traffic given on services, in GB. */
+  traffic_gb: number
+  /** Days given on services. */
+  days: number
+  /** Devices given on services. */
+  devices: number
+  /** Gifts given up on that support can still give, whatever the span (`GET /purchase-gifts/given?status=failed`). */
+  failed: number
+  /** The offers that gave gifts in the span, the most orders first. */
+  offers: PurchaseGiftReportOffer[]
+}
+
+export interface PurchaseGiftReportResponse {
+  report: PurchaseGiftReport
+}
+
+/** Where a gift an order was promised stands: `promised` (given with the order's delivery), `due` (the delivery began; still to be given), `given`, `void` (not given — `reason` says why; every gift a cancelled order was promised reads so) or `taken_back` (by the order's refund). */
+export type OrderGiftStatus = 'promised' | 'due' | 'given' | 'void' | 'taken_back'
+
+/** A gift an order was promised as it was made, and what became of it. Fixed then: an offer edited or deleted since changes none. */
+export interface OrderGift {
+  id: number
+  /** Null once the offer is deleted. */
+  offer_id: number | null
+  offer_name: string
+  mode: GiftMode
+  /** Null for a lucky box not drawn yet: `options` says what it may be. */
+  kind: GiftKind | null
+  /** It in words: «۵ روز زمان اضافه»; a lucky box not drawn yet: «یکی از این‌ها: …». */
+  words: string
+  /** Days, devices, Toman (`wallet`), or a `code`'s Toman — its percent with `percent`. Null for traffic (`traffic_gb`), a service and a box not drawn. */
+  amount: string | null
+  /** The traffic of a `traffic` gift, in GB; null for another kind. */
+  traffic_gb: number | null
+  /** A `code`'s `amount` is a percent. */
+  percent: boolean
+  /** The most Toman a percent `code` takes off; null for no limit, and for another kind. */
+  max_amount: string | null
+  /** A `service`'s plan, by its name as it was promised. */
+  plan_name: string | null
+  /** How many days a `code` is good for, from when it is given. */
+  code_days: number | null
+  /** A `code` for the first purchase of a friend of the buyer's. */
+  for_friend: boolean
+  /** What a lucky box not drawn yet may be, in words; empty for any other gift. */
+  options: string[]
+  /** What it costs the shop in Toman where that is known: wallet credit, or a free service's price as it was promised. */
+  worth: string | null
+  status: OrderGiftStatus
+  /** Why it was not given, in the admin's words; null unless `void`. */
+  reason: string | null
+  given_at: string | null
+  /** The discount code it gave; null for none yet, and once that code is deleted. */
+  code: string | null
+  /** When that code stops working. */
+  code_ends_at: string | null
+  /** A free service's own order; null for none yet, and for another kind. */
+  order_id: number | null
+  /** Whether support can give it again (`POST /orders/{id}/gifts/{gift}/give`, the panels only): wallet credit, a code or a free service that is still waiting or could not be given, its order delivered — and, once a prorated refund closed that order, only one still waiting. Days, traffic, devices and a lucky box not drawn are part of the delivery and never given again. */
+  retry: boolean
+}
+
+export interface GivenGiftRow {
+  gift: OrderGift
+  /** The order it came with. */
+  order: {
+    id: number
+    type: OrderType
+    status: OrderStatus
+    /** Its whole price, in Toman. */
+    amount: string
+  }
+  customer: UserRef
+  /** When it was promised: as the order was made. */
+  created_at: string | null
+}
+
+export interface GivenGiftsResponse {
+  gifts: GivenGiftRow[]
+  meta: PageMeta
+}
+
 export interface BotSettingsData {
+  /** «نمایش سفارشی»: what a number counts before zeros are dropped — Toman, or Rial (ten to the Toman). Toman by default. */
+  price_custom_currency: 'toman' | 'rial'
+  /** «نمایش سفارشی»: trailing zeros dropped, 0 to 6 (3: 880000 Toman shows «۸۸۰»). 3 by default. */
+  price_custom_zeros: number
+  /** «نمایش سفارشی»: the words after the number, at most 16 characters; blank for the number alone. «هزار تومان» by default. */
+  price_custom_unit: string
+  /** Which display customers see in the bot's messages: «اصلی» (main) or «سفارشی» (custom). main by default. */
+  price_bot_messages: 'main' | 'custom'
+  /** Which display the bot's buttons show prices in. main by default. */
+  price_bot_buttons: 'main' | 'custom'
+  /** Which display the mini app and websites show prices in — the Store API's `price_display` and its messages to customers, under either key. main by default. */
+  price_web: 'main' | 'custom'
+  /** «نمایش اصلی»: Toman or Rial. Toman by default. */
+  price_main_currency: 'toman' | 'rial'
+  /** «نمایش اصلی»: trailing zeros dropped, 0 to 6. 0 by default. */
+  price_main_zeros: number
+  /** «نمایش اصلی»: the words after the number, at most 16 characters; blank for the number alone. «تومان» by default. */
+  price_main_unit: string
   /** «بازگشت وجه»: what of a service support deletes is left to give back to its customer's wallet, of what was paid for its current period — the less of the traffic and the time left (`both`, the default), or one of them alone (`GET /subscriptions/{id}/refund-quote`). */
   refund_basis: RefundBasis
   /** «کسر کارمزد (٪)»: the percent taken off what a delete would give back, 0 to 100; 0 by default. */
   refund_fee_percent: number
-  /** «کدهای تخفیف»: how many minutes an order made with a discount code may stay unpaid. After that, if untouched, no receipt is with support and no money is in at its online gateway unsettled (a part paid, a receipt in the gateway's review, confirmations awaited), it is cancelled and the code's use is freed. 0: as long as any unpaid order (two days by default). */
+  /** «کدهای تخفیف»: how many minutes an order made with a discount code, or promised a gift that only so many orders in all may have («هدیه همراه خرید»; a cap for each customer alone holds nothing), may stay unpaid. After that, if untouched, no receipt is with support and no money is in at its online gateway unsettled (a part paid, a receipt in the gateway's review, confirmations awaited), it is cancelled and the code's (or the gift's) use is freed. 0: as long as any unpaid order (two days by default). */
   hold_minutes: number
   /** «همکارها فقط با قیمت همکاری»: whoever pays agent prices (an agent, or in a «همکار» group) goes without the customers' perks, whatever they buy — no sale, loyalty tier, discount code, first-purchase price, cashback, lucky wheel or nightly draw; a plan's agent price where it has one, the regular price elsewhere (a plan without one, extras, a built service); their own discount stays. */
   agents_without_perks: boolean
@@ -7050,13 +7951,13 @@ export interface BotSettingsData {
   receipt_single: boolean
   /** Whether a delivered service comes with a QR code of its link. */
   qr_enabled: boolean
-  /** «تمدید سرویس»: whether a period's unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («تمدید پلن فعلی»). */
+  /** «تمدید سرویس»: whether a period's unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («افزایش روز و حجم»). */
   carry_traffic: boolean
-  /** «تمدید سرویس»: a customer may renew a running service only within this many days of its deadline (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days. */
+  /** «تمدید سرویس»: a customer may renew a running service only within this many days of the end of its period in use (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days. */
   renew_window_days: number
-  /** A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date. */
+  /** A customer may renew a running service once at most this percent of its period in use's traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date. */
   renew_window_percent: number
-  /** Renewal method «تمدید پلن فعلی» offered: the term on top of what is left, the traffic as `carry_traffic` says. */
+  /** Renewal method «افزایش روز و حجم» offered: the term on top of what is left, the traffic as `carry_traffic` says. */
   renew_extend: boolean
   /** Renewal method «ریست حجم + افزایش روز» offered: the term on top of what is left, the traffic counted afresh (what was left is lost). */
   renew_reset_traffic: boolean
@@ -7064,13 +7965,15 @@ export interface BotSettingsData {
   renew_reset_time: boolean
   /** The method automatic renewal uses (the first one offered while this one is not). By `reset_time` it waits for the last half hour before the end, so the days left are not lost; a wallet short of it is still told `auto_renew_days` ahead. */
   renew_default_method: RenewalMethod
+  /** «تغییر پلن در تمدید»: whether a customer may renew a service with a plan onto another plan on sale on its server that is sold on the same inbounds (its client stays where it is), at that plan's price; the service is on that plan from then on. On by default. */
+  renewal_plan_change: boolean
   /** «تمدید خودکار»: how many days before its end a service is renewed from the wallet. */
   auto_renew_days: number
   /** Whether a new service starts with auto-renewal on. */
   auto_renew_default: boolean
   /** «حجم، زمان و کاربر اضافه»: whether customers can buy extra traffic, time and devices («کاربر اضافه») for their services, at these prices or a plan's own (`PlanRow.extras`). When off, none is sold. */
   extras_enabled: boolean
-  /** The shop's price per GB of extra traffic, in Toman; null when only the preset amounts with their own prices are sold (no custom amount). */
+  /** The shop's price per GB of extra traffic, in `extras_currency`; null when only the preset amounts with their own prices are sold (no custom amount). */
   extra_traffic_price: string | null
   /** The GB amounts offered as buttons, smallest first. */
   extra_traffic_options: ExtraOption[]
@@ -7078,7 +7981,7 @@ export interface BotSettingsData {
   extra_traffic_min: number
   /** The largest custom GB amount. */
   extra_traffic_max: number
-  /** The shop's price per day of extra time, in Toman; null when only the preset periods with their own prices are sold (no custom amount). */
+  /** The shop's price per day of extra time, in `extras_currency`; null when only the preset periods with their own prices are sold (no custom amount). */
   extra_time_price: string | null
   /** The day counts offered as buttons, fewest first. */
   extra_time_options: ExtraOption[]
@@ -7086,7 +7989,7 @@ export interface BotSettingsData {
   extra_time_min: number
   /** The most custom days. */
   extra_time_max: number
-  /** The shop's price per extra device (the service's IP limit) for 30 days, in Toman, charged for the days left of a service's period in use, which they last; null when only the preset counts with their own prices are sold (no custom count). */
+  /** The shop's price per extra device (the service's IP limit) for 30 days, in `extras_currency`, charged for the days left of a service's period in use, which they last; null when only the preset counts with their own prices are sold (no custom count). */
   extra_devices_price: string | null
   /** The device counts offered as buttons, fewest first. */
   extra_devices_options: ExtraOption[]
@@ -7112,7 +8015,7 @@ export interface BotSettingsData {
   test_period_days: number
   /** The most tests the shop gives in one day of its time zone; 0 for no cap. */
   test_daily_limit: number
-  /** Only customers who never bought a service with a price can take one. */
+  /** Only customers who never bought a service with a price, nor paid for a GB or more of usage, can take one. */
   test_newcomers_only: boolean
   /** Tests that ended are removed from their panels by themselves (checked every 15 minutes by default, «زمان‌بندی کارها»). A removed test still counts in the quota. */
   test_cleanup: boolean
@@ -7197,7 +8100,7 @@ export interface BotSettingsData {
   report_backups: boolean
   /** «گزارش روزانه»: once a day, the shop's day before in figures — its income (money that came in, as the dashboard counts it) by payment method and against the day before, its sales by kind of order (wallet-paid ones too; a service given free — a prize, a referral's gift, support's free order — is no sale), the plans and servers sold most, new customers, buyers and free tests, the services running and what waits on support; in the main shop's group, what each agent's bot sold, in an agent's its traffic left. A day with no sale says so, its income still shown. */
   report_daily: boolean
-  /** "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default (a whole hour an older version kept reads on the dot: 9 as 09:00). The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. */
+  /** "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default. The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. */
   daily_report_time: string
   /** «کد هدیه»: customers can redeem gift codes, with the bot's «🎁 کد هدیه» button or on the website. Codes can be created either way. */
   gift_codes_enabled: boolean
@@ -7213,7 +8116,7 @@ export interface BotSettingsData {
   cashback_enabled: boolean
   /** «قرعه‌کشی شبانه»: whether a draw among buyers runs every night. */
   lottery_enabled: boolean
-  /** "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default (a whole hour an older version kept reads on the dot: 21 as 21:00). The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. */
+  /** "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default. The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. */
   lottery_time: string
   /** Winners per draw, 1 to 20. */
   lottery_winners: number
@@ -7230,6 +8133,20 @@ export interface BotSettingsData {
   lottery_entries: 'order' | 'buyer'
   /** Leave agents out of the draw (bot admins and banned customers are always left out). */
   lottery_exclude_agents: boolean
+  /** «پرداخت به ازای مصرف»: whether the shop sells its `usage` plans. Off (the default): none is offered, and the services sold go on being charged. On, none is offered either while the shop's wallet is switched off as a payment method (`enabled` of its `wallet` row, `GET /payment-methods`): it is what pays for them. */
+  payg_enabled: boolean
+  /** Toman: a usage service is switched off on its panel while what the customer's wallet can pay (an agent's credit counted) is at or below this, on again once it is above it again (by a least charge). 0 by default. */
+  payg_stop_balance: string
+  /** Toman: the least a wallet line of usage charges — what a service owes waits until it comes to this much, its last line is a day old, or the balance would reach `payg_stop_balance`. 1,000 by default. */
+  payg_least_charge: string
+  /** The low-balance reminder: told once the balance pays for fewer GB than this at the service's price per GB (again after a top-up); 0 for none. 1 by default. */
+  payg_warn_gb: number
+  /** A usage service switched off for the balance this many days is deleted from its panel; 0 (the default) keeps it. */
+  payg_delete_after_days: number
+  /** «ارز قیمت» of the shop's extras list (`extra_…` prices and their options): IRT for Toman. Sold in Toman at its pricing rate, each unit (or a built service's total) to the whole Toman, rounded up — not the shop's rounding step, which is for plans; paused while its rate is not usable. */
+  extras_currency: CurrencyCode
+  /** «ارز قیمت» of «سرویس دلخواه»'s tiers — main shop only, always present there, absent in an agent's shop (as the other `custom_…` fields): IRT for Toman. Sold in Toman at its pricing rate, each unit (or a built service's total) to the whole Toman, rounded up — not the shop's rounding step, which is for plans; paused while its rate is not usable. */
+  custom_currency?: CurrencyCode
 }
 
 /** The background picture QR cards are drawn on. */
@@ -7263,6 +8180,7 @@ export type BotSettingsGroup =
   | 'service_transfers'
   | 'client_names'
   | 'custom_services'
+  | 'payg'
   | 'referral'
   | 'reports'
   | 'qr'
@@ -7272,10 +8190,16 @@ export type BotSettingsGroup =
   | 'lottery'
   | 'discounts'
   | 'agent_perks'
+  | 'prices'
 
 export interface BotSettingsResponse {
   settings: BotSettingsData
   qr_background: QrBackgroundInfo
+  /** «نام کاربری سرویس»: what each pattern is kept as when it is left blank. */
+  name_defaults: {
+    name_pattern: string
+    test_name_pattern: string
+  }
   /** «نام کاربری سرویس»: the variables `name_pattern` and `test_name_pattern` may hold, in the order a hint lists them. A pattern must hold `n` or `random`, or `seq` beside `username`, `tg_id` or `user_id`, so no two services are named alike. */
   name_variables: {
     /** Written in braces in a pattern: `{username}`. */
@@ -7343,7 +8267,7 @@ export interface BackupsStatus {
     every_minutes: number
     /** When it last tried; null when it never did. */
     last_sent_at: string | null
-    /** What kept that one from going (Telegram's words); null when it went. */
+    /** What kept that one from going: Telegram's words, or that the file could not be made (a full disk); null when it went. */
     last_problem: string | null
   }
   /** Newest first — without those kept before 0.11.0 to an admin working a bot's management with its owner's or agent's seat. */
@@ -7381,7 +8305,7 @@ export interface BackupInspection {
   }[]
   /** Every table's rows together. */
   rows: number
-  /** What a restore leaves out or changes for what is gone since — a plan's entry on a server that is gone —, a sentence each. */
+  /** What a restore leaves out or changes for what is gone since — a plan's entry on a server that is gone —, and what it removes: a shop's «پرداخت به ازای مصرف» services sold since the backup, how many and a few of their names, their clients removed from the panel for good. A sentence each. */
   warnings: string[]
   expires_at: string
 }
@@ -7402,6 +8326,10 @@ export interface BackupRestoreResponse {
     rows: Record<string, number>
     /** The state just before, kept: its BackupKept `name`. */
     kept: string
+    /** The file's rows not put back, by table: each depended on a row that is not there. Only when there are some. */
+    left_out?: Record<string, number>
+    /** The rows put back with a reference emptied, by table: it named a row that is not there. Only when there are some. */
+    unlinked?: Record<string, number>
   }
 }
 
@@ -7434,25 +8362,63 @@ export type BotSettingsRequest =
   | BotGiftCodesSettingsRequest
   | BotWheelSettingsRequest
   | BotCashbackSettingsRequest
+  | BotPaygSettingsRequest
   | BotLotterySettingsRequest
   | BotDiscountsSettingsRequest
   | BotAgentPerksSettingsRequest
+  | BotPricesSettingsRequest
 
 export interface BotDiscountsSettingsRequest {
+  opened?: OpenedSettings
   /** 0 to 1440 minutes. */
   hold_minutes: WholeNumberInput
 }
 
+/** «نمایش قیمت» (`BotSettingsData.price_*`): the two displays and where each shows. */
+export interface BotPricesSettingsRequest {
+  opened?: OpenedSettings
+  price_custom_currency: 'toman' | 'rial'
+  /** 0 to 6. */
+  price_custom_zeros: WholeNumberInput
+  /** At most 16 characters; blank for the number alone. */
+  price_custom_unit: string
+  price_bot_messages: 'main' | 'custom'
+  price_bot_buttons: 'main' | 'custom'
+  price_web: 'main' | 'custom'
+  price_main_currency: 'toman' | 'rial'
+  /** 0 to 6. */
+  price_main_zeros: WholeNumberInput
+  /** At most 16 characters; blank for the number alone. */
+  price_main_unit: string
+}
+
 export interface BotAgentPerksSettingsRequest {
+  opened?: OpenedSettings
   agents_without_perks: boolean
 }
 
 export interface BotCashbackSettingsRequest {
+  opened?: OpenedSettings
   cashback_enabled: boolean
+}
+
+/** «پرداخت به ازای مصرف». */
+export interface BotPaygSettingsRequest {
+  opened?: OpenedSettings
+  payg_enabled: boolean
+  /** Whole Toman, 0 to 100,000,000. */
+  payg_stop_balance: AmountInput
+  /** Whole Toman, 1 to 100,000,000. */
+  payg_least_charge: AmountInput
+  /** 0 to 1000 GB; 0 for no reminder. */
+  payg_warn_gb: WholeNumberInput
+  /** 0 to 365 days; 0 keeps them. */
+  payg_delete_after_days: WholeNumberInput
 }
 
 /** «قرعه‌کشی شبانه»: only the amount field of the chosen prize kind is read; the other prize fields keep their values. */
 export interface BotLotterySettingsRequest {
+  opened?: OpenedSettings
   lottery_enabled: boolean
   /** "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). */
   lottery_time: string
@@ -7472,10 +8438,12 @@ export interface BotLotterySettingsRequest {
 }
 
 export interface BotGiftCodesSettingsRequest {
+  opened?: OpenedSettings
   gift_codes_enabled: boolean
 }
 
 export interface BotWheelSettingsRequest {
+  opened?: OpenedSettings
   wheel_enabled: boolean
   /** 1 to 720. */
   wheel_cooldown_hours: WholeNumberInput
@@ -7486,6 +8454,7 @@ export interface BotWheelSettingsRequest {
 
 /** «اکانت تست رایگان»: the switch, the quota and the clean-up. Every refusal is returned at once, under its field. */
 export interface BotTestAccountsSettingsRequest {
+  opened?: OpenedSettings
   test_enabled: boolean
   /** 1 to 100. */
   test_per_user: WholeNumberInput
@@ -7503,16 +8472,19 @@ export interface BotTestAccountsSettingsRequest {
 
 /** «افزودن سرویس با لینک»: the switch (`BotSettingsData.claim_enabled`); a 404 in an agent's shop, which has no such group. */
 export interface BotServiceClaimsSettingsRequest {
+  opened?: OpenedSettings
   claim_enabled: boolean
 }
 
 /** «انتقال سرویس»: the customers' switch (`BotSettingsData.transfer_enabled`). */
 export interface BotServiceTransfersSettingsRequest {
+  opened?: OpenedSettings
   transfer_enabled: boolean
 }
 
 /** «نام کاربری سرویس»: the patterns and the buyers' choices. A pattern left blank is its default; one with an unknown variable, another character, or neither `{n}` nor `{random}` nor `{seq}` beside `{username}`, `{tg_id}` or `{user_id}` (`{seq}` alone names every customer's first service alike) is refused under its field. */
 export interface BotClientNamesSettingsRequest {
+  opened?: OpenedSettings
   /** At most 48 characters. */
   name_pattern?: string
   /** At most 48 characters. */
@@ -7523,6 +8495,7 @@ export interface BotClientNamesSettingsRequest {
 
 /** «سرویس دلخواه»: the switch, the tiers, the bounds, the buttons, the devices and the servers; a 404 in an agent's shop, which has no such group. Every refusal is returned at once, under its field. */
 export interface BotCustomServicesSettingsRequest {
+  opened?: OpenedSettings
   custom_enabled: boolean
   /** `from` 1 to 10000 GB, each once, at most 10; left out for none. */
   custom_traffic_tiers?: PriceTierInput[]
@@ -7544,9 +8517,11 @@ export interface BotCustomServicesSettingsRequest {
   custom_devices: WholeNumberInput
   /** Server ids, at most 50. */
   custom_servers?: NumbersInput
+  /** The currency the tiers' prices are written in. Left out: unchanged (IRT at first). One whose rate is not usable now is refused, a 422 on `custom_currency`. */
+  custom_currency?: CurrencyCode
 }
 
-/** A tier of a price: from `from` units on, `price` Toman a unit. */
+/** A tier of a price: from `from` units on, `price` a unit, in the builder's `custom_currency`. */
 export interface PriceTier {
   from: number
   price: string
@@ -7554,10 +8529,10 @@ export interface PriceTier {
 
 export interface PriceTierInput {
   from?: WholeNumberInput
-  price?: AmountInput
+  price?: CurrencyAmountInput
 }
 
-/** How a renewal adds its package: `extend` «تمدید پلن فعلی» (the term on top of what is left; the traffic as the shop carries unused traffic or not), `reset_traffic` «ریست حجم + افزایش روز» (the term on top; the traffic counted afresh), `reset_time` «ریست زمان + انتقال حجم» (the term afresh; the traffic left carried over). */
+/** How a renewal adds its package: `extend` «افزایش روز و حجم» (the term on top of what is left; the traffic as the shop carries unused traffic or not), `reset_traffic` «ریست حجم + افزایش روز» (the term on top; the traffic counted afresh), `reset_time` «ریست زمان + انتقال حجم» (the term afresh; the traffic left carried over). */
 export type RenewalMethod = 'extend' | 'reset_traffic' | 'reset_time'
 
 /** How a buyer has their new service named: `sequential` by the shop's pattern, `random`, or `custom` (the name they type) — the latter two while the shop offers them. */
@@ -7567,6 +8542,7 @@ export type ClientNameMode = 'sequential' | 'random' | 'custom'
 export type PhoneMoment = 'purchase' | 'renewal' | 'test' | 'card'
 
 export interface BotGeneralSettingsRequest {
+  opened?: OpenedSettings
   enabled: boolean
   phone_required: boolean
   phone_scope: 'everywhere' | 'moments'
@@ -7581,10 +8557,12 @@ export interface BotGeneralSettingsRequest {
 }
 
 export interface BotChannelsSettingsRequest {
+  opened?: OpenedSettings
   join_required: boolean
 }
 
 export interface BotWalletSettingsRequest {
+  opened?: OpenedSettings
   /** Toman. Thousands separators are accepted only between groups of three digits ("10,000"). */
   topup_min: WholeNumberInput
   /** Toman, none below `topup_min`, at most 8. */
@@ -7603,6 +8581,7 @@ export interface BotWalletSettingsRequest {
 
 /** «بازگشت وجه» (`BotSettingsData.refund_*`). */
 export interface BotRefundsSettingsRequest {
+  opened?: OpenedSettings
   refund_basis: RefundBasis
   /** Percent, 0 to 100. */
   refund_fee_percent: WholeNumberInput
@@ -7610,6 +8589,7 @@ export interface BotRefundsSettingsRequest {
 
 /** «انتقال موجودی» (`BotSettingsData.wallet_transfer_*`). */
 export interface BotWalletTransfersSettingsRequest {
+  opened?: OpenedSettings
   wallet_transfer_enabled: boolean
   /** Toman, 1,000 to 500,000,000. */
   wallet_transfer_min: WholeNumberInput
@@ -7621,12 +8601,14 @@ export interface BotWalletTransfersSettingsRequest {
 
 /** How card-to-card payments are taken (`BotSettingsData.card_protect`, `card_to_support`, `receipt_single`). */
 export interface BotPaymentsSettingsRequest {
+  opened?: OpenedSettings
   card_protect: boolean
   card_to_support: boolean
   receipt_single: boolean
 }
 
 export interface BotRenewalSettingsRequest {
+  opened?: OpenedSettings
   carry_traffic: boolean
   /** 0 to 365; 0 — any time. */
   renew_window_days: WholeNumberInput
@@ -7638,9 +8620,12 @@ export interface BotRenewalSettingsRequest {
   renew_reset_time: boolean
   /** One of the methods on (a 422 otherwise). */
   renew_default_method: RenewalMethod
+  /** Left out, the shop keeps what it has (on by default). */
+  renewal_plan_change?: boolean
 }
 
 export interface BotAutoRenewSettingsRequest {
+  opened?: OpenedSettings
   /** 1 to 30. */
   auto_renew_days: WholeNumberInput
   auto_renew_default: boolean
@@ -7648,9 +8633,10 @@ export interface BotAutoRenewSettingsRequest {
 
 /** «حجم، زمان و کاربر اضافه»: the switch and the shop's price list (ExtraPricesRequest's fields, each prefixed `extra_`). */
 export interface BotExtrasSettingsRequest {
+  opened?: OpenedSettings
   extras_enabled: boolean
   /** Whole Toman per GB, above zero. Blank, null or left out for none: only the preset amounts with their own prices are sold. */
-  extra_traffic_price?: AmountInput | null
+  extra_traffic_price?: CurrencyAmountInput | null
   /** GB amounts, 1 to 10000, each once, at most 8. Left out for none. */
   extra_traffic_options?: ExtraOptionInput[]
   /** 1 to 10000 GB. */
@@ -7658,7 +8644,7 @@ export interface BotExtrasSettingsRequest {
   /** `extra_traffic_min` to 10000 GB. */
   extra_traffic_max: WholeNumberInput
   /** Whole Toman per day, above zero. Blank, null or left out for none: only the preset periods with their own prices are sold. */
-  extra_time_price?: AmountInput | null
+  extra_time_price?: CurrencyAmountInput | null
   /** Day counts, 1 to 365, each once, at most 8. Left out for none. */
   extra_time_options?: ExtraOptionInput[]
   /** 1 to 365 days. */
@@ -7666,19 +8652,21 @@ export interface BotExtrasSettingsRequest {
   /** `extra_time_min` to 365 days. */
   extra_time_max: WholeNumberInput
   /** Whole Toman per device for 30 days, above zero. Blank, null or left out for none: only the preset counts with their own prices are sold. */
-  extra_devices_price?: AmountInput | null
+  extra_devices_price?: CurrencyAmountInput | null
   /** Device counts, 1 to 20, each once, at most 8. Left out for none. */
   extra_devices_options?: ExtraOptionInput[]
   /** 1 to 20 devices. */
   extra_devices_min: WholeNumberInput
   /** `extra_devices_min` to 20 devices. */
   extra_devices_max: WholeNumberInput
+  /** The currency the `extra_…` prices are written in. Left out: unchanged (IRT at first). One whose rate is not usable now is refused, a 422 on `extras_currency`. The prices are read in it (whole Toman, or at most its decimals). */
+  extras_currency?: CurrencyCode
 }
 
 /** An amount of extra traffic (GB), time (days) or devices offered as a button, at its own price or at the price per GB, day or device (a device's prices are for 30 days, prorated when sold). */
 export interface ExtraOption {
   quantity: number
-  /** Toman; null to charge the price per GB, day or device times the quantity. */
+  /** In the list's currency (a plan's `price_currency`, the shop's `extras_currency`); null to charge the price per GB, day or device times the quantity. */
   price: string | null
 }
 
@@ -7686,25 +8674,25 @@ export interface ExtraOption {
 export interface ExtraOptionInput {
   /** GB, days or devices. */
   quantity: WholeNumberInput | null
-  /** Whole Toman, above zero. Blank or null to use the price per GB, day or device (which must then be set). */
-  price: AmountInput | null
+  /** In the list's currency, above zero (whole Toman, or at most that currency's decimals). Blank or null to use the price per GB, day or device (which must then be set). */
+  price: CurrencyAmountInput | null
 }
 
 /** A plan's own price list for extra traffic, time and devices (the shop's list is BotSettingsData's `extra_…` fields). For each kind: the unit price, the preset amounts, and the smallest and largest custom amount. A device's prices are for 30 days, charged for the days a service has left. */
 export interface ExtraPrices {
-  /** Toman per GB; null when only the preset amounts with their own prices are sold (no custom amount). */
+  /** Per GB, in the plan's `price_currency`; null when only the preset amounts with their own prices are sold (no custom amount). */
   traffic_price: string | null
   /** Smallest first. */
   traffic_options: ExtraOption[]
   traffic_min: number
   traffic_max: number
-  /** Toman per day; null when only the preset periods with their own prices are sold (no custom amount). */
+  /** Per day, in the plan's `price_currency`; null when only the preset periods with their own prices are sold (no custom amount). */
   time_price: string | null
   /** Fewest days first. */
   time_options: ExtraOption[]
   time_min: number
   time_max: number
-  /** Toman per device for 30 days; null when only the preset counts with their own prices are sold (no custom count). */
+  /** Per device for 30 days, in the plan's `price_currency`; null when only the preset counts with their own prices are sold (no custom count). */
   devices_price: string | null
   /** Fewest devices first. */
   devices_options: ExtraOption[]
@@ -7714,33 +8702,34 @@ export interface ExtraPrices {
 
 /** A plan's own price list for extras, as a form sends it. Refusals are reported under `extras.<field>`. */
 export interface ExtraPricesRequest {
-  /** Whole Toman per GB, above zero. Blank, null or left out for none. */
-  traffic_price?: AmountInput | null
+  /** Per GB in the plan's `price_currency`, above zero (whole Toman, or at most that currency's decimals). Blank, null or left out for none. */
+  traffic_price?: CurrencyAmountInput | null
   /** GB amounts, 1 to 10000, each once, at most 8. Left out for none. */
   traffic_options?: ExtraOptionInput[]
   /** 1 to 10000 GB. */
   traffic_min: WholeNumberInput
   /** `traffic_min` to 10000 GB. */
   traffic_max: WholeNumberInput
-  /** Whole Toman per day, above zero. Blank, null or left out for none. */
-  time_price?: AmountInput | null
+  /** Per day in the plan's `price_currency`, above zero. Blank, null or left out for none. */
+  time_price?: CurrencyAmountInput | null
   /** Day counts, 1 to 365, each once, at most 8. Left out for none. */
   time_options?: ExtraOptionInput[]
   /** 1 to 365 days. */
   time_min: WholeNumberInput
   /** `time_min` to 365 days. */
   time_max: WholeNumberInput
-  /** Whole Toman per device for 30 days, above zero. Blank, null or left out for none. */
-  devices_price?: AmountInput | null
+  /** Per device for 30 days in the plan's `price_currency`, above zero. Blank, null or left out for none. */
+  devices_price?: CurrencyAmountInput | null
   /** Device counts, 1 to 20, each once, at most 8. Left out for none. */
   devices_options?: ExtraOptionInput[]
-  /** 1 to 20 devices; left out, 1 (a list sent as before 0.4.0 sold devices). */
+  /** 1 to 20 devices; left out, 1. */
   devices_min?: WholeNumberInput
   /** `devices_min` to 20 devices; left out, 5. */
   devices_max?: WholeNumberInput
 }
 
 export interface BotRemindersSettingsRequest {
+  opened?: OpenedSettings
   expiry_reminder: boolean
   /** 1 to 30. */
   expiry_reminder_days: WholeNumberInput
@@ -7751,12 +8740,14 @@ export interface BotRemindersSettingsRequest {
 
 /** «سرویس‌های منقضی‌شده»: the automatic removal of ended services, and how long after its end a service goes. */
 export interface BotExpiredServicesSettingsRequest {
+  opened?: OpenedSettings
   expired_cleanup: boolean
   /** 0 to 8760 (a year); 0 removes at once. */
   expired_cleanup_hours: WholeNumberInput
 }
 
 export interface BotReferralSettingsRequest {
+  opened?: OpenedSettings
   referral_enabled: boolean
   /** Percent, 1 to 100. */
   referral_rate: WholeNumberInput
@@ -7784,6 +8775,7 @@ export interface BotReferralSettingsRequest {
 export type ReferralStartTrigger = 'join' | 'purchase'
 
 export interface BotReportsSettingsRequest {
+  opened?: OpenedSettings
   report_purchases: boolean
   report_renewals: boolean
   report_tests: boolean
@@ -7803,6 +8795,7 @@ export interface BotReportsSettingsRequest {
 }
 
 export interface BotQrSettingsRequest {
+  opened?: OpenedSettings
   qr_enabled: boolean
 }
 
@@ -8007,7 +9000,7 @@ export interface ReferralCommissionsResponse {
 /** Why a referrer's referrals look fake. `burst`: the set number of them joined through the link within `referral_alert_minutes`. `idle`: the set number of them (or a further multiple) joined and none ever bought. */
 export type ReferralAlertReason = 'burst' | 'idle'
 
-/** An alert on a referrer whose referrals look fake («هشدار زیرمجموعه‌گیری فیک»). While it is open, they earn no start gifts or plan rewards (commissions continue). Support clears it; what was withheld meanwhile is not paid later. */
+/** An alert on a referrer whose referrals look fake («هشدار زیرمجموعه‌گیری فیک»). While it is open, they earn no start gifts or plan rewards (commissions continue). Support clears it; what was withheld meanwhile is not paid later. An `idle` one stands no more, and is not listed, once an import found that one of the referrals had bought in the bot the shop came from. */
 export interface ReferralAlertRow {
   id: number
   referrer: UserRef
@@ -8102,12 +9095,15 @@ export interface ScheduleResponse {
 
 /** Every task's fields, saved whole (a missing one is refused), each by its ScheduleField `name`, and its start by its ScheduleStart `name`. A value equal to its default is kept as none. */
 export interface ScheduleRequest {
+  opened?: OpenedSettings
   /** Minutes between two runs of `auto_approve_receipts`, 1 to 10080; 1 by default. */
   auto_approve_receipts_minutes: WholeNumberInput
   /** Minutes between two runs of `online_payments`, 1 to 10080; 1 by default. */
   online_payments_minutes: WholeNumberInput
   /** Minutes between two runs of `resume_deliveries`, 1 to 10080; 1 by default. */
   resume_deliveries_minutes: WholeNumberInput
+  /** Minutes between two runs of `give_gifts`, 1 to 10080; 1 by default. */
+  give_gifts_minutes: WholeNumberInput
   /** Minutes between two runs of `expire_orders`, 1 to 10080; 10 by default. */
   expire_orders_minutes: WholeNumberInput
   /** Minutes between two runs of `send_broadcasts`, 1 to 10080; 1 by default. */
@@ -8120,6 +9116,8 @@ export interface ScheduleRequest {
   grants_minutes: WholeNumberInput
   /** Minutes between two runs of `migrations`, 1 to 10080; 1 by default. */
   migrations_minutes: WholeNumberInput
+  /** Minutes between two runs of `meter_usage`, 1 to 10080; 1 by default. */
+  meter_usage_minutes: WholeNumberInput
   /** Minutes between two runs of `sync_subscriptions`, 1 to 10080; 15 by default. */
   sync_subscriptions_minutes: WholeNumberInput
   /** Minutes between two runs of `send_reminders`, 1 to 10080; 15 by default. */
@@ -8128,6 +9126,8 @@ export interface ScheduleRequest {
   cleanup_services_minutes: WholeNumberInput
   /** Minutes between two runs of `agency_standing`, 1 to 10080; 60 by default. */
   agency_standing_minutes: WholeNumberInput
+  /** Minutes between two runs of `rollup_usage`, 1 to 10080; 5 by default. */
+  rollup_usage_minutes: WholeNumberInput
   /** Minutes between two runs of `prune_updates`, 1 to 10080; 60 by default. */
   prune_updates_minutes: WholeNumberInput
   /** Minutes between two runs of `prune_accounts`, 1 to 10080; 60 by default. */
@@ -8144,6 +9144,8 @@ export interface ScheduleRequest {
   daily_report_minutes: WholeNumberInput
   /** Minutes between two runs of `check_releases`, 1 to 10080; 1440 by default. */
   check_releases_minutes: WholeNumberInput
+  /** Minutes between two runs of `update_rates`, 1 to half the rates' `max_age_hours` (refused past it, with the form's other refusals: a rate would grow too old between two runs); 5 by default. */
+  update_rates_minutes: WholeNumberInput
   /** Minutes between two runs of `send_reports`, 1 to 10080; 1 by default. */
   send_reports_minutes: WholeNumberInput
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `auto_approve_receipts`'s runs are counted from (ScheduleStart); 00:00 by default. */
@@ -8152,6 +9154,8 @@ export interface ScheduleRequest {
   online_payments_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `resume_deliveries`'s runs are counted from (ScheduleStart); 00:00 by default. */
   resume_deliveries_start: string
+  /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `give_gifts`'s runs are counted from (ScheduleStart); 00:00 by default. */
+  give_gifts_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `expire_orders`'s runs are counted from (ScheduleStart); 00:00 by default. */
   expire_orders_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_broadcasts`'s runs are counted from (ScheduleStart); 00:00 by default. */
@@ -8164,6 +9168,8 @@ export interface ScheduleRequest {
   grants_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `migrations`'s runs are counted from (ScheduleStart); 00:00 by default. */
   migrations_start: string
+  /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `meter_usage`'s runs are counted from (ScheduleStart); 00:00 by default. */
+  meter_usage_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `sync_subscriptions`'s runs are counted from (ScheduleStart); 00:05 by default. */
   sync_subscriptions_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_reminders`'s runs are counted from (ScheduleStart); 00:05 by default. */
@@ -8172,6 +9178,8 @@ export interface ScheduleRequest {
   cleanup_services_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `agency_standing`'s runs are counted from (ScheduleStart); 00:10 by default. */
   agency_standing_start: string
+  /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `rollup_usage`'s runs are counted from (ScheduleStart); 00:00 by default. */
+  rollup_usage_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_updates`'s runs are counted from (ScheduleStart); 00:25 by default. */
   prune_updates_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_accounts`'s runs are counted from (ScheduleStart); 00:40 by default. */
@@ -8188,9 +9196,11 @@ export interface ScheduleRequest {
   daily_report_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `check_releases`'s runs are counted from (ScheduleStart); 03:30 by default. */
   check_releases_start: string
+  /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `update_rates`'s runs are counted from (ScheduleStart); 00:00 by default. */
+  update_rates_start: string
   /** "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_reports`'s runs are counted from (ScheduleStart); 00:00 by default. */
   send_reports_start: string
-  /** «مهلت سفارش پرداخت‌نشده»: minutes an unpaid order nobody touched waits before it is dropped — never while one of its payments may still settle: its money with support (a receipt in review, a card transfer taken in support's private chat, an online payment held for support, a bank deposit held for a customer on the method's block list), money its online gateway holds unsettled, or an online page that is open or that the shop still asks its gateway about once it closed (within `online_payments_late_hours`, or still pending with its last ask due, no longer than `online_payments_review_hours`); a renewal or an extra of a service handed to another customer since only while its page is open —, checked each time `expire_orders` runs — so up to its interval (`expire_orders_minutes`) later. 10 to 43200 (30 days); 2880 (two days) by default. Before 0.11.1 it was `expire_orders_hours`: hours kept then are read times 60 (48 hours reads as 2880 minutes) until the schedule is saved again. */
+  /** «مهلت سفارش پرداخت‌نشده»: minutes an unpaid order nobody touched waits before it is dropped — never while one of its payments may still settle: its money with support (a receipt in review, a card transfer taken in support's private chat, an online payment held for support, a bank deposit held for a customer on the method's block list), money its online gateway holds unsettled, or an online page that is open or that the shop still asks its gateway about once it closed (within `online_payments_late_hours`, or still pending with its last ask due, no longer than `online_payments_review_hours`); a renewal or an extra of a service handed to another customer since only while its page is open —, checked each time `expire_orders` runs — so up to its interval (`expire_orders_minutes`) later. 10 to 43200 (30 days); 2880 (two days) by default. */
   expire_orders_after_minutes: WholeNumberInput
   /** Minutes between two asks to its gateway about an online payment whose page still takes money. 1 to 60; 3 by default. */
   online_payments_check_minutes: WholeNumberInput
@@ -8210,12 +9220,195 @@ export interface ScheduleRequest {
   reports_wait_hours: WholeNumberInput
 }
 
+/** Which of a source's prices a rate is read from: `last` the last trade, `buy` an exchange's best bid, `sell` its best ask, `mid` their middle; `higher` and `lower` the higher and the lower of two prices a source gives without naming them (Sarfe's money). A source without the side asked gives its last price, else its middle. */
+export type RateSide = 'last' | 'buy' | 'sell' | 'mid' | 'higher' | 'lower'
+
+/** Where a currency's rate stands: `off` switched off; `missing` no rate read yet; `waiting` a first rate its sources did not agree on, waiting for the owner (`held_rate`); `fresh`; `held` a new rate past the spike bound held (`held_rate`), the accepted one still used; `stale` the accepted rate older than `max_age_hours`. Only `fresh` and `held` are usable: anything priced or paid in another currency waits. */
+export type RateStatus = 'off' | 'missing' | 'waiting' | 'fresh' | 'held' | 'stale'
+
+/** How the owner has one currency's rate made. */
+export interface RateCurrencySettings {
+  enabled: boolean
+  /** Source keys (`RateSource.driver.key`) in the order they are asked — each next one only when those before it gave nothing —, or `manual` alone. Its default: the exchanges, then Sarfe, those that price it. */
+  sources: string[]
+  /** The symbol a source reads it by where the owner names another than the source's own (`RateSource.symbols`), by source key. */
+  symbols: Record<string, string>
+  side: RateSide
+  /** Percent the rate is moved by before prices are computed: "1.5", "-2" (below zero takes off), "0". Not on a manual rate; never in what the spike guard compares. */
+  markup: string
+  /** The manual rate, Toman per unit ("290000"), used as it is when `sources` is `manual`; null for none. */
+  manual_rate: string | null
+}
+
+/** One foreign currency of the catalog: what it is, where its rate stands now, and how it is made. Rates are Toman per unit as decimal text ("296112", "13868410175", "13865.1"). */
+export interface RateCurrency {
+  /** USD, EUR, GBP, AED, TRY, USDT, USDC, BTC, ETH, TRX, TON, LTC or DOGE, as stored. */
+  code: string
+  /** Its Persian name. The dollar (the cash market's) and Tether are two currencies. */
+  name: string
+  /** Its sign in Latin script: $, €, £, ₺, or its code. */
+  symbol: string
+  /** Decimals an amount of it carries (2 for money and most coins, 4 TON, 8 BTC, ETH and LTC): what a customer pays in it is rounded up to them. */
+  scale: number
+  kind: 'fiat' | 'crypto'
+  status: RateStatus
+  status_label: string
+  /** Prices in it may be turned into Toman, and payments asked in it. */
+  usable: boolean
+  /** Why it is not plainly fresh, in the owner's words; null while it is. */
+  reason: string | null
+  /** The last good read of its sources, before the markup; null while none. */
+  live_rate: string | null
+  /** What its prices come to Toman at: it follows the live rate once that moved `threshold` percent or more from it; the markup in it (a manual rate as it is). */
+  pricing_rate: string | null
+  /** The source the live rate came from (`manual` for the manual rate). */
+  source: string | null
+  /** When the live rate was read (a manual rate: set). */
+  fetched_at: string | null
+  /** When the source priced it, where it says (tgju); its age counts from the earlier of the two. */
+  source_time: string | null
+  /** When the accepted rate grows too old (`max_age_hours` after it); null for a manual rate, or no rate. */
+  stale_at: string | null
+  /** A new rate held past the spike bound (`held`), or a first rate waiting (`waiting`): what `/rates/accept` takes as `rate`. */
+  held_rate: string | null
+  held_source: string | null
+  /** When the held or waiting rate dates from: when it was read, or priced by its source if earlier. */
+  held_at: string | null
+  /** Why the last reading took nothing new from the sources before the one it used, or from all of them, in the owner's words. */
+  last_error: string | null
+  settings: RateCurrencySettings
+}
+
+/** The numbers every currency's rate is judged by. */
+export interface RatesGlobalSettings {
+  /** Toman prices in a currency are rounded up to a multiple of it: 1, 100, 1000 (the default) or 10000. */
+  rounding_step: number
+  /** Percent the live rate moves from the pricing rate before prices follow: 0 to 50, below `spike`; "1" by default, "0" every move. */
+  threshold: string
+  /** Hours an accepted rate is used after it was read (or priced by its source, if earlier): 1 to 72, and at least twice the `update_rates` task's interval; 6 by default. A manual rate never grows old. Past it, a currency needs a first rate again: two sources agreeing, or the owner's acceptance; and the spike guard compares a new rate with the rate in force this long ago too, so steps each within `spike` cannot ramp past it. */
+  max_age_hours: number
+  /** Percent a new rate may be from the accepted one before it is held for the owner: 1 to 100; "20" by default. */
+  spike: string
+  /** Percent two sources of a currency may be apart for its first rate to stand on its own: 0.1 to 20; "3" by default. */
+  agreement: string
+}
+
+/** How a source fared in the readings: failures in a row (the report group is told at 3), its last failure, and until when it is left alone because it asked to wait. Only a source a reading needed is asked. */
+export interface RateSourceHealth {
+  failures: number
+  error: string | null
+  failed_at: string | null
+  ok_at: string | null
+  wait_until: string | null
+}
+
+/** A place rates are read from: its description and form (`driver`; its traits: `sides` it gives, `manual` for the owner's own number), the symbol it reads each catalog currency by unless the owner names another (`symbols`, by currency code), its form's values, and how it fared (null: never asked). */
+export interface RateSource {
+  driver: DriverDescription
+  symbols: Record<string, string>
+  values: DriverValues
+  health: RateSourceHealth | null
+}
+
+export interface RateSideOption {
+  value: RateSide
+  label: string
+}
+
+/** «نرخ ارز»: one set of rates for the whole installation, kept with the main shop. */
+export interface Rates {
+  /** Every foreign currency, in the catalog's order; Toman is the base, at one. */
+  currencies: RateCurrency[]
+  settings: RatesGlobalSettings
+  sources: RateSource[]
+  sides: RateSideOption[]
+  /** The steps `rounding_step` takes. */
+  roundings: number[]
+}
+
+export interface RatesResponse {
+  rates: Rates
+}
+
+/** A percent as a form sends it: a JSON number, or text (Persian digits and «٫» accepted), at most two decimals, a minus sign for one below zero. */
+export type PercentInput = number | string
+
+/** A currency's fields to change; one left out keeps what it holds. Switched on, it needs a source, a symbol for each source (its own or the owner's), the manual rate when its source is `manual`, and tgju's address when tgju is among them. */
+export interface RateCurrencySettingsInput {
+  enabled?: boolean
+  /** Registered source keys, each once; `manual` alone. */
+  sources?: string[]
+  /** By source key: the symbol to read it by (Latin letters and digits, . _ / -, at most 64), or null for the source's own. */
+  symbols?: Record<string, string | null>
+  side?: RateSide
+  /** -50 to 100. */
+  markup?: PercentInput
+  /** Toman per unit, above zero, at most eight decimals; null or blank for none. */
+  manual_rate?: number | string | null
+}
+
+/** Any part of the settings. */
+export interface RatesSettingsRequest {
+  opened?: OpenedSettings
+  /** By currency code. */
+  currencies?: Record<string, RateCurrencySettingsInput>
+  /** 1, 100, 1000 or 10000. */
+  rounding_step?: WholeNumberInput
+  /** 0 to 50, below `spike`. */
+  threshold?: PercentInput
+  /** 1 to 72. */
+  max_age_hours?: WholeNumberInput
+  /** 1 to 100. */
+  spike?: PercentInput
+  /** 0.1 to 20. */
+  agreement?: PercentInput
+  /** By source key: its form's values by field name (tgju's `base_url`: an http(s) address with a host, no user or password, no query; once set it can be changed but not cleared — blank keeps the saved address; take tgju out of a currency's `sources` to stop asking it). */
+  sources?: Record<string, Record<string, string>>
+}
+
+export interface RatesTestRequest {
+  /** A source's key, not `manual`. */
+  source: string
+  /** Its form's values by field name, to try before saving them; left out: the saved ones. */
+  values?: Record<string, string>
+}
+
+/** One currency's prices in a source's answer, Toman per unit by side (those the source gave, each above zero): a price in Tether — on tgju, a coin's price in dollars — crossed with the same answer's Tether in Toman (`via`), Rial divided by ten. */
+export interface RateQuote {
+  currency: string
+  /** What the source named it by. */
+  symbol: string
+  /** USDT when it was priced in Tether (or tgju's dollars) and crossed. */
+  via: string | null
+  /** By RateSide. */
+  prices: Record<string, string>
+  source_time: string | null
+}
+
+export interface RateSourceTest {
+  source: string
+  /** Why it gave no prices, in the owner's words; null when it answered. */
+  error: string | null
+  quotes: RateQuote[]
+}
+
+export interface RatesTestResponse {
+  test: RateSourceTest
+}
+
+export interface RatesAcceptRequest {
+  currency: string
+  /** The `held_rate` the screen showed, as text: a rate with decimals sent as a JSON number may not come back as it was. */
+  rate: string
+}
+
 export interface AgencySettingsResponse {
   settings: AgencySettings
 }
 
 /** The agency settings, saved whole, with the fields named as in AgencySettings. The switch and the numbers must be sent (a missing one is refused); presets left out means none. */
 export interface AgencySettingsRequest {
+  opened?: OpenedSettings
   enabled: boolean
   /** Whole Toman. */
   default_credit: AmountInput
@@ -8264,7 +9457,7 @@ export interface AgencyLevelRow {
     agents: number
   }
   created_at: string | null
-  updated_at: string | null
+  updated_at: SavedAt
 }
 
 export interface AgencyLevelsResponse {
@@ -8277,6 +9470,7 @@ export interface AgencyLevelResponse {
 
 /** An agency level to add or update. */
 export interface AgencyLevelRequest {
+  updated_at?: OpenedAt
   /** Must be unique. */
   name: string
   /** Whole Toman that agents on this level pay per GB of their bot's traffic. */
@@ -8359,6 +9553,7 @@ export interface AgencyTermsRequest {
   expires_at?: string | null
   /** The Toman of traffic they buy each Jalali month at least: whole Toman, 0 for none — the program's own field (AgencySettings `monthly_minimum`), refused in its words. */
   monthly_minimum?: AmountInput
+  updated_at?: OpenedAt
 }
 
 /** An agent's terms of selling. Their agency ends at `expires_at`; a Jalali month on the shop's clock in which they buy less traffic than `monthly_minimum` (delivered traffic orders, refunds aside) — the month it was set or changed in aside — suspends their selling once it is over. Both are warned of `warn_days` ahead. While suspended their shop takes no purchase, renewal, extra traffic, time or devices, wallet top-up or free test, its bot, panel and existing services working on; they still buy traffic, and buying this month's minimum lifts a suspension for it. */
@@ -8390,10 +9585,11 @@ export interface AgencyStanding {
 /** Why an agent's selling is suspended: `expired` — their agency's end passed (extending it lifts it); `minimum` — a month ended below their monthly minimum (this month's purchases reaching it lift it); `manual` — the owner suspended it (only the owner resumes it). */
 export type SellingSuspension = 'expired' | 'minimum' | 'manual'
 
-/** What the owner keeps from an agent's shop: every server of the installation and every plan of the shop, each with `hidden`. */
+/** What the owner keeps from an agent's shop: every server of the installation and every plan of the shop, each with `hidden`. `updated_at` is when what is kept was last changed; null while no such change is on record. */
 export interface AgentHidden {
   servers: AgentHiddenItem[]
   plans: AgentHiddenItem[]
+  updated_at: SavedAt
 }
 
 /** A server of the installation or a plan of the agent's shop, and whether the owner keeps it from that shop. */
@@ -8420,9 +9616,10 @@ export interface AgentHiddenRequest {
   server_ids: number[]
   /** The agent's own plan ids. */
   plan_ids: number[]
+  updated_at?: OpenedAt
 }
 
-/** An agent (a main-bot customer on an agency level), with their bot. */
+/** An agent (a main-bot customer on an agency level), with their bot. `updated_at` is when their terms — level, credit, end, monthly minimum — were last changed, by an approval or a renewal too, never by what they buy or a suspension; null while no such change is on record. */
 export interface AgentRow {
   /** The customer's id. */
   id: number
@@ -8450,6 +9647,7 @@ export interface AgentRow {
     servers: number
     plans: number
   }
+  updated_at: SavedAt
 }
 
 /** An agent's bot: its identity, whether it runs and why not, and the traffic it can still sell. */
@@ -8465,7 +9663,7 @@ export interface AgentBot {
   connected: boolean
   /** What keeps it from running (Telegram refused its token…). */
   problem: string | null
-  /** The traffic it can still sell, in bytes. */
+  /** The traffic it can still sell, in bytes. Below zero by what its «پرداخت به ازای مصرف» services used past it — a debt the next traffic bought pays, shown as one («… گیگابایت بدهی»), never as nothing. */
   traffic_balance: number
   /** When its token was first connected (a later new token keeps this time); null before. */
   connected_at: string | null
@@ -8513,10 +9711,11 @@ export interface AccountResponse {
 /** One line of an agent's traffic ledger. */
 export interface TrafficLine {
   id: number
-  /** `purchase`: bought. `sale`, `renewal`, `extension`: used by a sale or renewal of their bot, or by traffic the shop added to one of its services. `refund`: returned after a failed delivery or extension. `adjust`: corrected by the shop. */
-  type: 'purchase' | 'sale' | 'renewal' | 'extension' | 'refund' | 'adjust'
+  /** `purchase`: bought. `sale`, `renewal`, `extension`: used by a sale or renewal of their bot, or by traffic the shop added to one of its services. `refund`: returned after a failed delivery or extension. `adjust`: corrected by the shop. `usage`: used by their bot's «پرداخت به ازای مصرف» services, as it was charged — never refused, so the balance may go below zero by it. */
+  type: 'purchase' | 'sale' | 'renewal' | 'extension' | 'refund' | 'adjust' | 'usage'
   /** Signed: added (+) or used (-). */
   bytes: number
+  /** The traffic left after this line, in bytes: below zero a debt, as `traffic_balance`. */
   balance_after: number
   description: string | null
   order_id: number | null
@@ -8710,7 +9909,7 @@ export interface ImportSurvey {
   panels: ImportSurveyPanel[]
   groups: ImportSurveyGroup[]
   admins: ImportSurveyAdmin[]
-  /** What the import leaves behind: payment history, tickets, the bot's settings and texts … */
+  /** What the import leaves behind: payment history, the agents' own bots, services on panels no connector speaks to, settings with no home here … */
   left: ImportLeftBehind[]
   /** Worth reading before starting, in the owner's words. */
   warnings: string[]
@@ -8783,6 +9982,8 @@ export interface ImportReasonCount {
   /** The reason in the owner's words. */
   label: string
   count: number
+  /** Only counted: `GET /imports/{id}/problems` has no rows of it to list (the owner's own choice, nothing to act on, or a note). */
+  counted: boolean
 }
 
 /** What an import could not bring, by reason — the counted ones with the rest —, and apart from it the notes on what did come. */
@@ -9001,7 +10202,7 @@ export interface Website {
   staff: {
     /** Admins can use the admin API. Off by default. */
     enabled: boolean
-    /** Admins must sign in strongly: Telegram, Google, a code to their mobile, or a password with its second step. On by default. */
+    /** Admins must sign in strongly: Telegram, Google, or a password or a code to their mobile with its second step. On by default. */
     strong_sign_in: boolean
     /** What admins may do beyond the daily work, in the grants' order. None by default. */
     grants: StaffGrant[]
@@ -9036,6 +10237,8 @@ export interface MiniAppSettings {
   accent_color: string | null
   /** It has a logo (`GET /mini-app/logo`). */
   logo: boolean
+  /** Which logo it is: another picture has another mark. Null without one, or while its file is gone from the host. */
+  logo_mark: string | null
   /** A word to every customer on its home screen; null for none. */
   announcement: string | null
   /** Where the announcement leads; null for nowhere. */
@@ -9076,6 +10279,7 @@ export interface MiniAppPreviewResponse {
 
 /** A partial update of the mini app's settings: a field sent changes, one left out keeps its value. Blank text clears its field. */
 export interface MiniAppSettingsRequest {
+  opened?: OpenedSettings
   /** Switching on needs APP_URL on https. */
   enabled?: boolean
   /** At most 64 characters; blank for the shop's name. */
@@ -9100,6 +10304,7 @@ export interface MiniAppLogoRequest {
 
 /** A partial update of the website's settings; each panel card sends its own fields. Every field is optional: a field sent changes, one left out keeps its value, and an empty object changes nothing. Requirements are checked against the settings as they would be after the change (for example, switched on needs an address, sent now or already stored), with every refusal returned at once under its field. A secret sent blank keeps the stored one; `clear_<secret>` empties it. */
 export interface WebsiteRequest {
+  opened?: OpenedSettings
   /** Switching on needs an address, sent now or already stored. */
   enabled?: boolean
   /** The site's address: http(s) with a host, no ? or #, at most 255 characters. Blank for none, which is refused while the website is on. */
@@ -9155,11 +10360,22 @@ export interface WebsiteAltchaRequest {
   driver: 'altcha'
 }
 
+/** How the shop shows a price in the mini app and on websites (its «نمایش قیمت» › «مینی‌اپ و وب‌سایت»): the amounts the API gives are whole Toman; show one as the shop does — (1) the Toman rounded to whole, half away from zero; (2) × 10 when `currency` is `rial`; (3) the last `zeros` digits split off as a fraction after «٫», its trailing zeros dropped (no rounding: 880500 with 3 zeros is «۸۸۰٫۵»); (4) Persian digits, the whole part grouped by three with «٬»; (5) a leading «-» below zero (never «-۰»); (6) then a space and `unit` when it is not blank — a unit with a Latin letter isolated (U+2068 … U+2069) so it keeps its place in right-to-left text. An amount the customer must pay exactly (a card-to-card sum, a gateway's) is better shown whole. What a customer types is read in the same unit: a bare number, or one followed by `unit`, × 10^zeros (÷ 10 for Rial); «هزار»/«میلیون» count as themselves; «تومان» or «ریال» after a number, when it is not `unit`, means exactly that currency — send the API whole Toman, and show the full Toman before money moves when the display is not plain full Toman. */
+export interface PriceDisplay {
+  /** What a number shown counts before zeros are dropped: Toman, or Rial (ten to the Toman). */
+  currency: 'toman' | 'rial'
+  /** How many trailing zeros are dropped: 3 shows 880000 Toman as «۸۸۰». */
+  zeros: number
+  /** The words after the number («تومان», «ت», «هزار تومان», «T»), at most 16 characters; blank for the number alone. */
+  unit: string
+}
+
 /** The Store API's `GET /`: the shop's public profile, which a website or the mini app asks for first. */
 export interface StoreResponse {
   shop: {
     /** The main shop's name (APP_NAME); for an agent's shop, their bot's title (else its username). */
     name: string
+    price_display: PriceDisplay
     /** Whether the shop takes orders now: its bot is switched on, and — an agent's shop — the main shop has not suspended its selling. When false, purchases, renewals, extras and top-ups are refused (503) — receipts too while the bot is off, but not while the selling is suspended (an order made before is still paid) —, and while the selling is suspended a renewal's preview and a discount code's check for a renewal or an extra are a 422 on `status`; the catalogue can still be read (an agent's suspended shop offers no plan) and customers can still sign in. */
     taking_orders: boolean
     /** Whether the shop's bot asks every customer to share their own phone number first («تایید شماره»), before it serves them anything at all. A Telegram customer without one (`GET /me`'s `phone` null) shares it from the mini app with Telegram's `requestContact`, which sends their contact to the bot; until then the mini app takes no order, gift code or service added by its link from them (422 on `status`). Never asked of a customer support excused from it (`GET /me`'s `phone_exempt`). */
@@ -9465,12 +10681,14 @@ export interface StoreMeResponse {
   customer: StoreCustomer
 }
 
-/** The answer of `GET /me` and `PATCH /me`: the account, the unread notification count (for a bell icon), what the admin API allows them (for an admin of the shop), whether the customers' perks reach them, their loyalty standing, and this session. */
+/** The answer of `GET /me` and `PATCH /me`: the account, whether the shop takes the number on file, the unread notification count (for a bell icon), what the admin API allows them (for an admin of the shop), whether the customers' perks reach them, their loyalty standing, and this session. */
 export interface StoreAccountResponse {
   customer: StoreCustomer
+  /** The number on file (`customer.phone`) is one the shop's phone rule does not take now — another country's, while `shop.phone_iran_only`: ask for another, as of a customer with none. False with no number, and for a customer the rule never asks. */
+  phone_refused: boolean
   /** How many of their notifications are unread (`GET /notifications`). */
   unread_notifications: number
-  /** Whether the customers' perks reach them. False while «همکارها فقط با قیمت همکاری» is on and they pay agent prices (an agent, or in a group with agent prices): whatever they buy, no sale (`GET /sales` lists none), loyalty tier, discount code (`POST /discount-codes/check` and the checkouts refuse one with a 422), first-purchase price, cashback, lucky wheel (`GET /wheel` is a 422) or nightly draw; a plan's agent price where it has one, the regular price elsewhere; their own discount stays. Hide the code field, the wheel, the draw and cashback while it is false. */
+  /** Whether the customers' perks reach them. False while «همکارها فقط با قیمت همکاری» is on and they pay agent prices (an agent, or in a group with agent prices): whatever they buy, no sale (`GET /sales` lists none), loyalty tier, discount code (`POST /discount-codes/check` and the checkouts refuse one with a 422), first-purchase price, gifts with a purchase or a renewal (`gifts` lists none), cashback, lucky wheel (`GET /wheel` is a 422) or nightly draw; a plan's agent price where it has one, the regular price elsewhere; their own discount stays. Hide the code field, the wheel, the draw and cashback while it is false. */
   perks: boolean
   /** Null for a customer who is not an admin of the shop, while the website lets no admins in, through the mini app's key (it has no admin API), and for a session the mini app signed in (`session.method` mini_app), which the admin API refuses through the website's key too. */
   staff: StoreStaff | null
@@ -9478,7 +10696,7 @@ export interface StoreAccountResponse {
   loyalty: LoyaltyStanding
   /** This session: how it was signed in, whether the mini app keeps a fingerprint secret for it (`PUT /me/biometric`), and until when it counts as recently signed in. */
   session: {
-    /** How it was signed in, or the stronger way proven on it since: `phone` a code by SMS alone, `phone_2fa` and `password_2fa` with the authenticator app's code. `preview`: a panel's look at the mini app as this customer (`POST /api/{panel}/mini-app/preview`) — read only, through the mini app's key alone, for 30 minutes. */
+    /** How it was signed in, or the stronger way proven on it since (never on an account that holds a role in running the shop): `phone` a code by SMS alone, `phone_2fa` and `password_2fa` with the authenticator app's code. `preview`: a panel's look at the mini app as this customer (`POST /api/{panel}/mini-app/preview`) — read only, through the mini app's key alone, for 30 minutes. */
     method: 'telegram' | 'mini_app' | 'google' | 'phone' | 'phone_2fa' | 'password' | 'password_2fa' | 'preview'
     /** A fingerprint secret is kept for it: `POST /me/reauthenticate` with `biometric` can prove a way in again. */
     biometric: boolean
@@ -9491,9 +10709,9 @@ export interface StoreAccountResponse {
 export interface StoreStaff {
   /** What the website lets admins do beyond the daily work. An operation that needs a grant works only while the grant is listed here. */
   grants: StaffGrant[]
-  /** The website requires admins to sign in strongly: Telegram, Google, a code to their mobile, or a password with its second step. */
+  /** The website requires admins to sign in strongly: Telegram, Google, or a password or a code to their mobile with its second step. */
   strong_sign_in: boolean
-  /** This session was signed in strongly, or a strong way in was proven on it since (`POST /me/reauthenticate`). */
+  /** This session was signed in strongly. False: the admin signs in anew by a strong way; `POST /me/reauthenticate` does not change it. */
   signed_in_strongly: boolean
   /** Until when this session may use the admin API at all: 12 hours after a way in was last proven on it. Null: prove a way in again first (`POST /me/reauthenticate`). */
   signed_in_until: string | null
@@ -9760,7 +10978,7 @@ export interface StorePlan {
   description: string | null
   /** The label its card wears, as the shop set it on the plan; null for none. */
   badge: PlanBadge | null
-  /** Toman, as a decimal string ('120000.00'). */
+  /** Toman, as a decimal string ('120000.00'). A `usage` plan's is its one-time creation fee («هزینه ساخت»; '0.00' for none), what `POST /orders` charges — the GB its service uses are paid from the wallet as they are used, at `gb_price`. */
   price: string
   /** The price of a customer's first purchase in the shop («قیمت خرید اول»), in Toman, below `price` ('0.00' makes it free). `POST /orders` charges it while the customer has bought no service. Null when there is none, or (with a customer's token) when that customer has already bought — here, or in the bot the shop was brought from — or goes without the customers' perks (`GET /me` `perks` false). Renewals are at `price`. */
   first_purchase_price: string | null
@@ -9780,11 +10998,71 @@ export interface StorePlan {
   duration_hours: number
   /** Devices at once; 0 for no limit. */
   devices: number
+  billing: PlanBilling
+  /** A `usage` plan's price per GB, in Toman: what the customer's wallet pays for each GB its service uses (its price is then a one-time creation fee). Null for a plan by the term. */
+  gb_price: string | null
   /** The category it is listed under; null for the group without a category (no category, or a switched-off one). */
   category_id: number | null
   /** The servers a customer can pick today («لوکیشن» in the bot), in the plan's order; at least one. */
-  locations: NamedRef[]
+  locations: StorePlanLocation[]
+  /** The gifts a purchase of it brings the reader now, at `offer_price` («هدیه همراه خرید»), offer by offer: they add up. A guest is read as a newcomer: an offer for a first purchase is among them with `first_purchase`. A gift some locations cannot give names those that do (`location_ids`). A discount code may change them (a gift of a percent of what is paid, one only a paid order gets): its quote (`POST /discount-codes/check`) says them again. Empty for none. */
+  gifts: StoreGiftOffer[]
+  /** What the customer's price (`offer_price`) comes to in currencies other than Toman where its price is written exactly in them (a plan's own currency and fixed prices, an extras list's or the builder's currency), by code (`USD`, `USDT`…), after the same discounts: a payment method in one of them asks exactly that (`StorePaymentMethod.currency`). Empty for none. */
+  priced: Record<string, string>
 }
+
+export interface StorePlanLocation {
+  id: number
+  name: string
+  /** What names the gifts a purchase here brings now, at the plan's `offer_price`: send it as `expected_gifts` of `POST /orders` (with a discount code, its quote's `gifts_key` instead), with no gifts too: it is how the order is refused once there are some. Opaque: never read into it, nor make it up. */
+  gifts_key: string
+}
+
+/** An offer of gifts that comes with an order made now («هدیه همراه خرید»). Only what can really be given is listed. How they go to the order is its `mode`: `all` of `gifts`; the one the customer picks (`choice`: show those the order's location gives, and send the id picked in `gift_picks`; with none sent the `picked` one is given, or the first of those that location gives when it does not give the `picked` one); or one drawn as the order is delivered (`random`, «جعبه شانس»: say what it may be, never which). */
+export interface StoreGiftOffer {
+  offer_id: number
+  /** The offer as the owner named it, for the customer to read. */
+  name: string
+  mode: GiftMode
+  /** It is for a customer's first purchase: an order delivered after another purchase of theirs comes without it (the order itself is delivered all the same). */
+  first_purchase: boolean
+  /** When the offer ends; null for no end set. */
+  ends_at: string | null
+  /** Of an offer for early renewals («تمدید زودهنگام»): the last moment the service's renewal gets it, some days before its period in use ends. Null for any other. */
+  renew_by: string | null
+  /** Its gifts, in the owner's order. */
+  gifts: StoreGift[]
+}
+
+/** One gift of an offer, worked out for this order: a percent is already the traffic or Toman it comes to. */
+export interface StoreGift {
+  /** What `gift_picks` picks it by. */
+  id: number
+  kind: GiftKind
+  /** Days, devices, Toman (`wallet`), or a `code`'s Toman — its percent with `percent`. Null for traffic (`traffic_gb`) and a service. */
+  amount: string | null
+  /** The traffic of a `traffic` gift, in GB; null for another kind. */
+  traffic_gb: number | null
+  /** A `code`'s `amount` is a percent. */
+  percent: boolean
+  /** The most Toman a percent `code` takes off; null for no limit, and for another kind. */
+  max_amount: string | null
+  /** A free `service`'s plan, by its name. */
+  plan_name: string | null
+  /** How many days a `code` is good for, from when it is given. */
+  code_days: number | null
+  /** A `code` for the first purchase of a friend of the customer's; false: for their own next order. */
+  for_friend: boolean
+  /** It in the customer's words, an amount in the shop's `price_display` (`GET /`): «۵ روز زمان اضافه», «۲۰٬۰۰۰ تومان شارژ کیف پول». */
+  words: string
+  /** Of a `choice` offer: the one the order gets as things are — the one picked where the request says picks, else the first. False for every gift of the other modes. In the catalogue, where the location picked does not give it (`location_ids`), the first of those it gives is. */
+  picked: boolean
+  /** In the catalogue, the plan's `locations` that give it when not all of them do; null when all do, and wherever one server is meant. */
+  location_ids: number[] | null
+}
+
+/** How a plan is paid for: `term` («زمانی») — its price buys a period and a quota —, or `usage` («پرداخت به ازای مصرف») — its price is a one-time creation fee, and the customer's wallet pays each GB its service uses at `gb_price`: the service has no traffic limit and no end, is switched off on its panel while the wallet cannot pay and on again after a top-up, and is never renewed nor given extras. */
+export type PlanBilling = 'term' | 'usage'
 
 /** The label a plan's card wears in the mini app and on the website: `bestseller` («پرفروش‌ترین»), `recommended` («پیشنهاد ما») or `vip` («VIP»). */
 export type PlanBadge = 'bestseller' | 'recommended' | 'vip'
@@ -9902,15 +11180,23 @@ export interface StoreWheelResponse {
   next_spin_at: string | null
 }
 
+/** What the page a spin is made from showed. */
+export interface StoreWheelSpinRequest {
+  /** The cost the page showed the customer, in Toman: the `cost` of `GET /wheel` as the API gave it, "10000.00" (read as `expected_amount` of `POST /orders` is). Sent, the wheel turns at that cost alone: another one now is a 409 on `expected_cost` naming it («هزینه هر چرخش تغییر کرده و الان …»), nothing spent — read `GET /wheel` again and show it. Left out, null or blank: at whatever it costs. A 422 for no whole Toman. */
+  expected_cost?: AmountInput | null
+}
+
 export interface StoreWheelSpinResponse {
   slices: StoreWheelSlice[]
   /** The index in `slices` the wheel stopped at. */
   landed: number
   /** Its prize was given (a «پوچ» slice gives nothing, and says so). */
   given: boolean
-  /** What came of it, as the customer reads it: the prize given, nothing won, or why it was not given. */
+  /** The server did not say whether it added the traffic or days, so the prize is being checked: not lost (`given` is false all the same). The spin counts, nothing is refunded, and what is found comes as a notice (`service_granted` or `prize_not_added`). */
+  unsure: boolean
+  /** What came of it, as the customer reads it: the prize given, nothing won, why it was not given, or that it is being checked. */
   words: string
-  /** Why the prize could not be given; null when it was (or the slice gives nothing). */
+  /** Why the prize could not be given, or that it is not known (`unsure`); null when it was (or the slice gives nothing). */
   failure: string | null
   /** The spin's cost went back to the wallet: its prize could not be given. */
   refunded: boolean
@@ -9925,7 +11211,7 @@ export interface StoreLotteryResponse {
   next_draw_at: string
   /** How many customers each draw picks. */
   winners: number
-  /** Each winner's prize, as the customer reads it: «۵۰٬۰۰۰ تومان شارژ کیف پول», «۱۰ گیگابایت حجم»; null while none is set. */
+  /** Each winner's prize, as the customer reads it — an amount in the shop's `price_display` (`GET /`): «۵۰٬۰۰۰ تومان شارژ کیف پول», «۵۰ هزار تومان شارژ کیف پول», «۱۰ گیگابایت حجم»; null while none is set. */
   prize: string | null
   /** One entry per customer who bought since the last draw; false: one per paid order. */
   per_buyer: boolean
@@ -9977,6 +11263,14 @@ export interface StoreStatusResponse {
   }[]
 }
 
+/** `GET /subscriptions/{id}/configs`: the configs the customer opened. */
+export interface StoreServiceConfigsResponse {
+  /** The config links (vless://, vmess:// …, as its panel gives them, at most 30), in order; a config's name is its `#…` part decoded, or a vmess config's `ps`. */
+  configs: string[]
+  /** Whether they are the ones inside the service's link (`configs_inside_link`), not ones its server hands over. */
+  inside_link: boolean
+}
+
 /** One of the customer's services, as last read from its panel (`synced_at`), with what the customer can do with it now. */
 export interface StoreSubscription {
   id: number
@@ -9985,7 +11279,7 @@ export interface StoreSubscription {
   /** The customer's own name for it («نام دلخواه», `PATCH`), shown beside `name` in the bot too; null for none. */
   label: string | null
   status: SubscriptionStatus
-  /** A free test account («اکانت تست»), taken in the bot: it has no plan and can be neither renewed nor bought extras (`extras`); the shop may remove it some time after it ends, or some days after it was made while never connected (`removes_at`). */
+  /** A free test account («اکانت تست»), taken here (`POST /test-account`) or in the bot: it has no plan and can be neither renewed nor bought extras (`extras`); the shop may remove it some time after it ends, or some days after it was made while never connected (`removes_at`). */
   is_test: boolean
   /** When the customer added it to their account by its link (`POST /subscriptions/claim`, or in the bot): a service support made on the panel by hand, not sold by the shop. It has no plan until a renewal on a plan the customer picks (`GET …/renewal-plans`; a renewal with a package built leaves it without). Null for every other service. */
   claimed_at: string | null
@@ -9993,10 +11287,14 @@ export interface StoreSubscription {
   plan: NamedRef | null
   /** The server it is on («لوکیشن» in the bot). */
   server: NamedRef
-  /** The subscription link, while its server hands customers one (`delivery` `subscription` or `both`): one link that carries every config and follows the panel's changes, for the customer to add to their VPN app (`GET …/qr` draws its card). Null when its server delivers configs alone, when its panel gave none, and once the panel no longer has the service (deleted). */
+  /** The subscription link, while its server hands customers one (`delivery` `subscription`, `both` or `subscription_credentials`): one link that carries every config and follows the panel's changes, for the customer to add to their VPN app (`GET …/qr` draws its card). Null when its server hands no link (`delivery` `configs` or `credentials`), when its panel gave none, and once the panel no longer has the service (deleted). */
   link: string | null
-  /** The client's config links (vless://, vmess://, trojan://, ss://, hysteria2:// …, as its panel gives them, at most 30), each to add on its own (`GET …/qr?config=N` draws the N-th one's card, from 0); a config's name is its `#…` part decoded, or a vmess config's `ps`. Null when its server delivers the link alone, once the panel no longer has the service, and when they could not be read yet (`POST …/refresh` reads them again: say they are not available now); empty when its panel gave none. */
+  /** The client's config links (vless://, vmess://, trojan://, ss://, hysteria2:// …, as its panel gives them, at most 30), each to add on its own (`GET …/qr?config=N` draws the N-th one's card, from 0); a config's name is its `#…` part decoded, or a vmess config's `ps`. Null when its server hands no configs over (`delivery` other than `configs` or `both`), once the panel no longer has the service, and when they could not be read yet (`POST …/refresh` reads them again: say they are not available now); empty when its panel gave none. */
   configs: string[] | null
+  /** Whether the customer can open the service's configs, each with its own link and QR code (`GET …/configs`, `GET …/qr?config=N`): its server hands them over (`configs` above), or the configs inside its link (`configs_inside_link`). */
+  configs_offered: boolean
+  /** Whether the configs it offers are the ones inside its subscription link — its server hands the link alone, with «کانفیگ‌های داخل لینک» on, on a panel that gives configs, while the service runs. They are not in `configs`: `GET …/configs` reads them from the panel when the customer asks (show a button for it rather than loading them with the page). */
+  configs_inside_link: boolean
   /** The username and password to sign in with, while its server hands them over (`delivery` `credentials` or `subscription_credentials`: an SSH or OpenVPN account, an app login), as its panel was last read — show each to copy. Null when its server does not hand them over, once the panel no longer has the service, and while none were read (`POST …/refresh` reads its panel again). */
   credentials: ServiceCredentials | null
   /** What its server hands the customer for it («تحویل سرویس»): the subscription link (`link`), the client's configs each on its own (`configs`), both, the username and password they sign in with (`credentials`), or the link and the username and password. */
@@ -10005,7 +11303,7 @@ export interface StoreSubscription {
   term: StoreServiceTerm
   /** When it ended: its end date passed, its traffic ran out, or its panel no longer has it. Null while it runs, and after its end date until the shop next reads its panel (`term.expires_at` says when). */
   ended_at: string | null
-  /** When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, or with an order still open (a renewal waiting for its receipt), is not removed. */
+  /** When the shop will remove it by itself — from its panel and from the customer's services —, by the shop's rules now; null when it will not. Set only for a service that ended (or a test account never connected) in a shop that removes such services: renewing it or adding to it before then keeps it, and the moment can move when the shop changes its rules. A moment already past: it goes at the shop's next check (every 15 minutes by default). A service switched off by support, or with an order still open (a renewal waiting for its receipt), is not removed. A service the wallet pays as it is used (`metered`) never ends: it is set while its wallet keeps it switched off (`meter.state` `off_for_balance`) in a shop that deletes such services after some days («حذف سرویس خاموش‌شده»), that many days after the wallet switched it off (`meter.off_at`: a switch-off for the agent's traffic counts from when the wallet became the reason) — none while it is `paused` or switched off by support. A top-up that switches it on again keeps it; past, it goes at the shop's next check of those (every 5 minutes by default). */
   removes_at: string | null
   /** Auto-renewal («تمدید خودکار»): the service is renewed from the wallet before it ends, on its plan at the plan's price. */
   auto_renew: {
@@ -10016,11 +11314,22 @@ export interface StoreSubscription {
     /** How many days before its end it is renewed when the switch is on — or, where the shop renews automatically by «ریست زمان» (which throws away the term left), how many days before its end a wallet short of the price is told, the renewal itself made shortly before the end. A shop-wide setting, 1 to 30. */
     days_before: number
   }
-  /** The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. */
+  /** The customer can renew it now on its own plan: it is active or ended, its plan still exists and the renewal adds something (in an agent's shop, covered by the agent's traffic) — on a server that sells fixed packages, only while the plan's package there is still sold as the plan's (the renewal buys it again; a package changed or gone on the panel renews nothing). False for a service without a plan, which `picks_plan` covers (on a package server, a plan whose package renews it; never a package built). Whether the shop lets it be renewed yet is `renewal_window`. With `renewable` and `picks_plan` both false but `plan_change` true, its own plan renews it no more and the customer must pick another (`GET …/renewal-plans`). */
   renewable: boolean
   /** The customer can renew it now on what they pick: it has no plan and is no test account (added by its link, `claimed_at`, or built), it is active or ended, and a plan on sale is sold on its server or the shop's builder is offered. List the choices with `GET …/renewal-plans` and send the plan picked as `plan_id` to `…/renewal` — that renewal makes it the service's plan, after which `renewable` is what holds —, or a package built as `gb` and `days`, after which it still picks. */
   picks_plan: boolean
-  /** Whether the shop lets the customer renew it yet («آستانه مجاز تمدید»), beside `renewable` or `picks_plan`. A shop may hold a running service back until its end date is a few days away, or until little of its traffic is left; an ended service may always be renewed. While closed, the renewal's preview and the renewal are a 422 on `status` saying from when, and the fields say what opens it — any that is set, whichever comes first. Auto-renewal goes by its own days. */
+  /** Whether a renewal may put it on another plan: the shop lets customers change plan when they renew («تغییر پلن در تمدید», on by default) and another plan is on sale on its server with the same inbounds as its own plan there (or a server without inbounds). List them with `GET …/renewal-plans` (its own plan first, `current`) and send the one picked as `plan_id` to `…/renewal`; it becomes the service's plan once the renewal is delivered. */
+  plan_change: boolean
+  /** A renewal already bought whose period has not begun (it runs from `starts_at`, after the period in use): null when none, and for a deleted service. Show it, so the customer does not renew again by mistake — a new renewal replaces it (`replaces` in the renewal preview), and its money is not given back. */
+  renewal_ahead: {
+    /** When the renewed period begins — the end of the period in use; null while the service waits for its first connection (it begins after the first period, counted from then). */
+    starts_at: string | null
+    /** How many renewals are ahead (more than one only for ones bought before 0.13.0). */
+    count: number
+    /** The plan of the latest one; null for a package built. */
+    plan_name: string | null
+  } | null
+  /** Whether the shop lets the customer renew it yet («آستانه مجاز تمدید»), beside `renewable` or `picks_plan`. A shop may hold a running service back until the end of its period in use is a few days away, or until little of that period's traffic is left (a renewal already bought whose period has not begun counts for neither: a new renewal replaces it); an ended service may always be renewed. While closed, the renewal's preview and the renewal are a 422 on `status` saying from when, and the fields say what opens it — any that is set, whichever comes first. Auto-renewal goes by its own days. */
   renewal_window: {
     /** It may be renewed now (as far as the window goes). */
     open: boolean
@@ -10031,6 +11340,12 @@ export interface StoreSubscription {
     /** While closed: it opens once at most this percent of its traffic is left; null otherwise (unlimited traffic, or the shop holds nothing back by traffic). With no field set, only its end opens it. */
     traffic_percent: number | null
   }
+  /** What renewing it early brings now («تمدید زودهنگام», an offer of «هدیه همراه خرید»): the gifts, and the moment by which a renewal still gets them all. Say it on the service's page («اگر تا … تمدید کنید، این هدیه را هم می‌گیرید: …»); the renewal's preview says all that comes with it (`GET …/renewal` `gifts`), and is what its checkout shows. A service without a plan is told only what every plan it may be renewed on brings. Null for none: no such offer, not early enough any more, `renewal_window` closed, or a renewal of it bought already. */
+  early_renewal: {
+    /** By when it is renewed to get all of them: the soonest of their ends (`renew_by` of each says it too). */
+    until: string
+    gifts: StoreGiftOffer[]
+  } | null
   /** How many devices may use it at once (its IP limit, raised by extra devices); 0 for no limit. */
   devices: number
   /** Whether extra traffic, extra time and extra devices («کاربر اضافه») can be bought for it now (`GET …/extras` gives the amounts and prices). All need the shop to sell them (at its prices or the plan's) and the service to be active or ended (not switched off by support, nor gone from its panel) and not a free test account. Traffic needs a quota and time not run out (a service whose traffic ran out runs again with it). Time needs a term and traffic not run out (a service whose time ran out starts again from its next connection). Devices need a device limit (an unlimited one takes none), neither time nor traffic run out (a renewal then would replace the period they are for at once), and a server whose panel enforces the limit. On a server that sells fixed packages traffic and devices are never sold, and time only where its panel adds days. In an agent's shop, traffic also needs the agent's bot to have traffic left to sell. */
@@ -10039,12 +11354,18 @@ export interface StoreSubscription {
     time: boolean
     devices: boolean
   }
-  /** Its link can be changed now (`POST …/rotate-link`): it is active and its server can rotate links. */
+  /** Its link can be changed now (`POST …/rotate-link`): it is active and its server can rotate links (and, `metered`, it is not switched off for the wallet). */
   link_rotation: boolean
   /** A renewal's traffic queued after the current period. Null while none waits for the period's end: nothing renewed ahead, or a renewal whose traffic counted at once (the shop carries unused traffic over, `reset_traffic`, or unlimited traffic) — its device limit may still wait (`next_devices`). */
   next_period: StoreNextPeriod | null
   /** A renewal's device limit queued after the current period: a running service renewed by `extend` or `reset_traffic` keeps the devices it has (extra devices bought included) until the period in use ends, and has the renewal's from then. Null while the limit stays as `devices` says. */
   next_devices: NextDevices | null
+  /** «پرداخت به ازای مصرف»: the wallet pays the traffic it uses, per GB (`meter`) — sold on a `usage` plan (PlanBilling). It has no traffic limit and no end (`traffic.limit_bytes` and `term.duration_hours` 0: show `meter` in their place), is switched off on its panel while the wallet cannot pay for it and on again after a top-up, and is never renewed, given extras or handed to another customer: `renewable`, `picks_plan`, `plan_change`, `auto_renew.offered` and `extras` are false for it. Its customer may delete it themselves (`deletable`, `POST …/delete`). */
+  metered: boolean
+  /** A `metered` service's meter: its state, what it used and cost, its price per GB; null for any other service. */
+  meter: StoreServiceMeter | null
+  /** Whether the customer may delete it now (`POST …/delete`, «🗑 حذف سرویس»): it is `metered` and no order of it is open (unpaid, being delivered, or failed and waiting for a retry). Always false for any other service — support deletes those. */
+  deletable: boolean
   /** Whether it is connected. Only set right after the panel was read (`POST …/refresh`) and still has it; null otherwise. */
   presence: {
     /** Connected right now; null when the panel cannot tell. */
@@ -10064,6 +11385,36 @@ export interface StoreServiceTraffic {
   used_bytes: number
   /** Null when unlimited. */
   remaining_bytes: number | null
+}
+
+/** «پرداخت به ازای مصرف»: the meter of a service the wallet pays as it is used, as the shop last read its panel (`synced_at`; it reads them every minute by default). Each GB it uses is charged to the wallet at `gb_price` — a line of its own in the wallet's history («مصرف سرویس …») every so often, never refused: what is used between two reads may take the wallet below zero, a debt the next top-up pays. Amounts are Toman, shown as every price is (`price_display`). */
+export interface StoreServiceMeter {
+  /** `running` («روشن») — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off on its panel as the wallet pays for it no more: a top-up of at least `resume_amount` switches it on again within a minute or so; `paused` («موقتا خاموش») — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — it is switched on again by itself, nothing for the customer to do (no top-up helps); `disabled` («غیرفعال») — switched off by support (`status` `disabled`), whatever the wallet. `status` says first whether the service is still on its panel at all. */
+  state: 'running' | 'off_for_balance' | 'paused' | 'disabled'
+  /** «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used_bytes`) may differ: it may start afresh, and what it read before the service was made is not this service's. */
+  used_bytes: number
+  /** Of `used_bytes`, what is not charged yet: it waits for the next charge (at least the shop's least charge, or a day after the last), and less than a Toman of it stays for the one after. */
+  unbilled_bytes: number
+  /** «هزینه تا الان»: the Toman charged to the wallet for it in all. */
+  spent: string
+  /** «قیمت هر گیگابایت»: what each GB it uses is charged now, in Toman — its plan's price per GB as last worked out (for a plan priced in another currency, kept as it was while the rate is not usable), else what it was last charged at; null when neither is known (nothing is charged then). */
+  gb_price: string | null
+  /** Its last charge to the wallet; null for none yet. */
+  last_charge: {
+    /** Toman. */
+    amount: string
+    /** The traffic it charged for. */
+    bytes: number
+    at: string | null
+  } | null
+  /** Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. */
+  off_at: string | null
+  /** About how much more traffic the wallet pays for at `gb_price` before the service is switched off (what the customer's wallet can pay above where the shop stops it, less what all their metered services used and it has not paid yet, at `gb_price`), in bytes; 0 when it pays for none (or `gb_price` is null). The customer's other metered services draw on the same wallet. */
+  covered_bytes: number
+  /** The wallet pays for less of it than the shop warns at («یادآوری کم شدن موجودی»: so many GB at `gb_price`) — what the bot's low-balance reminder says: show a warning to top up before it goes off. False for one not `running`, and while the shop warns of none. */
+  low: boolean
+  /** While it is `off_for_balance`: the least top-up, in whole Toman, that switches it on again by itself («با شارژ دست‌کم … خودکار روشن می‌شود») — what takes the wallet past where the shop stops it by its least charge; null in every other state. */
+  resume_amount: string | null
 }
 
 /** A service's term: its length, when it started and when it ends, or that it waits for the first connection. */
@@ -10151,8 +11502,16 @@ export interface StorePayment {
   held: boolean
   /** An online payment whose page closed without its gateway ever being asked what came of it (its `note` says so): a gateway that answers only with what the customer's return from its page names (BitPay.ir), and none came. It is no word that nothing was paid: tell the customer the gateway was not asked (not that no payment was made), and send one who paid to support rather than pay again. False otherwise — and once a return from its page, or support, named something on it since, asked about or not yet. */
   unasked: boolean
+  /** Its money went to the customer's wallet instead of its order (its `note` says why): paid after the order had closed — paid another way, cancelled or left unpaid —, a renewal not delivered (`not_renewed`), or an order refused at its delivery: no longer a first purchase, or its service handed to another customer. Nothing was delivered for it; the wallet holds the money. */
+  to_wallet: boolean
+  /** A renewal not delivered because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it (`replaces` of the preview): its order is cancelled and its money is in the wallet (`to_wallet`). Offer to renew again: the new checkout shows what it would replace. */
+  not_renewed: boolean
   /** An online payment still waiting on its gateway (`pending`), while its page takes money: where to pay it, as the checkout gave it. Null for any other payment, once `expires_at` has passed, for one held for support (`POST /payments/{id}/check` says so): its order is paid no more meanwhile, and for one its checkout would not offer again — opened in the other mode, test or live, than its method is in now, or under another credential. */
   link: StorePayLink | null
+  /** The currency its gateway was asked in when not Toman; null for Toman. `amount` is the order's Toman. */
+  currency: CurrencyCode | null
+  /** What its gateway was asked in `currency`; null for Toman. */
+  currency_amount: string | null
 }
 
 /** An online gateway's page to pay a payment on: the customer pays there, and the gateway tells the shop by itself. */
@@ -10178,6 +11537,10 @@ export interface StorePayLink {
     /** The card's bank, as the gateway gave it; null when it gave none. */
     bank: string | null
   } | null
+  /** The currency the gateway asks on its page when it is not Toman (NOWPayments: USD); null for Toman. `amount` stays the order's Toman. */
+  currency: CurrencyCode | null
+  /** What the gateway asks in `currency`: the order's exact price in it, or its Toman converted; null for Toman. */
+  currency_amount: string | null
 }
 
 /** One of the customer's orders: what it was for, its status, and its payments (newest first). */
@@ -10205,7 +11568,7 @@ export interface StoreOrder {
   server: NamedRef | null
   /** The service it is about, by its panel name (for a renewal or extras from the start, for a purchase once delivered); null for none, or once the service is deleted. */
   subscription: NamedRef | null
-  /** The traffic it adds, in bytes: a service's extra traffic, a built service's traffic, or an agent's traffic for their bot (`traffic` orders); null otherwise. */
+  /** The traffic it adds, in bytes: a service's extra traffic, a built service's traffic, or an agent's traffic for their bot (`traffic` orders); the traffic a `usage` order charges for; null otherwise. */
   traffic_bytes: number | null
   /** The extra days it adds to its service, or a built service's term; null otherwise. */
   days: number | null
@@ -10214,6 +11577,59 @@ export interface StoreOrder {
   /** An unpaid (`pending`) order's deadline: if nothing changes it by then, it is dropped (the shop's «مهلت سفارش پرداخت‌نشده», counted from its last change, or a discount code's hold), at most the shop's housekeeping interval later. Show it with the payment while it is within a day («⏳ مهلت پرداخت: تا ساعت ۱۴:۳۰», «… تا فردا ساعت ۱۴:۳۰»). Null for any other order, once it is past (the housekeeping drops the order at its next run), and for one nothing drops meanwhile: one of its payments may still settle (a receipt in review, a transfer taken in support's private chat, a bank deposit or an online payment held for support, money in at its gateway, or an online page the shop still asks its gateway about — open, closed within the shop's «پرسیدن پس از بسته شدن صفحه», or still pending with its last ask due). */
   pay_until: string | null
   payments: StorePayment[]
+  /** What it comes to in currencies other than Toman where its price is written exactly in them (a plan's own currency and fixed prices, an extras list's or the builder's currency), by code (`USD`, `USDT`…), after the same discounts: a payment method in one of them asks exactly that (`StorePaymentMethod.currency`). Empty for none. */
+  priced: Record<string, string>
+  /** The gifts it was promised as it was made («هدیه همراه خرید») and what became of each; they are not in `traffic_bytes`, `days` or `devices`. Empty for none. */
+  gifts: StoreOrderGift[]
+  /** The order whose gift it is: a free service that came with another purchase or renewal is an order of its own (`pricing` `gift`), named by that order's gift (`StoreOrderGift.order_id`). Null for any other order, a prize or a gift code's among them. */
+  gift_of: number | null
+}
+
+/** A gift an order was promised, and what became of it. Fixed as the order was made: an offer changed or ended since changes none. A lucky box is one gift without a `kind` until it is drawn, as the order is delivered. */
+export interface StoreOrderGift {
+  id: number
+  offer_name: string
+  mode: GiftMode
+  /** Null for a lucky box not drawn yet: `options` says what it may be. */
+  kind: GiftKind | null
+  /** It in words: «۵ روز زمان اضافه»; a lucky box not drawn yet: «یکی از این‌ها: …». */
+  words: string
+  /** Days, devices, Toman (`wallet`), or a `code`'s Toman — its percent with `percent`. Null for traffic (`traffic_gb`), a service and a box not drawn. */
+  amount: string | null
+  /** The traffic of a `traffic` gift, in GB; null for another kind. */
+  traffic_gb: number | null
+  /** A `code`'s `amount` is a percent. */
+  percent: boolean
+  /** The most Toman a percent `code` takes off; null for no limit, and for another kind. */
+  max_amount: string | null
+  /** A free `service`'s plan, by its name as it was promised. */
+  plan_name: string | null
+  /** How many days a `code` is good for, from when it is given. */
+  code_days: number | null
+  /** A `code` for the first purchase of a friend of the customer's; false: for their own next order. */
+  for_friend: boolean
+  /** What a lucky box not drawn yet may be, in words; empty for any other gift. */
+  options: string[]
+  /** `promised` until the order's delivery begins; `due` from then until it is given (an order whose delivery failed and waits for support, a free service whose server does not answer yet: it is tried again by itself); then `given`, or `void` with its `reason`; `taken_back` once the order was refunded. */
+  status: OrderGiftStatus
+  /** Why it was not given, in words for the customer; null unless `void`. */
+  reason: string | null
+  given_at: string | null
+  /** The discount code it gave, to show and copy (`GET /discount-codes` lists those still good); null for none yet, and once that code is deleted. */
+  code: string | null
+  /** When that code stops working. */
+  code_ends_at: string | null
+  /** Whether an order was paid with that code (one refunded since gives its use back): it is good once, so there is nothing left to copy. False for no code. */
+  code_used: boolean
+  /** A free service's own order (`GET /orders/{id}`); null for none yet, and for another kind. */
+  order_id: number | null
+  /** Of a `choice` offer: the offer and the gift it was (`StoreGiftOffer.offer_id`, `StoreGift.id`), to pick the same again as the order is bought again. Null for any other offer's, and once the owner deleted either. */
+  pick: {
+    offer_id: number
+    gift_id: number
+  } | null
+  /** The free service, by its panel name, once delivered (`GET /subscriptions/{id}`). */
+  subscription: NamedRef | null
 }
 
 export interface StoreOrdersResponse {
@@ -10236,6 +11652,10 @@ export interface StorePaymentMethod {
   min_amount: string | null
   /** The most amount to pay it takes, in Toman; null for no most. An order outside the bounds is a 422 on `method_id`. */
   max_amount: string | null
+  /** The currency it asks in: IRT (Toman) for every method but a foreign gateway's (NOWPayments: USD). Shown beside its button so the customer knows what they will pay in. */
+  currency: CurrencyCode
+  /** With `amount` asked and a currency other than Toman: what it would ask for that Toman, at the currency's rate without the owner's markup (or the method's own), rounded up to the currency's decimals. An order priced exactly in its currency (`priced` of the quote) asks that instead. Null for Toman or without `amount`. */
+  currency_amount: string | null
 }
 
 export interface StorePaymentMethodsResponse {
@@ -10253,10 +11673,16 @@ export interface StoreOrderRequest {
   method_id: number
   name_mode?: StoreNameModeInput
   client_name?: StoreClientNameInput
+  /** The gifts the customer picked where an offer lets them choose one (`mode` `choice`), by their ids (`StoreGift.id`), one of each offer, each given at the order's location (`StoreGift.location_ids`). An offer with none picked gives the first it has there: a website that knows of no gifts sends nothing. A 422 on `gift_picks` for an id that is no gift to pick for this order, or two of one offer. Repeat a request with the picks it was first sent with, even once their offer is gone: with others, its order is the answer all the same when it is paid or closed; while it may still be paid, a 422 on `idempotency_key` — a new key then finds that same unpaid order and gives it the new picks. */
+  gift_picks?: number[]
+  /** The `gifts_key` of the gifts the website showed for this order: the location's (`GET /plans`), the preview's of a renewal, or — with a discount code — its quote's. Sent, the order is made with those gifts alone: when it would get others now — an offer ended, changed, began or was used up since the page was drawn — it is a 409 on `expected_gifts` in words to show («هدیه‌های این سفارش عوض شده است؛ دوباره ببینید و ادامه دهید.»), with nothing ordered or charged: read them again, show them, and send the order under a new `Idempotency-Key`. Send it when there are no gifts too (`gifts` empty). Blank, null or left out, the order gets what holds at that moment. A request repeated with its key returns its order, whatever holds now — but while that order may still be paid and keeps other gifts than these (a later checkout found it and changed them), it is the same 409. */
+  expected_gifts?: string | null
   /** A discount code the customer typed (any case, Persian digits accepted), applied after the automatic discount. A 422 on `discount_code` when it does not apply to this order. Blank, null or left out for none. Each code that does not apply uses one of the customer's 20 tries an hour (then a 429). A repeated request with the same key returns its order, whatever the code says now. */
   discount_code?: string | null
   /** The amount the website showed the customer for this order, in Toman: its quote's `amount` (or the price it showed: a plan's or an extra's `offer_price`, a renewal's `price`) as the API gave it, "120000.00" (whole Toman as a JSON number, or with Persian digits and separators, is read too). Sent, the order is paid at that amount alone: when it costs another now — a sale ended, a first purchase paid elsewhere, a discount gone or a day of extra devices passed since the page was drawn — it is a 409 on `expected_amount` saying the price now («قیمت این سفارش تغییر کرده و الان ۱۲۰٬۰۰۰ تومان است؛ اگر هنوز می‌خواهید، دوباره پرداخت کنید.»), with nothing ordered or charged: show the new price and let the customer pay again. A request repeated with its `Idempotency-Key` is held to the amount of the order that key made while it is still to be paid (once paid or closed, it is answered as it stands). A 422 on `expected_amount` for an amount that is no whole Toman. Blank, null or left out: paid at the price of the moment. */
   expected_amount?: AmountInput | null
+  /** Required for a `usage` plan («پرداخت به ازای مصرف»), ignored for a plan by the term: the price per GB the website showed the customer, in Toman — the plan's `gb_price` as the API gave it, "5000.00" (read as `expected_amount` is). Such a plan has no price to pay beyond its creation fee, no quota and no end; a website that does not know the kind would sell it as free and unlimited while the customer's wallet pays for every GB, so without this field it is a 422 on `expected_gb_price`, with nothing ordered. Another price per GB now is a 422 on it too, saying the price now («قیمت هر گیگابایت این پلن تغییر کرده و الان ۶٬۰۰۰ تومان است؛ پلن را دوباره ببینید و اگر هنوز می‌خواهید، دوباره سفارش دهید.»): read the plan again, show its new price and let the customer order again. A request repeated with its `Idempotency-Key` once its order was paid or closed is answered as it stands, whatever the price per GB is now. */
+  expected_gb_price?: AmountInput | null
 }
 
 /** How the new service is named on its panel: `sequential` (left out: the default) by the shop's pattern; `random`, a name drawn now; `custom`, `client_name`. Only a way `shop.name_modes` of `GET /` offers; another is a 422 on `name_mode`. A random name is worked out from the `Idempotency-Key`, so two requests sent with one key at once ask the same; a request repeated with its key asks the name its order was made with, and is not refused for what took that name since. */
@@ -10294,6 +11720,31 @@ export interface StoreQuote {
   discounts: DiscountLine[]
   /** Toman left to pay, never below zero; 0 means free. */
   amount: string
+  /** What it comes to in currencies other than Toman where its price is written exactly in them (a plan's own currency and fixed prices, an extras list's or the builder's currency), by code (`USD`, `USDT`…), after the same discounts: a payment method in one of them asks exactly that (`StorePaymentMethod.currency`). Empty for none. */
+  priced: Record<string, string>
+  /** The gifts that come with it at `amount` («هدیه همراه خرید»): show these in place of the catalogue's or the preview's, a gift of a percent of what is paid following the code. For a purchase with no `server_id`, those of all the plan's locations (`location_ids`). Always empty for an extra and a package built. */
+  gifts: StoreGiftOffer[]
+  /** What names those gifts: `expected_gifts` of the order paid at this quote. Null for an extra, and for a purchase with no `server_id` whose locations do not all give the same (name one). */
+  gifts_key: string | null
+}
+
+/** A discount code an order's gift gave the customer. */
+export interface StoreOwnCode {
+  code: string
+  /** What it takes off, in the customer's words: «۲۰٪ تا سقف ۵۰٬۰۰۰ تومان», «۱۰٬۰۰۰ تومان». */
+  words: string
+  type: DiscountType
+  /** Its percent, or its Toman (`fixed`); null for a `free` one. */
+  value: string | null
+  /** The most Toman a percent code takes off; null for no limit. */
+  max_discount: string | null
+  /** It is for the first purchase of a friend of the customer's, not for them. */
+  for_friend: boolean
+  ends_at: string | null
+}
+
+export interface StoreOwnCodesResponse {
+  codes: StoreOwnCode[]
 }
 
 export interface StoreDiscountQuoteResponse {
@@ -10316,6 +11767,8 @@ export interface StoreCustomServices {
   devices: number
   /** The servers a service may be built on now, in order; empty while nothing is offered. */
   servers: NamedRef[]
+  /** Why nothing is `offered` now when that is the builder's currency (its rate not usable), in the customer's words; null otherwise. A build past the most at the rate now is refused by its quote (`422`), the builder still offered. */
+  paused: string | null
 }
 
 /** One quantity of a built service. Any whole amount from `min` to `max` may be chosen; it is priced whole at the `price` of the last tier whose `from` it reaches (50 with tiers from 1 at 3000 and from 50 at 2500 costs 50 × 2500). The tiers start at `min`: none prices an amount outside the bounds. */
@@ -10359,6 +11812,8 @@ export interface StoreCustomQuoteResponse {
     discounts: DiscountLine[]
     /** Toman left to pay, never below zero; 0 means free. */
     amount: string
+    /** What it comes to in currencies other than Toman where its price is written exactly in them (a plan's own currency and fixed prices, an extras list's or the builder's currency), by code (`USD`, `USDT`…), after the same discounts: a payment method in one of them asks exactly that (`StorePaymentMethod.currency`). Empty for none. */
+    priced: Record<string, string>
   }
 }
 
@@ -10380,13 +11835,13 @@ export interface StoreCustomOrderRequest {
   expected_amount?: AmountInput | null
 }
 
-/** A service's renewal: the payment method, the plan (or a package built) for a service without one, and the renewal method. */
+/** A service's renewal: the payment method, the plan (its own, another while `plan_change`, or — for a service without one — a plan picked or a package built), the renewal method, and what the preview showed it replaces (`expected_replaces`). */
 export interface StoreRenewalRequest {
   /** A payment method for renewals (`GET /payment-methods?for=renewal`). */
   method_id: number
-  /** How the renewal adds its plan, one of the preview's `methods`; left out, the first of them. One the shop does not offer is a 422 on `method`. With an `Idempotency-Key`, a retry by another method than the key's order is a 422 on `idempotency_key`. */
+  /** How the renewal adds its plan, one of the preview's `methods`; left out, the first of them. One the shop does not offer is a 422 on `method`. A request repeated with its `Idempotency-Key` by another method than the key's order is a 422 on `idempotency_key` while that order may still be paid; once paid, that order is the answer. */
   method?: RenewalMethod
-  /** For a service without a plan (`picks_plan`): the plan to renew it on, one of `GET …/renewal-plans` (a 422 on `plan_id` when missing or not among them); it becomes the service's plan. For a service with its own plan it may be left out; sent, it must be that plan (a 422 on `plan_id` otherwise), so a page drawn before the service's first renewal never pays for a plan it did not show. With an `Idempotency-Key`, a retry naming another plan than the key's order is a 422 on `idempotency_key`. */
+  /** For a service without a plan (`picks_plan`): the plan to renew it on, one of `GET …/renewal-plans` (a 422 on `plan_id` when missing or not among them); it becomes the service's plan. For a service with its own plan it may be left out (its own plan); sent, it must be one of `GET …/renewal-plans` — its own, or, while `plan_change`, another plan on its server with the same inbounds, which becomes its plan once delivered — (a 422 on `plan_id` otherwise), so a page never pays for a plan it did not show. A request repeated with its `Idempotency-Key` naming another plan than the key's order is a 422 on `idempotency_key`; naming none, it returns that order. */
   plan_id?: number
   /** For a service without a plan, instead of `plan_id` while the builder is offered for it (`custom_services` of `GET …/renewal-plans`): the GB of a package the customer builds, within the bounds of `GET /custom-services`, with `days`. The renewal is priced by the builder's tiers, gives the builder's devices, and leaves the service without a plan. A 422 on `status` while the builder is not offered; on `gb` or `days` as the builder refuses them, or for a service renewed on its own plan; on `plan_id` sent with them. */
   gb?: WholeNumberInput
@@ -10396,6 +11851,12 @@ export interface StoreRenewalRequest {
   discount_code?: string | null
   /** The amount the website showed the customer for this order, in Toman: its quote's `amount` (or the price it showed: a plan's or an extra's `offer_price`, a renewal's `price`) as the API gave it, "120000.00" (whole Toman as a JSON number, or with Persian digits and separators, is read too). Sent, the order is paid at that amount alone: when it costs another now — a sale ended, a first purchase paid elsewhere, a discount gone or a day of extra devices passed since the page was drawn — it is a 409 on `expected_amount` saying the price now («قیمت این سفارش تغییر کرده و الان ۱۲۰٬۰۰۰ تومان است؛ اگر هنوز می‌خواهید، دوباره پرداخت کنید.»), with nothing ordered or charged: show the new price and let the customer pay again. A request repeated with its `Idempotency-Key` is held to the amount of the order that key made while it is still to be paid (once paid or closed, it is answered as it stands). A 422 on `expected_amount` for an amount that is no whole Toman. Blank, null or left out: paid at the price of the moment. */
   expected_amount?: AmountInput | null
+  /** The preview's `replaces.fingerprint`: required when the preview replaces renewals ahead (the customer was shown it), compared when sent — a 409 under `expected_replaces` when what would be replaced changed since (read the preview again and show it). Left out or blank while the preview replaces nothing: left out while it does, the renewal is that same 409, so a website that does not send it renews no service that has a renewal ahead. */
+  expected_replaces?: string
+  /** The gifts the customer picked where an offer lets them choose one (`mode` `choice`), by their ids (`StoreGift.id`), one of each offer, each given at the order's location (`StoreGift.location_ids`). An offer with none picked gives the first it has there: a website that knows of no gifts sends nothing. A 422 on `gift_picks` for an id that is no gift to pick for this order, or two of one offer. Repeat a request with the picks it was first sent with, even once their offer is gone: with others, its order is the answer all the same when it is paid or closed; while it may still be paid, a 422 on `idempotency_key` — a new key then finds that same unpaid order and gives it the new picks. */
+  gift_picks?: number[]
+  /** The `gifts_key` of the gifts the website showed for this order: the location's (`GET /plans`), the preview's of a renewal, or — with a discount code — its quote's. Sent, the order is made with those gifts alone: when it would get others now — an offer ended, changed, began or was used up since the page was drawn — it is a 409 on `expected_gifts` in words to show («هدیه‌های این سفارش عوض شده است؛ دوباره ببینید و ادامه دهید.»), with nothing ordered or charged: read them again, show them, and send the order under a new `Idempotency-Key`. Send it when there are no gifts too (`gifts` empty). Blank, null or left out, the order gets what holds at that moment. A request repeated with its key returns its order, whatever holds now — but while that order may still be paid and keeps other gifts than these (a later checkout found it and changed them), it is the same 409. */
+  expected_gifts?: string | null
 }
 
 /** Extra traffic for a service: how much, and the payment method. */
@@ -10443,6 +11904,8 @@ export interface StoreExtrasResponse {
     /** Extra devices (the IP limit); null when none can be bought now. Their prices are for the days left of the period in use (`days`), which they last. */
     devices: StoreExtraOffer | null
   }
+  /** Why the extras the shop sells are not offered now when that is their price list's currency (its rate not usable, or a price past the most at the rate now), in the customer's words; null otherwise — an extra that is simply not sold is `null` in `extras` with no word here. */
+  paused: string | null
 }
 
 /** What a service can buy of one extra: the preset amounts with their prices and, when there is a unit price, any amount within `custom`. Every price comes twice, as a plan's does: as the shop sets it (`price`) and as the customer's order is charged (`offer_price`: less their largest automatic discount, `discount`, as the bot's buttons show it; a discount code comes off that at checkout). Devices are priced for 30 days and charged for the days left of the period in use (`days`), which they last: every price here is already that share, rounded up to whole Toman. */
@@ -10461,6 +11924,8 @@ export interface StoreExtraOffer {
     price: string
     /** What the customer's order is charged for it, in Toman: `price` less their automatic discount (`discount`). The amount to show, and to send as `expected_amount` (with a discount code, the `amount` of `POST /discount-codes/check` instead). */
     offer_price: string
+    /** What it costs the customer (`offer_price`) in currencies other than Toman where its price is written exactly in them (the plan's own currency and fixed prices, an extras list's currency), by code, after the same discounts: a payment method in one of them asks exactly that. Empty for none. */
+    priced: Record<string, string>
   }[]
   /** Any amount in this range can be bought at `price` per unit (`offer_price` after the automatic discount); null when only the preset amounts are sold. */
   custom: {
@@ -10469,6 +11934,8 @@ export interface StoreExtraOffer {
   } | null
   /** For devices: the days their prices are charged for, which they last — what is left of the period in use (whole days, at least 1) until its end date, or until a renewal bought before then begins; its whole term while it waits for its first connection; or 30 for one that never ends. Null for traffic and time. */
   days: number | null
+  /** What a unit costs the customer (`offer_price`) — with no automatic discount, an amount typed comes to it times the amount, each currency rounded up to its decimals; under a discount the order takes the share off the whole and rounds once, so ask `POST /discount-codes/check` for a typed amount's exact sum —, in currencies other than Toman where its price is written exactly in them (the plan's own currency and fixed prices, an extras list's currency), by code, after the same discounts: a payment method in one of them asks exactly that. Empty for none. */
+  offer_priced: Record<string, string>
 }
 
 /** A wallet top-up: how much, and the payment method. */
@@ -10487,7 +11954,7 @@ export interface StoreReceiptRequest {
   note?: string
 }
 
-/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409). */
+/** The outcome of a checkout (a purchase, renewal, extra traffic, time or devices, or top-up). A checkout that paid nothing is a refusal instead: a method support blocked for this customer (a 422 on `method_id`, naming it, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`), a wallet short of the price (a 422 on `method_id`, saying how much is missing), a price another than the website showed (a 409 on `expected_amount`, saying the price now), an online gateway that would not open the payment (a 422 on `method_id`, in the customer's words; the order stays open), an order whose online payment is held for support (a 422 on `status`, naming the order), or an order paid or closed at the same moment elsewhere (a 409). */
 export interface StoreCheckout {
   /** `settled`: paid at once (by the wallet). The order is `fulfilled` (the service is in `subscription`) or `failed` (the money is taken and support will finish it; the order's internal notes are never shown). Also returned when a repeated request's order was paid since (by card or online too) and is finished: delivered, failed or `refunded`. `transfer`: transfer to the card in `transfer`, then upload the receipt (`POST /payments/{id}/receipt`); the payment waits for the receipt, or support has it — while `transfer.auto_confirmed`, the exact sum is approved by itself, the receipt only if it is not. `link`: pay on the online gateway's page in `link`; the gateway tells the shop by itself, and `POST /payments/{id}/check` asks it now. `processing`: paid, and the delivery is in progress. */
   outcome: 'settled' | 'transfer' | 'link' | 'processing'
@@ -10545,11 +12012,25 @@ export interface StorePaymentCheckResponse {
 
 /** A preview of a service's renewal: on its own plan (or, for a service without one, the plan picked — or the package built, `custom`), at its price today, by a renewal method among those the shop offers, and the service as the renewal would leave it by that method. It uses the last numbers read from the panel; the renewal itself reads the panel when it is paid. */
 export interface StoreRenewal {
+  /** What this renewal replaces: the renewals already bought whose period has not begun (`renewal_ahead`), dropped when this one is delivered — their days and traffic taken off, their money NOT given back. Null when none. Show it plainly before the customer pays, and send `fingerprint` as `expected_replaces` with the POST. `after` is the service with them dropped. */
+  replaces: {
+    count: number
+    /** The hours taken off the deadline. */
+    hours: number
+    /** `hours` in whole days, rounded up. */
+    days: number
+    /** The traffic taken off, in bytes (0 when they gave none, or replaced more than they gave). */
+    bytes: number
+    /** Their plans' names, oldest first (a package built: «سرویس دلخواه»). */
+    plans: string[]
+    /** What the POST's `expected_replaces` must say: what this preview replaces. */
+    fingerprint: string
+  } | null
   /** The method this preview — and `after` — is by: the one asked for (`method`), else the first the shop offers. */
   method: RenewalMethod
   /** The methods the shop offers, in this order; the price is the same by each. With more than one, let the customer pick and send it as `method` to the preview and the renewal; with one, there is nothing to pick. On a server that sells fixed packages it is `method` alone: the package is bought again whatever the method. */
   methods: RenewalMethod[]
-  /** The service's own plan, or the one picked (`plan_id`) for a service without one, which the renewal uses: what a renewal gives, as the catalogue says it (`StoreRenewalPlan` without the prices and the category). Null for a package built (`custom`). */
+  /** The plan the renewal uses — the service's own, or the one picked (`plan_id`): for a service without one, or another of its server while `plan_change`: what a renewal gives, as the catalogue says it (`StoreRenewalPlan` without the prices and the category). Null for a package built (`custom`). */
   plan: {
     id: number
     name: string
@@ -10566,6 +12047,9 @@ export interface StoreRenewal {
     duration_hours: number
     /** Devices at once the renewal gives; 0 for no limit — whatever the service has now, extra devices bought included. A running service renewed by `extend` or `reset_traffic` keeps its devices until the period in use ends, and has these from then; any other has them at once (one still waiting for its first connection with the extra devices bought for it on top). */
     devices: number
+    billing: PlanBilling
+    /** A `usage` plan's price per GB, in Toman: what the customer's wallet pays for each GB its service uses (its price is then a one-time creation fee). Null for a plan by the term. */
+    gb_price: string | null
   } | null
   /** The package a service without a plan is renewed with instead (`gb` and `days`): what it gives — its GB, its days and the builder's devices — and each quantity's price by the builder's tiers (`GET /custom-services`). Null for a renewal on a plan. */
   custom: {
@@ -10578,6 +12062,10 @@ export interface StoreRenewal {
     /** Toman: the days at their tier's rate. */
     days_price: string
   } | null
+  /** The gifts that come with it at `price` («هدیه همراه خرید»), the one picked by `gift_picks` marked. The days, traffic and devices of those surely the order's (`all`, and the picked one of a `choice` — never a lucky box's) are already in `after`; `plan` is what is paid for alone. An offer for early renewals («تمدید زودهنگام») is among them only while the period in use has days enough left and this renewal replaces none. Empty for none, and for a package built (`custom`). */
+  gifts: StoreGiftOffer[]
+  /** What names those gifts: send it as `expected_gifts` with the POST (with a discount code, its quote's instead). */
+  gifts_key: string
   /** What the renewal costs the customer, in Toman: the plan's agent price for an agent or a «همکار» group member, else its price — or the package's two prices added (only a sale of every plan reaches it, and a code limited to certain plans or categories never does) —, minus their largest automatic discount (`discounts`). A discount code is applied on top of this when paying (`discount_code`). */
   price: string
   /** The automatic discount in `price`: none, or one. */
@@ -10588,9 +12076,13 @@ export interface StoreRenewal {
     traffic: StoreServiceTraffic
     /** The current period, whose unused traffic expires when it ends; null when nothing expires. */
     next_period: StoreNextPeriod | null
+    /** Devices at once right after the renewal; 0 — unlimited. A limit that waits for the current period's end is `next_devices`. */
+    devices: number
     /** The renewal's device limit, when it waits for the current period's end; null when the service has it at once, or it is the one it has. */
     next_devices: NextDevices | null
   }
+  /** What the renewal comes to (`price` after `discounts`) in currencies other than Toman where its price is written exactly in them (the plan's own currency and fixed prices, an extras list's currency), by code, after the same discounts: a payment method in one of them asks exactly that. Empty for none. */
+  priced: Record<string, string>
 }
 
 export interface StoreRenewalResponse {
@@ -10601,6 +12093,12 @@ export interface StoreRenewalResponse {
 export interface StoreRenewalPlan {
   /** The `plan_id` to renew on (`…/renewal`). */
   id: number
+  /** Whether it is the service's own plan (listed first). */
+  current: boolean
+  /** The gifts a renewal on it brings now, at `renewal_price`, as its preview says them. Empty for none. */
+  gifts: StoreGiftOffer[]
+  /** What names those gifts (the preview's own `gifts_key`). */
+  gifts_key: string
   name: string
   description: string | null
   /** A note to show at checkout, as plain text the site must escape; null for none. */
@@ -10619,12 +12117,17 @@ export interface StoreRenewalPlan {
   duration_hours: number
   /** Devices at once once renewed on it; 0 for no limit. */
   devices: number
+  billing: PlanBilling
+  /** A `usage` plan's price per GB, in Toman: what the customer's wallet pays for each GB its service uses (its price is then a one-time creation fee). Null for a plan by the term. */
+  gb_price: string | null
   /** The category it is listed under, as `GET /plans` groups the catalogue; null for the group without a category (no category, or a switched-off one). The bot asks for the category first when the plans to pick are in more than one. */
   category_id: number | null
+  /** What a renewal on it costs today (`renewal_price`) in currencies other than Toman where its price is written exactly in them (the plan's own currency and fixed prices, an extras list's currency), by code, after the same discounts: a payment method in one of them asks exactly that. Empty for none. */
+  priced: Record<string, string>
 }
 
 export interface StoreRenewalPlansResponse {
-  /** In the catalogue's order: by category (`category_id`), as `GET /plans` groups them; empty while the service cannot be renewed now: not at all, not yet (its renewal window), or a renewal of it under way. */
+  /** The service's own plan first (`current`), then the rest in the catalogue's order: by category (`category_id`), as `GET /plans` groups them; empty while the service cannot be renewed now: not at all, not yet (its renewal window), or a renewal of it under way. */
   plans: StoreRenewalPlan[]
   /** Whether the service may be renewed instead with a package the customer builds («🛠 تمدید با سرویس دلخواه»): it has no plan, is no test account, may be renewed now (as `plans`), and the shop's builder is offered (`shop.custom_services` of `GET /`). Then send `gb` and `days` — within the bounds and tiers of `GET /custom-services` — to `…/renewal` in place of `plan_id`. */
   custom_services: boolean
@@ -10638,6 +12141,8 @@ export interface StoreWalletResponse {
   credit: string
   /** What the wallet can pay now: the balance plus the credit. Below zero while a debt is past the credit: nothing is paid from the wallet until top-ups cover the price. */
   spendable: string
+  /** Whether a «پرداخت به ازای مصرف» service (a plan whose `billing` is `usage`) bought now would be made switched off: `spendable` is at or below the balance the shop stops such services at (0 unless the shop set another). A creation fee paid from the wallet is not counted here. */
+  usage_starts_off: boolean
   /** «انتقال موجودی»: what the customer may send another customer of the shop now (`POST /wallet/transfer`), as the bot's «💸 انتقال موجودی» offers it; null while the shop offers none (off by default). Only the wallet's own balance is sent, never an agent's credit. */
   transfer: {
     /** The least one transfer moves. */
@@ -10648,7 +12153,7 @@ export interface StoreWalletResponse {
     daily_cap: string | null
     /** What the daily cap leaves this customer today; null without a cap. */
     left_today: string | null
-    /** The most they may send now: `max`, their balance (never below '0.00') and `left_today`, whichever is least. Below `min`, they can send nothing now. */
+    /** The most they may send now: `max`, their balance (never below '0.00') and `left_today`, whichever is least. The balance counts less what their metered services («پرداخت به ازای مصرف») used and are not charged for yet — charged as the transfer is made —, so it may be under `balance`. Below `min`, they can send nothing now. */
     most: string
   } | null
   /** The top-up limits, presets and random amounts, as the bot's «افزایش موجودی» offers them. `POST /wallet/top-up` accepts these amounts exactly as written here. */
@@ -10711,7 +12216,7 @@ export interface StoreGiftCodeResponse {
   /** What the code gave the customer. */
   gift: {
     kind: GiftCodeKind
-    /** What it gave, as the customer reads it: «۵۰٬۰۰۰ تومان شارژ کیف پول», «سرویس «یک‌ماهه»». */
+    /** What it gave, as the customer reads it — an amount in the shop's `price_display` (`GET /`): «۵۰٬۰۰۰ تومان شارژ کیف پول», «۵۰ هزار تومان شارژ کیف پول», «سرویس «یک‌ماهه»». */
     words: string
     /** The new wallet balance in Toman; null for a plan code. */
     balance: string | null
@@ -10757,7 +12262,7 @@ export interface StoreReferralResponse {
   rewards: number
 }
 
-/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support once its order had closed — an answer support must check (not to pay again; never one opened under a merchant code or key changed since, nor one its gateway gives the money back on), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), won the nightly draw («قرعه‌کشی شبانه»). Support: a message support wrote by hand («ارسال پیام»). */
+/** The kind of notice; one for each message the bot sends a customer on its own. Payments: approved (the service delivered or the wallet charged, or the delivery failed and support will finish it), an online payment that came in once its order had closed (its money put in the wallet), one held for support once its order had closed — an answer support must check (not to pay again; never one opened under a merchant code or key changed since, nor one its gateway gives the money back on), receipt rejected, order cancelled by support, payment refunded to the wallet, wallet top-up refunded, payment reminder. «انتقال موجودی»: money they sent another customer from their wallet (kept here whichever door they used; in Telegram only when they sent it from the website), money another customer sent them. Services: switched off, back on, deleted, moved (with its new link), given away by support («انتقال سرویس», to its previous owner) or received from another customer (to its new one), given days or traffic; reminders («یادآوری») of a service ending soon or running low on traffic; «پرداخت به ازای مصرف»: the wallet covering little more of a metered service's usage, the service switched off for the wallet, on again once topped up, and deleted after the shop's days switched off; auto-renewal («تمدید خودکار») done, short of money, or paid but not delivered. Referrals: a new customer joined through their link, a commission, a commission taken back (the wallet top-up that earned it refunded), a start gift («هدیه شروع», for the referrer or the new customer), a free service for invitations («جایزه دعوت»). Agency: request approved or rejected, agency changed or ended, the bot's traffic too low for an order, the agency ending in a few days, a month nearing its end below the monthly minimum, the bot's selling suspended or resumed, a renewal request approved (with the new end) or rejected. Account security: two-factor sign-in turned off (by support or by them) or on, a way in added or removed, a password set, another account merged into it, the second step locked after failed codes, emailed codes locked after failures (these go to every channel they have: Telegram and email). Tickets: support's answer, and closing. Rewards: moved up a loyalty tier («سطح وفاداری»), cashback earned («کش‌بک»), wallet credit or a discount code an order came with, given after the order's own message («هدیه همراه خرید»), won the nightly draw («قرعه‌کشی شبانه»), wallet credit or a free service won on the wheel and given later (the shop stopped half-way through the spin), a prize of the wheel or the draw that was being checked is not on their service after all, or one of the wheel's cut short could not be given. Support: a message support wrote by hand («ارسال پیام»). */
 export type StoreNoticeType =
   | 'payment_settled'
   | 'payment_credited'
@@ -10778,6 +12283,10 @@ export type StoreNoticeType =
   | 'service_granted'
   | 'expiry_reminder'
   | 'traffic_reminder'
+  | 'usage_low'
+  | 'usage_off'
+  | 'usage_on'
+  | 'usage_deleted'
   | 'auto_renewed'
   | 'auto_renew_short'
   | 'renewal_failed'
@@ -10809,7 +12318,10 @@ export type StoreNoticeType =
   | 'ticket_closed'
   | 'loyalty_tier_up'
   | 'cashback_earned'
+  | 'purchase_gifts'
   | 'lottery_won'
+  | 'wheel_won'
+  | 'prize_not_added'
   | 'support_message'
 
 /** A notification the bot sent the customer, with the same text as the Telegram message (sent, or that would have been sent). */
@@ -11035,7 +12547,7 @@ export type PanelWrite =
   | { method: 'POST'; path: '/system/update/check'; body: undefined; answer: UpdateResponse }
   /** Start updating to the newest release. A 422 on `version` when it is not the newest release or not newer than the running one; a 409 while an update is already running; a 422 naming what blocks a self-update. */
   | { method: 'POST'; path: '/system/update/start'; body: UpdateStartRequest; answer: UpdateResponse }
-  /** Run the update's next step. Does as much of the step as one request has time for: download the release and check its signature, unpack it, check the host, then install it in one request while every other request gets a 503 with `Retry-After`. A refusal is kept on the run (`run.error`). A 409 while another request is working on the update or a scheduled run does not finish in time; a 502 when GitHub does not answer. */
+  /** Run the update's next step. Does as much of the step as one request has time for: download the release and check its signature, unpack it, check the host, then install it while every other request gets a 503 with `Retry-After`. A long database upgrade takes several requests: the step stays `install` and the shop held until it is done, so call again while the run is under way. A refusal is kept on the run (`run.error`). A 409 while another request is working on the update or a scheduled run does not finish in time; a 502 when GitHub does not answer. */
   | { method: 'POST'; path: '/system/update/step'; body: undefined; answer: UpdateResponse }
   /** Cancel the update before installing starts (`run.cancel`). The downloaded and unpacked files are deleted. */
   | { method: 'POST'; path: '/system/update/cancel'; body: undefined; answer: UpdateResponse }
@@ -11049,6 +12561,8 @@ export type PanelWrite =
   | { method: 'POST'; path: '/servers/custom/trial'; body: CustomPanelTrialRequest; answer: CustomPanelTrialResponse }
   /** Send one read-only request of a «پنل سفارشی» draft to its panel — the sign-in, get or configs of a user, the list, the connection test, a package panel's packages, the shop's credit — and answer what came back as a test run's step: the editor maps fields from a real answer. None of the recipe's writes is sent; get, list, configs, test, packages and balance are a GET or a POST. */
   | { method: 'POST'; path: '/servers/custom/try'; body: CustomPanelTryRequest; answer: CustomPanelTryResponse }
+  /** «ساخت خودکار» of a «پنل سفارشی» recipe from the panel's API description (OpenAPI 3.0 / 3.1 or Swagger 2.0, JSON or YAML) — uploaded, or found at the panel's address —: the recipe built, each part as found, guessed, to confirm or missing, the address its paths are joined to, the shop's own connector when the panel is one, and the reads of the recipe tried on the panel. Nothing is saved, and no write is ever sent. */
+  | { method: 'POST'; path: '/servers/custom/detect'; body: CustomPanelDetectRequest; answer: CustomPanelDetectResponse }
   /** Update a server. */
   | { method: 'PUT'; path: `/servers/${number}`; body: ServerRequest; answer: ServerResponse }
   /** Delete a server. Only a server with no service on it, nor a move of services from or to it under way (409). */
@@ -11061,11 +12575,11 @@ export type PanelWrite =
   | { method: 'PATCH'; path: `/servers/${number}/inbounds/${number}`; body: InboundSellableRequest; answer: InboundsResponse }
   /** Save a server's test terms. A test already given keeps the terms it got. */
   | { method: 'PUT'; path: `/servers/${number}/test-account`; body: ServerTestAccountRequest; answer: ServerTestAccountResponse }
-  /** Give days and traffic to the services on a server. */
+  /** Give days and traffic to the services on a server. Repeated with the same `Idempotency-Key`, it answers the grant that key made, as it is now. */
   | { method: 'POST'; path: `/servers/${number}/grants`; body: ServerGrantRequest; answer: ServerGrantResponse }
   /** Apply a grant to the next few services. */
   | { method: 'POST'; path: `/servers/${number}/grants/${number}/run`; body: undefined; answer: ServerGrantResponse }
-  /** Stop a grant. Services already given it keep it. */
+  /** Stop a grant. Services already given it keep it. A 422 on `status` when it is no longer running. */
   | { method: 'POST'; path: `/servers/${number}/grants/${number}/cancel`; body: undefined; answer: ServerGrantResponse }
   /** Start moving the server's services, every shop's, to another server. It is queued; the page works it while open, the scheduler every minute by default («زمان‌بندی کارها»). The report group hears when it starts and ends. */
   | { method: 'POST'; path: `/servers/${number}/migrations`; body: ServerMigrationRequest; answer: ServerMigrationResponse }
@@ -11085,19 +12599,19 @@ export type PanelWrite =
   | { method: 'POST'; path: `/servers/${number}/leftovers/clean`; body: undefined; answer: ServerMigrationLeftoversResponse }
   /** Forget the old clients that moves of services left on the server's panel, for a panel that is gone for good. None is removed from it. */
   | { method: 'DELETE'; path: `/servers/${number}/leftovers`; body: undefined; answer: ServerMigrationLeftoversResponse }
-  /** Give days and traffic to running services. On every server, or only the agents' services, one customer group's, or one server's. */
+  /** Give days and traffic to running services. On every server, or only the agents' services, one customer group's, or one server's. Repeated with the same `Idempotency-Key`, it answers the gift that key made, as it is now. */
   | { method: 'POST'; path: '/mass-grants'; body: MassGrantRequest; answer: MassGrantResponse }
   /** Apply a mass gift for a few seconds. The screen keeps calling this while it is open. */
   | { method: 'POST'; path: `/mass-grants/${number}/run`; body: undefined; answer: MassGrantResponse }
-  /** Stop a mass gift. What was already given stays. */
+  /** Stop a mass gift. What was already given stays. A 422 on `status` when no part of it is running. */
   | { method: 'POST'; path: `/mass-grants/${number}/cancel`; body: undefined; answer: MassGrantResponse }
-  /** Pause a broadcast that is sending. */
+  /** Pause a broadcast that is sending. A 422 on `status` when it is not. */
   | { method: 'POST'; path: `/broadcasts/${number}/pause`; body: undefined; answer: BroadcastResponse }
-  /** Resume a paused broadcast. The scheduler continues sending it. */
+  /** Resume a paused broadcast. The scheduler continues sending it. A 422 on `status` when it is not paused. */
   | { method: 'POST'; path: `/broadcasts/${number}/resume`; body: undefined; answer: BroadcastResponse }
-  /** Cancel a broadcast. Messages already sent stay. */
+  /** Cancel a broadcast. Messages already sent stay. A 422 on `status` once it is over. */
   | { method: 'POST'; path: `/broadcasts/${number}/cancel`; body: undefined; answer: BroadcastResponse }
-  /** Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run. */
+  /** Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run. A 422 on `status` when no message of it is pinned, or while it is being unpinned already. */
   | { method: 'POST'; path: `/broadcasts/${number}/unpin`; body: undefined; answer: BroadcastResponse }
   /** Add a plan. */
   | { method: 'POST'; path: '/plans'; body: PlanRequest; answer: PlanResponse }
@@ -11105,13 +12619,13 @@ export type PanelWrite =
   | { method: 'POST'; path: '/plans/reorder'; body: ReorderRequest; answer: PlansResponse }
   /** Preview a bulk price change. Nothing is saved: returns each plan's prices before and after, and why a plan cannot take the change. A 422 lists every invalid field of the change at once. */
   | { method: 'POST'; path: '/plans/prices/preview'; body: PlanPricesRequest; answer: PlanPricesPreviewResponse }
-  /** Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan. */
+  /** Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, one only its rounding makes free, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan. */
   | { method: 'POST'; path: '/plans/prices'; body: PlanPricesChangeRequest; answer: PlansResponse }
   /** Update a plan. */
   | { method: 'PUT'; path: `/plans/${number}`; body: PlanRequest; answer: PlanResponse }
   /** Switch a plan on or off. */
   | { method: 'PATCH'; path: `/plans/${number}`; body: ActivationRequest; answer: PlanResponse }
-  /** Delete a plan. Only a plan no order or service was ever made with; otherwise a 409 (switch it off instead). */
+  /** Delete a plan. Only a plan no order or service was ever made with, and that no gift offer («هدیه همراه خرید») gives nor any order is still promised as a free service; otherwise a 409 whose message says why, naming the offer (switch the plan off instead). */
   | { method: 'DELETE'; path: `/plans/${number}`; body: undefined; answer: void }
   /** Duplicate a plan. The copy starts switched off. */
   | { method: 'POST'; path: `/plans/${number}/duplicate`; body: undefined; answer: PlanResponse }
@@ -11127,7 +12641,7 @@ export type PanelWrite =
   | { method: 'DELETE'; path: `/plans/categories/${number}`; body: undefined; answer: void }
   /** Ban or unban a customer. On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot can only be changed from a panel (403). A Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is banned by the owner alone: anyone else — one of the main bot's admins working its management with the owner's seat among them — is refused (403 `این حساب تلگرام مالک فروشگاه است و مسدود نمی‌شود.`). An agent's own account in their bot is banned by the agent or the owner alone: that bot's admins are refused (403 `این حساب نماینده صاحب این ربات است و مسدود نمی‌شود.`). */
   | { method: 'PATCH'; path: `/users/${number}`; body: UserStatusRequest; answer: UserResponse }
-  /** Make a customer a bot admin, or take the role back. An admin manages the shop from the bot's private chat («⚙️ مدیریت», /admin) with the owner's access in the main bot and the agent's in an agent's bot while the agency stands, can use /broadcast and the report group's buttons and, while the website lets admins in, its admin API. Taking the role (or a ban) ends their management at their next message. The role of a Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is changed by the owner alone: anyone else — one of the main bot's admins among them — is refused (403 `نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.`). */
+  /** Make a customer a bot admin, or take the role back. An admin manages the shop from the bot's private chat («⚙️ مدیریت», /admin) with the owner's access in the main bot and the agent's in an agent's bot while the agency stands, can use /broadcast and the report group's buttons and, while the website lets admins in, its admin API. Taking the role (or a ban) ends their management at their next message. The role of a Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is changed by the owner alone: anyone else — one of the main bot's admins among them — is refused (403 `نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.`). A role asked for in the very moment the account's Telegram account changes is a 409, nothing written: read the customer again. */
   | { method: 'PUT'; path: `/users/${number}/role`; body: UserRoleRequest; answer: UserResponse }
   /** Set a customer's personal discount («تخفیف اختصاصی»). It lasts until changed; 0 removes it. Logged with who set it. Panels only. An admin setting their own from the bot's management is a 403 (`قیمت‌های خودتان را نمی‌توانید عوض کنید؛ تخفیف اختصاصی و گروه «همکار» خودتان با مدیر دیگری است.`): another admin, or the owner, does it. */
   | { method: 'PUT'; path: `/users/${number}/discount`; body: UserDiscountRequest; answer: UserResponse }
@@ -11141,7 +12655,7 @@ export type PanelWrite =
   | { method: 'PUT'; path: `/users/${number}/phone-exempt`; body: UserPhoneExemptRequest; answer: UserResponse }
   /** Set this customer's rule on one payment method — `allow` (its allow list: offered it even while it is switched off, whatever their account's age), `block` (its block list: never offered it, a receipt for an open payment of it refused, none of theirs approved by itself) or null (neither: the method's own rules) —, with why (`note`; left out, a rule that stays the same keeps its note and who set it). A block makes their receipts for the method already in review support's to approve by hand, the block lifted later or not. With `expected_rule` (the rule the page showed), nothing changes when they are on another list, or none, now. Logged with who did it. Answers every method as `GET` does. A 403 for the admin's own account (nobody allows or blocks themselves); on the website's admin API, for an admin's or an agent's account, or the agent's own account in their bot (a panel's to change); for a Telegram account linked as the owner, by anyone but the owner. A 404 for a method of another shop, the wallet and «خارج از فروشگاه». A 422 on `rule`, on `note` over 255 characters, or on `expected_rule` (no rule, or no longer theirs: the message says where they are now). */
   | { method: 'PUT'; path: `/users/${number}/payment-methods/${number}`; body: UserPaymentMethodRequest; answer: UserPaymentMethodsResponse }
-  /** Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it. */
+  /** Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it. Repeated with the same `Idempotency-Key`, it answers what came of the first: the customer gets the message once. */
   | { method: 'POST'; path: `/users/${number}/message`; body: UserMessageRequest; answer: UserMessageResponse }
   /** Turn off a customer's two-factor sign-in on the website. For a customer who lost the phone it was on: afterwards the password alone signs them in. The customer is notified and the log records who did it. A 422 when it is not on. */
   | { method: 'POST'; path: `/users/${number}/two-factor/disable`; body: undefined; answer: CustomerAccountResponse }
@@ -11155,41 +12669,43 @@ export type PanelWrite =
   | { method: 'PUT'; path: `/customer-groups/${number}`; body: CustomerGroupRequest; answer: CustomerGroupSavedResponse }
   /** Delete a customer group. Its members just leave it. Its cashback rules are deleted with it. A 422 while a card-to-card card is shown to it alone (it would be shown to everyone): the message names the cards (the first three, the rest counted); give them another group, or none, first. */
   | { method: 'DELETE'; path: `/customer-groups/${number}`; body: undefined; answer: void }
-  /** Retry delivering a paid order whose delivery failed or stalled. */
+  /** Retry delivering a paid order whose delivery failed or stalled. A delivery that fails again is a 200 with the order still `failed` (`notes` says why). A 422 on `status` for an order that is not stuck, or that is being delivered at that moment. */
   | { method: 'POST'; path: `/orders/${number}/retry`; body: undefined; answer: OrderResponse }
-  /** Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review. */
+  /** Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review. A 422 on `status` when it is no longer unpaid, or on `note` over 300 characters. */
   | { method: 'POST'; path: `/orders/${number}/cancel`; body: NoteRequest; answer: OrderResponse }
+  /** Give an order's gift again («دوباره بده»): one still waiting, or one that could not be given (`OrderGift.retry`). A gift of any other status, or of an order not delivered, is refused, as is one nothing can give now: the message says why, and the gift stands as it did. */
+  | { method: 'POST'; path: `/orders/${number}/gifts/${number}/give`; body: undefined; answer: OrderResponse }
   /** Reject receipts waiting for review in bulk: the payments `ids` names, or `all` of them (the oldest 100 a request). */
   | { method: 'POST'; path: '/payments/dismiss'; body: DismissReceiptsRequest; answer: DismissReceiptsResponse }
   /** Approve a payment and deliver what it paid for. With a receipt in review, or by hand without one. */
-  | { method: 'POST'; path: `/payments/${number}/approve`; body: undefined; answer: PaymentResponse }
+  | { method: 'POST'; path: `/payments/${number}/approve`; body: PaymentApproveRequest | undefined; answer: PaymentResponse }
   /** Attach one of those deposits to this payment: Rikhtam sends it to the shop again, named for the payment, and it approves the payment when it covers its order's price — delivered, and the customer told, as by a bank SMS. The answer is the payment as it stands after, with Rikhtam's word (`message`) and its fee. */
   | { method: 'POST'; path: `/payments/${number}/rikhtam`; body: PaymentRikhtamRequest; answer: PaymentRikhtamAttachResponse }
-  /** Reject a receipt. */
+  /** Reject a receipt. The payment fails with the note, its order stays open to be paid again, and the customer is told. A 422 on `status` for a payment with no receipt in review (another decision came first), or on `note` over 300 characters. */
   | { method: 'POST'; path: `/payments/${number}/reject`; body: NoteRequest; answer: PaymentResponse }
-  /** Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review. */
-  | { method: 'POST'; path: `/payments/${number}/cancel`; body: NoteRequest; answer: PaymentResponse }
-  /** Remind the customer to pay. The answer says whether the reminder reached them. */
+  /** Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review. On an online payment held after its order closed (`held`, `cancelled` already) it is support's word that they settled it: nothing moves. A 422 on `status` when its state does not allow it (`actions.cancel`), or on `note` over 300 characters; a 409 on `status` when it is no longer in the `expected_status` sent, nothing changed. */
+  | { method: 'POST'; path: `/payments/${number}/cancel`; body: PaymentCancelRequest; answer: PaymentResponse }
+  /** Remind the customer to pay. The answer says whether the reminder reached them (`delivery`). Repeated with the same `Idempotency-Key`, it answers what came of the first, and nothing more is sent. A 422 on `status` when the payment no longer waits for the customer (`actions.remind`). */
   | { method: 'POST'; path: `/payments/${number}/remind`; body: undefined; answer: ReminderResponse }
   /** Ask an online payment's gateway what came of it, and act on its word: paid, the payment settles — its order delivered, or, the order closed, the money into the customer's wallet — and the customer is told; its page closed unpaid, the payment fails; still waiting, nothing changes. `state` says which. Nobody decides it by hand: only the gateway's word moves it. */
   | { method: 'POST'; path: `/payments/${number}/check`; body: undefined; answer: PaymentCheckResponse }
   /** Give an online payment's gateway the transaction id its own panel shows for this payment, for a customer who paid and never came back to the shop: it is kept on the payment and asked of the gateway as the customer's return would have been, and the gateway's answer acts as in `POST …/check` — paid (for this payment's amount and number only), it settles, into its order or, the order closed, the customer's wallet, and the customer is told. Nobody decides it by hand: only the gateway's word moves it — settled by it, the payment names who of support gave the id (`reviewer`), and the log says so. `asked` is true. */
   | { method: 'POST'; path: `/payments/${number}/transaction`; body: PaymentTransactionRequest; answer: PaymentCheckResponse }
-  /** Retry the delivery of what a paid payment bought. */
+  /** Retry the delivery of what a paid payment bought. As `POST /orders/{id}/retry`: a delivery that fails again is a 200 with the order still `failed`, and a payment whose order is not stuck a 422 on `status`. */
   | { method: 'POST'; path: `/payments/${number}/retry`; body: undefined; answer: PaymentResponse }
-  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are. */
+  /** Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; the gifts the order came with too — free services deleted, discount codes switched off, wallet credit taken out of the amount —, but what a code used took off, and a free service paid for since or handed to another customer (`PaymentRow.gifts` says which); in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. A 403 for an admin's own payment. With `refund_fingerprint`, a 409 on `status`, nothing refunded, once what the refund takes back or gives is no longer what the row showed (the order delivered since): read the payment again. The service's own refusals come as they are, nothing refunded: a 409 while another change to it is running, a 429 past the shop's panel operations (as `POST /subscriptions/{id}/sync`). */
   | { method: 'POST'; path: `/payments/${number}/refund`; body: RefundRequest; answer: PaymentResponse }
-  /** Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). */
+  /** Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). A service its panel no longer has comes back `deleted`. A 422 on `status` for a service gone from its panel already; a 502 under `panel` when the panel does not answer; a 429 with `Retry-After` past the shop's 60 panel operations a minute (the owner in the main shop is not counted). */
   | { method: 'POST'; path: `/subscriptions/${number}/sync`; body: undefined; answer: SubscriptionResponse }
-  /** Add days and traffic to a service, on top of what it has. */
+  /** Add days and traffic to a service, on top of what it has. Each request adds what it asks, so send an `Idempotency-Key`: repeated with it, the request answers the service as it is and adds nothing. A 422 on `status` for a service that can take none (`actions.extend`), one switched off on its panel, or — asked by anyone but the owner — in an agent's shop whose selling is suspended; on `days` or `traffic_gb` for an amount out of bounds or one the service does not take, on `traffic_gb` too when it is more than the agent has left; on `grant` for neither days nor traffic; on `note` over 300 characters. A 403 for a shop admin's own service. A 502 under `panel` when the panel fails it — or gave no answer and may have added it: look at the service before adding again (the same request repeated with its key is then a 409). A 409 while another change to the service is running. A 429 as `POST …/sync`. */
   | { method: 'POST'; path: `/subscriptions/${number}/extend`; body: SubscriptionExtensionRequest; answer: SubscriptionResponse }
-  /** Switch a service off on its panel. */
+  /** Switch a service off on its panel. The customer is notified, with the note. A 422 on `status` when it is not active, or on `note` over 300 characters; a 403 for a shop admin's own service; a 409 while another change to it is running; a 502 under `panel` when the panel fails it (its message says so when the switch may have been made all the same: asking again is safe); a 429 as `POST …/sync`. */
   | { method: 'POST'; path: `/subscriptions/${number}/disable`; body: NoteRequest; answer: SubscriptionResponse }
-  /** Switch a service back on. */
+  /** Switch a service back on. The customer is notified. For one support switched off (a 422 on `status` otherwise: an ended one needs a renewal); refused besides as `POST …/disable` is (403, 409, 429, 502). */
   | { method: 'POST'; path: `/subscriptions/${number}/enable`; body: undefined; answer: SubscriptionResponse }
-  /** Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened. */
+  /** Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened. A 422 on `server_id` for a target that can take no service (none chosen, full, switched off, selling fixed packages, kept from the shop by the owner), or on `status` for a service that cannot be moved, or left on a panel that answers (`leave_previous`); a 502 under `previous` or `target`, whichever panel failed — under `previous`, `leave_previous` moves it without that panel; a 403 for a shop admin's own service; a 409 while another change to it is running; a 429 as `POST …/sync`. */
   | { method: 'POST'; path: `/subscriptions/${number}/move`; body: SubscriptionMoveRequest; answer: SubscriptionResponse }
-  /** Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. */
+  /** Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A `refund_fingerprint` sent with nothing given back holds the delete to its quote too: the same 422 on `refund_amount` once it changed (a renewal paid since). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. A service the wallet pays as it is used («پرداخت به ازای مصرف», `metered`) has what it used last read from its panel and charged before it goes: a 422 on `status` while its panel does not answer then (it stays, metered still: «پنل الان در دسترس نیست؛ …»), on `leave_panel` for one whose client is still on its panel, and on `refund_amount` above 0 (no period to take a share of). A 422 on `status` too for `leave_panel` while the panel answers (the owner in the main shop may always). A 502 under `panel` when the panel fails the delete — the service stays; its message says so when the client may be gone all the same: asking again is safe —, a 409 while another change to the service is running, and a 429 as `POST …/sync`. */
   | { method: 'POST'; path: `/subscriptions/${number}/delete`; body: SubscriptionDeleteRequest; answer: void }
   /** Hand a service to another customer of the shop («انتقال سرویس»), found by their numeric Telegram id — support may whatever `transfer_enabled` says. The service keeps its link, term and traffic; its «تمدید خودکار» goes off; both customers are told in the bot — the new one, where its panel can change the link, that the previous one keeps it until they do; a renewal or an extra of it the previous customer left unpaid is cancelled, noted «سرویس این سفارش به حساب دیگری منتقل شد» (one whose receipt waits for review stays, and fails at its delivery), and the previous customer's message names them; the report group's «خریدها» topic hears of it; and its client on the panel takes the new customer's Telegram id and comment, its name unchanged (a panel that fails that is logged, and the transfer stands). A 422 on `status` for a free test account, a service gone from its panel, or one being changed on its panel right then (a delivery under way: try again in a moment); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the service's own customer, a banned account, or the admin themselves. A 403 for a shop admin's own service. */
   | { method: 'POST'; path: `/subscriptions/${number}/transfer`; body: SubscriptionTransferRequest; answer: SubscriptionResponse }
@@ -11253,7 +12769,7 @@ export type PanelWrite =
   | { method: 'PUT'; path: '/backups/auto'; body: BackupsAutoRequest; answer: BackupsResponse }
   /** Check a backup file to restore and describe it, before anything moves: made by this installation and unchanged, by this version or an older one, of this panel's scope (and shop). A 422 under `file` says why one is refused. The file waits under the token for 30 minutes. A file made before 0.11.0 (it holds each bot's webhook address with its secret) is the owner's and the agent's themselves alone: an admin working a bot's management with their seat is refused it (403 `این فایل پشتیبان پیش از نسخه 0.11.0 ساخته شده و رمز Webhook ربات‌ها در آن است؛ دریافت و بازگردانی‌اش فقط با خود مالک یا خود نماینده است.`). */
   | { method: 'POST'; path: '/backups/inspect'; body: BackupInspectRequest; answer: BackupInspectionResponse }
-  /** Restore the file an inspection kept, all of it or nothing — the state now kept first, to download (`kept`). A shop's restore touches its own rows alone and signs its customers out of its website and mini app; the whole installation's signs every shop's customers out. The panels' own sign-ins stay. The whole installation's keeps each bot's webhook secret as it is now (a bot deleted since comes back with none), and every restore keeps the webhook addresses it brings back without their secret. A file made before 0.11.0 is refused to an admin working a bot's management with its owner's or agent's seat, as at the inspection (403). */
+  /** Restore the file an inspection kept, all of it or nothing — the state now kept first, to download (`kept`). A shop's restore touches its own rows alone and signs its customers out of its website and mini app; the clients of its «پرداخت به ازای مصرف» services sold since the backup are removed from their panels, and with more of them now than the inspection's `warnings` said, it is refused (422 under `file`): inspect the file again; the whole installation's signs every shop's customers out. The panels' own sign-ins stay. The whole installation's keeps each bot's webhook secret as it is now (a bot deleted since comes back with none), and every restore keeps the webhook addresses it brings back without their secret. A file made before 0.11.0 is refused to an admin working a bot's management with its owner's or agent's seat, as at the inspection (403). */
   | { method: 'POST'; path: '/backups/restore'; body: BackupRestoreRequest; answer: BackupRestoreResponse }
   /** Disconnect the report group. The bot stays in the group. */
   | { method: 'DELETE'; path: '/bot/report-group'; body: undefined; answer: ReportGroupResponse }
@@ -11271,9 +12787,17 @@ export type PanelWrite =
   | { method: 'POST'; path: `/referrals/alerts/${number}/clear`; body: undefined; answer: void }
   /** Save the schedule. */
   | { method: 'PUT'; path: '/schedule'; body: ScheduleRequest; answer: ScheduleResponse }
+  /** Save any part of the settings: a currency's fields (only those sent), a global number, a source's form. Checked against the settings as they stand, every refusal at once under its field (`currencies.USDT.sources`, `currencies.USD.symbols.wallex`, `sources.tgju.base_url`, `threshold`…; `currencies` or `sources` that is no object under its own name; `max_age_hours` below twice the `update_rates` task's interval), nothing kept until all of it passes. Saved between two readings of the rates: a reading at it is waited for up to a minute, then a 409 (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`) with nothing kept. A manual rate is used at once. */
+  | { method: 'PATCH'; path: '/rates/settings'; body: RatesSettingsRequest; answer: RatesResponse }
+  /** «دریافت دوباره»: the rates read from their sources now, as the task reads them. A 409 while another reading is at it (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`). */
+  | { method: 'POST'; path: '/rates/refresh'; body: undefined; answer: RatesResponse }
+  /** «تست»: one source asked now, with its saved settings or the form values sent, for every currency of the catalog it reads (its symbols, the owner's where named) — its quotes in Toman, or its failure in the owner's words (`error`). Nothing is kept. A 422 on `source` for no such source, or the manual rate (`نرخ دستی را خودتان وارد می‌کنید و چیزی برای تست کردن ندارد.`); on `values.<field>` for a form value refused. */
+  | { method: 'POST'; path: '/rates/test'; body: RatesTestRequest; answer: RatesTestResponse }
+  /** «پذیرفتن»: the rate held (past the spike bound) or the first rate waiting accepted — the one the owner saw, `rate` as `held_rate` shows it, or the one a reading put there since when it is within `agreement` percent of it: that one, as it is now, becomes the live and the pricing rate, dated when it was read (or priced by its source, if earlier). A 409 on `rate` when a reading put one further than that there meanwhile (`نرخ پیشنهادی همین حالا عوض شد؛ صفحه را تازه کنید و نرخ تازه را ببینید.`), or no field while a reading is at it (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`); a 422 on `currency` for a currency switched off (`این ارز خاموش است؛ اول آن را در «نرخ ارز» روشن کنید.`) or with nothing to accept, on `rate` for one older than the owner's limit (`نرخ پیشنهادی قدیمی است؛ اول «دریافت دوباره» را بزنید.`). */
+  | { method: 'POST'; path: '/rates/accept'; body: RatesAcceptRequest; answer: RatesResponse }
   /** Save the agency program's settings. */
   | { method: 'PUT'; path: '/agency/settings'; body: AgencySettingsRequest; answer: AgencySettingsResponse }
-  /** Approve an agency request; the customer is notified. A request to become an agent (`kind` join) takes `AgencyTermsRequest`: the level and the starting credit, and the terms of selling — `expires_at` and `monthly_minimum`, the program's (`term_days`, `monthly_minimum`) while left out. A renewal (`kind` renewal) takes `AgencyRenewalRequest`: the agent's new end. */
+  /** Approve an agency request; the customer is notified. A request to become an agent (`kind` join) takes `AgencyTermsRequest`: the level and the starting credit, and the terms of selling — `expires_at` and `monthly_minimum`, the program's (`term_days`, `monthly_minimum`) while left out. A renewal (`kind` renewal) takes `AgencyRenewalRequest`: the agent's new end. A request to become an agent approved in the very moment its customer's Telegram account changes is a 409, the request still waiting. */
   | { method: 'POST'; path: `/agency/requests/${number}/approve`; body: AgencyApproveRequest; answer: AgencyRequestResponse }
   /** Reject an agency request — to become an agent, or a renewal. The customer is notified, with the note. */
   | { method: 'POST'; path: `/agency/requests/${number}/reject`; body: NoteRequest; answer: AgencyRequestResponse }
@@ -11329,14 +12853,20 @@ export type PanelWrite =
   | { method: 'PATCH'; path: `/tutorials/guides/${number}`; body: TutorialGuidePatchRequest; answer: TutorialGuideResponse }
   /** Delete a guide with its media; their files go once the deletion is saved. */
   | { method: 'DELETE'; path: `/tutorials/guides/${number}`; body: undefined; answer: void }
+  /** Copy a guide to a platform of the shop — its own too —, after that platform's guides: its steps, install links, import address, premium emoji and media in order. The copy is switched off (a draft customers do not see until it is switched on) and not featured. Without a `title` it keeps the guide's when that is free on the platform, else «… (کپی)», «… (کپی ۲)» and on up to «… (کپی ۹)» — picked as the copy is saved, by the database's comparison of titles, so two copies at once get different ones. A file on the host is copied (an agent's shop: all of them within its quota, else nothing is copied: a 422 on `file`); one only the shop's bot holds keeps its Telegram file id; one neither holds, or whose state could not be read, is left out (`left_out`). A 422 on `platform_id` (no platform of the shop), on `title` (1 to 64 characters, unique on the platform; no free name found), or on `status` once the platform has 30 guides. A 503 while the host's disk is nearly full. */
+  | { method: 'POST'; path: `/tutorials/guides/${number}/copy`; body: TutorialGuideCopyRequest; answer: TutorialGuideCopyResponse }
   /** Add a media item to a guide, after its others: a file as a form (`file`, with an optional `caption`), kept in the shop's own folder, or a link as JSON (`kind` link, its `url`, its button's `label`, a `caption`). A file's kind is told by its content: a JPEG, PNG or WebP picture is a `photo` (at most 10 MB), an MP4 a `video` and a GIF an `animation` (at most 50 MB each), any other file a `document` (at most 50 MB; an installer — apk, ipa, exe, msi, dmg, deb, AppImage —, an archive, a PDF; never a script or a page: php, phtml, phar, html, htm, xhtml, shtml, svg, js, mjs, cgi, pl, py, sh, bat or cmd). A picture is kept written again without its metadata (camera, location; its `size` what is kept); a video, a GIF and a document keep their bytes. A 422 on `file` for a form with no file, a file it refuses, one past its kind's most, one past what PHP takes on this host (`limits.upload_bytes`: «فایل بزرگ‌تر از حد مجاز سرور است.») or one that would take an agent's shop past its quota (`usage.quota`); on `kind` for a JSON body whose `kind` is not `link` (a file goes as a form); on `url` (an http or https address as TutorialMediaLinkRequest says), on `label` (at most 64 characters) or on `caption` (Telegram HTML as the bot texts take it, at most 1024 characters as shown); on `status` once the guide has 10 items. A 503 with no field while the file would leave the host's disk less than 200 MB free («فضای ذخیره سرور پر شده و فعلا فایلی پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.»), as an uploaded receipt's picture is refused then. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
   | { method: 'POST'; path: `/tutorials/guides/${number}/media`; body: TutorialMediaLinkRequest | TutorialMediaUploadRequest; answer: TutorialMediaResponse }
   /** Reorder a guide's media, by the ids of its own items (any other id is passed over). */
   | { method: 'POST'; path: `/tutorials/guides/${number}/media/reorder`; body: ReorderRequest; answer: TutorialGuideResponse }
-  /** Change a media item's caption, and a link's address and label. A 422 on `caption`, `url` or `label` as when adding it, and on `url` or `label` for a file, which has neither. */
+  /** Change a media item's caption, and a link's address and label. A 422 on `caption`, `url` or `label` as when adding it, and on `url` or `label` for a file, which has neither; on `status` when the item was deleted or replaced meanwhile. */
   | { method: 'PUT'; path: `/tutorials/media/${number}`; body: TutorialMediaRequest; answer: TutorialMediaResponse }
   /** Delete a media item; its file goes once the deletion is saved. */
   | { method: 'DELETE'; path: `/tutorials/media/${number}`; body: undefined; answer: void }
+  /** Replace a file item's file with another, as a form (`file`; a `caption` is ignored: the item keeps its own): a new item takes the old one's place — its caption, its place among the guide's media — and the old one is deleted, its file going once that is saved. A new id, so no cache keeps showing the old file. The file is judged as an upload is (`POST /tutorials/guides/{id}/media` says how), its kind following the new file; an agent's quota counts the old file as freed. A 422 on `file` for a link (it has no file: change its address), a form with no file or a file refused as an upload is; on `status` when the item was deleted meanwhile. A 503 while the host's disk is nearly full. */
+  | { method: 'POST'; path: `/tutorials/media/${number}/replace`; body: TutorialMediaUploadRequest; answer: TutorialMediaResponse }
+  /** In an agent's shop — the agent's own panel, or the owner's opened on it —: add the main shop's devices and guides it lacks — a device by name, a guide by title on its device, as «بازگرداندن پیش‌فرض‌ها» adds the defaults —, of the main shop's devices customers see (switched on, with a guide switched on) and their switched-on guides, switched on, after the shop's own. Nothing it has is changed, moved or deleted; what would pass the limits (20 devices, 30 guides a device) is left out. Each added guide's links are copied and its files on the host copied within the agent's quota (the rest left out: `no_room`); a file only the main bot holds is left out (`bot_only`: a Telegram file id is one bot's alone). A 422 on `status` in the main shop. */
+  | { method: 'POST'; path: '/tutorials/copy-main'; body: undefined; answer: TutorialCopyMainResponse }
   /** Update the website's settings. Only the fields sent change. The result is validated as a whole, and every refusal is returned at once under its field. */
   | { method: 'PATCH'; path: '/website'; body: WebsiteRequest; answer: WebsiteResponse }
   /** Make a new store key. The old base address stops working at once. */
@@ -11357,7 +12887,7 @@ export type PanelWrite =
   | { method: 'PATCH'; path: `/discount-codes/${number}`; body: DiscountSwitchRequest; answer: DiscountCodeResponse }
   /** Delete an unused discount code. A code with uses (orders made with it and not cancelled) is a 409: switch it off instead. */
   | { method: 'DELETE'; path: `/discount-codes/${number}`; body: undefined; answer: void }
-  /** Create a sale. Every refusal is returned at once, under its field. */
+  /** Create a sale. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the sale that key made, as it is now: never a second one. */
   | { method: 'POST'; path: '/sales'; body: SaleRequest; answer: SaleResponse }
   /** Update a sale. Send the whole form. */
   | { method: 'PUT'; path: `/sales/${number}`; body: SaleRequest; answer: SaleResponse }
@@ -11365,13 +12895,21 @@ export type PanelWrite =
   | { method: 'PATCH'; path: `/sales/${number}`; body: DiscountSwitchRequest; answer: SaleResponse }
   /** Delete a sale. Orders it discounted keep their discount lines. */
   | { method: 'DELETE'; path: `/sales/${number}`; body: undefined; answer: void }
-  /** Create a batch of gift codes. Every refusal is returned at once, under its field. */
+  /** Make an offer. Every refusal is returned at once, under its field (`items.2.amount` for the third gift's amount). Repeated with the same `Idempotency-Key`, it answers the offer that key made, as it is now: never a second one. */
+  | { method: 'POST'; path: '/purchase-gifts'; body: PurchaseGiftRequest; answer: PurchaseGiftResponse }
+  /** Update an offer. Send the whole form, each gift it keeps with its `id`; one left out is removed. Orders already made keep what they were promised. */
+  | { method: 'PUT'; path: `/purchase-gifts/${number}`; body: PurchaseGiftRequest; answer: PurchaseGiftResponse }
+  /** Switch an offer on or off. */
+  | { method: 'PATCH'; path: `/purchase-gifts/${number}`; body: PurchaseGiftSwitchRequest; answer: PurchaseGiftResponse }
+  /** Delete an offer. Orders it promised or gave gifts keep them as they are; the answer says how many. */
+  | { method: 'DELETE'; path: `/purchase-gifts/${number}`; body: undefined; answer: PurchaseGiftDeletedResponse }
+  /** Create a batch of gift codes. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the codes that key made (but for one deleted since): never a second batch. */
   | { method: 'POST'; path: '/gift-codes'; body: GiftCodeBatchRequest; answer: GiftCodeBatchResponse }
   /** Delete a batch's unredeemed codes, including expired ones. Redeemed codes stay, for the record. A 422 on `batch` when none is named. */
   | { method: 'POST'; path: '/gift-codes/discard'; body: GiftCodeDiscardRequest; answer: GiftCodesDeletedResponse }
   /** Delete an unredeemed gift code. A redeemed code stays (a 422 on `status`). */
   | { method: 'DELETE'; path: `/gift-codes/${number}`; body: undefined; answer: void }
-  /** Add a wheel slice. */
+  /** Add a wheel slice. Repeated with the same `Idempotency-Key`, it answers the slice that key made, as it is now: never a second one. */
   | { method: 'POST'; path: '/wheel/prizes'; body: WheelPrizeRequest; answer: WheelPrizeResponse }
   /** Reorder the wheel slices. */
   | { method: 'POST'; path: '/wheel/prizes/reorder'; body: ReorderRequest; answer: WheelPrizesResponse }
@@ -11387,7 +12925,7 @@ export type PanelWrite =
   | { method: 'PUT'; path: `/loyalty/tiers/${number}`; body: LoyaltyTierRequest; answer: LoyaltyTierResponse }
   /** Delete a loyalty tier. Its customers drop to the tier below; their past orders do not change. */
   | { method: 'DELETE'; path: `/loyalty/tiers/${number}`; body: undefined; answer: void }
-  /** Add a cashback rule. Every refusal is returned at once, under its field. */
+  /** Add a cashback rule. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the rule that key made, as it is now: never a second one. */
   | { method: 'POST'; path: '/cashback/rules'; body: CashbackRuleRequest; answer: CashbackRuleResponse }
   /** Update a cashback rule. */
   | { method: 'PUT'; path: `/cashback/rules/${number}`; body: CashbackRuleRequest; answer: CashbackRuleResponse }
@@ -11413,8 +12951,10 @@ export type PanelWrite =
   | { method: 'POST'; path: '/imports'; body: ImportBackupRequest; answer: ImportResponse }
   /** Start an import from the other bot's MySQL database, read once over this connection and only read. The connection is tried at once and kept encrypted until the database is read; a 422 under the field at fault says why it is refused (a field missing or malformed — every one at once —, `host` out of reach or the host without pdo_mysql, `username` and `password` refused, `database` unknown or not this user's), never repeating the password. Nothing is kept of a refused one. `migrator` and `import` are refused as for a backup file. */
   | { method: 'POST'; path: '/imports/database'; body: ImportDatabaseRequest; answer: ImportResponse }
-  /** An import under way (`reading`, `review`, `importing`) is cancelled: what it already wrote stays, and its uploaded file and the staged copy of the other bot's data are deleted. An ended one's record is deleted with its report; what it brought stays, and a later import still knows it. */
+  /** Delete an ended import's record with its report (`done`, `failed`, `cancelled`); what it brought stays, and a later import still knows it. A 422 under `import` while it is under way: `POST /imports/{id}/cancel` ends that one. */
   | { method: 'DELETE'; path: `/imports/${number}`; body: undefined; answer: void }
+  /** Cancel an import under way (`reading`, `review`, `importing`): what it already wrote stays, and its uploaded file and the staged copy of the other bot's data are deleted. Its record stays, with its report. A 422 under `import` when it has ended, by itself or by another cancel. */
+  | { method: 'POST'; path: `/imports/${number}/cancel`; body: undefined; answer: ImportResponse }
   /** One step of reading (`reading`) or writing (`importing`), about 15 seconds; the page calls it until the phase changes. Another step already on the import (another tab, `import:run`) leaves it as it stands and says so (`stepped` false): the page waits a moment before asking again. Data that is not the chosen bot's, or a backup file that cannot be read to its end, fails the import (`error` says why). */
   | { method: 'POST'; path: `/imports/${number}/continue`; body: undefined; answer: ImportStepResponse }
   /** Save the owner's choices in the review: where each panel's services go and what to bring. A 422 under `choices.…` says what is refused (a panel with services left without a choice, a server of another connector, adding a panel that cannot be added, a switch that is not a boolean); under `import`, an import not in review. */
@@ -11426,7 +12966,7 @@ export type PanelWrite =
 export type InstallWrite =
   /** Save the database settings. They are written to config.php only after the driver's probe connects. A blank secret means empty here, since nothing is stored yet. */
   | { method: 'POST'; path: '/database'; body: DatabaseRequest; answer: InstallStatus }
-  /** Create the shop's tables. Creates the tables missing from the database the previous step saved. */
+  /** Create the shop's tables. Creates the tables missing from the database the previous step saved, and finishes one an earlier request was cut short in. On a slow server one request makes some of them (`database.tables` is still false), so send it again. */
   | { method: 'POST'; path: '/tables'; body: undefined; answer: InstallStatus }
   /** Set the panel's login. */
   | { method: 'POST'; path: '/admin'; body: InstallAdminRequest; answer: InstallStatus }
@@ -11443,11 +12983,11 @@ export type StoreWrite =
   | { method: 'POST'; path: '/auth/telegram/authorize'; body: StoreTelegramAuthorizeRequest; answer: StoreAuthorizeResponse }
   /** Sign in with Telegram. Send the popup's id_token, or the redirect's code with the state from `POST /auth/telegram/authorize` and the verifier of its challenge. A signed-in customer's state, or a code and state brought back to another browser, signs nobody in. Signs in the shop's customer with that Telegram account, or registers a new customer as the bot does. A 401 when the proof does not hold; a 403 when banned; a 422 when Telegram sign-in is off or a field is missing; a 429 after too many failures from this address network (30 in 15 minutes); a 502 when Telegram cannot be reached. */
   | { method: 'POST'; path: '/auth/telegram'; body: StoreTelegramSignInRequest; answer: StoreSignInResponse }
-  /** Sign in with Google. Send the id_token Google Identity Services gave the page, with the nonce it was requested with. Signs in the customer with that Google account; else the customer with the email address Google vouches for (that account can sign in with Google from then on, and the customer is notified); else registers a new customer. Google vouches for an address only when `email_verified` is true and it is an @gmail.com or Google Workspace (`hd`) address; any other address is ignored. A 401 when the proof does not hold; a 403 when banned; a 409 when the address belongs to an account that cannot be linked this way (two-factor sign-in is on, or another Google account is linked): the customer signs in their usual way and adds Google from their account. A 422 when Google sign-in is off; a 429 after too many failures from this address network; a 502 when Google cannot be reached. */
+  /** Sign in with Google. Send the id_token Google Identity Services gave the page, with the nonce it was requested with. Signs in the customer with that Google account; else the customer with the email address Google vouches for (that account can sign in with Google from then on, and the customer is notified); else registers a new customer. Google vouches for an address only when `email_verified` is true and it is an @gmail.com or Google Workspace (`hd`) address; any other address is ignored. A 401 when the proof does not hold; a 403 when banned; a 409 when the address belongs to an account that cannot be linked this way (two-factor sign-in is on, another Google account is linked, or it holds a role in running the shop): the customer signs in their usual way and adds Google from their account. A 422 when Google sign-in is off; a 429 after too many failures from this address network; a 502 when Google cannot be reached. */
   | { method: 'POST'; path: '/auth/google'; body: StoreGoogleSignInRequest; answer: StoreSignInResponse }
   /** Sign up with an email. Emails a six-digit code to the address (finish with `POST /auth/register/verify`); if the address already has an account, the email says so instead. The answer is the same either way. Asking again sends a new code that replaces the last one. A 422 when email sign-up is off or a field (the captcha included) is invalid. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent. A 503 when the shop sends no email, the shop's or the installation's email budget is spent (60 an hour and 300 a day per shop), or the captcha could not be checked. */
   | { method: 'POST'; path: '/auth/register'; body: StoreRegisterRequest; answer: StoreCodeSentResponse }
-  /** Finish signing up with the emailed code. Creates the account and signs it in; the referrer, if any, is notified. A 409 when the address got an account meanwhile; a 422 when the code is wrong, expired, used or tried five times (or email sign-up is off); a 429 after too many failures, or when the address's budget of wrong codes is spent (10 an hour, 20 a day, each counted before it is checked). */
+  /** Finish signing up with the emailed code. Creates the account and signs it in; the referrer, if any, is notified. When the address's sign-ups were sent with different passwords, nobody knows whose is the owner's: the account then has no password (`customer.has_password` is false), nor a name or invite code they did not agree on, and the customer sets one (`PUT /me/password`). A 409 when the address got an account meanwhile; a 422 when the code is wrong, expired, used or tried five times (or email sign-up is off); a 429 after too many failures, or when the address's budget of wrong codes is spent (10 an hour, 20 a day, each counted before it is checked, only while a code waits for the address). */
   | { method: 'POST'; path: '/auth/register/verify'; body: StoreVerifyRequest; answer: StoreSignInResponse }
   /** Sign in with an email and password. If the account has two-factor sign-in on, the answer is a 202 with a challenge instead (finish with `POST /auth/login/2fa`). A 401 for a wrong email or password (one answer for both, so it never reveals which addresses have an account); a 403 when banned; a 422 on an invalid field (the captcha included); a 429 after too many failures from this address network (30 in 15 minutes) or on this account (50, from all addresses); a 503 when the captcha could not be checked. */
   | { method: 'POST'; path: '/auth/login'; body: StoreLoginRequest; answer: StoreSignInResponse | StoreTwoFactorResponse }
@@ -11455,7 +12995,7 @@ export type StoreWrite =
   | { method: 'POST'; path: '/auth/login/2fa'; body: StoreTwoFactorRequest; answer: StoreSignInResponse }
   /** Start a password reset. Emails a six-digit code when the address has an account; an address without one gets an email saying so, at most once a day (a second request that day sends nothing). The answer is the same either way. A 422 on the address or the captcha. A 429 when a code went to the address in the last minute, the address got its 10 emails today (counted across all shops), this address network sent its 20 an hour or asked too often, or the address is locked after failed codes (10 wrong an hour, 20 a day). A 502 when the email could not be sent — only where it goes before the answer: on PHP-FPM and LiteSpeed it goes after it, and one that fails there is not counted against any email budget. A 503 when the shop sends no email, the shop's or the installation's email budget is spent, or the captcha could not be checked. */
   | { method: 'POST'; path: '/auth/password/forgot'; body: StoreForgotRequest; answer: StoreCodeSentResponse }
-  /** Set a new password with the code from `POST /auth/password/forgot`. The password is saved, every session of the account ends, this device is signed in and the customer is notified. If two-factor sign-in is on (a reset does not turn it off), the answer is a 202 with a challenge and nothing changes yet: `POST /auth/login/2fa` sets the new password. A 403 when banned; a 422 on an invalid field, or a code that is wrong, expired, used or tried five times; a 429 after too many failures, or when the address's budget of wrong codes is spent (10 an hour, 20 a day, each counted before it is checked; the account is notified once a day). */
+  /** Set a new password with the code from `POST /auth/password/forgot`. The password is saved, every session of the account ends, this device is signed in and the customer is notified. If two-factor sign-in is on (a reset does not turn it off), the answer is a 202 with a challenge and nothing changes yet: `POST /auth/login/2fa` sets the new password. A 403 when banned, or when the account holds a role in running the shop (an admin's, an agent's, the owner's) and has no two-factor sign-in: a mailbox alone sets no password there («رمز این حساب با کد ایمیلی عوض نمی‌شود، …»), and nothing changes. A 422 on an invalid field, or a code that is wrong, expired, used or tried five times; a 429 after too many failures, or when the address's budget of wrong codes is spent (10 an hour, 20 a day, each counted before it is checked, only while a code waits for the address — whether or not it has an account; the account is notified once a day). */
   | { method: 'POST'; path: '/auth/password/reset'; body: StoreResetRequest; answer: StoreSignInResponse | StoreTwoFactorResponse }
   /** Start a sign-in by SMS. Texts a six-digit code to an Iranian mobile number (finish with `POST /auth/phone/verify`), whether or not the number has an account: the answer is the same either way. The code works for 5 minutes and allows five tries; asking again (not before `resend_in` seconds) texts a new code that replaces the last. A 422 while the website does not sign in by SMS («ورود با شماره موبایل برای این وب‌سایت فعال نیست.»: switched off, or no SMS goes out for it — `sign_in.phone` of `GET /` says so), on `phone` when it is no Iranian mobile, or on `captcha`. A 429 when a code went to the number in the last minute, the number got its 5 codes this hour or 10 today (counted across all shops), this address network asked for its 20 an hour or asked too often. Wrong codes never stop a code going: they stop the number's codes being tried (`POST /auth/phone/verify`). A 502 when the SMS provider did not take it (the message says only that it did not go: try again in a moment; the code texted before, if any, still works). A 503 when the shop's or the installation's SMS budget is spent (60 an hour and 300 a day per shop), or the captcha could not be checked. */
   | { method: 'POST'; path: '/auth/phone'; body: StorePhoneRequest; answer: StoreSmsSentResponse }
@@ -11469,7 +13009,7 @@ export type StoreWrite =
   | { method: 'POST'; path: '/auth/logout'; body: undefined; answer: void }
   /** Change the customer's names. Only the names sent change; the answer is the same as `GET /me`. A 422 on the field: a blank first name, a name over 64 characters, or any name on an account with Telegram (its names come from Telegram). */
   | { method: 'PATCH'; path: '/me'; body: StoreProfileRequest; answer: StoreAccountResponse }
-  /** Prove a way into this account again. Changing how the account signs in needs a sign-in from the last 15 minutes; an older session gets a 403 and calls this first. Prove the account's password (with the authenticator app's code or a recovery code while two-factor sign-in is on), its Telegram account (the popup's id_token with a nonce from `POST /auth/nonce`, or the redirect's code with the state from `POST /me/telegram/authorize` for this session and the verifier of its challenge), its Google account, or its mobile (`phone` with the code `POST /me/reauthenticate/phone` texted for this very session, on a website that signs in by SMS, for an account without two-factor sign-in) — or, in the mini app, the launch data Telegram handed it (`mini_app` with `init_data` made in the last 15 minutes: the session is recent from when it was made, never less recent than it was) or this session's fingerprint secret (`biometric` with the `token` from `PUT /me/biometric`). The session may then change the account's ways in for 15 minutes; a session signed in with a password or a code by SMS alone becomes a strong one when Telegram, Google, the mini app or the password with its second step is proven (a code by SMS makes none strong). A 422 on `method` for anything but password, telegram, google, phone, mini_app or biometric, for phone on an account without an Iranian mobile or with two-factor sign-in on («این حساب ورود دو مرحله‌ای دارد؛ با رمز عبور و کد برنامه احراز هویت تایید کنید.»), and for mini_app or biometric through a website's key («این روش تایید فقط در مینی‌اپ فروشگاه کار می‌کند؛ با روش ورود دیگری تایید کنید.»); a 422 (no field) while the website has that sign-in method off; a 422 on `password` for an account without a password (prove another way); a 422 on the field when it is missing, the proof does not hold (`password`, `code`, `id_token`, `init_data` or `token`; a texted code that is wrong, expired, used, tried five times or another session's) or it proves another account. A 429 after too many failures (counted like sign-ins; a code also counts against the account's second-step budget); a 502 when the provider cannot be reached. */
+  /** Prove a way into this account again. Changing how the account signs in needs a sign-in from the last 15 minutes; an older session gets a 403 and calls this first. Prove the account's password (with the authenticator app's code or a recovery code while two-factor sign-in is on), its Telegram account (the popup's id_token with a nonce from `POST /auth/nonce`, or the redirect's code with the state from `POST /me/telegram/authorize` for this session and the verifier of its challenge), its Google account, or its mobile (`phone` with the code `POST /me/reauthenticate/phone` texted for this very session, on a website that signs in by SMS, for an account without two-factor sign-in) — or, in the mini app, the launch data Telegram handed it (`mini_app` with `init_data` made in the last 15 minutes: the session is recent from when it was made, never less recent than it was) or this session's fingerprint secret (`biometric` with the `token` from `PUT /me/biometric`). The session may then change the account's ways in for 15 minutes; a session signed in with a password or a code by SMS alone becomes a strong one when Telegram, Google, the mini app or the password with its second step is proven (a code by SMS makes none strong) — but not when the account holds a role in running the shop (an admin's, an agent's, the owner's): its session stays as strong as its sign-in was. A 422 on `method` for anything but password, telegram, google, phone, mini_app or biometric, for phone on an account without an Iranian mobile or with two-factor sign-in on («این حساب ورود دو مرحله‌ای دارد؛ با رمز عبور و کد برنامه احراز هویت تایید کنید.»), and for mini_app or biometric through a website's key («این روش تایید فقط در مینی‌اپ فروشگاه کار می‌کند؛ با روش ورود دیگری تایید کنید.»); a 422 (no field) while the website has that sign-in method off; a 422 on `password` for an account without a password (prove another way); a 422 on the field when it is missing, the proof does not hold (`password`, `code`, `id_token`, `init_data` or `token`; a texted code that is wrong, expired, used, tried five times or another session's) or it proves another account. A 429 after too many failures (counted like sign-ins; a code also counts against the account's second-step budget); a 502 when the provider cannot be reached. */
   | { method: 'POST'; path: '/me/reauthenticate'; body: StoreReauthenticateRequest; answer: StoreReauthenticatedResponse }
   /** Text a code to the account's own mobile, to prove it again: `POST /me/reauthenticate` with `phone` and the code then makes this session recent. The code is this session's alone (another device of the customer's proves nothing by it), works for 5 minutes and allows five tries; asking again (not before `resend_in` seconds) texts a new one that replaces it. Only through a website's key (the mini app's: 404). A 422 while the website does not sign in by SMS, or on `method` when the account has no Iranian mobile, or has two-factor sign-in on (prove another way: the password with its code). A 429 when a code went to the number in the last minute, the number got its 5 codes this hour or 10 today (counted across all shops), or this address network asked for its 20 an hour or asked too often. Also a 429 once this account asked for 10 codes today (numbers added and proven again together). A 502 when the SMS provider did not take it; a 503 when the shop's or the installation's SMS budget is spent. */
   | { method: 'POST'; path: '/me/reauthenticate/phone'; body: undefined; answer: StoreSmsSentResponse }
@@ -11501,27 +13041,29 @@ export type StoreWrite =
   | { method: 'POST'; path: '/me/identities/email'; body: StoreEmailLinkRequest; answer: StoreCodeSentResponse }
   /** Finish adding an email with the emailed code. Only the account the code was sent for can use it. The address and its password become this account's and the customer is notified. If another account of the shop has the address, a merge is offered (202); after the merge, the remaining account has the address and the chosen password. A 403 when the session's sign-in is not recent; a 422 when the account already has an email, the merge is not allowed, or on `code` when it is wrong, expired, used, tried five times or another account's; a 429 after too many failures, or when the budget of wrong codes for the address or this account is spent (10 an hour, 20 a day). */
   | { method: 'POST'; path: '/me/identities/email/verify'; body: StoreEmailLinkVerifyRequest; answer: StoreMeResponse | StoreMergeOfferResponse }
-  /** Remove a way in from the customer's account. Never the last one — and a mobile number counts as a way in that stays only where a sign-in by SMS opens this very account by it: through a website's key while it signs in by SMS, an Iranian mobile, and of the accounts holding the number the one such a sign-in opens. Removing the email also removes the password and two-factor sign-in, and the address gets an email saying so; removing Telegram also removes the handle; removing the mobile number in a shop whose bot asks customers' numbers (`shop.phone_required`, `shop.phone_moments`) has the bot ask it again. The customer is notified. A 403 when the session's sign-in is not recent; a 422 when the account has no way in of that kind, or it is the last one — and on `kind` for the Telegram account through the mini app's key (the app and the bot know the customer by it). */
+  /** Remove a way in from the customer's account. Never the last one — and a mobile number counts as a way in that stays only where a sign-in by SMS opens this very account by it: through a website's key while it signs in by SMS, an Iranian mobile, and of the accounts holding the number the one such a sign-in opens. Removing the email also removes the password and two-factor sign-in, and the address gets an email saying so; removing Telegram also removes the handle; removing the mobile number in a shop whose bot asks customers' numbers (`shop.phone_required`, `shop.phone_moments`) has the bot ask it again. The customer is notified. A 403 when the session's sign-in is not recent; a 422 when the account has no way in of that kind, or it is the last one, or for the Telegram account of one that holds a role in running the shop (the role was given to that Telegram account: only the owner's side gives it to another) — and on `kind` for the Telegram account through the mini app's key (the app and the bot know the customer by it). */
   | { method: 'DELETE'; path: `/me/identities/${StoreIdentityKind}`; body: undefined; answer: StoreMeResponse }
-  /** Accept a merge offer (the 202 of a `POST /me/identities/…`). The two accounts become one: the older account stays and takes over everything the other owned, then also gets the way in being added. A password set this way ends every other session of the account. This session is signed in to the remaining account, and the customer is notified. A 403 when the session's sign-in is not recent; a 422 when the ticket is not this account's, is used or expired, the other account no longer has that way in, or the merge is no longer allowed. */
+  /** Accept a merge offer (the 202 of a `POST /me/identities/…`). The two accounts become one: the older account stays and takes over everything the other owned, then also gets the way in being added. A password set this way ends every other session of the account. This session is signed in to the remaining account, and the customer is notified. A 403 when the session's sign-in is not recent; a 422 when the ticket is not this account's, is used or expired, the other account no longer has that way in, or the merge is no longer allowed. An account that holds a role in running the shop is merged from its own session alone, a strong one; the other account's sessions then end. */
   | { method: 'POST'; path: '/me/merge'; body: StoreMergeRequest; answer: StoreMeResponse }
   /** What a service the customer builds would cost them, nothing ordered: the GB's price and the days' price by their tiers, their sum (`base`), the customer's automatic discount and — with `discount_code` — the code's, as lines, and what is left. Only a sale of every plan reaches a built service, and a code limited to certain plans or categories never does; a code limited to certain servers holds once `server_id` is picked. A 422 on `status` while nothing may be built (`offered` of `GET /custom-services`); on `gb` or `days` for an amount that is no whole number or outside its bounds (the message says them); on `server_id` for a server not on offer now; on `discount_code` when it does not apply. Each code that does not apply uses one of the customer's 20 tries an hour (shared with the checkout's), then a 429 with `Retry-After`. A panel's preview of the mini app may ask it, as the builder does by itself — but not with a `discount_code` (a 403: those tries are the customer's). */
   | { method: 'POST'; path: '/custom-services/quote'; body: StoreCustomQuoteRequest; answer: StoreCustomQuoteResponse }
-  /** Buy a service the customer builds, paid with `method_id`: the same checkout as `POST /orders`, as the bot's «🛠 ساخت سرویس دلخواه» buys it, at `POST /custom-services/quote`'s price. The order is a purchase without a plan (`plan` null) carrying its own `traffic_bytes`, `days` and `devices`; once delivered, its service has no plan either. `server_id` may be left out while the builder sells on one server. The service is named as `POST /orders` names one (`name_mode`, `client_name`). A 422 on `status` while nothing may be built; on `gb` or `days` for an amount that is no whole number or outside its bounds; on `server_id` for none picked among several servers, or a server not on offer now; on `name_mode` or `client_name` as `POST /orders` refuses them; on `method_id` for a method that cannot pay it, or a wallet short of the price; on `discount_code` when it does not apply; on `idempotency_key` for a key used for a different order or first sent with another `method_id`. The 5 unpaid orders, a receipt still in review, the 409s (`expected_amount` among them), the 429 past 30 ordering requests in 10 minutes and the 503 while the bot is switched off are `POST /orders`' own. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. */
+  /** Buy a service the customer builds, paid with `method_id`: the same checkout as `POST /orders`, as the bot's «🛠 ساخت سرویس دلخواه» buys it, at `POST /custom-services/quote`'s price. The order is a purchase without a plan (`plan` null) carrying its own `traffic_bytes`, `days` and `devices`; once delivered, its service has no plan either. `server_id` may be left out while the builder sells on one server. The service is named as `POST /orders` names one (`name_mode`, `client_name`). A 422 on `status` while nothing may be built; on `gb` or `days` for an amount that is no whole number or outside its bounds; on `server_id` for none picked among several servers, or a server not on offer now; on `name_mode` or `client_name` as `POST /orders` refuses them; on `method_id` for a method that cannot pay it, or a wallet short of the price; on `discount_code` when it does not apply; on `idempotency_key` for a key used for a different order, or whose order may still be paid and was made with another `method_id`, location or name. The 5 unpaid orders, a receipt still in review, the 409s (`expected_amount` among them), the 429 past 30 ordering requests in 10 minutes and the 503 while the bot is switched off are `POST /orders`' own. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. */
   | { method: 'POST'; path: '/custom-services/orders'; body: StoreCustomOrderRequest; answer: StoreCheckoutResponse }
-  /** Write a review. Send the signed name, 1 to 5 stars, the text, an optional line on where the service is used, and an optional avatar from the website's own set. It waits for support to approve it (then `GET /reviews` shows it) or reject it; the report group is notified. Guests may write while the website asks for a captcha; without one, a guest gets a 403 (sign in first). With a bearer token the review is that customer's; a token that is not valid is a 401 (never a guest review instead), and a banned customer gets a 403. A 404 while the website takes no reviews (`reviews_enabled`, off by default). A 422 lists every invalid field at once: `name` (2 to 64 characters), `rating` (1 to 5), `body` (10 to 600), `context` (at most 100) or `avatar` (1 to 32 of a-z, 0-9, - and _: a key, never an address); then `captcha` while the website asks for one. A 429 with `Retry-After` past 20 reviews an hour from one address network (IPv6 counted by /48; refused captchas included), 3 a day from one customer, or 20 an hour from all guests together (refused captchas not included). A 503 while 200 reviews wait for support (no new review is accepted until support decides some), or when the captcha could not be checked. */
+  /** Write a review. Send the signed name, 1 to 5 stars, the text, an optional line on where the service is used, and an optional avatar from the website's own set. It waits for support to approve it (then `GET /reviews` shows it) or reject it; the report group is notified. Guests may write while the website asks for a captcha; without one, a guest gets a 403 (sign in first). With a bearer token the review is that customer's; a token that is not valid is a 401 (never a guest review instead), and a banned customer gets a 403. A 404 while the website takes no reviews (`reviews_enabled`, off by default). A 422 lists every invalid field at once: `name` (2 to 64 characters), `rating` (1 to 5), `body` (10 to 600), `context` (at most 100) or `avatar` (1 to 32 of a-z, 0-9, - and _: a key, never an address); then `captcha` while the website asks for one. A 429 with `Retry-After` past 20 reviews an hour from one address network (IPv6 counted by /48; refused captchas included), 3 a day from one customer, or 20 an hour from all guests together (refused captchas not included). A 503 while 200 reviews wait for support (no new review is accepted until support decides some), or when the captcha could not be checked. Repeated with the same `Idempotency-Key`, it answers the review that key wrote, whose captcha token — good once — is not asked again. */
   | { method: 'POST'; path: '/reviews'; body: StoreReviewRequest; answer: StoreReviewWrittenResponse }
   /** Add a service to the customer's account by its link («افزودن سرویس با لینک»), as the bot does. `link` is the text the customer sent: a subscription link (http:// or https://) or one of the service's configs (vless://, vmess://, trojan://, ss://, hysteria2:// or hy2://, tuic://), alone or among other words; its links are read together, five at most. The shop asks its panels whose client it is and adds it as its panel has it, with no plan (`plan` null, `claimed_at` set) until its first renewal (`GET …/renewal-plans`); the report group is told. The first customer to send it gets it. Only while the shop offers it (`shop.service_claims` of `GET /`): the main shop's alone, off by default. Refusals are on `link`: a 422 while it is off, for text with no link in it (or longer than 2000 characters), for a link no panel has, for a service already the customer's own, or one whose panel serves it no subscription link; a 409 for a service already in another customer's account; a 502 when a panel that might have it did not answer. Each link sent asks every panel: at most 10 links in 10 minutes per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: '/subscriptions/claim'; body: StoreClaimRequest; answer: StoreSubscriptionResponse }
   /** Switch the service's auto-renewal («تمدید خودکار») on or off, give it the customer's own name («نام دلخواه», `label`), or both — both judged before either changes. When on, the service is renewed from the wallet before it ends; it may always be switched off, offered or not. The name is trimmed and cleared when blank or null; the bot shows it beside the service's name. A 422 when neither is sent; on `auto_renew` for switching it on while auto-renewal is not offered (`auto_renew.offered`) — switching it off is always taken —, or for anything but a boolean; on `label` for a name over 32 characters, anything but text, or one holding a line break or another control character. */
   | { method: 'PATCH'; path: `/subscriptions/${number}`; body: StoreSubscriptionRequest; answer: StoreSubscriptionResponse }
-  /** Read the service from its panel now, with whether it is connected (`presence`) — and, on a server that delivers configs, its configs read again (`configs`; a panel that fails that leaves the ones last read). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, then a 429 with `Retry-After`. */
+  /** Read the service from its panel now, with whether it is connected (`presence`) — and, on a server that delivers configs, its configs read again (`configs`; a panel that fails that leaves the ones last read). A client the panel no longer has comes back as deleted. A 502 when the panel cannot be read now (unreachable, or skipped for a while after a failure); the shop's stored copy is not returned instead. At most 10 reads a minute per customer, together with `GET …/configs`, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/refresh`; body: undefined; answer: StoreSubscriptionResponse }
-  /** Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again) —, and on a server handing over a username and password, its `credentials` as they are after it: a new password where its panel makes one at the change (a «پنل سفارشی» whose rotate request sends the shop's secret), else the kept ones. Every device on the old link, configs or password is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed. At most 5 an hour per customer, then a 429 with `Retry-After`. */
+  /** Change the service's subscription link (`link_rotation`) — and with it its configs, on a server that delivers them (`configs` read anew; null when its panel did not give them now: `POST …/refresh` reads them again) —, and on a server handing over a username and password, its `credentials` as they are after it: a new password where its panel makes one at the change (a «پنل سفارشی» whose rotate request sends the shop's secret), else the kept ones. Every device on the old link, configs or password is disconnected; the bot sends no message about it. A 422 on `status` when the service is not active or its server cannot rotate links; a 409 while another change to it is running; a 502 when the server failed it («لینک این سرویس عوض نشد: …»), or gave no answer and may have changed it all the same («سرور جواب نداد و شاید لینک، … عوض شده باشد. …»: not to be sent again by itself; `POST …/refresh` a few minutes later brings the link as it is). At most 5 an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/rotate-link`; body: undefined; answer: StoreSubscriptionResponse }
-  /** «انتقال سرویس»: hand the service to another customer of the shop, found by their numeric Telegram id, for free — as the bot does it. Only while the shop lets customers (`shop.service_transfers` of `GET /`, off by default). The service keeps its link, term and traffic and is the recipient's from now on (this customer's `GET /subscriptions/{id}` is a 404 after it); its «تمدید خودکار» goes off; the link goes with it, so this customer's devices stay connected until the recipient changes it (`POST /subscriptions/{id}/rotate-link`); the recipient is told in the bot and among their notices (`service_received`, which says so where the link can change) — this customer is not: the answer is theirs; the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no service away. A 422 on `status` while the shop does not offer it, for a free test account, a service gone from its panel or being changed on it right then (try again in a moment), or one with an order this customer made not finished with (a renewal or an extra awaiting its payment or receipt, or being delivered; an unpaid one is dropped by itself after 48 hours, unless its card transfer went to support's private chat, which support approves or cancels; one whose delivery failed waits for support, and its message says to ask them); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the customer themselves, or a banned account. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 5 services handed on an hour per customer, then a 429 with `Retry-After`. */
+  /** «انتقال سرویس»: hand the service to another customer of the shop, found by their numeric Telegram id, for free — as the bot does it. Only while the shop lets customers (`shop.service_transfers` of `GET /`, off by default). The service keeps its link, term and traffic and is the recipient's from now on (this customer's `GET /subscriptions/{id}` is a 404 after it); its «تمدید خودکار» goes off; the link goes with it, so this customer's devices stay connected until the recipient changes it (`POST /subscriptions/{id}/rotate-link`); the recipient is told in the bot and among their notices (`service_received`, which says so where the link can change) — this customer is not: the answer is theirs; the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no service away. A 422 on `status` while the shop does not offer it, for a free test account, a service the wallet pays as it is used («پرداخت به ازای مصرف»), a service gone from its panel or being changed on it right then (try again in a moment), or one with an order this customer made not finished with (a renewal or an extra awaiting its payment or receipt, or being delivered; an unpaid one is dropped by itself after two days by default, unless its card transfer went to support's private chat, which support approves or cancels; one whose delivery failed waits for support, and its message says to ask them); on `telegram_id` for an id that is no number, that names no customer of this shop (they must have started the bot once), the customer themselves, or a banned account. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 5 services handed on an hour per customer, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: `/subscriptions/${number}/transfer`; body: SubscriptionTransferRequest; answer: StoreTransferRecipientResponse }
-  /** Renew a service, paid with `method_id`, as the GET previews it: by the renewal method `method`, and a service without a plan on the plan `plan_id` picks, which becomes its plan once the renewal is delivered — or with the package `gb` and `days` build, an order without a plan carrying its own `traffic_bytes`, `days` and `devices`, after which the service still has none (so «تمدید خودکار» never renews it). The wallet renews it at once; a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page (`link`). Refused for the same reasons as the GET, and as `POST /orders` (a 422 on `method_id` when the wallet is short; a 422 with too many unpaid orders, or on `status` with a receipt still in review; a 409 on `expected_amount` when it costs another than the website showed; a 409 when the order was paid or closed at the same moment elsewhere; a 429 past the checkout's rate limit; a 503 while the shop takes no orders — its bot switched off, or its selling suspended, which the GET answers with a 422 on `status`). Repeated with the same `Idempotency-Key` (and the same `plan_id`, or `gb` and `days`, and `method`), it returns the renewal that key made, as it is now. */
+  /** «🗑 حذف سرویس»: the customer deletes the service themselves — only one the wallet pays as it is used («پرداخت به ازای مصرف»); any other is support's to delete —, as the bot does it: what it used since its last reading is read from its panel and charged to the wallet first, then its client goes off the panel and the service off the shop, for good (this customer's `GET /subscriptions/{id}` is a 404 after it). Nothing comes back to the wallet; the bot sends no message about it (the answer is theirs); the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone deletes no service. A 422 on `status` for a service the wallet does not pay as used, while an order of it is not finished with, or while its panel does not answer the read of its last usage («سرور الان جواب نمی‌دهد؛ …» — it stays, metered still); a 502, in the same words, when its panel fails the delete itself, or in words saying so when it gave no answer and may have made it («سرور جواب نداد و معلوم نیست سرویس حذف شده باشد؛ …»); a 409 while another change to it is running. At most 10 an hour per customer, then a 429 with `Retry-After`. */
+  | { method: 'POST'; path: `/subscriptions/${number}/delete`; body: undefined; answer: void }
+  /** Renew a service, paid with `method_id`, as the GET previews it: by the renewal method `method`, and a service without a plan on the plan `plan_id` picks, which becomes its plan once the renewal is delivered — or with the package `gb` and `days` build, an order without a plan carrying its own `traffic_bytes`, `days` and `devices`, after which the service still has none (so «تمدید خودکار» never renews it). The wallet renews it at once; a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page (`link`). Refused for the same reasons as the GET, and as `POST /orders` (a 422 on `method_id` when the wallet is short; a 422 with too many unpaid orders, or on `status` with a receipt still in review; a 409 on `expected_amount` when it costs another than the website showed; a 409 when the order was paid or closed at the same moment elsewhere; a 429 past the checkout's rate limit; a 503 while the shop takes no orders — its bot switched off, or its selling suspended, which the GET answers with a 422 on `status`). Repeated with the same `Idempotency-Key` (and the same `plan_id`, or `gb` and `days`), it returns the renewal that key made, as it is now. A 409 under `expected_replaces` when what it would replace (`replaces` of the preview) changed since the page was drawn — read the preview again, show it, and send the renewal again under a new `Idempotency-Key` (the key's attempt ended with that answer). The gifts of the preview come with it, `gift_picks` picking where the customer chooses one (as `POST /orders`, repeats and an unpaid renewal found again included; a 422 on `gift_picks` with a package built, which has none): a 409 under `expected_gifts` when they are no longer those shown, to be met as `expected_replaces`'s is, under a new key. A paid renewal that another renewal of the service overtook before delivery is not delivered: its money goes to the customer's wallet and the checkout answers a 409 without a field (its message says so) — on a keyed replay too. */
   | { method: 'POST'; path: `/subscriptions/${number}/renewal`; body: StoreRenewalRequest; answer: StoreCheckoutResponse }
   /** Buy extra traffic for a service. `gb` paid with `method_id`, through the same checkout as every purchase. The wallet adds it at once (a service whose traffic ran out runs again); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page (`link`). A 422 on `status` while the service cannot take it (switched off by support, gone from its panel, a free test account, unlimited, or its time ran out); on `gb` for an amount not on offer, or when none is sold (see `GET …/extras`); on `method_id` and `idempotency_key` as for `POST /orders`. The 422s for five unpaid orders and a receipt still in review, and the 409s (`expected_amount` among them), 429 and 503, as for `POST /orders`. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now. */
   | { method: 'POST'; path: `/subscriptions/${number}/extra-traffic`; body: StoreExtraTrafficRequest; answer: StoreCheckoutResponse }
@@ -11529,7 +13071,7 @@ export type StoreWrite =
   | { method: 'POST'; path: `/subscriptions/${number}/extra-time`; body: StoreExtraTimeRequest; answer: StoreCheckoutResponse }
   /** Buy extra devices for a service («کاربر اضافه»): `devices` more on its IP limit, paid with `method_id`, through the same checkout as every purchase. Priced for 30 days and charged for the days left of the period in use (whole days, at least 1: to its end date, or to the start of a renewal bought before then; its whole term while it waits for its first connection; 30 for one that never ends), rounded up to whole Toman — as `GET …/extras` shows. The devices last until that period ends: a renewal brings its own device limit (`StoreRenewal`), and they are bought again for the new period. The wallet adds them at once; a card waits for its receipt; an online gateway answers its page. A 422 on `status` while the service cannot take them (switched off by support, gone from its panel, a free test account, an unlimited device limit, its time or traffic ran out, or a server whose panel does not enforce the limit); on `devices` for an amount not on offer, or when none is sold (see `GET …/extras`); on `method_id` and `idempotency_key` as for `POST /orders`. The 422s for five unpaid orders and a receipt still in review, and the 409s (`expected_amount` among them), 429 and 503, as for `POST /orders`. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now. */
   | { method: 'POST'; path: `/subscriptions/${number}/extra-devices`; body: StoreExtraDevicesRequest; answer: StoreCheckoutResponse }
-  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order or first sent with another `method_id`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. */
+  /** Buy a plan on one of its locations, paid with `method_id`. The same checkout as the bot's purchases, at the customer's price: the lowest of the price, the first-purchase price (`first_purchase_price`, until they have bought a service) and the agent price (`agent_price`, for an agent or a member of a group with agent prices). For a customer the perks do not reach (`GET /me` `perks` false), their agent price where the plan has one and the price elsewhere, with no sale, tier or code — a `discount_code` is a 422. The order is created only with the payment method. The service is named on its panel by the shop's pattern, or — while the shop offers it (`shop.name_modes` of `GET /`) — by a random name or the one the customer typed (`name_mode`, `client_name`). The gifts that come with the plan now (`gifts` of `GET /plans`) come with the order, `gift_picks` picking where the customer chooses one; the answer's `order.gifts` says each and what became of it. The wallet pays at once (the service is delivered, or the order fails and waits for support); a card waits for its receipt (`POST /payments/{id}/receipt`); an online gateway answers its page to pay on (`link`) and tells the shop once paid (`POST /payments/{id}/check` asks it sooner). A 422 on `plan_id` for a plan not on sale now (switched off, on no location that can deliver it now, or in an agent's shop more traffic than the agent has left to sell); on `server_id` for a server it is not sold on now while another location is; on `name_mode` for a way of naming the shop does not offer; on `client_name` for a typed name that is refused; on `method_id` for a method that cannot pay it, one not open to this customer — in its own words naming it: support blocked them, e.g. `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.`, it is switched off, or it asks an older account (a free order is taken whatever their rules) —, a wallet short of the price (the message says how much is missing), or an online gateway that would not open the payment (the order stays open); on `idempotency_key` for a key used for a different order, or whose order may still be paid and was made with another `method_id`, location, name or `gift_picks`. A 422 (no field) while the customer has 5 unpaid orders; paid or expired orders free the room. A 422 (no field) for a `usage` plan while what the wallet can pay is below zero (`spendable` of `GET /wallet`), or while another such service of the customer's is off for it (`meter.state` `off_for_balance`; its `resume_amount` is the least top-up that switches it on): top up first. A 422 on `status` for a card method while the shop takes one receipt at a time and the customer's last receipt is still in review (the message names its order; nothing is ordered, and the wallet still pays). A 422 on `status`, with any method, for an order whose online payment is held for support (the message names the order: nothing is paid — tell the customer not to pay again but to write to support). A 422 on `expected_gb_price` for a `usage` plan when the request does not name the price per GB the website showed, or names another than it is now (nothing ordered; the message says the price now). A 409 on `expected_amount` when the request names the amount the website showed and the order costs another now (nothing ordered; the message says the price now). A 422 on `gift_picks` for a gift that is not to pick for this order, and a 409 on `expected_gifts` when the gifts are no longer those the website showed (nothing ordered: read the plan again, show them, and send the order under a new `Idempotency-Key`). A 409 when the order was paid or closed at the same moment elsewhere, or, for a repeated request, when the order was cancelled since (with its own message). A 429 with `Retry-After` past 30 ordering requests in 10 minutes (purchases, renewals and top-ups together, repeats included). A 503 while the shop takes no orders because its bot is switched off or — an agent's shop — the main shop suspended its selling (`shop.taking_orders` of `GET /`), repeats included. Repeated with the same `Idempotency-Key`, it returns the order that key made, as it is now: never a second order or a second charge. So keep the key until an answer says what became of it: no answer, a 5xx or a 429 does not (one of these is the 429 of a request whose first is still under way). An order of the same plan, location, price and code that the customer has not paid yet is found again rather than made twice, under a new key too: it takes the gifts and the `gift_picks` of the latest request (none sent: each offer's first). */
   | { method: 'POST'; path: '/orders'; body: StoreOrderRequest; answer: StoreCheckoutResponse }
   /** Upload the receipt of a card transfer. For the payment the checkout returned (`transfer.payment_id`): a picture, with an optional note from the customer. Support reviews it (in the panel or the report group); a card method's automatic approval window («تایید خودکار») takes an upload by itself only when the customer's account is a Telegram account (signed in with Telegram, as every mini app customer is) — never one only an email or a mobile number vouches for, nor a customer on the method's block list. Returns the order, with the payment awaiting review. A 404 for another customer's payment; a 422 on `status` while the payment awaits no receipt (one was already sent, or it was rejected, paid, cancelled, or is not a card transfer) — its order dropped unpaid once its time ran out: «مهلت پرداخت این فاکتور تمام شده بود؛ اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.» —, for a payment whose method support blocked for the customer (send them to support), or while the shop takes one receipt at a time and another receipt of the customer's is still in review (the message names its order), on `file` when it is not a JPEG, PNG or WebP of at most 10 MB, or on `note` when it is too long. A 429 with `Retry-After` past 10 pictures in an hour (receipts and ticket pictures share this budget). A 503 while the host has less than 200 MB of free disk, once the shop's uploads for the day reach 1024 MB, or while the shop takes no orders (its bot is switched off). A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
   | { method: 'POST'; path: `/payments/${number}/receipt`; body: StoreReceiptRequest; answer: StoreOrderResponse }
@@ -11539,17 +13081,17 @@ export type StoreWrite =
   | { method: 'POST'; path: '/wallet/top-up'; body: StoreTopUpRequest; answer: StoreCheckoutResponse }
   /** «انتقال موجودی»: send `amount` from the wallet to another customer of the shop, found by their numeric Telegram id — as the bot does it, with no fee. Only while the shop offers it (`transfer` of `GET /wallet`, off by default), and only from the wallet's own balance, never an agent's credit. The recipient's wallet gets the whole amount at once; each wallet's ledger has a line naming the other customer («انتقال موجودی به …», «دریافت موجودی از …»); the recipient is told in the bot and among their notices (`wallet_received`), this customer among their notices and in Telegram (`wallet_sent`); the report group hears of it. A 403 when the session's sign-in is not recent (call `POST /me/reauthenticate` first): a bearer token alone gives no money away. A 422 on `status` while the shop offers none; on `telegram_id` as `GET` refuses it; on `amount` for no whole number of Toman, below `min` or above `max`, more than the balance, or past the daily cap (the message says what today leaves); on `idempotency_key` for a missing or malformed key, or one sent before with another recipient or amount. It looks the recipient up as `GET` does (one of its 10 in 10 minutes); at most 10 transfers an hour per customer, then a 429 with `Retry-After`. Repeated with the same `Idempotency-Key`, it answers the transfer that key made, with the wallet as it is now: never a second transfer. */
   | { method: 'POST'; path: '/wallet/transfer'; body: StoreWalletTransferRequest; answer: StoreWalletTransferResponse }
-  /** Check a discount code before paying. Returns the quote the order would be made at: the base price (the customer's price for the plan, or the cost of that much extra), the automatic discount and the code's discount as lines, and the total. Nothing is ordered. A 422 on `code` when it does not apply: unknown in this shop, switched off, outside its dates, for another type of order, plan or server, only for a first purchase, for a larger order, or used up — and any code for a customer the perks do not reach (`GET /me` `perks` false), as their checkouts refuse `discount_code`. The rest of the request is refused as its checkout would refuse it: a 422 on `plan_id`, `server_id`, `status`, `gb`, `days` or `devices`, a 404 for a service not theirs — in an agent's shop whose selling the main shop suspended, a purchase on `plan_id` and a renewal or an extra on `status`, where the checkout answers a 503. Each code that does not apply uses one of the customer's 20 tries an hour (shared with the checkout's `discount_code`), then a 429 with `Retry-After`. */
+  /** Check a discount code before paying. Returns the quote the order would be made at: the base price (the customer's price for the plan, or the cost of that much extra), the automatic discount and the code's discount as lines, and the total — and the gifts that come with it at that total (`gifts`). Nothing is ordered. A 422 on `code` when it does not apply: unknown in this shop, switched off, outside its dates, for another type of order, plan or server, only for a first purchase, for a larger order, or used up — and any code for a customer the perks do not reach (`GET /me` `perks` false), as their checkouts refuse `discount_code`. A `usage` plan's quote is its creation fee's alone: its price per GB is on the plan (`gb_price`), and `POST /orders` asks it back (`expected_gb_price`). The rest of the request is refused as its checkout would refuse it: a 422 on `for`, `plan_id`, `server_id`, `method`, `status`, `gb`, `days` or `devices`, a 404 for a service not theirs — in an agent's shop whose selling the main shop suspended, a purchase on `plan_id` and a renewal or an extra on `status`, where the checkout answers a 503. Each code that does not apply uses one of the customer's 20 tries an hour (shared with the checkout's `discount_code`), then a 429 with `Retry-After`. */
   | { method: 'POST'; path: '/discount-codes/check'; body: StoreDiscountCheckRequest; answer: StoreDiscountQuoteResponse }
   /** Redeem a gift code, as the bot's «🎁 کد هدیه» does. The code may be typed in any case, with dashes and spaces anywhere and Persian digits. Toman are added to the wallet; a plan code delivers a free service (the answer has its order and, once delivered, the service; nothing is sent in Telegram). A 422 on `code` when the shop takes no codes now, the code does not exist, is already redeemed (by them or someone else) or expired, or its service cannot be delivered now (the code stays theirs to try again). Every try that names no code of the shop counts against the customer and their address network: 10 wrong tries an hour per customer and 30 per network, then a 429 with `Retry-After`. */
   | { method: 'POST'; path: '/gift-codes/redeem'; body: StoreGiftCodeRequest; answer: StoreGiftCodeResponse }
   /** Take a free test account on one of the servers `GET /test-account` offers: the service, made at once, counts against the customer's quota as the bot's does. A 404 while the shop gives none; a 422 on `server_id` for a server not giving one now, or on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`, or `shop.phone_moments` has `test`), the shop's channels joined — is not met or the quota refuses (its words say why); a 502 when the server's panel failed (nothing counted). A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop), with `Retry-After`. */
   | { method: 'POST'; path: '/test-account'; body: StoreTestAccountRequest; answer: StoreSubscriptionResponse }
-  /** Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop) — nothing spent —, with `Retry-After`. */
-  | { method: 'POST'; path: '/wheel/spin'; body: undefined; answer: StoreWheelSpinResponse }
+  /** Spin the lucky wheel: the cost comes off the wallet, a slice is drawn among those that can reach the customer now, and its prize is given at once — as the bot's «بچرخان» does. Where it landed (`landed`, an index into `slices`) is for the wheel's animation. A prize that could not be given gives the cost back and starts no cooldown (`failure`). A 422 on `status` when what the bot asks first — a Telegram account linked, their own number while the shop asks it (`shop.phone_required`), the shop's channels joined — is not met, while off, for buyers only, too soon (the words say until when) or with no slice that can reach them, nothing spent; a 422 on `status` when the wallet is short. A 429 once the customer's requests asked Telegram about the shop's channels 20 times in a minute (a membership confirmed in the last 5 minutes asks nothing, nor does an account that manages the shop) — nothing spent —, with `Retry-After`. With `expected_cost` (the cost the page showed), a spin that costs another now is a 409 on `expected_cost`, nothing spent. */
+  | { method: 'POST'; path: '/wheel/spin'; body: StoreWheelSpinRequest | undefined; answer: StoreWheelSpinResponse }
   /** Mark notifications as read. Those listed in `ids` (an id that is not the customer's is ignored, not an error), or all of them when `ids` is left out (`{}`). A notice read before keeps its first read time. Returns how many are still unread. A 422 on `ids` for anything but a list of at most 100 numbers. */
   | { method: 'POST'; path: '/notifications/read'; body: StoreNotificationsReadRequest; answer: StoreUnreadResponse }
-  /** Open a support ticket. Send the subject, the first message, optionally the customer's service it is about, and optionally a picture (as a form). It waits for support, and the report group is notified at once. A 422 on `subject` (3 to 120 characters), `body` (1 to 4000), `subscription_id` (not the customer's) or `file` (a JPEG, PNG or WebP of at most 10 MB). A 429 with `Retry-After` past 10 tickets in an hour, 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. */
+  /** Open a support ticket. Send the subject, the first message, optionally the customer's service it is about, and optionally a picture (as a form). It waits for support, and the report group is notified at once. A 422 on `subject` (3 to 120 characters), `body` (1 to 4000), `subscription_id` (not the customer's) or `file` (a JPEG, PNG or WebP of at most 10 MB). A 429 with `Retry-After` past 10 tickets in an hour, 30 messages in 10 minutes, or 10 pictures in an hour (receipts and ticket pictures together). A 503 while the host has less than 200 MB of free disk, or once the shop's uploads for the day reach 1024 MB. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field. Repeated with the same `Idempotency-Key`, it answers the ticket that key opened: never a second one. */
   | { method: 'POST'; path: '/tickets'; body: StoreTicketRequest | StoreTicketUploadRequest; answer: StoreTicketResponse }
   /** Mark a ticket as read. Call it once the website has shown the ticket: support's latest messages become read (`unread` false), and so do the notifications about it. Returns the ticket. Another customer's ticket is a 404. */
   | { method: 'POST'; path: `/tickets/${number}/read`; body: undefined; answer: StoreTicketResponse }

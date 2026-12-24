@@ -1,14 +1,17 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { LoyaltyTierRequest, LoyaltyTierRow } from '@/lib/api-types'
 import { amountDraft, decimalInput } from '@/lib/format'
-import { trimmed, useForm } from '@/lib/use-form'
+import { queryKeys } from '@/lib/query-keys'
+import { trimmed } from '@/lib/use-form'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface TierFormProps {
+  /** The tier as the list has it now (useRowForm). */
   tier: LoyaltyTierRow | null
   /** Other reads to refresh once it is saved: the list itself (its order, each tier's customers) and customers' pages. */
   invalidates: readonly QueryKey[]
@@ -29,7 +32,8 @@ const requestOf = (draft: Draft): LoyaltyTierRequest => ({ ...draft, min_spent: 
 
 /** Create/edit form for one loyalty tier: its name, its spending threshold, its discount and its extra cashback. */
 export function TierForm({ tier, invalidates, onSaved, onCancel }: TierFormProps) {
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(
+  const { values, set, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<Draft>(
+    tier,
     {
       name: tier?.name ?? '',
       min_spent: tier ? amountDraft(tier.min_spent) : '',
@@ -37,12 +41,12 @@ export function TierForm({ tier, invalidates, onSaved, onCancel }: TierFormProps
       cashback_percent: tier ? String(tier.cashback_percent) : '0',
     },
     // As the request reads it: a threshold typed back with its separators is no change.
-    { reads: (draft) => trimmed(requestOf(draft)) },
+    { list: queryKeys.loyaltyTiers, reads: (draft) => trimmed(requestOf(draft)) },
   )
 
   const save = handleSubmit(async () => {
     const body = requestOf(values)
-    const data = await submit(() => (tier ? api.put(`/loyalty/tiers/${tier.id}`, body) : api.post('/loyalty/tiers', body)), { invalidates })
+    const data = await submit(() => (tier ? api.put(`/loyalty/tiers/${tier.id}`, { ...body, ...opened }) : api.post('/loyalty/tiers', body)), { invalidates })
     if (data) {
       toast.success(tier ? 'سطح ذخیره شد' : 'سطح اضافه شد')
       onSaved(data.tier)
@@ -73,7 +77,8 @@ export function TierForm({ tier, invalidates, onSaved, onCancel }: TierFormProps
         </Field>
       </div>
 
-      <FormActions error={formError} onCancel={onCancel} submitLabel={tier ? 'ذخیره تغییرات' : 'افزودن سطح'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={tier ? 'ذخیره تغییرات' : 'افزودن سطح'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

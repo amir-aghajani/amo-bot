@@ -6,14 +6,17 @@ namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
+use App\Modules\Providers\Enums\Unsellable;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Providers\Services\PanelBalances;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Keyboard\KeyboardLayout;
+use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Validation;
 use GuzzleHttp\Exception\ConnectException;
@@ -51,12 +54,12 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertSame(['mark' => '3X', 'vendor' => 'MHSanaei', 'docs_url' => 'https://github.com/MHSanaei/3x-ui', 'inbounds' => true, 'link_rotation' => true, 'configs' => true, 'no_links' => (new ThreeXuiDriver())->capabilities()->noLinks], $driver['traits'], 'what the picker draws it by, what its panels can do, and what to do when one serves no links');
         self::assertNotEmpty(array_filter($driver['notes'], static fn(string $note): bool => str_contains($note, 'نسخه 3')), 'the versions it needs');
         self::assertSame(
-            ['name', 'emoji_id', 'base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
+            ['name', 'emoji_id', 'base_url', 'auth_mode', 'api_token', 'username', 'password', 'totp_secret', 'verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'link_configs', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
             array_column($driver['fields'], 'name'),
             'the server\'s name, the connector\'s connection, the server\'s own columns, its button in the bot',
         );
         self::assertSame(
-            ['verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
+            ['verify_tls', 'timeout', 'subscription_url', 'proxy_enabled', 'proxy_host', 'proxy_port', 'proxy_username', 'proxy_password', 'delivery', 'link_configs', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'],
             array_column(array_filter($driver['fields'], static fn(array $field): bool => $field['advanced']), 'name'),
             'under «تنظیمات پیشرفته»',
         );
@@ -117,6 +120,18 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertEqualsCanonicalizing(['base_url', 'password'], array_keys($data['errors']), '/panel must be stripped by the admin, and a password way in has its password');
     }
 
+    /** The server calls the address the owner types: http or https alone, no login in it, and nothing asked before it passes. */
+    public function testAnAddressThatIsNoPanelsIsRefusedBeforeAnythingIsCalled(): void
+    {
+        foreach (['file:///etc/passwd', 'ftp://panel.example', 'gopher://panel.example:6379/_INFO', 'javascript:alert(1)', '//panel.example', 'https://admin:pw@panel.example', 'https://', "https://panel.example\r\nX-Evil: 1", 'https://panel.example/?next=http://169.254.169.254/', 'https://panel.example/#/login'] as $address) {
+            foreach (['/api/admin/servers', '/api/admin/servers/test'] as $door) {
+                $refused = $this->postJson($door, ['base_url' => $address] + self::tokenForm());
+                self::assertSame([422, ['base_url']], [$refused->getStatusCode(), array_keys($this->decode($refused)['errors'] ?? [])], "{$door} «{$address}»: {$refused->getBody()}");
+            }
+        }
+        self::assertSame([[], 0], [$this->panelHttp()->calls(), Server::query()->count()]);
+    }
+
     public function testAServerIsOnAConnectorThisInstallationHasAndStaysOnIt(): void
     {
         // A connector none of the requests' shapes names: a request no panel sends.
@@ -145,6 +160,31 @@ final class AdminServersApiTest extends HttpTestCase
 
         $data = $this->decode($this->putJson("/api/admin/servers/{$data['server']['id']}", self::tokenForm() + ['capacity' => 0]));
         self::assertSame(0, $data['server']['capacity'], 'zero is a full server, not "unlimited"');
+    }
+
+    /**
+     * «کانفیگ‌های داخل لینک»: on for a new server; a form sent without it (one made before it) keeps what the server
+     * holds; switched off, it stays off through another delivery that hides it and back; anything but a switch refused.
+     */
+    public function testTheConfigsInsideTheLinkOptionKeepsWhatTheOwnerChose(): void
+    {
+        $this->panelHttp()->healthyPanel();
+        $id = $this->decode($this->postJson('/api/admin/servers', self::tokenForm()))['server']['id'];
+        $kept = static fn(): mixed => Server::query()->findOrFail($id)->meta['link_configs'] ?? null;
+        self::assertTrue($kept(), 'on for a new server');
+
+        $this->putJson("/api/admin/servers/{$id}", self::tokenForm() + ['link_configs' => false]);
+        self::assertFalse($kept());
+        self::assertSame(200, $this->putJson("/api/admin/servers/{$id}", self::tokenForm())->getStatusCode());
+        self::assertFalse($kept(), 'left out: what the server holds, never the default');
+
+        $this->putJson("/api/admin/servers/{$id}", self::tokenForm() + ['delivery' => 'configs']);
+        self::assertFalse($kept(), 'another delivery hides it: still off');
+        $data = $this->decode($this->putJson("/api/admin/servers/{$id}", self::tokenForm() + ['delivery' => 'subscription']));
+        self::assertFalse($kept(), 'the link handed again: still off, as the owner left it');
+        self::assertFalse($data['server']['form']['link_configs']);
+
+        $this->assertRefusedUnder('link_configs', Validation::NOT_A_SWITCH, $this->unchecked()->putJson("/api/admin/servers/{$id}", self::tokenForm() + ['link_configs' => 'perhaps']));
     }
 
     public function testUnsavedCredentialsCanBeProbedAndTheProbeCarriesNoClientSecrets(): void
@@ -243,6 +283,7 @@ final class AdminServersApiTest extends HttpTestCase
             'proxy_username' => '',
             'proxy_password' => ['set' => false, 'hint' => ''],
             'delivery' => 'subscription',
+            'link_configs' => true,
             'capacity' => 250,
             'notes' => 'Hetzner',
             'is_active' => true,
@@ -261,7 +302,7 @@ final class AdminServersApiTest extends HttpTestCase
         $server = Server::query()->findOrFail($data['server']['id']);
         self::assertSame('tok-1', $server->api_token, 'decrypted transparently by the cast');
         self::assertNotSame('tok-1', $server->getRawOriginal('api_token'), 'stored encrypted');
-        self::assertSame(['verify_tls' => false, 'timeout' => 30, 'delivery' => 'subscription', 'button_row' => '1'], $server->meta);
+        self::assertSame(['verify_tls' => false, 'timeout' => 30, 'delivery' => 'subscription', 'link_configs' => true, 'button_row' => '1'], $server->meta);
         self::assertSame(1, $server->sort);
         $inbounds = $server->inbounds()->oldest('id')->get();
         self::assertSame(['1', '2'], $inbounds->pluck('remote_key')->all());
@@ -444,6 +485,33 @@ final class AdminServersApiTest extends HttpTestCase
         self::assertSame(['پنل جواب نداد.', null], [$shown['last_error'], $shown['last_error_detail']], 'no detail: none to show');
     }
 
+    /**
+     * A page in front of a panel that prints the request it got — its credential too —, a refusal that repeats the token,
+     * a redirect with it in the address: said to the owner without it, in the answer, on the row and in the report group.
+     */
+    public function testAPanelsWordsNeverCarryItsOwnSecretBack(): void
+    {
+        $this->telegram();
+        $this->reportGroup();
+        $server = $this->panelServer(overrides: ['api_token' => 'tok-very-secret', 'last_checked_at' => Carbon::now()->subHour()]);
+        $told = [];
+        foreach ([
+            new Response(500, ['Content-Type' => 'text/html'], '<pre>GET /panel/api Authorization: Bearer tok-very-secret</pre>'),
+            new Response(200, ['Content-Type' => 'application/json'], '{"success":false,"msg":"bad token tok-very-secret"}'),
+            new Response(302, ['Location' => 'https://de-1.example/login?token=tok-very-secret']),
+        ] as $said) {
+            $this->panelHttp()->raw($said);
+            $answer = $this->postJson("/api/admin/servers/{$server->id}/test");
+            self::assertFalse($this->decode($answer)['probe']['ok']);
+            $told[] = (string) $answer->getBody();
+            $told[] = (string) $server->refresh()->last_error;
+        }
+        $told = implode("\n", [...$told, ...ReportMessage::query()->pluck('text')->all()]);
+        self::assertStringNotContainsString('tok-very-secret', $told, 'a panel\'s words never carry the server\'s own token to the answer, the row or the report group');
+
+        self::assertStringContainsString('Authorization: Bearer', $told, 'the rest of its words stay');
+    }
+
     public function testTheOwnersCheckAsksAPanelTheShopLeavesAloneAWhile(): void
     {
         // Its last contact failed a minute ago: the tasks and the customers' screens leave it alone for now.
@@ -469,7 +537,21 @@ final class AdminServersApiTest extends HttpTestCase
         $this->panelServer('HiddifyNoLinks', ['serves_subscriptions' => false, 'driver' => 'hiddify', 'base_url' => 'https://hd.example/AdminPath']);
         $this->panelServer('MarzbanNoLinks', ['serves_subscriptions' => false, 'driver' => 'marzban', 'base_url' => 'https://mz.example:8000']);
 
-        $reasons = array_column($this->decode($this->get('/api/admin/servers'))['servers'], 'unsellable_reason', 'name');
+        $this->panelServer('NoCredentials', ['serves_subscriptions' => true, 'meta' => ['delivery' => 'credentials']]);
+        $this->panelServer('Blocked', ['serves_subscriptions' => true, 'meta' => [PanelBalances::META => ['available' => '0', 'blocked' => true, 'read_at' => '2026-12-01T00:00:00+00:00']]]);
+
+        $servers = $this->decode($this->get('/api/admin/servers'))['servers'];
+        $reasons = array_column($servers, 'unsellable_reason', 'name');
+        self::assertEquals([
+            'Ready' => null, 'Unchecked' => 'unchecked', 'NoLinks' => 'no_links', 'HiddifyNoLinks' => 'no_links', 'MarzbanNoLinks' => 'no_links', 'Off' => 'switched_off',
+            'Full' => 'full', 'Gone' => 'no_connector', 'NoCredentials' => 'no_credentials', 'Blocked' => 'blocked',
+        ], array_column($servers, 'unsellable_code', 'name'), 'what a screen tells the reasons apart by');
+        $untried = $this->service(ServerReadiness::class)->verdict(new Server(['name' => 'Untried', 'driver' => 'custom', 'is_active' => true]));
+        self::assertSame(Unsellable::Connector, $untried[0] ?? null, 'the connector\'s own word: a «پنل سفارشی» with nothing tried');
+        self::assertEqualsCanonicalizing(array_column(Unsellable::cases(), 'value'), ['connector', 'no_configs', ...array_values(array_unique(array_filter(array_column($servers, 'unsellable_code'))))], 'every one of them, but the one no connector here has any more (ConfigDeliveryTest)');
+        foreach ($servers as $server) {
+            self::assertSame($server['unsellable_reason'] === null, $server['unsellable_code'] === null, $server['name']);
+        }
 
         self::assertNull($reasons['Ready']);
         self::assertStringContainsString('بررسی نشده', (string) $reasons['Unchecked'], 'never checked: not known to serve links');

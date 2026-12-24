@@ -57,10 +57,10 @@ final class TelegramRedirectSignInTest extends HttpTestCase
         self::assertSame('code', $address['response_type']);
         self::assertSame(TelegramSignIn::SCOPE, $address['scope']);
         self::assertSame('openid profile telegram:bot_access', $address['scope']);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $address['state']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $address['state']);
         self::assertSame(self::challenge(self::VERIFIER), $address['code_challenge'], "the site's own challenge");
         self::assertSame('S256', $address['code_challenge_method']);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $address['nonce']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', $address['nonce']);
 
         $kept = AuthChallenge::query()->sole();
         self::assertSame(ChallengePurpose::OidcState, $kept->purpose);

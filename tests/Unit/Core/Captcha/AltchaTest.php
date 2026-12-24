@@ -36,10 +36,10 @@ final class AltchaTest extends TestCase
 
         self::assertSame(['algorithm', 'challenge', 'maxnumber', 'salt', 'signature'], array_keys($challenge));
         self::assertSame(['SHA-256', Altcha::MAX_NUMBER], [$challenge['algorithm'], $challenge['maxnumber']]);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{24}\?expires=\d+&action=sign_up&$/', $challenge['salt'], 'ending in its delimiter');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{24}\?expires=\d+&action=sign_up&\z/', $challenge['salt'], 'ending in its delimiter');
         self::assertSame(now()->getTimestamp() + Altcha::CHALLENGE_SECONDS, (int) substr($challenge['salt'], 33, 10), 'it expires in a quarter of an hour');
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $challenge['challenge']);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $challenge['signature']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $challenge['challenge']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $challenge['signature']);
         self::assertNotSame($challenge['challenge'], $this->altcha->challenge([], 'sign_up')['challenge'], 'a new one every time');
     }
 

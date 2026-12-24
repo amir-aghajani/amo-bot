@@ -30,16 +30,6 @@ final class PaymentsScreen extends SalesList
     /** The way into the queue: the first receipt waiting, then the next after each decision. */
     public const START_REVIEW = '▶️ بررسی رسیدها یکی‌یکی';
 
-    /** The panel's tabs: «همه», then what waits on support first — a status said as its rows say it. */
-    private const TABS = [
-        self::ANY => 'همه',
-        self::REVIEW => Sales::PAYMENT_STATUS[self::REVIEW],
-        'held' => Sales::HELD_MARK . ' نگه داشته شده',
-        'paid' => Sales::PAYMENT_STATUS['paid'],
-        'failed' => Sales::PAYMENT_STATUS['failed'],
-        'pending' => Sales::PAYMENT_STATUS['pending'],
-    ];
-
     protected function screen(): string
     {
         return self::ID;
@@ -70,9 +60,19 @@ final class PaymentsScreen extends SalesList
         return PaymentFilters::ID;
     }
 
+    /** The panel's tabs: «همه», then what waits on support first — a status said as its rows say it. */
     protected function statuses(): array
     {
-        return self::TABS;
+        $said = Sales::paymentStatuses();
+
+        return [
+            self::ANY => 'همه',
+            self::REVIEW => $said[self::REVIEW],
+            'held' => Sales::HELD_MARK . ' نگه داشته شده',
+            'paid' => $said['paid'],
+            'failed' => $said['failed'],
+            'pending' => $said['pending'],
+        ];
     }
 
     protected function counted(): array
@@ -97,7 +97,7 @@ final class PaymentsScreen extends SalesList
             $this->tab() === self::REVIEW => 'فعلا رسیدی منتظر بررسی نیست.',
             $this->tab() === 'held' => 'فعلا پرداختی برای پشتیبانی نگه داشته نشده است.',
             $this->tab() !== self::ANY => 'پرداختی در این وضعیت نیست.',
-            default => 'هنوز پرداختی ثبت نشده است؛ اولین خرید یا شارژ کیف پول از ربات این‌جا ظاهر می‌شود.',
+            default => 'هنوز پرداختی ثبت نشده است؛ اولین خرید یا شارژ کیف پول از ربات اینجا ظاهر می‌شود.',
         };
     }
 

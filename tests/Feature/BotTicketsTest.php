@@ -34,6 +34,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
+use Tests\Support\Pixel;
 
 /**
  * Support tickets in the bot. «پشتیبانی» offers a new ticket and the customer's own. A new one asks which of their running
@@ -50,9 +51,6 @@ use Tests\Support\FakeTelegram;
  */
 final class BotTicketsTest extends BotTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private User $ali;
 
     private Tickets $tickets;
@@ -163,7 +161,7 @@ final class BotTicketsTest extends BotTestCase
 
         // A real PNG sent as a file is a picture, under its own name.
         $this->telegram()->reply(['file_path' => 'documents/s.png']);
-        $this->telegram()->raw(new Response(200, [], (string) base64_decode(self::PNG, true)));
+        $this->telegram()->raw(new Response(200, [], Pixel::PNG));
         $this->send($this->message(null, ['document' => ['file_id' => 'png-1', 'file_name' => 'screen.png', 'mime_type' => 'image/png', 'file_size' => 68], 'caption' => 'این صفحه خطا است']));
         $message = TicketMessage::query()->sole();
         self::assertSame(['این صفحه خطا است', 'png-1', 'screen.png'], [$message->body, $message->attachment_file_id, $message->attachment_name]);
@@ -205,6 +203,53 @@ final class BotTicketsTest extends BotTestCase
 
         $this->send($this->message('از دیشب وصل نمی‌شود'));
         self::assertSame([null, 2], [TicketMessage::query()->latest('id')->firstOrFail()->attachment_file_id, TicketMessage::query()->count()], 'the next words go alone');
+    }
+
+    public function testTwoMessagesServedAtOnceOpenOneTicketAndTheSecondJoinsIt(): void
+    {
+        $this->send($this->tap(TicketHandler::START));
+
+        // A webhook takes both together: the second reads the chat while it still awaits a new ticket's first message.
+        $this->whileAnotherUpdateArrives(
+            'telegram_sessions',
+            fn() => $this->bot()->dispatch($this->message('سرویس وصل نمی‌شود')),
+            fn() => $this->send($this->message('از دیشب همین‌طور است')),
+        );
+
+        $ticket = Ticket::query()->sole();
+        self::assertSame('سرویس وصل نمی‌شود', $ticket->subject);
+        self::assertSame(['سرویس وصل نمی‌شود', 'از دیشب همین‌طور است'], TicketMessage::query()->oldest('id')->pluck('body')->all(), 'no words lost');
+        self::assertSame([
+            self::text(BotText::TicketOpened, ['ticket' => (string) $ticket->id, 'subject' => $ticket->subject]),
+            self::text(BotText::TicketMessageSent, ['ticket' => (string) $ticket->id]),
+        ], $this->said());
+    }
+
+    public function testAnAlbumsPicturesServedAtOnceAskForNoWordsOnceTheyCame(): void
+    {
+        $this->send($this->tap(TicketHandler::START));
+
+        $this->whileAnotherUpdateArrives(
+            'telegram_sessions',
+            fn() => $this->bot()->dispatch($this->message(null, ['photo' => [['file_id' => 'first']], 'caption' => 'این خطا را می‌دهد', 'media_group_id' => 'album-1'])),
+            fn() => $this->send($this->message(null, ['photo' => [['file_id' => 'second']], 'media_group_id' => 'album-1'])),
+        );
+
+        $ticket = Ticket::query()->sole();
+        self::assertSame([self::text(BotText::TicketOpened, ['ticket' => (string) $ticket->id, 'subject' => 'این خطا را می‌دهد'])], $this->said(), 'its other picture is not asked about');
+        $this->send($this->message('از دیشب وصل نمی‌شود'));
+        self::assertSame([$ticket->id, null], [TicketMessage::query()->latest('id')->firstOrFail()->ticket_id, TicketMessage::query()->latest('id')->firstOrFail()->attachment_file_id], 'the chat is still on the ticket');
+    }
+
+    public function testATicketTelegramCouldNotTellOfIsNotOpenedAgainByTheNextMessage(): void
+    {
+        $this->send($this->tap(TicketHandler::START));
+        $this->telegram()->fail(502, 'Bad Gateway');
+        $this->send($this->message('سرویس وصل نمی‌شود'));
+
+        $this->send($this->message('از دیشب همین‌طور است'));
+
+        self::assertSame(['سرویس وصل نمی‌شود', 'از دیشب همین‌طور است'], TicketMessage::query()->where('ticket_id', Ticket::query()->sole()->id)->oldest('id')->pluck('body')->all());
     }
 
     public function testWhatIsNeitherWordsNorAPictureIsRefusedTheMessageStillAwaited(): void
@@ -259,7 +304,7 @@ final class BotTicketsTest extends BotTestCase
             $this->tickets->open($this->ali, ['subject' => "سوال {$n}", 'body' => 'سلام'], null, TicketChannel::Web);
         }
         $this->send($this->message('یک سوال دیگر'));
-        self::assertSame([self::text(BotText::TicketRefused, ['reason' => 'تیکت زیادی باز کرده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', 'kept' => ''])], $this->said());
+        self::assertSame([self::text(BotText::TicketRefused, ['reason' => 'تیکت‌های زیادی باز کرده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', 'kept' => ''])], $this->said());
         self::assertSame(Tickets::OPENS, Ticket::query()->count());
 
         // Writing in one is another window: thirty messages in ten minutes, the tickets' first among them.
@@ -269,7 +314,7 @@ final class BotTicketsTest extends BotTestCase
         }
         $this->send($this->tap(TicketHandler::screenCallback($ticket->id, 1, 'reply')));
         $this->send($this->message('باز هم'));
-        self::assertSame([self::text(BotText::TicketRefused, ['reason' => 'پیام زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', 'kept' => ''])], $this->said());
+        self::assertSame([self::text(BotText::TicketRefused, ['reason' => 'پیام‌های زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', 'kept' => ''])], $this->said());
 
         Carbon::setTestNow(now()->addMinutes(11));
         $this->send($this->message('حالا'));
@@ -585,7 +630,7 @@ final class BotTicketsTest extends BotTestCase
 
     public function testANoticeOfAnotherTicketEndsTheChatsStayOnATicketItsReplyButtonTheWayIn(): void
     {
-        // The review's: the chat stayed on ticket A, and an answer meant for ticket B's notice landed in A and opened it again.
+        // Were the chat to stay on ticket A, an answer meant for ticket B's notice would land in A and open it again.
         $this->send($this->tap(TicketHandler::START));
         $this->send($this->message("قطعی اتصال\nاز دیشب وصل نمی‌شود."));
         $a = Ticket::query()->sole();
@@ -635,7 +680,7 @@ final class BotTicketsTest extends BotTestCase
             ['text' => self::text(BotText::TicketReply), 'callback_data' => TicketHandler::replyFromNotice($ticket->id), 'style' => 'primary'],
         ]];
 
-        // The review's: support's picture never reached a customer who has the bot alone.
+        // A customer who has the bot alone sees support's picture nowhere else.
         $this->telegram()->reset();
         $this->tickets->answer($ticket, $this->groupAdminActor(), ['body' => 'این تنظیم را بزنید.'], Attachment::telegram('guide'));
         self::assertSame(['sendPhoto'], $this->telegram()->calls(), 'a photo the report group sent, by its file id');
@@ -643,7 +688,7 @@ final class BotTicketsTest extends BotTestCase
         self::assertSame($buttons, $this->telegram()->markup(0)['inline_keyboard'] ?? null);
 
         $this->telegram()->reset();
-        $this->tickets->answer($ticket->refresh(), $this->panelActor(), ['body' => 'راهنما'], Attachment::upload((string) base64_decode(self::PNG, true), 'png', 'guide.png'));
+        $this->tickets->answer($ticket->refresh(), $this->panelActor(), ['body' => 'راهنما'], Attachment::upload(Pixel::PNG, 'png', 'guide.png'));
         $kept = (string) file_get_contents($this->app()->container()->get('tickets.path') . '/' . TicketMessage::query()->latest('id')->firstOrFail()->attachment_path);
         self::assertSame(['sendPhoto', $kept, $notice('راهنما')], [$this->telegram()->calls()[0] ?? null, $this->telegram()->files(0)['photo'] ?? null, $this->telegram()->params(0)['caption'] ?? null], "a panel's upload, by its bytes");
 
@@ -684,7 +729,7 @@ final class BotTicketsTest extends BotTestCase
     public function testAPictureNoLongerKeptIsSaidSoOnTheScreenWithNothingToSend(): void
     {
         $ticket = $this->ticket($this->ali, 'قطعی اتصال');
-        $this->tickets->answer($ticket, $this->panelActor(), ['body' => 'این راهنماست.'], Attachment::upload((string) base64_decode(self::PNG, true), 'png', 'guide.png'));
+        $this->tickets->answer($ticket, $this->panelActor(), ['body' => 'این راهنماست.'], Attachment::upload(Pixel::PNG, 'png', 'guide.png'));
         $this->tickets->close($ticket->refresh(), $this->panelActor());
         Carbon::setTestNow(now()->addDays(31));
         $this->service(PruneTicketsTask::class)->run();
@@ -717,7 +762,7 @@ final class BotTicketsTest extends BotTestCase
         }
         $last = 1 + (Tickets::MESSAGES - 3) % 5;
         $star($last % 5 + 1);
-        self::assertSame('پیام زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', $this->popup(), 'thirty in ten minutes, then the wait');
+        self::assertSame('پیام‌های زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', $this->popup(), 'thirty in ten minutes, then the wait');
         self::assertSame($last, $ticket->refresh()->rating, 'the refused one changed nothing');
     }
 

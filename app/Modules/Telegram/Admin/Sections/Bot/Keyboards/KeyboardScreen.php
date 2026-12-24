@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 
 /**
  * One keyboard of the bot's (the panel's editor of it, opened from the list of them, KeyboardsScreen): its kind, layout
@@ -26,6 +27,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * Opened with: the keyboard's name. Actions (the name first): `type`, `kind` (reply|inline), `add`, `addr` (row: n, or
  * the number of rows for a new one), `adda` (row, action), `rows`, `mr` (row, u|d, its first button's action: the row
  * drawn there), `dr` (row: asks), `drd` (row, its first button's action: the row asked about), `rs` (asks), `rsd`.
+ *
+ * @phpstan-type KeyboardData array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}}
  */
 final class KeyboardScreen extends BaseScreen
 {
@@ -98,17 +101,17 @@ final class KeyboardScreen extends BaseScreen
                     return $this->rows($data);
                 }
 
-                // The confirmation carries the row's first button: the row it asked about, not whichever sits there then.
+                // About the row's buttons as listed here: the row it asked about, not whichever sits there then.
                 return $admin->confirm(
-                    'ردیف ' . Fmt::plain(Fmt::number($row + 1)) . ' و دکمه‌هایش حذف شود؟',
-                    Button::to(Words::yes('حذف شود', '🗑'), self::ID, 'drd', $name, $row, (string) ($rows[$row][0]['action'] ?? '')),
+                    'ردیف ' . Fmt::number($row + 1) . ' و دکمه‌هایش حذف شود؟',
+                    Button::to(Words::yes('حذف شود', '🗑'), self::ID, 'drd', $name, $row)->about(...self::keys($rows[$row])),
                     Button::to(Words::CANCEL, self::ID, 'rows', $name),
-                    '«' . Fmt::e(self::labels($rows[$row])) . '» — مشتری‌ها دیگر این دکمه‌ها را در منو نمی‌بینند؛ با «➕ افزودن دکمه» برمی‌گردند.',
+                    'مشتری‌ها دیگر این دکمه‌ها را در منو نمی‌بینند: ' . Fmt::e(self::labels($rows[$row])) . "\n" . 'با «➕ افزودن دکمه» برمی‌گردند.',
                 );
             case 'drd':
-                if (!isset($rows[$row]) || ($rows[$row][0]['action'] ?? null) !== ($args[2] ?? '')) {
+                if (!isset($rows[$row]) || !Button::isAbout($args, ...self::keys($rows[$row]))) {
                     // A second tap, or the layout changed since it was asked: nothing removed.
-                    $admin->alert('این ردیف از وقتی پرسیده شد عوض شده است؛ چیزی حذف نشد. ردیف‌ها را دوباره ببینید.');
+                    $admin->alert('این ردیف در این فاصله عوض شده است؛ چیزی حذف نشد. ردیف‌ها را دوباره ببینید.');
 
                     return $this->rows($data);
                 }
@@ -120,12 +123,16 @@ final class KeyboardScreen extends BaseScreen
             case 'rs':
                 return $admin->confirm(
                     'چیدمان پیش‌فرض برگردد؟',
-                    Button::to(Words::yes('چیدمان پیش‌فرض برگردد', '↩️'), self::ID, 'rsd', $name),
+                    Button::to(Words::yes('چیدمان پیش‌فرض برگردد', '↩️'), self::ID, 'rsd', $name)->about((string) json_encode($data['keyboard'])),
                     Button::to(Words::CANCEL, self::ID, 'show', $name),
                     'چیدمان فعلی کنار گذاشته می‌شود و کیبورد به حالت اولیه برمی‌گردد. این کار برگشت‌پذیر نیست.',
                     danger: true,
                 );
             case 'rsd':
+                // Another admin's layout saved since is not the one asked to be put aside: it would not come back.
+                if (!$admin->stillAbout($args, (string) json_encode($data['keyboard']))) {
+                    return $this->view($data);
+                }
                 $admin->api->post("/keyboards/{$name}/reset");
                 $admin->notice('✅ کیبورد به چیدمان پیش‌فرض برگشت');
 
@@ -136,6 +143,17 @@ final class KeyboardScreen extends BaseScreen
     }
 
     /**
+     * What each button of a row does, in order: which row it is.
+     *
+     * @param list<array<string, mixed>> $row
+     * @return list<string>
+     */
+    private static function keys(array $row): array
+    {
+        return array_map(static fn(array $button): string => (string) ($button['action'] ?? ''), $row);
+    }
+
+    /**
      * The keyboards the panel lists (GET /keyboards).
      *
      * @return list<array<string, mixed>>
@@ -143,7 +161,7 @@ final class KeyboardScreen extends BaseScreen
      */
     public static function keyboards(Admin $admin): array
     {
-        return array_values(array_filter((array) ($admin->api->get('/keyboards')['keyboards'] ?? []), static fn(mixed $keyboard): bool => is_array($keyboard) && is_string($keyboard['name'] ?? null)));
+        return array_values(array_filter(Json::rows($admin->api->get('/keyboards'), 'keyboards'), static fn(array $keyboard): bool => is_string($keyboard['name'] ?? null)));
     }
 
     /**
@@ -163,9 +181,18 @@ final class KeyboardScreen extends BaseScreen
     }
 
     /**
+     * What is said of a program that is on while the start menu has no button for it (hasButton()), plain text: its
+     * button's label, and what customers cannot do without it («لینک دعوتشان را ببینند»).
+     */
+    public static function missing(string $label, string $what): string
+    {
+        return 'دکمه «' . $label . '» در منوی ربات نیست، پس مشتری‌ها نمی‌توانند ' . $what . '.';
+    }
+
+    /**
      * The keyboard `$name` with what its editor needs — the bot's buttons, the colours, the limits —; null for none.
      *
-     * @return array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}}|null
+     * @return KeyboardData|null
      * @throws ApiRefusal
      */
     public static function read(Admin $admin, string $name): ?array
@@ -183,15 +210,15 @@ final class KeyboardScreen extends BaseScreen
     /**
      * Save the layout — the whole of it, as the panel's save — and the keyboard as the panel then has it.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param list<list<array<string, mixed>>> $rows
-     * @return array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}}
+     * @return KeyboardData
      * @throws ApiRefusal
      */
     public static function put(Admin $admin, array $data, string $type, array $rows): array
     {
         $rows = array_values(array_filter(array_map(array_values(...), $rows), static fn(array $row): bool => $row !== []));
-        $keyboard = (array) ($admin->api->put('/keyboards/' . $data['keyboard']['name'], ['type' => $type, 'rows' => $rows])['keyboard'] ?? []);
+        $keyboard = Json::part($admin->api->put('/keyboards/' . $data['keyboard']['name'], ['type' => $type, 'rows' => $rows]), 'keyboard');
 
         return self::data(['actions' => $data['actions'], 'styles' => $data['styles'], 'limits' => $data['limits']], $keyboard);
     }
@@ -236,10 +263,21 @@ final class KeyboardScreen extends BaseScreen
         return ($style === null ? '' : $style[2] . ' ') . (($button['icon'] ?? null) !== null ? '✨ ' : '') . (string) ($button['label'] ?? '');
     }
 
-    /** Whether a keyboard is still its built-in layout, as a chip: «📄 پیش‌فرض» or «✏️ تغییر یافته». */
+    /** Whether a keyboard is still its built-in layout, as a chip: «📄 پیش‌فرض» or «✏️ تغییریافته». */
     public static function layout(bool $default): string
     {
-        return $default ? '📄 پیش‌فرض' : '✏️ تغییر یافته';
+        return $default ? '📄 پیش‌فرض' : '✏️ تغییریافته';
+    }
+
+    /**
+     * Where the keyboard's own steps are: the keyboards' path, and the keyboard.
+     *
+     * @param KeyboardData $data
+     * @return list<string>
+     */
+    public static function path(array $data): array
+    {
+        return [...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']];
     }
 
     /**
@@ -253,7 +291,7 @@ final class KeyboardScreen extends BaseScreen
     }
 
     /**
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      */
     private function view(array $data): View
     {
@@ -273,7 +311,7 @@ final class KeyboardScreen extends BaseScreen
         }
         $exhausted = array_diff(array_map(static fn(array $action): string => (string) ($action['key'] ?? ''), $data['actions']), self::taken($rows)) === [];
         if ($exhausted) {
-            $view->line('ℹ️ همه دکمه‌های ربات روی کیبورد هستند؛ هر دکمه یک بار می‌آید، پس برای دکمه تازه اول یکی را بردارید.');
+            $view->line('ℹ️ همه دکمه‌های ربات روی کیبورد هستند و هر دکمه فقط یک بار می‌آید؛ دکمه دیگری برای افزودن نمانده است.');
         }
         $view->row(
             $exhausted ? null : Button::to(Words::add('دکمه'), self::ID, 'add', $name)->success(),
@@ -288,12 +326,12 @@ final class KeyboardScreen extends BaseScreen
     }
 
     /**
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      */
     private function types(array $data): View
     {
         $name = $data['keyboard']['name'];
-        $view = View::make('🔀 نوع کیبورد', ...[...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']]);
+        $view = View::make('🔀 نوع کیبورد', ...self::path($data));
         $buttons = [];
         foreach (self::TYPES as $type => [$label, $hint]) {
             $view->line('<b>' . Fmt::e($label) . '</b>: ' . Fmt::e($hint));
@@ -306,17 +344,17 @@ final class KeyboardScreen extends BaseScreen
     /**
      * Which row a new button goes on: one with room, or a new row while the keyboard has room for one.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      */
     private function rowsToAdd(array $data): View
     {
         $name = $data['keyboard']['name'];
         $rows = $data['keyboard']['rows'];
-        $view = View::make(Words::add('دکمه') . ': کدام ردیف؟', ...[...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']]);
+        $view = View::make(Words::add('دکمه') . ': کدام ردیف؟', ...self::path($data));
         $buttons = [];
         foreach ($rows as $r => $row) {
             if (count($row) < $data['limits']['per_row']) {
-                $buttons[] = Button::to('ردیف ' . Fmt::plain(Fmt::number($r + 1)) . ' · ' . self::labels($row), self::ID, 'addr', $name, $r);
+                $buttons[] = Button::to('ردیف ' . Fmt::number($r + 1) . ' · ' . self::labels($row), self::ID, 'addr', $name, $r);
             }
         }
         if (count($rows) < $data['limits']['rows']) {
@@ -332,14 +370,14 @@ final class KeyboardScreen extends BaseScreen
     /**
      * The bot's buttons not on the keyboard yet, to put on row `$row`.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      */
     private function actionsToAdd(array $data, int $row): View
     {
         $name = $data['keyboard']['name'];
         $taken = self::taken($data['keyboard']['rows']);
-        $view = View::make(Words::add('دکمه') . ': کدام دکمه؟', ...[...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']])
-            ->line('کاری که این دکمه در ربات انجام می‌دهد. متن دکمه همان متن پیش‌فرض آن است و بعد عوض می‌شود.');
+        $view = View::make(Words::add('دکمه') . ': کدام دکمه؟', ...self::path($data))
+            ->line('کاری که این دکمه در ربات انجام می‌دهد. دکمه با متن پیش‌فرضش اضافه می‌شود و بعد می‌توانید متنش را عوض کنید.');
         $buttons = [];
         foreach ($data['actions'] as $action) {
             $key = (string) ($action['key'] ?? '');
@@ -354,16 +392,16 @@ final class KeyboardScreen extends BaseScreen
     /**
      * The rows, each moved up or down or removed.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      */
     private function rows(array $data): View
     {
         $name = $data['keyboard']['name'];
         $rows = $data['keyboard']['rows'];
-        $view = View::make('↕️ ردیف‌ها', ...[...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']])
+        $view = View::make('↕️ ردیف‌ها', ...self::path($data))
             ->line('ردیف اول، بالاترین ردیف است.');
         foreach ($rows as $r => $row) {
-            $number = Fmt::plain(Fmt::number($r + 1));
+            $number = Fmt::number($r + 1);
             $view->line('<b>ردیف ' . Fmt::e($number) . '</b>: ' . Fmt::e(self::labels($row)));
             $view->row(
                 $r > 0 ? Button::to(Words::UP . ' ' . $number, self::ID, 'mr', $name, $r, 'u', (string) ($row[0]['action'] ?? '')) : null,
@@ -378,7 +416,7 @@ final class KeyboardScreen extends BaseScreen
     /**
      * Save the layout, saying so, and show the keyboard.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param list<list<array<string, mixed>>> $rows
      * @throws ApiRefusal
      */
@@ -393,7 +431,7 @@ final class KeyboardScreen extends BaseScreen
     /**
      * @param array<string, mixed> $answer GET /keyboards' answer (its actions, styles and limits)
      * @param array<string, mixed> $keyboard
-     * @return array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}}
+     * @return KeyboardData
      */
     private static function data(array $answer, array $keyboard): array
     {
@@ -409,7 +447,7 @@ final class KeyboardScreen extends BaseScreen
             ],
             'actions' => Json::rows($answer, 'actions'),
             'styles' => array_values(array_map(strval(...), array_filter((array) ($answer['styles'] ?? []), is_string(...)))),
-            'limits' => ['rows' => (int) ($limits['rows'] ?? 12), 'per_row' => (int) ($limits['per_row'] ?? 8), 'label' => (int) ($limits['label'] ?? 64)],
+            'limits' => ['rows' => (int) ($limits['rows'] ?? KeyboardLayouts::MAX_ROWS), 'per_row' => (int) ($limits['per_row'] ?? KeyboardLayouts::MAX_PER_ROW), 'label' => (int) ($limits['label'] ?? KeyboardLayouts::LABEL_MAX)],
         ];
     }
 

@@ -22,7 +22,9 @@ use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -35,6 +37,8 @@ use Tests\TestCase;
  */
 final class RemnawaveProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const TOKEN = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1dWlkIjoiNWIwYzdlMmEtOTFkNC00YzNmLThlNmEtMmY0YjlkMWM3YTMwIiwidXNlcm5hbWUiOm51bGwsInJvbGUiOiJBUEkiLCJpYXQiOjE3NjAwMDAwMDAsImV4cCI6MTc5MTUzNjAwMH0.a0AfkgXIXEKU9nW9aNb6MgPc0Eo7xjqCdzBkUlGGLhI';
     private const BASE = 'https://rw.example';
     private const NOW = '2026-11-15 10:00:00';
@@ -489,6 +493,78 @@ final class RemnawaveProviderTest extends TestCase
         self::assertSame('https://sub.example.com/Nw8RtY2pLk5Vb3Xz', $client->subscriptionUrl);
     }
 
+    /** Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient([self::DE], new ClientSpec('amir_1'))],
+            'update' => [[self::user()], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'an update\'s own switch-off' => [[self::user(['status' => 'LIMITED'])], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1', enabled: false))],
+            'rotate' => [[self::user()], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [[self::user()], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[self::user()], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[self::user()], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(self::answer(...), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such user", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $reads = [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the status' => [[], static fn(ProviderInterface $p) => $p->status()],
+            'the squads' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'a user' => [[], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'every user' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'a link\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://sub.example.com/' . self::SHORT))],
+            'a config\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('trojan://' . self::TROJAN . '@de1.example.com:443'))],
+            'the configs\' user' => [[], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+            'the configs' => [[self::user()], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+        ];
+        foreach ($reads as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider(array_map(self::answer(...), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /**
+     * Bytes as they are, at the smallest and the largest a plan has — a byte left is never the 0 of no limit —, and a
+     * deadline to the millisecond, a term of ten years never the panel's "never".
+     */
+    public function testAQuotaAndADeadlineGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        $deadlines = [
+            '2026-11-15T10:01:01.000Z' => Expiry::at(new \DateTimeImmutable('2026-11-15 10:01:01 UTC')),
+            '2030-01-01T00:00:00.500Z' => Expiry::at(new \DateTimeImmutable('2030-01-01 03:30:00.5 +03:30')),
+            '2036-11-12T10:00:00.000Z' => Expiry::afterFirstUse(3650 * 86400),
+        ];
+        foreach ([1, (int) (1.5 * self::GIB), 1_000_000 * self::GIB] as $bytes) {
+            foreach ($deadlines as $at => $expiry) {
+                $user = self::user(['trafficLimitBytes' => $bytes, 'expireAt' => $at]);
+                $provider = $this->provider([self::answer($user, 201), self::answer(self::user()), self::answer($user)]);
+                $spec = new ClientSpec('amir_1', $bytes, $expiry, ipLimit: 1);
+
+                foreach ([0 => $provider->createClient([self::DE], $spec), 2 => $provider->updateClient($spec)] as $write => $client) {
+                    self::assertSame([$bytes, $at, 1], [$this->panel->params($write)['trafficLimitBytes'], $this->panel->params($write)['expireAt'], $this->panel->params($write)['hwidDeviceLimit']]);
+                    self::assertSame([$bytes, $at], [$client->totalBytes, $client->expiry->deadline()?->format('Y-m-d\TH:i:s.v\Z')]);
+                }
+            }
+        }
+    }
+
     /** DELETE is for good (204 on 3.x): its name is free again. */
     public function testDeletingReadsTheUserThenDeletesItAndAMissingUserIsNotFound(): void
     {
@@ -694,13 +770,15 @@ final class RemnawaveProviderTest extends TestCase
         self::assertSame('amir_1', $provider->findClientByLink(self::link('https://sub.example.com/x/AaAaAaAaAaAaAaA1 https://sub.example.com/' . self::SHORT . '/sub.json'))?->name);
         self::assertSame(['GET /api/users/by-short-uuid/AaAaAaAaAaAaAaA1', 'GET /api/users/by-short-uuid/' . self::SHORT], $this->panel->calls());
 
-        // An answer without a user is none of them either: the next part is asked.
+        // An answer without a user finds none either: the next part is asked.
         $provider = $this->provider([self::answer([]), self::answer(self::user())]);
         self::assertSame('amir_1', $provider->findClientByLink(self::link('https://sub.example.com/x/AaAaAaAaAaAaAaA1 https://sub.example.com/' . self::SHORT))?->name);
         self::assertSame(['GET /api/users/by-short-uuid/AaAaAaAaAaAaAaA1', 'GET /api/users/by-short-uuid/' . self::SHORT], $this->panel->calls());
 
+        // With no other part to find it by, the link is not said to be nobody's: the panel did not say so.
         $provider = $this->provider([self::answer([])]);
-        self::assertNull($provider->findClientByLink(self::link('https://sub.example.com/' . self::SHORT)), 'never a client with no name');
+        $this->expectException(UnexpectedResponseException::class);
+        $provider->findClientByLink(self::link('https://sub.example.com/' . self::SHORT));
     }
 
     /** A config's credentials against every user's: the VLESS uuid (its third group a host's route id may replace), Trojan's, Shadowsocks' (2022's in base64). */
@@ -800,6 +878,10 @@ final class RemnawaveProviderTest extends TestCase
         self::assertSame(['GET /api/users/by-username/amir_1', 'GET /api/subscriptions/by-username/amir_1'], $this->panel->calls(), 'the user for its credentials, then its subscription by the admin API — never its public link');
         self::assertSame('Bearer ' . self::TOKEN, $this->panel->request(1)->getHeaderLine('Authorization'));
 
+        // An answer without its links is no subscription without any: a customer would read that the service has no configs.
+        $provider = $this->provider([self::answer(self::user()), self::answer(array_diff_key(self::subscription([]), ['links' => 0]))]);
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+
         // A user without any config the panel could give.
         $provider = $this->provider([self::answer(self::user()), self::answer(self::subscription([]))]);
         self::assertSame([], $provider->configsOf('amir_1'));
@@ -883,6 +965,28 @@ final class RemnawaveProviderTest extends TestCase
             self::assertStringContainsString("\u{2068}subscriptions:read\u{2069}", $e->hint, 'the scope it lacks, named');
             self::assertStringContainsString('2.8', $e->hint);
             self::assertStringContainsString("\u{2068}API Tokens\u{2069}", $e->hint, 'where a token is made');
+        }
+    }
+
+    /**
+     * A success that names no user — an empty body, something in front of the panel — is no client: read as one, it would
+     * be without a name, a limit or an end, which the sync would write onto the service.
+     */
+    public function testAnAnswerWithoutTheUserIsNoClient(): void
+    {
+        $cases = [
+            'read' => [[self::answer([])], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'another user' => [[self::answer(self::user(['username' => 'sara_2']))], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'created' => [[self::answer([])], static fn(ProviderInterface $panel): mixed => $panel->createClient([self::DE, self::NL, self::DE], new ClientSpec('amir_1')), true],
+            'revoked' => [[self::answer(self::user()), self::answer([])], static fn(ProviderInterface $panel): mixed => $panel->rotateClientCredentials('amir_1'), true],
+        ];
+        foreach ($cases as $case => [$answers, $call, $done]) {
+            try {
+                $call($this->provider($answers));
+                self::fail("{$case}: no user was answered");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($done, $e->mayHaveBeenDone(), "{$case}: a write may have gone through; a read changed nothing");
+            }
         }
     }
 

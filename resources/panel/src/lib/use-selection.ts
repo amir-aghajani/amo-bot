@@ -6,13 +6,18 @@ import { useState } from 'react'
  * step with the rows as the list reads them again.
  */
 export function useSelection<Row extends { id: number }>(scope: string) {
-  const [selected, setSelected] = useState<{ scope: string; rows: ReadonlyMap<number, Row> }>({ scope, rows: new Map() })
-  const rows = selected.scope === scope ? selected.rows : new Map<number, Row>()
-  const change = (next: (current: ReadonlyMap<number, Row>) => ReadonlyMap<number, Row>) => setSelected((current) => ({ scope, rows: next(current.scope === scope ? current.rows : new Map()) }))
+  const [rows, setRows] = useState<ReadonlyMap<number, Row>>(() => new Map())
+  // Another scope starts with nothing ticked, and so does coming back to this one (state adjusted during render).
+  const [seen, setSeen] = useState(scope)
+  const moved = seen !== scope
+  if (moved) {
+    setSeen(scope)
+    setRows(new Map())
+  }
 
   /** Tick or untick rows. */
   const set = (some: readonly Row[], on: boolean) =>
-    change((current) => {
+    setRows((current) => {
       const next = new Map(current)
       for (const row of some) {
         if (on) next.set(row.id, row)
@@ -38,7 +43,7 @@ export function useSelection<Row extends { id: number }>(scope: string) {
         onCheckedChange: (value: boolean | 'indeterminate') => set(some, value === true),
       }
     },
-    refresh: (row: Row) => change((current) => (current.has(row.id) ? new Map(current).set(row.id, row) : current)),
+    refresh: (row: Row) => setRows((current) => (current.has(row.id) ? new Map(current).set(row.id, row) : current)),
     /**
      * Keeps the ticks in step with the list's rows as it reads them again (the live updates, another tab, the bot): a
      * ticked row on screen is held as it is now, and one that may no longer be ticked (`tickable` — a receipt decided
@@ -46,7 +51,7 @@ export function useSelection<Row extends { id: number }>(scope: string) {
      * in the list's own render, where the selection's state lives (state adjusted during render), in one update.
      */
     follow: (shown: readonly Row[], tickable: (row: Row) => boolean = () => true) => {
-      if (rows.size === 0) return
+      if (moved || rows.size === 0) return
       let next: Map<number, Row> | null = null
       for (const row of shown) {
         const held = rows.get(row.id)
@@ -54,9 +59,9 @@ export function useSelection<Row extends { id: number }>(scope: string) {
         if (!tickable(row)) (next ??= new Map(rows)).delete(row.id)
         else if (held !== row) (next ??= new Map(rows)).set(row.id, row)
       }
-      if (next !== null) setSelected({ scope, rows: next })
+      if (next !== null) setRows(next)
     },
-    clear: () => change(() => new Map()),
+    clear: () => setRows(new Map()),
   }
 }
 

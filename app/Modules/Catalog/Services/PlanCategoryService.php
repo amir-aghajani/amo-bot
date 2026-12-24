@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
 use App\Core\Database\UniqueName;
 use App\Core\Exceptions\ValidationException;
@@ -13,18 +14,18 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Input;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
  * Plan categories as the panels keep them (a name unique in the shop, and the premium emoji the bot draws for its leading
- * emoji — PremiumText), and the catalogue customers browse: the active
- * categories with their sellable plans, then an «سایر پلن‌ها» group for the rest (groups(), catalogue(); group() files any
- * plans so).
+ * emoji — PremiumText), and the catalogue customers browse (catalogue()): the active categories with their sellable plans,
+ * then a «سایر پلن‌ها» group for the rest; group() files any plans so.
  */
 final class PlanCategoryService
 {
-    private const NAME_MAX = 64;
+    public const NAME_MAX = 64;
     private const TAKEN = 'دسته‌ای با این نام وجود دارد.';
 
     public function __construct(private readonly ServerSelector $selector) {}
@@ -48,12 +49,12 @@ final class PlanCategoryService
     }
 
     /**
-     * @param array<string, mixed> $input
+     * @param array<string, mixed> $input The form, saved on the category as it was opened (OpenedRow)
      * @throws ValidationException
      */
     public function update(PlanCategory $category, array $input): PlanCategory
     {
-        UniqueName::save($category->fill(self::validate($input, $category)), self::TAKEN);
+        OpenedRow::save($category, $input, static fn() => UniqueName::save($category->fill(self::validate($input, $category)), self::TAKEN));
 
         return $category;
     }
@@ -89,23 +90,15 @@ final class PlanCategoryService
 
     /**
      * What the customer browses: every active category in order (even an empty one), then the remaining sellable plans
-     * as one group with a null category. Only plans that can be sold now are in (ServerSelector::offers()).
-     *
-     * @return list<array{category: PlanCategory|null, plans: Collection<int, Plan>}>
-     */
-    public function groups(): array
-    {
-        return $this->catalogue()['groups'];
-    }
-
-    /**
-     * groups() with each plan's server choices (ServerSelector::offers(), by plan id), in a few queries however many plans.
+     * as one group with a null category. Only plans that can be bought now are in: in the purchase lists
+     * (Plan::purchasable(): not a plan only renewed) and sellable, each with its server choices (ServerSelector::offers(),
+     * by plan id) — in a few queries however many plans.
      *
      * @return array{groups: list<array{category: PlanCategory|null, plans: Collection<int, Plan>}>, choices: array<int, list<array{server: Server, inbounds: Collection<int, ServerInbound>}>>}
      */
     public function catalogue(): array
     {
-        $plans = Plan::active()->get();
+        $plans = Plan::purchasable()->get();
         $choices = $this->selector->offers($plans);
         $plans = $plans->filter(static fn(Plan $plan): bool => isset($choices[$plan->id]))->values();
 
@@ -170,7 +163,7 @@ final class PlanCategoryService
     {
         $name = Input::text($input, 'name');
         $refusal = match (true) {
-            $name === '' => 'نام دسته را وارد کنید؛ مثلا «ماهانه» یا «اقتصادی».',
+            Text::blank($name) => 'نام دسته را وارد کنید؛ مثلا «ماهانه» یا «اقتصادی».',
             mb_strlen($name) > self::NAME_MAX => Validation::tooLong('نام دسته', self::NAME_MAX),
             UniqueName::taken($category, $name) => self::TAKEN,
             default => null,

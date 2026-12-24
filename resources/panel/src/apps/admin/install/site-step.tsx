@@ -16,7 +16,7 @@ const siteAddress = () => `${window.location.origin}${appConfig.basePath}`
 /** The shop's name and public address, and the bot's token when it is at hand (checked with Telegram first). */
 export function SiteStep({ status, onDone }: StepProps) {
   const appName = useAppName()
-  const { values, set, error, formError, busy, submit, handleSubmit } = useForm({
+  const { values, set, error, formError, failure, busy, submit, handleSubmit } = useForm({
     name: status.site.name || appName,
     url: status.site.url.startsWith('http://localhost') || status.site.url === '' ? siteAddress() : status.site.url,
     token: '',
@@ -58,7 +58,7 @@ export function SiteStep({ status, onDone }: StepProps) {
         >
           <SecretInput value={values.token} onChange={(e) => set('token', e.target.value)} />
         </Field>
-        <FormError message={formError} />
+        <FormError message={formError} failure={failure} />
         <Button type="submit" className="w-fit" busy={busy}>
           ذخیره و ادامه
         </Button>

@@ -6,6 +6,8 @@ namespace App\Modules\Telegram\Handlers;
 
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Support\FileLock;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Support\DTO\Attachment;
 use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Models\Ticket;
@@ -15,6 +17,8 @@ use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Models\TelegramSession;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Session\ChatSession;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
@@ -48,12 +52,18 @@ final class TicketMessageHandler implements Handler
     /** The scratch's album of the picture kept or taken last: its other pictures are not asked about (keep()). */
     private const ALBUM = 'album';
 
+    /** The lock files the chats' turns share. */
+    private const TURNS = 32;
+
+    /** @param string $turns The folder of the chats' turns */
     public function __construct(
         private readonly Tickets $tickets,
         private readonly CustomerPictures $pictures,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
         private readonly Dispatcher $dispatcher,
+        private readonly OwedMessages $owed,
+        private readonly string $turns,
     ) {}
 
     /** A new ticket's first message awaited — about the customer's service `$serviceId`, or none. */
@@ -98,17 +108,38 @@ final class TicketMessageHandler implements Handler
         return mb_strlen($subject) < Tickets::SUBJECT_MIN ? null : Text::fit($subject, Tickets::SUBJECT_MAX, atWord: true);
     }
 
+    /**
+     * The message in the chat's turn: of two served at once (a webhook takes an album's pictures together) the second
+     * waits for the first, then reads the chat as the first left it — on the ticket it opened, so no second one is opened,
+     * nor words asked for that came. What the first came to is saved within its turn, whatever Telegram said to the
+     * answer: a ticket opened is not opened again by the next message.
+     */
     public function handle(Context $ctx): void
+    {
+        $turn = FileLock::wait($this->turns . '/' . crc32(CurrentBot::id() . '|' . $ctx->chatId()) % self::TURNS . '.lock');
+        try {
+            $ctx->session->reload();
+            // A chat that stopped on its ticket a while ago — or was led elsewhere meanwhile — sent this to no ticket.
+            $taken = $ctx->session->state() === self::NEW || (str_starts_with((string) $ctx->session->state(), self::REPLY) && self::lately($ctx->session));
+            if ($taken) {
+                $this->take($ctx);
+            }
+        } finally {
+            $ctx->session->save();
+            $turn?->release();
+        }
+
+        if (!$taken) {
+            // A service's link in it is a service sent, anything else the fallback's.
+            $this->dispatcher->atNoStep($ctx);
+        }
+    }
+
+    /** The message is the ticket's: its words written, a picture without words kept for them, anything else refused. */
+    private function take(Context $ctx): void
     {
         $state = (string) $ctx->session->state();
         $replying = str_starts_with($state, self::REPLY);
-        if ($replying && !self::lately($ctx->session)) {
-            // The chat stopped on the ticket a while ago: this message is not the ticket's — a service's link in it is a
-            // service sent, anything else the fallback's.
-            $this->dispatcher->atNoStep($ctx);
-
-            return;
-        }
         if ($replying) {
             $ctx->session->put('at', now()->getTimestamp());
         }
@@ -155,7 +186,14 @@ final class TicketMessageHandler implements Handler
         }
 
         $this->stay($ctx, $ticket, 0);
-        $ctx->reply($this->texts->render(BotText::TicketOpened, ['ticket' => $ticket->id, 'subject' => $ticket->subject]), ['reply_markup' => $this->view($ticket, 0)]);
+        $this->tell($ctx, $this->texts->render(BotText::TicketOpened, ['ticket' => $ticket->id, 'subject' => $ticket->subject]), $ticket, 0);
+    }
+
+    /** The customer told their message was taken; one Telegram does not take is owed (OwedMessages), never «try again». */
+    private function tell(Context $ctx, string $words, Ticket $ticket, int $from): void
+    {
+        $view = ['reply_markup' => $this->view($ticket, $from)];
+        $this->owed->tell($ctx, OwedMessage::words($words), static fn(): array => $ctx->reply($words, $view), $this->texts->get(BotText::DoneUnsent), $view);
     }
 
     /**
@@ -205,7 +243,7 @@ final class TicketMessageHandler implements Handler
         }
 
         $this->stay($ctx, $ticket, $from);
-        $ctx->reply($this->texts->render(BotText::TicketMessageSent, ['ticket' => $ticket->id]), ['reply_markup' => $this->view($ticket, $from)]);
+        $this->tell($ctx, $this->texts->render(BotText::TicketMessageSent, ['ticket' => $ticket->id]), $ticket, $from);
     }
 
     /**
@@ -214,6 +252,7 @@ final class TicketMessageHandler implements Handler
      */
     private function stay(Context $ctx, Ticket $ticket, int $from): void
     {
+        $ctx->done();
         self::awaitReply($ctx->session, $ticket, $from);
         $album = $ctx->album();
         if ($album !== null) {

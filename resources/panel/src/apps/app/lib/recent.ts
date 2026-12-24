@@ -29,12 +29,9 @@ function unheard(error: unknown): boolean {
 
 /** The secret the fingerprint or face hands back; null when there is none, or Telegram would not ask. */
 async function fingerprintSecret(reason: string): Promise<string | null> {
-  try {
-    const manager = await biometrics()
-    return manager === null ? null : await unlock(manager, reason)
-  } catch {
-    return null
-  }
+  const manager = await biometrics()
+
+  return manager === null ? null : unlock(manager, reason)
 }
 
 /** Prove a way in again, the fingerprint first; throws RecentSignInNeeded when neither way can. */

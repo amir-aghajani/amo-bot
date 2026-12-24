@@ -46,6 +46,8 @@ final class HttpKernel
         // Slim runs middleware in LIFO order: the last one added is the outermost. The body is read once routed, inside
         // the error handling: one too large is the error shape's 413.
         $slim->add(JsonBodyMiddleware::class);
+        // Once the route is known, before anything of it runs: a shop whose database waits for its upgrades is held.
+        $slim->add('shop.updating');
         $slim->addRoutingMiddleware();
 
         $logger = $container->get(LoggerInterface::class);

@@ -27,7 +27,7 @@ const LETTERS: Record<string, string> = {
 /** Dropped without a trace: harakat and tanwin, the superscript alef, tatweel, a hamza on its own, and the invisible direction marks. */
 const DROPPED = /[\u064b-\u065f\u0670\u0640\u0621\u00ad\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/
 
-/** Between words: the half-space (ZWNJ) and its joiner, like any space or punctuation. */
+/** What words are made of; anything else — a half-space (ZWNJ) and its joiner, a space, punctuation — stands between them. */
 const WORD_CHARACTER = /[\p{L}\p{N}]/u
 const MARK = /\p{M}/u
 

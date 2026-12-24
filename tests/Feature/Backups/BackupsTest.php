@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature\Backups;
 
 use App\Core\Application;
-use App\Core\Exceptions\ValidationException;
-use App\Core\Security\Encrypter;
+use App\Core\Database\Schema;
+use App\Core\Scheduling\ShopWork;
+use App\Core\Support\Files;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Backups\BackupContents;
@@ -15,12 +16,13 @@ use App\Modules\Backups\Backups;
 use App\Modules\Backups\BackupScope;
 use App\Modules\Backups\BackupTables;
 use App\Modules\Backups\BackupWriter;
-use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Backups\Exceptions\BackupRefusals;
 use App\Modules\Backups\ForeignKeys;
 use App\Modules\Backups\Restorer;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Discounts\Models\LoyaltyTier;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportSource;
 use App\Modules\Imports\Enums\ProblemReason;
@@ -32,9 +34,11 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
+use PHPUnit\Framework\Attributes\TestWith;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\UploadedFile;
 use Tests\DatabaseTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * Backups and restores, the engine: a shop's backup holds its own rows and nothing of the owner's or another shop's; a
@@ -46,6 +50,8 @@ use Tests\DatabaseTestCase;
  */
 final class BackupsTest extends DatabaseTestCase
 {
+    use BackupFiles;
+
     private Server $berlin;
     private Plan $plan;
     private User $ali;
@@ -236,7 +242,7 @@ final class BackupsTest extends DatabaseTestCase
     {
         $scope = BackupScope::installation();
         $backups = $this->service(Backups::class);
-        $old = (string) file_get_contents($this->rewrite($this->backup($scope), static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"0.10.4"', $line) : $line));
+        $old = (string) file_get_contents($this->rewritten($this->backup($scope), static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"0.10.4"', $line) : $line));
         $upload = static fn(): UploadedFile => new UploadedFile((new StreamFactory())->createStream($old), 'b.json.gz', null, strlen($old));
         $refused = static function (\Closure $call, string $why): void {
             try {
@@ -295,8 +301,8 @@ final class BackupsTest extends DatabaseTestCase
         // Files of this version holding the addresses whole, as a writer before 0.11.0 wrote them.
         $shop = $this->shop->id;
         $whole = static fn(string $line): string => str_replace(['telegram/***', "bot/{$shop}/***"], ['telegram/MAINSECRET0123456789abcdef', "bot/{$shop}/AGENTSECRET0123456789"], $line);
-        $all = $this->rewrite($this->backup(BackupScope::installation()), $whole);
-        $theirs = $this->rewrite($this->backup(BackupScope::shop($this->shop->id)), $whole);
+        $all = $this->rewritten($this->backup(BackupScope::installation()), $whole);
+        $theirs = $this->rewritten($this->backup(BackupScope::shop($this->shop->id)), $whole);
         self::assertStringContainsString('MAINSECRET', (string) gzdecode((string) file_get_contents($all)));
         self::assertStringContainsString('AGENTSECRET', (string) gzdecode((string) file_get_contents($theirs)));
         $value = fn(array $row): mixed => $this->db()->table('settings')->where($row)->value('value');
@@ -314,15 +320,44 @@ final class BackupsTest extends DatabaseTestCase
     {
         $path = $this->backup(BackupScope::shop($this->shop->id));
 
-        $this->assertRefused(BackupRefusedException::BROKEN, $this->rewrite($path, static fn(string $line): string => str_replace('رضا', 'Hacker', $line), resign: false), 'a name changed by hand');
-        $this->assertRefused(BackupRefusedException::BROKEN, $this->rewrite($path, static fn(string $line): string => $line, key: random_bytes(32)), 'another installation\'s key');
-        $this->assertRefused(BackupRefusedException::BROKEN, $this->truncated($path), 'cut short');
+        $this->assertRefused(BackupRefusals::BROKEN, $this->rewritten($path, static fn(string $line): string => str_replace('رضا', 'Hacker', $line), resign: false), 'a name changed by hand');
+        $this->assertRefused(BackupRefusals::BROKEN, $this->rewritten($path, static fn(string $line): string => $line, key: random_bytes(32)), 'another installation\'s key');
+        $this->assertRefused(BackupRefusals::BROKEN, $this->truncated($path), 'cut short');
         // A shop's header naming the main shop, which only the whole installation's backup holds: no file this installation wrote.
-        $main = $this->rewrite($path, fn(string $line, int $i): string => $i === 0 ? str_replace('"shop":{"id":' . $this->shop->id . ',', '"shop":{"id":' . Bot::MAIN . ',', $line) : $line, resign: false);
+        $main = $this->rewritten($path, fn(string $line, int $i): string => $i === 0 ? str_replace('"shop":{"id":' . $this->shop->id . ',', '"shop":{"id":' . Bot::MAIN . ',', $line) : $line, resign: false);
         self::assertStringContainsString('"shop":{"id":' . Bot::MAIN . ',', (string) gzdecode((string) file_get_contents($main)));
-        $this->assertRefused(BackupRefusedException::NOT_A_BACKUP, $main, 'a shop\'s header naming the main shop');
+        $this->assertRefused(BackupRefusals::NOT_A_BACKUP, $main, 'a shop\'s header naming the main shop');
         file_put_contents($this->scratchDir() . '/plain.txt', 'hello');
-        $this->assertRefused(BackupRefusedException::NOT_A_BACKUP, $this->scratchDir() . '/plain.txt');
+        $this->assertRefused(BackupRefusals::NOT_A_BACKUP, $this->scratchDir() . '/plain.txt');
+    }
+
+    /** Nothing of a file is taken into memory whole before its signature verifies: a small upload may unpack to anything. */
+    public function testAnUnsignedFileOfOneEndlessLineIsRefusedWithoutHoldingIt(): void
+    {
+        $lines = gzfile($this->backup(BackupScope::shop($this->shop->id))) ?: [];
+        $path = $this->scratchDir() . '/bomb.json.gz';
+        $file = gzopen($path, 'wb1');
+        self::assertNotFalse($file);
+        gzwrite($file, $lines[0] . '["');
+        for ($megabytes = 0; $megabytes < 64; $megabytes++) {
+            gzwrite($file, str_repeat('x', 1024 * 1024));
+        }
+        gzwrite($file, "\"]\n");
+        gzclose($file);
+
+        memory_reset_peak_usage();
+        $before = memory_get_usage();
+        $this->assertRefused(BackupRefusals::BROKEN, $path);
+        self::assertLessThan(16 * 1024 * 1024, memory_get_peak_usage() - $before);
+    }
+
+    /** What follows the signature is under none: a file with anything after it is refused. */
+    public function testAFileWithALineAfterItsSignatureIsRefused(): void
+    {
+        $path = $this->backup(BackupScope::shop($this->shop->id));
+        file_put_contents($path, (string) gzencode(gzdecode((string) file_get_contents($path)) . "[1]\n"));
+
+        $this->assertRefused(BackupRefusals::BROKEN, $path);
     }
 
     /** An upload cut short on its way is said to be one — never taken for a file that is no backup of AmoBot. */
@@ -330,23 +365,18 @@ final class BackupsTest extends DatabaseTestCase
     {
         $cut = new UploadedFile((new StreamFactory())->createStream('half a file'), 'b.json.gz', null, 11, UPLOAD_ERR_PARTIAL);
 
-        try {
-            $this->service(Backups::class)->inspect($cut, BackupScope::installation(), true);
-            self::fail('a partial upload is refused');
-        } catch (ValidationException $e) {
-            self::assertSame(['آپلود فایل ناتمام ماند؛ دوباره تلاش کنید.'], $e->errors()['file']);
-        }
+        self::assertSame(['file' => ['آپلود فایل ناتمام ماند؛ دوباره تلاش کنید.']], $this->refusedWith(fn() => $this->service(Backups::class)->inspect($cut, BackupScope::installation(), true)));
     }
 
     public function testAFileOfANewerVersionIsRefusedAndOneOlderThanARestoreTakesToo(): void
     {
         $path = $this->backup(BackupScope::shop($this->shop->id));
 
-        $newer = $this->rewrite($path, static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"9.0.0"', $line) : $line);
-        $this->assertRefused(sprintf(BackupRefusedException::NEWER, '9.0.0', Application::VERSION), $newer);
+        $newer = $this->rewritten($path, static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"9.0.0"', $line) : $line);
+        $this->assertRefused(sprintf(BackupRefusals::NEWER, '9.0.0', Application::VERSION), $newer);
 
-        $older = $this->rewrite($path, static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"0.7.2"', $line) : $line);
-        $this->assertRefused(sprintf(BackupRefusedException::OLDER, '0.7.2', Application::VERSION, BackupTables::OLDEST_RESTORABLE), $older, 'its rows may sit in columns since moved');
+        $older = $this->rewritten($path, static fn(string $line, int $i): string => $i === 0 ? str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"0.7.2"', $line) : $line);
+        $this->assertRefused(sprintf(BackupRefusals::OLDER, '0.7.2', Application::VERSION, BackupTables::OLDEST_RESTORABLE), $older, 'its rows may sit in columns since moved');
     }
 
     /**
@@ -367,6 +397,33 @@ final class BackupsTest extends DatabaseTestCase
 
         self::assertTrue($schema->hasIndex('users', ['bot_id', 'phone']), "0.8.0's upgrade ran");
         self::assertSame(1, CurrentBot::run($this->shop, static fn(): int => User::query()->count()));
+    }
+
+    /** A column dropped since a file was made (`loyalty_tiers.sort`, gone in 0.13.0) is left out; its rows come back whole. */
+    public function testAColumnDroppedSinceTheFileWasMadeIsLeftOut(): void
+    {
+        $tier = CurrentBot::run($this->shop, fn(): LoyaltyTier => $this->loyaltyTier('طلایی', '500000', 5, 2));
+        $tiers = false;
+        $older = $this->rewritten($this->backup(BackupScope::shop($this->shop->id)), static function (string $line, int $i) use (&$tiers): string {
+            $document = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            if ($i === 0) {
+                $document['app_version'] = '0.12.1';
+            } elseif (isset($document['table'])) {
+                $tiers = $document['table'] === 'loyalty_tiers';
+                $document['columns'] = $tiers ? [...$document['columns'], 'sort'] : $document['columns'];
+            } elseif ($tiers && array_is_list($document)) {
+                $document[] = 3;
+            }
+
+            return json_encode($document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        });
+        self::assertSame(3, $this->rowsIn($older, 'loyalty_tiers')[$tier->id]['sort']);
+        CurrentBot::run($this->shop, static fn() => $tier->delete());
+
+        $this->restore($older);
+
+        $restored = LoyaltyTier::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($tier->id);
+        self::assertSame($tier->getAttributes(), $restored->getAttributes());
     }
 
     /**
@@ -462,6 +519,40 @@ final class BackupsTest extends DatabaseTestCase
         self::assertCount(Backups::KEEP, $backups->kept($scope, true));
     }
 
+    /**
+     * A shop installed under a path holding [ ], which a pattern reads as one of the characters inside: the states kept are
+     * listed and the older ones go, and what is past its time goes too — each a file of customers' data.
+     */
+    public function testNoBackupPilesUpInAFolderWhosePathReadsAsAPattern(): void
+    {
+        $folder = $this->scratchDir() . '/a[1]';
+        $backups = $this->app()->container()->make(Backups::class, ['folder' => $folder]);
+        self::assertInstanceOf(Backups::class, $backups);
+        $scope = BackupScope::shop($this->shop->id);
+        $file = (string) file_get_contents($this->backup($scope));
+        $names = [];
+        for ($i = 0; $i <= Backups::KEEP; $i++) {
+            $token = $backups->inspect(new UploadedFile((new StreamFactory())->createStream($file), 'b.json.gz', null, strlen($file)), $scope, true)['token'];
+            $names[] = $kept = $backups->restore($token, $scope, true)['kept'];
+            touch("{$folder}/kept/shop-{$this->shop->id}/{$kept}", time() - 3600 + $i);
+        }
+        self::assertSame(array_reverse(array_slice($names, 1)), array_column($backups->kept($scope, true), 'name'), 'the last ones, newest first');
+        self::assertFileDoesNotExist("{$folder}/kept/shop-{$this->shop->id}/{$names[0]}");
+
+        $old = ["{$folder}/uploads/old.json.gz", "{$folder}/made/old.json.gz", "{$folder}/kept/shop-{$this->shop->id}/old.json.gz.part"];
+        $young = ["{$folder}/uploads/new.json.gz", "{$folder}/made/new.json.gz", "{$folder}/kept/shop-{$this->shop->id}/new.json.gz.part"];
+        @mkdir("{$folder}/made");
+        array_map('touch', [...$old, ...$young]);
+        foreach ($old as $path) {
+            touch($path, time() - 2 * 3600);
+        }
+
+        $backups->prune();
+
+        self::assertSame([false, false, false, true, true, true], array_map('is_file', [...$old, ...$young]));
+        self::assertCount(Backups::KEEP, $backups->kept($scope, true), 'the states kept stay');
+    }
+
     /** A write that fails half-way leaves nothing: neither the file nor its half-made part. */
     public function testABackupThatFailsHalfWayLeavesNothingBehind(): void
     {
@@ -504,10 +595,8 @@ final class BackupsTest extends DatabaseTestCase
         $path = $this->backup(BackupScope::shop($this->shop->id));
         $paris->delete();
 
-        $contents = $this->service(BackupReader::class)->read($path);
-        $analysis = $this->service(Restorer::class)->analyse($path, $contents);
-        self::assertSame(['کنار گذاشته می‌شود: ۱ سرور در پلن‌ها، روی سرورهایی که دیگر نیستند.'], $analysis->warnings());
-        $this->service(Restorer::class)->restore($path, $contents, $analysis);
+        [, $warnings] = $this->restore($path);
+        self::assertSame(['کنار گذاشته می‌شود: ۱ سرور از پلن‌ها، چون دیگر وجود ندارند.'], $warnings);
         self::assertSame([$this->berlin->id], $this->db()->table('plan_servers')->where('plan_id', $this->theirPlan->id)->pluck('server_id')->map('intval')->all());
 
         $tokyo = $this->fakeServer('Tokyo');
@@ -515,28 +604,248 @@ final class BackupsTest extends DatabaseTestCase
         $withService = $this->backup(BackupScope::shop($this->shop->id));
         Subscription::acrossShops()->where('server_id', $tokyo->id)->delete();
         $tokyo->delete();
-        try {
-            $this->service(Restorer::class)->analyse($withService, $this->service(BackupReader::class)->read($withService));
-            self::fail('restored');
-        } catch (ValidationException $e) {
-            self::assertSame([sprintf(BackupRefusedException::GONE_SERVERS, 1, '#' . $tokyo->id)], $e->errors()['file']);
+        self::assertSame(['file' => [sprintf(BackupRefusals::GONE_SERVERS, 1, '#' . $tokyo->id)]], $this->refusedWith(fn() => $this->restore($withService)));
+    }
+
+    /**
+     * A file only a bug of the writer's could make — this installation's own signature on rows its kind never holds — is
+     * refused whole: another shop's row, a child of no row of the file's, a table of the owner's, one of what is only
+     * true now, one the shop does not know.
+     */
+    public function testASignedFileHoldingWhatItsKindNeverHoldsIsRefused(): void
+    {
+        $shop = $this->backup(BackupScope::shop($this->shop->id));
+        $whole = $this->backup(BackupScope::installation());
+        $in = null;
+        $edit = static fn(string $table, string $column, mixed $value): \Closure => static function (string $line, int $i) use (&$in, $table, $column, $value): string {
+            $document = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            if (isset($document['table'])) {
+                $in = $document;
+            } elseif ($i > 0 && array_is_list($document) && $in['table'] === $table) {
+                $document[array_search($column, $in['columns'], true)] = $value;
+            }
+
+            return self::backupLine($document);
+        };
+        $with = static fn(string $table): \Closure => static function (string $line) use ($table): string {
+            $document = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+            if (!isset($document['end'])) {
+                return $line;
+            }
+            $document['end']['rows'][$table] = 1;
+
+            return self::backupLine(['table' => $table, 'columns' => ['id']]) . self::backupLine([1]) . self::backupLine($document);
+        };
+
+        $this->assertRefused(BackupRefusals::STRAY_ROWS, $this->rewritten($shop, $edit('users', 'bot_id', Bot::MAIN)), "the main shop's customer");
+        $this->assertRefused(BackupRefusals::STRAY_ROWS, $this->rewritten($shop, $edit('plan_servers', 'plan_id', $this->plan->id)), "an entry of the main shop's plan");
+        foreach (['servers', 'customer_sessions', 'no_such_table'] as $table) {
+            $this->assertRefused(BackupRefusals::STRAY_ROWS, $this->rewritten($shop, $with($table)), "a shop's file: {$table}");
+        }
+        foreach (['customer_sessions', 'no_such_table'] as $table) {
+            $this->assertRefused(BackupRefusals::STRAY_ROWS, $this->rewritten($whole, $with($table)), "a whole installation's file: {$table}");
         }
     }
 
-    private function backup(BackupScope $scope): string
+    /**
+     * A restore that fails after most of its rows went in — a shop's, or the whole installation's — leaves every row of
+     * every table as it was: the shop's, the owner's, the other shops', and what is only true now (the sign-ins, the chats).
+     */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testARestoreThatFailsHalfWayLeavesEveryRowAsItWas(bool $whole): void
     {
-        $path = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        $this->service(BackupWriter::class)->write($scope, $path);
-
-        return $path;
-    }
-
-    private function restore(string $path): void
-    {
+        CurrentBot::run($this->shop, fn() => $this->ticket($this->reza));
+        $path = $this->backup($whole ? BackupScope::installation() : BackupScope::shop($this->shop->id));
+        $this->changedSinceTheBackup();
+        $before = $this->everyRow();
         $contents = $this->service(BackupReader::class)->read($path);
         $restorer = $this->service(Restorer::class);
-        $restorer->restore($path, $contents, $restorer->analyse($path, $contents));
-        self::assertSame([], $this->db()->select('PRAGMA foreign_key_check'), 'every key holds after the restore');
+        $analysis = $restorer->analyse($path, $contents);
+        $restoredBefore = false;
+
+        try {
+            $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use (&$restoredBefore): void {
+                if (str_starts_with($query->sql, 'insert into ' . self::sqlTable('ticket_messages'))) {
+                    $restoredBefore = $this->db()->table('users')->where('id', $this->reza->id)->value('first_name') === 'رضا';
+
+                    throw new \RuntimeException('the disk is full');
+                }
+            }, static fn() => $restorer->restore($path, $contents, $analysis));
+            self::fail('restored');
+        } catch (\RuntimeException $e) {
+            self::assertSame('the disk is full', $e->getMessage());
+        }
+
+        self::assertTrue($restoredBefore, 'it failed with the customers already put back');
+        $after = $this->everyRow();
+        foreach ($before as $table => $rows) {
+            self::assertSame($rows, $after[$table], $table);
+        }
+    }
+
+    /**
+     * What is only true now — sign-ins and their codes, a chat half-way, reports waiting, request keys, gifts on their way,
+     * Telegram's updates — is in no file, and none of what stood when the backup was made comes back: a shop's restore empties its own and leaves
+     * the others' as they are; the whole installation's empties everyone's. The updates stay, answered once.
+     */
+    public function testWhatIsOnlyTrueNowIsInNoFileAndNoRestoreBringsItBack(): void
+    {
+        $shops = array_values(array_diff(BackupTables::TRANSIENT, BackupTables::OWNERS_TRANSIENT, ['change_versions']));
+        $emptied = array_values(array_diff($shops, BackupTables::KEPT_ON_RESTORE));
+        $this->onlyTrueNow(Bot::MAIN, $this->ali, $this->plan);
+        CurrentBot::run($this->shop, fn() => $this->onlyTrueNow($this->shop->id, $this->reza, $this->theirPlan));
+        $count = fn(int $bot): array => array_combine($shops, array_map(fn(string $table): int => $this->db()->table($table)->where('bot_id', $bot)->count(), $shops));
+        $each = array_fill_keys($shops, 1);
+        self::assertSame([$each, $each], [$count(Bot::MAIN), $count($this->shop->id)], 'a row of each, in both shops');
+
+        $theirs = $this->backup(BackupScope::shop($this->shop->id));
+        $whole = $this->backup(BackupScope::installation());
+        foreach ([$theirs, $whole] as $path) {
+            self::assertSame([], array_intersect(BackupTables::TRANSIENT, array_keys($this->service(BackupReader::class)->read($path)->rows)));
+            self::assertStringNotContainsString('only-true-now', (string) gzdecode((string) file_get_contents($path)));
+        }
+
+        $gone = array_fill_keys($emptied, 0) + $each;
+        ksort($gone);
+        $this->restore($theirs);
+        [$main, $shop] = [$count(Bot::MAIN), $count($this->shop->id)];
+        ksort($shop);
+        self::assertSame([$each, $gone], [$main, $shop], "the shop's own emptied, the main shop's as they are");
+
+        $this->restore($whole);
+        $main = $count(Bot::MAIN);
+        ksort($main);
+        self::assertSame($gone, $main);
+    }
+
+    /** A checked file waits UPLOAD_MINUTES for its restore: past them its token restores nothing, and the file is gone. */
+    public function testACheckedFileLeftPastItsTimeIsNotRestored(): void
+    {
+        $scope = BackupScope::shop($this->shop->id);
+        $backups = $this->service(Backups::class);
+        $file = (string) file_get_contents($this->backup($scope));
+        $token = $backups->inspect(new UploadedFile((new StreamFactory())->createStream($file), 'b.json.gz', null, strlen($file)), $scope, true)['token'];
+        $uploads = (string) $this->app()->container()->get('backups.path') . '/uploads';
+        self::assertCount(2, Files::in($uploads), 'the file and what it was described as');
+        CurrentBot::run($this->shop, fn() => $this->customer(['telegram_id' => 602]));
+        foreach (Files::in($uploads) as $kept) {
+            touch($kept, time() - Backups::UPLOAD_MINUTES * 60 - 60);
+        }
+
+        self::assertSame(['file' => [BackupRefusals::EXPIRED]], $this->refusedWith(static fn() => $backups->restore($token, $scope, true)));
+
+        self::assertSame([], Files::in($uploads));
+        self::assertSame(2, CurrentBot::run($this->shop, static fn(): int => User::query()->count()), 'nothing moved');
+        self::assertSame([], $backups->kept($scope, true));
+    }
+
+    /**
+     * A restore asked for while another runs — with the same token (a second press) or another file's — is refused, and
+     * the shop is replaced once: by the lock, and on a disk that keeps none, by the token, spent before a row moves. The
+     * other file waits as it did.
+     */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testOfTwoRestoresAtOnceOneRuns(bool $locks): void
+    {
+        $scope = BackupScope::shop($this->shop->id);
+        $backups = $this->service(Backups::class);
+        $file = (string) file_get_contents($this->backup($scope));
+        $inspect = static fn(): string => $backups->inspect(new UploadedFile((new StreamFactory())->createStream($file), 'b.json.gz', null, strlen($file)), $scope, true)['token'];
+        [$token, $other] = [$inspect(), $inspect()];
+        if (!$locks) {
+            // A folder where the lock's file belongs: nothing to lock, as on a disk without locks.
+            foreach ([$this->app()->container()->get('shop.works') . '/restore.lock', (string) $this->app()->container()->get('schedule.lock')] as $lock) {
+                is_file($lock) && unlink($lock);
+                mkdir($lock, recursive: true);
+            }
+        }
+        $second = null;
+
+        $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use ($backups, $token, $other, $scope, $locks, &$second): void {
+            if ($second === null && str_starts_with($query->sql, 'insert into ' . self::sqlTable('users'))) {
+                $second = [];
+                foreach ($locks ? [$token, $other] : [$token] as $asked) {
+                    $second[] = $this->refusedWith(static fn() => $backups->restore($asked, $scope, true));
+                }
+            }
+        }, static fn(): array => $backups->restore($token, $scope, true));
+
+        self::assertSame($locks ? array_fill(0, 2, ['file' => [ShopWork::Restore->busy()]]) : [['file' => [BackupRefusals::EXPIRED]]], $second);
+        self::assertCount(1, $backups->kept($scope, true), 'one state kept: one restore ran');
+        self::assertSame(['file' => [BackupRefusals::EXPIRED]], $this->refusedWith(static fn() => $backups->restore($token, $scope, true)), 'its token is spent');
+        $backups->restore($other, $scope, true);
+        self::assertCount(2, $backups->kept($scope, true));
+    }
+
+    /** A restore that failed leaves its file waiting: pressed again, the same token restores it. */
+    public function testARestoreThatFailedCanBeAskedForAgain(): void
+    {
+        $scope = BackupScope::shop($this->shop->id);
+        $backups = $this->service(Backups::class);
+        $file = (string) file_get_contents($this->backup($scope));
+        $token = $backups->inspect(new UploadedFile((new StreamFactory())->createStream($file), 'b.json.gz', null, strlen($file)), $scope, true)['token'];
+        CurrentBot::run($this->shop, fn() => $this->customer(['telegram_id' => 602]));
+
+        try {
+            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query): void {
+                if (str_starts_with($query->sql, 'insert into ' . self::sqlTable('users'))) {
+                    throw new \RuntimeException('the disk is full');
+                }
+            }, static fn(): array => $backups->restore($token, $scope, true));
+            self::fail('restored');
+        } catch (\RuntimeException $e) {
+            self::assertSame('the disk is full', $e->getMessage());
+        }
+
+        $backups->restore($token, $scope, true);
+        self::assertSame(1, CurrentBot::run($this->shop, static fn(): int => User::query()->count()), 'the shop as the file has it');
+    }
+
+    /** Both shops, the owner's terms and what is only true now, moved on since a backup. */
+    private function changedSinceTheBackup(): void
+    {
+        $this->customer(['telegram_id' => 502]);
+        $this->wallet($this->ali, '70000');
+        $this->customerSession($this->ali);
+        $this->shop->forceFill(['selling_suspended_at' => now()])->save();
+        CurrentBot::run($this->shop, function (): void {
+            $this->reza->forceFill(['first_name' => 'تغییرکرده'])->save();
+            $this->wallet($this->reza, '25000');
+            $this->customer(['telegram_id' => 602]);
+            $this->purchaseOrder($this->reza, $this->theirPlan, $this->berlin);
+            $this->customerSession($this->reza);
+        });
+    }
+
+    /** @return array<string, list<array<string, mixed>>> Every row of every table, by table */
+    private function everyRow(): array
+    {
+        $rows = [];
+        foreach ($this->service(Schema::class)->tables() as $table) {
+            $rows[$table] = array_values(array_map(static fn(object $row): array => (array) $row, $this->db()->table($table)->orderBy($this->db()->raw('rowid'))->get()->all()));
+        }
+
+        return $rows;
+    }
+
+    /** One row of each table of what is only true now (BackupTables::TRANSIENT) that a shop has, in the shop `$bot`. */
+    private function onlyTrueNow(int $bot, User $customer, Plan $plan): void
+    {
+        $order = $this->purchaseOrder($customer, $plan, $this->berlin);
+        $this->customerSession($customer);
+        foreach ([
+            'auth_challenges' => ['purpose' => 'email', 'secret_hash' => 'only-true-now'],
+            'keyed_requests' => ['key' => 'only-true-now', 'digest' => 'x', 'status' => 'done'],
+            'request_keys' => ['user_id' => $customer->id, 'key' => 'only-true-now', 'order_id' => $order->id],
+            'telegram_updates' => ['update_id' => 9],
+            'telegram_sessions' => ['chat_id' => $customer->telegram_id, 'state' => 'only-true-now'],
+            'report_messages' => ['topic' => 'users', 'text' => 'only-true-now'],
+            'kept_gifts' => ['subscription_id' => $customer->id, 'kind' => 'spin', 'subject_id' => 1, 'state' => 'unsure', 'details' => 'only-true-now'],
+        ] as $table => $row) {
+            $this->db()->table($table)->insert(['bot_id' => $bot] + $row);
+        }
     }
 
     /**
@@ -559,35 +868,7 @@ final class BackupsTest extends DatabaseTestCase
 
     private function assertRefused(string $message, string $path, string $why = ''): void
     {
-        try {
-            $this->service(BackupReader::class)->read($path);
-            self::fail('read: ' . $why);
-        } catch (ValidationException $e) {
-            self::assertSame([$message], $e->errors()['file'], $why);
-        }
-    }
-
-    /**
-     * The file with each line but the signature changed by `$change`: signed again — with this installation's key, or
-     * `$key` — or (`$resign` false) under its old signature, as a hand that edits it leaves it.
-     */
-    private function rewrite(string $path, \Closure $change, bool $resign = true, ?string $key = null): string
-    {
-        $lines = gzfile($path) ?: [];
-        $old = (string) array_pop($lines);
-        $signature = hash_init('sha256', HASH_HMAC, $key ?? $this->service(Encrypter::class)->macKey(BackupWriter::PURPOSE));
-        $out = '';
-        foreach ($lines as $i => $line) {
-            $line = $change($line, $i);
-            hash_update($signature, $line);
-            $out .= $line;
-        }
-        $out .= $resign ? json_encode(['signature' => hash_final($signature)]) . "\n" : $old;
-
-        $copy = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        file_put_contents($copy, (string) gzencode($out));
-
-        return $copy;
+        self::assertSame(['file' => [$message]], $this->refusedWith(fn() => $this->service(BackupReader::class)->read($path)), $why);
     }
 
     private function truncated(string $path): string

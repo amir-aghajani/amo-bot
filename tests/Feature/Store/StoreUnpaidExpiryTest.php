@@ -19,6 +19,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * An unpaid order on the website at a short «مهلت سفارش پرداخت‌نشده» (30 minutes): a receipt that loses to the expiry in
@@ -26,9 +27,6 @@ use Tests\HttpTestCase;
  */
 final class StoreUnpaidExpiryTest extends HttpTestCase
 {
-    /** A PNG of one pixel. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
     private Server $server;
     private Plan $plan;
@@ -87,7 +85,7 @@ final class StoreUnpaidExpiryTest extends HttpTestCase
 
     private function transfer(): Payment
     {
-        $response = $this->placeOrder($this->website, $this->plan, $this->server, $this->card, key: 'card-' . random_int(1, 1_000_000));
+        $response = $this->placeOrder($this->website, $this->plan, $this->server, $this->card);
         $id = $this->decode($response)['checkout']['transfer']['payment_id'] ?? self::fail((string) $response->getBody());
 
         return Payment::query()->findOrFail($id);
@@ -95,6 +93,6 @@ final class StoreUnpaidExpiryTest extends HttpTestCase
 
     private function sendReceipt(Payment $payment): ResponseInterface
     {
-        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
+        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', Pixel::PNG);
     }
 }

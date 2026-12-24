@@ -1,11 +1,12 @@
 import { formatBytes, formatNumber } from '@/lib/format'
 
-/** How far a grant got: the services it gave to, passed by and failed on. */
+/** How far a grant got: the services it gave to, passed by and failed on — and how many of them were on another server by then. */
 interface GrantProgress {
   total: number
   granted: number
   skipped: number
   failed: number
+  moved: number
 }
 
 /** What a grant gives each service, worded as the bot words it: "۳ روز و ۱۰ گیگابایت". */
@@ -24,15 +25,19 @@ export function reached(grant: GrantProgress): number {
  */
 export function progress(grant: GrantProgress): string {
   const parts = [`${formatNumber(reached(grant))} از ${formatNumber(grant.total)} سرویس فعال بررسی شد`, `به ${formatNumber(grant.granted)} سرویس اضافه شد`]
-  if (grant.skipped > 0) parts.push(`${formatNumber(grant.skipped)} سرویس شامل نشد`)
-  if (grant.failed > 0) parts.push(`${formatNumber(grant.failed)} ناموفق`)
-  return parts.join(' · ')
+  return [...parts, ...missed(grant)].join(' · ')
 }
 
 /** How a finished grant went: "به ۱۲ سرویس اضافه شد · ۳ سرویس شامل نشد · ۱ ناموفق". */
 export function outcome(grant: GrantProgress): string {
-  const parts = [grant.granted > 0 ? `به ${formatNumber(grant.granted)} سرویس اضافه شد` : 'به سرویسی اضافه نشد']
+  return [grant.granted > 0 ? `به ${formatNumber(grant.granted)} سرویس اضافه شد` : 'به سرویسی اضافه نشد', ...missed(grant)].join(' · ')
+}
+
+/** The services passed by, those it failed on, and how many of all had moved, in words — nothing for a count of none. */
+function missed(grant: GrantProgress): string[] {
+  const parts: string[] = []
   if (grant.skipped > 0) parts.push(`${formatNumber(grant.skipped)} سرویس شامل نشد`)
   if (grant.failed > 0) parts.push(`${formatNumber(grant.failed)} ناموفق`)
-  return parts.join(' · ')
+  if (grant.moved > 0) parts.push(`از این‌ها ${formatNumber(grant.moved)} سرویس به سرور دیگری منتقل شده بود`)
+  return parts
 }

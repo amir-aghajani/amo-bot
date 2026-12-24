@@ -14,11 +14,13 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Text;
 
 /**
  * «🏷 کدهای تخفیف» (the panel's «کدهای تخفیف»): every code, newest first — each a button with its state's chip, its text,
  * what it takes off and its uses, opening its own screen (DiscountCodeScreen) —, narrowed by its state (chips: active,
- * not started, ended, used up, off) and searched by its text or note; «➕ افزودن کد تخفیف» (DiscountCodeForm), the
+ * not started, ended, used up, off) and searched by its text or note: the codes the shop made, or — by the chip — those
+ * its orders' gifts made («هدیه همراه خرید»), each with whose it is; «➕ افزودن کد تخفیف» (DiscountCodeForm), the
  * section's settings (DiscountSettingsScreen) and the panel's ⓘ on how discounts stack, folded. The panel's list has no
  * state filter (a code's state is worked out as it is shown): narrowed, the list is read whole — its pages followed, up
  * to WHOLE_MOST of them, any older codes said to be left out — and cut here. The panel has no route for one code either:
@@ -35,49 +37,32 @@ final class DiscountCodesScreen extends ListScreen
     /** How the shop's discounts stack: the panel's ⓘ on the page. */
     private const PROGRAM = 'کدهایی که مشتری هنگام پرداخت در ربات یا وب‌سایت وارد می‌کند. قیمت هر خرید، تمدید، حجم، زمان یا کاربر اضافه اول با بیشترین تخفیف خودکار مشتری کم می‌شود — فروش ویژه، تخفیف اختصاصی او یا تخفیف سطح وفاداری‌اش؛ هیچ‌وقت دو تا با هم جمع نمی‌شوند — و بعد کد تخفیفی که مشتری وارد کرده روی همان مبلغ اعمال می‌شود. هر سفارش پرداخت‌نشده‌ای که با کد ثبت شود یکی از دفعات استفاده کد را نگه می‌دارد؛ اگر لغو شود یا مهلتش تمام شود، آن سهم آزاد می‌شود. شارژ کیف پول و خرید حجم نمایندگی تخفیف نمی‌گیرند.';
 
+    /** The `gifted` chip of the codes orders' gifts made, as the panel's route takes it. */
+    private const GIFTED = '1';
+
+    /** Whose codes the list holds, in the panel's words: the shop's own at first. */
+    private const MADE_BY = [self::ANY => Icons::DISCOUNTS . ' خود فروشگاه', self::GIFTED => Icons::PURCHASE_GIFTS . ' ' . Marketing::PURCHASE_GIFTS];
+
     /** The most of the panel's pages read for a list narrowed to a state (25 codes each). */
     private const WHOLE_MOST = 40;
 
     /** Narrowed to a state, the list read whole and cut here; else the panel's pages, as any list. */
-    public function show(Admin $admin, array $args): View
+    protected function fetch(Admin $admin, array $state, int $page): array
     {
-        $this->here = $admin;
-        $state = $admin->state(self::ID);
-        $chip = (string) (Json::part($state, 'f')['state'] ?? self::ANY);
-        if ($chip === self::ANY || !isset(Marketing::STATES[$chip])) {
-            return parent::show($admin, $args);
+        $chip = $this->filterValue($state, 'state');
+        if (!isset(Marketing::states()[$chip])) {
+            return parent::fetch($admin, ['f' => array_diff_key(Json::part($state, 'f'), ['state' => true])] + $state, $page);
         }
-
-        $search = (string) ($state['search'] ?? '');
-        [$every, $capped] = self::every($admin, $search);
+        [$every, $capped] = self::every($admin, (string) ($state['search'] ?? ''), $this->filterValue($state, 'gifted') === self::GIFTED);
         $rows = array_values(array_filter($every, static fn(array $row): bool => ($row['state'] ?? null) === $chip));
-        [$shown, $page, $pages] = View::slice($rows, (int) ($state['page'] ?? 1));
-        $admin->remember(self::ID, ['page' => $page, 'rows' => array_column($shown, null, 'id')]);
 
-        // As any list lays it out (ListScreen::show()): how many and what narrows them, the rows, what more it offers, the
-        // chips, the search, the pages.
-        $view = View::make($this->title(), ...$this->path())
-            ->total(count($rows), $this->noun(), Marketing::STATES[$chip], $search === '' ? '' : '🔎 «' . $search . '»');
-        if ($capped) {
-            // Past WHOLE_MOST pages the oldest codes are not read: the count is of the newest ones, said so.
-            $view->line('<i>فقط ' . Fmt::number(count($every)) . ' کد تازه‌تر بررسی شد؛ قدیمی‌ترها را با جستجو پیدا کنید.</i>');
-        }
-        if ($rows === []) {
-            $view->line()->line(Fmt::e(Words::NOTHING_FOUND));
-        }
-        foreach ($shown as $row) {
-            $view->row($this->item($row));
-        }
-        $this->extra($view, $admin);
-        $chips = [];
-        foreach ($this->filters()['state'] as $value => $label) {
-            $chips[] = Button::to(($chip === (string) $value ? Words::CHIP : '') . $label, self::ID, 'f', 'state', (string) $value);
-        }
+        return [array_slice($rows, ($page - 1) * self::PER_PAGE, self::PER_PAGE), ['total' => count($rows), 'newest' => $capped ? count($every) : null]];
+    }
 
-        return $view->grid(3, ...$chips)
-            ->row($search === '' ? Button::to(Words::SEARCH, self::ID, 'search') : Button::to(Words::CLEAR_SEARCH, self::ID, 'clear'))
-            ->pager($page, $pages, self::ID, 'page')
-            ->back($this->parent())->refresh(self::ID);
+    /** Past WHOLE_MOST pages the oldest codes are not read: the count is of the newest ones, said so. */
+    protected function summary(array $meta): array
+    {
+        return is_int($meta['newest'] ?? null) ? ['<i>فقط ' . Fmt::number($meta['newest']) . ' کد تازه‌تر بررسی شد؛ قدیمی‌ترها را با جستجو پیدا کنید.</i>'] : [];
     }
 
     protected function screen(): string
@@ -107,7 +92,7 @@ final class DiscountCodesScreen extends ListScreen
 
     protected function filters(): array
     {
-        return ['state' => [self::ANY => 'همه', ...Marketing::STATES]];
+        return ['gifted' => self::MADE_BY, 'state' => [self::ANY => 'همه', ...Marketing::states()]];
     }
 
     protected function searchHint(): string
@@ -122,7 +107,15 @@ final class DiscountCodesScreen extends ListScreen
 
     protected function empty(): string
     {
-        return ($this->here?->state(self::ID)['search'] ?? '') !== ''
+        $state = $this->here?->state(self::ID) ?? [];
+        if (isset(Marketing::states()[$this->filterValue($state, 'state')])) {
+            return Words::NOTHING_FOUND;
+        }
+        if (($state['search'] ?? '') === '' && $this->filterValue($state, 'gifted') === self::GIFTED) {
+            return 'هنوز کدی هدیه داده نشده است. کدهایی که همراه یک سفارش به مشتری هدیه داده شوند، با نام صاحبشان اینجا می‌آیند.';
+        }
+
+        return ($state['search'] ?? '') !== ''
             ? Words::NOTHING_FOUND
             : 'هنوز کد تخفیفی نساخته‌اید. کدی بسازید — درصدی، مبلغ ثابت یا رایگان — و به مشتری‌ها بدهید؛ در ربات و وب‌سایت هنگام پرداخت وارد می‌شود.';
     }
@@ -141,7 +134,10 @@ final class DiscountCodesScreen extends ListScreen
     {
         $worth = ($row['type'] ?? null) === 'percent' ? Fmt::percent((int) ($row['value'] ?? 0)) : self::worth($row);
 
-        return Button::to(Marketing::mark($row['state'] ?? null) . ' ' . Marketing::iso((string) ($row['code'] ?? '')) . ' · ' . $worth . ' · ' . self::uses($row) . ' بار', DiscountCodeScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        // A gifted code is one customer's, good for one order: whose it is says more than its count.
+        $owner = self::owner($row);
+
+        return Button::to(Fmt::cut(Marketing::mark($row['state'] ?? null) . ' ' . Text::isolated((string) ($row['code'] ?? '')) . ' · ' . $worth . ' · ' . ($owner === null ? self::uses($row) . ' بار' : (string) ($owner['name'] ?? 'بی‌نام')), 48), DiscountCodeScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -167,6 +163,20 @@ final class DiscountCodesScreen extends ListScreen
     }
 
     /**
+     * Whose a gifted code is: the customer it was given to for their own next order, or the one who hands it to a friend;
+     * null for a code of the shop's own.
+     *
+     * @param array<string, mixed> $code
+     * @return array<string, mixed>|null
+     */
+    public static function owner(array $code): ?array
+    {
+        $owner = $code['user'] ?? $code['giver'] ?? null;
+
+        return is_array($owner) ? $owner : null;
+    }
+
+    /**
      * How often a code was used: «۳», or «۳ از ۱۰» against its cap.
      *
      * @param array<string, mixed> $code
@@ -180,20 +190,15 @@ final class DiscountCodesScreen extends ListScreen
 
     /**
      * A code as the panel has it now, kept for the list's page too; null once it is gone. The panel has no route for one
-     * code: it is looked up by its kept text in the list's search, and failing that (renamed since, or never kept) down
-     * the whole list, newest first, until past its id. A button that names none (id 0) finds none, the list unread.
+     * code: its number in the list's search (`#12`) finds it alone, the shop's own or a gifted one. A button that names
+     * none (id 0) finds none, the list unread.
      *
      * @return array<string, mixed>|null
      * @throws ApiRefusal
      */
     public static function fresh(Admin $admin, int $id): ?array
     {
-        if ($id <= 0) {
-            return null;
-        }
-        $text = self::keptRow($admin, self::ID, $id)['code'] ?? null;
-        $row = is_string($text) && $text !== '' ? self::find($admin, $id, ['search' => $text]) : null;
-        $row ??= self::find($admin, $id, []);
+        $row = $id <= 0 ? null : Marketing::find(Json::rows($admin->api->get('/discount-codes', ['search' => '#' . $id]), 'codes'), $id);
 
         return $row === null ? null : self::keep($admin, $row);
     }
@@ -206,23 +211,19 @@ final class DiscountCodesScreen extends ListScreen
      */
     public static function keep(Admin $admin, array $row): array
     {
-        $rows = (array) ($admin->state(self::ID)['rows'] ?? []);
-        $rows[(int) ($row['id'] ?? 0)] = $row;
-        $admin->remember(self::ID, ['rows' => $rows]);
-
-        return $row;
+        return self::keepRow($admin, self::ID, $row);
     }
 
     /**
-     * Every code the search finds (every code, for none), newest first: the panel's pages followed, WHOLE_MOST at most —
-     * and whether there were more than those (the oldest left unread).
+     * Every code the search finds (every code, for none) of the shop's own, or of the gifted ones, newest first: the
+     * panel's pages followed, WHOLE_MOST at most — and whether there were more than those (the oldest left unread).
      *
      * @return array{0: list<array<string, mixed>>, 1: bool}
      * @throws ApiRefusal
      */
-    private static function every(Admin $admin, string $search): array
+    private static function every(Admin $admin, string $search, bool $gifted): array
     {
-        $query = $search === '' ? [] : ['search' => $search];
+        $query = [...($search === '' ? [] : ['search' => $search]), ...($gifted ? ['gifted' => 1] : [])];
         $rows = [];
         for ($page = 1; $page <= self::WHOLE_MOST; $page++) {
             $answer = $admin->api->get('/discount-codes', $query + ['page' => $page]);
@@ -233,32 +234,5 @@ final class DiscountCodesScreen extends ListScreen
         }
 
         return [$rows, true];
-    }
-
-    /**
-     * Code `$id` among the list's rows for `$query`, page by page; null when it is not there.
-     *
-     * @param array<string, string> $query
-     * @return array<string, mixed>|null
-     * @throws ApiRefusal
-     */
-    private static function find(Admin $admin, int $id, array $query): ?array
-    {
-        for ($page = 1; ; $page++) {
-            $answer = $admin->api->get('/discount-codes', $query + ['page' => $page]);
-            foreach (Json::rows($answer, 'codes') as $row) {
-                $at = (int) ($row['id'] ?? 0);
-                if ($at === $id) {
-                    return $row;
-                }
-                if ($at > 0 && $at < $id) {
-                    // Newest first: past its id, it is not on the list.
-                    return null;
-                }
-            }
-            if (!is_array($answer['meta'] ?? null) || $page >= (int) ($answer['meta']['last_page'] ?? 1)) {
-                return null;
-            }
-        }
     }
 }

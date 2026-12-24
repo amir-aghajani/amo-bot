@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Models;
 
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Payments\Enums\DepositStatus;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -59,6 +60,6 @@ final class Deposit extends Model
     /** The sum in Toman, as the shop's prices are; null when none was read. */
     public function toman(): ?string
     {
-        return $this->amount_rial === null ? null : number_format($this->amount_rial / 10, 2, '.', '');
+        return $this->amount_rial === null ? null : bcdiv((string) $this->amount_rial, '10', Money::SCALE);
     }
 }

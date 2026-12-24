@@ -11,7 +11,6 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardHeading
 import { api } from '@/lib/api'
 import type { WebhookOutcome } from '@/lib/api-types'
 import { MAIN_SHOP } from '@/lib/config'
-import { messageOf } from '@/lib/failure'
 import { systemQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
 import { BOT_MODE } from '@/lib/statuses'
@@ -23,13 +22,13 @@ const CHANGES: Record<Change, { title: string; confirm: string; details: string;
   enable: {
     title: 'ثبت Webhook',
     confirm: 'ثبت Webhook',
-    details: 'ربات اصلی و ربات همه نماینده‌ها روی آدرس فروشگاه ثبت می‌شوند و تلگرام پیام‌ها را مستقیم به فروشگاه می‌فرستد. اگر bot:poll روی سرور اجراست، متوقف می‌شود.',
+    details: 'ربات اصلی و ربات همه نماینده‌ها روی آدرس فروشگاه ثبت می‌شوند و تلگرام پیام‌ها را مستقیم به فروشگاه می‌فرستد. اگر پولینگ روی سرور اجراست، متوقف می‌شود.',
     done: 'Webhook همه ربات‌ها ثبت شد',
   },
   disable: {
     title: 'برداشتن Webhook',
     confirm: 'برداشتن Webhook',
-    details: 'Webhook ربات اصلی و ربات همه نماینده‌ها برداشته می‌شود و از این به بعد فقط وقتی پیامی می‌رسد که bot:poll روی سرور اجرا باشد؛ روی هاست اشتراکی معمولا این امکان نیست.',
+    details: 'Webhook ربات اصلی و ربات همه نماینده‌ها برداشته می‌شود و از این به بعد فقط وقتی پیامی می‌رسد که پولینگ روی سرور اجرا باشد؛ روی هاست اشتراکی معمولا این امکان نیست.',
     done: 'Webhook همه ربات‌ها برداشته شد',
   },
 }
@@ -73,8 +72,8 @@ export function WebhookCard({ appUrl, webhookUrl }: WebhookCardProps) {
         <CardHeading>
           <CardTitle className="text-heading">دریافت پیام‌ها</CardTitle>
           <CardDescription>
-            با Webhook، تلگرام پیام‌ها را مستقیم به آدرس فروشگاه می‌فرستد و چیزی لازم نیست روی سرور اجرا بماند؛ راه هاست‌های اشتراکی. بدون آن، <code dir="ltr">bot:poll</code> روی سرور پیام‌ها را
-            می‌گیرد. ثبت و برداشتن برای ربات اصلی و ربات همه نماینده‌ها با هم انجام می‌شود.
+            با Webhook، تلگرام پیام‌ها را مستقیم به آدرس فروشگاه می‌فرستد و چیزی لازم نیست روی سرور اجرا بماند؛ راه هاست‌های اشتراکی. بدون آن، پیام‌ها فقط با پولینگ روی سرور گرفته می‌شوند. ثبت و
+            برداشتن برای ربات اصلی و ربات همه نماینده‌ها با هم انجام می‌شود.
           </CardDescription>
         </CardHeading>
         {mode && (
@@ -129,7 +128,7 @@ export function WebhookCard({ appUrl, webhookUrl }: WebhookCardProps) {
         confirmLabel={CHANGES[subject].confirm}
         destructive={subject === 'disable'}
         pending={change.isPending}
-        error={change.error ? messageOf(change.error) : null}
+        failure={change.error}
         onConfirm={() => change.mutate(subject)}
       >
         {CHANGES[subject].details}

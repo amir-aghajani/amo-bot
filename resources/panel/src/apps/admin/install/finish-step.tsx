@@ -18,13 +18,15 @@ export function FinishStep({ status }: { status: InstallStatus }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   // Refused, the server names what is missing (the requirements, the tables, the login) as the form's error.
-  const { formError, busy, submit, handleSubmit } = useForm({})
+  const { formError, failure, busy, submit, handleSubmit } = useForm({})
+  const { older } = status.database
 
   const finish = handleSubmit(async () => {
     const result = await submit(() => installApi.post('/finish'))
     if (!result) return
     forgetKey()
-    queryClient.setQueryData<AppInfo>(queryKeys.app, (info) => info && { ...info, installed: true })
+    // An older version's database is held until its upgrades run: the panel then opens on the update screen.
+    queryClient.setQueryData<AppInfo>(queryKeys.app, (info) => info && { ...info, installed: true, updating: older !== null })
     void navigate('/login', { replace: true })
   })
 
@@ -35,7 +37,14 @@ export function FinishStep({ status }: { status: InstallStatus }) {
       // One element: the row's value sits beside its icon with a gap, which must not open between the driver and its label.
       value: status.database.tables ? (
         <span>
-          <bdi dir="ltr">{databaseDriver(status.database, status.database.driver).label}</bdi>، جدول‌ها ساخته شده
+          <bdi dir="ltr">{databaseDriver(status.database, status.database.driver).label}</bdi>،{' '}
+          {older === null ? (
+            'جدول‌ها ساخته شده'
+          ) : (
+            <>
+              فروشگاه نسخه <bdi dir="ltr">{older}</bdi>
+            </>
+          )}
         </span>
       ) : (
         'وصل نشده'
@@ -67,6 +76,12 @@ export function FinishStep({ status }: { status: InstallStatus }) {
           </li>
         ))}
       </ul>
+      {older !== null && (
+        <Callout tone="warning" icon={Info}>
+          این دیتابیس از قبل یک فروشگاه با نسخه <bdi dir="ltr">{older}</bdi> دارد و اطلاعاتش سر جایش می‌ماند. بعد از اولین ورود، صفحه به‌روزرسانی باز می‌شود: «ادامه به‌روزرسانی» را بزنید تا دیتابیس به
+          نسخه تازه برسد. تا آن وقت فروشگاه به مشتری‌ها جواب «در حال به‌روزرسانی» می‌دهد.
+        </Callout>
+      )}
       <Callout tone="info" icon={Info}>
         <p className="font-medium">بعد از ورود:</p>
         <ul className="mt-1 grid list-disc gap-1 ps-5">
@@ -78,7 +93,7 @@ export function FinishStep({ status }: { status: InstallStatus }) {
         </ul>
       </Callout>
       <form onSubmit={finish} className="grid gap-4">
-        <FormError message={formError} />
+        <FormError message={formError} failure={failure} />
         <Button type="submit" className="w-fit" busy={busy}>
           پایان نصب و ورود به پنل
         </Button>

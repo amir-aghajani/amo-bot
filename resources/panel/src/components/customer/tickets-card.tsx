@@ -22,7 +22,7 @@ export function TicketsCard({ customer }: { customer: UserRow }) {
         list={latest}
         noun="تیکت‌ها"
         skeletonRows={2}
-        empty={<EmptyState compact icon={Headset} title="هنوز تیکتی باز نکرده است" description="تیکت‌هایی که این مشتری برای پشتیبانی باز کند این‌جا می‌آیند." />}
+        empty={<EmptyState compact icon={Headset} title="هنوز تیکتی باز نکرده است" description="تیکت‌هایی که این مشتری برای پشتیبانی باز کند اینجا می‌آیند." />}
       >
         <Table>
           <TableHeader>

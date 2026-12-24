@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Modules\Subscriptions\DTO\ClientNamePattern;
 use App\Modules\Subscriptions\Enums\ClientNameMode;
 use App\Modules\Subscriptions\Services\ClientNameSettings;
-use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 
@@ -33,13 +32,10 @@ final class AdminClientNamesSettingsTest extends HttpTestCase
     public function testTheSettingsComeWithTheVariablesAPatternMayHoldAndTheirExamples(): void
     {
         Carbon::setTestNow('2026-10-13 21:00:00');
-        LocalTime::use('Asia/Tehran');
-        try {
-            $variables = $this->decode($this->get('/api/admin/bot/settings'))['name_variables'];
-        } finally {
-            LocalTime::use('UTC');
-        }
+        $answer = $this->decode($this->get('/api/admin/bot/settings'));
+        $variables = $answer['name_variables'];
 
+        self::assertSame(['name_pattern' => '{username}_{seq}', 'test_name_pattern' => 'test_{username}_{seq}'], $answer['name_defaults'], 'what a blank pattern is kept as');
         self::assertSame(['username', 'seq', 'tg_id', 'user_id', 'n', 'random', 'date'], array_column($variables, 'name'));
         self::assertSame(ClientNamePattern::VARIABLES['seq'], $variables[1]['description']);
         self::assertSame(['amir', '3', '123456789', '42', '128', 'k7m2qx', '261014'], array_column($variables, 'example'), "a sample customer's, the date the shop's today (half past midnight in Tehran)");
@@ -63,6 +59,7 @@ final class AdminClientNamesSettingsTest extends HttpTestCase
         $refusals = [
             'an unknown variable' => ['{username}_{seq}_{city}', 'متغیر {city} شناخته نشد'],
             'a character a panel does not take' => ['{username} {seq}', 'بیرون از متغیرها فقط حرف و رقم انگلیسی'],
+            'a line break alone between the variables' => ["{n}\n{random}", 'بیرون از متغیرها فقط حرف و رقم انگلیسی'],
             'nothing that tells names apart' => ['{username}_{tg_id}', self::ALIKE],
             "a customer's own count alone: every customer's first service named alike" => ['vpn_{seq}', self::ALIKE],
             'the day beside the count is no customer' => ['{date}-{seq}', self::ALIKE],

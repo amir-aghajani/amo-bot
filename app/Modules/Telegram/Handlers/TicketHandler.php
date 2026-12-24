@@ -292,6 +292,7 @@ final class TicketHandler implements Handler
             $this->tickets->rate($ticket, ['rating' => $rating]);
             $ctx->answer($this->texts->get(BotText::TicketRatedThanks));
         } catch (ValidationException $e) {
+            // Without one on `status`, the button named no rating (1 to 5) it could have been drawn with: the screen alone.
             if (isset($e->errors()['status'])) {
                 // A message of theirs, or support's answer, opened it again meanwhile: nothing to rate until it closes.
                 $ctx->answer($this->texts->get(BotText::TicketRateUnavailable), alert: true);

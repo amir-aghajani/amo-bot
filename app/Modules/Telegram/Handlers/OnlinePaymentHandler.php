@@ -15,7 +15,6 @@ use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
-use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
@@ -23,21 +22,10 @@ use App\Modules\Telegram\Update\CallbackData;
 
 /**
  * `online:{payment}` — «🔄 بررسی پرداخت» under an online gateway's page (CheckoutScreen): the gateway is asked what came
- * of the customer's own payment (OnlinePayments::check(), which settles it and sends the notice of it), and the tap is
- * answered in a popup — paid, already paid, nothing yet, held for support, or the gateway out of reach (or, for a payment
- * opened under a merchant code or key its method no longer has, that the shop does not get its result by itself and a
- * customer who paid writes to support: GatewayRegistry::credentialMoved()). A page paid on
- * turns into a short line saying so, its buttons gone (the card, the copies, «پرداخت»); a page whose time ran out into
- * a word saying so, with «بازگشت» to the order's checkout («پرداخت دوباره»), where a new page is opened — or, its order
- * no longer open, into a word saying that. A gateway the shop had nothing to ask with (OnlineVerdict::$unasked: no return
- * from its page named anything) is never taken for its word: a popup says it was not asked while its page is open, and a
- * page whose time ran out turns into a word saying so — a customer who paid sent to support, not to pay again —, with
- * support's private chat, and «بازگشت» to the checkout while its order is open. The gateway is asked once in ASK_SECONDS
- * per payment: a tap sooner is told nothing came yet — or, for one its gateway would not be asked about either
- * (OnlinePayments::unaskedNow()), that it was not asked; for one of a code or key changed since, that the shop does not
- * get its result by itself. A payment held for support is never asked about: the customer is sent to support — told
- * the money is on its way back when its gateway hands it back. Anyone else's payment, or one that is no online
- * gateway's, is answered with nothing.
+ * of the customer's own payment (OnlinePayments, which settles it and sends the notice of it), and the tap is answered in
+ * a popup; a page paid on, closed, or whose order closed turns into a word saying so. A gateway not asked is never taken
+ * for its word, and a payment held for support is never asked about: a customer who may have paid is sent to support,
+ * never told to pay again. Anyone else's payment, or one that is no online gateway's, is answered with nothing.
  */
 final class OnlinePaymentHandler implements Handler
 {
@@ -148,7 +136,7 @@ final class OnlinePaymentHandler implements Handler
         }
         $back = $payment->order->refresh()->status === OrderStatus::Pending ? PurchaseHandler::reopenCallback($payment->order_id) : MainMenu::HOME;
         $ctx->edit($this->texts->render(BotText::PayOnlineClosedUnasked, ['order' => $payment->order_id]), [
-            'reply_markup' => InlineKeyboard::make()->row(...$this->buttons->supportChat())->row($this->buttons->back($back))->build(),
+            'reply_markup' => $this->buttons->supportOrBack($back),
         ]);
     }
 

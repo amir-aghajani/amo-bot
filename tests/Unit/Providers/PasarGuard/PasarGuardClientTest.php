@@ -12,17 +12,16 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The PasarGuard transport: an API key or an admin's token (kept for the client's life and renewed once), and every way
@@ -30,6 +29,8 @@ use Tests\Support\FakePanel;
  */
 final class PasarGuardClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://pg.test:8000';
     private const KEY = 'pg_key_6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b';
 
@@ -366,7 +367,7 @@ final class PasarGuardClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to pg.test port 8000: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to pg.test port 8000: Connection refused'));
 
         $failure = self::failure(fn() => $this->keyClient()->get('/api/users'));
 
@@ -422,13 +423,38 @@ final class PasarGuardClientTest extends TestCase
     public function testNothingAnsweringThePublicRouteFailsWithoutThePathInWhatItSays(): void
     {
         $address = self::BASE . '/sub/YW1pcl8xLDE3NjAyNjI0MDA.c2lnbmF0dXJlLTE/info';
-        $this->panel->refuse(new ConnectException("cURL error 7: Failed to connect to pg.test port 8000 after 3 ms: Could not connect to server (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}", new Request('GET', $address)));
+        $this->panel->refuse(PanelFailures::curl("cURL error 7: Failed to connect to pg.test port 8000 after 3 ms: Could not connect to server (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}"));
 
         $failure = self::failure(fn() => $this->keyClient()->anonymous('/sub/YW1pcl8xLDE3NjAyNjI0MDA.c2lnbmF0dXJlLTE/info'));
 
         self::assertInstanceOf(ConnectionException::class, $failure);
         self::assertStringNotContainsString('YW1pcl8xLDE3NjAyNjI0MDA', $failure->getMessage());
         self::assertStringNotContainsString('YW1pcl8xLDE3NjAyNjI0MDA', $failure->detail);
+    }
+
+    /** An error in JSON is no refusal of the panel's — its own are 4xx —: the write may have come before it, as Marzban's. */
+    public function testAServerErrorInJsonLeavesAWriteMaybeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $this->panel->raw(self::json(503, ['detail' => 'database is locked']));
+            $failure = self::failure(fn() => $method === 'GET' ? $this->keyClient()->get('/api/users') : $this->keyClient()->post('/api/user', ['username' => 'amir_1']));
+
+            self::assertInstanceOf(PasarGuardApiException::class, $failure);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
+        }
+    }
+
+    /** The panel's own answer cut short on its way: never quoted (a user's credentials are in it), and a write may be done. */
+    public function testJsonCutShortIsNotQuotedAndAWriteMayBeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"username": "amir_1", "secret": "Tr0jan-Pa'));
+            $failure = self::failure(fn() => $method === 'GET' ? $this->keyClient()->get('/api/user') : $this->keyClient()->post('/api/user', ['username' => 'amir_1']));
+
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+            self::assertStringNotContainsString('Tr0jan', $failure->getMessage() . $failure->excerpt, $method);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
+        }
     }
 
     private function keyClient(): PasarGuardClient
@@ -449,17 +475,5 @@ final class PasarGuardClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], $body === null ? '' : (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

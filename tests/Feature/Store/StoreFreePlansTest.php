@@ -21,7 +21,7 @@ final class StoreFreePlansTest extends HttpTestCase
         $card = $this->cardMethod();
         $this->bearer($this->customerSession($this->customer(['username' => 'ali'])));
 
-        $response = $this->send('POST', "/api/store/v1/{$website->key}/orders", ['plan_id' => $test->id, 'server_id' => $server->id, 'method_id' => $card->id], ['Idempotency-Key' => 'free-1']);
+        $response = $this->placeOrder($website, $test, $server, $card);
 
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $checkout = $this->decode($response)['checkout'];
@@ -40,7 +40,7 @@ final class StoreFreePlansTest extends HttpTestCase
         $plan = $this->plan(['price' => '150000.00', 'first_purchase_price' => '0.00'], $server);
         $card = $this->cardMethod();
         $this->bearer($this->customerSession($this->customer(['username' => 'ali'])));
-        $order = fn(string $key): array => $this->decode($this->send('POST', "/api/store/v1/{$website->key}/orders", ['plan_id' => $plan->id, 'server_id' => $server->id, 'method_id' => $card->id], ['Idempotency-Key' => $key]))['checkout'];
+        $order = fn(string $key): array => $this->decode($this->placeOrder($website, $plan, $server, $card, key: $key))['checkout'];
 
         $first = $order('first-1');
         self::assertSame(['settled', 'fulfilled', '0.00'], [$first['outcome'], $first['order']['status'], $first['order']['amount']], 'their first purchase, free: no transfer of nothing');

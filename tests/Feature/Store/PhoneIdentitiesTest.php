@@ -8,12 +8,10 @@ use App\Modules\Accounts\Exceptions\AccountRefusedException;
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Accounts\Services\EmailSignIn;
 use App\Modules\Accounts\Services\PhoneSignIn;
-use App\Modules\Accounts\Services\Reauthentication;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
-use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Models\Website;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
@@ -240,8 +238,6 @@ final class PhoneIdentitiesTest extends HttpTestCase
         self::assertSame(404, $this->postJson($this->storeApi($app, '/me/reauthenticate/phone'))->getStatusCode(), "the website's way: no route through the mini app");
         self::assertSame([422, SignInRefusedException::PHONE_OFF], $this->message($this->postJson($this->storeApi($app, '/me/reauthenticate'), ['method' => 'phone', 'code' => '123456'])));
         self::assertSame([], $this->sms->sent);
-        self::assertStringContainsString('phone', Reauthentication::METHOD);
-        self::assertInstanceOf(MiniApp::class, $app);
     }
 
     public function testASignedInCustomersCodesHaveADailyBudgetOfTheirOwn(): void
@@ -256,7 +252,7 @@ final class PhoneIdentitiesTest extends HttpTestCase
         $more = $this->postJson($this->storeApi($this->website, '/me/identities/phone'), ['phone' => '09129999999']);
 
         self::assertSame(429, $more->getStatusCode());
-        self::assertStringContainsString('پیامک زیادی درخواست کرده‌اید', (string) $this->decode($more)['message']);
+        self::assertStringContainsString('پیامک‌های زیادی درخواست کرده‌اید', (string) $this->decode($more)['message']);
         self::assertCount(SignInThrottle::SMS_ACCOUNT_DAILY, $this->sms->sent);
     }
 

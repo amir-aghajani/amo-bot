@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
+import { ConfirmModal } from '@/components/confirm-modal'
 import { IconButton } from '@/components/icon-button'
 import { FaultCount, FoldCard, Hints, SectionIntro } from '@/components/servers/custom-recipe/parts'
 import { RequestEditor } from '@/components/servers/custom-recipe/request-editor'
@@ -8,8 +9,9 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { faultsOf, hintsAt, type Hint } from '@/lib/custom-panel/check'
 import {
+  addedRequest,
   ALL_REQUESTS,
-  newRequest,
+  lostWith,
   optionalRequests,
   requestAbout,
   requestLabel,
@@ -21,24 +23,8 @@ import {
   type RecipeRequest,
   type RequestKey,
 } from '@/lib/custom-panel/recipe'
-import { formatNumber } from '@/lib/format'
-
-/** What an optional request starts as once added: its likely method — the term-on-hold ones as a copy of their twin. */
-function startOf(recipe: Recipe, key: RequestKey): RecipeRequest {
-  switch (key) {
-    case 'create_on_hold':
-      return structuredClone(recipe.requests.create)
-    case 'update_on_hold':
-      return structuredClone(recipe.requests.update ?? newRequest('PUT', '/'))
-    case 'list':
-    case 'configs':
-    case 'test':
-    case 'balance':
-      return newRequest('GET', '/')
-    default:
-      return newRequest('POST', '/')
-  }
-}
+import { formatNumber, listed } from '@/lib/format'
+import { sameData } from '@/lib/utils'
 
 interface RequestsSectionProps {
   recipe: Recipe
@@ -51,6 +37,7 @@ interface RequestsSectionProps {
  * «درخواست‌ها»: whether the panel sells packages — a switch that makes the recipe a package panel's or a terms panel's —,
  * then a card per request — those the kind requires first, then the optional ones added —, each folded to its method
  * and path with its faults counted; an optional one is added from a menu that says what it is for, and removed again.
+ * What takes away something written — a request removed, the kind switched — is asked first.
  * A request the kind never has (read from a file) stands with its fault, to be removed.
  */
 export function RequestsSection({ recipe, onChange, hints, id }: RequestsSectionProps) {
@@ -76,14 +63,25 @@ export function RequestsSection({ recipe, onChange, hints, id }: RequestsSection
   const add = (key: RequestKey) => {
     adding.current = key
     toggle(key, true)
-    onChange({ ...recipe, requests: { ...recipe.requests, [key]: startOf(recipe, key) } })
+    onChange({ ...recipe, requests: { ...recipe.requests, [key]: addedRequest(recipe, key) } })
   }
+  // A removal asked about: a request with something written, or the recipe made its other kind and what that drops.
+  const [removing, setRemoving] = useState<RequestKey | null>(null)
+  const [switching, setSwitching] = useState<{ next: Recipe; lost: string[] } | null>(null)
+
   const remove = (key: RequestKey) => {
+    setRemoving(null)
     const requests = { ...recipe.requests }
     delete requests[key]
     toggle(key, false)
     onChange({ ...recipe, requests })
     requestAnimationFrame(() => addButton.current?.focus())
+  }
+  const switchKind = (on: boolean) => {
+    const next = on ? withPackages(recipe) : withoutPackages(recipe)
+    const lost = lostWith(recipe, next)
+    if (lost.length === 0) onChange(next)
+    else setSwitching({ next, lost })
   }
 
   return (
@@ -92,7 +90,7 @@ export function RequestsSection({ recipe, onChange, hints, id }: RequestsSection
         label="پنل پکیج می‌فروشد"
         hint="حجم، روز و تعداد کاربر را پکیج‌های پنل تعیین می‌کنند؛ هر پلن یک پکیج را می‌فروشد و ساخت و تمدید از اعتبار فروشگاه در پنل کم می‌کند."
         checked={packages}
-        onCheckedChange={(on) => onChange(on ? withPackages(recipe) : withoutPackages(recipe))}
+        onCheckedChange={switchKind}
         bordered={false}
       />
       {packages ? (
@@ -136,7 +134,7 @@ export function RequestsSection({ recipe, onChange, hints, id }: RequestsSection
             aside={<FaultCount count={faults} label={`${formatNumber(faults)} ایراد در ${label}`} />}
             action={
               optional && (
-                <IconButton aria-label={`حذف درخواست ${label}`} onClick={() => remove(key)}>
+                <IconButton aria-label={`حذف درخواست ${label}`} onClick={() => (sameData(request, addedRequest(recipe, key)) ? remove(key) : setRemoving(key))}>
                   <Trash2 className="size-4" aria-hidden />
                 </IconButton>
               )
@@ -175,6 +173,29 @@ export function RequestsSection({ recipe, onChange, hints, id }: RequestsSection
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+
+      <ConfirmModal
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title="حذف درخواست"
+        description={removing === null ? undefined : `درخواست «${requestLabel(removing, packages)}» با هر چه در آن نوشته‌اید از دستورها حذف می‌شود.`}
+        confirmLabel="حذف"
+        destructive
+        onConfirm={() => removing !== null && remove(removing)}
+      />
+      <ConfirmModal
+        open={switching !== null}
+        onClose={() => setSwitching(null)}
+        title="تغییر نوع پنل"
+        description={switching === null ? undefined : `با این تغییر، این‌ها از دستورها حذف می‌شود: ${listed(switching.lost)}.`}
+        confirmLabel="تغییر نوع پنل"
+        destructive
+        onConfirm={() => {
+          if (switching === null) return
+          setSwitching(null)
+          onChange(switching.next)
+        }}
+      />
     </div>
   )
 }

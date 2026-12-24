@@ -20,6 +20,7 @@ use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
@@ -359,12 +360,17 @@ final class ThreeXuiClientTest extends TestCase
     public function testTheOneTimeCodeIsSentWhenASecretIsKept(): void
     {
         $client = $this->client([self::ok('t'), new Response(200, [], '{"success":true}'), self::ok([])], totp: 'JBSWY3DPEHPK3PXP');
-
-        $client->get('/panel/api/server/status');
+        // A clock that stands still: a code asked twice may be two codes, either side of its half minute.
+        Carbon::setTestNow('2026-09-20 12:00:00');
+        try {
+            $client->get('/panel/api/server/status');
+        } finally {
+            Carbon::setTestNow();
+        }
 
         $body = json_decode((string) $this->panel->request(1)->getBody(), true);
-        self::assertSame(Totp::code('JBSWY3DPEHPK3PXP'), $body['twoFactorCode']);
-        self::assertMatchesRegularExpression('/^\d{6}$/', $body['twoFactorCode']);
+        self::assertSame(Totp::code('JBSWY3DPEHPK3PXP', (int) strtotime('2026-09-20 12:00:00 UTC')), $body['twoFactorCode']);
+        self::assertMatchesRegularExpression('/^\d{6}\z/', $body['twoFactorCode']);
     }
 
     public function testMissingCredentialsFailBeforeAnythingIsSent(): void
@@ -417,6 +423,36 @@ final class ThreeXuiClientTest extends TestCase
         self::assertSame(60.0, $options['timeout']);
         self::assertSame(10.0, $options['connect_timeout'], 'a host that does not answer at all is given up on early');
         self::assertSame(5.0, (new PanelConnection(self::BASE, timeout: 5))->requestOptions()['connect_timeout']);
+    }
+
+    /** JSON that is no 3x-ui envelope — a proxy's 404, another API — is not the panel's word: never "client not found". */
+    public function testJsonWithoutTheEnvelopeIsNotThePanelsRefusal(): void
+    {
+        foreach ([404 => '{"error": "no such route", "key": "s3cret"}', 200 => '{"status": "ok", "key": "s3cret"}'] as $status => $body) {
+            $client = $this->client([new Response($status, ['Content-Type' => 'application/json'], $body)], token: 'token');
+            try {
+                $client->get('/panel/api/clients/get/amir_1');
+                self::fail("HTTP {$status}: no envelope");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($status, $e->httpStatus);
+                self::assertNotSame('', $e->hint);
+                self::assertStringNotContainsString('s3cret', $e->getMessage() . $e->excerpt);
+            }
+        }
+    }
+
+    public function testAnEnvelopeCutShortToAWriteMayBeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $client = $this->client([new Response(200, ['Content-Type' => 'application/json'], '{"success": true, "obj": {"password": "Tr0jan-Pa')], token: 'token');
+            try {
+                $method === 'GET' ? $client->get('/panel/api/clients/get/amir_1') : $client->post('/panel/api/clients/add', []);
+                self::fail("{$method}: the answer is not whole");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($done, $e->mayHaveBeenDone(), $method);
+                self::assertStringNotContainsString('Tr0jan', $e->getMessage() . $e->excerpt, $method);
+            }
+        }
     }
 
     /**

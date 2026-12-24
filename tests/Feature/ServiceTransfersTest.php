@@ -12,6 +12,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Enums\NoticeSubject;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
+use App\Modules\Orders\Enums\OrderFailure;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
@@ -404,11 +405,26 @@ final class ServiceTransfersTest extends DatabaseTestCase
 
         // The receipt sent before the transfer is approved after it: the money came, the service is Sara's.
         $this->service(PaymentService::class)->approve($sent, 'admin');
-        self::assertSame([OrderStatus::Failed, ServiceChangedHandsException::MESSAGE], [$extra->refresh()->status, $extra->notes], 'support gives the money back');
+        self::assertSame([OrderStatus::Cancelled, ServiceChangedHandsException::MESSAGE], [$extra->refresh()->status, $extra->notes]);
+        self::assertSame(['520000.00', '0.00', true], [$this->ali->balance(), $this->sara->balance(), $sent->refresh()->wentToWallet()], 'what he paid, in his own wallet');
         self::assertSame($limit, $this->service->fresh()?->traffic_limit_bytes, "nothing added to Sara's service");
     }
 
-    public function testTheGiverIsToldTheServiceIsNoLongerTheirsAndSupportSettlesThePaymentWithThem(): void
+    public function testAnOrderItsPanelMayHaveAlreadyIsLeftToSupportNotPaidBack(): void
+    {
+        $extra = $this->service(OrderService::class)->openExtra($this->ali, $this->service, ExtraKind::Traffic, 10, '20000.00');
+        $this->cardPayment($extra, $this->cardMethod(), ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        // Its process died once the panel was asked; support hands the service on before it is taken up again.
+        $extra->forceFill(['status' => OrderStatus::Processing, 'sending' => ['theirs' => true]])->save();
+        $this->service->forceFill(['user_id' => $this->sara->id])->save();
+        Carbon::setTestNow(now()->addMinutes(OrderService::STALE_PROCESSING_MINUTES + 1));
+
+        self::assertTrue($this->service(OrderService::class)->resume($extra->refresh()));
+
+        self::assertSame([OrderStatus::Failed, OrderFailure::ServiceChangedHands, '0.00'], [$extra->refresh()->status, OrderFailure::of($extra), $this->ali->balance()]);
+    }
+
+    public function testTheGiverIsToldTheServiceIsNoLongerTheirsAndTheirMoneyIsInTheirWallet(): void
     {
         $orders = $this->service(OrderService::class);
         $card = $this->cardMethod();
@@ -429,12 +445,13 @@ final class ServiceTransfersTest extends DatabaseTestCase
         $this->service(PaymentActions::class)->approve($uploaded, $this->panelActor());
 
         foreach ([$renewal, $extra] as $order) {
-            self::assertSame([OrderStatus::Failed, ServiceChangedHandsException::MESSAGE], [$order->refresh()->status, $order->notes], "support's note: give the money back");
+            self::assertSame([OrderStatus::Cancelled, ServiceChangedHandsException::MESSAGE], [$order->refresh()->status, $order->notes], "support's note");
+            self::assertSame($order->amount, $order->user->balance(), 'the money in the payer\'s wallet');
         }
         $toAli = self::text(BotText::PayServiceChangedHands, ['order' => $renewal->id, 'client' => 'ali_1']);
-        self::assertSame([$toAli], $this->telegram()->sentTo(self::TELEGRAM_ID), 'his service no longer his, support settles with him — never that support will renew it');
+        self::assertSame([$toAli], $this->telegram()->sentTo(self::TELEGRAM_ID), 'his service no longer his, his money in his wallet — never that support will renew it');
         $toHer = self::text(BotText::PayServiceChangedHands, ['order' => $extra->id, 'client' => 'web_1']);
-        $told = static fn(User $customer): string => Notification::query()->where('user_id', $customer->id)->where('type', NoticeType::PaymentSettled->value)->sole()->text;
+        $told = static fn(User $customer): string => Notification::query()->where('user_id', $customer->id)->where('type', NoticeType::PaymentCredited->value)->sole()->text;
         self::assertSame([$toAli, $toHer], [$told($this->ali), $told($web)], "the same words in their website's feed");
         $email = $mail->to(self::WEB_EMAIL)[0] ?? self::fail('No email went to her.');
         self::assertStringContainsString(WebText::html($toHer), (string) $email->getHtmlBody(), 'and by email to her, who has no Telegram');

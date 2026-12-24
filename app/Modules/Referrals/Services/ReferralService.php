@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Referrals\Services;
 
 use App\Core\Database\Ledger;
+use App\Core\Database\Unreachable;
 use App\Core\Security\ReadableCode;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Orders\Enums\OrderType;
@@ -22,6 +23,7 @@ use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * The referral program («زیرمجموعه‌گیری»): invite codes and links, attributing a newcomer to a referrer, and the
@@ -37,7 +39,13 @@ final class ReferralService
     /** The referrer's wallet line of a commission its top-up's refund took back, by the payment's number. */
     public const LINE_TAKEN_BACK = 'برگشت پورسانت زیرمجموعه (پرداخت #%d)';
 
-    /** An invite code's length: ReadableCode's characters, in lower case (no look-alikes: 0/o, 1/l/i). */
+    /** The mark (`payments.invoice`) of a payment whose earnings could not be given as its order was delivered (owe()). */
+    private const OWED = 'referral_owed';
+
+    /** Days from its payment that what it owes is tried again (settleOwed()). */
+    private const OWED_DAYS = 2;
+
+    /** An invite code's length:ReadableCode's characters, in lower case (no look-alikes: 0/o, 1/l/i). */
     private const CODE_LENGTH = 8;
 
     public function __construct(
@@ -50,6 +58,7 @@ final class ReferralService
          * service, so injecting it would be a constructor loop.
          */
         private readonly ContainerInterface $container,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /** The customer's invite code, made the first time it is asked for. */
@@ -119,6 +128,69 @@ final class ReferralService
     }
 
     /**
+     * What the payment earns its customer's referrer could not be given now (a deadlock that outlived its tries, a bug):
+     * marked on the payment, so settleOwed() asks again. Never throws: the order's delivery goes on.
+     */
+    public function owe(Payment $payment): void
+    {
+        try {
+            $this->mark($payment, true);
+        } catch (\Throwable $e) {
+            $this->logger->error('What payment {id} earns its referrer could not be marked as owed: {message}', ['id' => $payment->id, 'message' => $e->getMessage(), 'exception' => $e]);
+        }
+    }
+
+    /**
+     * Gives what the current shop's payments still owe their customers' referrers (owe()), oldest first, until `$until`
+     * (microtime): the commission and the first purchase's gifts, each once whatever was given before (reward(),
+     * ReferralGifts::purchased()). One that fails again is asked again at the next run, for OWED_DAYS from its payment
+     * (Rewards\Tasks\GiveGiftsTask).
+     *
+     * @return list<Payment> Those whose commission was credited now: their referrers are still to be told
+     */
+    public function settleOwed(float $until): array
+    {
+        $owed = Payment::query()->with(['method', 'order.user.referrer'])
+            ->where('status', PaymentStatus::Paid->value)
+            ->where('paid_at', '>=', now()->subDays(self::OWED_DAYS))
+            ->whereNotNull('invoice->' . self::OWED)
+            ->oldest('paid_at')->oldest('id')
+            ->get();
+        $credited = [];
+        foreach ($owed as $payment) {
+            if (microtime(true) >= $until) {
+                break;
+            }
+            try {
+                if ($this->reward($payment) !== null) {
+                    $credited[] = $payment;
+                }
+                $this->purchased($payment);
+                $this->mark($payment, false);
+            } catch (\Throwable $e) {
+                Unreachable::rethrow($e);
+                $this->logger->error('What payment {id} owes its customer\'s referrer could not be given: {message}', ['id' => $payment->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
+        }
+
+        return $credited;
+    }
+
+    /** Puts the mark of what the payment owes (OWED) on its invoice, or takes it off; no news of it (its updated_at). */
+    private function mark(Payment $payment, bool $owed): void
+    {
+        $this->db->transaction(static function () use ($payment, $owed): void {
+            $invoice = Payment::query()->whereKey($payment->id)->lockForUpdate()->first(['id', 'invoice'])->invoice ?? [];
+            unset($invoice[self::OWED]);
+            if ($owed) {
+                $invoice[self::OWED] = true;
+            }
+            // Written whole: a JSON path set in an empty column stays empty on MySQL.
+            Payment::query()->whereKey($payment->id)->toBase()->update(['invoice' => $invoice === [] ? null : json_encode($invoice, JSON_THROW_ON_ERROR)]);
+        }, Ledger::ATTEMPTS);
+    }
+
+    /**
      * Credits the commission a settled payment earns the customer's referrer (not banned), at the rate for its kind;
      * null when it earns nothing. Once per payment (the row's `payment_id` is unique): the row and the wallet credit are
      * one transaction, under a lock on the payment — a refund at the same moment either came first, and nothing is
@@ -136,7 +208,8 @@ final class ReferralService
             return null;
         }
         $rate = $payment->order->type === OrderType::Renewal ? $this->settings->renewalRate() : $this->settings->rate();
-        $commission = Money::percentOf($payment->amount, $rate);
+        // On what it brought in: a payment in another currency never more than its sum there at its rate (Payment::worth()).
+        $commission = Money::percentOf($payment->worth(), $rate);
         if (!Money::isPositive($commission)) {
             return null;
         }
@@ -148,8 +221,8 @@ final class ReferralService
                     return null;
                 }
                 // Under a lock on the customer: of two of their payments settled in the same moment, the first-only rule
-                // sees the commission the other one just earned.
-                User::query()->whereKey($customer->id)->lockForUpdate()->value('id');
+                // sees the commission the other one just earned. The referrer's row with it, ahead of the commission's.
+                User::lockAll($customer->id, $referrer->id);
                 if ($this->settings->firstOnly() && self::notFirst($customer, $payment)) {
                     return null;
                 }
@@ -186,10 +259,12 @@ final class ReferralService
 
     /**
      * Takes back the commission the payment earned, inside its top-up's refund's transaction (refundTakesBack(); Payments\
-     * Services\PaymentService::refund()): out of the referrer's wallet as a line of its own (LINE_TAKEN_BACK) — below
+     * Services\PaymentService::refund()) — or a paid renewal's not delivered, its money gone to the wallet (Orders\
+     * Services\OrderService) —: out of the referrer's wallet as a line of its own (LINE_TAKEN_BACK) — below
      * zero only as far as an agent's credit, the rule the refunded top-up comes back out of its customer's wallet by —,
      * and its row deleted, so the referrer's earnings and the first-payment rule no longer count it. True when there was
-     * one.
+     * one. Read by a lock though most payments earned none: a plain read could miss a commission reward() committed after
+     * the transaction's snapshot; both callers are tried again on a deadlock (Core\Database\Ledger::ATTEMPTS).
      *
      * @throws InsufficientBalanceException the referrer spent it: nothing taken
      */

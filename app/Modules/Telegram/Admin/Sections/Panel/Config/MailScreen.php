@@ -26,17 +26,17 @@ final class MailScreen extends ConfigScreen
 {
     public const ID = 'ppm';
 
-    /** The owner themselves: whoever sets how email goes receives every code the shop emails (ConfigSettings refuses anyone else). */
-    public function allows(AdminSeat $seat): bool
-    {
-        return Access::theOwner($seat);
-    }
-
     /** No email at all: the first choice, and what it means. */
     private const NONE = [
         'label' => 'خاموش',
         'hint' => 'ایمیلی فرستاده نمی‌شود: ثبت‌نام با ایمیل در وب‌سایت‌ها روشن نمی‌شود، کد بازیابی رمز عبور به مشتری نمی‌رسد و مشتری‌هایی که تلگرام ندارند یا ربات را بسته‌اند اعلان‌های فروشگاه را با ایمیل نمی‌گیرند.',
     ];
+
+    /** The owner themselves: whoever sets how email goes receives every code the shop emails (ConfigSettings refuses anyone else). */
+    public function allows(AdminSeat $seat): bool
+    {
+        return Access::theOwner($seat);
+    }
 
     protected function screen(): string
     {
@@ -82,7 +82,7 @@ final class MailScreen extends ConfigScreen
 
     protected function intro(Admin $admin, DraftForm $form, string $driver): array
     {
-        return [...parent::intro($admin, $form, $driver), 'کدهای ثبت‌نام و بازیابی رمز عبور وب‌سایت‌ها، وب‌سایت فروشگاه اصلی و نماینده‌ها، و اعلان‌های فروشگاه به مشتری‌هایی که تلگرام ندارند یا ربات را بسته‌اند، با این تنظیمات فرستاده می‌شوند.'];
+        return [...parent::intro($admin, $form, $driver), 'کدهای ثبت‌نام و بازیابی رمز عبور وب‌سایت‌ها (فروشگاه اصلی و نماینده‌ها) و اعلان‌های فروشگاه به مشتری‌هایی که تلگرام ندارند یا ربات را بسته‌اند، با این تنظیمات فرستاده می‌شوند.'];
     }
 
     protected function extra(View $view, Admin $admin, DraftForm $form, string $driver, array $values): void

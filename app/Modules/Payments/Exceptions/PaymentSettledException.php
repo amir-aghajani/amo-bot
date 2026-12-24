@@ -15,6 +15,6 @@ final class PaymentSettledException extends DomainRuleException
 {
     public function __construct(Payment $payment)
     {
-        parent::__construct("پرداخت #{$payment->id} همین حالا به شکل دیگری تعیین تکلیف شد.");
+        parent::__construct("پرداخت \u{200E}#{$payment->id} همین حالا به شکل دیگری تعیین تکلیف شد.");
     }
 }

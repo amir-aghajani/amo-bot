@@ -144,9 +144,9 @@ final class SubscriptionExtensionTest extends HttpTestCase
         $unlimited = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_2', ['traffic_limit_bytes' => 0]));
         $neither = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_3', ['duration_hours' => 0, 'expires_at' => null, 'traffic_limit_bytes' => 0]));
 
-        self::assertSame(['days' => ['این سرویس تاریخ پایان ندارد؛ روزی به آن اضافه نمی‌شود.']], $this->errors($endless, ['days' => 3, 'traffic_gb' => 5]));
-        self::assertSame(['traffic_gb' => ['حجم این سرویس نامحدود است؛ حجمی به آن اضافه نمی‌شود.']], $this->errors($unlimited, ['days' => 3, 'traffic_gb' => 5]));
-        self::assertSame(['status' => ['این سرویس نه تاریخ پایان دارد نه سقف حجم؛ چیزی به آن اضافه نمی‌شود.']], $this->errors($neither, ['days' => 3]));
+        self::assertSame(['days' => ['این سرویس تاریخ پایان ندارد؛ نمی‌شود به آن روز اضافه کرد.']], $this->errors($endless, ['days' => 3, 'traffic_gb' => 5]));
+        self::assertSame(['traffic_gb' => ['حجم این سرویس نامحدود است؛ نمی‌شود به آن حجم اضافه کرد.']], $this->errors($unlimited, ['days' => 3, 'traffic_gb' => 5]));
+        self::assertSame(['status' => ['این سرویس نه تاریخ پایان دارد نه سقف حجم؛ نمی‌شود چیزی به آن اضافه کرد.']], $this->errors($neither, ['days' => 3]));
         self::assertSame([true, true, false], [$this->row($endless)['actions']['extend'], $this->row($unlimited)['actions']['extend'], $this->row($neither)['actions']['extend']], 'nothing to give: not offered');
 
         self::assertSame(200, $this->extend($endless, ['traffic_gb' => 5])->getStatusCode(), 'what it can take, it gets');

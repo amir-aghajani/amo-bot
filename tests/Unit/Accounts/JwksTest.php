@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Accounts;
 
+use App\Core\Support\Files;
 use App\Modules\Accounts\Oidc\Jwks;
 use App\Modules\Accounts\Oidc\OidcProvider;
 use App\Modules\Accounts\Oidc\ProviderUnreachableException;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
@@ -32,7 +34,7 @@ final class JwksTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (glob($this->directory . '/*') ?: [] as $file) {
+        foreach (Files::in($this->directory) as $file) {
             unlink($file);
         }
         if (is_dir($this->directory)) {
@@ -57,7 +59,7 @@ final class JwksTest extends TestCase
 
         self::assertSame(self::sorted([FakeTelegramLogin::KID, 'no-algorithm']), self::sorted(array_keys($keys)));
         self::assertSame('RS256', $keys['no-algorithm']->getAlgorithm(), "an RSA key's own");
-        self::assertCount(1, glob($this->directory . '/*.json') ?: [], 'kept for the next sign-in');
+        self::assertCount(1, Files::in($this->directory, '.json'), 'kept for the next sign-in');
     }
 
     public function testASetWithNothingToSignWithIsNone(): void
@@ -67,12 +69,37 @@ final class JwksTest extends TestCase
         $this->jwks(['keys' => [['kty' => 'oct', 'alg' => 'HS256', 'kid' => 'shared', 'k' => 'c2VjcmV0']]])->keys(OidcProvider::telegram());
     }
 
+    /** The keys are the provider's own address's: a redirect is not followed, wherever it leads. */
+    public function testARedirectIsNoSetOfKeys(): void
+    {
+        $answers = new MockHandler([new Response(302, ['Location' => 'https://elsewhere.example/keys']), new Response(200, [], (string) json_encode(['keys' => [self::publishedKey()]]))]);
+
+        try {
+            $this->answering($answers)->keys(OidcProvider::telegram());
+            self::fail('The keys of another address were taken.');
+        } catch (ProviderUnreachableException) {
+            self::assertCount(1, $answers, 'the other address was not asked');
+        }
+    }
+
+    public function testAnAnswerFarPastASetOfKeysIsNotRead(): void
+    {
+        $this->expectException(ProviderUnreachableException::class);
+        $this->expectExceptionMessage('more than a set of keys');
+
+        $this->jwks(['keys' => [self::publishedKey()], 'more' => str_repeat('x', 256 * 1024)])->keys(OidcProvider::telegram());
+    }
+
     /** @param array<string, mixed> $set What the provider publishes */
     private function jwks(array $set): Jwks
     {
-        $client = new Client(['handler' => MockHandler::createWithMiddleware([new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($set))])]);
+        return $this->answering(new MockHandler([new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($set))]));
+    }
 
-        return new Jwks($client, new NullLogger(), $this->directory);
+    /** The keys of a provider that gives `$answers`, one a request. */
+    private function answering(MockHandler $answers): Jwks
+    {
+        return new Jwks(new Client(['handler' => HandlerStack::create($answers)]), new NullLogger(), $this->directory);
     }
 
     /** @return array<string, string> The JWK the fake Telegram publishes */

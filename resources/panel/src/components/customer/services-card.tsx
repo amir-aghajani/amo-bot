@@ -15,7 +15,7 @@ import { api } from '@/lib/api'
 import type { SubscriptionResponse, SubscriptionRow, SubscriptionsResponse, UserRow } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
-import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
+import { serviceState } from '@/lib/subscriptions'
 import { useOpenRow } from '@/lib/use-open-row'
 import { cn } from '@/lib/utils'
 
@@ -48,7 +48,7 @@ export function ServicesCard({ customer, servers, serverPage, traffic }: Service
       count={counts.subscriptions > 0 ? `${formatNumber(counts.active_subscriptions)} سرویس فعال از ${formatNumber(counts.subscriptions)}` : null}
       all={{ to: customerList('/subscriptions', customer.id), label: 'همه سرویس‌ها' }}
     >
-      <ListView list={latest} noun="سرویس‌ها" skeletonRows={2} empty={<EmptyState compact icon={Radio} title="هنوز سرویسی نخریده است" description="سرویس‌هایی که این مشتری بخرد این‌جا می‌آیند." />}>
+      <ListView list={latest} noun="سرویس‌ها" skeletonRows={2} empty={<EmptyState compact icon={Radio} title="هنوز سرویسی نخریده است" description="سرویس‌هایی که این مشتری بخرد اینجا می‌آیند." />}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -73,18 +73,18 @@ export function ServicesCard({ customer, servers, serverPage, traffic }: Service
                     <ServicePlan subscription={subscription} />
                   </div>
                   <PhoneFacts>
-                    <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
+                    <StatusBadge status={serviceState(subscription)} />
                   </PhoneFacts>
                 </TableCell>
                 <TableCell className="hidden lg:table-cell">{subscription.server.name}</TableCell>
                 <TableCell className="hidden md:table-cell">
-                  <UsageMeter traffic={subscription.traffic} className="w-36" />
+                  <UsageMeter traffic={subscription.traffic} meter={subscription.meter} className="w-36" />
                 </TableCell>
                 <TableCell className="hidden sm:table-cell">
                   <ServiceExpiry subscription={subscription} />
                 </TableCell>
                 <TableCell className="hidden md:table-cell">
-                  <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
+                  <StatusBadge status={serviceState(subscription)} />
                 </TableCell>
               </TableRow>
             ))}

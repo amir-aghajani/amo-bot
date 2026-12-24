@@ -17,8 +17,8 @@ import { formatNumber } from '@/lib/format'
  * while it has one, then the new. Every other device of the account is signed out by it; this one stays.
  */
 
-/** The shortest password the shop takes (its sign-up rule). */
-const SHORTEST = 8
+/** The shortest password the shop takes (App\Support\Password::MIN_LENGTH), here and as an email is added. */
+export const SHORTEST_PASSWORD = 8
 
 interface PasswordSheetProps {
   open: boolean
@@ -50,7 +50,7 @@ export function PasswordSheet({ open, onClose, customer }: PasswordSheetProps) {
 
   const currentProblem = save.isError ? fieldProblem(save.error, 'current_password') : undefined
   const passwordProblem = save.isError ? fieldProblem(save.error, 'password') : undefined
-  const ready = password.length >= SHORTEST && (!changing || current !== '')
+  const ready = password.length >= SHORTEST_PASSWORD && (!changing || current !== '')
 
   return (
     <Sheet open={open} onClose={onClose} title={changing ? 'تغییر رمز عبور' : 'تعیین رمز عبور'}>
@@ -82,7 +82,7 @@ export function PasswordSheet({ open, onClose, customer }: PasswordSheetProps) {
             )}
           </Field>
         )}
-        <Field label="رمز عبور تازه" error={passwordProblem} hint={`دست‌کم ${formatNumber(SHORTEST)} نویسه`}>
+        <Field label="رمز عبور تازه" error={passwordProblem} hint={`دست‌کم ${formatNumber(SHORTEST_PASSWORD)} کاراکتر`}>
           {(id) => (
             <TextInput
               id={id}

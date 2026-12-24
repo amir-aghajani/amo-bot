@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Core\Support\Files;
+use App\Modules\Updates\Manifest;
 use App\Support\PhpVersion;
 
 /*
@@ -28,6 +29,9 @@ use App\Support\PhpVersion;
 if (PHP_SAPI !== 'cli') {
     exit;
 }
+
+/** What an editor, an operating system or a host leaves in a folder: never part of a release. */
+const LEFTOVERS = '/^(?:error_log|\.DS_Store|Thumbs\.db|desktop\.ini|.*\.(?:log|bak|swp)|.*~)\z/i';
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -59,7 +63,7 @@ foreach (['admin', 'agent', 'app'] as $panel) {
 
 step('Copying the app');
 remove($stage);
-@unlink($zip);
+deleteFile($zip);
 makeDirectory($stage);
 
 // What a running shop reads. The panels' sources, the API's description, the tests and the tooling stay out. Every file
@@ -103,9 +107,10 @@ fwrite(STDOUT, '  sha256 ' . hash_file('sha256', $zip) . PHP_EOL);
 
 step('Writing release.json, the manifest the updater reads');
 $manifest = manifest($root, $stage, $zip, $version);
+// An earlier build's signature goes first: it is never left beside a manifest it did not sign.
+deleteFile($buildDir . '/release.json.sig');
 file_put_contents($buildDir . '/release.json', $manifest) !== false || fail('Could not write build/release.json.');
 
-@unlink($buildDir . '/release.json.sig');
 if (is_string($secret) && trim($secret) !== '') {
     file_put_contents($buildDir . '/release.json.sig', sign($manifest, $secret, trustedKey($root, $options)) . PHP_EOL) !== false || fail('Could not write build/release.json.sig.');
     step('Signed: build/release.json.sig');
@@ -141,7 +146,7 @@ function manifest(string $root, string $stage, string $zip, string $version): st
         'php' => $php[0],
         'extensions' => $extensions,
         'php_minimums' => PhpVersion::MINIMUMS,
-        'paths' => array_values(array_diff(scandir($stage) ?: [], ['.', '..', 'storage'])),
+        'paths' => Manifest::inSwapOrder(array_values(array_diff(scandir($stage) ?: [], ['.', '..', 'storage']))),
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
 }
 
@@ -253,6 +258,14 @@ function copyFile(string $from, string $to): void
     }
 }
 
+/** A file of an earlier build gone, or the build stopped. */
+function deleteFile(string $path): void
+{
+    if (is_file($path) && !unlink($path)) {
+        fail("Could not delete {$path}.");
+    }
+}
+
 /** A folder made (with its parents), or the build stopped. */
 function makeDirectory(string $path): void
 {
@@ -261,8 +274,8 @@ function makeDirectory(string $path): void
     }
 }
 
-/** @param list<string> $exclude File names (at the top of the tree) to leave out. */
-function copyTree(string $from, string $to, array $exclude = []): void
+/** A folder copied whole but its LEFTOVERS, or the build stopped. */
+function copyTree(string $from, string $to): void
 {
     if (!is_dir($from)) {
         fail("Missing {$from}.");
@@ -274,11 +287,10 @@ function copyTree(string $from, string $to, array $exclude = []): void
     );
     foreach ($items as $item) {
         /** @var SplFileInfo $item */
-        $relative = substr($item->getPathname(), strlen($from) + 1);
-        if (in_array(str_replace('\\', '/', $relative), $exclude, true)) {
+        if (preg_match(LEFTOVERS, $item->getFilename()) === 1) {
             continue;
         }
-        $target = $to . '/' . $relative;
+        $target = $to . '/' . substr($item->getPathname(), strlen($from) + 1);
         if ($item->isDir()) {
             makeDirectory($target);
         } else {
@@ -333,13 +345,13 @@ function archive(string $stage, string $zip, string $name): void
         ? ["zip -qr {$file} {$name}", "{$tar} -a -cf {$file} {$name}"]
         : ["{$tar} -a -cf {$file} {$name}", "zip -qr {$file} {$name}"];
     foreach ($commands as $command) {
-        @unlink($zip);
+        deleteFile($zip);
         $process = proc_open($command, [STDIN, STDOUT, STDERR], $pipes, $parent);
         if (is_resource($process) && proc_close($process) === 0 && is_file($zip) && file_get_contents($zip, false, null, 0, 4) === "PK\x03\x04") {
             return;
         }
     }
-    @unlink($zip);
+    deleteFile($zip);
 
     fail('No way to write a zip here: enable PHP\'s zip extension, or install zip.');
 }

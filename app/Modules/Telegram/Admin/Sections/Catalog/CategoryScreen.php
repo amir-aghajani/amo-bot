@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\NameEmoji;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -64,16 +65,9 @@ final class CategoryScreen extends BaseScreen
             case 'name':
                 return $admin->ask((new Prompt('نام دسته', self::ID, 'name', [$id], Fmt::e(self::NAME_HINT), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))->current((string) $category['name'])->example('ماهانه'));
             case 'emo':
-                return $admin->ask((new Prompt(
-                    'ایموجی پرمیوم نام',
-                    self::ID,
-                    'emo',
-                    [$id],
-                    'یک ایموجی پرمیوم بفرستید: جای ایموجی اول نام می‌نشیند و ربات آن را پرمیوم نشان می‌دهد؛ روی دکمه به شکل آیکون. فقط وقتی دیده می‌شود که حسابی که ربات را در ' . Fmt::ltr('@BotFather') . ' ساخته تلگرام پرمیوم داشته باشد.',
-                    Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                ))->current(CatalogFmt::hasPremium(is_string($category['emoji_id'] ?? null)), false));
+                return $admin->ask(NameEmoji::prompt('نام', self::ID, $id, is_string($category['emoji_id'] ?? null)));
             case 'emx':
-                $admin->api->put("/plans/categories/{$id}", ['name' => (string) $category['name'], 'emoji_id' => null, 'is_active' => (bool) $category['is_active']]);
+                $this->save($admin, $category, ['emoji_id' => null]);
                 $admin->notice('✅ ایموجی پرمیوم برداشته شد');
                 break;
             case 'tog':
@@ -88,11 +82,10 @@ final class CategoryScreen extends BaseScreen
             case 'down':
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the category shown where it now is.
-                $place = CatalogFmt::placeOf($categories, $id, static fn(array $row): bool => true);
-                $ids = self::stillAt($args, 1, $place) ? CatalogFmt::moved($categories, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($categories, $id)) ? CatalogFmt::moved($categories, $id, $action) : null;
                 if ($ids !== null) {
                     $admin->api->post('/plans/categories/reorder', ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'plans':
@@ -128,7 +121,7 @@ final class CategoryScreen extends BaseScreen
         $id = self::id($args);
         if ($action === 'new') {
             $name = $answer->text();
-            $category = (array) ($admin->api->post('/plans/categories', ['name' => $name, 'emoji_id' => CatalogFmt::nameEmoji($answer, $name, null), 'is_active' => true])['category'] ?? []);
+            $category = (array) ($admin->api->post('/plans/categories', ['name' => $name, 'emoji_id' => NameEmoji::of($answer, $name), 'is_active' => true])['category'] ?? []);
             $admin->notice('✅ دسته اضافه شد');
 
             return $this->show($admin, [(string) ($category['id'] ?? 0)]);
@@ -138,17 +131,28 @@ final class CategoryScreen extends BaseScreen
             return $this->show($admin, [(string) $id]);
         }
         if ($action === 'name') {
-            $premium = CatalogFmt::premium($answer);
-            // Left out, the server keeps its premium emoji while the name still starts with an emoji.
-            $admin->api->put("/plans/categories/{$id}", ['name' => $answer->text(), 'is_active' => (bool) $category['is_active']] + ($premium !== null && $premium['leading'] ? ['emoji_id' => $premium['id']] : []));
+            $this->save($admin, $category, ['name' => $answer->text()] + NameEmoji::change($answer));
             $admin->notice('✅ دسته ذخیره شد');
         } elseif ($action === 'emo') {
-            $premium = CatalogFmt::premium($answer) ?? throw new ApiRefusal(422, 'یک ایموجی پرمیوم بفرستید؛ ایموجی معمولی پرمیوم نیست.');
-            $admin->api->put("/plans/categories/{$id}", ['name' => trim(CatalogFmt::withLeading((string) $category['name'], $premium['emoji'])), 'emoji_id' => $premium['id'], 'is_active' => (bool) $category['is_active']]);
+            [$name, $emoji] = NameEmoji::read($answer, (string) $category['name']);
+            $this->save($admin, $category, ['name' => $name, 'emoji_id' => $emoji]);
             $admin->notice('✅ ایموجی پرمیوم گذاشته شد');
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * Save `$changes` to the category through the panel's PUT, which takes its name each time (the rest left out stays as
+     * it is); refused when anyone saved it since `$category` was read (OpenedRow), so the name sent back undoes no one's.
+     *
+     * @param array<string, mixed> $category
+     * @param array<string, mixed> $changes
+     * @throws ApiRefusal
+     */
+    private function save(Admin $admin, array $category, array $changes): void
+    {
+        $admin->api->put('/plans/categories/' . (int) $category['id'], $changes + ['name' => (string) $category['name'], 'updated_at' => $category['updated_at'] ?? null]);
     }
 
     /**
@@ -158,15 +162,15 @@ final class CategoryScreen extends BaseScreen
     private function view(Admin $admin, array $category, array $categories): View
     {
         $id = (int) $category['id'];
-        $at = array_search($id, array_map(static fn(array $row): int => (int) $row['id'], $categories), true);
+        $place = CatalogFmt::placeOf($categories, $id);
         $active = (bool) ($category['is_active'] ?? false);
         $premium = is_string($category['emoji_id'] ?? null);
-        $view = View::make(Icons::CATEGORIES . ' ' . CatalogFmt::name((string) $category['name']), ...CatalogFmt::under(Fmt::bare(CategoriesScreen::TITLE)))
+        $view = View::make(Icons::CATEGORIES . ' ' . Fmt::name((string) $category['name']), ...CatalogFmt::under(Fmt::bare(CategoriesScreen::TITLE)))
             ->card([
                 'وضعیت' => Fmt::active($active),
                 'پلن‌ها' => Fmt::number((int) (($category['counts'] ?? [])['plans'] ?? 0)) . ' پلن',
-                'ایموجی پرمیوم نام' => CatalogFmt::hasPremium($premium),
-                'جایگاه' => $at === false ? null : CatalogFmt::place($at + 1, count($categories)),
+                'ایموجی پرمیوم نام' => NameEmoji::has($premium),
+                'جایگاه' => $place === null ? null : CatalogFmt::place($place, count($categories)),
             ]);
         if (!$active) {
             $view->note('دسته غیرفعال از لیست خرید کنار می‌رود؛ پلن‌هایش زیر «سایر پلن‌ها» می‌مانند.');
@@ -177,10 +181,7 @@ final class CategoryScreen extends BaseScreen
             Button::to(Words::edit('ایموجی پرمیوم'), self::ID, 'emo', $id),
             $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null,
         )
-            ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-                $at !== false && $at < count($categories) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-            )
+            ->row(...self::movers($place, count($categories), self::ID, $id))
             ->row(Button::to(Words::DELETE . ' دسته', self::ID, 'del', $id)->danger());
 
         return $view->back(CategoriesScreen::ID);

@@ -27,7 +27,7 @@ final class ChannelReference
 
         // A private one's id, as copied or as typed on a Persian keyboard.
         $id = Persian::latinDigits($input);
-        if (preg_match('/^-?\d{5,20}$/', $id) === 1) {
+        if (preg_match('/^-?\d{5,20}$/D', $id) === 1) {
             return new self((int) $id, false);
         }
 
@@ -37,12 +37,12 @@ final class ChannelReference
         }
         $path = rtrim($path, '/');
 
-        if (preg_match('~^(?:\+|joinchat/)[\w-]+$~', $path) === 1) {
+        if (preg_match('~^(?:\+|joinchat/)[\w-]+$~D', $path) === 1) {
             return new self($path, true);
         }
 
         $handle = ltrim($path, '@');
-        if (preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/', $handle) === 1) {
+        if (preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/D', $handle) === 1) {
             return new self('@' . $handle, false);
         }
 

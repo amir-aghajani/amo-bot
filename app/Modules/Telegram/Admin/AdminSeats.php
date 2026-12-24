@@ -10,7 +10,6 @@ use App\Modules\Auth\Services\AdminAccount;
 use App\Modules\Auth\Services\AgentAuth;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Bots\CurrentBot;
-use App\Modules\Bots\Enums\BotStatus;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Telegram\Context;
 use App\Modules\Users\Models\User;
@@ -22,6 +21,8 @@ use App\Modules\Users\Models\User;
  *    seat — every section, in the shop it picked (any shop, as the owner's panel opens any);
  * 2. in an agent's bot while their agency stands, the agent — their own Telegram account — and every admin of it: the
  *    agent's seat — their panel's sections, in their shop.
+ * A role is kept on the account's row and seats its Telegram account, the one it was given to: while an account holds one,
+ * no way in changed, account merged or sign-in on the website moves it to another (Users\Services\StaffAccounts).
  * An admin's decisions keep their own name and none is about their own account (AdminSeat::isAdmin()). Nobody banned
  * manages anything.
  */
@@ -54,7 +55,8 @@ final class AdminSeats
 
             return $picked->id === $bot->id ? $seat : $seat->in($picked);
         }
-        if (!self::stands($bot)) {
+        // An agency ended manages nothing, nor do its bot's admins.
+        if (!AgentAuth::open($bot)) {
             return null;
         }
         if (self::isAgentOf($bot, $user)) {
@@ -82,7 +84,7 @@ final class AdminSeats
         }
         $bot = CurrentBot::get();
 
-        return $bot->isMain() ? $this->owners->isOwner($user->telegram_id) : self::stands($bot) && self::isAgentOf($bot, $user);
+        return $bot->isMain() ? $this->owners->isOwner($user->telegram_id) : AgentAuth::open($bot) && self::isAgentOf($bot, $user);
     }
 
     /**
@@ -98,16 +100,7 @@ final class AdminSeats
         return CurrentBot::isMain() && $ctx->update->command() === 'start' && $this->owners->opens($ctx->update->commandArgument());
     }
 
-    /**
-     * Whether `$bot` is an agent's bot whose agency stands — as their panel asks it (AgentAuth): an agency ended manages
-     * nothing from the bot either, nor do its admins.
-     */
-    private static function stands(Bot $bot): bool
-    {
-        return !$bot->isMain() && $bot->status() === BotStatus::Active && $bot->agent !== null;
-    }
-
-    /** Whether `$user` is the agent of `$bot` (an agent's bot whose agency stands()), by their Telegram account. */
+    /** Whether `$user` is the agent of `$bot` (an agent's bot whose agency stands), by their Telegram account. */
     private static function isAgentOf(Bot $bot, User $user): bool
     {
         return $bot->agent?->telegram_id === $user->telegram_id;

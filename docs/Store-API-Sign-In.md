@@ -55,7 +55,8 @@ Every successful sign-in answers the same shape:
 - A sign-in is *recent* for 15 minutes: what changes how the account is signed in to asks that of the session
   ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). And it is *strong* when it came by Telegram, by Google,
   by the mini app's launch data, or by a password or a code texted to the account's mobile with its second step — what
-  the shop's admin API asks of its admins ([the shop's admins](Store-API-Admins.md#signing-in)). A code by SMS alone
+  the shop's admin API asks of its admins ([the shop's admins](Store-API-Admins.md#signing-in)), and a change of the ways
+  in of an account that holds a role ([there](Store-API-Account.md#an-account-that-holds-a-role)). A code by SMS alone
   is not: a SIM swapped, or a number the carrier gave someone else, reads it.
 - A session is the shop's, whichever door opened it ([two doors](Store-API.md#two-doors)): a token the mini app signed
   in opens the website's customer endpoints too, and the other way round — all but a panel's preview, which opens the
@@ -83,10 +84,6 @@ offers:
   lets it. Draw the mobile number form only while it is true.
 - `mini_app` — `false` under a website's key. Under the mini app's it is `true`, and the four above are off: the
   launch data is its one way in ([the mini app](#the-mini-app)).
-
-`POST /auth/phone`, `POST /auth/phone/verify` and a signed-in customer's own (`POST /me/identities/phone`,
-`…/phone/verify`, `POST /me/reauthenticate/phone`) are a website's: under the mini app's key they are no route at
-all.
 
 Beside it, `GET /`'s `captcha` says whether a sign-up, a password sign-in, a password reset and a code by SMS must carry
 the website's captcha, and how to draw it ([the captcha](#the-captcha)).
@@ -354,9 +351,10 @@ today perhaps someone else — finds no account, takes none on and is not kept: 
 add one ([ways in](Store-API-Account.md#ways-in-adding-and-removing)). A Google sign-in does not change an account's
 names.
 
-Two accounts are never opened by their address alone — one with two-factor sign-in on, and one another Google account
-signs in to: Google's sign-in answers `409` `حسابی با این ایمیل هست؛ با همان روش وارد شوید و گوگل را از تنظیمات حساب
-وصل کنید.` The customer signs in the way that account does and adds Google from their account
+Three accounts are never opened by their address alone — one with two-factor sign-in on, one another Google account
+signs in to, and one that holds a role in running the shop
+([an account that holds a role](Store-API-Account.md#an-account-that-holds-a-role)): Google's sign-in answers `409` `این ایمیل از قبل حساب دارد؛ با روش همیشگی‌تان وارد شوید و گوگل را از
+تنظیمات حساب وصل کنید.` The customer signs in the way that account does and adds Google from their account
 ([ways in](Store-API-Account.md#ways-in-adding-and-removing)). The other refusals mirror Telegram's: `401`, `403`
 banned, `422` Google sign-in off or a field missing (`id_token`, `nonce`), `429`, `502` Google out of reach.
 
@@ -398,6 +396,24 @@ typed.
 `200` answers the token ([tokens and sessions](#tokens-and-sessions)): the account is made and signed in — reported to
 the shop, and the invite code's owner told.
 
+**A sign-up two people made has no password.** The code goes to the address, so anyone may ask for one to an address
+that is being signed up. When the address's sign-ups were sent with different passwords — whichever came first, and
+one refused with `429` within the minute counts too — the shop cannot know whose the newest code is. Its code still
+opens the account, since it proves the address, but the account keeps no password, nor a name or an invite code the
+sign-ups did not agree on: `customer.has_password` is `false` (and `first_name` may be `null`). So read `has_password`
+after a sign-up, and while it is `false` ask for a password right there (`PUT /me/password` `{ password }`, no current
+one asked: [password](Store-API-Account.md#password)). A customer who leaves without one sets it later through a
+[forgotten password](#a-forgotten-password). Asked again with the same password, nothing of this happens.
+
+```ts
+const { token, customer } = await store<S['StoreSignInResponse']>('/auth/register/verify', { method: 'POST', json: { email, code } })
+keepToken(token)
+if (!customer.has_password) {
+  const password = await askForPassword() // your form, right after the code: "choose a password to sign in with next time"
+  await store<S['StoreMeResponse']>('/me/password', { method: 'PUT', json: { password } })
+}
+```
+
 | Field | Rule |
 |---|---|
 | `first_name` | 1 to 64 characters |
@@ -407,10 +423,11 @@ the shop, and the invite code's owner told.
 
 Every field's refusal comes at once (`422` under each), then the captcha's. A code is six digits — Persian or Arabic
 ones too, but nothing else: take out any space or dash the customer typed before sending it (a code of another shape is
-refused as a wrong one, and counted as a failed sign-in). A code lasts 15 minutes and takes five tries; wrong, expired, spent or tried
-out is `422` on `code` (`کد درست نیست یا منقضی شده است.`). The wrong codes an address's emails take have a budget of
-their own — ten an hour and twenty a day, each counted before it is checked —, then `429`
-(`کد اشتباه زیادی برای این ایمیل وارد شد؛ …`) for every six-digit code, no new code goes to the address until it has
+refused as a wrong one, and counted as a failed sign-in). A code lasts 15 minutes and takes five tries; wrong, expired,
+spent or tried out is `422` on `code` (`کد درست نیست یا منقضی شده است.`). The wrong codes an address's emails take have a budget of
+their own — ten an hour and twenty a day, each counted before it is checked, and only while a code waits for the address:
+a stranger guessing where none was asked for costs its owner nothing —, then `429`
+(`کدهای اشتباه زیادی برای این ایمیل وارد شد؛ …`) for every six-digit code tried at one, no new code goes to the address until it has
 room again, and its account, if it has one, is told once a day (`email_codes_failed`). `409` means the address got an
 account in the meantime: send the customer to the password sign-in. `503` means the shop's email does not go out;
 `502` that this email did not.
@@ -473,8 +490,6 @@ if ('two_factor' in answer) {
 }
 ```
 
-An old password hash is made again with PHP's current default as the customer signs in: nothing for the site to do.
-
 ## A forgotten password
 
 1. `POST /auth/password/forgot` `{ email, captcha? }` → `202` `{ "expires_in": 900 }`. A code goes to an address with
@@ -489,7 +504,10 @@ An old password hash is made again with PHP's current default as the customer si
    sessions and signs in.
 
 This works for every account with an email, whatever `sign_in.email` says — and it is how a customer who signed up
-with Google, and never set a password, gets one. A wrong code is `422` on `code`, counted against the address's budget
+with Google, and never set a password, gets one. One exception: an account that holds a role in running the shop
+([there](Store-API-Account.md#an-account-that-holds-a-role)) and has no two-factor sign-in. A right code answers it `403`
+(`رمز این حساب با کد ایمیلی عوض نمی‌شود، چون در مدیریت فروشگاه نقش دارد؛ …`) and nothing changes: its holder signs in with
+Telegram or Google, removes the email and adds it again with a new password. A wrong code is `422` on `code`, counted against the address's budget
 of wrong codes as a sign-up's is; the password follows the sign-up's rule.
 
 ## A code by SMS
@@ -591,7 +609,7 @@ The refusals:
 - `429` from `POST /auth/phone` — the number had a code a moment ago, had its five this hour or ten today (every shop
   together), or this network asked for its twenty this hour;
 - `429` from `POST /auth/phone/verify` — this network failed too often, or the number's wrong codes are spent
-  (`کد اشتباه زیادی برای این شماره وارد شد؛ …`: ten an hour and twenty a day, each counted before it is checked). A code
+  (`کدهای اشتباه زیادی برای این شماره وارد شد؛ …`: ten an hour and twenty a day, each counted before it is checked). A code
   is counted only while one waits for the number: a stranger guessing at a number nobody texted costs its holder
   nothing, and wrong codes never stop a new code going — they stop the number's codes being tried until there is room;
 - `502` — the SMS provider did not take it (`پیامک فرستاده نشد؛ کمی بعد دوباره امتحان کنید.`): nothing was counted and
@@ -689,7 +707,7 @@ token. Leave it out and your backend's own address stands for every visitor.
 `409` while the website asks no captcha (`این وب‌سایت تایید امنیتی ندارد؛ آن را در پنل، تنظیمات وب‌سایت، روشن کنید.`);
 `422` on `token` (none, or past 4096 characters), on `action`, or on `remoteip` for what is no IP address
 (`remoteip باید آدرس IP بازدیدکننده باشد (IPv4 یا IPv6).`); `503` while it could not be judged. And `429`
-(`درخواست تایید زیادی فرستاده شد؛ …`), counted before the token is judged — so a refused request asks Cloudflare nothing —,
+(`درخواست‌های تایید زیادی فرستاده شد؛ …`), counted before the token is judged — so a refused request asks Cloudflare nothing —,
 two ways:
 
 - **The website's**: 3,000 tokens asked in 10 minutes, passed or not — your backend is one caller for every visitor.
@@ -731,9 +749,8 @@ registers one.
 
 **Lifetimes.** Launch data signs in for a day after the app opened, but the session counts as proven when Telegram made
 it, not when it reached the shop: `GET /me`'s `session.recent_until` is 15 minutes after `auth_date` — `null` once
-they have passed. A sign-in with
-older data changes nothing a recent sign-in guards until a way in is proven again — fresh launch data, or the
-fingerprint secret ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). The session itself lives as any
+they have passed. A sign-in with older data changes nothing a recent sign-in guards until a way in is proven again —
+fresh launch data, or the fingerprint secret ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). The session itself lives as any
 ([tokens and sessions](#tokens-and-sessions)); its `method` is `mini_app`, a strong way in. Keep its token and go on
 with it at the next launch (check it with `GET /me`, and that the account's `telegram.id` is the launch's): a sign-in
 each launch would open a session each time.
@@ -803,9 +820,9 @@ if (ref) localStorage.setItem('referral-code', ref)
 | What | Limit |
 |---|---|
 | Failed sign-ins of every way — Telegram, Google, a password, an emailed or texted code, a second step's code, the mini app's launch data, the password typed again before a change, a way in proven again (the fingerprint secret among them) | 30 per client address in 15 minutes; the window opens with the first failure, and a success does not close it. IPv6 counts by its /64 |
-| Failed passwords and codes for one email address — or one mobile number, while a code waits for it | 50 in 15 minutes, every address together |
+| Failed passwords for one email address, and failed codes for one address or mobile number while a code waits for it | 50 in 15 minutes, every address together |
 | Second-step codes for one account | 10 wrong an hour and 20 a day, every address together ([a password and the second step](#a-password-and-the-second-step)) |
-| Wrong codes emailed to one address — and tried by the account adding an email | 10 an hour and 20 a day, each counted before it is checked; then no new code goes to the address until it has room, and its account is told once a day |
+| Wrong codes emailed to one address — and tried by the account adding an email | 10 an hour and 20 a day, each counted before it is checked, only while a code waits for the address; then no new code goes to the address until it has room, and its account is told once a day |
 | What a sign-in costs the shop: nonces, redirect states, emails asked for, a sign-in form's captcha tokens refused | 120 per client address in 10 minutes |
 | Emails one client address network asks for | 20 an hour |
 | Emails to one address | one a minute, and 10 a day from every shop together |

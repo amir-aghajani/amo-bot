@@ -65,7 +65,7 @@ final class RialitWebhookRegistrationTest extends HttpTestCase
         self::assertArrayNotHasKey('webhook', $switched);
         self::assertCount($calls, $this->rialit->calls);
 
-        // Looked at again: the same, and a POST without `replace` changes nothing either.
+        // Looked at again: the same, and asked to replace it with itself, nothing is changed either.
         self::assertSame(['webhook' => ['state' => 'ours', 'url' => self::OURS, 'ours' => self::OURS, 'message' => null]], $this->decode($this->get('/api/admin/payment-methods/' . $answer['method']['id'] . '/webhook')));
         self::assertSame('ours', $this->decode($this->postJson('/api/admin/payment-methods/' . $answer['method']['id'] . '/webhook', ['replace' => true]))['webhook']['state']);
         self::assertCount(1, $this->rialit->webhookCalls('POST'));
@@ -85,7 +85,12 @@ final class RialitWebhookRegistrationTest extends HttpTestCase
         self::assertSame(['webhook' => $elsewhere], $this->decode($this->postJson($webhook, ['replace' => false])));
         self::assertSame(self::OTHER, $this->rialit->webhookUrl);
 
-        $replaced = $this->postJson($webhook, ['replace' => true]);
+        // Another site's took its place since the owner was asked: that one was never spoken of.
+        $moved = $this->decode($this->postJson($webhook, ['replace' => true, 'expected' => 'https://gone.example/hook']));
+        self::assertSame(['webhook' => array_replace($elsewhere, ['message' => GatewayWebhooks::MOVED])], $moved);
+        self::assertSame([self::OTHER, []], [$this->rialit->webhookUrl, $this->rialit->webhookCalls('POST')]);
+
+        $replaced = $this->postJson($webhook, ['replace' => true, 'expected' => self::OTHER]);
         self::assertSame(['webhook' => ['state' => 'ours', 'url' => self::OURS, 'ours' => self::OURS, 'message' => GatewayWebhooks::REPLACED]], $this->decode($replaced), (string) $replaced->getBody());
         self::assertSame([self::OURS, 1], [$this->rialit->webhookUrl, $this->rialit->notices]);
 

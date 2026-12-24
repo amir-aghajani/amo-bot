@@ -81,7 +81,7 @@ final class Catalog
                 'panels' => $panelKeys,
                 'forCustomers' => !in_array($level, Twins::TIERS, true),
                 'tier' => in_array($level, Twins::TIERS, true) ? $level : null,
-                'twin' => implode('|', [Cell::number($row['Volume_constraint'] ?? null) ?? '0', Cell::whole($row['Service_time'] ?? null), implode(',', $soldOn)]),
+                'twin' => PlanTerms::readable($row) ? implode('|', [Cell::number($row['Volume_constraint'] ?? null) ?? '0', Cell::whole($row['Service_time'] ?? null), implode(',', $soldOn)]) : "#{$seq}",
                 'category' => $category === null ? null : $categories[PlanTerms::fold($category)]['name'] ?? $category,
                 'price' => Cell::amount($row['price_product'] ?? null),
             ];
@@ -123,10 +123,11 @@ final class Catalog
                     agentsOnly: !$product['forCustomers'],
                     selling: $selling,
                     categoryShown: $shown,
+                    readable: PlanTerms::readable($row),
                 );
                 $soldOut += $selling ? 0 : 1;
             }
-            $sold[] = ['key' => $product['key'], 'name' => $name, 'volume' => $traffic, 'days' => $days, 'panels' => $product['panels'], 'plan' => $planKey];
+            $sold[] = ['key' => $product['key'], 'name' => $name, 'volume' => PlanTerms::readable($row) ? $traffic : '', 'days' => $days, 'panels' => $product['panels'], 'plan' => $planKey];
             $seniorPrices = $seniorPrices || (!$product['forCustomers'] && $product['tier'] === 'n2');
             $reset = Cell::text($row['data_limit_reset'] ?? null);
             $withOptions += $devices === null || trim((string) ($row['one_buy_status'] ?? '')) === '1' || ($reset !== null && $reset !== self::NO_RESET) ? 1 : 0;
@@ -169,8 +170,7 @@ final class Catalog
      */
     private static function panelKeys(array $row, Panels $panels): ?array
     {
-        $hidden = json_decode((string) ($row['hide_panel'] ?? ''), true);
-        $hidden = is_array($hidden) ? array_values(array_filter($hidden, 'is_string')) : [];
+        $hidden = array_map(strval(...), array_filter(Cell::json($row['hide_panel'] ?? null), 'is_scalar'));
         $location = Cell::text($row['Location'] ?? null);
         if ($location === null || $location === self::EVERY_PANEL) {
             return $hidden === [] ? null : array_values(array_diff($panels->panels(), $hidden));

@@ -57,7 +57,7 @@ final class ReportTopicsCard extends BotCard
 
     protected function intro(): string
     {
-        return 'هر دکمه 🟢 یا ⏸ یک تاپیک گروه گزارش‌ها و حالتش است؛ با یک ضربه روشن یا خاموش می‌شود. ساعت گزارش روزانه هم، تا وقتی آن بخش روشن است، همین‌جا عوض می‌شود.';
+        return 'هر دکمه یک تاپیک گروه گزارش‌ها است (🟢 روشن، ⏸ خاموش) و با یک ضربه روشن یا خاموش می‌شود. تا وقتی «گزارش روزانه» روشن است، ساعتش هم همین‌جا عوض می‌شود.';
     }
 
     /**
@@ -83,7 +83,7 @@ final class ReportTopicsCard extends BotCard
                 // A switch the shop has not (the agency's, in an agent's shop) is not among the values: not shown.
                 return $field->when('report_' . $topic->value, [true, false]);
             }, Topic::cases()),
-            FieldDef::text('daily_report_time', 'ساعت گزارش روزانه', 'به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب.')
+            FieldDef::text('daily_report_time', 'ساعت گزارش روزانه', 'به وقت فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب.')
                 ->example('۰۹:۳۰')->limits('از ۰۰:۰۰ تا ۲۳:۵۹')->byDefault('00:00')->when('report_daily', [true]),
         ]);
     }

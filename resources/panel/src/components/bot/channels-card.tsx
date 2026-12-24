@@ -19,6 +19,7 @@ import type { BotChannelRow } from '@/lib/api-types'
 import { timeAgo } from '@/lib/format'
 import { botChannelsQuery } from '@/lib/queries'
 import { useForm } from '@/lib/use-form'
+import { usePressHold } from '@/lib/use-press-hold'
 import { useRows } from '@/lib/use-rows'
 
 /**
@@ -45,6 +46,8 @@ export function ChannelsCard({ required }: { required: boolean }) {
     },
   })
 
+  const { press } = usePressHold()
+
   const lostAdmin = channels.filter((c) => !c.bot_is_admin)
 
   return (
@@ -53,7 +56,7 @@ export function ChannelsCard({ required }: { required: boolean }) {
         <CardHeading>
           <CardTitle className="text-heading">کانال‌های اجباری</CardTitle>
           <CardDescription>
-            لینک کانال یا گروه را وارد کنید. ربات باید قبلا مدیر آن‌جا شده باشد تا بتواند عضویت مشتری‌ها را ببیند.
+            لینک کانال یا گروه را وارد کنید. ربات باید قبلا مدیر آنجا شده باشد تا بتواند عضویت مشتری‌ها را ببیند.
             {required ? (channels.length === 0 ? ' تا وقتی این لیست خالی است، چیزی از مشتری خواسته نمی‌شود.' : '') : ' فعلا کلید «عضویت اجباری در کانال» خاموش است و این لیست اعمال نمی‌شود.'}
           </CardDescription>
         </CardHeading>
@@ -127,7 +130,7 @@ export function ChannelsCard({ required }: { required: boolean }) {
                         busy={check.isPending && check.variables.id === channel.id}
                         // One check at a time; the button pressed keeps the focus meanwhile.
                         aria-disabled={check.isPending}
-                        onClick={() => check.mutate(channel)}
+                        onClick={() => press(() => check.mutate(channel))}
                       />
                       <IconButton aria-label={`حذف ${channel.title}`} title="حذف" className="size-7 hover:text-danger" icon={Trash2} onClick={() => setRemoving(channel)} />
                     </div>

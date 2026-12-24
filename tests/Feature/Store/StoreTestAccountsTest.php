@@ -93,7 +93,7 @@ final class StoreTestAccountsTest extends HttpTestCase
         $this->testsOn(['test_period_days' => 7]);
         self::assertSame(201, $this->postJson($this->storeApi($this->website, '/test-account'), ['server_id' => $this->server->id])->getStatusCode());
 
-        $words = 'سهمیه اکانت تست شما فعلا تمام شده است؛ اکانت تست بعدی از ۲۲ مهر ۱۴۰۵، ۱۲:۰۰ ممکن می‌شود.';
+        $words = 'سهمیه اکانت تست شما فعلا تمام شده است؛ اکانت تست بعدی را از ۲۲ مهر ۱۴۰۵، ۱۵:۳۰ می‌توانید بگیرید.';
         self::assertSame(['offers' => [], 'refusal' => $words], $this->decode($this->get($this->storeApi($this->website, '/test-account'))));
         $this->assertRefusedUnder('status', $words, $this->postJson($this->storeApi($this->website, '/test-account'), ['server_id' => $this->server->id]));
     }
@@ -134,7 +134,9 @@ final class StoreTestAccountsTest extends HttpTestCase
         self::assertSame(502, $response->getStatusCode());
         self::assertSame([CustomerTestAccounts::NOT_MADE . 'سرور در دسترس نبود.'], $this->decode($response)['errors']['panel'] ?? null);
         self::assertSame(0, TestAccount::query()->count(), 'nothing of the quota spent');
+
         FakeProvider::$unreachable = false;
+        self::assertSame(201, $this->postJson($this->storeApi($this->website, '/test-account'), ['server_id' => $this->server->id])->getStatusCode(), 'theirs still, once the panel answers');
     }
 
     public function testNoneWhileTheShopGivesNone(): void

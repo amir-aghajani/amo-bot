@@ -7,6 +7,7 @@ namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 use App\Core\Security\Encrypter;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
+use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -39,7 +40,7 @@ final class PaymentCardScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        [$method, $index] = $this->find($admin, self::id($args));
+        [$method, $index] = Methods::located($admin, self::id($args));
 
         return $method === null || $index === null ? $admin->open(PaymentCardsScreen::ID) : $this->view($method, $index);
     }
@@ -48,7 +49,7 @@ final class PaymentCardScreen extends BaseScreen
     {
         $id = self::id($args);
         if (!in_array($action, ['on', 'up', 'down', 'gone'], true)) {
-            [$method, $index] = $this->find($admin, $id);
+            [$method, $index] = Methods::located($admin, $id);
             if ($method === null || $index === null) {
                 return $admin->open(PaymentCardsScreen::ID);
             }
@@ -85,7 +86,7 @@ final class PaymentCardScreen extends BaseScreen
         if ($action === 'gone') {
             return $admin->open(PaymentCardsScreen::ID);
         }
-        [$method, $index] = $this->find($admin, $id, $done['method']);
+        [$method, $index] = Methods::located($admin, $id, $done['method']);
 
         return $method === null || $index === null ? $admin->open(PaymentCardsScreen::ID) : $this->view($method, $index);
     }
@@ -101,7 +102,7 @@ final class PaymentCardScreen extends BaseScreen
      */
     private function changed(Admin $admin, string $action, array $args): ?array
     {
-        [$method, $index] = $this->find($admin, self::id($args));
+        [$method, $index] = Methods::located($admin, self::id($args));
         if ($method === null || $index === null) {
             return null;
         }
@@ -126,11 +127,11 @@ final class PaymentCardScreen extends BaseScreen
                 }
                 [$cards[$index], $cards[$other]] = [$cards[$other], $cards[$index]];
 
-                return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'said' => $action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت', 'regroup' => false];
+                return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'said' => self::movedWords($action), 'regroup' => false];
             default:
                 array_splice($cards, $index, 1);
 
-                return ['method' => Methods::saveCards($admin, $this->crypt, $method, array_values($cards)), 'said' => '🗑 کارت حذف شد', 'regroup' => false];
+                return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'said' => '🗑 کارت حذف شد', 'regroup' => false];
         }
     }
 
@@ -150,7 +151,7 @@ final class PaymentCardScreen extends BaseScreen
             $view->line('⚠️ سقف روزانه این کارت امروز پر شده؛ تا فردا به پرداخت تازه‌ای نشان داده نمی‌شود.');
         }
         $view->card([
-            'شماره کارت' => Fmt::code(trim(chunk_split($number, 4, ' '))),
+            'شماره کارت' => Fmt::code(DescribedForm::grouped($number)),
             'نام صاحب کارت' => Fmt::e((string) ($card['holder'] ?? '')),
             'بانک' => is_string($card['bank'] ?? null) ? Fmt::e($card['bank']) : '',
             'وضعیت' => Fmt::active($on),
@@ -161,30 +162,16 @@ final class PaymentCardScreen extends BaseScreen
             'جای آن' => CatalogFmt::place($index + 1, count($cards)),
         ]);
         if ($paid) {
-            $view->note('با این کارت پرداخت شده؛ شماره‌اش عوض و حذف نمی‌شود. اگر کارت عوض شده، کارت تازه‌ای اضافه و این را غیرفعال کنید.');
+            $view->note('با این کارت پرداخت شده؛ نه شماره‌اش عوض می‌شود و نه حذف می‌شود. اگر کارت عوض شده، کارت تازه‌ای اضافه و این را غیرفعال کنید.');
         }
 
         $view->row(Button::to(Words::EDIT, PaymentCardFormScreen::ID, 'edit', $id)->primary(), $on ? Button::to(Words::DEACTIVATE, self::ID, 'on', $id, 0)->danger() : Button::to(Words::ACTIVATE, self::ID, 'on', $id, 1)->success())
             ->row(Button::to(PaymentCardGroupsScreen::TITLE, PaymentCardGroupsScreen::ID, Nav::SHOW, $id), Button::copy(Words::copy('شماره کارت'), $number))
-            ->row(
-                $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $index + 1) : null,
-                $index < count($cards) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $index + 1) : null,
-            );
+            ->row(...self::movers($index + 1, count($cards), self::ID, $id));
         if (!$paid) {
             $view->row(Button::to(Words::DELETE . ' کارت', self::ID, 'del', $id)->danger());
         }
 
         return $view->back(PaymentCardsScreen::ID, Nav::SHOW, (int) ($method['id'] ?? 0));
-    }
-
-    /**
-     * The open method (PaymentCardsScreen's) and where card `$id` is among its cards (Methods::located()).
-     *
-     * @param array<string, mixed>|null $method The method as just saved, when it was
-     * @return array{0: array<string, mixed>|null, 1: int|null}
-     */
-    private function find(Admin $admin, int $id, ?array $method = null): array
-    {
-        return Methods::located($admin, $id, $method);
     }
 }

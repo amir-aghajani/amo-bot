@@ -8,6 +8,7 @@ use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\Refusal;
 use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Session\ChatSession;
+use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
@@ -19,6 +20,9 @@ use App\Modules\Users\Models\User;
 final class Context
 {
     private bool $answered = false;
+
+    /** What a failure from here on is told as, once what was asked is done (done()). */
+    private BotText|string|null $done = null;
 
     public function __construct(
         public readonly Update $update,
@@ -72,6 +76,17 @@ final class Context
 
             return self::idOf($this->reply($text, $options));
         }
+    }
+
+    /**
+     * A button of a format its handler no longer draws, or of a checkout nobody can: `$text` («متوجه نشدم») in its
+     * screen's place, and the flow in progress left (ChatSession::leave()) — the step belonged to another screen, and what
+     * is typed next is no answer to it.
+     */
+    public function notUnderstood(string $text): void
+    {
+        $this->session->leave();
+        $this->edit($text);
     }
 
     /**
@@ -173,19 +188,21 @@ final class Context
         }
     }
 
-    /** Delete the customer's own message — one that must not stay in the chat (a bot token they sent). */
-    public function deleteIncoming(): void
+    /**
+     * Delete the customer's own message — one that must not stay in the chat (a bot token they sent). False when Telegram
+     * would not: it is still there.
+     */
+    public function deleteIncoming(): bool
     {
         $messageId = $this->update->messageId();
-        if (!$this->update->isCallback() && $messageId !== null) {
-            $this->deleteMessage($messageId);
-        }
+
+        return $this->update->isCallback() || $messageId === null || $this->deleteMessage($messageId);
     }
 
-    /** Delete a message of this chat, best effort: one too old (over 48 hours) or gone already is left as it is. */
-    public function deleteMessage(int $messageId): void
+    /** Delete a message of this chat, best effort: one too old (over 48 hours) or gone already is left as it is — false. */
+    public function deleteMessage(int $messageId): bool
     {
-        $this->api->deleteMessage($this->chatId(), $messageId);
+        return $this->api->deleteMessage($this->chatId(), $messageId);
     }
 
     /**
@@ -237,6 +254,21 @@ final class Context
 
         $this->session->clear();
         $this->reply(PlainWording::html($text), $options);
+    }
+
+    /**
+     * What the customer asked is done — paid, sent, written —: whatever breaks while they are told of it, they read `$short`
+     * (a text, or plain Telegram HTML), never «try again» (Dispatcher::reportFailure()). Called as soon as the act returns.
+     */
+    public function done(BotText|string $short = BotText::DoneUnsent): void
+    {
+        $this->done = $short;
+    }
+
+    /** done()'s words; null while a failure is the act's own. */
+    public function doneWords(): BotText|string|null
+    {
+        return $this->done;
     }
 
     /** Whether the tap was answered; a failure after that is reported in a message instead. */

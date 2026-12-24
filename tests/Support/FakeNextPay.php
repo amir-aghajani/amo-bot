@@ -31,7 +31,7 @@ final class FakeNextPay
     public const KEY = '3f2a9c1e-7b4d-4e8a-9c21-5d6e7f8a9b0c';
 
     /** The least it takes, Toman. */
-    public const MIN = 1000;
+    private const MIN = 1000;
 
     /** What a verify of a transaction verified before answers: 0 as before, assumed — its documentation is silent. */
     public int $verifiedAgain = 0;

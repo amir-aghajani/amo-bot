@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Rewards\Models\CashbackRule;
@@ -19,6 +24,8 @@ use App\Support\Validation;
  */
 final class CashbackRules
 {
+    public function __construct(private readonly KeyedRequests $requests) {}
+
     /**
      * Every rule, oldest first, with its group and its way to pay.
      *
@@ -30,23 +37,34 @@ final class CashbackRules
     }
 
     /**
+     * A new rule — under the request's Idempotency-Key `$key`, when it sent one, made once: the same request again answers
+     * the rule the key made, as it is now.
+     *
      * @param array<string, mixed> $input {percent, order_types, customer_group_id?, payment_method_id?, enabled?}
      * @throws ValidationException
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      */
-    public function create(array $input): CashbackRule
+    public function create(array $input, ?string $key = null): CashbackRule
     {
-        $rule = CashbackRule::query()->create(self::validate($input, true) + ['sort' => Sorting::next(CashbackRule::class)]);
+        $fields = self::validate($input, true);
+        $request = KeyedRequest::of($key, CurrentBot::forNewRow(), 'cashback rule', ['rule' => json_encode($fields, JSON_THROW_ON_ERROR)]);
+        $rule = null;
+        $earlier = $this->requests->record($request, static function () use ($fields, &$rule): int {
+            $rule = CashbackRule::query()->create($fields + ['sort' => Sorting::next(CashbackRule::class)]);
 
-        return $rule->load(['customerGroup', 'paymentMethod']);
+            return $rule->id;
+        });
+
+        return ($rule ?? CashbackRule::query()->findOrFail((int) $earlier))->load(['customerGroup', 'paymentMethod']);
     }
 
     /**
-     * @param array<string, mixed> $input {percent, order_types, customer_group_id?, payment_method_id?, enabled?}
+     * @param array<string, mixed> $input {percent, order_types, customer_group_id?, payment_method_id?, enabled?}, saved on the rule as it was opened (OpenedRow)
      * @throws ValidationException
      */
     public function update(CashbackRule $rule, array $input): CashbackRule
     {
-        $rule->fill(self::validate($input, $rule->enabled))->save();
+        OpenedRow::save($rule, $input, static fn() => $rule->fill(self::validate($input, $rule->enabled))->save());
 
         return $rule->load(['customerGroup', 'paymentMethod']);
     }
@@ -67,7 +85,7 @@ final class CashbackRules
     /**
      * One rule as the list shows it; its group and its way to pay (null: any) must be loaded.
      *
-     * @return array{id: int, percent: int, order_types: list<string>, customer_group: array{id: int, name: string}|null, payment_method: array{id: int, label: string}|null, enabled: bool}
+     * @return array{id: int, percent: int, order_types: list<string>, customer_group: array{id: int, name: string}|null, payment_method: array{id: int, label: string}|null, enabled: bool, updated_at: string|null}
      */
     public static function present(CashbackRule $rule): array
     {
@@ -81,6 +99,7 @@ final class CashbackRules
             'customer_group' => $group === null ? null : ['id' => $group->id, 'name' => $group->name],
             'payment_method' => $method === null ? null : ['id' => $method->id, 'label' => $method->label],
             'enabled' => $rule->enabled,
+            'updated_at' => $rule->updated_at?->toIso8601String(),
         ];
     }
 
@@ -94,8 +113,8 @@ final class CashbackRules
         $errors = [];
 
         $percent = Input::wholeOf($input['percent'] ?? null);
-        if ($percent === null || $percent < 1 || $percent > 100) {
-            $errors['percent'][] = 'درصد کش‌بک باید عددی بین 1 تا 100 باشد.';
+        if ($percent === null || $percent < Validation::PERCENT_MIN || $percent > Validation::PERCENT_MAX) {
+            $errors['percent'][] = Validation::percentRange('درصد کش‌بک');
         }
 
         $types = [];

@@ -56,17 +56,15 @@ abstract class ConfigScreen extends DraftScreen
         return $this->formOf($this->config($admin));
     }
 
-    protected function submit(Admin $admin, array $payload): void
+    protected function submit(Admin $admin, array $payload, ?array $opened): void
     {
         $this->read = null;
-        $admin->api->put('/settings/config/' . $this->group(), $payload);
+        $admin->api->put('/settings/config/' . $this->group(), $payload + ($opened === null ? [] : ['opened' => $opened]));
     }
 
     protected function intro(Admin $admin, DraftForm $form, string $driver): array
     {
-        $file = (array) ($this->config($admin)['file'] ?? []);
-
-        return ($file['writable'] ?? true) === false ? ["⚠️ <b>فایل \u{2068}config.php\u{2069} قابل نوشتن نیست.</b> در \u{2068}File Manager\u{2069} هاست به این فایل و پوشه برنامه اجازه نوشتن بدهید تا تنظیمات از این‌جا ذخیره شوند؛ تا آن موقع می‌توانید خود فایل را همان‌جا ویرایش کنید."] : [];
+        return (Json::part($this->config($admin), 'file')['writable'] ?? true) === false ? [PanelSettingsScreen::UNWRITABLE] : [];
     }
 
     /**
@@ -92,9 +90,7 @@ abstract class ConfigScreen extends DraftScreen
      */
     protected static function groupOf(array $config, string $group): array
     {
-        $groups = Json::part($config, 'groups');
-
-        return is_array($groups[$group] ?? null) ? $groups[$group] : [];
+        return Json::part(Json::part($config, 'groups'), $group);
     }
 
     /**

@@ -4,20 +4,25 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
-use App\Modules\Auth\StaffGrant;
+use App\Modules\Metering\MeteredGates;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Services\GiftRefunds;
 use App\Modules\Subscriptions\Enums\RefundBasis;
 use App\Modules\Subscriptions\Enums\RefundReason;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\Gifts;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Fingerprint;
 use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Unit;
@@ -26,15 +31,19 @@ use App\Support\Unit;
  * A service's delete in the bot's management (SubscriptionScreen's «🗑 حذف سرویس»), with what it gives back. With money
  * paid for what the service still has it first shows what would go back to the customer's wallet (GET
  * /subscriptions/{id}/refund-quote, the server's amount, why it is nothing, when the usage was last read) and asks how
- * much: that amount, none, or another typed within what was paid — then the delete's own question, the amount carried to
+ * much: that amount, none, or another typed within what was paid; and what becomes of the gifts its orders came with that
+ * do not go with the service (the quote's `gifts`) — then the delete's own question, the amount carried to
  * the end with the fingerprint of the quote it was chosen from (`refund_fingerprint`: one chosen of a quote that counts
  * other orders since is refused and the refund shown afresh). A claimed one may leave the shop alone, its client kept; a
  * panel that does not answer asks whether to delete without it — leaving the shop alone gives nothing back unless asked
- * apart, as the client keeps working.
+ * apart, as the client keeps working. A service the wallet pays as it is used («پرداخت به ازای مصرف», ServiceMeter) has
+ * no period to give a share of back and never leaves its client: its delete is asked at once, saying what it used last is
+ * read from its panel and charged first; a panel that does not answer keeps it (MeteredGates::PANEL_DOWN), metered still.
  *
  * Actions (each with the service's id): `de` (the refund asked, when there is one to give) → `der` (amount,
  * fingerprint) | `dea` (asks an amount) → the delete asked → `deg` | `den` | `dek` (the client kept) → `dex` (without
- * its panel) — each of these four with the amount to give back (none: 0) and, with one, the quote's fingerprint.
+ * its panel) — each of these four with the amount to give back (none: 0) and the fingerprint of the quote it was asked by,
+ * none given back too: what its question said of the service's orders still holds, or it is asked again.
  */
 final class SubscriptionRefund
 {
@@ -59,6 +68,9 @@ final class SubscriptionRefund
     /** The most counted orders a breakdown lists one by one; the rest are said in a number. */
     public const ORDERS_SHOWN = 6;
 
+    /** In a fingerprint's place on a delete asked without a quote: a metered service's, or one that could not be read. */
+    private const UNQUOTED = '-';
+
     /** Why nothing goes back with the delete when the amount could not be read. */
     private const UNREAD = 'مبلغ قابل بازگشت خوانده نشد؛ سرویس بدون بازگشت وجه حذف می‌شود.';
 
@@ -69,7 +81,7 @@ final class SubscriptionRefund
      */
     public static function orderWorth(string $type, mixed $amount, mixed $left, mixed $worth): string
     {
-        return Sales::word(Sales::ORDER_TYPE, $type) . ': ' . self::worthOf($amount, $left, $worth);
+        return Sales::orderType($type) . ': ' . self::worthOf($amount, $left, $worth);
     }
 
     /** orderWorth() but what the order was for: «۱۰٪ از ۱۲۰٬۰۰۰ تومان = ۱۲٬۰۰۰ تومان». */
@@ -78,9 +90,7 @@ final class SubscriptionRefund
         $money = static fn(mixed $value): string => Money::format(is_numeric($value) ? (string) $value : '0');
 
         // To one decimal, as the panel shows a share («۱۶٫۷٪»).
-        $share = rtrim(rtrim(number_format(round((is_numeric($left) ? (float) $left : 0.0) * 100, 1), 1, '.', ''), '0'), '.');
-
-        return Persian::digits(str_replace('.', '٫', $share)) . '٪ از ' . $money($amount) . ' = ' . $money($worth);
+        return Fmt::percent(is_numeric($left) ? (float) $left * 100 : 0) . ' از ' . $money($amount) . ' = ' . $money($worth);
     }
 
     /**
@@ -111,7 +121,7 @@ final class SubscriptionRefund
             is_string($amount) => trim($amount),
             default => '',
         };
-        if (preg_match('/^-?\d+(\.\d+)?$/', $text) !== 1) {
+        if (preg_match('/^-?\d+(\.\d+)?$/D', $text) !== 1) {
             return 0;
         }
 
@@ -125,15 +135,25 @@ final class SubscriptionRefund
      */
     public static function act(Admin $admin, string $action, int $id, array $args): View
     {
+        if ($action === 'dea') {
+            return self::askRefund($admin, $id);
+        }
+        [$refund, $stamp] = self::refundOf($args);
+        if ($action !== 'de' && $stamp === null) {
+            // A window from before each of these said what it was asked by.
+            $admin->alert(Words::CHANGED_SINCE);
+        }
+        if ($action === 'de' || $stamp === null) {
+            return self::refunding($admin, SubscriptionScreen::service($admin, $id));
+        }
+
         return match ($action) {
-            'de' => self::refunding($admin, SubscriptionScreen::service($admin, $id)),
-            'der' => self::deleting($admin, SubscriptionScreen::service($admin, $id), ...self::refundOf($args)),
-            'dea' => self::askRefund($admin, $id),
-            'den' => self::askNote($admin, $id, ...self::refundOf($args)),
-            'dek' => self::deleted($admin, $id, null, true, ...self::refundOf($args)),
+            'der' => self::deleting($admin, SubscriptionScreen::service($admin, $id), $refund, $stamp),
+            'den' => self::askNote($admin, $id, $refund, $stamp),
+            'dek' => self::deleted($admin, $id, null, true, $refund, $stamp),
             // The note typed before the panel did not answer, kept for the delete from the shop alone.
-            'dex' => self::deleted($admin, $id, Json::text($admin->state(SubscriptionScreen::ID), 'note'), true, ...self::refundOf($args), panelDown: true),
-            default => self::deleted($admin, $id, null, false, ...self::refundOf($args)),
+            'dex' => self::deleted($admin, $id, Json::text($admin->state(SubscriptionScreen::ID), 'note'), true, $refund, $stamp, panelDown: true),
+            default => self::deleted($admin, $id, null, false, $refund, $stamp),
         };
     }
 
@@ -144,13 +164,22 @@ final class SubscriptionRefund
      */
     public static function input(Admin $admin, string $action, int $id, array $args, Answer $answer): View
     {
-        return $action === 'den'
-            ? self::deleted($admin, $id, $answer->text(), false, ...self::refundOf($args))
-            : self::refundTyped($admin, $id, $answer, self::stampOf($args, 1));
+        if ($action !== 'den') {
+            return self::refundTyped($admin, $id, $answer, self::stampOf($args, 1));
+        }
+        [$refund, $stamp] = self::refundOf($args);
+        if ($stamp === null) {
+            // A question from before it said what it was asked by.
+            $admin->alert(Words::CHANGED_SINCE);
+
+            return self::refunding($admin, SubscriptionScreen::service($admin, $id));
+        }
+
+        return self::deleted($admin, $id, $answer->text(), false, $refund, $stamp);
     }
 
     /** «✍️ با توضیح» on the delete: the note the customer reads with it, the amount carried. */
-    private static function askNote(Admin $admin, int $id, int $refund, ?string $stamp): View
+    private static function askNote(Admin $admin, int $id, int $refund, string $stamp): View
     {
         return $admin->ask((new Prompt('توضیح برای مشتری', SubscriptionScreen::ID, 'den', [$id, ...self::carried($refund, $stamp)], $refund > 0 ? 'مشتری این متن را با خبر حذف سرویس و بازگشت وجه می‌بیند.' : 'فقط برای سرویسی که هنوز فعال است فرستاده می‌شود.'))
             ->example('درخواست خود مشتری')
@@ -167,14 +196,12 @@ final class SubscriptionRefund
      */
     private static function refundOf(array $args): array
     {
-        $refund = isset($args[1]) && ctype_digit($args[1]) ? (int) $args[1] : 0;
-
-        return [$refund, $refund > 0 ? self::stampOf($args, 2) : null];
+        return [isset($args[1]) && ctype_digit($args[1]) ? (int) $args[1] : 0, self::stampOf($args, 2)];
     }
 
     /**
-     * The quote's fingerprint as a button or a question carries it at `$index` (the API's `fingerprint`: 10 of 0-9 and
-     * a-z); null for none.
+     * The quote's fingerprint as a button or a question carries it at `$index` (the API's `fingerprint`), or UNQUOTED;
+     * null for none.
      *
      * @param list<string> $args
      */
@@ -182,27 +209,26 @@ final class SubscriptionRefund
     {
         $stamp = $args[$index] ?? '';
 
-        return preg_match('/^[0-9a-z]{10}$/', $stamp) === 1 ? $stamp : null;
+        return $stamp === self::UNQUOTED || preg_match(Fingerprint::PATTERN, $stamp) === 1 ? $stamp : null;
     }
 
     /**
-     * What a delete's button carries after the service's id: the amount, and the quote's fingerprint with it — nothing
-     * more for no amount.
+     * What a delete's button carries after the service's id: the amount — none too —, and the fingerprint of the quote its
+     * question was asked by.
      *
      * @return list<int|string>
      */
     private static function carried(int $refund, ?string $stamp): array
     {
-        return [$refund, ...($refund > 0 && $stamp !== null ? [$stamp] : [])];
+        return [$refund, $stamp ?? self::UNQUOTED];
     }
 
     /**
-     * «🗑 حذف سرویس» with money paid for what the service still has — and the seat may give money back
-     * (StaffGrant::Refunds) —: what would go back to the customer's wallet, the server's breakdown (what was paid, the
-     * traffic and time left, the shop's rule, the fee, the amount), and how much to give back — that amount, none, or
-     * another typed, each carrying this quote's fingerprint —, then the delete's own question. Anything else
-     * (no grant, nothing paid, a service that ended: the server refuses any amount for it) goes straight to that
-     * question, a line saying why nothing goes back (the quote's reason).
+     * «🗑 حذف سرویس» with money paid for what the service still has: what would go back to the customer's wallet, the
+     * server's breakdown (what was paid, the traffic and time left, the shop's rule, the fee, the amount), and how much to
+     * give back — that amount, none, or another typed, each carrying this quote's fingerprint —, then the delete's own
+     * question. Anything else (nothing paid, a service that ended: the server refuses any amount for it) goes straight to
+     * that question, a line saying why nothing goes back (the quote's reason).
      *
      * @param array<string, mixed> $service
      * @throws ApiRefusal
@@ -210,8 +236,8 @@ final class SubscriptionRefund
     private static function refunding(Admin $admin, array $service): View
     {
         $id = (int) ($service['id'] ?? 0);
-        if (!$admin->seat->principal->actor()->holds(StaffGrant::Refunds)) {
-            return self::deleting($admin, $service, 0, why: 'بازگشت وجه با این حساب ممکن نیست؛ سرویس بدون بازگشت وجه حذف می‌شود.');
+        if (ServiceMeter::of($service) !== null) {
+            return self::deleting($admin, $service, 0, why: MeteredGates::PRORATED_REFUND);
         }
         $quote = self::quote($admin, $id);
         if ($quote === null) {
@@ -219,17 +245,17 @@ final class SubscriptionRefund
         }
         $why = self::nothingBack($quote);
         if ($why !== null) {
-            return self::deleting($admin, $service, 0, why: $why);
+            return self::deleting($admin, $service, 0, self::stamp($quote), $why . self::gifts(Json::part($quote, 'gifts'), refundable: false));
         }
         $amount = self::whole($quote, 'amount');
 
         return Sales::choose(
             $admin,
             'سرویس ' . SubscriptionScreen::name($service) . ' حذف شود؟',
-            self::breakdown($quote) . "\n" . Fmt::e('چه مقدار به کیف پول مشتری برگردد؟ مبلغ همان لحظه حذف به کیف پولش می‌رود و در خبر حذف به او گفته می‌شود. بعد از انتخاب، حذف یک بار دیگر پرسیده می‌شود.'),
+            self::breakdown($quote) . Fmt::e(self::gifts(Json::part($quote, 'gifts'), refundable: true)) . "\n" . Fmt::e('چه مقدار به کیف پول مشتری برگردد؟ مبلغ همان لحظه حذف به کیف پولش می‌رود و در خبر حذف به او گفته می‌شود. بعد از انتخاب، حذف یک بار دیگر پرسیده می‌شود.'),
             true,
             $amount > 0 ? Button::to('🗑 حذف و بازگشت ' . Fmt::money($amount) . ' به کیف پول', SubscriptionScreen::ID, 'der', $id, ...self::carried($amount, self::stamp($quote))) : null,
-            Button::to('🗑 حذف بدون بازگشت وجه', SubscriptionScreen::ID, 'der', $id, 0),
+            Button::to('🗑 حذف بدون بازگشت وجه', SubscriptionScreen::ID, 'der', $id, ...self::carried(0, self::stamp($quote))),
             Button::to('✏️ مبلغ دیگر', SubscriptionScreen::ID, 'dea', $id)->primary(),
             Button::to(Words::CANCEL, SubscriptionScreen::ID, 'show', $id),
         );
@@ -301,10 +327,10 @@ final class SubscriptionRefund
      */
     private static function breakdown(array $quote): string
     {
-        $orders = array_values(array_filter(is_array($quote['orders'] ?? null) ? $quote['orders'] : [], is_array(...)));
+        $orders = Json::rows($quote, 'orders');
         $lines = [];
         foreach (array_slice($orders, 0, self::ORDERS_SHOWN) as $order) {
-            $lines['▫️ ' . Fmt::id(is_int($order['id'] ?? null) ? $order['id'] : null) . ' ' . Sales::word(Sales::ORDER_TYPE, $order['type'] ?? '')] = Fmt::e(self::worthOf($order['amount'] ?? null, $order['left'] ?? null, $order['worth'] ?? null));
+            $lines['▫️ ' . Fmt::id(is_int($order['id'] ?? null) ? $order['id'] : null) . ' ' . Sales::orderType($order['type'] ?? '')] = Fmt::e(self::worthOf($order['amount'] ?? null, $order['left'] ?? null, $order['worth'] ?? null));
         }
         $more = self::moreOrders(array_column($orders, 'worth'));
         if ($more !== null) {
@@ -327,6 +353,34 @@ final class SubscriptionRefund
             'مبلغ محاسبه‌شده' => '<b>' . Fmt::money($amount) . '</b>' . ($amount === 0 && $reason !== null ? ' · ' . Fmt::e($reason->label()) : ''),
             'آخرین خواندن مصرف' => $synced === null ? 'هنوز از پنل خوانده نشده؛ با «' . Sales::SYNC . ' به‌روزرسانی از پنل» دقیق می‌شود' : Fmt::date($synced, true),
         ]) . ($orders === [] ? '' : "\nℹ️ " . Fmt::e(self::EACH_ORDER));
+    }
+
+    /**
+     * What becomes of the counted orders' gifts («هدیه همراه خرید», the quote's `gifts`) that do not go with the service,
+     * plain text, each on a line of its own after what is said before it, in the panel's words — here and on the report
+     * group's card: a free service and a code stay with the customer; and where money may
+     * go back (`$refundable`) wallet credit still to be given is given all the same, the amount that much less, and
+     * anything else not given yet never is once some does — without it, those are given as they were to be. '' for none.
+     *
+     * @param array<string, mixed> $gifts GiftsBack::toArray()
+     */
+    public static function gifts(array $gifts, bool $refundable): string
+    {
+        $fates = [];
+        foreach (Json::rows($gifts, 'items') as $gift) {
+            $given = Json::on($gift, 'given');
+            if ($given ? Json::text($gift, 'why') === null : !$refundable) {
+                continue;
+            }
+            $fate = match (true) {
+                $given => '%s که هدیه سفارش است ' . GiftRefunds::STANDS . '.',
+                ($gift['kind'] ?? null) === GiftKind::Wallet->value => '%s که هدیه سفارش است ' . GiftRefunds::WALLET_COMING . '.',
+                default => 'اگر وجهی برگردد، %s که هدیه سفارش است و هنوز داده نشده، دیگر داده نمی‌شود.',
+            };
+            $fates[$fate][] = (string) ($gift['words'] ?? '');
+        }
+
+        return implode('', array_map(static fn(string $fate, array $words): string => "\n" . Icons::PURCHASE_GIFTS . ' ' . sprintf($fate, Gifts::listed($words)), array_keys($fates), $fates));
     }
 
     /**
@@ -386,10 +440,14 @@ final class SubscriptionRefund
     {
         $id = (int) ($service['id'] ?? 0);
         $gone = ($service['status'] ?? '') === 'deleted';
-        $keeps = Json::text($service, 'claimed_at') !== null && $admin->seat->isOwner() && $admin->seat->shop()->isMain();
+        $metered = ServiceMeter::of($service) !== null;
+        $keeps = !$metered && Json::text($service, 'claimed_at') !== null && $admin->seat->isOwner() && $admin->seat->shop()->isMain();
         $detail = $gone
             ? 'کلاینت این سرویس دیگر روی پنل نیست؛ سرویس از فروشگاه کامل حذف می‌شود و این کار برگشت ندارد.' . ($refund > 0 ? '' : ' به مشتری چیزی گفته نمی‌شود.')
             : 'کلاینت از پنل و سرویس از فروشگاه کامل حذف می‌شود و لینکش دیگر کار نمی‌کند؛ این کار برگشت ندارد. اگر سرویس فعال باشد، مشتری در تلگرام یا با ایمیل خبردار می‌شود.';
+        if ($metered && !$gone) {
+            $detail .= "\n\n📊 پیش از حذف، مصرف آخر سرویس از پنل خوانده و هزینه‌اش از کیف پول مشتری برداشته می‌شود؛ اگر پنل جواب ندهد سرویس حذف نمی‌شود و هزینه مصرفش مثل قبل برداشته می‌شود.";
+        }
         if ($refund > 0) {
             $detail .= "\n\n↩️ " . Fmt::plain(Fmt::money($refund)) . ' به کیف پول مشتری برمی‌گردد و در خبر حذف به او گفته می‌شود.';
         } elseif ($why !== null) {
@@ -412,7 +470,7 @@ final class SubscriptionRefund
             true,
             $told ? Button::to(Sales::WITH_NOTE, SubscriptionScreen::ID, 'den', $id, ...$carried) : null,
             Button::to($told ? Sales::WITHOUT_NOTE : Words::yes('حذف شود'), SubscriptionScreen::ID, 'deg', $id, ...$carried),
-            $keeps ? Button::to('🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)', SubscriptionScreen::ID, 'dek', $id, 0) : null,
+            $keeps ? Button::to('🗑 فقط از فروشگاه حذف شود (کلاینت روی پنل می‌ماند)', SubscriptionScreen::ID, 'dek', $id, ...self::carried(0, $stamp)) : null,
             $keeps && $refund > 0 ? Button::to('🗑 فقط از فروشگاه و بازگشت وجه', SubscriptionScreen::ID, 'dek', $id, ...$carried) : null,
             Button::to(Words::CANCEL, SubscriptionScreen::ID, 'show', $id),
         );
@@ -423,17 +481,18 @@ final class SubscriptionRefund
      * with it, `$stamp` the fingerprint of the quote it was picked from (`refund_fingerprint`) —, then its list; a panel that
      * does not answer asks whether to delete it from the shop alone (the note kept for that) — with nothing given back,
      * as the client keeps working there, unless the amount is asked apart; a quote changed meanwhile (the server's
-     * refusal of the amount) shows the refund afresh.
+     * refusal: a renewal paid since, say, of a service asked about as ended) asks the delete afresh, as does a button that
+     * carries none.
      */
-    private static function deleted(Admin $admin, int $id, ?string $note, bool $leave, int $refund = 0, ?string $stamp = null, bool $panelDown = false): View
+    private static function deleted(Admin $admin, int $id, ?string $note, bool $leave, int $refund, string $stamp, bool $panelDown = false): View
     {
         $service = SubscriptionScreen::service($admin, $id);
         $server = Fmt::name((string) (Json::part($service, 'server')['name'] ?? ''));
         $agentShop = !$admin->seat->shop()->isMain();
         try {
-            $admin->api->post("/subscriptions/{$id}/delete", ['note' => $note ?? '', 'leave_panel' => $leave, ...($refund > 0 ? ['refund_amount' => $refund, ...($stamp === null ? [] : ['refund_fingerprint' => $stamp])] : [])]);
+            $admin->api->post("/subscriptions/{$id}/delete", ['note' => $note ?? '', 'leave_panel' => $leave, ...($refund > 0 ? ['refund_amount' => $refund] : []), ...($stamp === self::UNQUOTED ? [] : ['refund_fingerprint' => $stamp])]);
         } catch (ApiRefusal $refusal) {
-            if ($refund > 0 && ($refusal->field('refund_amount') !== null || $refusal->field('refund_fingerprint') !== null)) {
+            if ($refusal->field('refund_amount') !== null || $refusal->field('refund_fingerprint') !== null) {
                 $admin->alert($refusal->lines());
 
                 return self::refunding($admin, SubscriptionScreen::service($admin, $id));
@@ -442,15 +501,21 @@ final class SubscriptionRefund
             if ($panel === null || $leave) {
                 throw $refusal;
             }
+            if (ServiceMeter::of($service) !== null) {
+                // Its client never stays on its panel: what it used last would never be charged. It stays, metered still.
+                $admin->alert('⚠️ ' . $panel . "\n" . MeteredGates::PANEL_DOWN);
+
+                return $admin->open(SubscriptionScreen::ID, Nav::SHOW, [$id]);
+            }
             $admin->remember(SubscriptionScreen::ID, ['note' => $note]);
 
             return Sales::choose(
                 $admin,
                 'پنل جواب نداد',
-                '⚠️ ' . Fmt::e($panel) . "\n" . Fmt::e('سرویس بدون حذف از سرور، فقط در فروشگاه حذف شود؟ کلاینتش روی «' . $server . '» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ' . ($agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید') . ' کار می‌کند.'
+                '⚠️ ' . Fmt::e($panel) . "\n" . Fmt::e('سرویس بدون حذف از سرور، فقط از فروشگاه حذف شود؟ کلاینتش روی «' . $server . '» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ' . ($agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید') . ' کار می‌کند.'
                     . ($refund > 0 ? "\n\n⚠️ چون کلاینت کار می‌کند، این حذف وجهی برنمی‌گرداند. اگر با این حال باید " . Fmt::plain(Fmt::money($refund)) . ' به کیف پول مشتری برگردد، «فقط از فروشگاه و بازگشت وجه» را بزنید؛ در خبر حذف به او گفته می‌شود.' : '')),
                 true,
-                Button::to(Words::yes('فقط از فروشگاه حذف شود'), SubscriptionScreen::ID, 'dex', $id, 0),
+                Button::to(Words::yes('فقط از فروشگاه حذف شود'), SubscriptionScreen::ID, 'dex', $id, ...self::carried(0, $stamp)),
                 $refund > 0 ? Button::to('🗑 فقط از فروشگاه و بازگشت وجه', SubscriptionScreen::ID, 'dex', $id, ...self::carried($refund, $stamp)) : null,
                 Button::to(Words::CANCEL, SubscriptionScreen::ID, 'show', $id),
             );
@@ -458,10 +523,11 @@ final class SubscriptionRefund
         [$list, $at] = CustomerRowsScreen::back($admin, SubscriptionScreen::ID, $id, SubscriptionsScreen::ID);
         $admin->forget(SubscriptionScreen::ID);
         $back = $refund > 0 ? '؛ ' . Fmt::plain(Fmt::money($refund)) . ' به کیف پول مشتری برگشت' : '';
-        $admin->notice(match (true) {
-            $leave && !$panelDown => '🗑 سرویس ' . SubscriptionScreen::name($service) . ' فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند تا صاحبش با لینکش اضافه‌اش کند' . $back,
-            $leave => '🗑 سرویس ' . SubscriptionScreen::name($service) . ' حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند و ' . ($agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید') . $back,
-            default => '🗑 سرویس ' . SubscriptionScreen::name($service) . ' حذف شد' . $back,
+        $admin->notice('🗑 سرویس ' . SubscriptionScreen::name($service) . match (true) {
+            ServiceMeter::of($service) !== null && ($service['status'] ?? '') !== 'deleted' => ' حذف شد؛ هزینه مصرف آخرش حساب شد',
+            $leave && !$panelDown => ' فقط از فروشگاه حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند تا صاحبش با لینکش اضافه‌اش کند' . $back,
+            $leave => ' حذف شد؛ کلاینتش روی سرور «' . $server . '» ماند و ' . ($agentShop ? 'حذفش از سرور با پشتیبانی است' : 'باید خودتان حذفش کنید') . $back,
+            default => ' حذف شد' . $back,
         });
 
         return $admin->open($list, Nav::SHOW, $at);

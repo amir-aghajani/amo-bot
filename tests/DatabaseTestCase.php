@@ -7,20 +7,20 @@ namespace Tests;
 use App\Core\Database\ChangeFeed;
 use App\Core\Database\Schema;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Support\Files;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
-use App\Modules\Settings\Services\Settings;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Events\Dispatcher;
 use Tests\Support\Fixtures;
 
 /**
- * Makes the tables once per process and wraps every test in a transaction that is rolled back; the
- * Settings cache is dropped with it so one test's settings never leak into the next. The rows a
- * scenario needs come from the Fixtures. The app's event listeners — the change feed's, every model's
- * own hooks (booted once, up front) — are as each test found them when it ends: a test that left them
- * changed fails, and the next one starts with them as they were.
+ * Makes the tables once per process and wraps every test in a transaction that is rolled back; what the services had
+ * read of its rows goes with them (TestCase). The rows a scenario needs come from the Fixtures. The one connection serves
+ * the whole process, so what a test hung on it goes too: its beforeExecuting() callbacks and its query log. A test fails
+ * that leaves a transaction open or closes the one around it, or that leaves the app's event listeners — the change
+ * feed's, every model's own hooks (booted once, up front) — changed; the next one starts with them as they were.
  */
 abstract class DatabaseTestCase extends TestCase
 {
@@ -31,17 +31,25 @@ abstract class DatabaseTestCase extends TestCase
     /** @var array<string, array<int, mixed>> The event listeners as this test found them */
     private array $listeners = [];
 
+    /** @var array<int, \Closure> The connection's beforeExecuting() callbacks as this test found them */
+    private array $callbacks = [];
+
     protected function setUp(): void
     {
         parent::setUp();
 
         if (!self::$tablesMade) {
+            // Never a real database: a copy of the project without its config/ reads none of CONFIG and falls back to MySQL's defaults.
+            if ($this->db()->getDriverName() !== 'sqlite') {
+                throw new \LogicException('The tests run on in-memory SQLite only; this run was given ' . $this->db()->getDriverName() . '.');
+            }
             $this->service(Schema::class)->create();
             self::bootModels();
             self::$tablesMade = true;
         }
 
         $this->listeners = $this->events()->getRawListeners();
+        $this->callbacks = self::beforeExecuting()->getValue($this->db());
         $this->db()->beginTransaction();
         // For the panel's change feed, the test's transaction is the database: a write in it is a committed one.
         $this->service(ChangeFeed::class)->countAsCommitted($this->db()->transactionLevel());
@@ -50,12 +58,18 @@ abstract class DatabaseTestCase extends TestCase
     protected function tearDown(): void
     {
         $changed = $this->putListenersBack();
-        $this->db()->rollBack();
+        self::beforeExecuting()->setValue($this->db(), $this->callbacks);
+        $this->db()->disableQueryLog();
+        $this->db()->flushQueryLog();
+        $level = $this->db()->transactionLevel();
+        $this->db()->rollBack(0);
         $this->service(ChangeFeed::class)->countAsCommitted(0);
-        $this->service(Settings::class)->refresh();
 
         parent::tearDown();
 
+        if ($level !== 1) {
+            self::fail("The test ended at transaction level {$level}, not in the one around it alone (1): " . ($level > 1 ? 'one begun was never ended.' : 'what it wrote stays for the tests after it.'));
+        }
         if ($changed !== []) {
             self::fail('The test left the listeners of ' . implode(', ', $changed) . ' changed (put back for the next test): hear an event through whileListening().');
         }
@@ -138,6 +152,15 @@ abstract class DatabaseTestCase extends TestCase
         return $events;
     }
 
+    /**
+     * The connection's beforeExecuting() callbacks. Laravel can add one and take none off, hence the reflection: a version
+     * that renames the property fails here, loudly.
+     */
+    private static function beforeExecuting(): \ReflectionProperty
+    {
+        return new \ReflectionProperty(Connection::class, 'beforeExecutingCallbacks');
+    }
+
     /** @return list<string> The events whose listeners the test left changed — each put back as the test found it. */
     private function putListenersBack(): array
     {
@@ -164,10 +187,12 @@ abstract class DatabaseTestCase extends TestCase
      */
     private static function bootModels(): void
     {
-        foreach (glob(dirname(__DIR__) . '/app/Modules/*/Models/*.php') ?: [] as $file) {
-            $class = 'App\\Modules\\' . basename(dirname($file, 2)) . '\\Models\\' . basename($file, '.php');
-            if (is_subclass_of($class, Model::class) && !(new \ReflectionClass($class))->isAbstract()) {
-                new $class();
+        foreach (Files::in(dirname(__DIR__) . '/app/Modules', folders: true) as $module) {
+            foreach (Files::in("{$module}/Models", '.php') as $file) {
+                $class = 'App\\Modules\\' . basename($module) . '\\Models\\' . basename($file, '.php');
+                if (is_subclass_of($class, Model::class) && !(new \ReflectionClass($class))->isAbstract()) {
+                    new $class();
+                }
             }
         }
     }

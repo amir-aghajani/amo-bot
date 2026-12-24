@@ -41,6 +41,39 @@ final class RequestBodyLimitTest extends HttpTestCase
         self::assertSame(413, $response->getStatusCode());
     }
 
+    /**
+     * Whatever a body says of itself — a length of less, one that is no number, JSON by another of its names —, it is
+     * the body that is measured, and no more of it read than the limit.
+     */
+    public function testABodyThatLiesAboutItselfIsHeldToTheLimitToo(): void
+    {
+        $json = '{"username": "' . str_repeat('a', JsonBodyMiddleware::MAX_BYTES * 2) . '", "password": "x"}';
+        $lies = [
+            'a length of less' => ['application/json', '10'],
+            'no bytes' => ['application/json', '0'],
+            'below zero' => ['application/json', '-1'],
+            'a sign' => ['application/json', '+10'],
+            'hexadecimal' => ['application/json', '0x10'],
+            'two lengths' => ['application/json', '10, 20'],
+            'Persian digits' => ['application/json', '۱۰'],
+            'more than a number holds' => ['application/json', str_repeat('9', 40)],
+            'capitals' => ['Application/JSON', '10'],
+            'a type built on JSON' => ['application/vnd.shop+json; charset=utf-8', '10'],
+            'spaces round the type' => ["  application/json \t; charset=utf-8", '10'],
+        ];
+        foreach ($lies as $what => [$type, $length]) {
+            $body = (new StreamFactory())->createStream($json);
+            $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost/api/admin/auth/login')
+                ->withHeader('X-Requested-With', 'XMLHttpRequest')
+                ->withHeader('Content-Type', $type)
+                ->withHeader('Content-Length', $length)
+                ->withBody($body);
+
+            self::assertSame(413, $this->app()->http()->handle($request)->getStatusCode(), $what);
+            self::assertLessThanOrEqual(JsonBodyMiddleware::MAX_BYTES + 65_536, $body->tell(), "{$what}: read up to the limit, not to its end");
+        }
+    }
+
     public function testTelegramsWebhookIsHeldToItToo(): void
     {
         $this->config(['telegram.webhook_secret' => self::WEBHOOK_SECRET]);

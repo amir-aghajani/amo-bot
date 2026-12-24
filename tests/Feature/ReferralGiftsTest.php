@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Database\Ledger;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Tasks\ResumeDeliveriesTask;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Referrals\Enums\AlertReason;
@@ -18,10 +23,12 @@ use App\Modules\Referrals\Models\ReferralAlert;
 use App\Modules\Referrals\Models\ReferralBonus;
 use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Referrals\Models\ReferralReward;
+use App\Modules\Referrals\Services\ReferralDirectory;
 use App\Modules\Referrals\Services\ReferralGifts;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Services\Rewards;
+use App\Modules\Rewards\Tasks\GiveGiftsTask;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
@@ -30,8 +37,11 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 use Tests\Support\FakeTelegram;
 
 /**
@@ -42,6 +52,8 @@ use Tests\Support\FakeTelegram;
  */
 final class ReferralGiftsTest extends BotTestCase
 {
+    use Deadlocks;
+
     /** The referrals' chats: someone other than the fixtures' customer, the referrer. */
     private const FRIEND = 777_000_300;
 
@@ -178,8 +190,7 @@ final class ReferralGiftsTest extends BotTestCase
         $first = $this->receipt($this->cardPayment($this->purchaseOrder($friend, $this->plan, $this->server), $card));
         $second = $this->receipt($this->cardPayment($this->purchaseOrder($friend, $this->plan, $this->server), $card));
 
-        // The later order approved first: alone paid then, it is the first; the earlier one, approved in the same second,
-        // is paid before it by number — both take themselves for the first, and the newcomer's one row decides.
+        // The later order approved first is the first purchase, though the other is approved in the same second.
         $this->service(PaymentService::class)->approve($second, 'admin');
         $this->service(PaymentService::class)->approve($first, 'admin');
 
@@ -231,6 +242,121 @@ final class ReferralGiftsTest extends BotTestCase
         $this->buy($four, $this->plan, $this->server);
         self::assertSame([2, 4], ReferralReward::query()->orderBy('milestone')->pluck('milestone')->all());
         self::assertSame(2, $this->service(ReferralService::class)->rewardsOf($this->referrer));
+    }
+
+    /** A failed order is still their first purchase, as one a panel refused is: its gift does not wait for the retry. */
+    public function testAFirstPurchaseWhoseDeliveryBrokeBringsTheStartGiftOnceWhateverSupportDoes(): void
+    {
+        $this->referralProgram(overrides: ['referral_start_referrer' => 20_000, 'referral_start_invitee' => 10_000]);
+        $order = $this->purchaseOrder($this->friend(), $this->plan, $this->server);
+        FakeProvider::$onCall = static fn(int $server) => throw new \RuntimeException('A fault of the shop\'s own.');
+        try {
+            $this->paidByCard($order);
+            self::fail('delivered');
+        } catch (\RuntimeException $e) {
+            self::assertSame('A fault of the shop\'s own.', $e->getMessage());
+        }
+        self::assertSame([OrderStatus::Failed, 1], [$order->refresh()->status, ReferralBonus::query()->count()]);
+
+        FakeProvider::$onCall = null;
+        $this->service(OrderActions::class)->retry($order->load('payments'));
+        self::assertSame([OrderStatus::Fulfilled, 1, 1], [$order->refresh()->status, ReferralBonus::query()->count(), ReferralCommission::query()->count()]);
+        self::assertSame(['32000.00', '10000.00'], [$this->referrer->refresh()->balance(), $order->user->balance()], 'the start gift and a tenth of 120,000 Toman, each once');
+    }
+
+    public function testWhatAPurchaseLeftByADeadProcessEarnsComesAsItsDeliveryIsFinished(): void
+    {
+        $prize = $this->plan(['name' => 'جایزه'], $this->server);
+        $this->referralProgram(overrides: ['referral_start_referrer' => 20_000, 'referral_start_invitee' => 10_000, 'referral_reward_every' => 1, 'referral_reward_plan_id' => $prize->id]);
+        $finishes = [
+            'the scheduler' => fn(Order $order) => $this->service(ResumeDeliveriesTask::class)->run(),
+            'support' => fn(Order $order): Payment => $this->service(OrderActions::class)->retry($order->load('payments')),
+        ];
+        foreach ($finishes as $who => $finish) {
+            foreach ([OrderStatus::Paid, OrderStatus::Processing] as $left) {
+                // Settled, its process dead before the delivery, or in it: what the settlement's transaction leaves.
+                $order = $this->purchaseOrder($this->friend(Order::query()->count()), $this->plan, $this->server);
+                $payment = $this->receipt($this->cardPayment($order, $this->cardMethod()));
+                $payment->forceFill(['status' => PaymentStatus::Paid, 'paid_at' => now()])->save();
+                self::assertTrue($this->service(OrderService::class)->markPaid($order));
+                $order->forceFill(['status' => $left])->save();
+                Carbon::setTestNow(now()->addMinutes(OrderService::STALE_PROCESSING_MINUTES + 1));
+
+                $finish($order->refresh());
+
+                $case = "{$left->value}, finished by {$who}";
+                self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, $case);
+                self::assertSame([1, 1], [ReferralCommission::query()->where('payment_id', $payment->id)->count(), ReferralBonus::query()->where('invitee_id', $order->user_id)->count()], "{$case}: the commission and the start gift");
+            }
+        }
+        self::assertSame([1, 2, 3, 4], ReferralReward::query()->whereNotNull('order_id')->orderBy('milestone')->pluck('milestone')->all(), 'and a milestone each');
+    }
+
+    public function testSeveralPaymentsOwedToAReferrerAreGivenInOneRun(): void
+    {
+        $this->referralProgram();
+        $payments = [];
+        foreach ([1, 2] as $n) {
+            $payment = $this->receipt($this->cardPayment($this->purchaseOrder($this->friend($n), $this->plan, $this->server), $this->cardMethod()));
+            $payment->forceFill(['status' => PaymentStatus::Paid, 'paid_at' => now(), 'invoice' => ['referral_owed' => true]])->save();
+            $payments[] = $payment->id;
+        }
+
+        $this->service(GiveGiftsTask::class)->run();
+
+        self::assertSame($payments, ReferralCommission::query()->orderBy('payment_id')->pluck('payment_id')->all());
+        self::assertSame([null, null], Payment::query()->whereKey($payments)->get()->map(static fn(Payment $payment): ?array => $payment->invoice)->all(), 'none owed any more');
+    }
+
+    /** @param string $table What the deadlock meets every try of: the commission's row, or the start gift's */
+    #[TestWith(['referral_commissions'])]
+    #[TestWith(['referral_bonuses'])]
+    public function testWhatADeadlockKeptFromTheReferrerIsGivenByTheNextRunOnce(string $table): void
+    {
+        $this->referralProgram(overrides: ['referral_start_referrer' => 20_000, 'referral_start_invitee' => 10_000]);
+        $friend = $this->friend(1);
+        $order = $this->purchaseOrder($friend, $this->plan, $this->server);
+        $met = $this->deadlockOn('insert into ' . self::sqlTable($table), Ledger::ATTEMPTS);
+
+        $payment = $this->paidByCard($order);
+        self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, 'the delivery went on');
+        self::assertGreaterThan(0, $met());
+        // The runs the deadlock is still in the way of, the one that gives it, and one more.
+        for ($run = 0; $run < Ledger::ATTEMPTS + 2; $run++) {
+            $this->service(GiveGiftsTask::class)->run();
+        }
+
+        self::assertSame([1, 1], [ReferralCommission::query()->where('payment_id', $payment->id)->count(), ReferralBonus::query()->where('invitee_id', $friend->id)->count()]);
+        self::assertSame(['32000.00', '10000.00'], [$this->referrer->balance(), $friend->balance()], 'the commission and the start gift, each once');
+        self::assertNull($payment->refresh()->invoice, 'nothing owed any more');
+    }
+
+    public function testAFirstPurchaseAsksForAMilestoneOnceHoweverOftenItsDeliveryIsTaken(): void
+    {
+        $elsewhere = $this->sellingServer('فرانسه');
+        $prize = $this->plan(['name' => 'جایزه'], $elsewhere);
+        foreach ($this->friends(3) as $friend) {
+            $this->buy($friend, $this->plan, $this->server);
+        }
+        // Switched on after them: the count stands three ahead of what was given.
+        $this->referralProgram(overrides: ['referral_reward_every' => 1, 'referral_reward_plan_id' => $prize->id]);
+        $order = $this->purchaseOrder($this->friend(10), $this->plan, $this->server);
+        FakeProvider::$onCall = fn(int $server) => $server === $this->server->id ? throw new \RuntimeException('A fault of the shop\'s own.') : null;
+        try {
+            $this->paidByCard($order);
+        } catch (\RuntimeException) {
+            // Failed, its milestone taken.
+        }
+        FakeProvider::$onCall = null;
+        self::assertSame([OrderStatus::Failed, 1], [$order->refresh()->status, ReferralReward::query()->count()]);
+
+        // Support's retry claimed it, and died; the scheduler finishes it.
+        $order->forceFill(['status' => OrderStatus::Processing])->save();
+        Carbon::setTestNow(now()->addMinutes(OrderService::STALE_PROCESSING_MINUTES + 1));
+        $this->service(ResumeDeliveriesTask::class)->run();
+
+        self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status);
+        self::assertSame([1], ReferralReward::query()->pluck('milestone')->all(), 'no second one for the same purchase');
     }
 
     public function testThePlanRewardCountsOnlyReferralsWhoBoughtSomethingWithAPrice(): void
@@ -298,6 +424,24 @@ final class ReferralGiftsTest extends BotTestCase
         self::assertSame(2, Order::query()->where('user_id', $this->referrer->id)->count());
     }
 
+    public function testAReferralsPurchasesPaidAtOnceTakeOneMilestone(): void
+    {
+        $prize = $this->plan(['name' => 'جایزه'], $this->server);
+        foreach ($this->friends(3) as $friend) {
+            $this->buy($friend, $this->plan, $this->server);
+        }
+        // Switched on after them: four buyers with the next one, no milestone taken yet.
+        $this->referralProgram(overrides: ['referral_reward_every' => 1, 'referral_reward_plan_id' => $prize->id]);
+        $newcomer = $this->friend();
+        $orders = array_map(fn(int $i): Order => $this->purchaseOrder($newcomer, $this->plan, $this->server), range(1, 3));
+
+        foreach (array_reverse($orders) as $order) {
+            $this->paidByCard($order);
+        }
+
+        self::assertSame([1], ReferralReward::query()->pluck('milestone')->all(), 'one of the three is their first purchase');
+    }
+
     public function testARefundedPurchaseMakesNoBuyerForThePlanReward(): void
     {
         $prize = $this->plan(['name' => 'جایزه'], $this->server);
@@ -330,6 +474,86 @@ final class ReferralGiftsTest extends BotTestCase
 
         $this->buy($three, $this->plan, $this->server);
         self::assertSame(1, Order::query()->where('user_id', $this->referrer->id)->count(), 'never given a second time');
+    }
+
+    /** @return iterable<string, array{string}> The write the process dies at, and with it everything after */
+    public static function deaths(): iterable
+    {
+        yield 'the milestone reached, no order yet' => ['orders'];
+        yield 'its order made, not settled' => ['payments'];
+    }
+
+    #[DataProvider('deaths')]
+    public function testAProcessThatDiesOnceTheMilestoneIsReachedLosesNoReward(string $table): void
+    {
+        $prize = $this->plan(['name' => 'جایزه'], $this->server);
+        $this->referralProgram(overrides: ['referral_reward_every' => 1, 'referral_reward_plan_id' => $prize->id]);
+        [$one, $two] = $this->friends(2);
+        $payment = $this->paidByCard($this->purchaseOrder($one, $this->plan, $this->server));
+        // As if the purchase's own process had died before it looked at the milestone.
+        ReferralReward::query()->delete();
+        Order::query()->where('user_id', $this->referrer->id)->delete();
+        $payment->forceFill(['invoice' => null])->save();
+        FakeProvider::$created = [];
+        $this->telegram()->reset();
+
+        // Dead from that write on, its clean-up too; `over` once the next process is the one at work.
+        $process = new \ArrayObject(['dead' => false, 'over' => false]);
+        $this->db()->beforeExecuting(static function (string $query) use ($table, $process): void {
+            $process['dead'] = $process['dead'] || str_starts_with($query, 'insert into ' . self::sqlTable($table));
+            if ($process['dead'] && !$process['over']) {
+                throw new \RuntimeException('the process died');
+            }
+        });
+        try {
+            $this->service(ReferralGifts::class)->purchased($payment);
+        } catch (\Throwable) {
+            // Its last breath.
+        }
+        self::assertTrue($process['dead'], 'nothing was cut short');
+        $process['over'] = true;
+
+        if (ReferralReward::query()->doesntExist()) {
+            self::assertFalse(Order::query()->where('user_id', $this->referrer->id)->exists(), 'neither claimed nor ordered: the next first purchase brings it');
+            $this->buy($two, $this->plan, $this->server);
+        } else {
+            $this->service(GiveGiftsTask::class)->run();
+            self::assertSame([], FakeProvider::$created, 'maybe at work still');
+            Carbon::setTestNow(now()->addMinutes(3));
+            $this->service(GiveGiftsTask::class)->run();
+            $this->service(GiveGiftsTask::class)->run();
+        }
+
+        $reward = ReferralReward::query()->sole();
+        $gift = Order::query()->where('user_id', $this->referrer->id)->sole();
+        self::assertSame([1, $gift->id, OrderStatus::Fulfilled], [$reward->milestone, $reward->order_id, $gift->status], 'one service, for one milestone');
+        self::assertContains(self::text(BotText::ReferralRewarded, ['buyers' => '۱', 'plan' => 'جایزه']), $this->telegram()->sentTo(self::CHAT), 'and they are told');
+    }
+
+    public function testARewardThatCannotBeSettledIsCancelledAndItsMilestoneFreed(): void
+    {
+        $prize = $this->plan(['name' => 'جایزه'], $this->server);
+        [$one, $two] = $this->friends(2);
+        $payment = $this->paidByCard($this->purchaseOrder($one, $this->plan, $this->server));
+        $this->referralProgram(overrides: ['referral_reward_every' => 1, 'referral_reward_plan_id' => $prize->id]);
+
+        $failed = $this->whileListening('eloquent.creating: ' . Payment::class, static fn() => throw new \RuntimeException('The payment broke.'), function () use ($payment): ?\RuntimeException {
+            try {
+                $this->service(ReferralGifts::class)->purchased($payment);
+            } catch (\RuntimeException $e) {
+                return $e;
+            }
+
+            return null;
+        });
+
+        self::assertSame('The payment broke.', $failed?->getMessage());
+        $order = Order::query()->where('user_id', $this->referrer->id)->sole();
+        self::assertSame([OrderStatus::Cancelled, ReferralGifts::NOTE_NOT_MADE], [$order->status, $order->notes]);
+        self::assertSame(0, ReferralReward::query()->count(), 'the milestone is free again');
+
+        $this->buy($two, $this->plan, $this->server);
+        self::assertSame([1], ReferralReward::query()->whereNotNull('order_id')->pluck('milestone')->all());
     }
 
     public function testAReferrerUnderAnAlertGetsNoPlanRewardNorLater(): void
@@ -383,6 +607,32 @@ final class ReferralGiftsTest extends BotTestCase
         $this->buy(User::query()->where('referred_by', $this->referrer->id)->firstOrFail(), $this->plan, $this->server);
         $this->join(3);
         self::assertSame(1, ReferralAlert::query()->count(), 'one of them bought: nobody idles');
+    }
+
+    public function testAReferralWhoBoughtInThePreviousBotIsABuyerForTheAlertAndOneRaisedWithoutThemStandsNoMore(): void
+    {
+        $this->referralProgram(overrides: ['referral_alert_burst' => 0, 'referral_alert_idle' => 3, 'referral_alert_minutes' => 60, 'referral_start_referrer' => 20_000, 'referral_start_when' => 'join']);
+        $this->join(2);
+        $old = User::query()->where('referred_by', $this->referrer->id)->firstOrFail();
+        $old->forceFill(['bought_elsewhere_at' => now()])->save();
+
+        $this->join(1);
+        self::assertSame(0, ReferralAlert::query()->count(), 'one of the three bought before the shop moved here');
+        self::assertSame('60000.00', $this->referrer->balance());
+
+        // Raised before the shop counted them: it stands no more, neither on the page nor before a gift.
+        $this->referralAlert($this->referrer, ['reason' => AlertReason::Idle, 'count' => 3]);
+        $this->referralAlert($this->customer(['telegram_id' => 7100]), ['reason' => AlertReason::Idle, 'count' => 3]);
+        $directory = $this->service(ReferralDirectory::class);
+        self::assertSame(1, $directory->summary()['alerts'], "the other referrer's alone");
+        $this->join(1);
+        self::assertSame('80000.00', $this->referrer->balance(), 'the gift is given');
+
+        // A burst is another matter: support's to clear.
+        $this->referralAlert($this->referrer);
+        self::assertSame(2, $directory->summary()['alerts']);
+        $this->join(1);
+        self::assertSame('80000.00', $this->referrer->balance());
     }
 
     public function testReferralsWhoOnlyTookAFreePlanStillIdle(): void

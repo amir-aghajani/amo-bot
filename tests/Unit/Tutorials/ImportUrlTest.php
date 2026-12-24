@@ -24,8 +24,8 @@ final class ImportUrlTest extends TestCase
     public function testItRefusesEverySchemeThePanelAndTheBridgeRefuse(): void
     {
         $shared = self::sharedList('REFUSED_SCHEMES');
-        self::assertContains('intent', $shared);
-        self::assertContains('itms-services', $shared);
+        // Named here too: one taken off both lists would leave them alike, and the bridge page running a script.
+        self::assertSame([], array_values(array_diff(['javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'view-source', 'intent', 'itms-services', 'jar', 'content', 'shell', 'tg', 'tel', 'sms'], $shared)));
 
         foreach ($shared as $scheme) {
             self::assertNotNull(ImportUrl::problem("{$scheme}://add/{link}"), $scheme);
@@ -161,6 +161,8 @@ final class ImportUrlTest extends TestCase
         yield 'a scheme in capitals' => ['Happ://add/{link}'];
         yield 'a space in it' => ['happ://add/ {link}'];
         yield 'a tab in it' => ["happ://add/\t{link}"];
+        yield 'a zero-width space in it' => ["happ://add/\u{200B}{link}"];
+        yield 'a direction mark in it' => ["happ://add/{link}\u{200E}"];
         yield 'a placeholder it does not fill' => ['happ://add/{link}{foo}'];
         yield 'no link handed over' => ['happ://add/{name}'];
         yield 'an Android intent' => ['intent://x/{link}#Intent;scheme=happ;end'];

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Security\Encrypter;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
@@ -25,11 +26,15 @@ use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\OnlineInvoices;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
+use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeZarinpal;
 
@@ -39,7 +44,8 @@ use Tests\Support\FakeZarinpal;
  * ask (inquiry, then verify for the amount asked) and answers it a page of what came of it, with the way back to the
  * bot; IN_BANK waits, FAILED or REVERSED (or an authority it cannot find) closes, 101 is paid as 100 is, another amount
  * is held for support, a verify that says not paid is asked again; the sandbox is another address, and a payment is
- * asked of the one it was opened on — its page never shown again once the method is switched to the other; Zarinpal's fee, when the customer pays it, is in the sum the page asks.
+ * asked of the one it was opened on — its page never shown again once the method is switched to the other; Zarinpal's
+ * fee, when the customer pays it, is in the sum the page asks.
  */
 final class ZarinpalPaymentsTest extends HttpTestCase
 {
@@ -60,7 +66,7 @@ final class ZarinpalPaymentsTest extends HttpTestCase
 
     public function testItIsAnOnlineGatewayOfAMerchantCodeAndASandboxSwitch(): void
     {
-        $driver = new ZarinpalDriver(new Client());
+        $driver = new ZarinpalDriver(new Client(), $this->service(Encrypter::class));
         $described = $driver->describe()->toArray();
         self::assertSame(['zarinpal', 'زرین‌پال'], [$described['key'], $described['label']]);
         self::assertEquals((object) ['kind' => 'online', 'builtin' => false], $described['traits']);
@@ -78,7 +84,7 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         $authority = $this->zarinpal->onlyPayment();
         self::assertSame(ZarinpalGateway::LIVE . ZarinpalGateway::START . $authority, $result->payLink()->url);
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 15 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertEquals(now()->addMinutes(15), $result->payLink()->expiresAt);
 
         $payment = $result->payment()->refresh();
         $request = $this->zarinpal->payments[$authority]['request'];
@@ -133,6 +139,41 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         self::assertSame(PaymentStatus::Failed, $payment->refresh()->status);
         self::assertSame(PaymentService::NOTE_LINK_CLOSED, $payment->note);
         self::assertCount(0, $this->zarinpal->callsTo(ZarinpalGateway::VERIFY), 'nothing to verify');
+    }
+
+    /** Its page closed on Zarinpal's word, then paid after all (the bank's word came late): still the customer's money, once. */
+    public function testMoneyOnAClosedPageIsStillTheCustomers(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $authority = (string) $payment->reference;
+        $this->zarinpal->fail($authority);
+        self::assertSame(OnlineState::Closed, $this->service(OnlinePayments::class)->check($payment));
+
+        Carbon::setTestNow(now()->addMinutes(20));
+        $this->zarinpal->pay($authority);
+        foreach ([1, 2] as $time) {
+            self::assertStringContainsString('پرداخت شما تایید شد', (string) $this->browse($payment->refresh(), 'OK')->getBody(), "return {$time}");
+        }
+
+        self::assertSame([PaymentStatus::Paid, OrderStatus::Fulfilled], [$payment->refresh()->status, $payment->order->status]);
+        self::assertSame('50000.00', $this->customer->balance());
+        self::assertCount(1, $this->zarinpal->callsTo(ZarinpalGateway::VERIFY));
+    }
+
+    /** The callback's address is signed for its payment: another's signature, or a guessed one, neither asks nor settles. */
+    public function testAnotherPaymentsAddressSettlesNothing(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $other = $this->topUp('30000')->payment()->refresh();
+        $this->zarinpal->pay((string) $payment->reference);
+        $this->zarinpal->calls = [];
+
+        $forged = str_replace("/{$other->id}/", "/{$payment->id}/", $this->callbackPath($other));
+        self::assertNotSame($this->callbackPath($payment), $forged);
+        self::assertSame(404, $this->send('GET', $forged . "?Authority={$payment->reference}&Status=OK")->getStatusCode());
+
+        self::assertSame([[], PaymentStatus::Pending], [$this->zarinpal->calls, $payment->refresh()->status]);
+        self::assertSame('0.00', $this->customer->balance());
     }
 
     public function testAPaymentVerifiedBeforeIsPaidAndAnotherAmountIsHeld(): void
@@ -216,6 +257,42 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         self::assertCount(2, $this->zarinpal->callsTo(ZarinpalGateway::REQUEST));
     }
 
+    /** Another merchant's code is answered it knows no such authority: no word that the payment was not made. */
+    public function testAPaymentOpenedWithAnotherMerchantCodeIsNotAskedAndIsHeldWhenGivenUpOn(): void
+    {
+        $online = $this->service(OnlinePayments::class);
+        $paid = $this->topUp('50000')->payment()->refresh();
+        $this->zarinpal->pay((string) $paid->reference);
+        self::assertStringNotContainsString(FakeZarinpal::MERCHANT, (string) json_encode($paid->invoice), 'a fingerprint of the code alone');
+        $this->switchSandbox(false, FakeZarinpal::OTHER_MERCHANT);
+        $this->zarinpal->calls = [];
+
+        try {
+            $online->check($paid->load('method'));
+            self::fail('asked with another code');
+        } catch (GatewayUnavailableException $e) {
+            self::assertFalse($e->held, 'the old code put back settles it');
+            self::assertStringContainsString('another Zarinpal merchant code', $e->detail);
+        }
+        self::assertSame([PaymentStatus::Pending, []], [$paid->refresh()->status, $this->zarinpal->calls]);
+        self::assertNotSame($paid->id, $this->topUp('50000')->payment()->id, 'nor is its page shown again');
+
+        // Given up on under the new code: support's, never closed as unpaid.
+        $left = $this->topUp('30000', $this->method)->payment()->refresh();
+        $this->switchSandbox(false, FakeZarinpal::MERCHANT);
+        Carbon::setTestNow(now()->addMinutes(15)->addHours(ScheduleSettings::LATE_HOURS)->addMinute());
+        $this->service(OnlinePaymentsTask::class)->run();
+        self::assertSame([PaymentStatus::Pending, PaymentService::NOTE_HELD_UNCONFIRMED], [$left->refresh()->status, $left->note]);
+        self::assertTrue(OnlinePayments::isHeld($left));
+        self::assertSame(PaymentStatus::Paid, $paid->refresh()->status, 'its own code back: settled');
+
+        // One opened before the shop kept a fingerprint is asked as before.
+        $old = $this->topUp('20000')->payment()->refresh();
+        $old->forceFill(['invoice' => array_diff_key($old->invoice ?? [], ['credential_print' => true])])->save();
+        $this->zarinpal->pay((string) $old->reference);
+        self::assertSame(OnlineState::Paid, $online->check($old));
+    }
+
     public function testAReversedPaymentClosesItsPage(): void
     {
         $payment = $this->topUp('50000')->payment()->refresh();
@@ -280,7 +357,7 @@ final class ZarinpalPaymentsTest extends HttpTestCase
     {
         $page = $this->send('GET', '/payments/callback/999/' . str_repeat('0', 40), null, ['Accept' => 'text/html']);
         self::assertSame(404, $page->getStatusCode());
-        self::assertStringContainsString('این آدرس پرداختی را نشان نمی‌دهد', (string) $page->getBody());
+        self::assertStringContainsString('پرداختی با این آدرس پیدا نشد', (string) $page->getBody());
 
         $payment = $this->topUp('50000')->payment();
         $call = $this->send('GET', $this->callbackPath($payment));
@@ -295,7 +372,7 @@ final class ZarinpalPaymentsTest extends HttpTestCase
     }
 
     /** The customer's browser sent back by Zarinpal, as it sends it: GET, with the authority and the status in the query. */
-    private function browse(Payment $payment, string $status): \Psr\Http\Message\ResponseInterface
+    private function browse(Payment $payment, string $status): ResponseInterface
     {
         return $this->send('GET', $this->callbackPath($payment) . '?Authority=' . $payment->invoice['authority'] . '&Status=' . $status, null, ['Accept' => 'text/html,application/xhtml+xml,*/*;q=0.8']);
     }
@@ -305,11 +382,11 @@ final class ZarinpalPaymentsTest extends HttpTestCase
         return (string) parse_url($this->service(OnlineInvoices::class)->callbackUrl($payment), PHP_URL_PATH);
     }
 
-    /** The owner turns the method's sandbox on or off. */
-    private function switchSandbox(bool $on): void
+    /** The owner turns the method's sandbox on or off, its merchant code `$merchant`. */
+    private function switchSandbox(bool $on, string $merchant = FakeZarinpal::MERCHANT): void
     {
         $driver = $this->service(GatewayRegistry::class)->find(ZarinpalGateway::key()) ?? throw new \LogicException('Zarinpal is not registered.');
-        $this->method->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['merchant_id' => FakeZarinpal::MERCHANT, 'sandbox' => $on])])->save();
+        $this->method->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['merchant_id' => $merchant, 'sandbox' => $on])])->save();
     }
 
     /** A live payment opened on Zarinpal, as its invoice keeps it. */
@@ -323,6 +400,6 @@ final class ZarinpalPaymentsTest extends HttpTestCase
     /** A live gateway whose Zarinpal answers these, in turn. */
     private static function gateway(Response ...$answers): ZarinpalGateway
     {
-        return new ZarinpalGateway(FakeZarinpal::MERCHANT, false, new Client(['handler' => HandlerStack::create(new MockHandler($answers)), 'http_errors' => false]));
+        return new ZarinpalGateway(FakeZarinpal::MERCHANT, false, new Client(['handler' => HandlerStack::create(new MockHandler($answers)), 'http_errors' => false]), new Encrypter(str_repeat('k', 32)));
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -11,6 +12,7 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Services\ReceiptDismissals;
 use App\Modules\Payments\Services\Receipts;
 use App\Modules\Store\Http\StaffMiddleware;
 use App\Modules\Telegram\Models\ReportMessage;
@@ -18,6 +20,7 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * Receipts waiting for review dismissed in bulk (POST /payments/dismiss): those named — or every one waiting, the oldest
@@ -28,9 +31,6 @@ use Tests\HttpTestCase;
  */
 final class AdminReceiptDismissalsTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private User $ali;
     private User $sara;
     private PaymentMethod $card;
@@ -89,6 +89,23 @@ final class AdminReceiptDismissalsTest extends HttpTestCase
         self::assertSame([self::text(BotText::ReceiptRejected, ['order' => $first->order_id, 'note' => ''])], $this->telegram()->sentTo(1001), 'no note, no note line');
     }
 
+    public function testAllMayBeHeldToTheListTheAdminSaw(): void
+    {
+        $this->loginAsAdmin();
+        Carbon::setTestNow('2026-10-14 10:00:00');
+        $seen = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+        $asOf = $this->decode($this->get('/api/admin/payments?status=awaiting_review'))['meta']['as_of'];
+        self::assertSame('2026-10-14T10:00:00+00:00', $asOf);
+
+        // Sent while the admin was asked «رد همه»: not one of those they saw.
+        Carbon::setTestNow('2026-10-14 10:00:30');
+        $later = $this->receipt($this->cardPayment($this->topUpOrder($this->sara, '60000.00'), $this->card));
+        $answer = $this->decode($this->postJson('/api/admin/payments/dismiss', ['all' => true, 'until' => $asOf]));
+
+        self::assertSame(['dismissed' => 1, 'skipped' => 0, 'left' => 0, 'until' => $asOf], $answer);
+        self::assertSame([PaymentStatus::Failed, PaymentStatus::AwaitingReview], [$seen->refresh()->status, $later->refresh()->status]);
+    }
+
     public function testAllIsHeldToTheReceiptsThatHadComeWhenItBegan(): void
     {
         $this->loginAsAdmin();
@@ -107,8 +124,18 @@ final class AdminReceiptDismissalsTest extends HttpTestCase
         // A moment yet to come is now; one that is no moment is refused.
         $ahead = $this->postJson('/api/admin/payments/dismiss', ['all' => true, 'until' => '2030-01-01T00:00:00+00:00']);
         self::assertSame(['dismissed' => 1, 'skipped' => 0, 'left' => 0, 'until' => '2026-10-14T10:00:05+00:00'], $this->decode($ahead));
+        $noMoment = ['until' => ['زمان (until) را همان‌طور که پاسخ قبلی داده است بفرستید.']];
         $refused = $this->unchecked()->postJson('/api/admin/payments/dismiss', ['all' => true, 'until' => 'yesterday']);
-        self::assertSame(['until' => ['زمان (until) را همان‌طور که پاسخ قبلی داده است بفرستید.']], $this->decode($refused)['errors']);
+        self::assertSame($noMoment, $this->decode($refused)['errors']);
+        // Asked of the service: the tests' own reading of the request chokes on a NUL byte before the shop sees it.
+        foreach (["2026-10-14T10:00:00+00:00\0", "2026-10-14T10:00:00+00:00\n", '2026-10-14T10:00:00UTC', ''] as $until) {
+            try {
+                $this->service(ReceiptDismissals::class)->selection(['all' => true, 'until' => $until]);
+                self::fail(json_encode($until) . ' was taken for a moment.');
+            } catch (ValidationException $e) {
+                self::assertSame($noMoment, $e->errors());
+            }
+        }
     }
 
     public function testEachShopDismissesItsOwnReceiptsAlone(): void
@@ -163,7 +190,7 @@ final class AdminReceiptDismissalsTest extends HttpTestCase
     private function uploaded(User $customer): Payment
     {
         $payment = $this->cardPayment($this->topUpOrder($customer, '30000.00'), $this->card);
-        $path = $this->service(Receipts::class)->keep($payment, (string) base64_decode(self::PNG), 'png');
+        $path = $this->service(Receipts::class)->keep($payment, Pixel::PNG, 'png');
         self::assertTrue($this->service(PaymentService::class)->submitUpload($payment, $path, null, 'receipt.png'));
 
         return $payment->refresh();

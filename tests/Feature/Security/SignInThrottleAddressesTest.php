@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Security;
 
+use App\Core\Support\Files;
 use App\Modules\Auth\Services\SignInThrottle;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -22,12 +23,27 @@ final class SignInThrottleAddressesTest extends HttpTestCase
     {
         $throttle = $this->service(SignInThrottle::class);
         for ($i = 1; $i <= SignInThrottle::MAX_ATTEMPTS; $i++) {
-            $throttle->failed(self::WAY, self::from(sprintf('2001:db8:5:7:%x:%x::1', $i, random_int(1, 0xffff))));
+            $throttle->failed(self::WAY, self::from(sprintf('2001:db8:5:7:%x:%x::1', $i, 0xffff - $i)));
         }
 
-        self::assertGreaterThan(0, $throttle->wait(self::WAY, self::from('2001:db8:5:7:ffff::42')), 'any address of that /64 waits');
+        foreach (['2001:db8:5:7:ffff::42', '2001:DB8:5:7::', '2001:0db8:0005:0007:0:0:0:1', '2001:db8:5:7::198.51.100.7'] as $same) {
+            self::assertGreaterThan(0, $throttle->wait(self::WAY, self::from($same)), "{$same}: any address of that /64 waits, however it is written");
+        }
         self::assertSame(0, $throttle->wait(self::WAY, self::from('2001:db8:5:8::1')), 'the next /64 is someone else');
-        self::assertCount(1, glob($this->app()->container()->get('throttle.path') . '/*.json') ?: [], 'one count, one file');
+        self::assertCount(1, Files::in((string) $this->app()->container()->get('throttle.path'), '.json'), 'one count, one file');
+    }
+
+    /** Nobody buys another count with a header: without a proxy the shop trusts, X-Forwarded-For and its kin name nobody. */
+    public function testAnAddressAClientWritesOfItselfIsNoOther(): void
+    {
+        $throttle = $this->service(SignInThrottle::class);
+        for ($i = 1; $i <= SignInThrottle::MAX_ATTEMPTS; $i++) {
+            $claimed = "198.51.100.{$i}";
+            $throttle->failed(self::WAY, self::from('203.0.113.20')->withHeader('X-Forwarded-For', $claimed)->withHeader('X-Real-IP', $claimed)->withHeader('CF-Connecting-IP', $claimed)->withHeader('Forwarded', "for={$claimed}"));
+        }
+
+        self::assertGreaterThan(0, $throttle->wait(self::WAY, self::from('203.0.113.20')->withHeader('X-Forwarded-For', '198.51.100.200')), 'the connection\'s address waits, whatever it says of itself');
+        self::assertSame(0, $throttle->wait(self::WAY, self::from('198.51.100.1')), 'and nobody it named is locked out');
     }
 
     public function testIpv4AddressesAreCountedOneByOneMappedOrNot(): void

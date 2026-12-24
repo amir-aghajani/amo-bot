@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Core\Database;
 
+use App\Core\Scheduling\Budget;
 use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
  * A row taken for a while by the one process working through it — a broadcast's run, a grant's part, a service a change
@@ -47,16 +49,22 @@ final class Lease
 
     /**
      * Take the row for `$seconds` when nobody holds it, or its holder let the time run out: the lease, or null when
-     * someone else has it or the row is not in the state `$while` asks for.
+     * someone else has it or the row is not in the state `$while` asks for. The model is read again as its last holder
+     * left it: worked on from a cursor read before (a list of runs taken one after another), items would be done twice.
      *
      * @param (\Closure(Builder<Model>): mixed)|null $while What the row must be to be worked on (its status) — asked
      *                                                      again by every step
+     * @throws ModelNotFoundException when the row went at this very moment
      */
     public static function take(Model $row, int $seconds, ?\Closure $while = null): ?self
     {
         $lease = new self($row, $while, bin2hex(random_bytes(16)), $seconds);
+        if (!$lease->apply(self::whereFree($lease->workable()), [self::TOKEN => $lease->token] + $lease->extension())) {
+            return null;
+        }
+        $row->refresh();
 
-        return $lease->apply(self::whereFree($lease->workable()), [self::TOKEN => $lease->token] + $lease->extension()) ? $lease : null;
+        return $lease;
     }
 
     /**
@@ -135,7 +143,7 @@ final class Lease
     }
 
     /**
-     * Work through the row's items one at a time until `$until` passes, then let the row go however that ended: `$next`
+     * Work through the row's items one at a time until `$until` passes (a Budget's), then let the row go however that ended: `$next`
      * reads the item past the cursor — none left, `$finish` ends the work —, and `$step` works on it, false when this
      * call must stop (the work waits at that item, or the row is no longer this lease's). `$start`, when given, goes
      * first — a job's first turn marks it begun —, false stopping the call as a step's does. True when this call
@@ -153,7 +161,7 @@ final class Lease
             if ($start !== null && !$start()) {
                 return false;
             }
-            while (microtime(true) < $until) {
+            while (Budget::now() < $until) {
                 $item = $next();
                 if ($item === null) {
                     return $finish();

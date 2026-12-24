@@ -1,6 +1,7 @@
-import { Component, createContext, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Component, createContext, Suspense, useCallback, useContext, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
+import { reportFailure } from '@/components/error-boundary'
 import { IconButton } from '@/components/icon-button'
 import { Kbd } from '@/components/kbd'
 import { modalOpen } from '@/components/portal-container'
@@ -124,8 +125,8 @@ export function SettingsSearchProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * The dialog's file did not load (offline, a build gone): said in a toast, and the next opening asks for it again — a
- * stale build reloads first (lib/lazy-page).
+ * The dialog's file did not load (offline, a build gone), or the dialog failed to draw: said in a toast — a bug reported
+ * as any screen's —, and the next opening asks for it again; a stale build reloads first (lib/lazy-page).
  */
 class DialogBoundary extends Component<{ children: ReactNode; onFailure: (error: unknown) => void }, { failed: boolean }> {
   state = { failed: false }
@@ -134,7 +135,8 @@ class DialogBoundary extends Component<{ children: ReactNode; onFailure: (error:
     return { failed: true }
   }
 
-  componentDidCatch(error: unknown): void {
+  componentDidCatch(error: unknown, info: ErrorInfo): void {
+    reportFailure(error, info)
     SettingsSearchDialog.preload()
     this.props.onFailure(error)
   }

@@ -8,6 +8,7 @@ use App\Core\Http\ApiController;
 use App\Core\Http\Json;
 use App\Core\Http\LongRunning;
 use App\Core\Security\RateLimiter;
+use App\Core\Security\ThrottleUnavailableException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Payments\Contracts\NamingWebhook;
 use App\Modules\Payments\Contracts\SignedWebhook;
@@ -22,28 +23,11 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Log\LoggerInterface;
 
 /**
- * POST /payments/webhooks/{driver} — a gateway's webhook, one address for its every payment in every shop, which its owner
- * pastes at the gateway (or the shop gives it with each payment: NOWPayments). Two kinds of gateway post there:
- * - one that signs its word (Contracts\SignedWebhook: Variza, which answers no question; NOWPayments, whose word only
- *   tells the shop which of its payments to ask about). The signature says whose
- *   it is: each method of that driver, in every shop, is asked whether it is its own; one that is names a payment of that
- *   method by the gateway's reference for it — or, for a word about one of several payments of the gateway's own, by
- *   its invoice's id kept on it (`invoice.invoice_id`), once paid under the id of the payment that paid it —, and the
- *   word is recorded on it and acted on (OnlinePayments::hear()), in its shop. A webhook no method signs is a 400 and
- *   changes nothing; one signed is a 200, whatever it came to — a payment it names that is not the shop's, held for
- *   support, or paid already, included —, so the gateway stops sending it; only a word the shop could not keep now
- *   (other calls on that payment kept theirs each time, or a payment paid already whose gateway could not be asked
- *   about what the word named) is a 503, for the gateway to send it again.
- * - one whose webhook is not signed and only names a payment (Contracts\NamingWebhook: Rialit): never believed, it only
- *   makes the shop ask the gateway (OnlinePayments::check()), in the payment's shop, with its own method's key — and
- *   only about a payment it names that is one of that driver's methods', still unpaid and not held for support,
- *   NAMED_ASKS times a minute at most, so a burst of webhooks naming forged, settled or held payments asks the gateway
- *   nothing. Whatever the webhook says came of the payment, only the gateway's answer settles it. A body that is not
- *   the gateway's shape is a 400; any of its shape is a 200 — a test, an event about no payment, one the shop does not
- *   know, one it could not ask about now (the shop asks on by itself, Tasks\OnlinePaymentsTask) —, so the gateway stops
- *   sending it.
- * A driver not installed, or none of whose methods takes a webhook (no such method in any shop, or a gateway that is
- * asked and calls back instead), is a 404.
+ * POST /payments/webhooks/{driver} — a gateway's webhook, one address for its every payment in every shop. Either it signs
+ * its word (Contracts\SignedWebhook: Variza, NOWPayments), which is kept on the payment it names, found among the methods
+ * whose signature it is; or it only names a payment (Contracts\NamingWebhook: Rialit), which makes the shop ask the
+ * gateway about it, NAMED_ASKS times a minute at most. What is not the gateway's is a 400 and changes nothing, a driver
+ * that takes no webhook a 404; anything else is a 200, so it is not sent again — but a 503 when it could not be kept now.
  */
 final class GatewayWebhookController extends ApiController
 {
@@ -62,6 +46,10 @@ final class GatewayWebhookController extends ApiController
     /** Asks of a payment's gateway per NAMED_WINDOW seconds from webhooks that name it: one past that is heard, not asked on. */
     private const NAMED_ASKS = 6;
     private const NAMED_WINDOW = 60;
+
+    /** Webhooks refused as not the gateway's that the log keeps, per driver in REFUSALS_WINDOW seconds: anyone may send them. */
+    private const REFUSALS_LOGGED = 10;
+    private const REFUSALS_WINDOW = 600;
 
     /** Seconds the work may take once the gateway hung up: a delivery talks to a panel. */
     private const TIME_LIMIT = 120;
@@ -107,7 +95,7 @@ final class GatewayWebhookController extends ApiController
             }
         }
         if (!$signed) {
-            $this->logger->warning('A {driver} webhook came whose signature no method checks: a secret mistyped, or not the gateway\'s', ['driver' => $args['driver']]);
+            $this->refused($args['driver'], 'A {driver} webhook came whose signature no method checks: a secret mistyped, or not the gateway\'s');
 
             return Json::error($response, self::UNSIGNED, 400);
         }
@@ -132,17 +120,47 @@ final class GatewayWebhookController extends ApiController
         try {
             $reference = $gateway->reference($body, $headers);
         } catch (\InvalidArgumentException) {
-            $this->logger->warning('A {driver} webhook came that is not the gateway\'s: not its JSON, or headers that do not match its body', ['driver' => $driver]);
+            $this->refused($driver, 'A {driver} webhook came that is not the gateway\'s: not its JSON, or headers that do not match its body');
 
             return Json::error($response, self::FOREIGN, 400);
         }
         $payment = $reference === null ? null : self::unpaid($methods, $reference);
-        if ($payment === null || $this->limiter->attempt([['online-webhook|' . $payment->id, self::NAMED_ASKS, self::NAMED_WINDOW]]) > 0) {
+        if ($payment === null || !$this->mayAsk($payment)) {
             return $this->json($response, ['received' => true]);
         }
 
         // Held for support, or the gateway out of reach: the shop asks on by itself (Tasks\OnlinePaymentsTask).
         return $this->inShop($payment, fn() => $this->payments->check($payment), 'Payment {id}\'s webhook came, but its gateway could not be asked: {detail}', $response);
+    }
+
+    /**
+     * Whether a webhook that names the payment may ask its gateway now: NAMED_ASKS a minute, and not while they cannot be
+     * counted (the throttle's folder not writable) — logged, and the shop asks by itself (Tasks\OnlinePaymentsTask), as
+     * CallbackController::mayAsk() has it for the payment's own address.
+     */
+    private function mayAsk(Payment $payment): bool
+    {
+        try {
+            return $this->limiter->attempt([['online-webhook|' . $payment->id, self::NAMED_ASKS, self::NAMED_WINDOW]]) === 0;
+        } catch (ThrottleUnavailableException $e) {
+            $this->logger->error('Payment {id}\'s webhook came, but its gateway was not asked: {message}', ['id' => $payment->id, 'message' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /** Says in the log that a webhook of `$driver` was refused (`$why`, of the `{driver}`), REFUSALS_LOGGED times a while at most. */
+    private function refused(string $driver, string $why): void
+    {
+        try {
+            $room = $this->limiter->attempt([['online-webhook-refused|' . $driver, self::REFUSALS_LOGGED, self::REFUSALS_WINDOW]]) === 0;
+        } catch (ThrottleUnavailableException) {
+            // Uncounted they would fill the log; the throttle's folder problem shows where it matters (a sign-in's 500).
+            return;
+        }
+        if ($room) {
+            $this->logger->warning($why, ['driver' => $driver]);
+        }
     }
 
     /**
@@ -207,7 +225,7 @@ final class GatewayWebhookController extends ApiController
 
     /**
      * The payment of one of `$methods` the gateway named by its reference for it — a page opened on it, still unpaid
-     * (pending, failed or cancelled: money taken late still settles it) and not held for support —; null for none.
+     * (PaymentStatus::awaitingGateway()) and not held for support —; null for none.
      *
      * @param list<int> $methods
      */
@@ -218,7 +236,7 @@ final class GatewayWebhookController extends ApiController
             ->whereIn('payment_method_id', $methods)
             ->where('reference', $reference)
             ->whereNotNull('link')
-            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value, PaymentStatus::Cancelled->value])
+            ->whereIn('status', array_column(PaymentStatus::awaitingGateway(), 'value'))
             ->whereNull('invoice->held')
             ->first());
     }

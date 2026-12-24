@@ -23,7 +23,6 @@ use App\Modules\Providers\Drivers\Custom\Recipe\RecipeRefused;
 use App\Modules\Providers\Drivers\Custom\Recipe\Request;
 use App\Modules\Providers\Drivers\Custom\Recipe\UserMap;
 use App\Modules\Providers\Drivers\Custom\RecipeField;
-use App\Modules\Providers\Drivers\Custom\Templates;
 use App\Modules\Providers\Drivers\Custom\UserReading;
 use App\Modules\Providers\Drivers\Custom\Vars;
 use App\Modules\Providers\Drivers\Custom\Words;
@@ -112,15 +111,11 @@ final class CustomTry
             if ($size !== null) {
                 $vars = Vars::page(1, $size);
             } else {
-                $problems->add('درخواست ' . $request->label(), sprintf(
-                    'جای‌نمای %s به کار رفته، اما «%s» (%s.page_size) داده نشده است.',
-                    implode('، ', array_map(static fn(string $name): string => Problems::latin("{{{$name}}}"), array_values(array_intersect(Templates::PAGING, $request->placeholders())))),
-                    $tried === 'packages' ? PackagesMap::PAGE_SIZE : ListMap::PAGE_SIZE,
-                    $tried,
-                ));
+                $request->noteNoPageSize($tried === 'packages' ? PackagesMap::PAGE_SIZE : ListMap::PAGE_SIZE, "{$tried}.page_size", $problems);
             }
         }
-        if ($problems->any()) {
+        // None is a problem noted.
+        if ($request === null || $problems->any()) {
             throw ValidationException::on('recipe', (new RecipeRefused($problems->all()))->getMessage());
         }
         self::credentials($auth, $server);
@@ -136,7 +131,6 @@ final class CustomTry
                 return ['session' => $client->signIn()['kind']];
             },
             'get' => static function () use ($client, $request, $name, $user, $errors, $connection): ?array {
-                \assert($request !== null);
                 $answer = self::answered($client, $client->send($request, Vars::named($name)), $errors);
                 if ($answer === null) {
                     return ['found' => false];
@@ -146,28 +140,24 @@ final class CustomTry
                 return $found === null ? null : Steps::user($found);
             },
             'list' => static function () use ($client, $request, $vars, $raw, $user, $connection): ?array {
-                \assert($request !== null);
                 $answer = self::answered($client, $client->send($request, $vars), null);
                 $map = self::whole(static fn(Problems $own): ?ListMap => ListMap::read($raw['list'] ?? null, $own));
 
                 return $answer === null || $map === null ? null : self::listed($answer, $map, $user, $connection);
             },
             'packages' => static function () use ($client, $request, $vars, $raw): ?array {
-                \assert($request !== null);
                 $answer = self::answered($client, $client->send($request, $vars), null);
                 $map = self::whole(static fn(Problems $own): ?PackagesMap => PackagesMap::read($raw['packages'] ?? null, $own));
 
                 return $answer === null || $map === null ? null : self::catalogue($answer, $map);
             },
             'balance' => static function () use ($client, $request, $raw): ?array {
-                \assert($request !== null);
                 $answer = self::answered($client, $client->send($request, Vars::panel()), null);
                 $map = self::whole(static fn(Problems $own): ?BalanceMap => BalanceMap::read($raw['balance'] ?? null, $own));
 
                 return $answer === null || $map === null || !$answer->isJson ? null : Reader::balance($map, $answer->json);
             },
             'configs' => static function () use ($client, $request, $get, $raw, $name, $user, $errors, $connection): ?array {
-                \assert($request !== null);
                 $id = $secondId = null;
                 if ($get !== null) {
                     $answered = self::answered($client, $client->send($get, Vars::named($name)), $errors);
@@ -183,7 +173,6 @@ final class CustomTry
                 return $format === null ? null : ['configs' => $format->format === ConfigsAnswer::TEXT ? ConfigLinks::fromBody($answer->body) : Reader::configs($answer->isJson ? Paths::get($answer->json, $format->path)[1] : null)];
             },
             default => static function () use ($client, $request): ?array {
-                \assert($request !== null);
                 self::answered($client, $client->send($request, Vars::panel()), null);
 
                 return null;
@@ -252,7 +241,7 @@ final class CustomTry
             throw new StepFailed(sprintf('پنل درخواست را به %s هدایت کرد (HTTP %d)؛ آدرس پنل را بررسی کنید.', $answer->location !== '' ? $client->masked($answer->location) : 'جای دیگری', $answer->status));
         }
         if (!$answer->succeeded()) {
-            $words = $client->masked(Words::of($answer, $errors?->message));
+            $words = Words::of($answer, $errors?->message, $client->masked(...));
 
             throw new StepFailed(sprintf('پنل با HTTP %d جواب داد.', $answer->status) . ($words !== '' ? " ({$words})" : ''));
         }
@@ -273,16 +262,9 @@ final class CustomTry
         if (!$map->many) {
             return Reader::user($map, $root, $connection);
         }
-        foreach ([true, false] as $exact) {
-            foreach ($root as $item) {
-                [, $value] = is_array($item) ? Paths::get($item, $map->name) : [false, null];
-                if (is_array($item) && is_scalar($value) && ($exact ? (string) $value === $name : strcasecmp((string) $value, $name) === 0)) {
-                    return Reader::user($map, $item, $connection);
-                }
-            }
-        }
+        $named = Reader::named($root, $map->name, $name)[0] ?? null;
 
-        return null;
+        return $named === null ? null : Reader::user($map, $named, $connection);
     }
 
     /**

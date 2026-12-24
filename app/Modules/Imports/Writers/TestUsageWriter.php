@@ -38,7 +38,7 @@ final class TestUsageWriter
 
     public function write(Run $run, ImportedTestUse $use): void
     {
-        if ($use->reseller !== null && !$run->choices->on('resellers')) {
+        if ($run->resellersOwn($use->reseller)) {
             $run->skipped(self::KIND, $use->key, ProblemReason::Reseller);
 
             return;
@@ -48,8 +48,7 @@ final class TestUsageWriter
         }
         $user = $this->links->customer($run->import, $use->customerKey);
         if ($user === null) {
-            // A customer brought and deleted by the owner since takes their tests with them (brought once).
-            $run->skipped(self::KIND, $use->key, $this->links->brought($run->import, Links::CUSTOMER, $use->customerKey) ? ProblemReason::Removed : ProblemReason::NoCustomer);
+            $run->skipped(self::KIND, $use->key, $run->withoutCustomer($use->customerKey, $use->reseller));
 
             return;
         }
@@ -83,7 +82,7 @@ final class TestUsageWriter
     {
         $at = $test?->takenAt === null ? $latest : Carbon::instance($test->takenAt)->min($latest);
         $server = $test?->panelKey === null ? null : $run->server($test->panelKey);
-        $service = $test?->serviceKey === null ? null : $this->links->row($run->import, Links::SERVICE, $test->serviceKey, Subscription::class);
+        $service = $test?->serviceKey === null ? null : $this->links->target($run->import, Links::SERVICE, $test->serviceKey);
 
         return [
             'user_id' => $user,

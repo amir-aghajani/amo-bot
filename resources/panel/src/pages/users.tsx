@@ -12,7 +12,7 @@ const HEADERS = {
       </>
     ),
   },
-  groups: { title: 'گروه‌ها', description: 'مشتری‌ها را برای خودتان دسته کنید — VIP، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد.' },
+  groups: { title: 'گروه‌ها', description: 'مشتری‌ها را برای خودتان دسته‌بندی کنید: VIP، همکاران یا یک کمپین. پیام همگانی را می‌شود فقط برای یک گروه فرستاد.' },
 }
 
 /** «کاربران» (both panels), in two sections: the customers list and the customer groups. */

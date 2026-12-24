@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Subscriptions\Enums\TestState;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\Keyboards\KeyboardScreen;
 use App\Modules\Telegram\Admin\Sections\Bot\Keyboards\KeyboardsScreen;
@@ -34,18 +35,17 @@ final class TestsScreen extends ListScreen
 
     public const TITLE = Icons::TESTS . ' اکانت تست';
 
-    /** Each state as the panel words it (TEST_STATE), with its emoji. */
-    public const STATES = [
-        'making' => '⏳ در حال ساخت',
-        'waiting' => '🕓 در انتظار اولین اتصال',
-        'running' => Words::ACTIVE,
-        'disabled' => Words::INACTIVE,
-        'ended' => '⌛️ تمام‌شده',
-        'removed' => '🗑 حذف‌شده',
-    ];
+    /** Each state's mark in its row's chip. */
+    private const MARKS = ['making' => '⏳', 'waiting' => '🕓', 'running' => '🟢', 'disabled' => '⏸', 'ended' => '⌛️', 'removed' => '🗑'];
 
     /** The customer the list is narrowed to (0: every one), read from the chat's state with each showing. */
     private int $user = 0;
+
+    /** @return array<string, string> A test's states as chips, by the API's value */
+    public static function states(): array
+    {
+        return Words::chips(self::MARKS, static fn(string $state): string => TestState::from($state)->label());
+    }
 
     public function show(Admin $admin, array $args): View
     {
@@ -100,12 +100,12 @@ final class TestsScreen extends ListScreen
 
     protected function filters(): array
     {
-        return ['status' => [self::ANY => 'همه'] + self::STATES];
+        return ['status' => [self::ANY => 'همه'] + self::states()];
     }
 
     protected function narrowedBy(): array
     {
-        return $this->user > 0 ? ['👤 مشتری ' . Fmt::plain(Fmt::id($this->user))] : [];
+        return $this->user > 0 ? ['👤 مشتری ' . Fmt::id($this->user)] : [];
     }
 
     protected function searchHint(): string
@@ -115,7 +115,7 @@ final class TestsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'هنوز کسی اکانت تست نگرفته است؛ هر بار که مشتری‌ای در ربات اکانت تست بگیرد، این‌جا می‌آید.';
+        return 'هنوز کسی اکانت تست نگرفته است؛ هر بار که مشتری‌ای در ربات اکانت تست بگیرد، اینجا می‌آید.';
     }
 
     protected function keepsRows(): bool
@@ -146,18 +146,18 @@ final class TestsScreen extends ListScreen
         return array_values(array_filter([
             $off ? '⚠️ اکانت تست خاموش است: دکمه‌اش در منوی ربات نیست و کسی اکانت تست تازه نمی‌گیرد.' : null,
             $none ? '⚠️ الان هیچ سروری اکانت تست نمی‌دهد، پس مشتری‌ها اکانت تست نمی‌گیرند.' : null,
-            $hidden ? '⚠️ دکمه «اکانت تست» در منوی ربات نیست، پس مشتری‌ها به گرفتن اکانت تست در ربات راهی ندارند.' : null,
+            $hidden ? '⚠️ ' . KeyboardScreen::missing('اکانت تست', 'از ربات اکانت تست بگیرند') : null,
         ]));
     }
 
     protected function item(array $row): Button
     {
-        $state = self::STATES[(string) ($row['state'] ?? '')] ?? '';
+        $mark = self::MARKS[(string) ($row['state'] ?? '')] ?? '';
         $customer = Json::part($row, 'customer');
         $server = is_array($row['server'] ?? null) ? (string) ($row['server']['name'] ?? '') : 'سرور حذف شده';
 
         return Button::to(
-            CatalogFmt::emoji($state) . ' ' . Fmt::cut((string) ($customer['name'] ?? ''), 18) . ' · ' . Fmt::cut($server, 14) . ((bool) ($row['bought_after'] ?? false) ? ' · 🛒' : ''),
+            $mark . ' ' . Fmt::cut((string) ($customer['name'] ?? ''), 18) . ' · ' . Fmt::name($server, 14) . ((bool) ($row['bought_after'] ?? false) ? ' · 🛒' : ''),
             TestScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),
@@ -169,7 +169,7 @@ final class TestsScreen extends ListScreen
     {
         $state = $admin->state(self::ID);
         if (($state['off'] ?? false) === true && $admin->opens(TestSettingsScreen::ID)) {
-            $view->row(Button::to(Words::turn(true, 'اکانت تست'), TestSettingsScreen::ID, 'e', 0, 1)->success());
+            $view->row(Button::to(Words::turn(true, 'اکانت تست'), TestSettingsScreen::ID, 'e', 'test_enabled', 1)->success());
         }
         if (($state['menu'] ?? false) === true) {
             $view->row(Button::to(Icons::KEYBOARDS . ' افزودن دکمه در کیبوردها', KeyboardsScreen::ID)->primary());

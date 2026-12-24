@@ -75,9 +75,7 @@ const MINI_APP_HTACCESS = [
 
 /**
  * A built page's Content-Security-Policy: the build's own files and the site's origin, the page's inline scripts by
- * their hashes. The mini app also shows the customer's Telegram picture, from t.me (its account card); the panels load
- * no picture from anywhere else. The panels frame the site's own pages alone (the mini app's preview); the mini app
- * frames nothing.
+ * their hashes. The mini app also shows the customer's Telegram picture, from t.me (its account card).
  */
 function pagePolicy(miniApp: boolean, html: string): string {
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, script = '']) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`)
@@ -91,7 +89,7 @@ function pagePolicy(miniApp: boolean, html: string): string {
     "font-src 'self' data:",
     "media-src 'self' blob:",
     "connect-src 'self'",
-    // A panel frames the mini app beside it (its preview), on the same site, and nothing else; the mini app frames nothing.
+    // A panel frames the mini app beside it (its preview), on the same site; the mini app frames nothing.
     `frame-src ${miniApp ? "'none'" : "'self'"}`,
     "object-src 'none'",
     "base-uri 'self'",
@@ -101,12 +99,9 @@ function pagePolicy(miniApp: boolean, html: string): string {
 
 /**
  * What the production build adds:
- * - each page's Content-Security-Policy (pagePolicy): only the build's files and the site's origin — and, for the mini
- *   app, the customer's Telegram picture —; the page's inline script (which sets its <base> before anything loads) is
- *   allowed by its hash, taken from the built page, so it never goes stale;
- * - for the mini app, app/.htaccess: Telegram's web client shows it in a frame, and so does the panels' preview of it
- *   (the panels' pages may be framed by nobody), so its folder lets web.telegram.org and the site itself frame it, and
- *   nobody else (MINI_APP_FRAME_ANCESTORS) — and says its pages itself (MINI_APP_HTACCESS);
+ * - each page's Content-Security-Policy (pagePolicy), its inline scripts' hashes taken from the built page, so they never
+ *   go stale;
+ * - for the mini app, its folder's own app/.htaccess (MINI_APP_HTACCESS);
  * - beside each script and stylesheet a brotli copy (x.js.br, best level, made once), and assets/.htaccess: the hashed
  *   files are cached for good, and a browser that reads brotli gets the .br as it is — nothing compressed per request;
  * - a clean slate: public/ also holds the PHP front controller, so the build removes only its own outputs.
@@ -124,9 +119,11 @@ function production(miniApp: boolean): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html) {
-        const policy = pagePolicy(miniApp, html)
+        const charset = '<meta charset="utf-8" />'
+        // A page is never built without its policy.
+        if (!html.includes(charset)) throw new Error(`A page has no ${charset} for its Content-Security-Policy to follow.`)
 
-        return html.replace('<meta charset="utf-8" />', `<meta charset="utf-8" />\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`)
+        return html.replace(charset, `${charset}\n    <meta http-equiv="Content-Security-Policy" content="${pagePolicy(miniApp, html)}" />`)
       },
     },
     generateBundle() {

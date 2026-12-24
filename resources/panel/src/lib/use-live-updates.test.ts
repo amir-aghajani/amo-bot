@@ -64,6 +64,7 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.dashboards, // the same, on an agent's dashboard
     queryKeys.discountCodes, // the plans and categories a code is limited to: its reach once one is renamed or removed
     queryKeys.sales, // the same, for a timed sale
+    queryKeys.purchaseGifts, // the plans and categories an offer names, the plan a gift of it gives
     queryKeys.wheelPrizes, // the plan a slice gives: one renamed, or gone
     queryKeys.giftCodes, // the plan a code gives: the same
   ],
@@ -72,6 +73,9 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.everyPaymentMethodUsers, // a method's allow and block lists, in its dialog
     queryKeys.everyUserPaymentMethods, // a customer's rule on each method, on their page
     queryKeys.cashbackRules, // the method a rule is limited to: one renamed, or gone
+    queryKeys.plans, // whether a usage plan is sold: not while the wallet, which pays for it, is off
+    queryKeys.account, // an agent short of traffic for any plan but those
+    queryKeys.dashboards, // the same, on an agent's dashboard
   ],
   orders: [
     queryKeys.orders,
@@ -87,6 +91,9 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.discountCodes, // each code's uses: the orders made with it, not cancelled
     queryKeys.loyaltyTiers, // how many customers each tier holds: what they spent
     queryKeys.tests, // whether a test's customer bought after it
+    queryKeys.purchaseGifts, // each offer's uses: the orders that take it
+    queryKeys.purchaseGiftReport, // what those orders kept, and what their gifts cost
+    queryKeys.purchaseGiftsGiven, // the gifts given, each with its order's state
   ],
   payments: [
     queryKeys.payments,
@@ -168,6 +175,9 @@ const DERIVED: Record<Area, QueryKey[]> = {
     queryKeys.everyUser, // a customer's page: the tier they are on, the next one
     queryKeys.cashbackRules, // the cashback rules
     queryKeys.lotteryDraws, // the nightly draws, each with its winners
+    queryKeys.purchaseGifts, // the offers of gifts that come with a purchase
+    queryKeys.purchaseGiftReport, // how often each gift of them was given
+    queryKeys.purchaseGiftsGiven, // the gifts given, and what became of each
   ],
   discounts: [
     queryKeys.discountCodes, // the discount codes screen: each code's terms and whether it is on
@@ -175,6 +185,21 @@ const DERIVED: Record<Area, QueryKey[]> = {
   ],
   tutorials: [
     queryKeys.tutorials, // «آموزش‌ها»: the devices, their guides and media, the files' space
+  ],
+  settings: [
+    queryKeys.botSettings, // «تنظیمات ربات» and every feature page's own settings card
+    queryKeys.botTexts, // the bot's texts, reworded in the bot too
+    queryKeys.premiumTexts, // the premium emoji's switch and map
+    queryKeys.keyboards, // the start menu's layout
+    queryKeys.website, // the website's cards
+    queryKeys.miniApp, // the mini app's
+    queryKeys.configSettings, // config.php's groups
+    queryKeys.agencySettings, // the program's rules
+    queryKeys.schedule, // each task's interval, start and times
+    queryKeys.rates, // the rates' numbers, currencies and sources
+    queryKeys.currencies, // whether a currency is on, the rounding step
+    queryKeys.depositSettings, // whether card payments approve themselves, and by what
+    queryKeys.backups, // whether they are sent, and the last one that was
   ],
 }
 
@@ -217,6 +242,18 @@ describe('the live updates', () => {
     expect(reloaded()).toContainEqual(queryKeys.everyPayment)
     expect(reloaded()).toContainEqual(queryKeys.dashboards)
     expect(reloaded()).not.toContainEqual(queryKeys.botChannels)
+  })
+
+  it('reload once a read that several moved areas show: each more would ask the server again', async () => {
+    let numbers: ChangesResponse['versions'] = { orders: 4, payments: 2, users: 7 }
+    const { reloaded } = await live(() => versions(numbers))
+
+    numbers = { orders: 5, payments: 3, users: 8 }
+    await wait(4_000)
+
+    await until(() => expect(reloaded()).toContainEqual(queryKeys.dashboards))
+    expect(reloaded().filter((key) => key === queryKeys.dashboards)).toHaveLength(1)
+    expect(new Set(reloaded()).size).toBe(reloaded().length)
   })
 
   it('count an area nothing was written to before as moved once it is', async () => {
@@ -280,6 +317,27 @@ describe('the live updates', () => {
     answer = versions({ orders: 1 })
     await wait(8_000)
     await until(() => expect(heard().unreachable).toBe(false))
+  })
+
+  it('ask less and less often, and say so all along, when the server has not answered even once', async () => {
+    const { heard } = await live(() => offline)
+    await until(() => expect(heard().unreachable).toBe(true))
+
+    for (const [gap, count] of [
+      [8_000, 2],
+      [16_000, 3],
+      [32_000, 4],
+    ] as const) {
+      await wait(gap - 1)
+      expect(asked()).toBe(count - 1)
+      await wait(1)
+      await until(() => expect(asked()).toBe(count))
+    }
+
+    const held = server().hold('GET', CHANGES)
+    await wait(60_000)
+    await until(() => expect(held.waiting).toBe(1))
+    expect(heard().unreachable, 'while the next ask is on its way').toBe(true)
   })
 
   it('wait while the browser is offline — no ask, no failure —, and ask at once when it is back', async () => {

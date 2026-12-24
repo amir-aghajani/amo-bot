@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
-use App\Core\Http\Json;
 use App\Core\Http\LongRunning;
-use App\Core\Session\Session;
 use App\Modules\Auth\Principal;
 use App\Modules\Payments\Deposits\Services\RikhtamDeposits;
+use App\Modules\Payments\Exceptions\GatewayAskFailedException;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentDirectory;
@@ -34,7 +33,6 @@ final class PaymentRikhtamController extends ApiController
     public function __construct(
         private readonly RikhtamDeposits $rikhtam,
         private readonly PaymentDirectory $payments,
-        private readonly Session $session,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -43,6 +41,7 @@ final class PaymentRikhtamController extends ApiController
      * none while Rikhtam is not connected
      *
      * @param array<string, string> $args
+     * @throws GatewayAskFailedException 503
      */
     public function show(Request $request, Response $response, array $args): Response
     {
@@ -52,7 +51,7 @@ final class PaymentRikhtamController extends ApiController
         } catch (GatewayUnavailableException $e) {
             $this->logger->warning('Rikhtam\'s deposits could not be listed for payment {id}: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
 
-            return Json::error($response, self::DOWN, 503);
+            throw new GatewayAskFailedException(self::DOWN);
         }
     }
 
@@ -63,20 +62,19 @@ final class PaymentRikhtamController extends ApiController
      * while that is not known yet.
      *
      * @param array<string, string> $args
+     * @throws GatewayAskFailedException 503
      */
     public function attach(Request $request, Response $response, array $args): Response
     {
         $payment = $this->find($args);
         $uid = $this->input($request)['uid'] ?? null;
-        // Rikhtam calls the shop's own address in the middle of it: no lock of the session may wait on this request.
-        $this->session->release();
         LongRunning::keepGoing(self::TIME_LIMIT);
         try {
             $said = $this->rikhtam->attach($payment, $uid, Principal::of($request)->actor());
         } catch (GatewayUnavailableException $e) {
             $this->logger->warning('A deposit could not be attached to payment {id} at Rikhtam: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
 
-            return Json::error($response, self::ATTACH_DOWN, 503);
+            throw new GatewayAskFailedException(self::ATTACH_DOWN);
         }
 
         return $this->json($response, ['payment' => $this->payments->present($payment->refresh()->load(PaymentDirectory::RELATIONS))] + $said);

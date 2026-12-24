@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Wheel;
 
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -76,12 +77,12 @@ final class WheelSpinsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'چرخشی نیست. هر بار که مشتری‌ای در ربات گردونه را بچرخاند، جایزه‌اش این‌جا می‌آید.';
+        return 'چرخشی نیست. هر بار که مشتری‌ای در ربات گردونه را بچرخاند، جایزه‌اش اینجا می‌آید.';
     }
 
     protected function narrowedBy(): array
     {
-        return $this->user > 0 ? ['مشتری ' . Fmt::plain(Fmt::id($this->user))] : [];
+        return $this->user > 0 ? ['مشتری ' . Fmt::id($this->user)] : [];
     }
 
     protected function keepsRows(): bool
@@ -96,12 +97,29 @@ final class WheelSpinsScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        return Button::to(((bool) ($row['given'] ?? false) ? '✅ ' : '❌ ') . Marketing::customer($row['customer'] ?? null) . ' · ' . (string) ($row['label'] ?? ''), WheelSpinScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        return Button::to(self::state($row)['mark'] . ' ' . Marketing::customer($row['customer'] ?? null) . ' · ' . (string) ($row['label'] ?? ''), WheelSpinScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function extra(View $view, Admin $admin): void
     {
-        $view->help('هر بار که مشتری‌ای گردونه را چرخانده، تازه‌ترین اول: ✅ جایزه‌اش داده شد، ❌ داده نشد (چرخشی که جایزه‌اش نرسید حساب نمی‌شود و هزینه‌اش برمی‌گردد).');
+        $view->help('هر بار که مشتری‌ای گردونه را چرخانده، تازه‌ترین اول: ✅ جایزه‌اش داده شد، ❌ داده نشد (چرخشی که جایزه‌اش نرسید حساب نمی‌شود و هزینه‌اش برمی‌گردد)، ⏳ هنوز معلوم نیست رسیده باشد.');
+    }
+
+    /**
+     * What became of a spin's prize (PrizeState): its mark, and the word for it.
+     *
+     * @param array<string, mixed> $row
+     * @return array{mark: string, label: string}
+     */
+    public static function state(array $row): array
+    {
+        $state = PrizeState::tryFrom(is_string($row['state'] ?? null) ? $row['state'] : '') ?? PrizeState::NotGiven;
+
+        return ['mark' => match ($state) {
+            PrizeState::Given => '✅',
+            PrizeState::Unsure => '⏳',
+            PrizeState::NotGiven => '❌',
+        }, 'label' => $state->label()];
     }
 
     protected function tools(Admin $admin): array

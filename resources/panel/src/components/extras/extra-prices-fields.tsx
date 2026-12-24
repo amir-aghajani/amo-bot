@@ -1,12 +1,25 @@
 import { useId } from 'react'
 import { BatteryPlus, ClockPlus, PencilLine, UserPlus, type LucideIcon } from 'lucide-react'
-import { extraOffer, extraPricesIn, type ExtraField, type ExtraKind, type ExtraOfferPreview, type ExtraPricesAs, type ExtraPricesDraft } from '@/components/extras/draft'
+import { PriceField } from '@/components/currencies/price-field'
+import {
+  extraOffer,
+  extraPricesIn,
+  TOMAN_PRICING,
+  type ExtraField,
+  type ExtraKind,
+  type ExtraOfferPreview,
+  type ExtraPricesAs,
+  type ExtraPricesDraft,
+  type ListPricing,
+} from '@/components/extras/draft'
 import { Field, FieldGroup, FormPart } from '@/components/field'
 import { MoneyField } from '@/components/money-field'
 import { PricedRowsEditor } from '@/components/priced-rows-editor'
 import { Input } from '@/components/ui/input'
 import { useMainShop } from '@/lib/auth'
-import { formatDays, formatDevices, formatGb, formatMoney, formatNumber, tomanOf, wholeNumberOf } from '@/lib/format'
+import { amountIn, timesIn, TOMAN } from '@/lib/currencies'
+import { isolate } from '@/lib/direction'
+import { formatDays, formatDevices, formatGb, formatNumber, wholeNumberOf } from '@/lib/format'
 import { EXTRA_OFFER, EXTRA_OPTIONS, EXTRAS_SETTINGS, PACKAGE } from '@/lib/limits'
 import type { Form } from '@/lib/use-form'
 import { cn } from '@/lib/utils'
@@ -100,6 +113,8 @@ interface ExtraPricesFieldsProps<P extends string> {
   prefix: P
   /** Which fields wait as they are kept (the shop's list while extras are switched off: useHeldWhile); none by default. */
   held?: (field: ExtraField) => boolean
+  /** The list's currency and what a price in it comes to in Toman now; Toman by default. */
+  pricing?: ListPricing
 }
 
 /** No field waits. */
@@ -108,9 +123,10 @@ const NEVER_HELD = () => false
 /**
  * The «حجم، زمان و کاربر اضافه» price-list editor, for the shop's list and a plan's own: per extra (traffic, time, devices), the
  * unit price, the amounts offered as buttons, the bounds a customer may type, and a live preview of the bot's buttons.
- * Fields live in the host form under `prefix` + name, the names the server refuses them by.
+ * Fields live in the host form under `prefix` + name, the names the server refuses them by. Prices are written in the
+ * list's currency (`pricing`) and previewed in Toman at its rate now.
  */
-export function ExtraPricesFields<P extends string>({ form, prefix, held = NEVER_HELD }: ExtraPricesFieldsProps<P>) {
+export function ExtraPricesFields<P extends string>({ form, prefix, held = NEVER_HELD, pricing = TOMAN_PRICING }: ExtraPricesFieldsProps<P>) {
   const prices = extraPricesIn(prefix, form.values)
   // A field's change under the form's own name for it — a key made of the prefix, which no type names.
   const change = <K extends ExtraField>(field: K, value: ExtraPricesDraft[K]) => form.patch({ [`${prefix}${field}`]: value } as Partial<ExtraPricesAs<P>>)
@@ -119,9 +135,9 @@ export function ExtraPricesFields<P extends string>({ form, prefix, held = NEVER
   return (
     <div className="@container">
       <div className="grid gap-4 @xl:grid-cols-2 @5xl:grid-cols-3">
-        <ExtraBlock kind="traffic" prices={prices} change={change} error={error} held={held} />
-        <ExtraBlock kind="time" prices={prices} change={change} error={error} held={held} />
-        <ExtraBlock kind="devices" prices={prices} change={change} error={error} held={held} />
+        <ExtraBlock kind="traffic" prices={prices} change={change} error={error} held={held} pricing={pricing} />
+        <ExtraBlock kind="time" prices={prices} change={change} error={error} held={held} pricing={pricing} />
+        <ExtraBlock kind="devices" prices={prices} change={change} error={error} held={held} pricing={pricing} />
       </div>
     </div>
   )
@@ -133,30 +149,51 @@ interface ExtraBlockProps {
   change: <K extends ExtraField>(field: K, value: ExtraPricesDraft[K]) => void
   error: (field: ExtraField) => string | undefined
   held: (field: ExtraField) => boolean
+  pricing: ListPricing
 }
 
 /** One extra's prices: the unit price, the amounts offered, the bounds of what may be typed, and the bot's offer by them. */
-function ExtraBlock({ kind, prices, change, error, held }: ExtraBlockProps) {
+function ExtraBlock({ kind, prices, change, error, held, pricing }: ExtraBlockProps) {
   const id = useId()
   const words = KINDS[kind]
   const agentShop = !useMainShop()
   const field = { price: `${kind}_price`, options: `${kind}_options`, min: `${kind}_min`, max: `${kind}_max` } as const
   const rows = prices[field.options]
-  const unit = tomanOf(prices[field.price])
-  const priced = unit !== null && unit >= 1
+  const { currency } = pricing
+  const toman = currency.code === TOMAN
+  // Prices in another currency are written in its code: «قیمت (USDT)».
+  const unitName = toman ? 'تومان' : isolate(currency.code)
+  const unit = amountIn(prices[field.price], currency)
   const optionsRefused = error(field.options)
+  const unitHint = `خالی: فقط ${words.options} با قیمت خودشان فروخته می‌شوند و مشتری ${words.typed} نمی‌نویسد.`
 
   return (
     <FormPart icon={words.icon} title={words.title} about={agentShop && words.agent ? `${words.about} ${words.agent}` : words.about}>
-      <MoneyField
-        id={`${id}-price`}
-        label={`${words.unitPrice} (تومان)`}
-        value={prices[field.price]}
-        onChange={(price) => change(field.price, price)}
-        error={error(field.price)}
-        hint={`خالی: فقط ${words.options} با قیمت خودشان فروخته می‌شوند و مشتری ${words.typed} نمی‌نویسد.`}
-        disabled={held(field.price)}
-      />
+      {/* In Toman as ever; in another currency, at most its decimals, what it comes to in Toman now under it. */}
+      {toman ? (
+        <MoneyField
+          id={`${id}-price`}
+          label={`${words.unitPrice} (تومان)`}
+          value={prices[field.price]}
+          onChange={(price) => change(field.price, price)}
+          error={error(field.price)}
+          hint={unitHint}
+          disabled={held(field.price)}
+        />
+      ) : (
+        <PriceField
+          id={`${id}-price`}
+          label={`${words.unitPrice} (${unitName})`}
+          value={prices[field.price]}
+          onChange={(price) => change(field.price, price)}
+          currency={currency}
+          toman={pricing.toman}
+          unread={pricing.unread}
+          error={error(field.price)}
+          hint={unitHint}
+          disabled={held(field.price)}
+        />
+      )}
 
       <PricedRowsEditor
         label={words.options}
@@ -165,23 +202,24 @@ function ExtraBlock({ kind, prices, change, error, held }: ExtraBlockProps) {
         rows={rows}
         onChange={(next) => change(field.options, next)}
         amount="quantity"
-        headings={{ amount: words.unit, price: 'قیمت (تومان)' }}
+        headings={{ amount: words.unit, price: `قیمت (${unitName})` }}
         names={(place) => {
           const row = `${words.option} ${place}`
-          return { row, amount: `${row} (${words.unit})`, price: `قیمت ${row} (تومان)` }
+          return { row, amount: `${row} (${words.unit})`, price: `قیمت ${row} (${unitName})` }
         }}
         example={words.example}
-        // Left blank, it sells at the unit price: what that comes to, as the field's guidance.
+        // Left blank, it sells at the unit price: what that comes to, in the list's currency, as the field's guidance.
         pricePlaceholder={(row) => {
           const quantity = wholeNumberOf(row.quantity)
-          return priced && quantity !== null ? String(unit * quantity) : undefined
+          return unit !== null && quantity !== null && quantity >= 1 ? timesIn(unit, quantity, currency) : undefined
         }}
+        decimals={!toman}
         noun="مقدار"
         most={EXTRA_OPTIONS.MOST}
         disabled={held(field.options)}
       />
 
-      <FieldGroup label={words.typed} hint={priced ? words.typedOn : words.typedOff} className="gap-2">
+      <FieldGroup label={words.typed} hint={unit !== null ? words.typedOn : words.typedOff} className="gap-2">
         <div className="grid grid-cols-2 gap-3">
           <Field id={`${id}-min`} label={`کمترین (${words.unit})`} error={error(field.min)}>
             <Input dir="ltr" inputMode="numeric" autoComplete="off" value={prices[field.min]} onChange={(e) => change(field.min, e.target.value)} disabled={held(field.min)} />
@@ -192,7 +230,7 @@ function ExtraBlock({ kind, prices, change, error, held }: ExtraBlockProps) {
         </div>
       </FieldGroup>
 
-      <OfferPreview words={words} offer={extraOffer(prices, kind)} refused={optionsRefused !== undefined} />
+      <OfferPreview words={words} offer={extraOffer(prices, kind, pricing)} refused={optionsRefused !== undefined} />
     </FormPart>
   )
 }
@@ -219,7 +257,7 @@ function OfferPreview({ words, offer, refused }: { words: KindWords; offer: Extr
               )}
               style={{ background: 'var(--tg-inline)' }}
             >
-              {`${words.amount(button.quantity)} · ${button.price === null ? 'بدون قیمت' : formatMoney(button.price)}`}
+              {`${words.amount(button.quantity)} · ${button.price === null ? 'بدون قیمت' : button.price}`}
             </li>
           ))}
         </ul>
@@ -227,7 +265,7 @@ function OfferPreview({ words, offer, refused }: { words: KindWords; offer: Extr
       {offer.typed && (
         <p className="flex items-start gap-1.5 text-footnote leading-relaxed text-muted-foreground">
           <PencilLine className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          {`${offer.buttons.length > 0 ? 'یا ' : ''}${words.typed} بین ${formatNumber(offer.typed.min)} تا ${words.amount(offer.typed.max)}، هر ${words.unit} ${formatMoney(offer.typed.price)}`}
+          {`${offer.buttons.length > 0 ? 'یا ' : ''}${words.typed} بین ${formatNumber(offer.typed.min)} تا ${words.amount(offer.typed.max)}، هر ${words.unit} ${offer.typed.price}`}
         </p>
       )}
       {!sold && <p className="text-footnote text-muted-foreground">{words.none}</p>}

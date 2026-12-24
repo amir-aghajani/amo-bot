@@ -36,10 +36,10 @@ use Tests\DatabaseTestCase;
 /**
  * «تایید خودکار واریز» and who may use a method, and the sums a shop runs out of: an SMS matching a blocked customer's
  * payment approves nothing — support is told, the payment named —, though one attached to it by hand does (a person
- * decided); when no sum of its own is left a card payment asks
- * the amount itself, marked as sharing it when another payment asks that too, which no SMS approves and whose customer
- * sends the receipt — a late SMS of a payment gone never approves it, nor confirms one support approved —; and an SMS
- * whose sum no open payment asks names the order of that sum dropped unpaid lately.
+ * decided); when no sum of its own is left a card payment asks the amount itself, marked as sharing it when another
+ * payment asks that too, which no SMS approves and whose customer sends the receipt — a late SMS of a payment gone never
+ * approves it, nor confirms one support approved —; and an SMS whose sum no open payment asks names the order of that sum
+ * dropped unpaid lately.
  */
 final class DepositAccessTest extends DatabaseTestCase
 {
@@ -233,7 +233,7 @@ final class DepositAccessTest extends DatabaseTestCase
         $deposit = $this->smsOf('sms-10', '150000.00');
 
         self::assertSame([DepositStatus::Unmatched, null], [$deposit->status, $deposit->payment_id]);
-        self::assertStringContainsString("مهلت پرداخت سفارش \u{200E}#{$first->order_id} (پرداخت \u{200E}#{$first->id}) با همین مبلغ تمام شده", (string) $deposit->note);
+        self::assertStringContainsString("سفارش \u{200E}#{$first->order_id} (پرداخت \u{200E}#{$first->id}) با همین مبلغ، پس از تمام شدن مهلت پرداختش لغو شده است", (string) $deposit->note);
         self::assertStringContainsString((string) $deposit->note, $this->lastReport());
     }
 
@@ -248,11 +248,11 @@ final class DepositAccessTest extends DatabaseTestCase
         $deposit = $this->smsOf('sms-6', $payment->amount);
 
         self::assertSame(DepositStatus::Unmatched, $deposit->status);
-        self::assertStringContainsString("مهلت پرداخت سفارش \u{200E}#{$payment->order_id} (پرداخت \u{200E}#{$payment->id}) با همین مبلغ تمام شده", (string) $deposit->note);
+        self::assertStringContainsString("سفارش \u{200E}#{$payment->order_id} (پرداخت \u{200E}#{$payment->id}) با همین مبلغ، پس از تمام شدن مهلت پرداختش لغو شده است", (string) $deposit->note);
         self::assertStringContainsString((string) $deposit->note, $this->lastReport());
 
         // A sum nobody asked lately: the usual words.
-        self::assertSame('هیچ پرداخت کارت به کارت بازی این مبلغ را نمی‌خواهد.', $this->smsOf('sms-7', '99999.00')->note);
+        self::assertSame('پرداخت کارت به کارت در انتظاری با این مبلغ پیدا نشد.', $this->smsOf('sms-7', '99999.00')->note);
     }
 
     private function open(User $customer): Payment

@@ -19,6 +19,7 @@ import { GIFT_CODES } from '@/lib/limits'
 import { queryKeys } from '@/lib/query-keys'
 import { GIFT_CODE_KIND } from '@/lib/statuses'
 import { useForm } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 const KINDS: PageTab<GiftCodeKind>[] = [
   { value: 'wallet', label: GIFT_CODE_KIND.wallet, icon: Wallet },
@@ -101,7 +102,8 @@ export function MakeCodesModal({ open, onClose }: { open: boolean; onClose: () =
 }
 
 function MakeCodesForm({ onMade, onCancel }: { onMade: (made: GiftCodeBatchResponse) => void; onCancel: () => void }) {
-  const { values, set, setErrors, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(BLANK, { reads: requestOf })
+  const { values, set, setErrors, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<Draft>(BLANK, { reads: requestOf })
+  const requestKey = useRequestKey()
   const expires = lastDay(values.expires_on)
 
   const save = handleSubmit(async () => {
@@ -111,8 +113,13 @@ function MakeCodesForm({ onMade, onCancel }: { onMade: (made: GiftCodeBatchRespo
       setErrors({ expires_on: [notALife()] })
       return
     }
-    const data = await submit(() => api.post('/gift-codes', requestOf(values)), { invalidates: CHANGES })
+    const request = requestOf(values)
+    // Sent again after no answer, the same batch goes under the same key: its codes are made once. Its life counts as
+    // typed: the last day it comes to moves at midnight, and would make a second batch of it.
+    const idempotencyKey = requestKey.keyFor(requestParts({ ...request, expires_on: values.expires_on }))
+    const data = await submit(() => api.post('/gift-codes', request, { idempotencyKey }), { invalidates: CHANGES })
     if (data) {
+      requestKey.done()
       toast.success(`${formatNumber(data.codes.length)} کد هدیه ساخته شد`)
       onMade(data)
     }
@@ -137,7 +144,12 @@ function MakeCodesForm({ onMade, onCancel }: { onMade: (made: GiftCodeBatchRespo
           autoFocus
         />
       ) : (
-        <Field id="gift_plan" label="پلن" error={error('plan_id')} hint="هر کد یک سرویس رایگان از این پلن می‌دهد؛ روی اولین سروری که همان لحظه تحویل بدهد. پلن غیرفعال هم می‌شود — مخصوص هدیه.">
+        <Field
+          id="gift_plan"
+          label="پلن"
+          error={error('plan_id')}
+          hint="هر کد یک سرویس رایگان از این پلن می‌دهد؛ روی اولین سروری که همان لحظه تحویل بدهد. پلن غیرفعال را هم می‌توانید انتخاب کنید؛ مثلا پلنی که فقط برای هدیه ساخته‌اید."
+        >
           {(control) => <PlanSelect control={control} value={values.plan_id} onChange={(value) => set('plan_id', value)} />}
         </Field>
       )}
@@ -163,7 +175,7 @@ function MakeCodesForm({ onMade, onCancel }: { onMade: (made: GiftCodeBatchRespo
         </Field>
       </div>
 
-      <FormActions error={formError} onCancel={onCancel} submitLabel="ساخت کدها" icon={Check} busy={busy} dirty={dirty} />
+      <FormActions error={formError} failure={failure} keyed onCancel={onCancel} submitLabel="ساخت کدها" icon={Check} busy={busy} dirty={dirty} />
     </form>
   )
 }
@@ -176,10 +188,11 @@ function MadeCodes({ made, onClose }: { made: GiftCodeBatchResponse; onClose: ()
     <div className="grid gap-4">
       <Textarea dir="ltr" readOnly rows={Math.min(10, made.codes.length)} value={text} aria-label="کدهای ساخته‌شده" onFocus={(e) => e.currentTarget.select()} />
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" onClick={onClose}>
+        {/* A finger's 44px on a phone, as every dialog's foot. */}
+        <Button variant="secondary" onClick={onClose} className="max-md:h-11">
           بستن
         </Button>
-        <Button icon={Copy} onClick={() => void copyText(text, 'کدها کپی شدند')}>
+        <Button icon={Copy} className="max-md:h-11" onClick={() => void copyText(text, 'کدها کپی شدند')}>
           کپی همه کدها
         </Button>
       </div>

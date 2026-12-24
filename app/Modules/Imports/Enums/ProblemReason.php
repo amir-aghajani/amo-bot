@@ -71,6 +71,12 @@ enum ProblemReason: string
         return $this === self::NoJoinDate;
     }
 
+    /** Kept as a number alone (counted(), or a note): no row names the things, so a report has none to list. */
+    public function rowless(): bool
+    {
+        return $this->counted() || $this->noted();
+    }
+
     /** In the owner's words, as the report shows it. */
     public function label(): string
     {
@@ -84,7 +90,7 @@ enum ProblemReason: string
             self::Removed => 'بعد از انتقال قبلی از فروشگاه حذف شده بود؛ دوباره آورده نشد',
             self::SetAlready => 'در فروشگاه از قبل تنظیم شده بود؛ عوض نشد',
             self::MethodGone => 'روش پرداختش در فروشگاه نیست (نیامد، یا بعد از انتقال حذف شد)',
-            self::AllowWithheld => 'فقط روی روش کارت به کارتی که انتقال ساخته می‌آید، و نه وقتی کارت به کارت به پیوی پشتیبانی می‌رود',
+            self::AllowWithheld => 'لیست سفید فقط روی روش کارت به کارتی می‌آید که خود انتقال ساخته، آن هم وقتی پرداخت‌ها به پیوی پشتیبانی نمی‌رود',
             self::NoJoinDate => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود',
             self::Unreadable => 'خوانده نشد',
             self::NotATelegramAccount => 'شناسه تلگرام معتبر ندارد',

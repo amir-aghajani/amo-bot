@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
 use App\Core\Database\Lease;
+use App\Core\Database\Ledger;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Scheduling\Budget;
 use App\Modules\Auth\Actor;
@@ -18,13 +22,21 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Services\ServerHealth;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\DTO\Gift;
+use App\Modules\Subscriptions\DTO\GiftFor;
+use App\Modules\Subscriptions\DTO\KeptGift;
+use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Enums\GrantAudience;
 use App\Modules\Subscriptions\Enums\GrantStatus;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Exceptions\GiftUnsureException;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Grant;
 use App\Modules\Subscriptions\Models\GrantPart;
+use App\Modules\Subscriptions\Models\GrantShare;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\CustomerGroup;
 use App\Support\Input;
@@ -40,18 +52,21 @@ use Psr\Log\LoggerInterface;
  * Days and traffic the owner gives running services — «افزودن زمان و حجم» on a server's page, «هدیه همگانی» on the
  * broadcasts page — with a reason the customers read.
  *
- * Who gets it: the active services that existed when it was issued (every bot's, free tests aside), narrowed by its
- * audience (every server, the agents' bots, one customer group, one server), and running when their turn comes by the
- * panel's word (share()). Services still waiting for their first connection only when the owner ticks
- * `include_unstarted`; ended or switched-off services never, nor one its days would end past the last day the shop keeps
- * (LocalTime::LAST_DAY) — each passed by, and counted. On a server that sells fixed packages a service takes no traffic,
- * and days only where its panel adds them (takes()): one that can take nothing of the grant is no part of it.
+ * Who gets it: the active services that existed when it was issued (every bot's, but for free tests and those the wallet
+ * pays as they are used: services()), narrowed by its audience (every server, the agents' bots, one customer group, one
+ * server) — each written down then, once (GrantShare), or once it came into the audience (joined()) —, still so when
+ * their turn comes, and running by the panel's word (share()). Services still waiting for their first connection only when the owner ticks `include_unstarted`; ended or
+ * switched-off services never, nor one its days would end past the last day the shop keeps (LocalTime::LAST_DAY) — each
+ * passed by, and counted. On a server that sells fixed packages a service takes no traffic, and days only where its
+ * panel adds them (takes()): one that can take nothing of the grant is no part of it.
  *
- * How it runs: one part per server it reaches, each worked through one service at a time past a cursor by whoever holds
- * the part's lease — the open screen, or Tasks\GrantsTask every minute — so it finishes however many services there are,
- * and an unreachable panel holds up only its own server (`waiting_reason`). Each service is claimed before its panel is
- * touched, so none is given twice. The database allows one running part per server; cancelling stops every part still
- * going, and the services reached keep what they got.
+ * How it runs: one part per server it reaches, each worked through one service at a time by whoever holds the part's
+ * lease — the open screen, or Tasks\GrantsTask every minute —, so it finishes however many services there are. A service
+ * stays in the part it was written in and is given on whatever server it is on when its turn comes, so one moved
+ * meanwhile gets it once, and is counted once. Services on a panel out of reach wait (`waiting_reason`) and hold up no
+ * other. Each is claimed before its panel is touched, so none is given twice; one its panel may have taken without
+ * saying so, or whose process died, is looked for there later and counted for what it is (settle()). The database allows
+ * one running part per server; cancelling stops every part still going, and the services reached keep what they got.
  */
 final class Grants
 {
@@ -63,30 +78,43 @@ final class Grants
     private const TEXT_MAX = 500;
     /** A cancel that found nothing running: the grant is done, or was stopped already. */
     private const NOT_RUNNING = 'این مورد دیگر در حال انجام نیست.';
+    /** After why a service was not said to be given: its panel may have taken it, and is asked again (settle()). */
+    private const MAYBE_GIVEN = 'شاید زمان یا حجم اضافه شده باشد؛ چند دقیقه دیگر پنل دوباره بررسی می‌شود.';
+    /** What settle() found: the panel does not have it. */
+    private const NOT_GIVEN = 'زمان یا حجم به این سرویس اضافه نشد؛ می‌توانید از صفحه خودش اضافه کنید.';
+    /** Why a part waits for a panel other than its own server's: that server, then what is wrong with it. */
+    private const ON_SERVER = 'سرور «%s»: %s';
+    /** …and for the one a service's move was cut short on its way to: the service, that server, what is wrong with it. */
+    private const MOVING_TO = 'انتقال سرویس %s به سرور «%s» نیمه‌کاره مانده و پنل آن سرور جواب نمی‌دهد: %s';
 
     public function __construct(
         private readonly ProvisioningService $provisioning,
         private readonly CustomerNotifier $notifier,
+        private readonly KeyedRequests $requests,
+        private readonly KeptGifts $gifts,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
         private readonly Reviewers $reviewers,
         private readonly ProviderRegistry $providers,
+        private readonly ServerHealth $health,
     ) {}
 
     /**
      * Issue a grant — {days, traffic_gb, reason?, notify?, include_unstarted?, audience: all|agents|server|group,
      * server_id?, group_id?} — with a part on every server where a service could take it. A group is one of the main
-     * shop's (the mass gift is the owner's).
+     * shop's (the mass gift is the owner's). Under the request's Idempotency-Key `$key`, when it sent one, the same grant
+     * asked again — the first finished meanwhile, or still under way — is the one the key made.
      *
      * @param array<string, mixed> $input
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      * @throws ValidationException on the amounts (also what a server selling fixed packages takes none of, given that one
      *                             server), the reason, `audience`, `server_id`, `group_id`, or on `grant`: a server it
      *                             would reach already has a grant under way, or no service could take it
      */
-    public function start(array $input, Actor $actor): Grant
+    public function start(array $input, Actor $actor, ?string $key = null): Grant
     {
         $values = $this->validate($input);
-        $audience = GrantAudience::tryFrom(Input::text($input, 'audience')) ?? throw ValidationException::on('audience', 'به چه سرویس‌هایی برسد را انتخاب کنید.');
+        $audience = GrantAudience::tryFrom(Input::text($input, 'audience')) ?? throw ValidationException::on('audience', 'انتخاب کنید به چه سرویس‌هایی برسد.');
         $server = null;
         if ($audience === GrantAudience::Server) {
             $server = Server::query()->find(Input::integer($input, 'server_id') ?? 0) ?? throw ValidationException::on('server_id', 'سرور را انتخاب کنید.');
@@ -95,6 +123,11 @@ final class Grants
         if ($audience === GrantAudience::Group) {
             $id = Input::integer($input, 'group_id') ?? 0;
             $group = CurrentBot::run(CurrentBot::main(), static fn(): ?CustomerGroup => CustomerGroup::query()->find($id)) ?? throw ValidationException::on('group_id', 'گروه مشتریان را انتخاب کنید.');
+        }
+        $request = KeyedRequest::of($key, Bot::MAIN, 'grant', $values + ['audience' => $audience->value, 'server' => $server?->id, 'group' => $group?->id]);
+        $earlier = $this->requests->answered($request);
+        if ($earlier !== null) {
+            return Grant::query()->findOrFail((int) $earlier);
         }
         if ($server !== null) {
             $this->fitsOn($server, $values);
@@ -107,20 +140,15 @@ final class Grants
         }
 
         try {
-            return $this->db->transaction(function () use ($values, $audience, $server, $group, $serverIds, $actor): Grant {
+            $grant = null;
+            $earlier = $this->requests->record($request, function () use ($values, $audience, $server, $group, $serverIds, $actor, &$grant): int {
                 $grant = Grant::query()->create($values + [
                     'audience' => $audience,
                     'customer_group_id' => $group?->id,
                     'upto_subscription_id' => (int) Subscription::acrossShops()->max('id'),
                     'reviewer' => $actor->reviewer,
                 ]);
-                foreach ($serverIds as $serverId) {
-                    $total = self::candidates($grant, $serverId)->count();
-                    if ($total > 0) {
-                        $grant->parts()->create(['server_id' => $serverId, 'status' => GrantStatus::Running, 'total' => $total]);
-                    }
-                }
-                if (!$grant->parts()->exists()) {
+                if (!$this->divide($grant, $serverIds)) {
                     throw ValidationException::on('grant', match (true) {
                         $server !== null => 'روی این سرور سرویس فعالی نیست که این زمان یا حجم به آن برسد.',
                         $group !== null => 'مشتری‌های این گروه سرویس فعالی ندارند که این زمان یا حجم به آن برسد.',
@@ -130,8 +158,10 @@ final class Grants
 
                 $this->logger->info('Grant {id} issued: {days} days and {bytes} bytes on {servers} servers', ['id' => $grant->id, 'days' => $grant->days, 'bytes' => $grant->traffic_bytes, 'servers' => $grant->parts()->count()]);
 
-                return $grant;
+                return $grant->id;
             });
+
+            return $grant ?? Grant::query()->findOrFail((int) $earlier);
         } catch (UniqueConstraintViolationException) {
             // A part already runs on one of its servers: the database keeps one per server.
             $busy = GrantPart::running()->whereIn('server_id', $serverIds)->with('server')->first();
@@ -145,11 +175,11 @@ final class Grants
      * answer its one part, with its grant.
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException as start()
+     * @throws KeyReusedException|ValidationException as start()
      */
-    public function startOn(Server $server, array $input, Actor $actor): GrantPart
+    public function startOn(Server $server, array $input, Actor $actor, ?string $key = null): GrantPart
     {
-        $grant = $this->start(['audience' => GrantAudience::Server->value, 'server_id' => $server->id] + $input, $actor);
+        $grant = $this->start(['audience' => GrantAudience::Server->value, 'server_id' => $server->id] + $input, $actor, $key);
 
         return $grant->parts()->where('server_id', $server->id)->sole()->setRelation('grant', $grant);
     }
@@ -180,19 +210,22 @@ final class Grants
 
     /**
      * Work on the part until it is done or `$until` passes, unless someone else holds it: one service at a time, each
-     * claimed before its panel is touched. The lease lasts as long as a service's hold (ProvisioningService::holdSeconds())
-     * and every step renews it. True when this call finished the part.
+     * claimed before its panel is touched; what this turn has to leave (GrantTurn) is the next one's. The lease lasts as
+     * long as a service's hold (ProvisioningService::holdSeconds()) and every step renews it; one that ran out on a slower
+     * panel, that of a server a service moved to, gives none twice: the service was claimed. True when this call finished
+     * the part.
      */
     public function process(GrantPart $part, float $until): bool
     {
         $server = $part->server ?? throw new \LogicException("Grant part #{$part->id} has no server.");
-        $lease = Lease::take($part, ProvisioningService::holdSeconds($server), static fn(Builder $q) => $q->where('status', GrantStatus::Running->value));
+        $lease = $this->db->transaction(static fn(): ?Lease => Lease::take($part, ProvisioningService::holdSeconds($server), static fn(Builder $q) => $q->where('status', GrantStatus::Running->value)), Ledger::ATTEMPTS);
+        $left = new GrantTurn();
 
         return $lease !== null && $lease->work(
             $until,
-            next: fn(): ?Subscription => self::candidates($part->grant, $part->server_id)->where('id', '>', $part->last_subscription_id)->with('server')->oldest('id')->first(),
-            step: fn(Subscription $subscription): bool => $this->give($part, $subscription, $lease),
-            finish: fn(): bool => $this->finish($part, $lease),
+            next: fn(): ?GrantShare => self::next($part, $left) ?? ($left->leftNothing() && $this->joined($part, $lease) ? self::next($part, $left) : null),
+            step: fn(GrantShare $share): bool => $this->give($part, $share, $lease, $left),
+            finish: fn(): bool => $left->leftNothing() && $this->finish($part, $lease),
         );
     }
 
@@ -312,6 +345,7 @@ final class Grants
             'granted' => $sum('granted'),
             'skipped' => $sum('skipped'),
             'failed' => $sum('failed'),
+            'moved' => $sum('moved'),
             'parts' => $parts->map(static fn(GrantPart $part): array => [
                 'id' => $part->id,
                 'server' => ['id' => $part->server_id, 'name' => $part->server->name ?? ''],
@@ -348,33 +382,117 @@ final class Grants
     }
 
     /**
-     * Work on each part in turn until `$until`.
+     * Write the new grant's services down, each once, in a part for the server it is on — those of `$serverIds` alone.
+     * One statement reads them all, so one moving meanwhile is in one part. False when there is none.
+     *
+     * @param list<int> $serverIds
+     */
+    private function divide(Grant $grant, array $serverIds): bool
+    {
+        $services = static fn(): Builder => self::audienceOf($grant)->whereIn('server_id', $serverIds);
+        foreach ($services()->distinct()->orderBy('server_id')->pluck('server_id') as $serverId) {
+            $grant->parts()->create(['server_id' => (int) $serverId, 'status' => GrantStatus::Running]);
+        }
+        $parts = $grant->parts()->pluck('id', 'server_id')->all();
+        if ($parts === []) {
+            return false;
+        }
+
+        $its = GrantPart::query()->select('id')->where('grant_id', $grant->id)->whereColumn('grant_parts.server_id', 'subscriptions.server_id');
+        $this->db->table('grant_shares')->insertUsing(
+            ['grant_id', 'grant_part_id', 'subscription_id'],
+            $services()->toBase()->whereIn('server_id', array_keys($parts))->selectRaw('? AS grant_id', [$grant->id])->selectSub($its->toBase(), 'grant_part_id')->addSelect('subscriptions.id'),
+        );
+        $totals = GrantShare::query()->toBase()->where('grant_id', $grant->id)->groupBy('grant_part_id')->selectRaw('grant_part_id, COUNT(*) AS services')->pluck('services', 'grant_part_id');
+        foreach ($totals as $part => $total) {
+            GrantPart::query()->whereKey($part)->update(['total' => (int) $total]);
+        }
+
+        return true;
+    }
+
+    /**
+     * Work on each part in turn until `$until`. One that breaks is logged and stops no other.
      *
      * @param iterable<GrantPart> $parts
      */
     private function work(iterable $parts, float $until): void
     {
         foreach ($parts as $part) {
-            if (microtime(true) >= $until) {
+            if (Budget::now() >= $until) {
                 return;
             }
-            $this->process($part, $until);
+            try {
+                $this->process($part, $until);
+            } catch (\Throwable $e) {
+                $this->logger->error('Grant {id} broke on server {server}: {message}', ['id' => $part->grant_id, 'server' => $part->server_id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
         }
     }
 
     /**
-     * The next service's turn: its share given (and the customer told, if the grant says so), or passed by. False when
-     * this call must stop: the panel is out of reach or the service busy (the part waits at this service), or the part
-     * is no longer this call's (stopped, or taken over after its lease ran out).
+     * As the part runs out of services: those on its server that came into the grant's audience since it was issued — a
+     * customer put in the group, a service switched on again —, written down with it and counted in its total. One read a
+     * part, by what no share of the grant names yet. Not for a grant to one server, whose audience is who was on it then:
+     * a service on it now and not named was moved there. True when there are any.
      */
-    private function give(GrantPart $part, Subscription $subscription, Lease $lease): bool
+    private function joined(GrantPart $part, Lease $lease): bool
     {
-        $server = $subscription->server;
-        if ($server->isBackingOff()) {
-            return $this->wait($part, $lease, (string) $server->last_error);
+        if ($part->grant->audience === GrantAudience::Server) {
+            return false;
+        }
+
+        return $this->db->transaction(function () use ($part, $lease): bool {
+            if (!$lease->renew()) {
+                return false;
+            }
+            $new = $this->db->table('grant_shares')->insertOrIgnoreUsing(
+                ['grant_id', 'grant_part_id', 'subscription_id'],
+                self::audienceOf($part->grant)->where('server_id', $part->server_id)
+                    ->whereNotIn('id', GrantShare::query()->select('subscription_id')->where('grant_id', $part->grant_id))
+                    ->toBase()->selectRaw('?, ?', [$part->grant_id, $part->id])->addSelect('id'),
+            );
+            if ($new > 0) {
+                GrantPart::query()->whereKey($part->id)->increment('total', $new);
+            }
+
+            return $new > 0;
+        }, Ledger::ATTEMPTS);
+    }
+
+    /** The part's next service to come to, in the order they were made, but those this turn leaves for a later one. */
+    private static function next(GrantPart $part, GrantTurn $left): ?GrantShare
+    {
+        return GrantShare::toCome($part)
+            ->when($left->services !== [], static fn(Builder $shares) => $shares->whereNotIn('subscription_id', $left->services))
+            ->when($left->servers !== [], static fn(Builder $shares) => $shares->whereNotIn('subscription_id', Subscription::acrossShops()->select('id')->whereIn('server_id', $left->servers)))
+            ->oldest('subscription_id')
+            ->first();
+    }
+
+    /**
+     * The next service's turn, on the server it is on now: its share given (and the customer told, if the grant says so),
+     * passed by, or left for a later turn — its panel out of reach, or another change at it. False when this call must
+     * stop: the part is no longer this call's (stopped, or taken over after its lease ran out).
+     */
+    private function give(GrantPart $part, GrantShare $share, Lease $lease, GrantTurn $left): bool
+    {
+        $subscription = self::audienceOf($part->grant)->with('server')->find($share->subscription_id);
+        if ($subscription === null) {
+            // Ended, switched off or gone since, by the shop's own copy — or no longer in the audience.
+            return $this->passBy($part, $share, $lease, $left, 'skipped');
+        }
+        // The panels its turn asks: its server's, and first that of a move of it cut short, which is finished before anything.
+        foreach (array_filter([self::movingTo($subscription), $subscription->server]) as $server) {
+            if (!$server->isBackingOff() && !$this->providers->has($server->driver)) {
+                $this->health->record($server, ServerReadiness::NO_CONNECTOR);
+            }
+            if ($server->isBackingOff()) {
+                return $this->outOfReach($part, $subscription, $lease, $left, $server, (string) $server->last_error);
+            }
         }
         // Renewed before the read: a worker at it keeps the part.
-        if (!$lease->renew()) {
+        if (!$this->db->transaction(static fn(): bool => $lease->renew(), Ledger::ATTEMPTS)) {
             return false;
         }
 
@@ -382,58 +500,303 @@ final class Grants
             $client = $this->provisioning->inspect($subscription);
         } catch (ProviderException $e) {
             return $e->unavailable()
-                ? $this->wait($part, $lease, ProviderErrorPresenter::describe($e))
-                : $lease->increment('failed', ['last_subscription_id' => $subscription->id, 'waiting_reason' => null, 'last_failure' => $this->failure($part, $subscription, $e)]);
+                ? $this->outOfReach($part, $subscription, $lease, $left, self::silentOne($subscription), ProviderErrorPresenter::describe($e))
+                : $this->passBy($part, $share, $lease, $left, 'failed', $this->failure($part, $subscription, $e));
+        } catch (\Throwable $e) {
+            if ($e instanceof ModelNotFoundException) {
+                return $this->passBy($part, $share, $lease, $left, 'skipped');
+            }
+            // The shop's own failure about this one: named for the owner, and the others go on.
+            $this->logger->error('Grant {id} could not read subscription {subscription}: {message}', ['id' => $part->grant_id, 'subscription' => $subscription->id, 'message' => $e->getMessage(), 'exception' => $e]);
+
+            return $this->passBy($part, $share, $lease, $left, 'failed', $this->failure($part, $subscription, null, self::NOT_GIVEN));
         }
 
-        $share = $client !== null ? $this->share($part->grant, $subscription, $client) : null;
-        if ($share === null) {
-            return $lease->increment('skipped', ['last_subscription_id' => $subscription->id, 'waiting_reason' => null]);
+        $gives = $client !== null ? $this->share($part->grant, $subscription, $client) : null;
+        if ($gives === null) {
+            return self::isChanging($subscription, $client) ? $this->busy($subscription, $lease, $left) : $this->passBy($part, $share, $lease, $left, 'skipped');
         }
 
-        // Claimed before the panel is touched: whatever happens next, it is never given twice.
-        $previous = $part->last_subscription_id;
-        if (!$lease->write(['last_subscription_id' => $subscription->id, 'waiting_reason' => null])) {
+        // Claimed, and kept as a gift on its way, before the panel is touched: whatever happens next, it is never given
+        // twice, and one its process died on is counted by settle().
+        [$days, $bytes] = $gives;
+        $elsewhere = $subscription->server_id !== $part->server_id;
+        $gift = new GiftFor(GiftFor::GRANT, $part->id, static function () use ($part): void {
+            GrantPart::query()->whereKey($part->id)->increment('granted');
+        }, ['days' => $days, 'bytes' => $bytes]);
+        $claimed = $this->db->transaction(function () use ($part, $share, $lease, $left, $elsewhere, $subscription, $gift): bool {
+            if (!self::claim($part, $share, $lease, $left, $elsewhere)) {
+                return false;
+            }
+            $this->gifts->begin($subscription, $gift);
+
+            return true;
+        }, Ledger::ATTEMPTS);
+        if (!$claimed) {
             return false;
         }
 
-        [$days, $bytes] = $share;
         try {
-            $this->provisioning->grant($subscription, $days, $bytes);
+            $counted = $this->provisioning->grant($subscription, $days, $bytes, $gift);
+        } catch (GiftUnsureException $e) {
+            // The panel may have taken it: counted failed and not retried — the service must not be given twice —, until
+            // settle() finds it there or not. Days a package panel may have sold the shop cannot be looked for.
+            $why = $this->failure($part, $subscription, $e->looks ? $e->getPrevious() : null, $e->looks ? self::MAYBE_GIVEN : ProvisioningService::PACKAGE_MAYBE_BOUGHT);
+            $this->count($part, $subscription, 'failed', $why, $e->looks);
+
+            return true;
         } catch (ServiceBusyException) {
             // Another change of the service is under way: back to it on the next turn.
-            $lease->move('last_subscription_id', $subscription->id, $previous);
+            $this->backTo($part, $share, $subscription, $elsewhere);
 
-            return false;
+            return $this->busy($subscription, $lease, $left);
         } catch (NotFoundException|ModelNotFoundException|TermTooLongException) {
             // Gone from the panel, or from the shop, since it was read — or moved on since so far that the days would end
             // it past the last day the shop keeps.
-            GrantPart::query()->whereKey($part->id)->increment('skipped');
+            $this->count($part, $subscription, 'skipped');
 
             return true;
         } catch (ProviderException $e) {
-            // A failure that may have come after the panel took the update (ProviderException::mayHaveBeenDone(): a
-            // timeout, a connection cut mid-way, a proxy's 5xx page) is counted, not retried: the service must not be
-            // given twice — on a package panel, days it may have sold the shop. So is a refusal: asking again would not
-            // change it.
-            if ($e->mayHaveBeenDone() || !$e->unavailable()) {
-                GrantPart::query()->whereKey($part->id)->increment('failed', 1, ['last_failure' => $this->failure($part, $subscription, $e, given: true)]);
+            // Refused: counted, not retried, since asking again would not change it.
+            if (!$e->unavailable()) {
+                $this->count($part, $subscription, 'failed', $this->failure($part, $subscription, $e));
 
                 return true;
             }
 
             // The update never reached the panel: back to this service once it answers.
-            $lease->move('last_subscription_id', $subscription->id, $previous);
+            $this->backTo($part, $share, $subscription, $elsewhere);
 
-            return $this->wait($part, $lease, ProviderErrorPresenter::describe($e));
+            return $this->outOfReach($part, $subscription, $lease, $left, self::silentOne($subscription), ProviderErrorPresenter::describe($e));
+        } catch (\Throwable $e) {
+            // The shop's own failure, and nothing was sent (ProvisioningService::grant()).
+            $this->logger->error('Grant {id} broke at subscription {subscription}: {message}', ['id' => $part->grant_id, 'subscription' => $subscription->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            $this->count($part, $subscription, 'failed', $this->failure($part, $subscription, null, self::NOT_GIVEN));
+
+            return true;
         }
 
-        GrantPart::query()->whereKey($part->id)->increment('granted');
-        if ($part->grant->notify) {
+        // Settled while this process stalled: counted, and its customer told, by who settled it.
+        if ($counted && $part->grant->notify) {
             $this->notifier->serviceGranted($subscription, $days, $bytes, $part->grant->reason);
         }
 
         return true;
+    }
+
+    /**
+     * The claimed service was given nothing that is known of: counted, with why it failed, and no longer kept as a gift on
+     * its way — or kept (`$unsure`) with that, for settle() to put right. One kept no more was counted already: recorded as
+     * given, or settled while this process stalled.
+     *
+     * @param 'failed'|'skipped' $as
+     */
+    private function count(GrantPart $part, Subscription $subscription, string $as, ?string $why = null, bool $unsure = false): void
+    {
+        $this->db->transaction(function () use ($part, $subscription, $as, $why, $unsure): void {
+            $row = GrantPart::query()->whereKey($part->id)->lockForUpdate()->first();
+            $kept = $this->gifts->find($subscription->id, GiftFor::GRANT, $part->id);
+            if ($kept === null) {
+                return;
+            }
+            $row?->newQuery()->whereKey($row->id)->increment($as, 1, $why === null ? [] : ['last_failure' => $why]);
+            if ($unsure) {
+                $this->gifts->note($kept, ['counted' => (string) $why]);
+            } else {
+                $this->gifts->forget($kept);
+            }
+        }, Ledger::ATTEMPTS);
+    }
+
+    /**
+     * The service's turn has come: written on its share, in the caller's transaction, while the part is this call's.
+     * `$elsewhere`: it is on another server than the part's. False when the part, or the service, is another's by now.
+     */
+    private static function claim(GrantPart $part, GrantShare $share, Lease $lease, GrantTurn $left, bool $elsewhere): bool
+    {
+        if (!$lease->write(['waiting_reason' => $left->reason]) || GrantShare::toCome($part)->whereKey($share->id)->update(['reached_at' => now()]) !== 1) {
+            return false;
+        }
+        if ($elsewhere) {
+            GrantPart::query()->whereKey($part->id)->increment('moved');
+        }
+
+        return true;
+    }
+
+    /**
+     * The service's turn came to nothing before its panel was sent anything: claimed and counted at once. False as
+     * claim() is.
+     *
+     * @param 'failed'|'skipped' $as
+     */
+    private function passBy(GrantPart $part, GrantShare $share, Lease $lease, GrantTurn $left, string $as, ?string $why = null): bool
+    {
+        $elsewhere = Subscription::acrossShops()->whereKey($share->subscription_id)->where('server_id', '!=', $part->server_id)->exists();
+
+        return $this->db->transaction(static function () use ($part, $share, $lease, $left, $as, $why, $elsewhere): bool {
+            if (!self::claim($part, $share, $lease, $left, $elsewhere)) {
+                return false;
+            }
+            GrantPart::query()->whereKey($part->id)->increment($as, 1, $why === null ? [] : ['last_failure' => $why]);
+
+            return true;
+        }, Ledger::ATTEMPTS);
+    }
+
+    /**
+     * Nothing was sent for the claimed service: its turn is still to come, whoever holds the part by now. In a part
+     * another worker saw through meanwhile no turn comes any more: it is counted failed, and named. One settled while this
+     * process stalled (its gift kept no more) was counted.
+     */
+    private function backTo(GrantPart $part, GrantShare $share, Subscription $subscription, bool $elsewhere): void
+    {
+        $back = $this->db->transaction(function () use ($part, $share, $subscription, $elsewhere): bool {
+            $row = GrantPart::query()->whereKey($part->id)->lockForUpdate()->first();
+            $kept = $this->gifts->find($subscription->id, GiftFor::GRANT, $part->id);
+            if ($row === null || $kept === null) {
+                return true;
+            }
+            if ($row->status === GrantStatus::Done) {
+                return false;
+            }
+            GrantShare::query()->whereKey($share->id)->update(['reached_at' => null]);
+            if ($elsewhere) {
+                $row->newQuery()->whereKey($row->id)->decrement('moved');
+            }
+            $this->gifts->forget($kept);
+
+            return true;
+        }, Ledger::ATTEMPTS);
+        if (!$back) {
+            $this->count($part, $subscription, 'failed', $this->failure($part, $subscription, null, self::NOT_GIVEN));
+        }
+    }
+
+    /** Another change is at the service: left for a later turn. False when the part is no longer this call's. */
+    private function busy(Subscription $subscription, Lease $lease, GrantTurn $left): bool
+    {
+        $left->services[] = $subscription->id;
+
+        return $lease->write(['waiting_reason' => $left->reason]);
+    }
+
+    /**
+     * A panel the service's turn asks is out of reach (`$down`): every service on that server waits for a later turn — or
+     * this one alone, when the panel is that of a server its move was cut short on its way to. The part says why, its own
+     * server first. False when the part is no longer this call's.
+     */
+    private function outOfReach(GrantPart $part, Subscription $subscription, Lease $lease, GrantTurn $left, Server $down, string $reason): bool
+    {
+        if ($down->id !== $subscription->server_id) {
+            $left->services[] = $subscription->id;
+            $reason = sprintf(self::MOVING_TO, $subscription->remote_name, $down->name, $reason);
+        } else {
+            $left->servers[] = $down->id;
+            $reason = $down->id === $part->server_id ? $reason : sprintf(self::ON_SERVER, $down->name, $reason);
+        }
+        if ($part->waiting_reason === null) {
+            $this->logger->warning('Grant {id} waits for the panel of server {server}: {reason}', ['id' => $part->grant_id, 'server' => $down->id, 'reason' => $reason]);
+        }
+        if ($left->reason === null || $down->id === $part->server_id) {
+            $left->reason = Text::fit($reason, self::TEXT_MAX);
+        }
+
+        return $lease->write(['waiting_reason' => $left->reason]);
+    }
+
+    /** The panel that failed the service's turn: the one its move was cut short on its way to while that one is down, else its own server's. */
+    private static function silentOne(Subscription $subscription): Server
+    {
+        $target = self::movingTo($subscription);
+
+        return $target?->last_error !== null ? $target : $subscription->server;
+    }
+
+    /** The server a move of the service cut short was to, which every change of it asks first; null for any other service. */
+    private static function movingTo(Subscription $subscription): ?Server
+    {
+        $move = KeptMove::of($subscription->moving);
+
+        return $move === null ? null : Server::query()->find($move->server);
+    }
+
+    /**
+     * Whether what the panel said of the service (`$client`, null: it has none) may be only a change half way: one holds
+     * it at this moment — moving it, its old client gone and the new one not recorded —, or did as it was read.
+     */
+    private static function isChanging(Subscription $subscription, ?ClientInfo $client): bool
+    {
+        $now = Subscription::acrossShops()->find($subscription->id);
+
+        return $now !== null && ($now->leased_until?->isFuture() === true || ($client === null && $now->status !== SubscriptionStatus::Deleted));
+    }
+
+    /**
+     * Settle the services a grant could not say were given, or whose process died with one in hand, until `$until`: each
+     * is looked for on its panel (ProvisioningService::fateOf()) and counted for what it is — given, its customer told, or
+     * failed and named, never given anew: what kept it from being given may keep the next, and the owner has its name. A
+     * panel that does not answer is asked again later.
+     */
+    public function settle(float $until): void
+    {
+        foreach ($this->gifts->due([GiftFor::GRANT]) as $kept) {
+            if (Budget::now() >= $until) {
+                return;
+            }
+            try {
+                $this->settled($kept);
+            } catch (ProviderException|ServiceBusyException $e) {
+                $this->logger->info('Whether grant part {part} was given to subscription {subscription} is not known yet: {message}', ['part' => $kept->id, 'subscription' => $kept->service, 'message' => $e->getMessage()]);
+            } catch (\Throwable $e) {
+                $this->logger->error('Grant part {part} could not be settled for subscription {subscription}: {message}', ['part' => $kept->id, 'subscription' => $kept->service, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
+        }
+    }
+
+    /** @throws ProviderException|ServiceBusyException */
+    private function settled(KeptGift $kept): void
+    {
+        $part = GrantPart::query()->with('grant')->find($kept->id);
+        $subscription = Subscription::acrossShops()->with(['server', 'user', 'plan'])->find($kept->service);
+        if ($part === null || $subscription === null) {
+            // The server was deleted with its parts, or the service: nobody is left to be given or told.
+            $this->db->transaction(function () use ($part, $kept): void {
+                $now = $this->gifts->take($kept);
+                if ($now !== null && !$now->is('counted')) {
+                    $part?->newQuery()->whereKey($part->id)->increment('skipped');
+                }
+            }, Ledger::ATTEMPTS);
+
+            return;
+        }
+        if ($subscription->server->isBackingOff()) {
+            return;
+        }
+
+        $given = $this->provisioning->fateOf($subscription, $kept);
+        $why = $given === true ? null : $this->failure($part, $subscription, null, $given === null ? ProvisioningService::PACKAGE_MAYBE_BOUGHT : self::NOT_GIVEN);
+        // Whoever takes the kept gift counts it and tells its customer, by what it holds now: its worker, awake again, or
+        // another run may have come first.
+        $mine = $this->db->transaction(function () use ($part, $kept, $given, $why): bool {
+            $row = GrantPart::query()->whereKey($part->id)->lockForUpdate()->firstOrFail();
+            $now = $this->gifts->take($kept);
+            if ($now === null) {
+                return false;
+            }
+            $counted = $now->text('counted');
+            $row->forceFill([
+                'granted' => $row->granted + ($given === true ? 1 : 0),
+                'failed' => $row->failed + ($given === true ? 0 : 1) - ($counted === '' ? 0 : 1),
+                // Said as the latest failure still: put right with it. A later one stays.
+                'last_failure' => $counted === '' ? $why ?? $row->last_failure : ($row->last_failure === $counted ? $why : $row->last_failure),
+            ])->save();
+
+            return true;
+        }, Ledger::ATTEMPTS);
+        if ($mine && $given === true && $part->grant->notify) {
+            $this->notifier->serviceGranted($subscription->refresh(), $kept->number('days'), $kept->number('bytes'), $part->grant->reason);
+        }
     }
 
     /**
@@ -446,7 +809,7 @@ final class Grants
      */
     private function share(Grant $grant, Subscription $subscription, ClientInfo $client): ?array
     {
-        if (!$subscription->isActive() || !$client->enabled || ($subscription->awaitsFirstUse() && !$grant->include_unstarted)) {
+        if (!$subscription->isActive() || $subscription->isMetered() || !$client->enabled || ($subscription->awaitsFirstUse() && !$grant->include_unstarted)) {
             return null;
         }
         $takes = $this->takes($subscription->server);
@@ -516,27 +879,26 @@ final class Grants
     }
 
     /**
-     * The services (every bot's) the grant may reach on the server: active, existing when it was issued, in its audience.
+     * The services (every bot's) in the grant's audience as it is now that existed when it was issued, on any server.
      * Whether each one is running is the panel's to say when its turn comes (share()).
      *
      * @return Builder<Subscription>
      */
-    private static function candidates(Grant $grant, int $serverId): Builder
+    private static function audienceOf(Grant $grant): Builder
     {
-        return self::forAudience(self::services(), $grant->audience, $grant->customer_group_id)
-            ->where('server_id', $serverId)
-            ->where('id', '<=', $grant->upto_subscription_id);
+        return self::forAudience(self::services(), $grant->audience, $grant->customer_group_id)->where('id', '<=', $grant->upto_subscription_id);
     }
 
     /**
      * The services a grant is for, every bot's: the active ones that are no free test (a test is removed once it ends,
-     * and days given would make it a service).
+     * and days given would make it a service) nor paid by the wallet as they are used (no term nor quota to take it) —
+     * counted in no reach either.
      *
      * @return Builder<Subscription>
      */
     private static function services(): Builder
     {
-        return Subscription::active(Subscription::acrossShops())->where('is_test', false);
+        return Subscription::active(Subscription::acrossShops())->where('is_test', false)->where('metered', false);
     }
 
     /**
@@ -629,29 +991,23 @@ final class Grants
         };
     }
 
-    /** The panel is out of reach: the part waits at this service with the reason, and this call stops. */
-    private function wait(GrantPart $part, Lease $lease, string $reason): bool
-    {
-        if ($part->waiting_reason === null) {
-            $this->logger->warning('Grant {id} waits for the panel of server {server}: {reason}', ['id' => $part->grant_id, 'server' => $part->server_id, 'reason' => $reason]);
-        }
-        $lease->write(['waiting_reason' => Text::fit($reason, self::TEXT_MAX)]);
-
-        return false;
-    }
-
-    /** The part has been through every service on its server: done. */
+    /**
+     * The part has been through every one of its services: done — unless one came back to it at this very moment
+     * (backTo(), of a worker that had lost it), asked with the part's row held.
+     */
     private function finish(GrantPart $part, Lease $lease): bool
     {
-        $done = $lease->finish(['status' => GrantStatus::Done, 'finished_at' => now(), 'waiting_reason' => null]);
+        $done = $this->db->transaction(static fn(): bool => $lease->renew() && GrantShare::toCome($part)->doesntExist()
+            && $lease->finish(['status' => GrantStatus::Done, 'finished_at' => now(), 'waiting_reason' => null]), Ledger::ATTEMPTS);
         if ($done) {
             $part->refresh();
-            $this->logger->info('Grant {id} finished on server {server}: {granted} given, {skipped} passed by, {failed} failed', [
+            $this->logger->info('Grant {id} finished on server {server}: {granted} given, {skipped} passed by, {failed} failed, {moved} of them on another server by then', [
                 'id' => $part->grant_id,
                 'server' => $part->server_id,
                 'granted' => $part->granted,
                 'skipped' => $part->skipped,
                 'failed' => $part->failed,
+                'moved' => $part->moved,
             ]);
         }
 
@@ -669,15 +1025,18 @@ final class Grants
     }
 
     /**
-     * A service the panel refused, for the owner: its name on the panel and why — logged too. Days `$given` to a panel
-     * that sells packages whose answer was lost may be there, bought: ProvisioningService::PACKAGE_MAYBE_BOUGHT says so.
+     * A service that was not given, or may not have been, for the owner: its name on the panel, its server when it is not
+     * the part's, and why — what failed, with
+     * `$more` after it, or `$more` alone — logged too.
      */
-    private function failure(GrantPart $part, Subscription $subscription, ProviderException $e, bool $given = false): string
+    private function failure(GrantPart $part, Subscription $subscription, ?\Throwable $e, string $more = ''): string
     {
-        $this->logger->warning('Grant {id} could not give to subscription {subscription}: {message}', ['id' => $part->grant_id, 'subscription' => $subscription->id, 'message' => $e->getMessage()]);
-        $why = $given && $e->mayHaveBeenDone() && $this->providers->sellsPackages($subscription->server) ? ProvisioningService::PACKAGE_MAYBE_BOUGHT : ProviderErrorPresenter::describe($e);
+        $why = trim(($e instanceof ProviderException ? ProviderErrorPresenter::describe($e) : '') . ' ' . $more);
+        $this->logger->warning('Grant {id} could not give to subscription {subscription}: {message}', ['id' => $part->grant_id, 'subscription' => $subscription->id, 'message' => $e?->getMessage() ?? $why]);
 
-        return Text::fit("سرویس {$subscription->remote_name}: {$why}", self::TEXT_MAX);
+        $elsewhere = $subscription->server_id !== $part->server_id ? " روی سرور «{$subscription->server->name}»" : '';
+
+        return Text::fit("سرویس {$subscription->remote_name}{$elsewhere}: {$why}", self::TEXT_MAX);
     }
 
     /**
@@ -699,7 +1058,7 @@ final class Grants
     /**
      * How far a part got, as the screens present it.
      *
-     * @return array{status: string, total: int, granted: int, skipped: int, failed: int, waiting_reason: string|null, last_failure: string|null}
+     * @return array{status: string, total: int, granted: int, skipped: int, failed: int, moved: int, waiting_reason: string|null, last_failure: string|null}
      */
     private static function progress(GrantPart $part): array
     {
@@ -709,6 +1068,7 @@ final class Grants
             'granted' => $part->granted,
             'skipped' => $part->skipped,
             'failed' => $part->failed,
+            'moved' => $part->moved,
             'waiting_reason' => $part->waiting_reason,
             'last_failure' => $part->last_failure,
         ];

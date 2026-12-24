@@ -22,7 +22,11 @@ use App\Modules\Payments\Services\MethodAccess;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Telegram\Handlers\AgencyHandler;
+use App\Modules\Telegram\Handlers\CustomServiceHandler;
+use App\Modules\Telegram\Handlers\ExtrasHandler;
+use App\Modules\Telegram\Handlers\RenewalHandler;
 use App\Modules\Telegram\Handlers\TopUpHandler;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Update\CallbackData;
@@ -302,6 +306,51 @@ final class PaymentAccessBotTest extends BotTestCase
         $this->rule($this->card, $agent, MethodRule::Allow);
         $this->send($this->tap(CallbackData::build(AgencyHandler::checkoutCallback(50), $this->card->id), 6161));
         self::assertSame([OrderType::Traffic, $this->card->id], [Order::query()->sole()->type, Payment::query()->sole()->payment_method_id]);
+    }
+
+    public function testARenewalAnExtraAndABuiltServiceRefuseABlockedCustomerInAPopupAndTakeOneAllowed(): void
+    {
+        $this->extrasOnSale();
+        $this->customServicesOn([$this->server]);
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
+        $this->card->forceFill(['enabled' => false])->save();
+        $checkouts = [
+            'a renewal' => [RenewalHandler::checkoutCallback($service->id), OrderType::Renewal],
+            'an extra' => [ExtrasHandler::checkoutCallback($service->id, ExtraKind::Traffic, 10), OrderType::ExtraTraffic],
+            'a built service' => [CustomServiceHandler::checkoutCallback(10, 30, $this->server->id), OrderType::Purchase],
+        ];
+        foreach ($checkouts as $what => [$checkout, $type]) {
+            // On their allow list when the checkout is drawn, on the block list when they pay.
+            $this->rule($this->card, $this->ali, MethodRule::Allow);
+            $this->send($this->tap($checkout));
+            $pay = $this->payWith($this->card);
+            $this->rule($this->card, $this->ali, MethodRule::Block);
+            $orders = Order::query()->count();
+
+            $this->send($this->tap($pay));
+            self::assertSame(self::text(BotText::CheckoutMethodBlocked), $this->popup(), $what);
+            self::assertSame($orders, Order::query()->count(), "{$what}: nothing ordered");
+            self::assertNotContains($pay, $this->offered(), "{$what}: the checkout again, without it");
+
+            $this->rule($this->card, $this->ali, MethodRule::Allow);
+            $this->send($this->tap($pay));
+            self::assertSame([$type, $this->card->id], [Order::query()->latest('id')->firstOrFail()->type, Payment::query()->latest('id')->firstOrFail()->payment_method_id], $what);
+        }
+        self::assertSame('500000.00', $this->ali->balance());
+    }
+
+    /** What the checkout's button that pays with `$method` sends. */
+    private function payWith(PaymentMethod $method): string
+    {
+        foreach ($this->inlineKeyboard($this->buttonsCall()) as $row) {
+            foreach ($row as $button) {
+                if (str_contains((string) $button['text'], $method->label)) {
+                    return (string) $button['callback_data'];
+                }
+            }
+        }
+
+        self::fail("«{$method->label}» was not offered.");
     }
 
     /** The customer's account made `$days` days ago. */

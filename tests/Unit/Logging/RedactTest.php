@@ -6,8 +6,11 @@ namespace Tests\Unit\Logging;
 
 use App\Core\Logging\Redact;
 use App\Core\Logging\RedactingLineFormatter;
+use App\Core\Logging\StatementProcessor;
+use Illuminate\Database\QueryException;
 use Monolog\Level;
 use Monolog\LogRecord;
+use Monolog\Processor\PsrLogMessageProcessor;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -45,6 +48,7 @@ final class RedactTest extends TestCase
             Redact::text('The gateway is out of reach: cURL error 28 for https://api.gateway.example/v1/operations/5ee0?api_key=Sk_9f8e-7d6c5b4a (timeout)'),
         );
         self::assertSame('GET /x?a=1&token=***&b=2', Redact::text('GET /x?a=1&token=abc123&b=2'));
+        self::assertSame('GET /x?access_token=***&client-secret=***&x.api_key=***&password=***', Redact::text('GET /x?access_token=a1&client-secret=b2&x.api_key=c3&password=d4'), 'a longer name that ends in one');
         self::assertSame('GET /x?keys=1&monkey=2', Redact::text('GET /x?keys=1&monkey=2'), 'only a key of that name');
     }
 
@@ -55,11 +59,50 @@ final class RedactTest extends TestCase
         self::assertSame('GET https://panel.example.com/a@b and mail@example.com', Redact::text('GET https://panel.example.com/a@b and mail@example.com'), 'an @ after the host, or in an address of mail, is no login');
     }
 
+    public function testTheValuesOfAStatementTheDatabaseRefusedAreTakenOut(): void
+    {
+        $refused = self::refused('update `amo_subscriptions` set `subscription_url` = ?, `label` = ? where `id` = ?', ['https://panel.example/sub/s3cret', "it's) from `x` (", 7]);
+
+        $said = 'SQLSTATE[22001]: Data too long for column \'label\' (Connection: mysql, Host: 127.0.0.1, Port: 3306, Database: shop; ';
+        self::assertSame($said . 'update amo_subscriptions, values left out)', Redact::text($refused->getMessage()));
+        self::assertSame($said . 'insert amo_users, values left out)', Redact::text(self::refused('insert into `amo_users` (`email`) values (?)', ['ali@example.com'])->getMessage()));
+        self::assertSame($said . 'select amo_users, values left out)', Redact::text(self::refused('select * from "amo_users" where "email" = ?', ['ali@example.com'])->getMessage()));
+        $table = self::refused('alter table `amo_users` add `x` int', [])->getMessage();
+        self::assertSame($table, Redact::text($table), 'what an upgrade stopped at has no value in it');
+    }
+
+    /** The exception by its message, its class, its file and its trace; what is said after the message is not lost. */
+    public function testARefusedStatementsValuesReachNoLogLine(): void
+    {
+        $refused = self::refused('update `amo_subscriptions` set `subscription_url` = ? where `id` = ?', ['https://panel.example/sub/s3cret', 7]);
+        $record = new LogRecord(new \DateTimeImmutable(), 'app', Level::Error, 'Subscription {id} was not moved: {message}; it is finished later', ['id' => 7, 'message' => $refused->getMessage(), 'exception' => new \RuntimeException('wrapped', 0, $refused)]);
+
+        $line = (new RedactingLineFormatter(null, null, true, true, true))->format((new PsrLogMessageProcessor())((new StatementProcessor())($record)));
+
+        self::assertStringNotContainsString('s3cret', $line);
+        self::assertStringContainsString('; update amo_subscriptions, values left out); it is finished later', $line);
+        self::assertStringContainsString('RedactTest.php:', $line, 'where it was thrown stays');
+        self::assertStringContainsString('#0 ', $line);
+    }
+
+    /** @param list<int|string> $values */
+    private static function refused(string $sql, array $values): QueryException
+    {
+        return new QueryException('mysql', $sql, $values, new \PDOException('SQLSTATE[22001]: Data too long for column \'label\''), ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 3306, 'database' => 'shop']);
+    }
+
     public function testOrdinaryTextStays(): void
     {
         $text = 'Sync of server 3 at 2026-10-05 20:44:25 took 12:30 minutes; order #42 paid.';
 
         self::assertSame($text, Redact::text($text));
+    }
+
+    public function testControlCodesAViewerActsOnNeverReachALine(): void
+    {
+        $record = new LogRecord(new \DateTimeImmutable(), 'app', Level::Info, "a\e[31mb\u{009B}31mc\u{0085}d\u{202E}e «سلام» é");
+
+        self::assertStringContainsString('a?[31mb?31mc?d?e «سلام» é', (new RedactingLineFormatter(null, null, true, true, true))->format($record));
     }
 
     public function testTheLogLineIsRedactedWholeExceptionsIncluded(): void

@@ -12,9 +12,10 @@ use App\Support\Validation;
 
 /**
  * What the owner decided an import brings (imports.choices): for each of the other bot's panels, the shop's server its
- * services are found on (`server`, never one that sells fixed packages), a new server it is added as (`add`, only a panel the shop can add), or nothing
- * (`skip`) — a panel no connector of the shop speaks to can only be skipped —, and a switch for each kind of thing
- * (TOGGLES, each with its default; the tests only with the services, the plans switched on only with the plans).
+ * services are found on (`server`, never one that sells fixed packages), a new server it is added as (`add`, only a
+ * panel the shop can add), or nothing (`skip`) — a panel no connector of the shop speaks to can only be skipped —, and a
+ * switch for each kind of thing (TOGGLES, each with its default; the tests only with the services, the plans switched on
+ * only with the plans).
  * Checked against the import's survey and the shop's servers, every refusal at once.
  */
 final class Choices
@@ -48,10 +49,11 @@ final class Choices
         'emojis' => true,
     ];
 
-    private const UNREADABLE = 'انتخاب‌ها خوانده نشد؛ صفحه را دوباره باز کنید.';
+    /** Choices, or their panels, that are no object: nothing a screen sends. */
+    public const UNREADABLE = 'انتخاب‌ها خوانده نشد؛ صفحه را دوباره باز کنید.';
     private const UNKNOWN_PANEL = 'این پنل در داده‌های ربات قبلی نیست؛ صفحه را دوباره باز کنید.';
-    private const CHOOSE = 'برای سرویس‌های این پنل انتخاب کنید: یکی از سرورهای فروشگاه، افزودن به‌عنوان سرور تازه، یا منتقل نشود.';
-    private const NO_CONNECTOR = 'فروشگاه کانکتوری برای این پنل ندارد؛ سرویس‌هایش فقط منتقل نمی‌شود.';
+    private const CHOOSE = 'برای سرویس‌های این پنل انتخاب کنید: یکی از سرورهای فروشگاه، «افزودن به‌عنوان سرور تازه» یا «منتقل نشود».';
+    private const NO_CONNECTOR = 'فروشگاه کانکتوری برای این پنل ندارد؛ فقط می‌توانید «منتقل نشود» را انتخاب کنید.';
     private const NOT_ADDABLE = 'این پنل را نمی‌شود به‌عنوان سرور تازه اضافه کرد؛ یکی از سرورهای فروشگاه را انتخاب کنید یا «منتقل نشود».';
     private const NO_SERVER = 'سرور انتخاب‌شده دیگر نیست؛ سرور دیگری انتخاب کنید یا «منتقل نشود».';
     private const OTHER_CONNECTOR = 'این سرور با کانکتور دیگری کار می‌کند؛ سروری از نوع همین پنل انتخاب کنید.';
@@ -88,15 +90,13 @@ final class Choices
      * without services, or without a connector, left out is skipped. A switch left out takes its default; one that is no
      * boolean is refused.
      *
+     * @param array<array-key, mixed> $input
      * @param array<string, mixed> $survey
      * @param list<int> $packageServers
      * @throws ValidationException every refusal at once, under `choices.panels.<key>` and `choices.<switch>`
      */
-    public static function check(mixed $input, array $survey, array $packageServers = []): self
+    public static function check(array $input, array $survey, array $packageServers = []): self
     {
-        if (!is_array($input)) {
-            throw ValidationException::on('choices', self::UNREADABLE);
-        }
         $sent = $input['panels'] ?? [];
         if (!is_array($sent)) {
             throw ValidationException::on('choices.panels', self::UNREADABLE);

@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
 use App\Modules\Auth\Services\SessionPresenter;
+use App\Modules\Providers\Drivers\Custom\CustomWaiver;
 use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Catalog\TestServerScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -21,14 +23,14 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * One server (the panel's server page), its summary card: its state as a chip and its last check, its connector and
  * address (to copy), its inbounds for sale and active services, its connection's facts in its connector's words (the
  * way in, what its customers get («تحویل سرویس»), the subscription links — no matter on a server delivering configs
- * alone —, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it, what a
- * check just found (or its last error) under it —; then its actions: «🔌 بررسی اتصال» (the main one), the inbounds read
- * again from its panel, its inbounds for sale, its connection's form, its free test accounts, the days and traffic given
- * to its services, moving its services, and «🗑 حذف سرور» (red, asked first). A server whose panel has no inbounds
- * (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with nothing of inbounds to count, read or pick.
- * One whose panel sells fixed packages (ServerWords::sellsPackages()) counts, reads and lists its packages in their
- * place, says the shop's credit there as last read, and offers no test accounts nor moves — its grants only where its
- * panel adds days. The server opened is kept for its sections (ServerWords::current()).
+ * alone —, the SOCKS5 proxy, TLS, the timeout) — why nothing is sold on it now over it (or, for a «پنل سفارشی» sold
+ * without a full test run, that it is), what a check just found (or its last error) under it —; then its actions:
+ * «🔌 بررسی اتصال» (the main one), the inbounds read again from its panel, its inbounds for sale, its connection's form,
+ * its free test accounts, the days and traffic given to its services, moving its services, and «🗑 حذف سرور» (red, asked
+ * first). A server whose panel has no inbounds (ServerWords::soldWhole(), Hiddify's) says it is sold whole instead, with
+ * nothing of inbounds to count, read or pick. One whose panel sells fixed packages (ServerWords::sellsPackages()) counts,
+ * reads and lists its packages in their place, says the shop's credit there as last read, and offers no test accounts nor
+ * moves — its grants only where its panel adds days. The server opened is kept for its sections (ServerWords::current()).
  *
  * Actions: `check`, `sync` (the inbounds read again; an older button on a server sold whole only says so), `del` (asks),
  * `gone` (deletes).
@@ -36,6 +38,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 final class ServerScreen extends BaseScreen
 {
     public const ID = 'svv';
+
+    /** When a server may be deleted, last of the page's help. */
+    private const DELETE_HELP = '<b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.';
 
     public function __construct(private readonly SessionPresenter $shops) {}
 
@@ -78,8 +83,8 @@ final class ServerScreen extends BaseScreen
                 $answer = $admin->api->post("/servers/{$id}/inbounds/sync");
                 $inbounds = array_filter((array) ($answer['inbounds'] ?? []), is_array(...));
                 $admin->notice(ServerWords::sellsPackages($server)
-                    ? '✅ پکیج‌ها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' پکیج'
-                    : '✅ اینباندها از پنل خوانده شدند: ' . Fmt::plain(Fmt::number(count($inbounds))) . ' اینباند');
+                    ? '✅ پکیج‌ها از پنل خوانده شدند: ' . Fmt::number(count($inbounds)) . ' پکیج'
+                    : '✅ اینباندها از پنل خوانده شدند: ' . Fmt::number(count($inbounds)) . ' اینباند');
 
                 return $this->view($admin, (array) ($answer['server'] ?? []), self::probe($admin, $id));
             case 'del':
@@ -127,7 +132,7 @@ final class ServerScreen extends BaseScreen
         $id = (int) ($server['id'] ?? 0);
         $driver = ServerWords::driver($admin, (string) ($server['driver'] ?? ''));
         $whole = ServerWords::soldWhole($driver);
-        $form = is_array($server['form'] ?? null) ? $server['form'] : null;
+        $form = Json::object($server, 'form');
         $counts = Json::part($server, 'counts');
         $address = (string) ($server['base_url'] ?? '');
         $reason = is_string($server['unsellable_reason'] ?? null) ? $server['unsellable_reason'] : null;
@@ -136,6 +141,8 @@ final class ServerScreen extends BaseScreen
         $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) ($server['name'] ?? '')), Words::ROOT, Fmt::bare(ServersScreen::TITLE));
         if ($reason !== null) {
             $view->line('⚠️ فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: ' . Fmt::e($reason));
+        } elseif (is_array($server['sold_untried'] ?? null)) {
+            $view->line(self::untried($server['sold_untried']));
         }
 
         $view->card([
@@ -147,7 +154,7 @@ final class ServerScreen extends BaseScreen
             // The shop's credit on a package panel, in the panel's own words: every sale and renewal there spends it.
             'اعتبار پنل' => ServerWords::balance($server, $reason),
             'اشتراک‌های فعال' => $this->active($admin, $server),
-            'احراز هویت' => $form === null || !array_key_exists('auth_mode', $form) && !array_key_exists('username', $form) ? null : $this->wayIn($form, $driver),
+            'احراز هویت' => $form === null || (!array_key_exists('auth_mode', $form) && !array_key_exists('username', $form)) ? null : self::wayIn($form, $driver),
             'تحویل سرویس' => Fmt::e($delivery->label()),
             // A server delivering no link sells without them: whether its panel serves them is no matter.
             'لینک اشتراک' => match ($delivery->link() ? $server['serves_subscriptions'] ?? null : 'unneeded') {
@@ -166,7 +173,7 @@ final class ServerScreen extends BaseScreen
             $view->note(ServerWords::SOLD_WHOLE);
         }
         if ($packages) {
-            $view->note('پنل این سرور پکیج‌های ثابت می‌فروشد: هر پلن یکی از پکیج‌ها را می‌فروشد و تمدید همان پکیج را دوباره می‌خرد؛ هر خرید و تمدید از اعتبار فروشگاه در پنل کم می‌شود. حجم و کاربر اضافه، اکانت تست، سرویس دلخواه و انتقال سرویس به این سرور یا از آن نیست' . (ServerWords::addsDays($server) ? '.' : '؛ زمان هم به سرویس‌هایش اضافه نمی‌شود.'));
+            $view->note('پنل این سرور پکیج‌های ثابت می‌فروشد: هر پلن یکی از پکیج‌ها را می‌فروشد و تمدید همان پکیج را دوباره می‌خرد؛ هر خرید و تمدید از اعتبار فروشگاه در پنل کم می‌شود. این سرور حجم و کاربر اضافه، اکانت تست، سرویس دلخواه و انتقال سرویس ندارد' . (ServerWords::addsDays($server) ? '.' : '؛ زمان هم به سرویس‌هایش اضافه نمی‌شود.'));
         }
         if ($probe !== null) {
             // Whether it could deliver configs, or the username and password, is its own (a Hiddify server's need where
@@ -201,12 +208,25 @@ final class ServerScreen extends BaseScreen
             ->row($packages ? null : Button::to(ServerMigrationsScreen::TITLE, ServerMigrationsScreen::ID, 'show', $id), $address !== '' ? Button::copy(Words::copy('آدرس پنل'), $address) : null)
             ->row(Button::to(Words::DELETE . ' سرور', self::ID, 'del', $id)->danger())
             ->help(match (true) {
-                $whole => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته و منابع سرور این‌جا نشان داده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
-                $packages => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود. <b>🔄 خواندن پکیج‌ها</b>: فهرست پکیج‌هایی که پنل می‌فروشد دوباره خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. اعتبار فروشگاه در پنل هر ۱۵ دقیقه خوانده می‌شود. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
-                default => '<b>🔌 بررسی اتصال</b>: پنل همین حالا پرسیده می‌شود و وضعیت هسته، منابع سرور و اینباندهایش این‌جا نشان داده می‌شود. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. <b>🗑 حذف</b> فقط برای سروری است که اشتراکی رویش نیست؛ وگرنه آن را در تنظیمات اتصال غیرفعال کنید.',
-            })
+                $whole => '<b>🔌 بررسی اتصال</b>: فروشگاه همین حالا به پنل وصل می‌شود و وضعیت هسته و منابع سرور را اینجا نشان می‌دهد. ',
+                $packages => '<b>🔌 بررسی اتصال</b>: فروشگاه همین حالا به پنل وصل می‌شود. <b>🔄 خواندن پکیج‌ها</b>: فهرست پکیج‌هایی که پنل می‌فروشد دوباره خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. اعتبار فروشگاه در پنل هر ۱۵ دقیقه خوانده می‌شود. ',
+                default => '<b>🔌 بررسی اتصال</b>: فروشگاه همین حالا به پنل وصل می‌شود و وضعیت هسته، منابع سرور و اینباندهایش را اینجا نشان می‌دهد. <b>🔄 خواندن اینباندها</b>: فهرست اینباندها دوباره از پنل خوانده می‌شود؛ علامت فروش هر کدام می‌ماند. ',
+            } . self::DELETE_HELP)
             ->back(ServersScreen::ID)
             ->refresh(self::ID, 'show', $id);
+    }
+
+    /**
+     * Over the card of a «پنل سفارشی» sold without a full test run (`sold_untried`): that it is, what that means, and
+     * since when — as the panel's status card says it.
+     *
+     * @param array<mixed> $untried
+     */
+    private static function untried(array $untried): string
+    {
+        $at = is_string($untried['at'] ?? null) && $untried['at'] !== '' ? Fmt::date($untried['at'], true) : null;
+
+        return 'ℹ️ <b>' . CustomWaiver::SOLD . '</b>: ' . CustomWaiver::MEANS . ($at !== null ? ' <i>(از ' . $at . ')</i>' : '');
     }
 
     /**
@@ -229,7 +249,7 @@ final class ServerScreen extends BaseScreen
      * @param array<string, mixed> $form
      * @param array<string, mixed>|null $driver
      */
-    private function wayIn(array $form, ?array $driver): ?string
+    private static function wayIn(array $form, ?array $driver): ?string
     {
         $username = is_string($form['username'] ?? null) && $form['username'] !== '' ? ' (' . Fmt::ltr($form['username']) . ')' : '';
         if (array_key_exists('recipe', $form)) {
@@ -243,13 +263,9 @@ final class ServerScreen extends BaseScreen
             };
         }
         if (($form['auth_mode'] ?? null) === 'token') {
-            foreach ((array) ($driver['fields'] ?? []) as $field) {
-                if (is_array($field) && ($field['name'] ?? null) === 'auth_mode') {
-                    foreach ((array) ($field['options'] ?? []) as $option) {
-                        if (is_array($option) && ($option['value'] ?? null) === 'token') {
-                            return Fmt::e((string) ($option['label'] ?? ''));
-                        }
-                    }
+            foreach (Json::rows($driver ?? [], 'fields') as $field) {
+                if (DescribedForm::name($field) === 'auth_mode') {
+                    return Fmt::e(DescribedForm::option($field, 'token'));
                 }
             }
 

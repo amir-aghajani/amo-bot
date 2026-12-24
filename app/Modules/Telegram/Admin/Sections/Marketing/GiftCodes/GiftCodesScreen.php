@@ -35,7 +35,7 @@ final class GiftCodesScreen extends BaseScreen
     public const TITLE = Icons::GIFT_CODES . ' ' . Marketing::GIFT_CODES;
 
     /** The program in a paragraph: the panel's ⓘ. */
-    private const PROGRAM = 'هر کد هدیه یک بار استفاده می‌شود: مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان از یک پلن به او می‌دهد. مشتری کد را در ربات از دکمه «کد هدیه» یا در وب‌سایت فروشگاه می‌فرستد؛ بزرگ و کوچکی حروف و خط تیره و فاصله مهم نیست. کسی که پشت سر هم کد اشتباه بفرستد مدتی باید صبر کند، پس کدها حدس زده نمی‌شوند.';
+    private const PROGRAM = 'هر کد هدیه یک بار استفاده می‌شود: مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان از یک پلن به او می‌دهد. مشتری کد را در ربات از دکمه «کد هدیه» یا در وب‌سایت فروشگاه می‌فرستد؛ بزرگی و کوچکی حروف، خط تیره و فاصله مهم نیست. کسی که پشت سر هم کد اشتباه بفرستد مدتی باید صبر کند، پس کدها حدس زده نمی‌شوند.';
 
     public function show(Admin $admin, array $args): View
     {
@@ -49,7 +49,7 @@ final class GiftCodesScreen extends BaseScreen
 
         // As the program lists lay it out (ListScreen): how many first, then whether it runs and its warning.
         $view = View::make(self::TITLE, ...Marketing::PATH)
-            ->total(count($batches), 'سری', $batches === [] ? '' : Fmt::plain(Fmt::number($left)) . ' کد مانده')
+            ->total(count($batches), 'سری', $batches === [] ? '' : Fmt::number($left) . ' کد مانده')
             ->line('استفاده از کد هدیه: ' . Fmt::onOff($on) . ($on ? '' : ' · کدی پذیرفته نمی‌شود'));
         if ($notice !== null) {
             $view->line('⚠️ ' . Fmt::e($notice[0]));
@@ -59,7 +59,7 @@ final class GiftCodesScreen extends BaseScreen
         }
         foreach (array_slice($batches, ($page - 1) * ListScreen::PER_PAGE, ListScreen::PER_PAGE, true) as $index => $batch) {
             // A long name (up to 64) cut, so what is left of the batch stays on its button.
-            $view->row(Button::to(Icons::GIFT_CODES . ' ' . Fmt::cut((string) $batch['batch'], 24) . ' · ' . Fmt::number((int) ($batch['unused'] ?? 0)) . ' از ' . Fmt::number((int) ($batch['total'] ?? 0)) . ' مانده', GiftBatchScreen::ID, 'show', $index));
+            $view->row(Button::to(Icons::GIFT_CODES . ' ' . Fmt::name((string) $batch['batch'], 24) . ' · ' . Fmt::number((int) ($batch['unused'] ?? 0)) . ' از ' . Fmt::number((int) ($batch['total'] ?? 0)) . ' مانده', GiftBatchScreen::ID, 'show', $index));
         }
 
         return $view
@@ -100,6 +100,6 @@ final class GiftCodesScreen extends BaseScreen
      */
     public static function notice(Admin $admin, bool $on): ?array
     {
-        return Links::menuNotice($admin, $on, 'gift', 'کد هدیه', 'فرستادن کد هدیه در ربات');
+        return Links::menuNotice($admin, $on, 'gift', 'کد هدیه', 'در ربات کد هدیه بفرستند');
     }
 }

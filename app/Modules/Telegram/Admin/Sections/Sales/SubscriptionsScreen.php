@@ -25,16 +25,6 @@ final class SubscriptionsScreen extends SalesList
     /** The list's title. */
     public const TITLE = Icons::SERVICES . ' ' . Sales::SERVICES;
 
-    /** The panel's tabs: «همه», then the statuses as the rows say them, those ending soon after the active ones. */
-    private const TABS = [
-        self::ANY => 'همه',
-        'active' => Sales::SUBSCRIPTION_STATUS['active'],
-        'expiring' => '⏳ رو به انقضا',
-        'expired' => Sales::SUBSCRIPTION_STATUS['expired'],
-        'disabled' => Sales::SUBSCRIPTION_STATUS['disabled'],
-        'deleted' => Sales::SUBSCRIPTION_STATUS['deleted'],
-    ];
-
     /** The window of «رو به انقضا», in days, from the list's meta. */
     private int $window = 0;
 
@@ -68,9 +58,19 @@ final class SubscriptionsScreen extends SalesList
         return SubscriptionFilters::ID;
     }
 
+    /** The panel's tabs: «همه», then the statuses as the rows say them, those ending soon after the active ones. */
     protected function statuses(): array
     {
-        return self::TABS;
+        $said = Sales::subscriptionStatuses();
+
+        return [
+            self::ANY => 'همه',
+            'active' => $said['active'],
+            'expiring' => '⏳ رو به انقضا',
+            'expired' => $said['expired'],
+            'disabled' => $said['disabled'],
+            'deleted' => $said['deleted'],
+        ];
     }
 
     protected function counted(): array
@@ -96,7 +96,7 @@ final class SubscriptionsScreen extends SalesList
             $this->narrowed() => 'اشتراکی پیدا نشد؛ با این جستجو یا فیلتر چیزی نیست.',
             $this->tab() === 'expiring' && $this->window > 0 => 'فعلا سرویسی در ' . Fmt::number($this->window) . ' روز آینده تمام نمی‌شود.',
             $this->tab() !== self::ANY => 'اشتراکی در این وضعیت نیست.',
-            default => 'هنوز سرویسی فروخته نشده است؛ اولین خرید از ربات این‌جا ظاهر می‌شود.',
+            default => 'هنوز سرویسی فروخته نشده است؛ اولین خرید از ربات اینجا ظاهر می‌شود.',
         };
     }
 
@@ -110,6 +110,8 @@ final class SubscriptionsScreen extends SalesList
         // What is left of a running one (the list's «پایان»), «⏳» marking one ending soon.
         $expires = Json::text($row, 'expires_at');
         $left = match (true) {
+            // Paid for as used: no end — «مصرفی», and «خاموش» while off for the balance.
+            ServiceMeter::of($row) !== null => ServiceMeter::mark($row),
             ($row['status'] ?? '') !== 'active' => null,
             $expires !== null => (Json::on($row, 'expiring_soon') ? '⏳ ' : '') . Sales::left($expires),
             (int) ($row['duration_hours'] ?? 0) > 0 => 'منتظر اتصال',
@@ -117,7 +119,7 @@ final class SubscriptionsScreen extends SalesList
         };
 
         return Button::to(
-            Sales::mark(Sales::SUBSCRIPTION_STATUS, $row['status'] ?? '') . ' ' . implode(' · ', array_filter([
+            Sales::mark(Sales::subscriptionStatuses(), $row['status'] ?? '') . ' ' . implode(' · ', array_filter([
                 (string) ($row['name'] ?? ''),
                 $left,
                 Fmt::cut(Sales::customer(Json::part($row, 'user')), 14),

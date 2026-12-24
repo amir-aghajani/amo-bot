@@ -23,7 +23,8 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
  * card, secrets kept unless typed again or cleared. «🧪 تست اتصال» asks the panel with the draft before anything is
  * saved — a saved server's test sends its id, so its kept secrets stand in —; a new server is asked as it is added, and
  * its page shows what its panel answered. A connector whose form has a part only the web panel draws («پنل سفارشی»'s
- * recipe) is added there; its servers' other settings edit here, that part kept as it is (DescribedForm). «تحویل سرویس»
+ * recipe) is added there; its servers' other settings edit here, that part kept as it is (DescribedForm) — with its
+ * pass of a test run, or its owner's choice to sell without one, while what they were of stays. «تحویل سرویس»
  * offers the username and password only where the panel gives them (deliveries()) — the one kept stays offered, for the
  * API to say why it no longer goes.
  *
@@ -34,10 +35,10 @@ final class ServerFormScreen extends FormScreen
     public const ID = 'svf';
 
     /** A server whose form has a part only the web panel draws («پنل سفارشی»'s recipe), added from the bot. */
-    public const ADD_ON_WEB = 'دستورهای این پنل (نحوه ورود، درخواست هر کار و جای مقدارها در جواب‌ها) در پنل وب تعریف و با «آزمایش کامل» آزموده می‌شوند؛ این سرور را از پنل وب، بخش سرورها اضافه کنید. بعد از آن، بقیه تنظیماتش را اینجا هم می‌توانید ویرایش کنید.';
+    public const ADD_ON_WEB = 'دستورهای این پنل (نحوه ورود، درخواست هر کار و جای مقدارها در جواب‌ها) در پنل وب تعریف و آزموده می‌شوند؛ این سرور را از پنل وب، بخش سرورها اضافه کنید. بعد از آن، بقیه تنظیماتش را اینجا هم می‌توانید ویرایش کنید.';
 
     /** The card of such a server's connection: what is edited where. */
-    public const WEB_ONLY = 'دستورهای این پنل فقط در پنل وب ویرایش می‌شوند؛ بقیه تنظیمات اینجا. بعد از تغییر آدرس پنل یا تحویل سرویس، آزمایش کامل را در پنل وب دوباره اجرا و ذخیره کنید تا سرور دوباره فروخته شود.';
+    public const WEB_ONLY = 'دستورهای این پنل فقط در پنل وب ویرایش می‌شوند؛ بقیه تنظیمات اینجا. بعد از تغییر آدرس پنل یا تحویل سرویس، در پنل وب آزمایش کامل را دوباره اجرا کنید یا «بدون آزمایش کامل بفروش» را بزنید و ذخیره کنید تا سرور دوباره فروخته شود.';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -138,7 +139,7 @@ final class ServerFormScreen extends FormScreen
                     return $admin->open(ServerDriversScreen::ID);
                 }
                 if (DescribedForm::webOnly(Json::rows($driver, 'fields'))) {
-                    return View::make(UiWords::add('سرور') . ' ' . Fmt::e((string) ($driver['label'] ?? '')), UiWords::ROOT, Fmt::bare(ServersScreen::TITLE))
+                    return View::make(UiWords::add('سرور') . ' ' . (string) ($driver['label'] ?? ''), UiWords::ROOT, Fmt::bare(ServersScreen::TITLE))
                         ->line(self::ADD_ON_WEB)
                         ->back(ServerDriversScreen::ID);
                 }
@@ -149,7 +150,7 @@ final class ServerFormScreen extends FormScreen
                     'label' => (string) ($driver['label'] ?? ''),
                     'notes' => array_values(array_filter((array) ($driver['notes'] ?? []), is_string(...))),
                     'stored' => null,
-                    'credentials' => is_array($driver['traits'] ?? null) && ($driver['traits']['credentials'] ?? null) === true,
+                    'credentials' => Json::on(Json::part($driver, 'traits'), 'credentials'),
                 ];
 
                 return $this->begin($admin, $state, $this->form($admin, $state) ?? $form, walk: true);
@@ -161,6 +162,7 @@ final class ServerFormScreen extends FormScreen
                     'driver' => (string) ($server['driver'] ?? ''),
                     'name' => (string) ($server['name'] ?? ''),
                     'stored' => Json::part($server, 'form'),
+                    'opened' => (string) ($server['updated_at'] ?? ''),
                     'credentials' => ServerWords::givesCredentials($server),
                 ];
                 $edited = $this->form($admin, $state);
@@ -199,14 +201,16 @@ final class ServerFormScreen extends FormScreen
             $id = (int) ($answer['server']['id'] ?? 0);
             $admin->forget(self::ID);
             // The new server's page shows what its panel answered as it was added.
-            $admin->remember(ServerScreen::ID, ['id' => $id, 'probe' => is_array($answer['probe'] ?? null) ? $answer['probe'] : null]);
+            $admin->remember(ServerScreen::ID, ['id' => $id, 'probe' => Json::object($answer, 'probe')]);
             $admin->notice('✅ سرور اضافه شد');
 
             return $admin->open(ServerScreen::ID, 'show', [$id]);
         }
         $id = (int) $state['key'];
-        $admin->api->put("/servers/{$id}", $body);
+        $admin->api->put("/servers/{$id}", $body + self::opened($state));
         $admin->forget(self::ID);
+        // A check made with the settings before says nothing of the ones now.
+        $admin->remember(ServerScreen::ID, ['id' => $id, 'probe' => null]);
         $admin->notice('✅ تنظیمات سرور ذخیره شد');
 
         return $admin->open(ServerScreen::ID, 'show', [$id]);

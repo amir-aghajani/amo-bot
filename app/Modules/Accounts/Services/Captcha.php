@@ -14,10 +14,10 @@ use App\Modules\Auth\Services\SignInThrottle;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * The captcha a website asks of a sign-up, a password sign-in and a password reset: the form's `captcha` token judged for
- * the form's action (Core\Captcha\Verifier), after the form's own fields passed. Each token is first counted against what
- * the address network may cost the shop (SignInThrottle::issuing()); a refused one keeps its count, so a bot's guesses
- * cost it what asking for codes costs, and once that budget is spent its tokens are refused unjudged.
+ * The captcha a website asks of a sign-up, a password sign-in, a password reset and a code by SMS: the form's `captcha`
+ * token judged for the form's action (Core\Captcha\Verifier), after the form's own fields passed. Each token is first
+ * counted against what the address network may cost the shop (SignInThrottle::issuing()); a refused one keeps its count,
+ * so a bot's guesses cost it what asking for codes costs, and once that budget is spent its tokens are refused unjudged.
  */
 final class Captcha
 {

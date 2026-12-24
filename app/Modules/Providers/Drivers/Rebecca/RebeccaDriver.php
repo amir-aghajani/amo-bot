@@ -25,7 +25,7 @@ final class RebeccaDriver implements PanelDriver
     private const KEY = 'rebecca';
 
     /** `rk_` and 32 random bytes in base64url (43 characters) — the whole key, shown once when it is made. */
-    private const KEY_PATTERN = '/^rk_[A-Za-z0-9_-]{43}$/';
+    private const KEY_PATTERN = '/^rk_[A-Za-z0-9_-]{43}\z/';
 
     public function key(): string
     {
@@ -43,7 +43,7 @@ final class RebeccaDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "همان آدرس داشبورد، بدون \u{2068}/dashboard\u{2069}.",
                     placeholder: 'https://panel.example.com:8000',
-                    pages: '#/(dashboard|api|docs)(/|$)#i',
+                    pages: '#/(dashboard|api|docs)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/dashboard\u{2069} یا \u{2068}/api\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -60,7 +60,7 @@ final class RebeccaDriver implements PanelDriver
             ]),
             notes: [
                 'نسخه 1.0 و بالاتر پشتیبانی می‌شود (پنل Go با کلید API).',
-                'کلید API را در «حساب من ← کلیدهای API» پنل بسازید؛ ورود با نام کاربری و رمز ندارد. کلید یک ادمین full access همه‌چیز را دارد؛ ادمین دیگر باید دسترسی ساخت، حذف، ریست مصرف و تغییر لینک کاربرها، ساخت در حالت انتظار، حجم و زمان نامحدود و محدودیت IP داشته باشد، و فقط کاربرهای خودش را می‌بیند.',
+                'کلید API را در «حساب من ← کلیدهای API» پنل بسازید؛ ورود با نام کاربری و رمز ندارد. کلید یک ادمین full access همه دسترسی‌ها را دارد؛ ادمین دیگر باید دسترسی ساخت، حذف، ریست مصرف و تغییر لینک کاربرها، ساخت در حالت انتظار، حجم و زمان نامحدود و محدودیت IP داشته باشد، و فقط کاربرهای خودش را می‌بیند.',
                 'هر کاربر Rebecca در یک سرویس است، پس روی این سرور هر پلن فقط یک سرویس انتخاب می‌کند. پلنی که کل سرور را می‌فروشد، اکانت تست و سرویس دلخواه همه سرویس‌هایی را می‌گیرند که برای فروش علامت خورده‌اند: برای آن‌ها فقط یک سرویس را برای فروش علامت بزنید. سرویسی که هاست فعال ندارد کاربر نمی‌گیرد.',
                 'اگر برای ادمین کلید «حجم ساخته‌شده» با پنهان بودن مصرف کاربرها تنظیم شده، مصرف کاربرها صفر دیده می‌شود؛ کلید ادمینی بدهید که مصرف کاربرها را می‌بیند.',
                 'افزودن سرویس با لینک کانفیگ فقط با کانفیگ VLESS یا VMess کار می‌کند؛ برای بقیه لینک اشتراک را بدهید.',
@@ -76,7 +76,7 @@ final class RebeccaDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_.@-'), oneInbound: true, configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 32, characters: 'A-Za-z0-9_.@-'), oneInbound: true, configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

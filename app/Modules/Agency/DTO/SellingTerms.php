@@ -25,6 +25,12 @@ final class SellingTerms
         public readonly ?string $minimum,
     ) {}
 
+    /** The refusal of an end typed past the last day the shop keeps (LocalTime::tooLate()). */
+    public static function endTooLate(): string
+    {
+        return LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ برای بدون پایان، خالی بگذارید.';
+    }
+
     /** The terms the agent's shop has now. */
     public static function of(Bot $bot): self
     {
@@ -44,9 +50,9 @@ final class SellingTerms
 
     /**
      * The terms the agents page gives, over `$kept`: `expires_at` — "2026-10-12T18:00" on the shop's clock, no later than
-     * the shop keeps (LocalTime::LAST_DAY), blank or null for never — and `monthly_minimum` — the program's own field, whole Toman, 0 for none (AgencySettings::minimumOf())
-     * —, each left out keeping `$kept`'s. Null while the input names neither. Each refusal goes under its field into
-     * `$errors`.
+     * the shop keeps (LocalTime::LAST_DAY), blank or null for never — and `monthly_minimum` — the program's own field,
+     * whole Toman, 0 for none (AgencySettings::minimumOf()) —, each left out keeping `$kept`'s. Null while the input
+     * names neither. Each refusal goes under its field into `$errors`.
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
@@ -64,7 +70,7 @@ final class SellingTerms
                 $errors['expires_at'][] = self::NOT_A_MOMENT;
                 $expiresAt = null;
             } elseif ($expiresAt !== null && LocalTime::tooLate($expiresAt)) {
-                $errors['expires_at'][] = LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ برای بدون پایان، خالی بگذارید.';
+                $errors['expires_at'][] = self::endTooLate();
                 $expiresAt = null;
             }
         }

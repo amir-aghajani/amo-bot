@@ -18,13 +18,16 @@ use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -32,6 +35,8 @@ use Tests\TestCase;
  */
 final class ThreeXuiProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     /** The subscription server as a healthy panel describes it: TLS on 2096 under /sub/. */
     private const SUB_SETTINGS = ['subEnable' => true, 'subDomain' => '', 'subPort' => 2096, 'subPath' => '/sub/', 'subCertFile' => '/c.pem', 'subKeyFile' => '/k.pem'];
 
@@ -131,9 +136,8 @@ final class ThreeXuiProviderTest extends TestCase
 
     public function testAReadAfterAWriteThePanelTookFailsAsOneAfterTheWrite(): void
     {
-        $refused = static fn(): ConnectException => new ConnectException('cURL error 7: Failed to connect to panel.test port 2053: Connection refused', new Request('GET', 'https://panel.test:2053/panel/api/clients/get/amir_1'));
         $provider = $this->provider([self::ok(null)]);
-        $this->panel->refuse($refused());
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to panel.test port 2053: Connection refused'));
 
         try {
             $provider->createClient(['3'], new ClientSpec(name: 'amir_1'));
@@ -339,7 +343,7 @@ final class ThreeXuiProviderTest extends TestCase
 
         $info = $provider->rotateClientCredentials('alice');
 
-        $uuid = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
+        $uuid = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/';
         $sent = $this->panel->params(1);
         self::assertSame('/panel/api/clients/update/alice', $this->panel->request(1)->getUri()->getPath());
         self::assertNotSame('e18c9a96-71bf-48d4-933f-8b9a46d4290c', $sent['id'], 'a new uuid');
@@ -369,7 +373,7 @@ final class ThreeXuiProviderTest extends TestCase
         $provider->rotateClientCredentials('alice');
 
         $sent = $this->panel->params(1);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', (string) $sent['auth'], 'a new hysteria auth');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', (string) $sent['auth'], 'a new hysteria auth');
         self::assertArrayNotHasKey('id', $sent, 'no uuid on this row: none is made up');
         self::assertArrayNotHasKey('password', $sent);
         self::assertSame('ee1234', $sent['secret'], 'an mtproto secret is the panel\'s to derive: it stays');
@@ -570,13 +574,107 @@ final class ThreeXuiProviderTest extends TestCase
             self::assertCount(1, $this->panel->calls(), 'no links asked for a client the panel has not');
         }
 
-        // Deleted between the row and its links: the links' "record not found" is the client gone too.
+        // Deleted between the row and its links: the links' "record not found", and the client's own read after it.
         $provider = $this->provider([
             self::ok(self::wrapped(self::record(['subId' => '']), inboundIds: [3])),
-            new Response(200, [], '{"success":false,"msg":"Failed to obtain (record not found)","obj":null}'),
+            self::refused('Failed to obtain (record not found)'),
+            self::refused('Failed to obtain (record not found)'),
         ]);
         $this->expectException(NotFoundException::class);
         $provider->configsOf('alice');
+    }
+
+    /** @return iterable<string, array{string}> Refusals that say nothing of the client, for all their "not found"s */
+    public static function noWordOnTheClient(): iterable
+    {
+        yield 'its database without a table' => ['Failed to obtain (no such table: clients)'];
+        yield 'or a column' => ['Failed to obtain (no such column: clients.reset_max)'];
+        yield 'its database file unopened' => ['Failed to obtain (unable to open database file: no such file or directory)'];
+        yield 'another database\'s table' => ['Failed to obtain (relation "clients" does not exist)'];
+        yield 'an inbound' => ['Something went wrong (inbound not found)'];
+        yield 'a page of its own' => ['404 page not found'];
+        yield 'the client not in an inbound' => ['Client Not Found In Inbound For ID: 7'];
+        yield 'nothing' => [''];
+    }
+
+    /** The client is gone only in the panel's own words for it: read as gone, its service would be marked deleted for good. */
+    #[DataProvider('noWordOnTheClient')]
+    public function testARefusalThatDoesNotNameTheClientMissingIsNeverTheClientGone(string $said): void
+    {
+        foreach ([200, 404] as $status) {
+            $calls = [
+                'read' => static fn(ProviderInterface $panel) => $panel->findClient('alice'),
+                'switched' => static fn(ProviderInterface $panel) => $panel->setClientEnabled('alice', false),
+                'reset' => static fn(ProviderInterface $panel) => $panel->resetClientTraffic('alice'),
+                'deleted' => static fn(ProviderInterface $panel) => $panel->deleteClient('alice'),
+            ];
+            foreach ($calls as $case => $call) {
+                try {
+                    $call($this->provider([self::refused($said, $status)]));
+                    self::fail("{$case}: a refusal must surface");
+                } catch (PanelApiException $e) {
+                    self::assertSame($said, $e->panelMessage, $case);
+                }
+            }
+        }
+        $this->expectException(PanelApiException::class);
+        $this->provider([self::ok(['changed' => 0, 'skipped' => [['email' => 'alice', 'reason' => $said]]])])->setClientEnabled('alice', true);
+    }
+
+    /**
+     * A write that missed a record, not said which, or the client's counters: the client is gone only when its own read
+     * says so — an inbound of its may be what was missed.
+     */
+    public function testAWriteThatMissedARecordAsksForTheClientBeforeItIsGone(): void
+    {
+        foreach (['Something went wrong (record not found)', 'client traffic not found'] as $said) {
+            $provider = $this->provider([self::refused($said), self::ok(self::wrapped(self::record(), inboundIds: [3]))]);
+            try {
+                $provider->deleteClient('alice');
+                self::fail('still there: a refusal');
+            } catch (PanelApiException $e) {
+                self::assertSame([$said, false], [$e->panelMessage, $e->mayHaveBeenDone()]);
+            }
+            self::assertSame(['POST /panel/api/clients/del/alice', 'GET /panel/api/clients/get/alice'], $this->panel->calls());
+
+            try {
+                $this->provider([self::refused($said), self::refused('Failed to obtain (record not found)')])->deleteClient('alice');
+                self::fail('gone');
+            } catch (NotFoundException) {
+            }
+
+            try {
+                $this->provider([self::refused($said), self::refused('database is locked')])->deleteClient('alice');
+                self::fail('not known: the refusal as it was');
+            } catch (PanelApiException $e) {
+                self::assertSame($said, $e->panelMessage);
+            }
+        }
+    }
+
+    /** A gateway may answer in an envelope of its own: without 3x-ui's words, a 5xx to a write is no verdict of the panel's. */
+    public function testAGatewaysErrorInAnEnvelopeOfItsOwnMayHaveComeAfterTheWrite(): void
+    {
+        foreach (['{"success":false,"errors":[{"code":504}]}' => true, '{"success":false,"msg":"port in use"}' => false] as $body => $maybe) {
+            try {
+                $this->provider([new Response(504, ['Content-Type' => 'application/json'], $body)])->createClient(['3'], new ClientSpec('alice'));
+                self::fail($body);
+            } catch (PanelApiException $e) {
+                self::assertSame($maybe, $e->mayHaveBeenDone(), $body);
+            }
+        }
+    }
+
+    /** The panel lists its clients in one answer: one too large for the host leaves them to be asked for one by one. */
+    public function testAListTooLargeForTheHostsMemoryIsLeftToBeReadClientByClient(): void
+    {
+        $this->expectException(UnsupportedOperationException::class);
+        $this->provider([new Response(200, ['Content-Length' => (string) (PanelHttp::ANSWER_MOST + 1)], '{}')])->listClients();
+    }
+
+    private static function refused(string $said, int $status = 200): Response
+    {
+        return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode(['success' => false, 'msg' => $said, 'obj' => null]));
     }
 
     public function testALinksReadThePanelRefusesSurfaces(): void
@@ -702,6 +800,160 @@ final class ThreeXuiProviderTest extends TestCase
         self::assertSame([null, null], [$never->deadline(), $never->pendingSeconds()]);
         self::assertSame(86400, ExpiryTime::toExpiry(-86400000)->pendingSeconds());
         self::assertSame(1893456000, ExpiryTime::toExpiry(1893456000000)->deadline()?->getTimestamp());
+    }
+
+    /** Read as a client, a row that names none would be one without limit or end — and an update would send its blanks back. */
+    public function testARowWithoutTheClientsNameIsNoClient(): void
+    {
+        foreach ([['client' => ['totalGB' => 5], 'inboundIds' => [3]], ['status' => 'ok']] as $answer) {
+            try {
+                $this->provider([self::ok($answer)])->updateClient(new ClientSpec('amir_1'));
+                self::fail('no client was answered');
+            } catch (UnexpectedResponseException $e) {
+                self::assertFalse($e->mayHaveBeenDone());
+                self::assertCount(1, $this->panel->calls(), 'nothing is written');
+            }
+        }
+    }
+
+    /**
+     * Every write, met by every failure: whether it may have been done is said right, and it is sent once. A refusal in
+     * the panel's envelope is its verdict whatever its status (ThreeXuiApiException).
+     */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $refusal = static fn(int $status): Response => new Response($status, ['Content-Type' => 'application/json'], '{"success":false,"msg":"No.","obj":null}');
+        $failures = PanelFailures::all() + ['a refusal in its envelope' => [$refusal(200), false], 'one with a 500' => [$refusal(500), false]];
+        $row = self::ok(self::wrapped(self::record(), inboundIds: [3]));
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('alice'))],
+            'update' => [[$row], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('alice'))],
+            'new link' => [[$row], static fn(ProviderInterface $p) => $p->rotateClientCredentials('alice')],
+            'switch' => [[], static fn(ProviderInterface $p) => $p->setClientEnabled('alice', false)],
+            'delete' => [[], static fn(ProviderInterface $p) => $p->deleteClient('alice')],
+            'reset' => [[], static fn(ProviderInterface $p) => $p->resetClientTraffic('alice')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach ($failures as $case => [$failure, $mayHave]) {
+                $provider = $this->provider($before);
+                PanelFailures::queue($this->panel, $failure);
+
+                $e = self::failure(static fn() => $call($provider), "{$write}: {$case}");
+                self::assertSame($mayHave, $e->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertNotInstanceOf(NotFoundException::class, $e, "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** The read a write is followed by, met by every failure: the write was taken, so none of them says it was not. */
+    public function testAReadBackThatFailsIsAlwaysAFailureAfterTheWrite(): void
+    {
+        $row = self::ok(self::wrapped(self::record(), inboundIds: [3]));
+        $writes = [
+            'create' => [[self::ok(null)], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('alice'))],
+            'update' => [[$row, self::ok(null)], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('alice'))],
+            'new link' => [[$row, self::ok(null)], static fn(ProviderInterface $p) => $p->rotateClientCredentials('alice')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider($before);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertTrue(self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such client", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        foreach (self::reads() + ['the status' => [[], static fn(ProviderInterface $p) => $p->status()]] as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider($before);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$read}: {$case}: asked once");
+            }
+        }
+    }
+
+    /**
+     * A success whose content is not what was asked for — another product's in the same envelope, a bare word, no content
+     * at all — is a failure of each read: never no clients, no traffic used, nobody online, no configs, nor a panel
+     * without a subscription server. The status is figures to look at, and says nothing of a client.
+     *
+     * @param list<Response> $before
+     * @param \Closure(ProviderInterface): mixed $call
+     */
+    #[DataProvider('reads')]
+    public function testASuccessWithoutWhatWasAskedForIsNeverNothingThere(array $before, \Closure $call): void
+    {
+        $json = static fn(string $body): Response => new Response(200, ['Content-Type' => 'application/json'], $body);
+        $answers = [
+            'something else' => $json('{"success":true,"msg":"","obj":{"status":"ok"}}'),
+            'a bare word' => $json('{"success":true,"msg":"","obj":"ok"}'),
+            'no content' => $json('{"success":true}'),
+        ];
+        foreach ($answers as $case => $answer) {
+            $provider = $this->provider([...$before, $answer]);
+
+            self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $call($provider), $case), $case);
+        }
+    }
+
+    /** Go writes an empty list as null or []: a panel without an inbound or a client is one all the same. */
+    public function testAPanelWithNothingOnItIsConnectedAndEmpty(): void
+    {
+        foreach ([null, []] as $empty) {
+            $provider = $this->provider([self::ok($empty), self::ok($empty), self::ok($empty)]);
+
+            $provider->testConnection();
+
+            self::assertSame([[], []], [$provider->listInbounds(), $provider->listClients()]);
+        }
+    }
+
+    /** Bytes and milliseconds as they are, at the smallest and the largest a plan has: a byte left is never the 0 of no limit. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * 1024 ** 3), 1_000_000 * 1024 ** 3] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $row = self::ok(self::wrapped(self::record(['totalGB' => $bytes, 'expiryTime' => -$seconds * 1000]), inboundIds: [3]));
+                $none = self::ok(['up' => 0, 'down' => 0]);
+                $provider = $this->provider([self::ok(null), $row, $none, self::ok(self::SUB_SETTINGS), self::ok(self::wrapped(self::record(), inboundIds: [3])), self::ok(null), $row, $none]);
+                $spec = new ClientSpec('alice', $bytes, Expiry::afterFirstUse($seconds));
+
+                $made = $provider->createClient(['3'], $spec);
+                $updated = $provider->updateClient($spec);
+
+                foreach ([[$made, $this->panel->params(0)['client']], [$updated, $this->panel->params(5)]] as [$client, $sent]) {
+                    self::assertSame([$bytes, -$seconds * 1000], [$sent['totalGB'], $sent['expiryTime']]);
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
+        }
+    }
+
+    /** @return array<string, array{list<Response>, \Closure(ProviderInterface): mixed}> Every read, by the answers before the one it is named after */
+    public static function reads(): array
+    {
+        $row = self::ok(self::wrapped(self::record(), inboundIds: [3]));
+
+        return [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the inbounds' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'whether it serves links' => [[], static fn(ProviderInterface $p) => $p->servesSubscriptions()],
+            'a client' => [[], static fn(ProviderInterface $p) => $p->findClient('alice')],
+            'who is online' => [[$row], static fn(ProviderInterface $p) => $p->findClient('alice', presence: true)],
+            'a client\'s traffic' => [[$row], static fn(ProviderInterface $p) => $p->findClient('alice')],
+            'the settings for its link' => [[$row, self::ok(['up' => 1, 'down' => 2])], static fn(ProviderInterface $p) => $p->findClient('alice')],
+            'every client' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'a link\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://panel.test:2096/sub/zx5yc7vb9nm1qw3e'))],
+            'the configs' => [[$row], static fn(ProviderInterface $p) => $p->configsOf('alice')],
+            'the configs by its name' => [[self::ok(self::wrapped(self::record(['subId' => '']), inboundIds: [3]))], static fn(ProviderInterface $p) => $p->configsOf('alice')],
+        ];
     }
 
     /**

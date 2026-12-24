@@ -6,7 +6,7 @@ interface SwitchProps {
   disabled?: boolean
   /** Held while a change runs (its own, or a sibling's in its list): it keeps the focus it has and takes no press. */
   held?: boolean
-  /** Its name — a row's label (SwitchRow) or what a table's switch turns on ("قابل خرید بودن …"). */
+  /** Its name — a row's label (SwitchRow) or what a table's switch turns on ("فعال بودن …"). */
   'aria-label': string
   /** The hint or the error under its row. */
   'aria-describedby'?: string

@@ -20,14 +20,14 @@ enum BroadcastStatus: string
         return in_array($this, self::OPEN, true);
     }
 
-    /** In the admin's progress message. */
+    /** Its name in the admin's progress message, in the bot's management and on the panels (lib/statuses.ts is held to it). */
     public function label(): string
     {
         return match ($this) {
             self::Sending => 'در حال ارسال',
-            self::Paused => 'متوقف شده',
-            self::Done => 'تمام شد',
-            self::Cancelled => 'لغو شد',
+            self::Paused => 'متوقف‌شده',
+            self::Done => 'انجام‌شده',
+            self::Cancelled => 'لغوشده',
         };
     }
 }

@@ -57,7 +57,7 @@ final class UrlsTest extends TestCase
     {
         self::assertSame([Urls::TELEGRAM_WEBHOOK, Urls::AGENT_WEBHOOK, Urls::CRON, Urls::PAYMENT_CALLBACK], Urls::SECRET_PATHS, 'what Redact masks in a log line');
         foreach (Urls::SECRET_PATHS as $path) {
-            self::assertMatchesRegularExpression('~/\{\w+\}$~', $path, "{$path} ends with its secret");
+            self::assertMatchesRegularExpression('~/\{\w+\}\z~', $path, "{$path} ends with its secret");
         }
     }
 

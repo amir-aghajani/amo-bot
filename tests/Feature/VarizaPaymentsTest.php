@@ -25,6 +25,7 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
+use Monolog\LogRecord;
 use Psr\Http\Message\ResponseInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
@@ -84,7 +85,7 @@ final class VarizaPaymentsTest extends HttpTestCase
         $payment = $result->payment()->refresh();
         self::assertSame("https://variza.ir/pay/{$slug}", $result->payLink()->url, 'Variza\'s own page');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 30 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertEquals(now()->addMinutes(30), $result->payLink()->expiresAt);
         self::assertSame([
             'amount' => 50000,
             'return_url' => $this->service(OnlineInvoices::class)->callbackUrl($payment),
@@ -138,6 +139,12 @@ final class VarizaPaymentsTest extends HttpTestCase
         $bare = $this->variza->webhook($slug);
         unset($bare['headers']['X-Webhook-Signature']);
         self::assertSame(400, $this->webhook($bare)->getStatusCode());
+
+        // Anyone may send them: the log keeps a few, every one is refused all the same.
+        foreach (range(1, 15) as $n) {
+            self::assertSame(400, $this->webhook($forged)->getStatusCode());
+        }
+        self::assertCount(10, array_filter($logs->getRecords(), static fn(LogRecord $record): bool => str_contains($record->message, 'whose signature no method checks')));
 
         $payment->refresh();
         self::assertSame([PaymentStatus::Pending, false], [$payment->status, isset($payment->invoice['heard'])]);

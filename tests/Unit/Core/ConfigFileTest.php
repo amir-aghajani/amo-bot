@@ -6,6 +6,7 @@ namespace Tests\Unit\Core;
 
 use App\Core\Config\ConfigFile;
 use App\Core\Config\ConfigKeys;
+use App\Core\Support\Files;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -148,7 +149,7 @@ final class ConfigFileTest extends TestCase
         } catch (\RuntimeException) {
             self::assertDirectoryExists($this->file->path());
         }
-        self::assertSame([], glob($this->dir . '/*.tmp') ?: [], 'no half-written file left beside it');
+        self::assertSame([], Files::in($this->dir, '.tmp'), 'no half-written file left beside it');
     }
 
     public function testAFolderThatTakesNoFileIsNoPlaceToWrite(): void

@@ -36,10 +36,10 @@ const EXIT_MS = 200
 /**
  * Every dialog of the panels, on the native <dialog> (showModal() brings the focus trap, Escape, the inert background
  * and the top layer). A title with its description, a ✕, then content that scrolls under a fixed header; on a phone a
- * sheet rising from the bottom edge, whose description scrolls with the content. Floating layers opened inside (selects, menus, tooltips) and the toasts portal into
- * the dialog, since the body is inert while it is open. The ✕, Escape and the backdrop ask before dropping unsaved
- * changes of a form inside, and wait while a request inside runs (`useHoldOpen`). While it fades out it keeps showing
- * what it showed, so its owner may let go of the row at once.
+ * sheet rising from the bottom edge, whose description scrolls with the content. Floating layers opened inside (selects,
+ * menus, tooltips) and the toasts portal into the dialog, since the body is inert while it is open. The ✕, Escape and
+ * the backdrop ask before dropping unsaved changes of a form inside, and wait while a request inside runs
+ * (`useHoldOpen`). While it fades out it keeps showing what it showed, so its owner may let go of the row at once.
  */
 export function Modal({ open, onClose, title, description, children, size = 'md', typing = false, tall = false }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -92,8 +92,8 @@ export function Modal({ open, onClose, title, description, children, size = 'md'
                   </h2>
                   {!phone && described}
                 </div>
-                {/* A finger's 44px on a phone, the icon where it stands. */}
-                <IconButton onClick={dismiss} disabled={held} aria-label="بستن" className="-me-1.5 -mt-0.5 max-md:-me-3 max-md:-mt-2 max-md:size-11">
+                {/* A finger's 44px on a phone, the icon where it stands. Held, not disabled: it keeps the focus it has. */}
+                <IconButton onClick={dismiss} aria-disabled={held} aria-label="بستن" className="-me-1.5 -mt-0.5 max-md:-me-3 max-md:-mt-2 max-md:size-11">
                   <X className="size-4" aria-hidden />
                 </IconButton>
               </div>

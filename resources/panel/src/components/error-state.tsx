@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   ArrowRight,
   Ban,
@@ -29,6 +29,7 @@ import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/clipboard'
 import { routerBasename } from '@/lib/config'
 import { describeFailure, FAILURE_KINDS, failureFacts, failureReport, notFoundReason, type Failure, type FailureKind } from '@/lib/failure'
+import { useFocusReturn } from '@/lib/focus'
 import { formatCountdown } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -60,42 +61,57 @@ const ICONS: Record<FailureKind, LucideIcon> = {
   crash: Bug,
 }
 
-type ErrorStateVariant = 'screen' | 'page' | 'card' | 'inline'
-
-interface ErrorStateProps {
+interface SharedProps {
   /** The failure: an ApiError (an answer, or none), or anything the panel's code threw. */
   error?: unknown
   /** The kind of a state that is no thrown failure (an address no page has, a shop not set up yet). */
   kind?: FailureKind
-  variant?: ErrorStateVariant
+  /** This screen's own words, over the kind's. */
+  description?: ReactNode
+  className?: string
+}
+
+/** A line in a form: its words alone, each of several on its own line. It has no button — a read that can be asked again is a card. */
+interface InlineProps extends SharedProps {
+  variant: 'inline'
+}
+
+interface BlockProps extends SharedProps {
+  variant?: 'screen' | 'page' | 'card'
   /** A card's subject, which its line begins with: «لیست پلن‌ها» (… بارگذاری نشد / پیدا نشد). */
   what?: string
-  /** This screen's own words, over the kind's. */
+  /** This screen's own title, over the kind's. */
   title?: string
-  description?: ReactNode
   /** Ask again; offered only where that may help (always on a `screen`, which has no other way on). */
   onRetry?: () => void
   /** The retry is under way: its button spins. */
   retrying?: boolean
   /** A screen's link to a whole address instead of the dashboard (the main shop's, from a shop that is not there). */
   home?: { href: string; label: string }
-  className?: string
 }
 
-export function ErrorState({ error, kind, variant = 'card', what, title, description, onRetry, retrying = false, home, className }: ErrorStateProps) {
-  const failure = error === undefined || error === null ? null : describeFailure(error)
+/** Every variant's props at once, as the component reads them. */
+type AnyProps = Omit<BlockProps, 'variant'> & { variant?: InlineProps['variant'] | BlockProps['variant'] }
+
+export function ErrorState(props: InlineProps | BlockProps) {
+  const { variant = 'card', error, kind, what, title, description, onRetry, retrying = false, home, className }: AnyProps = props
+  // Read once for each failure: a page's file that did not load offline stays «offline», with its retry, once the
+  // connection is back — read again then, it would pass for a new build's missing file.
+  const failure = useMemo(() => (error === undefined || error === null ? null : describeFailure(error)), [error])
   const shown = failure?.kind ?? kind ?? 'crash'
   const spec = FAILURE_KINDS[shown]
   // The lead or the title already says "not found": the words say why.
   const message = shown === 'not-found' && variant !== 'inline' ? notFoundReason(failure) : (failure?.message ?? spec.description)
   const words = { title: title ?? spec.title, message: description ?? message }
   const wait = useRetryWait(error)
+  // A card goes once what failed is asked again and comes: the focus on its button goes back to the screen.
+  const back = useFocusReturn()
   // A whole screen has no other way on: asking again is always offered there.
   const retry = onRetry && (spec.retry || variant === 'screen') ? onRetry : undefined
 
   if (variant === 'inline') {
     return (
-      <Callout tone="danger" icon={CircleAlert} className={className}>
+      <Callout tone="danger" icon={CircleAlert} className={cn('whitespace-pre-line', className)}>
         <span>{words.message}</span>
         <WaitLine failure={failure} wait={wait} />
       </Callout>
@@ -105,7 +121,7 @@ export function ErrorState({ error, kind, variant = 'card', what, title, descrip
   if (variant === 'card') {
     const lead = what === undefined ? `${words.title}.` : `${what} ${shown === 'not-found' ? 'پیدا نشد' : 'بارگذاری نشد'}.`
     return (
-      <Callout tone={spec.tone} icon={ICONS[shown]} role="alert" className={className}>
+      <Callout ref={back} tone={spec.tone} icon={ICONS[shown]} role="alert" className={className}>
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <span className="min-w-0">

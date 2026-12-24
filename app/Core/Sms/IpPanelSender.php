@@ -64,7 +64,7 @@ final class IpPanelSender implements SmsSender, ReportsCredit
         $data = $answer['data'] ?? null;
         $credit = is_array($data) ? ($data['credit'] ?? null) : null;
         if (!is_int($credit) && !is_float($credit) && !(is_string($credit) && is_numeric($credit))) {
-            throw SmsFailedException::because('IPPanel اعتبار حساب را نگفت.');
+            throw SmsFailedException::because('IPPanel اعتبار حساب را اعلام نکرد.');
         }
 
         return new SmsCredit((int) floor((float) $credit), self::CREDIT_UNIT);
@@ -136,7 +136,7 @@ final class IpPanelSender implements SmsSender, ReportsCredit
 
         return match (true) {
             $status === 401 || $status === 403 => 'IPPanel کلید دسترسی را نپذیرفت' . ($said !== '' ? " ({$said})" : '') . '؛ کلید را در پنل IPPanel، «توسعه‌دهندگان ← کلیدهای دسترسی»، ببینید.',
-            $status === 422 => 'IPPanel درخواست را نپذیرفت: ' . ($said !== '' ? $said : 'بی توضیح.'),
+            $status === 422 => 'IPPanel درخواست را نپذیرفت' . ($said !== '' ? ': ' . $said : ' و دلیلش را هم نگفت.'),
             $said !== '' => 'IPPanel نپذیرفت: ' . $said,
             default => "IPPanel پاسخ نامعلومی داد (HTTP {$status}).",
         };

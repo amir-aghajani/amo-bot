@@ -38,15 +38,15 @@ export function SwitchCard<F extends string>({ field, checked, save, title, desc
   )
 }
 
-/** A note that each `what` is reported in the report group's «خریدها» topic, linked to that section: «هر انتقال در گروه گزارش‌ها …». */
-export function ReportedInPurchases({ what }: { what: string }) {
+/** A note that each `what` is reported in a topic of the report group, linked to that section: «هر انتقال در گروه گزارش‌ها، تاپیک «خریدها»، …». */
+export function ReportedIn({ what, topic }: { what: string; topic: string }) {
   return (
     <>
       {`${what} در `}
       <TextLink to="/bot-settings/reports" inline>
         گروه گزارش‌ها
       </TextLink>
-      ، تاپیک «خریدها»، گزارش می‌شود.
+      {`، تاپیک «${topic}»، گزارش می‌شود.`}
     </>
   )
 }

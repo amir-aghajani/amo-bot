@@ -52,7 +52,7 @@ final class MarketingProgramsTest extends BotTestCase
         $this->tapAs(Nav::to('slf', 'q', 5, 1));
         self::assertStringContainsString('افزودن فروش ویژه', $this->said()[0], 'the review');
 
-        self::assertContains(Nav::to('slf', 'pick', 6, 1), $this->buttons(), 'the switch sets "off"');
+        self::assertContains(Nav::to('slf', 'pick', 'enabled', 1), $this->windowButtons(), 'the switch sets "off"');
         $this->tapAs(Nav::to('slf', 'save'));
         $sale = Sale::query()->sole();
         self::assertSame(['فروش ویژه نوروز', 20, null, [$plan->id], true], [$sale->name, $sale->percent, $sale->order_types, $sale->plan_ids, $sale->enabled]);
@@ -64,7 +64,7 @@ final class MarketingProgramsTest extends BotTestCase
         self::assertStringContainsString('تخفیفشان را همان‌طور نگه می‌دارند', $this->said()[0]);
         $this->tapAs(Nav::to('slv', 'gone', $sale->id));
         self::assertSame(0, Sale::query()->count());
-        self::assertContains(Nav::to('slf', 'new'), $this->buttons(), 'the list again');
+        self::assertContains(Nav::to('slf', 'new'), $this->windowButtons(), 'the list again');
     }
 
     public function testASaleIsMadeForACategoryAndAPlanFromOneList(): void
@@ -183,23 +183,39 @@ final class MarketingProgramsTest extends BotTestCase
         // The card once opened from an older window's «🤖 تنظیمات ربات»: turned on from the list, its way back is the list.
         $this->tapAs(Nav::to('cbs', 'show', 'from.bs'));
         $this->tapAs(Nav::to('cb'));
-        self::assertContains(Nav::to('cbs'), $this->buttons(), 'its settings card, from its own list');
-        self::assertContains(Nav::to('cbs', 'on'), $this->buttons(), 'off: turned on at a tap, through its card');
+        self::assertContains(Nav::to('cbs'), $this->windowButtons(), 'its settings card, from its own list');
+        self::assertContains(Nav::to('cbs', 'on'), $this->windowButtons(), 'off: turned on at a tap, through its card');
         $this->tapAs(Nav::to('cbs', 'on'));
         self::assertTrue($this->service(CashbackSettings::class)->enabled());
         self::assertStringContainsString('تنظیمات کش‌بک', $this->said()[0], 'the card it was saved on');
-        self::assertContains(Nav::to('cb'), $this->buttons(), 'its way back: the list it was turned on from');
-        self::assertNotContains(Nav::to('bs'), $this->buttons());
+        self::assertContains(Nav::to('cb'), $this->windowButtons(), 'its way back: the list it was turned on from');
+        self::assertNotContains(Nav::to('bs'), $this->windowButtons());
         $this->tapAs(Nav::to('cb'));
-        self::assertNotContains(Nav::to('cbs', 'on'), $this->buttons(), 'on: no turn-on button');
+        self::assertNotContains(Nav::to('cbs', 'on'), $this->windowButtons(), 'on: no turn-on button');
         self::assertStringContainsString('کش‌بک: 🟢 روشن', $this->said()[0]);
         $this->tapAs(Nav::to('cbs', 'on'));
         self::assertTrue($this->service(CashbackSettings::class)->enabled(), 'a second tap changes nothing');
     }
 
-    /** @return list<string> The window's buttons' data. */
-    private function buttons(): array
+    /** Every list of discounts and rewards is its shop's own: an agent's made-up button switches off and deletes nothing of the main shop's. */
+    public function testAnAgentReachesNoDiscountNorRewardOfTheMainShop(): void
     {
-        return $this->callbacks($this->buttonsCall());
+        $code = $this->discountCode();
+        $sale = $this->sale();
+        $tier = $this->loyaltyTier();
+        $rule = $this->cashbackRule();
+        $slice = $this->wheelPrize();
+        $gift = $this->giftCode();
+        $bot = $this->agentBot();
+
+        foreach (['dcv' => $code, 'slv' => $sale, 'lyv' => $tier, 'cbv' => $rule, 'whv' => $slice, 'gcv' => $gift] as $screen => $row) {
+            foreach (['off', 'del', 'gone'] as $action) {
+                $this->sendTo($bot, $this->tap(Nav::to($screen, $action, $row->id), chat: self::AGENT_TELEGRAM_ID));
+                self::assertNotContains(Nav::to($screen, 'gone', $row->id), $this->offered(), "{$screen} {$action}: not even asked");
+            }
+            $kept = $row->newQuery()->find($row->id);
+            self::assertNotNull($kept, "{$screen}: not deleted");
+        }
+        self::assertSame([true, true, true, true], [$code->refresh()->enabled, $sale->refresh()->enabled, $rule->refresh()->enabled, $slice->refresh()->enabled], 'nor switched off');
     }
 }

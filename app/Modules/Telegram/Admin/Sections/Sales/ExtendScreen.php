@@ -7,6 +7,7 @@ namespace App\Modules\Telegram\Admin\Sections\Sales;
 use App\Modules\Subscriptions\DTO\Gift;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -19,11 +20,12 @@ use App\Modules\Telegram\Admin\Ui\Words;
 use App\Support\Unit;
 
 /**
- * «🎁 افزایش زمان و حجم» for one service (the panel's ExtendForm): days and GB on top of what it
- * has — the panel's presets at a tap, any amount typed; each off when the service cannot take it (no end date, no
- * quota; traffic on a server that sells fixed packages, whose panel adds days alone) —, a note for the customer and
- * whether to tell them, then one request. In an agent's shop the GB come out of
- * the bot's traffic, said with what is left; days cost nothing. The draft is the screen's state until sent.
+ * «🎁 افزایش زمان و حجم» for one service (the panel's ExtendForm): days and GB on top of what it has — the panel's
+ * presets at a tap, any amount typed; each off when the service cannot take it (no end date, no quota; traffic on a
+ * server that sells fixed packages, whose panel adds days alone) —, a note for the customer and whether to tell them,
+ * then one request. In an agent's shop the GB come out of the bot's traffic, said with what is left; days cost nothing.
+ * The draft is the screen's state until sent, and gone with it: a second tap sends nothing more, and one whose answer was
+ * lost goes again under the same Idempotency-Key (its `nonce`).
  *
  * Actions (each with the service's id): `new` (a fresh form, as the service's button opens it), `d` (days: 0 none),
  * `g` (GB: 0 none), `dt` / `gt` / `nt` (ask days, GB, the note), `nx` (the note off), `nf` (1|0: tell the customer or
@@ -44,7 +46,7 @@ final class ExtendScreen extends BaseScreen
     {
         $id = self::id($args);
 
-        return $this->view($admin, self::service($admin, $id), self::draft($admin, $id));
+        return $this->view($admin, SubscriptionScreen::service($admin, $id), self::draft($admin, $id));
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -65,9 +67,9 @@ final class ExtendScreen extends BaseScreen
                 break;
             case 'dt':
                 $prompt = (new Prompt('تعداد روز', self::ID, 'dt', [$id], 'روزهایی که به سرویس اضافه می‌شود.'))
-                    ->current($draft['days'] > 0 ? Fmt::plain(Fmt::number($draft['days'])) . ' روز' : null, false)
+                    ->current($draft['days'] > 0 ? Fmt::number($draft['days']) . ' روز' : null, false)
                     ->example('۱۵')
-                    ->limits('از ۱ تا ' . Fmt::plain(Fmt::number(Gift::MAX_DAYS)) . ' روز');
+                    ->limits('از ۱ تا ' . Fmt::number(Gift::MAX_DAYS) . ' روز');
                 if ($draft['days'] > 0) {
                     $prompt->clearable(self::ID, 'd', $id, 0);
                 }
@@ -77,7 +79,7 @@ final class ExtendScreen extends BaseScreen
                 $prompt = (new Prompt('حجم (گیگابایت)', self::ID, 'gt', [$id], 'گیگابایتی که به سرویس اضافه می‌شود؛ «۲۰ گیگ» هم پذیرفته می‌شود.'))
                     ->current((float) $draft['gb'] > 0 ? Fmt::plain(self::gigabytes($draft['gb'])) : null, false)
                     ->example('۱٫۵')
-                    ->limits('بیش از صفر، حداکثر ' . Fmt::plain(Fmt::number(Gift::MAX_GB)) . ' گیگابایت');
+                    ->limits('بیش از صفر، حداکثر ' . Fmt::number(Gift::MAX_GB) . ' گیگابایت');
                 if ((float) $draft['gb'] > 0) {
                     $prompt->clearable(self::ID, 'g', $id, 0);
                 }
@@ -135,24 +137,16 @@ final class ExtendScreen extends BaseScreen
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    private static function service(Admin $admin, int $id): array
-    {
-        return Json::part($admin->api->get("/subscriptions/{$id}"), 'subscription');
-    }
-
-    /**
      * The draft of service `$id`'s extension — a new one when the state holds another service's.
      *
-     * @return array{id: int, days: int, gb: string, note: string, notify: bool}
+     * @return array{id: int, days: int, gb: string, note: string, notify: bool, nonce: string}
      */
     private static function draft(Admin $admin, int $id): array
     {
         $state = $admin->state(self::ID);
-        if (($state['id'] ?? null) !== $id) {
+        if (($state['id'] ?? null) !== $id || !is_string($state['nonce'] ?? null)) {
             $admin->forget(self::ID);
-            $admin->remember(self::ID, ['id' => $id, 'days' => 0, 'gb' => '', 'note' => '', 'notify' => true]);
+            $admin->remember(self::ID, ['id' => $id, 'days' => 0, 'gb' => '', 'note' => '', 'notify' => true, 'nonce' => bin2hex(random_bytes(8))]);
             $state = $admin->state(self::ID);
         }
 
@@ -162,25 +156,28 @@ final class ExtendScreen extends BaseScreen
             'gb' => is_string($state['gb'] ?? null) ? $state['gb'] : '',
             'note' => is_string($state['note'] ?? null) ? $state['note'] : '',
             'notify' => ($state['notify'] ?? true) !== false,
+            'nonce' => (string) $state['nonce'],
         ];
     }
 
     /**
-     * Send the extension: the service as it now is, said with what it got.
+     * Send the extension once, under the key its draft keeps for these very values: the service as it now is, said with
+     * what it got.
      *
-     * @param array{id: int, days: int, gb: string, note: string, notify: bool} $draft
+     * @param array{id: int, days: int, gb: string, note: string, notify: bool, nonce: string} $draft
      */
     private function extended(Admin $admin, int $id, array $draft): View
     {
-        $service = Json::part($admin->api->post("/subscriptions/{$id}/extend", [
+        $body = [
             'days' => $draft['days'] > 0 ? $draft['days'] : '',
             'traffic_gb' => $draft['gb'],
             'note' => $draft['note'],
             'notify' => $draft['notify'],
-        ]), 'subscription');
+        ];
+        $service = Json::part($admin->api->post("/subscriptions/{$id}/extend", $body, ['Idempotency-Key' => Customer::requestKey($draft, $body)]), 'subscription');
         $gift = implode(' و ', array_filter([$draft['days'] > 0 ? 'زمان' : '', (float) $draft['gb'] > 0 ? 'حجم' : '']));
         $admin->forget(self::ID);
-        $admin->notice(Sales::EXTEND . ' ' . $gift . ' به سرویس ' . "\u{2068}" . (string) ($service['name'] ?? '') . "\u{2069}" . ' اضافه شد');
+        $admin->notice(Sales::EXTEND . ' ' . $gift . ' به سرویس ' . SubscriptionScreen::name($service) . ' اضافه شد');
 
         return $admin->open(SubscriptionScreen::ID, 'show', [$id]);
     }
@@ -238,7 +235,7 @@ final class ExtendScreen extends BaseScreen
 
     /**
      * @param array<string, mixed> $service
-     * @param array{id: int, days: int, gb: string, note: string, notify: bool} $draft
+     * @param array{id: int, days: int, gb: string, note: string, notify: bool, nonce: string} $draft
      */
     private function view(Admin $admin, array $service, array $draft): View
     {

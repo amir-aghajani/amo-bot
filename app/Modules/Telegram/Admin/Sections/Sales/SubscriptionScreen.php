@@ -8,6 +8,7 @@ use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -21,6 +22,7 @@ use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Notifications\ServiceCard;
+use App\Support\Text;
 
 /**
  * One service (the panel's service dialog, GET /subscriptions/{id}): its summary card as of the panel's last answer
@@ -31,7 +33,9 @@ use App\Modules\Telegram\Notifications\ServiceCard;
  * another server (a server picked, asked first; a previous server that does not answer asks whether to move without
  * it), hand it to another customer (their Telegram id, whom it names shown before anything is sent) and delete it —
  * asked first, with what would go back to the customer's wallet (SubscriptionRefund). On the seat's own service
- * (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered: the rest is another admin's.
+ * (Customer::own()) only «📥 به‌روزرسانی از پنل» and the link are offered: the rest is another admin's. A service the
+ * wallet pays as it is used («پرداخت به ازای مصرف») shows its meter in place of its traffic and time (ServiceMeter) and
+ * is never extended nor handed over (its `actions` say so); its delete gives nothing back and never leaves its client.
  *
  * Actions (each with the service's id): `sy`, `en`, `di` (asks) → `dig` | `din`; `mv` (servers; page) → `mvs` (server:
  * asks) → `mvg` (server) → `mvl` (server: without the previous one); `tr` (asks the id) → `trg` (Telegram id); the
@@ -44,11 +48,11 @@ final class SubscriptionScreen extends BaseScreen
     /** The way to move a service, and the picker's title. */
     public const MOVE = Sales::MOVE . ' انتقال به سرور دیگر';
 
-    /** What moving a service does (the panel's move dialog). */
-    private const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک، کانفیگ‌ها و نام کاربری و رمزش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا نام کاربری و رمز) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
+    /** What moving a service does; of several, «هر» before it (MoveScreen). */
+    public const MOVING = 'سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک، کانفیگ‌ها و نام کاربری و رمزش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا نام کاربری و رمز) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
 
-    /** A server's own screen, in the owner's management (the Owner section's): the service's server opens it. */
-    private const SERVER = 'svv';
+    /** What its own server, picked for a service whose move was cut short, does (the panel's MoveDialog says the same). */
+    private const ANEW = 'انتقال قبلی این سرویس نیمه‌کاره مانده است. اگر سرور مقصد آن انتقال دیگر جواب نمی‌دهد، می‌توانید همین سرور فعلی را هم انتخاب کنید تا سرویس همین‌جا دوباره ساخته شود. لینک مشتری عوض می‌شود و مصرفی که بعد از آخرین همگام‌سازی داشته حساب نمی‌شود.';
 
     /** The configs' section, in a word. */
     private const CONFIGS = '📄';
@@ -87,7 +91,12 @@ final class SubscriptionScreen extends BaseScreen
                 return $this->view($admin, $service);
             case 'en':
                 $service = self::row($admin->api->post("/subscriptions/{$id}/enable"));
-                $admin->notice('✅ سرویس ' . self::name($service) . ' دوباره فعال شد');
+                $stillOff = ServiceMeter::stillOff($service);
+                if ($stillOff !== null) {
+                    $admin->alert('سرویس ' . self::name($service) . ' ' . $stillOff . '.');
+                } else {
+                    $admin->notice('✅ سرویس ' . self::name($service) . ' دوباره فعال شد');
+                }
 
                 return $this->view($admin, $service);
             case 'di':
@@ -117,13 +126,18 @@ final class SubscriptionScreen extends BaseScreen
                 return Sales::choose(
                     $admin,
                     'سرویس ' . self::name($service) . ' به «' . $target . '» منتقل شود؟',
-                    Fmt::e(self::MOVING),
+                    Fmt::e(self::onItsOwn($service, self::id($args, 1)) ? self::ANEW : self::MOVING),
                     false,
                     Button::to(Words::yes('منتقل شود'), self::ID, 'mvg', $id, self::id($args, 1)),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                 );
             case 'mvg':
             case 'mvl':
+                // «بدون حذف» was asked of the server it was on: moved since, its client there is another's to leave.
+                if ($action === 'mvl' && !$admin->stillAbout($args, self::serverId($service = self::service($admin, $id)))) {
+                    return $this->view($admin, $service);
+                }
+
                 return $this->moved($admin, $id, self::id($args, 1), $action === 'mvl');
             case 'tr':
                 return $admin->ask((new Prompt('شناسه عددی تلگرام مشتری جدید', self::ID, 'tr', [$id], 'مشتری باید یک بار ربات این فروشگاه را استارت کرده باشد؛ پیش از انتقال، نامش را می‌بینید.'))
@@ -151,7 +165,8 @@ final class SubscriptionScreen extends BaseScreen
 
         return match ($action) {
             'din' => $this->disabled($admin, $id, $answer->text()),
-            'tr' => $this->recipient($admin, $id, preg_replace('/\s+/u', '', $answer->latin()) ?? ''),
+            // As typed: the API reads the id (Input::telegramIdOf()) and refuses «52 52», never 5252.
+            'tr' => $this->recipient($admin, $id, $answer->text()),
             default => $this->show($admin, $args),
         };
     }
@@ -184,7 +199,27 @@ final class SubscriptionScreen extends BaseScreen
      */
     public static function name(array $service): string
     {
-        return "\u{2068}" . (string) ($service['name'] ?? '') . "\u{2069}";
+        return Text::isolated((string) ($service['name'] ?? ''));
+    }
+
+    /**
+     * The server the service is on.
+     *
+     * @param array<string, mixed> $service
+     */
+    private static function serverId(array $service): int
+    {
+        return (int) (Json::part($service, 'server')['id'] ?? 0);
+    }
+
+    /**
+     * Whether `$server` is the one the service is on: made anew there, not moved.
+     *
+     * @param array<string, mixed> $service
+     */
+    private static function onItsOwn(array $service, int $server): bool
+    {
+        return self::serverId($service) === $server;
     }
 
     private function disabled(Admin $admin, int $id, ?string $note): View
@@ -197,7 +232,7 @@ final class SubscriptionScreen extends BaseScreen
 
     /**
      * «🔀 انتقال به سرور دیگر»: the servers it may go to, View::CHOICES_MOST a page (page `$page`) — those that cannot take
-     * it now listed with the server's reason.
+     * it now listed with the server's reason. Its own server among them only after a move cut short (`move_cut_short`).
      *
      * @param array<string, mixed> $service
      */
@@ -205,9 +240,13 @@ final class SubscriptionScreen extends BaseScreen
     {
         $id = (int) ($service['id'] ?? 0);
         $server = Json::part($service, 'server');
-        [$choices, $closed] = Sales::targets($admin, [(int) ($server['id'] ?? 0)], self::ID, 'mvs', [$id]);
+        $anew = Json::on($service, 'move_cut_short');
+        [$choices, $closed] = Sales::targets($admin, $anew ? [] : [self::serverId($service)], self::ID, 'mvs', [$id]);
         $view = View::make(self::MOVE, ...Sales::under(Sales::SERVICES, self::name($service)))
             ->card(['سرور فعلی' => Fmt::e(Fmt::name((string) ($server['name'] ?? '')))]);
+        if ($anew) {
+            $view->line()->line('⚠️ ' . Fmt::e(self::ANEW));
+        }
         if ($closed !== []) {
             $view->section('⛔️ سرورهایی که الان سرویس نمی‌گیرند')->lines(...$closed);
         }
@@ -238,9 +277,11 @@ final class SubscriptionScreen extends BaseScreen
             return Sales::choose(
                 $admin,
                 'سرور قبلی جواب نداد',
-                '⚠️ ' . Fmt::e($previous) . "\n" . Fmt::e('بدون حذف از «' . $from . '» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.'),
+                '⚠️ ' . Fmt::e($previous) . "\n" . Fmt::e(self::onItsOwn($service, $server)
+                    ? 'سرویس روی همین سرور «' . $from . '» دوباره ساخته شود؟ کلاینت‌های قبلی، هر وقت پنلشان جواب بدهد، خودکار حذف می‌شوند.'
+                    : 'بدون حذف از «' . $from . '» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.'),
                 false,
-                Button::to(Sales::MOVE . ' انتقال بدون حذف از سرور قبلی', self::ID, 'mvl', $id, $server),
+                Button::to(Sales::MOVE . ' انتقال بدون حذف از سرور قبلی', self::ID, 'mvl', $id, $server)->about(self::serverId($service)),
                 Button::to(Words::CANCEL, self::ID, 'show', $id),
             );
         }
@@ -272,8 +313,9 @@ final class SubscriptionScreen extends BaseScreen
 
     /**
      * The service's time (HTML lines): when it ends, as the bot words it — its date and what is left («حجم تمام شده» once
-     * its traffic is used up), a bar of the term used while it runs —, its term while it waits for the first connection, never — or, deleted, the date on record —;
-     * then the period it was renewed into and the shop's own removal of it, when they are coming.
+     * its traffic is used up), a bar of the term used while it runs —, its term while it waits for the first connection,
+     * never — or, deleted, the date on record —; then the period it was renewed into and the shop's own removal of it,
+     * when they are coming.
      *
      * @param array<string, mixed> $service
      * @return list<string>
@@ -284,7 +326,6 @@ final class SubscriptionScreen extends BaseScreen
         $hours = (int) ($service['duration_hours'] ?? 0);
         $next = Json::part($service, 'next_period');
         $removes = Json::text($service, 'removes_at');
-        $removal = $removes === null ? null : Fmt::moment($removes);
         $lines = [];
         if (($service['status'] ?? '') === 'deleted') {
             $lines[] = 'پایان: ' . ($expires === null ? Fmt::NONE : Fmt::date($expires));
@@ -298,7 +339,7 @@ final class SubscriptionScreen extends BaseScreen
             $depleted = (int) ($traffic['limit'] ?? 0) > 0 && (int) ($traffic['used'] ?? 0) >= (int) ($traffic['limit'] ?? 0);
             $lines[] = 'پایان: <b>' . Fmt::e(Messages::expiry($end, $hours, $depleted)) . '</b>' . (Json::on($service, 'expiring_soon') ? ' ⏳' : '');
             if ($end !== null && $start !== null && $end > $start) {
-                $lines[] = Sales::bar(now()->getTimestamp() - $start->getTimestamp(), $end->getTimestamp() - $start->getTimestamp()) . ' · مدت ' . Fmt::hours($hours);
+                $lines[] = Fmt::bar(now()->getTimestamp() - $start->getTimestamp(), $end->getTimestamp() - $start->getTimestamp()) . ' · مدت ' . Fmt::hours($hours);
             } elseif ($hours > 0) {
                 $lines[] = 'مدت: ' . Fmt::hours($hours);
             }
@@ -307,7 +348,7 @@ final class SubscriptionScreen extends BaseScreen
             $lines[] = 'دوره بعدی: از ' . Fmt::date(Json::text($next, 'starts_at')) . '، حداکثر ' . Fmt::bytes((int) ($next['traffic'] ?? 0)) . ' <i>(تمدید شده؛ حجم مصرف‌نشده دوره فعلی تا آن روز قابل استفاده است)</i>';
         }
         if ($removes !== null) {
-            $lines[] = 'حذف خودکار: ' . Fmt::date($removes, true) . ' (' . ($removal !== null && $removal->isFuture() ? Sales::left($removes) : 'در نوبت حذف') . ')';
+            $lines[] = 'حذف خودکار: ' . Sales::removal($removes);
         }
 
         return $lines;
@@ -329,7 +370,7 @@ final class SubscriptionScreen extends BaseScreen
 
         return [
             '<b>' . Fmt::bytes($used) . '</b> از ' . Fmt::bytes($limit) . ' · ' . Fmt::bytes(max(0, $limit - $used)) . ' مانده',
-            Sales::bar($used, $limit) . ' ' . Messages::percent($used, $limit),
+            Fmt::bar($used, $limit) . ' ' . Messages::percent($used, $limit),
         ];
     }
 
@@ -358,7 +399,7 @@ final class SubscriptionScreen extends BaseScreen
             $line = ($name === null ? '' : Fmt::e($name) . "\n") . Fmt::code($config);
             if ($used + mb_strlen($line) > self::CONFIGS_MOST) {
                 $lines[] = $i === 0
-                    ? Fmt::number(count($configs)) . ' کانفیگ، که برای نشان دادن در این صفحه بیش از حد بلند است؛ همه در پنل مدیریت دیده می‌شوند.'
+                    ? Fmt::number(count($configs)) . ' کانفیگ دارد که در این صفحه جا نمی‌شود؛ در پنل مدیریت دیده می‌شود.'
                     : 'و ' . Fmt::number(count($configs) - $i) . ' کانفیگ دیگر؛ همه در پنل مدیریت دیده می‌شوند.';
 
                 break;
@@ -408,7 +449,7 @@ final class SubscriptionScreen extends BaseScreen
         $lines = [];
         foreach (['username' => 'نام کاربری', 'password' => 'رمز'] as $half => $label) {
             if (isset($credentials[$half])) {
-                $lines[] = $label . ': ' . (mb_strlen($credentials[$half]) > self::CREDENTIAL_MOST ? '<i>برای نشان دادن در این صفحه بیش از حد بلند است؛ در پنل مدیریت دیده می‌شود.</i>' : Fmt::code($credentials[$half]));
+                $lines[] = $label . ': ' . (mb_strlen($credentials[$half]) > self::CREDENTIAL_MOST ? '<i>در این صفحه جا نمی‌شود؛ در پنل مدیریت دیده می‌شود.</i>' : Fmt::code($credentials[$half]));
             }
         }
         if ($dead) {
@@ -431,23 +472,31 @@ final class SubscriptionScreen extends BaseScreen
         $link = (string) ($service['link'] ?? '');
         $dead = $status === 'deleted';
         $server = Json::part($service, 'server');
+        // Paid for as used: its meter in place of its traffic and time (ServiceMeter) — its state said there, once.
+        $metered = ServiceMeter::of($service) !== null;
 
         $view = View::make(Icons::SERVICES . ' ' . (string) ($service['name'] ?? ''), ...Sales::under(Sales::SERVICES))->card([
-            'وضعیت' => Fmt::e(Sales::word(Sales::SUBSCRIPTION_STATUS, $status)) . ($status === 'disabled' && Json::text($service, 'disabled_at') !== null ? ' · از ' . Fmt::date(Json::text($service, 'disabled_at'), true) : ''),
+            'وضعیت' => $metered ? null : Fmt::e(Sales::word(Sales::subscriptionStatuses(), $status)) . ($status === 'disabled' && Json::text($service, 'disabled_at') !== null ? ' · از ' . Fmt::date(Json::text($service, 'disabled_at'), true) : ''),
             ...Sales::customerFacts(Json::part($service, 'user')),
-            'پلن' => $test ? 'اکانت تست رایگان' : ($plan !== null ? Fmt::e(Fmt::name($plan)) : ($claimed ? 'بدون پلن' : 'سرویس دلخواه')),
+            'پلن' => ($test ? 'اکانت تست رایگان' : ($plan !== null ? Fmt::e(Fmt::name($plan)) : ($claimed ? 'بدون پلن' : 'سرویس دلخواه'))) . ($metered ? ' · پرداخت به ازای مصرف' : ''),
             'سرور' => Fmt::e(Fmt::name((string) ($server['name'] ?? ''))),
             'کاربر هم‌زمان' => Messages::devices((int) ($service['ip_limit'] ?? 0)) . ($devices === [] ? '' : ' · از ' . Fmt::date(Json::text($devices, 'from')) . ': ' . Messages::devices((int) ($devices['devices'] ?? 0))),
             'تمدید خودکار' => $hours > 0 && !$test ? Fmt::onOff(Json::on($service, 'auto_renew')) : null,
             ($claimed ? 'افزودن با لینک' : 'خرید') => Sales::when($service, $claimed ? 'claimed_at' : 'created_at'),
             'اولین اتصال' => Sales::when($service, 'starts_at'),
-            'آخرین پرسش از پنل' => Sales::when($service, 'last_synced_at') ?? 'هنوز نه',
+            // One the shop took off its panel itself has none, and none is to come.
+            'آخرین پرسش از پنل' => Sales::when($service, 'last_synced_at') ?? ($dead ? null : 'هنوز نه'),
             'شماره' => Fmt::id($id),
         ]);
         $delivery = Delivery::of($service['delivery'] ?? null);
         $configs = is_array($service['configs'] ?? null) ? array_values(array_filter($service['configs'], is_string(...))) : null;
-        $view->section('📶 حجم')->lines(...self::usage(Json::part($service, 'traffic')))
-            ->section('⏳ زمان')->lines(...self::time($service));
+        $charges = 0;
+        if ($metered) {
+            $charges = ServiceMeter::section($admin, $view, $service);
+        } else {
+            $view->section('📶 حجم')->lines(...self::usage(Json::part($service, 'traffic')))
+                ->section('⏳ زمان')->lines(...self::time($service));
+        }
         // What the customer is handed, as its server delivers it («تحویل سرویس»): the link, the configs, or both.
         if ($delivery->link() || $link !== '') {
             $view->section(Sales::LINK . ' لینک اشتراک')
@@ -486,10 +535,9 @@ final class SubscriptionScreen extends BaseScreen
             $dead ? null : Button::copy(Words::copy('نام کاربری'), $credentials['username'] ?? ''),
             $dead ? null : Button::copy(Words::copy('رمز'), $credentials['password'] ?? ''),
         );
+        $view->row($charges > 0 ? Button::to(UsageChargesScreen::TITLE . ' (' . Fmt::number($charges) . ')', UsageChargesScreen::ID, Nav::SHOW, $id) : null);
         $view->row(...Sales::customerButtons(Json::part($service, 'user')));
-        if ($admin->opens(self::SERVER)) {
-            $view->row(Button::to(Icons::SERVERS . ' سرور ' . Fmt::name((string) ($server['name'] ?? '')), self::SERVER, 'show', (int) ($server['id'] ?? 0)));
-        }
+        $view->row($admin->link(Icons::SERVERS . ' سرور ' . Fmt::name((string) ($server['name'] ?? '')), ServerScreen::ID, Nav::SHOW, (int) ($server['id'] ?? 0)));
         // What switches it off or ends it, last.
         $view->row(
             Json::on($changes, 'disable') ? Button::to(Words::DEACTIVATE, self::ID, 'di', $id)->danger() : null,

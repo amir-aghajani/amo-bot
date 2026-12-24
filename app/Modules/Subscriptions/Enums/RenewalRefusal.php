@@ -19,7 +19,10 @@ enum RenewalRefusal
     /** A service renewed on its own plan was named a package to build. */
     case RenewsOnItsPlan;
 
-    /** A plan was named that the service may not be renewed on: another than its own, or one not among its choices. */
+    /**
+     * A plan was named that the service may not be renewed on: one not among its choices — another than its own while
+     * plans may not change on renewal (RenewalSettings::planChange()).
+     */
     case PlanNotOffered;
 
     /**
@@ -37,7 +40,10 @@ enum RenewalRefusal
     /** A package was named while the builder is not offered. */
     case BuilderOff;
 
-    /** A service without a plan, nothing picked: a plan among its choices — the builder is not offered. */
+    /**
+     * A service without a plan, nothing picked: a plan among its choices — the builder is not offered. Or one with a plan
+     * that no longer renews it now, while another of its server does (CustomerRenewal::choices()).
+     */
     case PickAPlan;
 
     /** A service without a plan, nothing picked: a plan among its choices, or a package while it is buildable. */

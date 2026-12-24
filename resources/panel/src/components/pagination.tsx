@@ -2,7 +2,7 @@ import { useId, useState, type KeyboardEvent } from 'react'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { digitsOnly, formatNumber } from '@/lib/format'
+import { formatNumber, wholeNumberOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 interface PaginationProps {
@@ -19,7 +19,7 @@ interface PaginationProps {
 /**
  * The foot of a paged table: the count on one side; on the other the first and previous pages, «صفحه [x] از y» — the
  * field takes a page's number (Persian digits too) and goes there on Enter or as it loses the focus, held to the list's
- * pages, and keeps the focus as the page turns —, the next and the last. A button with nowhere to go, or waiting for the
+ * pages (anything but a whole number goes nowhere), and keeps the focus as the page turns —, the next and the last. A button with nowhere to go, or waiting for the
  * next page, keeps the focus it has (aria-disabled, not disabled): pressing «صفحه آخر» never drops the keyboard on the
  * document. On a phone every control is a finger's size (44px); below `sm` the first and last pages' buttons step aside
  * — the field goes to any page —, so the row fits a 320px screen.
@@ -75,8 +75,8 @@ function PageJump({ page, lastPage, onJump }: { page: number; lastPage: number; 
   const jump = () => {
     if (draft === null) return
     setDraft(null)
-    const wanted = Number(digitsOnly(draft))
-    if (wanted >= 1) onJump(wanted)
+    const wanted = wholeNumberOf(draft)
+    if (wanted !== null && wanted >= 1) onJump(wanted)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

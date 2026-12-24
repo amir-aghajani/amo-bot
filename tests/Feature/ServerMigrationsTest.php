@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Database\Lease;
+use App\Core\Scheduling\Budget;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\ClientInfo;
@@ -15,9 +16,11 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Services\ServerHealth;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\MigrationStatus;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Models\MigrationFailure;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\ServerMigration;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -33,6 +36,7 @@ use App\Support\Traffic;
 use App\Support\Validation;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
@@ -59,6 +63,8 @@ final class ServerMigrationsTest extends HttpTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-09-20 12:00:00');
+        // One request works the job through, however slow the machine.
+        Budget::setTestNow(microtime(true));
         $this->fakePanel();
         $this->telegram();
         $this->loginAsAdmin();
@@ -104,8 +110,11 @@ final class ServerMigrationsTest extends HttpTestCase
             [$job['status'], $job['total'], $job['moved'], $job['mode'], $job['source'], $job['target'], $job['notify'], $job['plans'], $job['reviewer'], $job['reviewer_name']],
         );
         self::assertSame([], FakeProvider::$created, 'nothing moves until it is worked on');
+        $version = fn(): int => $this->decode($this->get('/api/admin/changes'))['versions']['migrations'];
+        $queued = $version();
 
         $job = $this->work($job['id']);
+        self::assertGreaterThan($queued, $version(), 'an open card hears of it');
         self::assertSame(['done', 3, 0, 0, 0], [$job['status'], $job['moved'], $job['failed'], $job['skipped'], $job['left_behind']]);
         self::assertNotNull($job['started_at']);
         self::assertNotNull($job['finished_at']);
@@ -213,7 +222,7 @@ final class ServerMigrationsTest extends HttpTestCase
         $this->work($this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'rescue']))['migration']['id']);
 
         // Still dead: the first try says why and stops.
-        $leftovers = $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/leftovers/clean"))['leftovers'];
+        $leftovers = $this->cleanNow();
         self::assertSame(2, $leftovers['pending']);
         self::assertSame(ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection timed out')), $leftovers['last_error']);
         self::assertTrue($this->source->refresh()->isBackingOff());
@@ -221,8 +230,7 @@ final class ServerMigrationsTest extends HttpTestCase
         // Back: the owner's button does not wait for the backoff.
         FakeProvider::$down = [];
         unset(FakeProvider::$clients[$this->source->id]['sara_1']); // removed on the panel by hand meanwhile
-        $leftovers = $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/leftovers/clean"))['leftovers'];
-        self::assertSame(['pending' => 0, 'last_error' => null], $leftovers);
+        self::assertSame(['pending' => 0, 'last_error' => null], $this->cleanNow());
         self::assertSame(['ali_1'], array_column(FakeProvider::$deleted, 'name'), 'one gone already counts as removed');
 
         // Another rescue's leftovers on a panel gone for good: forgotten, nothing asked.
@@ -250,9 +258,7 @@ final class ServerMigrationsTest extends HttpTestCase
         // Sara's service is being changed meanwhile.
         $renewal = Lease::take($sara->refresh(), 60) ?? self::fail('the service could not be held');
 
-        $leftovers = $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/leftovers/clean"))['leftovers'];
-
-        self::assertSame(1, $leftovers['pending'], "Sara's waits for her service");
+        self::assertSame(1, $this->cleanNow()['pending'], "Sara's waits for her service");
         self::assertArrayHasKey('ali_1', FakeProvider::$clients[$this->source->id], "Ali's service's client there now, untouched");
         self::assertSame(['sara_1'], MigrationLeftover::query()->pluck('remote_name')->all(), 'his forgotten');
         self::assertNotContains(['server' => $this->source->id, 'name' => 'sara_1'], FakeProvider::$deleted);
@@ -261,6 +267,16 @@ final class ServerMigrationsTest extends HttpTestCase
         $this->service(MigrationsTask::class)->run();
         self::assertContains(['server' => $this->source->id, 'name' => 'sara_1'], FakeProvider::$deleted);
         self::assertSame(0, $this->card()['leftovers']['pending']);
+    }
+
+    /** The clean-up never deletes a client a service holds through the panel's other server (Server::ofItsPanel()). */
+    public function testAnOldClientsNameSoldOnThePanelsOtherServerIsLeftToItsService(): void
+    {
+        $twin = $this->fakeServer('همان پنل', ['base_url' => $this->source->base_url]);
+        $this->mirrored($this->subscription($this->sara, $this->plan, $twin, 'ali_1'));
+
+        self::assertFalse($this->service(ProvisioningService::class)->removeLeftover($this->source, 'ali_1', null));
+        self::assertSame([], FakeProvider::$deleted);
     }
 
     public function testAnOldClientThePanelDidNotSayItDeletedIsWrittenDownAndRemovedOnceItAnswers(): void
@@ -323,6 +339,46 @@ final class ServerMigrationsTest extends HttpTestCase
         self::assertSame(0, $this->card()['leftovers']['pending']);
     }
 
+    /**
+     * The target made the client, and the process died before the shop knew it — before it wrote down that the old client
+     * goes (MoveCutShortTest: the deaths after that), or, the old panel left out, before the service was pointed at the
+     * new one: one service, and nothing left behind.
+     */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testAClientMadeByAMoveWhoseProcessDiedIsRemovedFromTheTarget(bool $leavePrevious): void
+    {
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $died = false;
+        $at = $leavePrevious ? 'delete from ' . self::sqlTable('migration_leftovers') : 'update ' . self::sqlTable('subscriptions') . ' set "moving"';
+        $this->db()->beforeExecuting(static function (string $query) use (&$died, $at): void {
+            if (!$died && str_starts_with($query, $at)) {
+                $died = true;
+                throw new \RuntimeException('the process died');
+            }
+        });
+        // Nor does a process that died take the client back.
+        FakeProvider::$onCall = static fn(int $server, string $call) => $call === 'deleteClient' ? throw new \RuntimeException('the process died') : null;
+        try {
+            $this->service(ProvisioningService::class)->move($ali, $this->target, $leavePrevious);
+        } catch (\RuntimeException $e) {
+            self::assertSame('the process died', $e->getMessage());
+        }
+        FakeProvider::$onCall = null;
+        self::assertTrue($died, 'Nothing was cut short.');
+        self::assertSame(['ali_1'], array_keys(FakeProvider::$clients[$this->target->id]), 'the target has it');
+        self::assertSame([[$this->target->id, 'ali_1', $ali->id]], MigrationLeftover::pending()->get()->map(static fn(MigrationLeftover $left): array => [$left->server_id, $left->remote_name, $left->subscription_id])->all(), 'and the owner sees it on the target\'s page');
+
+        $this->service(MigrationsTask::class)->run();
+
+        self::assertSame([], FakeProvider::$clients[$this->target->id]);
+        self::assertSame([$this->source->id, ['ali_1']], [$ali->refresh()->server_id, array_keys(FakeProvider::$clients[$this->source->id])], 'the service where it was');
+
+        $this->service(ProvisioningService::class)->move($ali, $this->target, $leavePrevious);
+        self::assertSame([$this->target->id, 'ali_1'], [$ali->refresh()->server_id, $ali->remote_name], 'tried again, it moves');
+        self::assertSame($leavePrevious ? [$this->source->id] : [], MigrationLeftover::pending()->pluck('server_id')->all(), 'its new client no longer one to remove');
+    }
+
     public function testANewClientTheTargetWouldNotTakeBackIsWrittenDownAndGoesOnceItDoes(): void
     {
         $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
@@ -366,11 +422,12 @@ final class ServerMigrationsTest extends HttpTestCase
 
         $job = $this->work($id);
         self::assertSame(['running', 0, 0], [$job['status'], $job['moved'], $job['failed']]);
-        self::assertSame('سرور قبلی «آلمان»: ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection timed out')), $job['waiting_reason'], "why, in the owner's words");
+        self::assertSame('سرور قبلی «آلمان»: ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection timed out')) . " — نوبت سرویس \u{2068}ali_1\u{2069}", $job['waiting_reason'], "why, in the owner's words, and at which service");
         self::assertSame('source', $job['waiting_on'], 'the source holds it: the one a rescue goes on without');
         self::assertSame([], FakeProvider::$created);
         $job = $this->work($id);
         self::assertStringStartsWith('سرور مبدا «آلمان»: ', (string) $job['waiting_reason'], 'in backoff: it waits without asking');
+        self::assertStringEndsWith(" — نوبت سرویس \u{2068}ali_1\u{2069}", (string) $job['waiting_reason'], 'still at the same service');
         self::assertSame('source', $job['waiting_on']);
 
         $job = $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/migrations/{$id}/rescue"))['migration'];
@@ -521,7 +578,7 @@ final class ServerMigrationsTest extends HttpTestCase
         $job = $this->work($id);
         self::assertSame(['running', 0, 0], [$job['status'], $job['moved'], $job['failed']], 'not counted failed');
         $why = ProvisioningService::NO_CONFIGS . ' ' . ProviderErrorPresenter::describe(new ConnectionException(ConnectionFailure::Timeout, 'Connection failed'));
-        self::assertSame('سرور مقصد «هلند»: ' . $why, $job['waiting_reason'], "why, in the owner's words");
+        self::assertSame('سرور مقصد «هلند»: ' . $why . " — نوبت سرویس \u{2068}ali_1\u{2069}", $job['waiting_reason'], "why, in the owner's words");
         self::assertSame([['server' => $this->target->id, 'name' => 'ali_1']], FakeProvider::$deleted, 'its new client taken back, the old one untouched');
 
         FakeProvider::$failing = [];
@@ -623,6 +680,210 @@ final class ServerMigrationsTest extends HttpTestCase
         self::assertSame($this->target->id, $held->refresh()->server_id);
     }
 
+    public function testAJobAnotherWorkerMovedOnSinceItWasListedGoesOnFromThere(): void
+    {
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        // The scheduler lists its jobs; while it is at another, the open page finds the target refusing Ali's client, and
+        // stops at Sara, whose service a renewal holds.
+        $listed = ServerMigration::workable()->with(['source', 'target'])->sole();
+        $renewal = Lease::take($sara, 60) ?? self::fail('the service could not be held');
+        FakeProvider::$refusing[$this->target->id] = ['createClient'];
+        $begun = $this->work($id);
+        self::assertSame(['running', 1], [$begun['status'], $begun['failed']]);
+        $renewal->release();
+        FakeProvider::$refusing = [];
+        Carbon::setTestNow(now()->addMinute());
+
+        self::assertTrue($this->service(ServerMigrations::class)->process($listed, microtime(true) + 5));
+
+        $job = ServerMigration::query()->findOrFail($id);
+        self::assertSame([1, 1, 0], [$job->moved, $job->failed, $job->skipped], 'Ali, whose turn is over, is not tried again');
+        self::assertSame($begun['started_at'], $job->started_at?->toIso8601String(), 'nor does it begin anew');
+    }
+
+    /** A process killed between claiming a service and moving it: its hold is there still, the cursor on that service. */
+    public function testAServiceWhoseProcessDiedHalfWayIsNamedAsNotMovedAndTheRestGoOn(): void
+    {
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        ServerMigration::query()->whereKey($id)->update(['status' => 'running', 'started_at' => now(), 'last_subscription_id' => $ali->id, 'carrying' => $ali->id, Lease::TOKEN => 'killed', Lease::UNTIL => now()->subSecond()]);
+
+        $job = $this->work($id);
+
+        self::assertSame(['done', 2, 1, 1, 0], [$job['status'], $job['total'], $job['moved'], $job['failed'], $job['skipped']], 'everyone counted');
+        self::assertSame([[$ali->id, ServerMigrations::CUT_SHORT]], MigrationFailure::query()->get()->map(static fn(MigrationFailure $failure): array => [$failure->subscription_id, $failure->reason])->all());
+        self::assertSame([$this->source->id, $this->target->id], [$ali->refresh()->server_id, $sara->refresh()->server_id]);
+        self::assertStringContainsString('ali_1', (string) $job['last_failure']);
+    }
+
+    /** One it had moved, or counted, before it died is not counted again. */
+    public function testAProcessThatDiedBetweenTwoServicesLeavesNothingToCount(): void
+    {
+        $ali = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        // Ali moves; the target refuses Sara's client.
+        FakeProvider::$onCall = static function (int $server, string $call) use ($id): void {
+            FakeProvider::$refusing = $call === 'createClient' && ServerMigration::query()->whereKey($id)->value('moved') === 1 ? [$server => ['createClient']] : [];
+        };
+        $this->work($id);
+        FakeProvider::$onCall = null;
+        FakeProvider::$refusing = [];
+
+        // Died at each in turn, once it was counted.
+        foreach ([$ali, $sara] as $at) {
+            ServerMigration::query()->whereKey($id)->toBase()->update(['status' => 'running', 'last_subscription_id' => $at->id, 'upto_subscription_id' => $at->id, Lease::TOKEN => 'killed', Lease::UNTIL => now()->subSecond()]);
+            $job = $this->work($id);
+            self::assertSame(['done', 1, 1], [$job['status'], $job['moved'], $job['failed']]);
+        }
+    }
+
+    /** The job claimed it, counted it passed by, and its process died before the next claim. */
+    public function testAServicePassedByBeforeTheProcessDiedIsNotCountedFailedToo(): void
+    {
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1', ['expires_at' => now()->subHour()]));
+        $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'rescue']))['migration']['id'];
+        $died = false;
+        $this->db()->beforeExecuting(static function (string $query) use (&$died): void {
+            if (!$died && str_starts_with($query, 'select') && str_contains($query, '"id" > ?') && ServerMigration::query()->toBase()->value('skipped') === 1) {
+                $died = true;
+                throw new \RuntimeException('the process died');
+            }
+        });
+        try {
+            $this->service(ServerMigrations::class)->process(ServerMigration::query()->findOrFail($id), microtime(true) + 5);
+            self::fail('Nothing was cut short.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('the process died', $e->getMessage());
+        }
+        ServerMigration::query()->whereKey($id)->update([Lease::TOKEN => 'killed', Lease::UNTIL => now()->subSecond()]);
+
+        $job = $this->work($id);
+
+        self::assertSame(['done', 2, 1, 1, 0], [$job['status'], $job['total'], $job['moved'], $job['skipped'], $job['failed']]);
+        self::assertSame(0, MigrationFailure::query()->count(), 'the owner is not sent to look at one that had only ended');
+    }
+
+    /** The job's hold of the service is lost once the move is past undoing: its next turn finishes the move. */
+    public function testAMoveFinishedByTheJobsNextTurnIsCountedOnce(): void
+    {
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        $taken = false;
+        $this->db()->beforeExecuting(static function (string $query) use (&$taken, $service): void {
+            // The old client is about to go, the hold renewed first: another change has taken the service.
+            if (!$taken && str_starts_with($query, 'update ') && !str_contains($query, 'moving') && str_contains($query, 'lease_token') && Subscription::query()->toBase()->whereNotNull('moving')->exists()) {
+                $taken = true;
+                Subscription::query()->whereKey($service->id)->toBase()->update([Lease::TOKEN => 'other', Lease::UNTIL => now()->addSeconds(5)]);
+            }
+        });
+        $this->work($id);
+        self::assertTrue($taken);
+        self::assertSame($this->source->id, $service->refresh()->server_id);
+
+        Carbon::setTestNow(now()->addSeconds(10));
+        $job = $this->work($id);
+
+        self::assertSame($this->target->id, $service->refresh()->server_id);
+        self::assertSame(['done', 1, 1, 0, 0], [$job['status'], $job['total'], $job['moved'], $job['skipped'], $job['failed']]);
+    }
+
+    public function testAWorkerTakenForDeadThatComesBackCountsItsServiceNoSecondTime(): void
+    {
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        $stalled = false;
+        FakeProvider::$onCall = function (int $server, string $call) use (&$stalled, $id): void {
+            if (!$stalled && $call === 'createClient') {
+                $stalled = true;
+                Carbon::setTestNow(now()->addSeconds(ProvisioningService::holdSeconds($this->source, $this->target) + 1));
+                $this->service(ServerMigrations::class)->process(ServerMigration::query()->findOrFail($id), microtime(true) + 5);
+                FakeProvider::$refusing[$server] = ['createClient'];
+            }
+        };
+
+        $this->work($id);
+
+        $job = ServerMigration::query()->findOrFail($id);
+        self::assertSame([1, 0, 0, 1], [$job->total, $job->moved, $job->skipped, $job->failed]);
+        self::assertSame(1, MigrationFailure::query()->count());
+    }
+
+    public function testAServerWhoseConnectorIsNotInstalledStopsNoOthersCleanUp(): void
+    {
+        $this->source->forceFill(['driver' => 'no-such-connector'])->save();
+        $kept = MigrationLeftover::query()->create(['server_id' => $this->source->id, 'remote_name' => 'x_1']);
+        MigrationLeftover::query()->create(['server_id' => $this->target->id, 'remote_name' => 'y_1']);
+
+        $this->service(MigrationsTask::class)->run();
+
+        self::assertSame(['x_1'], MigrationLeftover::pending()->pluck('remote_name')->all());
+        self::assertSame(ServerReadiness::NO_CONNECTOR, $kept->refresh()->last_error);
+        self::assertSame(['pending' => 1, 'last_error' => ServerReadiness::NO_CONNECTOR], $this->cleanNow(), 'and the owner\'s button says why');
+    }
+
+    public function testAJobThatBreaksStopsNoOther(): void
+    {
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $third = $this->fakeServer('فرانسه');
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $third, 'sara_1'));
+        $this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']);
+        $this->postJson("/api/admin/servers/{$third->id}/migrations", ['target_server_id' => $this->target->id, 'mode' => 'migrate']);
+        FakeProvider::$onCall = static fn(int $server, string $call, ?string $client = null) => $call === 'findClient' && $client === 'ali_1' ? throw new \LogicException('a bug of the shop') : null;
+
+        $this->service(MigrationsTask::class)->run();
+
+        self::assertSame($this->target->id, $sara->refresh()->server_id);
+    }
+
+    public function testAMoveIsCountedInItsOwnTransactionAndOneTheShopItselfFailsIsNamed(): void
+    {
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
+        $sara = $this->mirrored($this->subscription($this->sara, $this->plan, $this->source, 'sara_1'));
+        $id = $this->decode($this->start(['target_server_id' => $this->target->id, 'mode' => 'migrate']))['migration']['id'];
+        $outside = $this->db()->transactionLevel();
+        $counted = [];
+        $this->db()->beforeExecuting(function (string $query) use (&$counted): void {
+            if (str_starts_with($query, 'update') && str_contains($query, '"moved" = "moved" + 1')) {
+                $counted[] = $this->db()->transactionLevel();
+            }
+        });
+        FakeProvider::$onCall = static function (int $server, string $call, ?string $client): void {
+            if ($call === 'findClient' && $client === 'sara_1') {
+                throw new \LogicException('a bug of the shop');
+            }
+        };
+        try {
+            $this->service(ServerMigrations::class)->process(ServerMigration::query()->findOrFail($id), microtime(true) + 5);
+            self::fail('The bug was hidden.');
+        } catch (\LogicException $e) {
+            self::assertSame('a bug of the shop', $e->getMessage());
+        }
+        FakeProvider::$onCall = null;
+
+        self::assertSame([$outside + 1], $counted, 'moved and counted together');
+        $job = $this->work($id);
+        self::assertSame(['done', 1, 1], [$job['status'], $job['moved'], $job['failed']]);
+        self::assertSame($sara->id, MigrationFailure::query()->sole()->subscription_id);
+    }
+
+    public function testClientsAPanelKeepsRefusingToDeleteHoldUpNoneNeverTried(): void
+    {
+        // A whole turn's worth of clients the panel refused to delete, then one never tried.
+        $refused = array_map(fn(int $n): array => ['server_id' => $this->source->id, 'remote_name' => "old_{$n}", 'last_error' => 'refused'], range(1, 500));
+        MigrationLeftover::query()->insert($refused);
+        $new = MigrationLeftover::query()->create(['server_id' => $this->source->id, 'remote_name' => 'new_1']);
+        FakeProvider::put($this->source, new ClientInfo(name: 'new_1', enabled: true));
+
+        $this->service(MigrationsTask::class)->run();
+
+        self::assertNotNull($new->refresh()->removed_at);
+    }
+
     public function testAServiceMovedElsewhereMeanwhileIsLeftWhereItIs(): void
     {
         $moved = $this->mirrored($this->subscription($this->ali, $this->plan, $this->source, 'ali_1'));
@@ -716,7 +977,7 @@ final class ServerMigrationsTest extends HttpTestCase
         $this->assertRefusedUnder('migration', 'انتقال دیگری از این سرور در جریان است؛ صبر کنید تمام شود یا آن را لغو کنید.', $this->start(['target_server_id' => $third->id, 'mode' => 'migrate']));
         // The target of an open move is not emptied meanwhile, and its source takes no services.
         $this->assertRefusedUnder('migration', 'سرویس‌های سرور «آلمان» در حال انتقال به همین سرور است؛ صبر کنید تمام شود یا آن را لغو کنید.', $this->postJson("/api/admin/servers/{$this->target->id}/migrations", ['target_server_id' => $third->id, 'mode' => 'migrate']));
-        $this->assertRefusedUnder('target_server_id', 'سرویس‌های سرور «آلمان» خودش در حال انتقال است؛ سرور مقصد دیگری انتخاب کنید.', $this->postJson("/api/admin/servers/{$third->id}/migrations", ['target_server_id' => $this->source->id, 'mode' => 'migrate']));
+        $this->assertRefusedUnder('target_server_id', 'سرویس‌های خود سرور «آلمان» در حال انتقال است؛ سرور مقصد دیگری انتخاب کنید.', $this->postJson("/api/admin/servers/{$third->id}/migrations", ['target_server_id' => $this->source->id, 'mode' => 'migrate']));
         self::assertSame(1, ServerMigration::query()->count());
 
         $this->postJson("/api/admin/servers/{$this->source->id}/migrations/{$id}/cancel");
@@ -842,10 +1103,16 @@ final class ServerMigrationsTest extends HttpTestCase
         return $this->postJson("/api/admin/servers/{$this->source->id}/migrations", $body);
     }
 
-    /** @return array<string, mixed> The job after a request's worth of work on it. */
+    /** @return array<string, mixed> The job after one request of an open page worked it: through, or as far as it can go now. */
     private function work(int $id): array
     {
         return $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/migrations/{$id}/run"))['migration'];
+    }
+
+    /** @return array{pending: int, last_error: string|null} What «حذف همین حالا» on the source's card left */
+    private function cleanNow(): array
+    {
+        return $this->decode($this->postJson("/api/admin/servers/{$this->source->id}/leftovers/clean"))['leftovers'];
     }
 
     /** @return array<string, mixed> The source server's card. */

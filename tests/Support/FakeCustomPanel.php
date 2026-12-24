@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
@@ -78,7 +78,7 @@ final class FakeCustomPanel
             // Past the request's timeout: cURL gives up then (and this panel takes nothing of the request).
             Carbon::setTestNow(Carbon::now()->addMilliseconds((int) round($timeout * 1000)));
 
-            return new RejectedPromise(new ConnectException(sprintf('cURL error 28: Operation timed out after %d milliseconds with 0 bytes received', (int) round($timeout * 1000)), $request));
+            return new RejectedPromise(new NetworkTimeoutException(sprintf('cURL error 28: Operation timed out after %d milliseconds with 0 bytes received', (int) round($timeout * 1000)), $request));
         }
         if ($this->takes > 0) {
             Carbon::setTestNow(Carbon::now()->addSeconds($this->takes));
@@ -134,8 +134,8 @@ final class FakeCustomPanel
 
         return match (true) {
             $method === 'GET' && ($match[2] ?? '') === '' => self::json(200, $this->users[$name]),
-            $method === 'PUT' => self::json(200, $this->users[$name] = self::terms(array_diff_key($body, array_flip($this->ignores))) + $this->users[$name]),
-            $method === 'DELETE' => self::deleted($this->users, $name),
+            $method === 'PUT' && ($match[2] ?? '') === '' => self::json(200, $this->users[$name] = self::terms(array_diff_key($body, array_flip($this->ignores))) + $this->users[$name]),
+            $method === 'DELETE' && ($match[2] ?? '') === '' => self::deleted($this->users, $name),
             $method === 'POST' && $match[2] === '/reset' => self::json(200, $this->users[$name] = ['used_traffic' => 0] + $this->users[$name]),
             $method === 'POST' && $match[2] === '/revoke_sub' => self::json(200, $this->users[$name] = ['subscription_url' => '/sub/' . bin2hex(random_bytes(8))] + $this->users[$name]),
             default => self::json(405, ['detail' => 'Method Not Allowed']),

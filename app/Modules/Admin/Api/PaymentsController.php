@@ -6,9 +6,11 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
-use App\Core\Http\Json;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Principal;
 use App\Modules\Payments\Enums\OnlineState;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Exceptions\GatewayAskFailedException;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
@@ -25,9 +27,8 @@ use Psr\Log\LoggerInterface;
 /**
  * The payments screen: the list, a receipt's picture, and the modal's operations — approve, reject, cancel, remind, retry
  * the delivery, refund, ask an online payment's gateway, and give it a transaction id its panel shows — each
- * PaymentActions', which tells the customer. An
- * operation answers the payment's row as it stands after it. The list's selection dismisses receipts waiting for review
- * in bulk (ReceiptDismissals).
+ * PaymentActions', which tells the customer. An operation answers the payment's row as it stands after it. The list's
+ * selection dismisses receipts waiting for review in bulk (ReceiptDismissals).
  */
 final class PaymentsController extends ApiController
 {
@@ -74,7 +75,7 @@ final class PaymentsController extends ApiController
      */
     public function show(Request $request, Response $response, array $args): Response
     {
-        return $this->row($response, $this->find($args));
+        return $this->json($response, ['payment' => $this->payments->present($this->find($args))]);
     }
 
     /**
@@ -91,13 +92,15 @@ final class PaymentsController extends ApiController
     }
 
     /**
-     * POST /payments/{id}/approve — a receipt, or by hand
+     * POST /payments/{id}/approve — {expected_status?}: a receipt, or by hand
      *
      * @param array<string, string> $args
      */
     public function approve(Request $request, Response $response, array $args): Response
     {
-        return $this->row($response, $this->actions->approve($this->find($args), Principal::of($request)->actor()));
+        $payment = $this->find($args);
+
+        return $this->row($response, $this->actions->approve($payment, Principal::of($request)->actor(), $this->seenStatus($request)));
     }
 
     /**
@@ -127,7 +130,7 @@ final class PaymentsController extends ApiController
     }
 
     /**
-     * POST /payments/{id}/cancel — {note?}: the payment and its open order
+     * POST /payments/{id}/cancel — {note?, expected_status?}: the payment and its open order
      *
      * @param array<string, string> $args
      */
@@ -135,20 +138,21 @@ final class PaymentsController extends ApiController
     {
         $payment = $this->find($args);
 
-        return $this->row($response, $this->actions->cancel($payment, Principal::of($request)->actor(), $this->note($request)));
+        return $this->row($response, $this->actions->cancel($payment, Principal::of($request)->actor(), $this->note($request), $this->seenStatus($request)));
     }
 
     /**
-     * POST /payments/{id}/remind — remind the customer to pay; `delivery` says whether, and how, they were told
+     * POST /payments/{id}/remind — remind the customer to pay; `delivery` says whether, and how, they were told. With an
+     * Idempotency-Key if the caller sends one: the same reminder again is answered by what came of the first.
      *
      * @param array<string, string> $args
      */
     public function remind(Request $request, Response $response, array $args): Response
     {
         $payment = $this->find($args);
-        $delivery = $this->actions->remind($payment);
+        $delivery = $this->actions->remind($payment, IdempotencyKey::optional($request));
 
-        return $this->json($response, ['payment' => $this->payments->present($payment->load(PaymentDirectory::RELATIONS)), 'delivery' => $delivery->value]);
+        return $this->row($response, $payment, ['delivery' => $delivery->value]);
     }
 
     /**
@@ -196,16 +200,18 @@ final class PaymentsController extends ApiController
     }
 
     /**
-     * POST /payments/{id}/refund — {note?}: the note becomes the refund's wallet line, so it is held to that line's
-     * length (PaymentService::REFUND_NOTE_MAX)
+     * POST /payments/{id}/refund — {note?, refund_fingerprint?}: the note becomes the refund's wallet line, so it is held
+     * to that line's length (PaymentService::REFUND_NOTE_MAX); the fingerprint is the row's, as the question showed it
      *
      * @param array<string, string> $args
      */
     public function refund(Request $request, Response $response, array $args): Response
     {
         $payment = $this->find($args);
+        $note = $this->note($request, PaymentService::REFUND_NOTE_MAX);
+        $seen = Input::text($this->input($request), 'refund_fingerprint');
 
-        return $this->row($response, $this->actions->refund($payment, Principal::of($request)->actor(), $this->note($request, PaymentService::REFUND_NOTE_MAX)));
+        return $this->row($response, $this->actions->refund($payment, Principal::of($request)->actor(), $note, $seen === '' ? null : $seen));
     }
 
     /**
@@ -217,6 +223,7 @@ final class PaymentsController extends ApiController
      *
      * @param 'check'|'transaction' $action
      * @param \Closure(): array{OnlineState, bool} $ask
+     * @throws GatewayAskFailedException 503
      * @throws ValidationException
      */
     private function asked(Response $response, Payment $payment, string $action, \Closure $ask): Response
@@ -232,14 +239,14 @@ final class PaymentsController extends ApiController
             // Opened under a code or key its method no longer has: not asked until that is back — no outage to wait out.
             $moved = $this->gateways->credentialMoved($payment);
 
-            return Json::error($response, match (true) {
+            throw new GatewayAskFailedException(match (true) {
                 $action !== 'transaction' => $moved ? self::GATEWAY_MOVED : self::GATEWAY_DOWN,
                 $e->lost => $moved ? self::GATEWAY_MOVED_UNKEPT : self::GATEWAY_DOWN_UNKEPT,
                 default => $moved ? self::GATEWAY_MOVED_KEPT : self::GATEWAY_DOWN_KEPT,
-            }, 503);
+            });
         }
 
-        return $this->json($response, ['payment' => $this->payments->present($payment->refresh()->load(PaymentDirectory::RELATIONS)), 'state' => $state->value, 'asked' => $asked]);
+        return $this->row($response, $payment, ['state' => $state->value, 'asked' => $asked]);
     }
 
     /** @param array<string, string> $args */
@@ -254,9 +261,26 @@ final class PaymentsController extends ApiController
         return Input::note($this->input($request), 'note', $max);
     }
 
-    /** The payment's row as it stands now, its relations read again. */
-    private function row(Response $response, Payment $payment): Response
+    /**
+     * The status the screen showed (`expected_status`); null when it says none.
+     *
+     * @throws ValidationException 422 on `expected_status`: no status of a payment
+     */
+    private function seenStatus(Request $request): ?PaymentStatus
     {
-        return $this->json($response, ['payment' => $this->payments->present($payment->load(PaymentDirectory::RELATIONS))]);
+        $seen = Input::text($this->input($request), 'expected_status');
+
+        return $seen === '' ? null : PaymentStatus::tryFrom($seen) ?? throw ValidationException::on('expected_status', 'وضعیتی که صفحه نشان می‌داد شناخته نشد؛ صفحه را دوباره باز کنید.');
+    }
+
+    /**
+     * The payment's row as it stands now: read again with its relations — an action may have written it through another
+     * instance (a renewal its approval landed in the wallet: `invoice.to_wallet`, `note`) — and what came of it (`$said`).
+     *
+     * @param array<string, bool|string> $said
+     */
+    private function row(Response $response, Payment $payment, array $said = []): Response
+    {
+        return $this->json($response, ['payment' => $this->payments->present($payment->refresh()->load(PaymentDirectory::RELATIONS))] + $said);
     }
 }

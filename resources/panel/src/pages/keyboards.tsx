@@ -1,14 +1,14 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { emojiLookup, mapWording } from '@/components/bot-texts/emoji-map'
-import { fillSamples } from '@/components/bot-texts/telegram-html'
-import { ErrorState } from '@/components/error-state'
 import { KeyboardEditor } from '@/components/keyboards/keyboard-editor'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { BotTextRow, BotTextsResponse, KeyboardLayoutData } from '@/lib/api-types'
+import type { BotTextRow, BotTextsResponse, KeyboardLayoutData, KeyboardsResponse } from '@/lib/api-types'
+import { emojiLookup, mapWording } from '@/lib/bot-texts/emoji-map'
+import { fillSamples } from '@/lib/bot-texts/samples'
 import { botTextsQuery, keyboardsQuery, premiumTextsQuery } from '@/lib/queries'
+import { putSaved } from '@/lib/query-client'
 import { queryKeys } from '@/lib/query-keys'
 
 /** The bot text the start menu goes out with (BotText::Welcome). */
@@ -21,7 +21,7 @@ const welcomeOf = (data: BotTextsResponse): BotTextRow | undefined => data.group
 export function KeyboardsPage() {
   const queryClient = useQueryClient()
   const read = useQuery(keyboardsQuery)
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
   const { data: text } = useQuery({ ...botTextsQuery, select: welcomeOf })
   // The shop's premium emoji, as the bot draws them: the icons they give menu buttons without their own, and those of
@@ -34,7 +34,7 @@ export function KeyboardsPage() {
   )
 
   const replace = (keyboard: KeyboardLayoutData) => {
-    queryClient.setQueryData(keyboardsQuery.queryKey, (current) => current && { ...current, keyboards: current.keyboards.map((k) => (k.name === keyboard.name ? keyboard : k)) })
+    putSaved<KeyboardsResponse>(queryClient, keyboardsQuery.queryKey, (current) => current && { ...current, keyboards: current.keyboards.map((k) => (k.name === keyboard.name ? keyboard : k)) })
     // The start menu's buttons count in «ایموجی پرمیوم متن‌ها» (where each emoji is) while it is inline buttons.
     void queryClient.invalidateQueries({ queryKey: queryKeys.premiumTexts })
   }
@@ -49,7 +49,7 @@ export function KeyboardsPage() {
           <KeyboardEditor key={keyboard.name} keyboard={keyboard} actions={data.actions} styles={data.styles} limits={data.limits} welcome={welcome} icons={icons} onSaved={replace} />
         ))
       ) : failure.error ? (
-        <ErrorState what="کیبوردها" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+        <ReadFailure what="کیبوردها" failure={failure} />
       ) : (
         <Skeleton className="h-96 w-full rounded-xl" />
       )}

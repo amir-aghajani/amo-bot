@@ -12,6 +12,7 @@ use App\Support\LocalTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * The fields a discount code's and a sale's forms share: the window, the kinds of order and the plans and categories
@@ -24,17 +25,19 @@ final class DiscountForm
 
     private const NOT_A_MOMENT = 'زمان را به شکل روز و ساعت بنویسید.';
     private const BACKWARDS = 'زمان پایان باید بعد از زمان شروع باشد.';
+    public const PAST_END = 'زمان پایان گذشته است؛ زمان دیرتری بنویسید، یا برای بدون پایان، خالی بگذارید.';
 
     /**
      * `starts_at` and `ends_at` as the panels send them — "2026-03-20T18:00" on the shop's clock (LocalTime::moment()),
      * whatever the admin's browser says, no later than the shop keeps (LocalTime::LAST_DAY) —, returned in UTC; blank or
-     * null is open on that side.
+     * null is open on that side. An end already past is refused, but for the one the row had when it was opened (`$ended`,
+     * to the minute): a code that ended is still renamed.
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
      * @return array{starts_at: Carbon|null, ends_at: Carbon|null}
      */
-    public static function window(array $input, array &$errors): array
+    public static function window(array $input, array &$errors, ?Carbon $ended = null): array
     {
         $window = ['starts_at' => null, 'ends_at' => null];
         foreach (array_keys($window) as $field) {
@@ -46,6 +49,11 @@ final class DiscountForm
             }
             if ($moment !== null && LocalTime::tooLate($moment)) {
                 $errors[$field][] = LocalTime::tooLateFor($field === 'starts_at' ? 'زمان شروع' : 'زمان پایان') . '؛ برای بدون محدودیت، خالی بگذارید.';
+
+                continue;
+            }
+            if ($field === 'ends_at' && $moment !== null && $moment->lessThanOrEqualTo(now()) && ($ended === null || !$moment->equalTo($ended->copy()->startOfMinute()))) {
+                $errors[$field][] = self::PAST_END;
 
                 continue;
             }
@@ -97,7 +105,7 @@ final class DiscountForm
      * each a list of the shop's rows (ids()), null for none; both null for every plan. Both sent as lists and both empty
      * is a choice of nothing — «همه پلن‌ها» unticked and nothing ticked, or a code or sale whose categories and plans
      * were all deleted since —, refused under `plan_ids` rather than taken as every plan; a plan list sent empty alone,
-     * as before there were categories, is every plan still.
+     * by a client that knows of no categories, is every plan.
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
@@ -145,10 +153,24 @@ final class DiscountForm
     }
 
     /**
+     * The names of the rows a whole list of codes, sales or gift offers names (named()), by id: one query, none when they name none.
+     *
+     * @param Collection<int, mixed> $lists Each one's ids, or null
+     * @param Builder<covariant Model> $rows
+     * @return array<mixed>
+     */
+    public static function names(Collection $lists, Builder $rows): array
+    {
+        $ids = $lists->flatten()->filter()->unique()->values()->all();
+
+        return $ids === [] ? [] : $rows->whereIn('id', $ids)->pluck('name', 'id')->all();
+    }
+
+    /**
      * The rows a code or a sale names, as the panels show them — those deleted since left out; null for "every one".
      *
      * @param list<int>|null $ids
-     * @param array<mixed> $names Names by id, read once for a whole list (a `pluck('name', 'id')`)
+     * @param array<mixed> $names names()'s
      * @return list<array{id: int, name: string}>|null
      */
     public static function named(?array $ids, array $names): ?array

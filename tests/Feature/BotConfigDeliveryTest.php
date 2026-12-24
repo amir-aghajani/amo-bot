@@ -140,7 +140,7 @@ final class BotConfigDeliveryTest extends BotTestCase
         self::assertGreaterThanOrEqual(3, count($calls));
         self::assertSame(array_fill(0, count($calls), 'sendMessage'), $calls);
         $said = $this->said();
-        self::assertStringStartsWith('✅ سرویس با موفقیت ایجاد شد', $said[0], 'the service text first, with the configs that fit it');
+        self::assertStringStartsWith('✅ سرویس شما آماده است', $said[0], 'the service text first, with the configs that fit it');
         foreach ($said as $i => $message) {
             self::assertLessThanOrEqual(Limits::MESSAGE, TelegramHtml::visibleLength($message), "message {$i} within Telegram's length");
             self::assertNull(TelegramHtml::problem($message), "message {$i} is Telegram HTML");
@@ -245,7 +245,12 @@ final class BotConfigDeliveryTest extends BotTestCase
             'server' => $this->server->name,
             'configs' => self::block(self::DE1, 'DE-1') . "\n\n" . self::block(self::DE2, '🇩🇪 DE-2'),
         ]), $this->params(0)['text']);
-        self::assertSame([[$this->qrButton($service)], [['text' => self::text(BotText::Back), 'callback_data' => SubscriptionHandler::serviceCallback($service->id)]]], $this->inlineKeyboard(0));
+        self::assertSame([
+            [$this->configButton($service, 0, self::DE1, "\u{200F}\u{2068}DE-1\u{2069}")],
+            [$this->configButton($service, 1, self::DE2, "\u{200F}🇩🇪 \u{2068}DE-2\u{2069}")],
+            [$this->qrButton($service)],
+            [['text' => self::text(BotText::Back), 'callback_data' => SubscriptionHandler::serviceCallback($service->id)]],
+        ], $this->inlineKeyboard(0), 'a button of each config, its name set apart for a right-to-left line, then the QR cards of all and the way back');
         self::assertSame([], FakeProvider::$configsAsked, 'the row\'s: no panel asked');
     }
 
@@ -334,26 +339,48 @@ final class BotConfigDeliveryTest extends BotTestCase
             self::assertSame(self::text(BotText::ServiceNotFound), $this->params(0)['text'], $button);
         }
 
-        // Its server hands the link alone now: the QR button under an old configs message says so, nothing sent.
+        // Its server hands the link alone now, the configs inside it switched off: the QR button under an old configs
+        // message says so, nothing sent.
         $live = $this->owned('ali_2', [self::DE1]);
-        $this->delivering('subscription');
+        $this->server->forceFill(['meta' => ['delivery' => 'subscription', 'link_configs' => false]])->save();
         $this->send($this->tap(SubscriptionHandler::serviceCallback($live->id, 'qr')));
         self::assertSame(['answerCallbackQuery'], $this->calls());
         self::assertSame(self::text(BotText::ConfigsNotHandedOver), $this->popup());
     }
 
-    public function testConfigsPastOneMessageShowTheirButtonsUnderTheLastAndARefusalLeavesThemUnderTheLastThatWent(): void
+    public function testConfigsPastOneMessageAreListedAndTheirLinksShownSplitWithTheButtonsUnderTheLastAndARefusalLeavesThemUnderTheLastThatWent(): void
     {
         $configs = [];
         foreach (range(1, 12) as $n) {
             $configs[] = sprintf('vless://%08d-4b3d-4e6f-9a10-2c5d7e9f1b3a@de%d.example.com:443?type=ws&security=tls&path=%s#DE-%d', $n, $n, str_repeat('p', 900), $n);
         }
         $service = $this->owned('ali_1', $configs);
-        $buttons = [[$this->qrButton($service)], [['text' => self::text(BotText::Back), 'callback_data' => SubscriptionHandler::serviceCallback($service->id)]]];
 
+        // Too many for one message: how many there are, a button each, and the links of all with the QR cards of all.
         $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, 'configs')));
+        self::assertSame(['editMessageText', 'answerCallbackQuery'], $this->calls(), 'one message in place of the screen');
+        self::assertSame(self::text(BotText::ConfigsList, [
+            'client' => 'ali_1',
+            'plan' => $this->plan->name,
+            'server' => $this->server->name,
+            'count' => '۱۲',
+        ]), $this->params(0)['text']);
+        $keyboard = $this->inlineKeyboard(0);
+        foreach ($configs as $n => $config) {
+            self::assertSame([$this->configButton($service, $n, $config, "\u{200F}\u{2068}DE-" . ($n + 1) . "\u{2069}")], $keyboard[$n], "config {$n}'s button");
+        }
+        self::assertSame([
+            ['text' => self::text(BotText::ConfigsLinksButton), 'callback_data' => SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LINKS)],
+            $this->qrButton($service),
+        ], $keyboard[12]);
+        self::assertSame([['text' => self::text(BotText::Back), 'callback_data' => SubscriptionHandler::serviceCallback($service->id)]], $keyboard[13]);
+        self::assertCount(14, $keyboard);
+
+        // «📋 همه لینک‌ها»: today's text, split, its buttons under the last — the way back to the list.
+        $buttons = [[$this->qrButton($service)], [['text' => self::text(BotText::Back), 'callback_data' => SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LIST)]]];
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LINKS)));
         $calls = $this->calls();
-        self::assertSame('editMessageText', $calls[0], 'the first in place of the screen');
+        self::assertSame('editMessageText', $calls[0], 'the first in place of the list');
         $last = array_search('answerCallbackQuery', $calls, true) - 1;
         self::assertGreaterThanOrEqual(2, $last);
         self::assertSame(array_fill(1, $last, 'sendMessage'), array_slice($calls, 1, $last, true), 'the rest after it');
@@ -362,6 +389,7 @@ final class BotConfigDeliveryTest extends BotTestCase
             self::assertSame($i === $last ? $buttons : [], $this->inlineKeyboard($i), $i === $last ? 'the buttons under the last' : "none under message {$i}");
         }
         self::assertSame(12, substr_count(implode("\n", $this->said()), '<code>vless://'), 'every config, once');
+        self::assertSame([], FakeProvider::$configsAsked, 'the row\'s: no panel asked');
 
         // The second refused — Telegram asks to wait longer than a call ever waits (BotApi::MAX_FLOOD_WAIT): logged, the
         // rest left, the buttons put under the first. Asked to wait a little for that too, the edit waits once and goes.
@@ -369,7 +397,7 @@ final class BotConfigDeliveryTest extends BotTestCase
         $this->telegram()->reply(true);
         $this->telegram()->raw(FakeTelegram::flood(30));
         $this->telegram()->raw(FakeTelegram::flood(3));
-        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, 'configs')));
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LINKS)));
         self::assertSame(['editMessageText', 'sendMessage', 'editMessageReplyMarkup', 'editMessageReplyMarkup', 'answerCallbackQuery'], $this->calls(), 'the edit asked again after its short wait');
         self::assertSame(['77', '77'], [$this->params(2)['message_id'], $this->params(3)['message_id']], 'the tapped message, which shows the first');
         self::assertSame($buttons, $this->inlineKeyboard(3));
@@ -380,7 +408,7 @@ final class BotConfigDeliveryTest extends BotTestCase
         $this->telegram()->reply(true);
         $this->telegram()->raw(FakeTelegram::flood(30));
         $this->telegram()->raw(FakeTelegram::flood(29));
-        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, 'configs')));
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($service->id, SubscriptionHandler::CONFIG_LINKS)));
         self::assertSame(['editMessageText', 'sendMessage', 'editMessageReplyMarkup', 'answerCallbackQuery'], $this->calls());
         self::assertTrue($logs->hasWarningThatContains("The configs of subscription {$service->id} were left without their buttons"));
     }
@@ -542,6 +570,12 @@ final class BotConfigDeliveryTest extends BotTestCase
     private static function block(string $config, ?string $name = null): string
     {
         return ($name === null ? '' : htmlspecialchars($name) . "\n") . '<code>' . htmlspecialchars($config) . '</code>';
+    }
+
+    /** @return array<string, string> The button of the service's config at `$index`, `$name` as the label carries it. */
+    private function configButton(Subscription $service, int $index, string $config, string $name): array
+    {
+        return ['text' => '🔹 ' . $name, 'callback_data' => SubscriptionHandler::configCallback($service->id, SubscriptionHandler::CONFIG, $index, $config)];
     }
 
     /** @return array<string, string> «کد QR کانفیگ‌ها» of the service. */

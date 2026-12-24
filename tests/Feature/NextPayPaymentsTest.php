@@ -88,7 +88,7 @@ final class NextPayPaymentsTest extends HttpTestCase
         $invoices = $this->service(OnlineInvoices::class);
         self::assertSame('https://nextpay.org/nx/gateway/payment/' . $id, $result->payLink()->url);
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 20 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(20)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
         self::assertSame([
             'api_key' => FakeNextPay::KEY,
             'order_id' => $invoices->orderId($payment),
@@ -99,7 +99,7 @@ final class NextPayPaymentsTest extends HttpTestCase
         ], $this->nextPay->transactions[$id]['body'], 'a form body, in Toman, said so');
         self::assertSame($id, $payment->reference);
         $invoice = $payment->invoice ?? [];
-        self::assertEqualsWithDelta(time() + (20 + 10 + 2) * 60, $invoice[OnlinePaymentsTask::ASK_UNTIL] ?? null, 5, 'asked at the open pace until NextPay\'s 10 minutes are over for a payment made as its page closes');
+        self::assertSame(now()->addMinutes(20 + 10 + 2)->getTimestamp(), $invoice[OnlinePaymentsTask::ASK_UNTIL] ?? null, 'asked at the open pace until NextPay\'s 10 minutes are over for a payment made as its page closes');
         unset($invoice[OnlinePaymentsTask::ASK_UNTIL]);
         self::assertSame(['trans_id' => $id, 'order_id' => $invoices->orderId($payment), 'amount' => 50000], $invoice);
         self::assertCount(0, $this->nextPay->callsTo(NextPayGateway::VERIFY), 'opening verifies nothing');
@@ -316,7 +316,6 @@ final class NextPayPaymentsTest extends HttpTestCase
         self::assertStringContainsString('پرداخت انجام نشد', (string) $this->browse($payment, "?trans_id={$id}")->getBody());
         self::assertSame(PaymentStatus::Failed, $payment->refresh()->status);
 
-        Carbon::setTestNow();
         $refused = $this->topUp('30000', $this->nextPayMethod('نکست‌پی ۲'))->payment()->refresh();
         $this->nextPay->fail((string) $refused->reference);
         self::assertSame(OnlineState::Closed, $online->check($refused));

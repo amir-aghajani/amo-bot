@@ -88,6 +88,12 @@ final class OnlinePayments
     private const REPORTS_MOST = 3;
     private const REPORTS_WINDOW = 86400;
 
+    /**
+     * Reports of payments given up on with their gateway not answering (closeUnanswered()) per method in REPORTS_WINDOW: a
+     * long outage, or a key that may not ask, says it of every page left open — past these, their note and the log have it.
+     */
+    private const UNANSWERED_MOST = 5;
+
     /** @var array<string, int> The turns this process holds, by lock file: one taken again inside itself is not waited for. */
     private static array $mine = [];
 
@@ -319,14 +325,16 @@ final class OnlinePayments
      * gateway cannot say what came of stays as it is, to be asked again — a moment's outage is no hold —, and is held for
      * support once its page closed `$reviewHours` ago — never closed as if nothing came. (One whose gateway had nothing to
      * ask with was closed by the task's ask before this, as never asked: OnlineVerdict::$unasked.) One opened under another
-     * credential than its method has now (Contracts\CredentialBound: Zibal's merchant code, BitPay.ir's key changed since)
+     * credential than its method has now (Contracts\CredentialBound: Zibal's or Zarinpal's merchant code, BitPay.ir's key)
      * was never asked with the one its gateway knows it by, whatever its status: held for support (holdMoved()) — pending
      * with nothing named on it, or failed or cancelled (its order paid on a new page meanwhile) once an ask found its
      * gateway would not be asked while its asks ran (foundMoved()) —, never closed nor left as unpaid; the old credential
      * put back before this settles it. A failed or cancelled one is left as it is otherwise — and one its gateway closed
-     * knowing nothing was paid always (closedKnownUnpaid()). Whether this call closed it.
+     * knowing nothing was paid always (closedKnownUnpaid()). `$unanswered`: why its gateway could not say what came of it
+     * as it was asked last, just now; null when it did — unanswered, it is closed as that (closeUnanswered()), never as
+     * unpaid. Whether this call closed it.
      */
-    public function close(Payment $payment, int $reviewHours): bool
+    public function close(Payment $payment, int $reviewHours, ?string $unanswered = null): bool
     {
         if ($payment->status !== PaymentStatus::Pending) {
             if (self::foundMoved($payment)) {
@@ -362,9 +370,33 @@ final class OnlinePayments
             if ($payment->status !== PaymentStatus::Pending || self::isHeld($payment) || self::hasMoneyIn($payment)) {
                 return false;
             }
+            $unanswered = null;
         }
 
-        return $this->payments->closeOnline($payment);
+        return $unanswered === null ? $this->payments->closeOnline($payment) : $this->closeUnanswered($payment, $unanswered);
+    }
+
+    /**
+     * Closes a pending payment whose gateway could not say, to the end, what came of it: failed, the customer free to pay
+     * again, with a note that says so (PaymentService::NOTE_UNANSWERED: no word that nothing was paid), and the report
+     * group told once, in one transaction — its money may be at the gateway, and nothing asks about it by itself any more;
+     * support's «استعلام از درگاه» still settles it. UNANSWERED_MOST a method in REPORTS_WINDOW are reported.
+     */
+    private function closeUnanswered(Payment $payment, string $detail): bool
+    {
+        $closed = $this->db->transaction(function () use ($payment, $detail): bool {
+            $closed = $this->payments->closeOnline($payment, PaymentService::NOTE_UNANSWERED);
+            if ($closed && $this->mayReport('online-unanswered|' . $payment->payment_method_id, self::UNANSWERED_MOST)) {
+                $this->reports->unansweredPayment($payment, $payment->reference ?? $this->invoices->orderId($payment), $detail);
+            }
+
+            return $closed;
+        });
+        if ($closed) {
+            $this->logger->error('Online payment {id} is given up on with its gateway not saying what came of it: {detail}', ['id' => $payment->id, 'detail' => $detail]);
+        }
+
+        return $closed;
     }
 
     /**
@@ -378,7 +410,7 @@ final class OnlinePayments
     {
         $this->inTurn($payment, function () use ($payment): void {
             $pending = $payment->status === PaymentStatus::Pending;
-            if (!in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true) || $payment->reviewer !== null
+            if (!$payment->status->awaitsGateway() || $payment->reviewer !== null
                 || self::isHeld($payment) || self::closedKnownUnpaid($payment) || !$this->gateways->credentialMoved($payment)) {
                 return;
             }
@@ -785,13 +817,7 @@ final class OnlinePayments
      */
     private function unaskedReturn(Payment $payment, array $word, string $detail): void
     {
-        try {
-            $room = $this->limiter->attempt([['online-unasked-return|' . $payment->id, self::REPORTS_MOST, self::REPORTS_WINDOW]]) === 0;
-        } catch (ThrottleUnavailableException) {
-            // Nowhere to count them: told all the same, rather than lost.
-            $room = true;
-        }
-        if (!$room) {
+        if (!$this->mayReport('online-unasked-return|' . $payment->id, self::REPORTS_MOST)) {
             return;
         }
         $named = reset($word);
@@ -802,6 +828,16 @@ final class OnlinePayments
             $detail,
             $this->gateways->namedByHand($payment->method->driver),
         );
+    }
+
+    /** Whether the report group hears of one more of `$what`: `$most` in REPORTS_WINDOW — all of them, with nowhere to count. */
+    private function mayReport(string $what, int $most): bool
+    {
+        try {
+            return $this->limiter->attempt([[$what, $most, self::REPORTS_WINDOW]]) === 0;
+        } catch (ThrottleUnavailableException) {
+            return true;
+        }
     }
 
     /**
@@ -827,9 +863,10 @@ final class OnlinePayments
 
     /**
      * Notes that the shop looked at the payment now (`checked_at`: the task paces and orders its asks by it) — without its
-     * updated_at: looking is no news of the payment, and an idle order's expiry reads that.
+     * updated_at: looking is no news of the payment, and an idle order's expiry reads that. The task notes it of one that
+     * broke before its gateway was asked: never noted, it would come first in every run, and a few such fill them all.
      */
-    private static function looked(Payment $payment): void
+    public static function looked(Payment $payment): void
     {
         $payment->newQuery()->whereKey($payment->id)->toBase()->update(['checked_at' => $payment->freshTimestamp()]);
     }
@@ -941,7 +978,9 @@ final class OnlinePayments
      * list as long (a single word, once kept, is never written again) —: one refused only for a word heard meanwhile is
      * written again over the payment as it is now, TRIES times at most. A list of words written over or back is as read
      * only while as many of its returns' words were dropped for newer ones (DROPPED, keep(): a list of five written over
-     * by another five). True when this call did; the payment is read afresh otherwise. Marking is news of it: its
+     * by another five). The one mark written outside the payment's turn, its customer led on to a page that opens once
+     * (`led`, CallbackController::gatewayPage()), is held to alike: written meanwhile, it is read and written back with
+     * the rest, never lost. True when this call did; the payment is read afresh otherwise. Marking is news of it: its
      * updated_at moves.
      *
      * @param array<string, mixed> $marks
@@ -954,11 +993,12 @@ final class OnlinePayments
         for ($try = 1; ; $try++) {
             $heard = $payment->invoice['heard'] ?? null;
             $dropped = $payment->invoice[self::DROPPED] ?? null;
+            $led = isset($payment->invoice['led']);
             $payment->forceFill(['invoice' => $marks + ($payment->invoice ?? [])] + $more);
             $payment->updateTimestamps();
             $query = $payment->newQuery()->whereKey($payment->id)
-                ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value, PaymentStatus::Cancelled->value]);
-            foreach ($absent as $mark) {
+                ->whereIn('status', array_column(PaymentStatus::awaitingGateway(), 'value'));
+            foreach ($led ? $absent : [...$absent, 'led'] as $mark) {
                 $query->whereNull('invoice->' . $mark);
             }
             foreach ($grown as $list => $items) {
@@ -980,8 +1020,11 @@ final class OnlinePayments
             $payment->refresh();
             $fresh = $payment->invoice ?? [];
             $markedMeanwhile = array_filter($absent, static fn(string $mark): bool => isset($fresh[$mark])) !== [];
-            if (!$guarded || $try >= self::TRIES || ($fresh['heard'] ?? null) === $heard || $markedMeanwhile
-                || !in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+            // Refused only for a word heard meanwhile (a list of words the caller read is the caller's to read again), or
+            // for its customer led on meanwhile, the words as they were.
+            $sameWords = ($fresh['heard'] ?? null) === $heard && ($fresh[self::DROPPED] ?? null) === $dropped;
+            $again = $sameWords ? !$led && isset($fresh['led']) : $guarded;
+            if (!$again || $try >= self::TRIES || $markedMeanwhile || !$payment->status->awaitsGateway()) {
                 return false;
             }
         }

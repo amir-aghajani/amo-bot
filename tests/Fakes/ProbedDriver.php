@@ -8,6 +8,7 @@ use App\Core\Database\Drivers\DatabaseDriver;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
 use App\Core\Drivers\Descriptor;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Builder;
 
 /**
@@ -105,5 +106,10 @@ final class ProbedDriver implements DatabaseDriver
     public function releaseNames(Builder $schema, string $table): void
     {
         $this->driver->releaseNames($schema, $table);
+    }
+
+    public function keys(Connection $db): array
+    {
+        return $this->driver->keys($db);
     }
 }

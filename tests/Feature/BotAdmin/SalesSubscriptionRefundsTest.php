@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RefundBasis;
@@ -18,6 +21,7 @@ use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionRefund;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Reports\Customers\CustomerServices;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Enums\UserRole;
@@ -28,6 +32,7 @@ use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\GiftRows;
 
 /**
  * «بازگشت وجه» with a service's delete in the bot's management (Sales\SubscriptionScreen) and its settings card: the
@@ -38,6 +43,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class SalesSubscriptionRefundsTest extends BotTestCase
 {
+    use GiftRows;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -67,7 +74,7 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         foreach (['پرداخت دوره فعلی: ۱۲۰٬۰۰۰ تومان', 'حجم پرداختی باقی‌مانده: ۵۰٪', 'زمان پرداختی باقی‌مانده: ۶۷٪', 'سهم برگشتی: ۵۰٪ · کمتر حجم و زمان باقی‌مانده', '▫️ ' . Fmt::id($purchase->id) . ' خرید: ۵۰٪ از ۱۲۰٬۰۰۰ تومان = ۶۰٬۰۰۰ تومان', 'کارمزد: ندارد', 'مبلغ محاسبه‌شده: <b>۶۰٬۰۰۰ تومان</b>', "</blockquote>\nℹ️ هر سفارش به اندازه باقی‌مانده آنچه خودش آورده حساب می‌شود؛ جمع مبلغ‌های بعد از «=» مبلغ برگشتی پیش از کسر کارمزد است."] as $fact) {
             self::assertStringContainsString($fact, $screen, $fact);
         }
-        self::assertSame([Nav::to('sbv', 'der', $id, 60000, $fp), Nav::to('sbv', 'der', $id, 0), Nav::to('sbv', 'dea', $id), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'the amount carried with the quote\'s fingerprint');
+        self::assertSame([Nav::to('sbv', 'der', $id, 60000, $fp), Nav::to('sbv', 'der', $id, 0, $fp), Nav::to('sbv', 'dea', $id), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'the amount, none too, carried with the quote\'s fingerprint');
         self::assertContains('🗑 حذف و بازگشت ۶۰٬۰۰۰ تومان به کیف پول', $this->buttonLabels(0));
         self::assertTrue(Subscription::query()->whereKey($id)->exists(), 'asked, not done');
 
@@ -156,13 +163,49 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbv', 'de', $id), chat: self::OWNER));
         self::assertStringContainsString('↩️ سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)؛ چیزی به کیف پول مشتری برنمی‌گردد.', $this->said()[0], 'all its traffic used: over, the quote\'s reason');
-        self::assertContains(Nav::to('sbv', 'deg', $id, 0), $this->callbacks(0));
+        self::assertContains(Nav::to('sbv', 'deg', $id, 0, $fp), $this->callbacks(0), 'nothing back, and by which quote');
         self::assertNotContains(Nav::to('sbv', 'dea', $id), $this->callbacks(0), 'no amount for a service that is over');
 
         // «✏️ مبلغ دیگر» on a window kept from before it ended: the delete as it now stands, nothing asked.
         $this->send($this->tap(Nav::to('sbv', 'dea', $id), chat: self::OWNER));
         self::assertStringContainsString('سرویس تمام شده است', $this->said()[0]);
         self::assertStringNotContainsString('مبلغ بازگشت به کیف پول', $this->said()[0]);
+    }
+
+    /** The gifts a counted order came with that do not go with the service («هدیه همراه خرید»): said before the amount is chosen. */
+    public function testTheDeleteSaysTheGiftsThatStayWithTheCustomer(): void
+    {
+        $this->owner();
+        [$service, $purchase] = $this->paidFor();
+        $free = $this->subscription($this->ali, $this->plan, $this->server, 'ali_r_2');
+        $freeOrder = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled, 'amount' => '0.00', 'pricing' => OrderPricing::Gift, 'subscription_id' => $free->id, 'fulfilled_at' => now()]);
+        $code = $this->discountCode('GIFT-ABC234', overrides: ['gifted' => true, 'user_id' => $this->ali->id]);
+        $offer = $this->giftOfferRow('نوروز', [
+            ['kind' => GiftKind::Days, 'amount' => '5'],
+            ['kind' => GiftKind::Service, 'plan_id' => $this->plan->id],
+            ['kind' => GiftKind::Code, 'amount' => '20', 'percent' => true],
+            ['kind' => GiftKind::Wallet, 'amount' => '20000'],
+        ]);
+        [$days, $service2, $codes, $credit] = $offer->items->all();
+        $this->orderGiftRow($purchase, $days);
+        $this->orderGiftRow($purchase, $service2, columns: ['plan_name' => 'Basic', 'gift_order_id' => $freeOrder->id]);
+        $this->orderGiftRow($purchase, $codes, columns: ['percent' => true, 'discount_code_id' => $code->id]);
+        $this->orderGiftRow($purchase, $credit, OrderGiftStatus::Due);
+        $this->orderGiftRow($purchase, $codes, OrderGiftStatus::Due, ['percent' => true, 'code_for_friend' => true]);
+
+        $this->send($this->tap(Nav::to('sbv', 'de', $service->id), chat: self::OWNER));
+        $screen = Fmt::plain($this->said()[0]);
+        self::assertStringContainsString('پرداخت دوره فعلی: ۱۰۰٬۰۰۰ تومان', $screen, 'the wallet credit off what was paid');
+        self::assertStringContainsString('🎁 سرویس رایگان «Basic» و کد ۲۰٪ تخفیف برای خرید یا تمدید بعدی که هدیه سفارش است با حذف سرویس پس گرفته نمی‌شود و برای مشتری می‌ماند.', $screen);
+        self::assertStringContainsString('🎁 ۲۰٬۰۰۰ تومان شارژ کیف پول که هدیه سفارش است هنوز داده نشده و داده می‌شود؛ از مبلغ برگشتی کم شده است.', $screen);
+        self::assertStringContainsString('🎁 اگر وجهی برگردد، کد ۲۰٪ تخفیف برای خرید اول یک دوست که هدیه سفارش است و هنوز داده نشده، دیگر داده نمی‌شود.', $screen);
+        self::assertStringNotContainsString('۵ روز', $screen, 'the days go with the service');
+
+        $this->send($this->tap($this->carrying(Nav::to('sbv', 'der', $service->id, 0)), chat: self::OWNER));
+        $this->send($this->tap($this->carrying(Nav::to('sbv', 'deg', $service->id, 0)), chat: self::OWNER));
+        self::assertFalse(Subscription::query()->whereKey($service->id)->exists());
+        self::assertTrue(Subscription::query()->whereKey($free->id)->exists(), 'as said: the free service stays');
+        self::assertTrue($code->refresh()->enabled, 'and the code');
     }
 
     public function testNothingComputedStillOffersAnotherAmountAndNothingTypedIsThePlainDelete(): void
@@ -176,15 +219,15 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         $id = $service->id;
 
         $this->send($this->tap(Nav::to('sbv', 'de', $id), chat: self::OWNER));
-        self::assertStringContainsString('مبلغ محاسبه‌شده: <b>۰ تومان</b> · قاعده فروشگاه چیزی از آنچه برای این سرویس پرداخت شده را حساب نمی‌کند', $this->said()[0], 'nothing, and why');
+        self::assertStringContainsString('مبلغ محاسبه‌شده: <b>۰ تومان</b> · با قاعده بازگشت وجه فروشگاه، چیزی از پرداختی این سرویس حساب نمی‌شود', $this->said()[0], 'nothing, and why');
         self::assertStringContainsString('آخرین خواندن مصرف: هنوز از پنل خوانده نشده؛ با «📥 به‌روزرسانی از پنل» دقیق می‌شود', $this->said()[0]);
-        self::assertSame([Nav::to('sbv', 'der', $id, 0), Nav::to('sbv', 'dea', $id), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'no «بازگشت ۰ تومان»');
+        self::assertSame([Nav::to('sbv', 'der', $id, 0, $fp), Nav::to('sbv', 'dea', $id), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'no «بازگشت ۰ تومان»');
 
         $this->send($this->tap(Nav::to('sbv', 'dea', $id), chat: self::OWNER));
         $this->send($this->message('0', chat: self::OWNER));
         self::assertStringNotContainsString('به کیف پول مشتری برمی‌گردد', $this->lastSaid());
-        self::assertContains(Nav::to('sbv', 'deg', $id, 0), $this->callbacks($this->windowCall()));
-        $this->send($this->tap(Nav::to('sbv', 'deg', $id, 0), chat: self::OWNER));
+        self::assertContains(Nav::to('sbv', 'deg', $id, 0, $fp), $this->callbacks($this->windowCall()));
+        $this->send($this->tap(Nav::to('sbv', 'deg', $id, 0, $fp), chat: self::OWNER));
 
         self::assertFalse(Subscription::query()->whereKey($id)->exists());
         self::assertSame('0.00', $this->ali->balance(), 'nothing given back');
@@ -197,10 +240,9 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbv', 'de', $service->id), chat: self::OWNER));
         self::assertStringContainsString('↩️ برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است؛ چیزی به کیف پول مشتری برنمی‌گردد.', $this->said()[0], 'the quote\'s reason');
-        self::assertContains(Nav::to('sbv', 'deg', $service->id, 0), $this->callbacks(0));
         self::assertNotContains(Nav::to('sbv', 'dea', $service->id), $this->callbacks(0), 'nothing to give back, nothing to type');
 
-        $this->send($this->tap(Nav::to('sbv', 'deg', $service->id, 0), chat: self::OWNER));
+        $this->send($this->tap($this->carrying(Nav::to('sbv', 'deg', $service->id, 0)), chat: self::OWNER));
         self::assertFalse(Subscription::query()->whereKey($service->id)->exists());
         self::assertSame('0.00', $this->ali->balance());
     }
@@ -214,9 +256,9 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
 
         FakeProvider::$down = [$this->server->id];
         $this->send($this->tap(Nav::to('sbv', 'deg', $id, 60000, $fp), chat: self::OWNER));
-        self::assertStringContainsString('فقط در فروشگاه حذف شود؟', $this->said()[0]);
+        self::assertStringContainsString('فقط از فروشگاه حذف شود؟', $this->said()[0]);
         self::assertStringContainsString('چون کلاینت کار می‌کند، این حذف وجهی برنمی‌گرداند. اگر با این حال باید ۶۰٬۰۰۰ تومان به کیف پول مشتری برگردد', $this->said()[0], 'the client stays: no refund by default, said why');
-        self::assertSame([Nav::to('sbv', 'dex', $id, 0), Nav::to('sbv', 'dex', $id, 60000, $fp), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'the plain one first; the amount only apart');
+        self::assertSame([Nav::to('sbv', 'dex', $id, 0, $fp), Nav::to('sbv', 'dex', $id, 60000, $fp), Nav::to('sbv', 'show', $id)], $this->callbacks(0), 'the plain one first; the amount only apart');
         self::assertContains('🗑 فقط از فروشگاه و بازگشت وجه', $this->buttonLabels(0));
         self::assertSame('0.00', $this->ali->balance(), 'nothing given while the service stays');
 
@@ -236,11 +278,11 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbv', 'der', $id, 60000, $fp), chat: self::OWNER));
         self::assertStringContainsString('«فقط از فروشگاه» وجهی برنمی‌گرداند، چون کلاینت روی پنل می‌ماند و کار می‌کند.', $this->said()[0]);
-        self::assertContains(Nav::to('sbv', 'dek', $id, 0), $this->callbacks(0), 'the shop alone, nothing given back');
+        self::assertContains(Nav::to('sbv', 'dek', $id, 0, $fp), $this->callbacks(0), 'the shop alone, nothing given back');
         self::assertContains(Nav::to('sbv', 'dek', $id, 60000, $fp), $this->callbacks(0), 'or the amount, asked apart');
         self::assertContains(Nav::to('sbv', 'deg', $id, 60000, $fp), $this->callbacks(0), 'the full delete keeps the amount picked');
 
-        $this->send($this->tap(Nav::to('sbv', 'dek', $id, 0), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('sbv', 'dek', $id, 0, $fp), chat: self::OWNER));
         self::assertFalse(Subscription::query()->whereKey($id)->exists());
         self::assertSame('0.00', $this->ali->balance());
     }
@@ -277,7 +319,7 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         self::assertTrue(Subscription::query()->whereKey($id)->exists(), 'nothing deleted');
         self::assertSame('0.00', $this->ali->balance());
         self::assertStringContainsString('برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است', $this->lastSaid(), 'the delete asked again, as it now stands');
-        self::assertContains(Nav::to('sbv', 'deg', $id, 0), $this->callbacks($this->windowCall()));
+        self::assertNotSame($this->carrying(Nav::to('sbv', 'deg', $id, 0)), Nav::to('sbv', 'deg', $id, 0, $fp), 'by the quote now');
     }
 
     public function testAnAmountChosenOfASumThatChangedSinceIsRefusedAndTheRefundShownAfresh(): void
@@ -288,7 +330,7 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         $id = $service->id;
 
         // Picked of another quote (a renewal delivered since, say, or another order counted in place of one), or carrying none.
-        foreach ([Nav::to('sbv', 'deg', $id, 50000, '0000000000') => sprintf(SubscriptionActions::QUOTE_STALE, Money::format('120000'), Money::format('60000')), Nav::to('sbv', 'deg', $id, 50000) => SubscriptionActions::QUOTE_UNSEEN] as $tap => $refusal) {
+        foreach ([Nav::to('sbv', 'deg', $id, 50000, '0000000000') => sprintf(SubscriptionActions::QUOTE_STALE, Money::format('120000'), Money::format('60000')), Nav::to('sbv', 'deg', $id, 50000) => Words::CHANGED_SINCE] as $tap => $refusal) {
             $this->send($this->tap($tap, chat: self::OWNER));
             self::assertSame($refusal, $this->popup(), $tap);
             self::assertTrue(Subscription::query()->whereKey($id)->exists(), "{$tap}: nothing deleted");
@@ -312,13 +354,13 @@ final class SalesSubscriptionRefundsTest extends BotTestCase
         self::assertStringContainsString('مبلغ قابل بازگشت الان خوانده نشد؛ کمی بعد دوباره بفرستید، یا ۰ بنویسید تا بدون بازگشت وجه حذف شود.', $this->lastSaid());
         self::assertStringNotContainsString('پولی پرداخت نشده', $this->lastSaid(), 'something was paid: never said it was not');
         $this->send($this->message('0', chat: self::OWNER));
-        self::assertContains(Nav::to('sbv', 'deg', $id, 0), $this->callbacks($this->windowCall()), '0 still deletes without a refund');
+        self::assertNotSame('', $this->carrying(Nav::to('sbv', 'deg', $id, 0)), '0 still deletes without a refund');
 
         // «✏️ مبلغ دیگر» pressed now: the delete as it stands, why nothing goes back — never «از ۰ تا ۰ تومان».
         $this->send($this->tap(Nav::to('sbv', 'dea', $id), chat: self::OWNER));
         self::assertStringContainsString('↩️ مبلغ قابل بازگشت خوانده نشد؛ سرویس بدون بازگشت وجه حذف می‌شود.', $this->said()[0]);
         self::assertStringNotContainsString('از ۰ تا ۰', $this->said()[0]);
-        self::assertContains(Nav::to('sbv', 'deg', $id, 0), $this->callbacks(0));
+        self::assertContains(Nav::to('sbv', 'deg', $id, 0, '-'), $this->callbacks(0), 'asked by no quote, said as such');
         self::assertTrue(Subscription::query()->whereKey($id)->exists(), 'asked, not done');
     }
 

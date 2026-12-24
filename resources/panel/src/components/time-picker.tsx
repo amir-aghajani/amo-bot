@@ -52,7 +52,8 @@ type TimePickerProps = {
  * A time of the day, any hour and any minute, picked on a clock: its button shows it («۰۹:۳۰») and opens the hours and
  * the minutes side by side, read left to right as the time is — each a list to scroll and tap, or to walk with the arrow
  * keys (Page Up/Down five at a time, Home and End to its ends) or to type into (3 then 7 is 37). Enter on the hours goes
- * on to the minutes; a minute tapped, or Enter on the minutes, closes it. The time of day anywhere the panel asks one: the
+ * on to the minutes, and so does an hour typed whole or a «:», so a time typed in one go («۲۳:۵۹», «2359») is read as
+ * written; a minute tapped, or Enter on the minutes, closes it. The time of day anywhere the panel asks one: the
  * daily report, the nightly draw, a discount's or an agency's ends, a scheduled task's start. The button is named by its
  * field's label (or its `aria-label`), and the time it shows is read with it, before the field's own lines: a name alone
  * would leave the time unsaid.
@@ -93,7 +94,15 @@ export function TimePicker({ value, onChange, disabled, className, 'aria-describ
         }}
       >
         <div dir="ltr" className="flex items-start gap-2">
-          <Column label="ساعت" values={HOURS} picked={hour} list={hours} onPick={(picked) => onChange(`${picked}:${minute}`)} onDone={() => minutes.current?.focus()} />
+          <Column
+            label="ساعت"
+            values={HOURS}
+            picked={hour}
+            list={hours}
+            onPick={(picked) => onChange(`${picked}:${minute}`)}
+            onDone={() => minutes.current?.focus()}
+            onTyped={() => minutes.current?.focus()}
+          />
           <Column
             label="دقیقه"
             values={MINUTES}
@@ -120,10 +129,12 @@ type ColumnProps = {
   onPick: (value: string, tapped: boolean) => void
   /** Enter on the list. */
   onDone: () => void
+  /** A value typed whole — no digit more could join it —, or a «:» typed after it: the list before another goes on to it. */
+  onTyped?: () => void
 }
 
 /** One list of the clock (the hours or the minutes): the focus stays on the list, its pick the option it points at. */
-function Column({ label, values, picked, list, onPick, onDone }: ColumnProps) {
+function Column({ label, values, picked, list, onPick, onDone, onTyped }: ColumnProps) {
   const id = useId()
   const labelId = `${id}-label`
   const optionId = (value: string) => `${id}-${value}`
@@ -137,6 +148,11 @@ function Column({ label, values, picked, list, onPick, onDone }: ColumnProps) {
       onDone()
       return
     }
+    if (event.key === ':' && onTyped) {
+      event.preventDefault()
+      onTyped()
+      return
+    }
     const now = Date.now()
     const byDigits = typedClockValue(values, now - typed.current.at < TYPED_MS ? typed.current.digits : '', event.key)
     if (byDigits !== null) {
@@ -144,6 +160,7 @@ function Column({ label, values, picked, list, onPick, onDone }: ColumnProps) {
       typed.current = { digits: byDigits.digits, at: now }
       onPick(byDigits.value, false)
       reveal(list.current, byDigits.value, false)
+      if (byDigits.digits.length === 2 || !values.some((value) => value.startsWith(byDigits.digits))) onTyped?.()
       return
     }
     const at = values.indexOf(picked)

@@ -25,7 +25,7 @@ final class HmPanelDriver implements PanelDriver
     private const KEY = 'hmpanel';
 
     /** `hmp_` and the key's random part in base64url — the whole key, shown once when it is made (the list shows its first 12 characters). */
-    private const KEY_PATTERN = '/^hmp_[A-Za-z0-9_-]{16,256}$/';
+    private const KEY_PATTERN = '/^hmp_[A-Za-z0-9_-]{16,256}$/D';
 
     public function key(): string
     {
@@ -43,7 +43,7 @@ final class HmPanelDriver implements PanelDriver
                 PanelConnection::address(
                     hint: 'همان آدرسی که صفحه ورود HMPanel با آن باز می‌شود، بدون مسیر صفحه‌ها.',
                     placeholder: 'https://panel.example.com',
-                    pages: '#/(api|api-keys|clients|dashboard|login|settings|s)(/|$)#i',
+                    pages: '#/(api|api-keys|clients|dashboard|login|settings|s)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ مسیرهایی مثل \u{2068}/dashboard\u{2069} یا \u{2068}/api\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -75,7 +75,7 @@ final class HmPanelDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, ipLimit: true, names: new ClientNameRule(min: 2, max: 64, characters: 'A-Za-z0-9@._+-'), configs: true);
+        return new Capabilities(inbounds: true, ipLimit: true, names: new ClientNameRule(min: 2, max: 64, characters: 'A-Za-z0-9@._+-'), configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

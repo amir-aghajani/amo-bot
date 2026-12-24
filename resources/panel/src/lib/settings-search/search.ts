@@ -41,7 +41,6 @@ const KEYWORD_IS_QUERY = 50
  */
 const ALL_IN_TITLE = 20
 const TITLE_COVERED = 40
-const BY_A_TYPO = 0
 /** A term found as typed on the other keyboard layout is worth this share of the same found as typed — less 1. */
 const SWAPPED = 0.9
 /** What a favorite gains, and the most an entry opened lately gains (less the further back it was opened). */
@@ -185,6 +184,9 @@ function typoFits(word: number, other: number): boolean {
 
 /* Queries. */
 
+/** The characters of a query that are read: every word is compared with the whole index, and a long text pasted by mistake would hold the page up. */
+const QUERY_MOST = 200
+
 /** A word of the query, and how each word of the index relates to it. */
 interface Word {
   text: string
@@ -271,10 +273,12 @@ function termsOf(query: string, vocabulary: string[]): { terms: Term[]; phrases:
 
 /* Matching. */
 
-/**
- * How well a word of the query is in a text: its best word, else inside a word (two letters at least), or across a
- * half-space (four at least: shorter, it is found by chance across any two words), else nothing.
- */
+/** The letters a word needs to be found inside another. */
+const INSIDE_FROM = 2
+/** The letters it needs to be found across a half-space: a shorter one is there by chance in any two words. */
+const ACROSS_FROM = 4
+
+/** How well a word of the query is in a text: its best word, else inside a word or across a half-space, else nothing. */
 function levelIn(text: Text, word: Word): Level {
   let best: Level = Level.None
   for (const { id } of text.words) {
@@ -284,7 +288,7 @@ function levelIn(text: Text, word: Word): Level {
       if (best === Level.Exact) return best
     }
   }
-  if (best < Level.Infix && word.text.length >= 2 && (text.text.includes(word.text) || (word.text.length >= 4 && text.compact.includes(word.text)))) return Level.Infix
+  if (best < Level.Infix && word.text.length >= INSIDE_FROM && (text.text.includes(word.text) || (word.text.length >= ACROSS_FROM && text.compact.includes(word.text)))) return Level.Infix
 
   return best
 }
@@ -363,10 +367,10 @@ function rangeIn(text: Text, word: Word): [number, number] | null {
     if (relation === Level.Exact) break
   }
   if (best && best.level >= Level.Prefix) return best.range
-  if (word.text.length >= 2) {
+  if (word.text.length >= INSIDE_FROM) {
     const at = text.text.indexOf(word.text)
     if (at >= 0) return [at, at + word.text.length]
-    const compactAt = text.compact.indexOf(word.text)
+    const compactAt = word.text.length >= ACROSS_FROM ? text.compact.indexOf(word.text) : -1
     if (compactAt >= 0) return [text.compactAt[compactAt]!, text.compactAt[compactAt + word.text.length - 1]! + 1]
   }
 
@@ -406,7 +410,7 @@ function boostOf(id: string, favorites: ReadonlySet<string>, recent: readonly st
 /** The entries the query finds, best first; an empty query finds none. */
 export function searchSettings(index: readonly SettingEntry[], query: string, options: SearchOptions = {}): SettingMatch[] {
   const { entries, vocabulary } = prepare(index)
-  const { terms, phrases } = termsOf(query, vocabulary)
+  const { terms, phrases } = termsOf(query.slice(0, QUERY_MOST), vocabulary)
   if (terms.length === 0) return []
   const favorites = new Set(options.favorites ?? [])
   const recent = options.recent ?? []
@@ -432,8 +436,8 @@ export function searchSettings(index: readonly SettingEntry[], query: string, op
     }
     if (score < 0) continue
     const covered = allInTitle && wordCount >= entry.title.words.length
-    const together = (allInTitle ? ALL_IN_TITLE : 0) + (covered ? TITLE_COVERED : 0)
-    score += phraseScore(entry, phrases) + together * (typo ? BY_A_TYPO : 1) + boostOf(entry.entry.id, favorites, recent)
+    const together = typo ? 0 : (allInTitle ? ALL_IN_TITLE : 0) + (covered ? TITLE_COVERED : 0)
+    score += phraseScore(entry, phrases) + together + boostOf(entry.entry.id, favorites, recent)
     found.push({
       match: { entry: entry.entry, score, marks: { title: marksIn(entry.title, words), trail: entry.trail.map((part) => marksIn(part, words)) } },
       kind: KIND_ORDER[entry.entry.kind],

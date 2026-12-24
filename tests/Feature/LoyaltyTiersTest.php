@@ -72,7 +72,6 @@ final class LoyaltyTiersTest extends BotTestCase
             'spent' => '120000.00',
             'next' => ['name' => 'طلایی', 'min_spent' => '300000.00', 'missing' => '180000.00'],
         ], $this->loyalty()->standing($this->ali));
-        self::assertNull($this->tierOf(null));
     }
 
     public function testAShopWithNoTierHasNone(): void
@@ -207,7 +206,7 @@ final class LoyaltyTiersTest extends BotTestCase
      *
      * @phpstan-impure
      */
-    private function tierOf(?User $user): ?LoyaltyTier
+    private function tierOf(User $user): ?LoyaltyTier
     {
         return $this->loyalty()->tierOf($user);
     }

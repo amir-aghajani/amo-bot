@@ -66,7 +66,7 @@ export function useGrants<Row extends GrantRowBase, Data extends { grants: Row[]
     waiting,
     put,
     ended: (grant) => {
-      if (grant.status === 'done') toast.success(grant.granted > 0 ? `${giftLabel(grant)} به ${formatNumber(grant.granted)} سرویس اضافه شد` : `${noun} تمام شد؛ سرویسی شامل نشد`)
+      if (grant.status === 'done') toast.success(grant.granted > 0 ? `${giftLabel(grant)} به ${formatNumber(grant.granted)} سرویس اضافه شد` : `${noun} تمام شد؛ به سرویسی اضافه نشد`)
     },
     invalidates: changes,
   })

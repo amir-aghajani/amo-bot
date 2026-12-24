@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ImagePlus, RefreshCw } from 'lucide-react'
+import { ImagePlus, LoaderCircle, RefreshCw } from 'lucide-react'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
-import { fileOf, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
+import { fileOf, PICTURE_READING, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
 import { Step } from '@/apps/app/screens/pay/parts/step'
 import { result, tap } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Field, TextArea } from '@/apps/app/ui/fields'
-import { Notice } from '@/apps/app/ui/states'
+import { Refusal } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { IconTile } from '@/apps/app/ui/visuals'
 
@@ -35,6 +35,8 @@ export function ReceiptForm({ paymentId, number, title }: { paymentId: number; n
       told('رسید فرستاده شد')
     },
     onError: () => result('error'),
+    // Taken, already with support (a first try whose answer was lost) or refused as the order closed: read where it stands.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: keys.orders }),
   })
   const pick = () => {
     tap()
@@ -44,11 +46,20 @@ export function ReceiptForm({ paymentId, number, title }: { paymentId: number; n
 
   return (
     <>
-      <Step number={number} title={title} footer="تصویر رسید را بفرستید (JPG، PNG یا WebP)؛ پشتیبانی آن را بررسی و سفارش را تایید می‌کند.">
+      <Step
+        number={number}
+        title={title}
+        footer={
+          <>
+            تصویر رسید را بفرستید (<bdi>JPG</bdi>، <bdi>PNG</bdi> یا <bdi>WebP</bdi>)؛ پشتیبانی آن را بررسی و سفارش را تایید می‌کند.
+          </>
+        }
+      >
         {picked === null ? (
           <button type="button" onClick={pick} className="press text-accent-text rounded-control flex h-36 w-full flex-col items-center justify-center gap-3 border-2 border-dashed border-current/30">
-            <IconTile icon={ImagePlus} size="xl" look="soft" round />
-            <span className="text-body font-semibold">انتخاب تصویر رسید</span>
+            {/* No receipt goes while its picture is made ready: «ارسال رسید» waits for one. */}
+            {picture.reading ? <LoaderCircle aria-hidden className="size-12 animate-spin p-2.5" /> : <IconTile icon={ImagePlus} size="xl" look="soft" round />}
+            <span className="text-body font-semibold">{picture.reading ? PICTURE_READING : 'انتخاب تصویر رسید'}</span>
           </button>
         ) : (
           <div className="relative">
@@ -58,6 +69,9 @@ export function ReceiptForm({ paymentId, number, title }: { paymentId: number; n
             </Button>
           </div>
         )}
+        <span role="status" className="sr-only">
+          {picture.reading && PICTURE_READING}
+        </span>
         <input
           ref={input}
           type="file"
@@ -76,11 +90,7 @@ export function ReceiptForm({ paymentId, number, title }: { paymentId: number; n
             <TextArea id={id} value={note} maxLength={1024} onChange={(event) => setNote(event.target.value)} className="min-h-20 bg-fill shadow-none" placeholder="مثلا چهار رقم آخر کارت مبدا" />
           )}
         </Field>
-        {problem !== null && (
-          <div role="alert">
-            <Notice tone="danger">{problem}</Notice>
-          </div>
-        )}
+        {problem !== null && <Refusal>{problem}</Refusal>}
       </Step>
       <MainAction text="ارسال رسید" enabled={picked !== null} busy={send.isPending} onClick={() => picked !== null && send.mutate(picked.file)} />
     </>

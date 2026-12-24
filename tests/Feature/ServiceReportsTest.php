@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -35,6 +36,9 @@ final class ServiceReportsTest extends HttpTestCase
 {
     /** Ali as the group reads him: the handle after a left-to-right mark. */
     private const ALI = '<a href="tg://user?id=1001">Ali</a> · ' . "\u{200E}@ali_r · <code>1001</code>";
+
+    /** The account Ali's was merged into (mergedAway()), his Telegram now its own. */
+    private const STAYS = '<a href="tg://user?id=1001">Sara Ahmadi</a> · ' . "\u{200E}@ali_r · <code>1001</code>";
 
     private User $ali;
     private Server $server;
@@ -142,6 +146,42 @@ final class ServiceReportsTest extends HttpTestCase
         self::assertCount(1, $this->telegram()->sentTo(1001), "the refund's own message, which names the service");
     }
 
+    public function testAServiceTakenBackAsItsCustomersAccountIsMergedAwayIsReportedUnderTheOneThatStays(): void
+    {
+        $payment = $this->paidByCard($this->purchaseOrder($this->ali, $this->plan, $this->server), $this->cardMethod());
+        $merged = false;
+        FakeProvider::$onCall = function (int $server, string $call) use (&$merged): void {
+            if ($call === 'deleteClient' && !$merged) {
+                $merged = true;
+                $this->mergedAway();
+            }
+        };
+
+        $response = $this->postJson("/api/admin/payments/{$payment->id}/refund", []);
+
+        self::assertTrue($merged);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertStringContainsString("\n👤 " . self::STAYS . "\n", $this->reported(Topic::Deletions));
+    }
+
+    public function testADeletedServiceWhoseCustomersAccountIsGoneSinceIsReportedUnderTheOneThatStays(): void
+    {
+        // Read before the merge, and gone by the time its report is made.
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $this->mergedAway();
+        Subscription::query()->whereKey($service->id)->delete();
+        $reports = $this->service(ShopReports::class);
+
+        $reports->serviceDeleted($service->withoutRelations(), $this->panelActor(), null, null, false);
+        $reports->meteredRemoved($service->withoutRelations(), 3, now()->subDays(3));
+        $reports->servicesCleanedUp([$service->withoutRelations()]);
+
+        [$deleted, $removed, $cleanedUp] = $this->reportedIn(Topic::Deletions);
+        self::assertStringContainsString("\n👤 " . self::STAYS . "\n", $deleted);
+        self::assertStringContainsString("\n👤 " . self::STAYS . "\n", $removed);
+        self::assertStringEndsWith('🔖 <code>ali_r_1</code> · <a href="tg://user?id=1001">Sara Ahmadi</a> · آلمان', $cleanedUp);
+    }
+
     public function testTheCleanUpReportsTheEndedServicesItRemovedInOneReportAndNoTests(): void
     {
         $this->botSettings('expired_services', ['expired_cleanup' => true, 'expired_cleanup_hours' => 12]);
@@ -208,6 +248,14 @@ final class ServiceReportsTest extends HttpTestCase
 
         self::assertSame([1, 1], CurrentBot::run($bot, fn(): array => [count($this->reportedIn(Topic::Tests)), count($this->reportedIn(Topic::Deletions))]), "the agent's own group");
         self::assertSame([[], []], [$this->reportedIn(Topic::Tests), $this->reportedIn(Topic::Deletions)], "the shop's group hears nothing of the agent's shop");
+    }
+
+    /** Ali's account merged into an older one of the website's, which takes his Telegram (STAYS). */
+    private function mergedAway(): void
+    {
+        $stays = $this->webCustomer();
+        $stays->forceFill(['created_at' => now()->subYear()])->save();
+        $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
     }
 
     /**

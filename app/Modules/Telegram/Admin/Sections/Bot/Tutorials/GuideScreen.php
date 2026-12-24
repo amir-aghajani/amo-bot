@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Bot\Tutorials;
 
 use App\Core\Exceptions\ValidationException;
-use App\Core\Http\LongRunning;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Bot\Texts\Wording;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -14,14 +14,13 @@ use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\NameEmoji;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
-use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Texts\TelegramHtml;
-use App\Modules\Tutorials\Enums\MediaKind;
 use App\Modules\Tutorials\Models\TutorialGuide;
 use App\Modules\Tutorials\Services\GuideMedia;
 use App\Modules\Tutorials\Services\Tutorials;
@@ -34,39 +33,30 @@ use App\Support\Validation;
 /**
  * One guide of «📚 آموزش‌ها» (the panels' guide editor): whether customers see it and ⭐ «پیشنهادی», its device, how long
  * its steps are, its install links, «اتصال سریع», media, premium emoji and place, the start of its steps; its media in
- * order — each its kind, caption or name, and «🤖 فقط در ربات» / «⚠️ فایل در دسترس نیست» —, each a button to its page
- * (MediaScreen); and what the panel does to it: its steps (a page of their own, «📄 متن آموزش»: sent as a message, its
- * formatting kept, or as HTML code; emptied), a new title (a premium emoji at its start kept as the title's) and its
- * premium emoji, ⭐ and «فعال» switched as their buttons say, a move to another device, a place up or down among its
- * device's, its install links (added a label then an address; each taken off asked first), «اتصال سریع» (the known apps'
- * addresses at a tap, one typed, or none), and «🗑 حذف آموزش», asked first. «➕ افزودن رسانه» waits for a photo, a video,
- * a GIF or a file — kept by its Telegram file id and downloaded while Telegram hands it over (GuideMedia::
- * keepFromTelegram(); a script or a page refused, as the panel refuses it; one kept in the bot alone said why), in the
- * bot of the shop on screen alone — or a link (its button's label asked next; a file sent then taken as the next one,
- * the label kept), again and again until «✔️ تمام»: an album's pictures each come as an update of their own. «👁
- * پیش‌نمایش» sends the guide to this chat as customers get it (TutorialSender; how many of its files did not go said),
- * its «⬅️ بازگشت» this page again.
+ * order — each its kind, caption or name, and «🤖 فقط در ربات» / «⚠️ فایل در دسترس نیست» / «⚠️ وضعیت فایل خوانده
+ * نشد» —, each a button to its page (MediaScreen); and what the panel does to it: its steps (a page of their own,
+ * «📄 متن آموزش»: sent as a message, its formatting kept, or as HTML code; emptied), a new title (a premium emoji at its
+ * start kept as the title's) and its premium emoji, ⭐ and «فعال» switched as their buttons say, a move to another
+ * device, «📑 کپی آموزش» (to a device picked — its own first, «همین دستگاه» —, at a tap: switched off, under the first
+ * free title — none left free there, a name asked, one refused asked again —, its page opened, how many media were left
+ * out said; a double tap makes one, `copied` in the chat's state), a place up or down among its device's, its install
+ * links (added a label then an address; each taken off asked first), «اتصال سریع» (the known apps' addresses at a tap,
+ * one typed, or none), and «🗑 حذف آموزش», asked first.
+ * «➕ افزودن رسانه» waits for a photo, a video, a GIF or a file — kept by its Telegram file id and downloaded while
+ * Telegram hands it over (GuideMedia::keepFromTelegram(); a script or a page refused, as the panel refuses it; one kept
+ * in the bot alone said why), in the bot of the shop on screen alone — or a link (its button's label asked next; a file
+ * sent then taken as the next one, the label kept), again and again until «✔️ تمام»: an album's pictures each come as
+ * an update of their own. «👁 پیش‌نمایش» sends the guide to this chat as customers get it (TutorialSender; how many of
+ * its files did not go said), its «⬅️ بازگشت» this page again.
  *
  * Actions (the id first): `bd` (page), `e`, `h`, `t`, `emo`, `lka`, `ipt`, `md` (ask), `bx`, `emx`, `tog` (1|0), `ft`
- * (1|0), `mv`, `mvt` (platform), `up` / `down` (its place from 1 as drawn: moved only from there), `lk`, `lkx` (n, hash:
- * asks), `lkd` (n, hash), `imp`, `ip` (preset), `pv`, `pvd` (the window the preview was asked from), `del` (asks), `gone`. The answers: `e`, `h`, `t`, `emo`, `lka`, `lku`,
- * `ipt`, `md`, `ml` (media id: a link's label).
+ * (1|0), `mv`, `mvt` (platform), `cp`, `cpt` (platform), `up` / `down` (its place from 1 as drawn: moved only from
+ * there), `lk`, `lkx` (n, hash: asks), `lkd` (n, hash), `imp`, `ip` (preset), `pv`, `del` (asks), `gone`. The answers: `e`,
+ * `h`, `t`, `emo`, `lka`, `lku`, `ipt`, `md`, `ml` (media id: a link's label), `cpn` (platform: the copy's name).
  */
 final class GuideScreen extends BaseScreen
 {
     public const ID = 'tug';
-
-    /** Seconds an update runs on past a file's download (BotApi::uploadTimeout() of its size): the rest of it. */
-    private const AFTER_DOWNLOAD = 60;
-
-    /** The most of the steps one page of «📄 متن آموزش» shows, escaped. */
-    private const BODY_PAGE = 1500;
-
-    /** The messages a guide's media cannot be: no file the bot sends again. */
-    private const NOT_MEDIA = ['sticker', 'voice', 'audio', 'video_note', 'location', 'venue', 'contact', 'poll', 'dice'];
-
-    /** What «➕ افزودن رسانه» asks for. */
-    private const ASK_MEDIA = 'یک عکس، ویدیو، GIF یا فایل بفرستید، یا یک لینک';
 
     public function __construct(
         private readonly GuideMedia $media,
@@ -105,15 +95,8 @@ final class GuideScreen extends BaseScreen
             case 'e':
             case 'h':
                 $body = is_string($guide['body'] ?? null) ? $guide['body'] : null;
-                $prompt = TutorialsFmt::htmlPrompt('متن آموزش «' . $title . '»', self::ID, $action, [$id], $action === 'h', $body, Tutorials::BODY_MAX, Button::to(Words::CANCEL, self::ID, 'bd', $id, 1), 'مراحل نصب و اتصال، شماره‌دار؛ مشتری آن را زیر عنوان آموزش و بعد از رسانه‌ها می‌بیند.');
-                if ($action === 'e') {
-                    $prompt->choices(Button::to("🧾 ویرایش با کد \u{2068}HTML\u{2069}", self::ID, 'h', $id));
-                }
-                if ($body !== null) {
-                    $prompt->clearable(self::ID, 'bx', $id);
-                }
 
-                return $admin->ask($prompt);
+                return $admin->ask(TutorialsFmt::htmlPrompt('متن آموزش «' . $title . '»', self::ID, $action, [$id], $action === 'h', $body, Tutorials::BODY_MAX, Button::to(Words::CANCEL, self::ID, 'bd', $id, 1), 'مراحل نصب و اتصال را شماره‌دار بنویسید؛ مشتری متن را زیر عنوان آموزش و بعد از رسانه‌ها می‌بیند.', asCode: 'h', empty: 'bx'));
             case 'bx':
                 $this->save($admin, $guide, ['body' => '']);
                 $admin->notice('✅ متن آموزش خالی شد');
@@ -121,16 +104,9 @@ final class GuideScreen extends BaseScreen
                 return $this->body($this->fresh($admin, $id)[0] ?? $guide, $platform, 1);
             case 't':
                 return $admin->ask((new Prompt('عنوان آموزش', self::ID, 't', [$id], Fmt::e('معمولا نام برنامه؛ مثلا v2rayNG یا Happ. ' . TutorialsFmt::PREMIUM_NAME), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))
-                    ->current($title)->example('v2rayNG')->limits('حداکثر ' . Persian::number(Tutorials::TITLE_MAX) . ' کاراکتر'));
+                    ->current($title)->example('v2rayNG')->limits(TutorialsFmt::most(Tutorials::TITLE_MAX)));
             case 'emo':
-                return $admin->ask((new Prompt(
-                    'ایموجی پرمیوم عنوان',
-                    self::ID,
-                    'emo',
-                    [$id],
-                    'یک ایموجی پرمیوم بفرستید: جای ایموجی اول عنوان می‌نشیند و ربات آن را پرمیوم نشان می‌دهد؛ روی دکمه به شکل آیکون. فقط وقتی دیده می‌شود که حسابی که ربات را در ' . Fmt::ltr('@BotFather') . ' ساخته تلگرام پرمیوم داشته باشد.',
-                    Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                ))->current(CatalogFmt::hasPremium(is_string($guide['emoji_id'] ?? null)), false));
+                return $admin->ask(NameEmoji::prompt('عنوان', self::ID, $id, is_string($guide['emoji_id'] ?? null)));
             case 'emx':
                 $this->save($admin, $guide, ['emoji_id' => null]);
                 $admin->notice('✅ ایموجی پرمیوم برداشته شد');
@@ -143,7 +119,7 @@ final class GuideScreen extends BaseScreen
                 $on = $args[1] === '1';
                 $admin->api->patch("/tutorials/guides/{$id}", [$action === 'ft' ? 'featured' : 'is_active' => $on]);
                 $admin->notice(match (true) {
-                    $action === 'ft' => $on ? '⭐ پیشنهادی شد' : '✅ از پیشنهادی درآمد',
+                    $action === 'ft' => $on ? '⭐ پیشنهادی شد' : '✅ دیگر پیشنهادی نیست',
                     default => $on ? '✅ فعال شد' : Words::INACTIVE . ' شد',
                 });
                 break;
@@ -156,15 +132,36 @@ final class GuideScreen extends BaseScreen
                     $admin->notice('🔀 به «' . Fmt::cut((string) ($to['name'] ?? ''), 30) . '» رفت');
                 }
                 break;
+            case 'cp':
+                return $this->copies($admin, $guide, $platform, TutorialsFmt::platforms($tree));
+            case 'cpt':
+                $to = self::id($args, 1);
+                $made = $admin->state(self::ID)['copied'] ?? null;
+                if (is_array($made) && ($made['from'] ?? null) === $id && ($made['to'] ?? null) === $to) {
+                    // The device tapped again before the list showed anew (a double tap): the copy made, not another.
+                    return $this->show($admin, [(string) (int) ($made['copy'] ?? 0)]);
+                }
+                try {
+                    return $this->copy($admin, $id, $to, null);
+                } catch (ApiRefusal $refusal) {
+                    if ($refusal->status !== 422 || $refusal->field('title') === null) {
+                        throw $refusal;
+                    }
+                }
+                $device = TutorialsFmt::platform($tree, $to);
+
+                // No title of its own left free there: a name asked for it.
+                return $admin->ask((new Prompt('نام کپی', self::ID, 'cpn', [$id, $to], Fmt::e('یک نام برای کپی بفرستید: «' . (string) ($device['name'] ?? '') . '» آموزش‌هایی با همین عنوان دارد و نامی آزاد برای کپی پیدا نشد.'), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))
+                    ->current($title)->limits(TutorialsFmt::most(Tutorials::TITLE_MAX)));
             case 'up':
             case 'down':
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the row shown where it now is.
                 $guides = Json::rows($platform, 'guides');
-                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($guides, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($guides, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($guides, $id)) ? CatalogFmt::moved($guides, $id, $action) : null;
                 if ($ids !== null) {
                     $admin->api->post("/tutorials/platforms/{$platformId}/guides/reorder", ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'lk':
@@ -177,20 +174,20 @@ final class GuideScreen extends BaseScreen
                 }
 
                 return $admin->ask((new Prompt('نام لینک', self::ID, 'lka', [$id], 'نام دکمه‌ای که زیر متن آموزش این لینک را باز می‌کند؛ مثلا Google Play، App Store یا GitHub.', Button::to(Words::CANCEL, self::ID, 'lk', $id)))
-                    ->example('Google Play')->limits('حداکثر ' . Persian::number(Tutorials::LINK_LABEL_MAX) . ' کاراکتر'));
+                    ->example('Google Play')->limits(TutorialsFmt::most(Tutorials::LINK_LABEL_MAX)));
             case 'lkx':
             case 'lkd':
                 $at = self::id($args, 1);
                 $links = self::linksOf($guide);
                 $link = $links[$at] ?? null;
-                if ($link === null || self::hash($link) !== ($args[2] ?? '')) {
+                if ($link === null || !Button::isAbout($args, ...array_values($link))) {
                     // A button of an older window: the link it named moved or went.
                     return $this->links($guide, $platform);
                 }
                 if ($action === 'lkx') {
                     return $admin->confirm(
                         'این لینک حذف شود؟',
-                        Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'lkd', $id, $at, self::hash($link)),
+                        Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'lkd', $id, $at)->about(...array_values($link)),
                         Button::to(Words::CANCEL, self::ID, 'lk', $id),
                         '«' . Fmt::ltr($link['label']) . '» (' . Fmt::ltr($link['url']) . ') از دکمه‌های این آموزش برداشته می‌شود.',
                     );
@@ -213,7 +210,7 @@ final class GuideScreen extends BaseScreen
             case 'ipt':
                 $current = is_string($guide['import_url'] ?? null) ? $guide['import_url'] : null;
                 $prompt = (new Prompt('آدرس اتصال سریع', self::ID, 'ipt', [$id], self::importHelp(), Button::to(Words::CANCEL, self::ID, 'imp', $id)))
-                    ->example('happ://add/{link}')->limits('حداکثر ' . Persian::number(ImportUrl::MAX) . ' کاراکتر، بدون فاصله');
+                    ->example('happ://add/{link}')->limits(TutorialsFmt::most(ImportUrl::MAX) . '، بدون فاصله');
                 if ($current !== null) {
                     $prompt->current($current)->clearable(self::ID, 'ip', $id, 'none');
                 }
@@ -221,7 +218,7 @@ final class GuideScreen extends BaseScreen
                 return $admin->ask($prompt);
             case 'md':
                 if (count(Json::rows($guide, 'media')) >= Limits::MEDIA) {
-                    $admin->alert('هر آموزش حداکثر ' . Persian::number(Limits::MEDIA) . ' رسانه دارد؛ یکی را پاک کنید تا جا باز شود.');
+                    $admin->alert(GuideMedia::full());
 
                     break;
                 }
@@ -230,24 +227,21 @@ final class GuideScreen extends BaseScreen
             case 'pv':
                 $this->preview($admin, $id);
                 break;
-            case 'pvd':
-                // The preview's «⬅️ بازگشت» tapped: its message becomes the window, the one the preview was asked from goes.
-                $window = self::id($args, 1);
-                if ($window > 0 && $window !== $admin->ctx->update->messageId()) {
-                    $admin->ctx->deleteMessage($window);
-                }
-                break;
             case 'del':
                 $media = count(Json::rows($guide, 'media'));
 
                 return $admin->confirm(
                     'این آموزش حذف شود؟',
-                    Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id),
+                    Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $id)->about(...self::mediaIds($guide)),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
                     '«' . Fmt::ltr($title) . '» از «' . Fmt::e((string) ($platform['name'] ?? '')) . '» حذف می‌شود' . Fmt::e(($media > 0 ? '، با ' . Persian::number($media) . ' رسانه و فایل‌هایشان' : '') . '. این کار برگشت ندارد.'),
                     danger: true,
                 );
             case 'gone':
+                // Media added since would go with it, uncounted by the question: asked again.
+                if (!$admin->stillAbout($args, ...self::mediaIds($guide))) {
+                    return $this->act($admin, 'del', [(string) $id]);
+                }
                 $admin->api->delete("/tutorials/guides/{$id}");
                 $admin->notice('🗑 آموزش حذف شد');
 
@@ -255,6 +249,17 @@ final class GuideScreen extends BaseScreen
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /**
+     * The guide's media, by id: what goes with it when it is deleted.
+     *
+     * @param array<string, mixed> $guide
+     * @return list<int>
+     */
+    public static function mediaIds(array $guide): array
+    {
+        return array_map(static fn(array $media): int => (int) ($media['id'] ?? 0), Json::rows($guide, 'media'));
     }
 
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
@@ -273,14 +278,13 @@ final class GuideScreen extends BaseScreen
 
                 return $this->body($this->fresh($admin, $id)[0] ?? $guide, $platform, 1);
             case 't':
-                $premium = CatalogFmt::premium($answer);
-                // Left out, the server keeps its premium emoji while the title still starts with an emoji.
-                $this->save($admin, $guide, ['title' => $answer->text()] + ($premium !== null && $premium['leading'] ? ['emoji_id' => $premium['id']] : []));
+                $this->save($admin, $guide, ['title' => $answer->text()] + NameEmoji::change($answer));
                 $admin->notice('✅ عنوان ذخیره شد');
                 break;
             case 'emo':
-                $premium = CatalogFmt::premium($answer) ?? throw new ApiRefusal(422, 'یک ایموجی پرمیوم بفرستید؛ ایموجی معمولی پرمیوم نیست.');
-                $this->save($admin, $guide, ['title' => trim(CatalogFmt::withLeading((string) ($guide['title'] ?? ''), $premium['emoji'])), 'emoji_id' => $premium['id']]);
+                // The title with it in front: the premium emoji stands in its first emoji's place.
+                [$title, $emoji] = NameEmoji::read($answer, (string) ($guide['title'] ?? ''));
+                $this->save($admin, $guide, ['title' => $title, 'emoji_id' => $emoji]);
                 $admin->notice('✅ ایموجی پرمیوم گذاشته شد');
                 break;
             case 'lka':
@@ -309,8 +313,20 @@ final class GuideScreen extends BaseScreen
                 break;
             case 'md':
                 return $this->intake($admin, $guide, $platform, $answer);
+            case 'cpn':
+                try {
+                    return $this->copy($admin, $id, self::id($args, 1), $answer->text());
+                } catch (ApiRefusal $refusal) {
+                    if ($refusal->status === 422 && $refusal->field('title') !== null) {
+                        throw $refusal;
+                    }
+                    // Not the name (the device full or gone since, no room for its files): no name would help; the
+                    // guide, saying why.
+                    $admin->alert($refusal->lines());
+                }
+                break;
             case 'ml':
-                if (self::file($answer->message()) !== null) {
+                if (TutorialsFmt::file($answer->message()) !== null) {
                     return $this->intake($admin, $guide, $platform, $answer);
                 }
                 if ($answer->text() === '') {
@@ -337,7 +353,7 @@ final class GuideScreen extends BaseScreen
     {
         $id = (int) ($guide['id'] ?? 0);
         $message = $answer->message();
-        $file = self::file($message);
+        $file = TutorialsFmt::file($message);
         if ($file !== null) {
             if (!TutorialsFmt::here($admin)) {
                 throw ApiRefusal::typed('file', TutorialsFmt::OWN_BOT);
@@ -348,7 +364,7 @@ final class GuideScreen extends BaseScreen
             }
             $caption = TutorialsFmt::html($answer, false);
             try {
-                LongRunning::keepGoing((int) ceil(BotApi::uploadTimeout(min($file['size'] ?? BotApi::MAX_DOWNLOAD, BotApi::MAX_DOWNLOAD))) + self::AFTER_DOWNLOAD);
+                TutorialsFmt::keepGoingFor($file['size']);
                 $this->media->keepFromTelegram($model, $file['kind'], $file['id'], $file['name'], $file['mime'], $file['size'], $caption === '' ? null : $caption, $botOnly);
             } catch (ValidationException $refused) {
                 throw TutorialsFmt::refusal($refused);
@@ -357,14 +373,14 @@ final class GuideScreen extends BaseScreen
 
             return $this->askMedia($admin, ...($this->fresh($admin, $id) ?? [$guide, $platform]));
         }
-        foreach (self::NOT_MEDIA as $kind) {
+        foreach (TutorialsFmt::NOT_MEDIA as $kind) {
             if (isset($message[$kind])) {
                 throw ApiRefusal::typed('file', 'این نوع پیام رسانه آموزش نمی‌شود؛ عکس، ویدیو، GIF، فایل یا لینک بفرستید.');
             }
         }
         // As written: a digit in a link's path is its own (the panel's API takes it so too).
         $url = $answer->text();
-        if (preg_match('~^https?://\S+$~i', $url) !== 1) {
+        if (preg_match('~^https?://\S+\z~i', $url) !== 1) {
             throw ApiRefusal::typed('url', 'یک عکس، ویدیو، GIF یا فایل بفرستید، یا لینکی کامل که با https:// شروع شود.');
         }
         $media = Json::part($admin->api->post("/tutorials/guides/{$id}/media", ['kind' => 'link', 'url' => $url]), 'media');
@@ -372,8 +388,8 @@ final class GuideScreen extends BaseScreen
 
         // A file may be the answer too — the next of an album sent right after the link —: taken as «➕ افزودن رسانه» takes
         // it, the link keeping its label as it comes.
-        return $admin->ask((new Prompt('نام دکمه لینک', self::ID, 'ml', [$id, (int) ($media['id'] ?? 0)], 'زیر متن آموزش، دکمه‌ای با این نام لینک را باز می‌کند؛ مثلا «🎬 ویدیوی نصب». عکس یا فایل بعدی را هم می‌شود همین حالا فرستاد؛ نام دکمه همین می‌ماند.', Button::to('✔️ تمام', self::ID, Nav::SHOW, $id), file: true))
-            ->current(GuideMedia::LINK_LABEL)->example('🎬 ویدیوی نصب')->limits('حداکثر ' . Persian::number(GuideMedia::LABEL_MAX) . ' کاراکتر')
+        return $admin->ask((new Prompt('نام دکمه لینک', self::ID, 'ml', [$id, (int) ($media['id'] ?? 0)], 'زیر متن آموزش، دکمه‌ای با این نام لینک را باز می‌کند؛ مثلا «🎬 ویدیوی نصب». اگر به جای نام، عکس یا فایل بعدی را بفرستید، اضافه می‌شود و نام دکمه همین می‌ماند.', Button::to('✔️ تمام', self::ID, Nav::SHOW, $id), file: true))
+            ->current(GuideMedia::LINK_LABEL)->example('🎬 ویدیوی نصب')->limits(TutorialsFmt::most(GuideMedia::LABEL_MAX))
             ->ways(Button::to('⏭ همین بماند', self::ID, 'md', $id)));
     }
 
@@ -390,14 +406,14 @@ final class GuideScreen extends BaseScreen
         $count = count(Json::rows($guide, 'media'));
         $lines = TutorialsFmt::here($admin)
             ? [
-                Fmt::e(self::ASK_MEDIA . ' (آدرسی که با https:// شروع شود؛ مثلا ویدیوی آموزش در یوتیوب یا آپارات).'),
+                'یک عکس، ویدیو، GIF یا فایل بفرستید، یا یک لینک (آدرسی که با https:// شروع شود؛ مثلا ویدیوی آموزش در یوتیوب یا آپارات).',
                 'عکس و ویدیو را عادی بفرستید، نه «به صورت فایل»: عکسی که به صورت فایل فرستاده شود، به مشتری هم فایلی برای دانلود می‌رسد.',
                 'متن زیر عکس یا فایل، توضیح آن می‌شود. چند عکس با هم (آلبوم) هم پذیرفته می‌شود و هر کدام جدا اضافه می‌شود.',
-                'تلگرام فایل تا ۲۰ مگابایت را به ربات می‌دهد تا در مینی‌اپ و وب‌سایت هم دیده شود؛ فایل بزرگ‌تر فقط در ربات فرستاده می‌شود.',
+                TutorialsFmt::SIZE_HINT,
             ]
             : [Fmt::e('یک لینک بفرستید (آدرسی که با https:// شروع شود). ' . TutorialsFmt::OWN_BOT)];
         $lines[] = '<i>این آموزش ' . Fmt::number($count) . ' از ' . Fmt::number(Limits::MEDIA) . ' رسانه دارد.</i>';
-        $admin->here(TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? '')), (string) ($guide['title'] ?? '')));
+        $admin->here(TutorialsFmt::within($platform, $guide));
 
         return $admin->ask((new Prompt('افزودن رسانه', self::ID, 'md', [$id], implode("\n", $lines), Button::to('✔️ تمام', self::ID, Nav::SHOW, $id), file: true))
             ->limits('حداکثر ' . Persian::number(Limits::MEDIA) . ' رسانه در هر آموزش'));
@@ -418,17 +434,17 @@ final class GuideScreen extends BaseScreen
         if ($guide === null) {
             return;
         }
-        $keyboard = [...TutorialSender::linkButtons($guide), [Button::to(Words::BACK, self::ID, 'pvd', $id, (int) $admin->ctx->update->messageId())->markup()]];
+        $keyboard = [...TutorialSender::linkButtons($guide), [Button::to(Words::BACK, self::ID, Nav::SHOW, $id)->markup()]];
         try {
             $skipped = $this->sender->sendGuideOnce($admin->ctx, $guide, $keyboard);
         } catch (TelegramApiException $e) {
-            $admin->alert(TutorialsFmt::unsent($e));
+            $admin->alert(Wording::unsent($e, 'متن و رسانه‌های آموزش'));
 
             return;
         }
         $admin->notice(match (true) {
             // One guide at a time a chat (TutorialSender::sendGuideOnce()): this one, or another, still on its way here.
-            $skipped === null => '⏳ آموزشی هنوز به همین گفتگو در حال فرستادن است؛ کمی بعد دوباره بزنید',
+            $skipped === null => '⏳ فرستادن یک آموزش به همین گفتگو هنوز تمام نشده است؛ کمی بعد دوباره بزنید',
             $skipped > 0 => '👁 پیش‌نمایش زیر همین پیام فرستاده شد؛ ' . Persian::number($skipped) . ' رسانه فرستاده نشد (فایلش در دسترس نبود یا تلگرام آن را نپذیرفت)',
             default => '👁 پیش‌نمایش زیر همین پیام فرستاده شد',
         });
@@ -436,7 +452,8 @@ final class GuideScreen extends BaseScreen
 
     /**
      * Save `$changes` to the guide through the panel's PUT, which takes its device and title each time (the rest left
-     * out stays as it is).
+     * out stays as it is); refused when anyone saved it since `$guide` was read (OpenedRow), so what is sent back — its
+     * links whole, as one is added or removed — undoes no one's.
      *
      * @param array<string, mixed> $guide
      * @param array<string, mixed> $changes
@@ -444,7 +461,7 @@ final class GuideScreen extends BaseScreen
      */
     private function save(Admin $admin, array $guide, array $changes): void
     {
-        $admin->api->put('/tutorials/guides/' . (int) ($guide['id'] ?? 0), $changes + ['platform_id' => (int) ($guide['platform_id'] ?? 0), 'title' => (string) ($guide['title'] ?? '')]);
+        $admin->api->put('/tutorials/guides/' . (int) ($guide['id'] ?? 0), $changes + ['platform_id' => (int) ($guide['platform_id'] ?? 0), 'title' => (string) ($guide['title'] ?? ''), 'updated_at' => $guide['updated_at'] ?? null]);
     }
 
     /**
@@ -465,7 +482,7 @@ final class GuideScreen extends BaseScreen
     {
         $id = (int) $guide['id'];
         $guides = Json::rows($platform, 'guides');
-        $at = array_search($id, array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $guides), true);
+        $place = CatalogFmt::placeOf($guides, $id);
         $active = Json::on($guide, 'is_active');
         $featured = Json::on($guide, 'featured');
         $media = Json::rows($guide, 'media');
@@ -473,7 +490,7 @@ final class GuideScreen extends BaseScreen
         $body = (string) ($guide['body'] ?? '');
         $premium = is_string($guide['emoji_id'] ?? null);
 
-        $view = View::make('📖 ' . (string) ($guide['title'] ?? ''), ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? ''))))
+        $view = View::make('📖 ' . (string) ($guide['title'] ?? ''), ...TutorialsFmt::within($platform))
             ->card([
                 'وضعیت' => Fmt::active($active),
                 'پیشنهادی' => $featured ? '⭐ بله' : 'خیر',
@@ -482,8 +499,8 @@ final class GuideScreen extends BaseScreen
                 'لینک‌های نصب' => Fmt::number(count($links)) . ' از ' . Fmt::number(Limits::LINKS),
                 'اتصال سریع' => self::importWords($guide),
                 'رسانه‌ها' => Fmt::number(count($media)) . ' از ' . Fmt::number(Limits::MEDIA),
-                'ایموجی پرمیوم عنوان' => CatalogFmt::hasPremium($premium),
-                'جایگاه' => $at === false ? null : CatalogFmt::place($at + 1, count($guides)),
+                'ایموجی پرمیوم عنوان' => NameEmoji::has($premium),
+                'جایگاه' => $place === null ? null : CatalogFmt::place($place, count($guides)),
             ]);
         if (!$active) {
             $view->note('آموزش غیرفعال به مشتری نشان داده نمی‌شود.');
@@ -499,8 +516,11 @@ final class GuideScreen extends BaseScreen
             $availability = TutorialsFmt::availability($item);
             $view->line(Fmt::digits($i + 1) . '. ' . Fmt::e(TutorialsFmt::mediaWords($item, 40)) . ($availability === null ? '' : ' — <b>' . Fmt::e($availability) . '</b>') . (Json::on($item, 'as_file') ? ' — ' . TutorialsFmt::AS_FILE : ''));
         }
-        if (array_filter($media, static fn(array $item): bool => TutorialsFmt::availability($item) !== null) !== []) {
+        if (array_filter($media, static fn(array $item): bool => !in_array(TutorialsFmt::availability($item), [null, TutorialsFmt::UNCHECKED], true)) !== []) {
             $view->note('🤖 فقط در ربات: ربات آن را می‌فرستد ولی مینی‌اپ و وب‌سایت نشانش نمی‌دهند، چون روی سرور نیست (بیش از ۲۰ مگابایت بود، فضای فایل‌های فروشگاه یا سرور پر بود، یا دانلود نشد؛ صفحه هر رسانه می‌گوید). ⚠️ فایل در دسترس نیست: نه روی سرور هست و نه در ربات؛ فرستاده نمی‌شود — دوباره بگذاریدش.');
+        }
+        if (array_filter($media, static fn(array $item): bool => TutorialsFmt::availability($item) === TutorialsFmt::UNCHECKED) !== []) {
+            $view->note(Fmt::e(TutorialsFmt::UNCHECKED . ': ' . TutorialsFmt::UNCHECKED_WHY));
         }
         $view->row(Button::to(Words::add('رسانه'), self::ID, 'md', $id)->success());
         foreach ($media as $i => $item) {
@@ -508,14 +528,12 @@ final class GuideScreen extends BaseScreen
             $view->row(Button::to(Persian::digits((string) ($i + 1)) . '. ' . TutorialsFmt::mediaWords($item, 24) . ($availability === null ? '' : ' ' . CatalogFmt::emoji($availability)), MediaScreen::ID, Nav::SHOW, (int) ($item['id'] ?? 0)));
         }
         $view->row(Button::to('📄 متن آموزش', self::ID, 'bd', $id, 1)->primary(), Button::to('👁 پیش‌نمایش', self::ID, 'pv', $id))
-            ->row(Button::to(Words::edit('عنوان'), self::ID, 't', $id), $featured ? Button::to('☆ پیشنهادی نباشد', self::ID, 'ft', $id, 0) : Button::to('⭐ پیشنهادی شود', self::ID, 'ft', $id, 1))
+            ->row(Button::to(Words::edit('عنوان'), self::ID, 't', $id), TutorialsFmt::activeSwitch($active, self::ID, $id))
+            ->row($featured ? Button::to('☆ پیشنهادی نباشد', self::ID, 'ft', $id, 0) : Button::to('⭐ پیشنهادی شود', self::ID, 'ft', $id, 1), Button::to('📑 کپی آموزش', self::ID, 'cp', $id))
             ->row(Button::to('🔗 لینک‌های نصب' . Fmt::badge(count($links)), self::ID, 'lk', $id), Button::to('⚡️ اتصال سریع', self::ID, 'imp', $id))
-            ->row(Button::to('🔀 انتقال به دستگاه دیگر', self::ID, 'mv', $id), TutorialsFmt::activeSwitch($active, self::ID, $id))
+            ->row(Button::to('🔀 انتقال به دستگاه دیگر', self::ID, 'mv', $id))
             ->row(Button::to(Words::edit('ایموجی پرمیوم'), self::ID, 'emo', $id), $premium ? Button::to('🚫 برداشتن ایموجی پرمیوم', self::ID, 'emx', $id) : null)
-            ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-                $at !== false && $at < count($guides) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-            )
+            ->row(...self::movers($place, count($guides), self::ID, $id))
             ->row(Button::to(Words::DELETE . ' آموزش', self::ID, 'del', $id)->danger());
         if (!TutorialsFmt::here($admin)) {
             $view->note(Fmt::e(TutorialsFmt::OWN_BOT));
@@ -536,15 +554,15 @@ final class GuideScreen extends BaseScreen
     {
         $id = (int) ($guide['id'] ?? 0);
         $body = (string) ($guide['body'] ?? '');
-        $pages = self::pages($body);
+        $pages = Wording::pages($body);
         $page = min(count($pages), $page);
         $length = TelegramHtml::visibleLength($body);
-        $view = View::make('📄 متن «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? '')), (string) ($guide['title'] ?? '')))
+        $view = View::make('📄 متن «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::within($platform, $guide))
             ->card(['طول' => ($length > Tutorials::BODY_MAX ? '⚠️ ' : '') . Fmt::number($length) . ' از ' . Fmt::number(Tutorials::BODY_MAX) . ' کاراکتر، بدون تگ‌ها'])
             ->section('📄 متن فعلی' . (count($pages) > 1 ? ' (' . Words::page($page, count($pages)) . ')' : ''))
             ->line($body === '' ? '<i>(خالی)</i>' : '<pre>' . Fmt::e($pages[$page - 1]) . '</pre>')
-            ->note('مشتری این متن را زیر عنوان آموزش و بعد از رسانه‌ها می‌بیند؛ «👁 پیش‌نمایش» در صفحه آموزش نشان می‌دهد چطور.');
-        $view->row(Button::to(Words::EDIT, self::ID, 'e', $id)->primary(), Button::to("🧾 ویرایش با کد \u{2068}HTML\u{2069}", self::ID, 'h', $id))
+            ->note('مشتری این متن را زیر عنوان آموزش و بعد از رسانه‌ها می‌بیند. برای دیدن شکل نهایی، در صفحه آموزش «👁 پیش‌نمایش» را بزنید.');
+        $view->row(Button::to(Words::EDIT, self::ID, 'e', $id)->primary(), Button::to(Wording::AS_CODE, self::ID, 'h', $id))
             ->pager($page, count($pages), self::ID, 'bd', $id);
 
         return $view->back(self::ID, Nav::SHOW, $id);
@@ -561,13 +579,60 @@ final class GuideScreen extends BaseScreen
     {
         $id = (int) ($guide['id'] ?? 0);
         $others = array_values(array_filter($platforms, static fn(array $row): bool => (int) ($row['id'] ?? 0) !== (int) ($platform['id'] ?? 0)));
-        $view = View::make('🔀 انتقال «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? ''))))
-            ->line($others === [] ? 'دستگاه دیگری نیست؛ اول یک دستگاه دیگر بسازید.' : 'به کدام دستگاه برود؟ آموزش با رسانه‌ها و لینک‌هایش آخر آموزش‌های آن دستگاه می‌نشیند.');
+        $view = View::make('🔀 انتقال «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::within($platform))
+            ->line($others === [] ? 'دستگاه دیگری نیست؛ اول یک دستگاه دیگر بسازید.' : 'به کدام دستگاه برود؟ آموزش با رسانه‌ها و لینک‌هایش آخر آموزش‌های آن دستگاه قرار می‌گیرد.');
         foreach ($others as $other) {
             $view->row(Button::to(CatalogFmt::dot(Json::on($other, 'is_active')) . ' ' . (string) ($other['name'] ?? ''), self::ID, 'mvt', $id, (int) ($other['id'] ?? 0)));
         }
 
         return $view->back(self::ID, Nav::SHOW, $id);
+    }
+
+    /**
+     * «📑 کپی آموزش»: the shop's platforms — the guide's own first, «همین دستگاه» —, each a button that copies the guide
+     * there at once (no title asked while one is free there: the first free one, changed on the copy's page; none, a
+     * name asked). Drawn, it lets a device be tapped for a copy again (`copied`: a double tap on it before makes none).
+     *
+     * @param array<string, mixed> $guide
+     * @param array<string, mixed> $platform
+     * @param list<array<string, mixed>> $platforms
+     */
+    private function copies(Admin $admin, array $guide, array $platform, array $platforms): View
+    {
+        $admin->remember(self::ID, ['copied' => null]);
+        $id = (int) ($guide['id'] ?? 0);
+        $own = (int) ($platform['id'] ?? 0);
+        $others = array_values(array_filter($platforms, static fn(array $row): bool => (int) ($row['id'] ?? 0) !== $own));
+        $view = View::make('📑 کپی «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::within($platform))
+            ->line('کپی در کدام دستگاه ساخته شود؟ متن، لینک‌ها و رسانه‌های آموزش کپی می‌شوند. کپی آخر آموزش‌های آن دستگاه قرار می‌گیرد و خاموش می‌ماند تا آماده‌اش کنید.')
+            ->line('نام کپی همین نام است؛ اگر آن دستگاه آموزشی با همین نام داشته باشد، «(کپی)» کنارش می‌آید. نام را در صفحه کپی می‌توانید عوض کنید.');
+        foreach ([$platform, ...$others] as $row) {
+            $here = (int) ($row['id'] ?? 0) === $own;
+            $view->row(Button::to(CatalogFmt::dot(Json::on($row, 'is_active')) . ' ' . Fmt::cut((string) ($row['name'] ?? ''), 28) . ($here ? ' · همین دستگاه' : ''), self::ID, 'cpt', $id, (int) ($row['id'] ?? 0)));
+        }
+
+        return $view->back(self::ID, Nav::SHOW, $id);
+    }
+
+    /**
+     * Guide `$id` copied to device `$to` — under `$title`, or the first free one when null —: the copy's page, saying
+     * it is switched off and how many media were left out (`copied` kept for a double tap on the device).
+     *
+     * @throws ApiRefusal as the panel refuses the copy (422 on `title`: none free, or the one given taken or too long)
+     */
+    private function copy(Admin $admin, int $id, int $to, ?string $title): View
+    {
+        $copied = $admin->api->post("/tutorials/guides/{$id}/copy", ['platform_id' => $to] + ($title === null ? [] : ['title' => $title]));
+        $copy = (int) (Json::part($copied, 'guide')['id'] ?? 0);
+        $leftOut = (int) ($copied['left_out'] ?? 0);
+        $admin->remember(self::ID, ['copied' => ['from' => $id, 'to' => $to, 'copy' => $copy]]);
+        $admin->notice('✅ کپی آموزش ساخته شد؛ خاموش است تا آماده شود.' . match (true) {
+            $leftOut === 1 => ' ۱ رسانه کپی نشد؛ فایلش نه روی سرور پیدا شد نه در ربات، یا وضعیتش خوانده نشد.',
+            $leftOut > 1 => ' ' . Persian::number($leftOut) . ' رسانه کپی نشد؛ فایلشان نه روی سرور پیدا شد نه در ربات، یا وضعیتشان خوانده نشد.',
+            default => '',
+        });
+
+        return $this->show($admin, [(string) $copy]);
     }
 
     /**
@@ -581,15 +646,15 @@ final class GuideScreen extends BaseScreen
     {
         $id = (int) ($guide['id'] ?? 0);
         $links = self::linksOf($guide);
-        $view = View::make('🔗 لینک‌های نصب «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? '')), (string) ($guide['title'] ?? '')))
+        $view = View::make('🔗 لینک‌های نصب «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::within($platform, $guide))
             ->total(count($links), 'لینک', 'حداکثر ' . Persian::number(Limits::LINKS));
         if ($links === []) {
-            $view->line()->line('هنوز لینکی ندارد. هر لینک زیر متن آموزش دکمه‌ای می‌شود به جایی که برنامه دانلود می‌شود: Google Play، App Store، GitHub…');
+            $view->line()->line("هنوز لینکی ندارد. هر لینک، دکمه‌ای زیر متن آموزش می‌شود که صفحه دانلود برنامه را باز می‌کند؛ مثلا \u{2068}Google Play\u{2069}، \u{2068}App Store\u{2069} یا \u{2068}GitHub\u{2069}.");
         }
         foreach ($links as $i => $link) {
             $view->line(Fmt::digits($i + 1) . '. <b>' . Fmt::e($link['label']) . '</b>: ' . Fmt::code($link['url']));
         }
-        $view->grid(2, ...array_map(static fn(array $link, int $i): Button => Button::to('🗑 ' . $link['label'], self::ID, 'lkx', $id, $i, self::hash($link)), $links, array_keys($links)));
+        $view->grid(2, ...array_map(static fn(array $link, int $i): Button => Button::to('🗑 ' . $link['label'], self::ID, 'lkx', $id, $i)->about(...array_values($link)), $links, array_keys($links)));
         if (count($links) < Limits::LINKS) {
             $view->row(Button::to(Words::add('لینک'), self::ID, 'lka', $id)->success());
         }
@@ -609,7 +674,7 @@ final class GuideScreen extends BaseScreen
         $id = (int) ($guide['id'] ?? 0);
         $current = is_string($guide['import_url'] ?? null) ? $guide['import_url'] : null;
         $preset = TutorialsFmt::preset($current);
-        $view = View::make('⚡️ اتصال سریع «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? '')), (string) ($guide['title'] ?? '')))
+        $view = View::make('⚡️ اتصال سریع «' . (string) ($guide['title'] ?? '') . '»', ...TutorialsFmt::within($platform, $guide))
             ->line('در مینی‌اپ، دکمه «اتصال سریع» این برنامه را روی دستگاه مشتری باز می‌کند و لینک اشتراک سرویس را به آن می‌دهد. ربات از آن استفاده نمی‌کند.')
             ->card(['آدرس فعلی' => $current === null ? 'ندارد' : Fmt::code($current)])
             ->help(self::importHelp());
@@ -660,78 +725,5 @@ final class GuideScreen extends BaseScreen
         }
 
         return $links;
-    }
-
-    /**
-     * A link's mark in a button (its place may move meanwhile): the start of a hash of its label and address.
-     *
-     * @param array{label: string, url: string} $link
-     */
-    private static function hash(array $link): string
-    {
-        return substr(md5($link['label'] . "\n" . $link['url']), 0, 8);
-    }
-
-    /**
-     * The file a message carries, as Telegram describes it — its kind, file id, name, type and size —; null for none. A
-     * GIF comes as an animation with a document beside it: the animation is read before the document.
-     *
-     * @param array<string, mixed> $message
-     * @return array{kind: MediaKind, id: string, name: string|null, mime: string|null, size: int|null}|null
-     */
-    private static function file(array $message): ?array
-    {
-        $photos = $message['photo'] ?? null;
-        if (is_array($photos) && $photos !== []) {
-            $largest = end($photos);
-
-            return is_array($largest) && is_string($largest['file_id'] ?? null)
-                ? ['kind' => MediaKind::Photo, 'id' => $largest['file_id'], 'name' => null, 'mime' => null, 'size' => is_int($largest['file_size'] ?? null) ? $largest['file_size'] : null]
-                : null;
-        }
-        foreach (['video' => MediaKind::Video, 'animation' => MediaKind::Animation, 'document' => MediaKind::Document] as $field => $kind) {
-            $file = $message[$field] ?? null;
-            if (is_array($file) && is_string($file['file_id'] ?? null)) {
-                return [
-                    'kind' => $kind,
-                    'id' => $file['file_id'],
-                    'name' => is_string($file['file_name'] ?? null) ? $file['file_name'] : null,
-                    'mime' => is_string($file['mime_type'] ?? null) ? $file['mime_type'] : null,
-                    'size' => is_int($file['file_size'] ?? null) ? $file['file_size'] : null,
-                ];
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * The steps cut into pages a screen shows, at their lines where they can (TextScreen's).
-     *
-     * @return non-empty-list<string>
-     */
-    private static function pages(string $value): array
-    {
-        $pages = [];
-        $page = '';
-        foreach (explode("\n", $value) as $line) {
-            while (mb_strlen(Fmt::e($line)) > self::BODY_PAGE) {
-                if ($page !== '') {
-                    $pages[] = $page;
-                    $page = '';
-                }
-                $pages[] = mb_substr($line, 0, intdiv(self::BODY_PAGE, 2));
-                $line = mb_substr($line, intdiv(self::BODY_PAGE, 2));
-            }
-            $next = $page === '' ? $line : $page . "\n" . $line;
-            if (mb_strlen(Fmt::e($next)) > self::BODY_PAGE) {
-                $pages[] = $page;
-                $next = $line;
-            }
-            $page = $next;
-        }
-        $pages[] = $page;
-
-        return $pages;
     }
 }

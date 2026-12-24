@@ -47,16 +47,29 @@ final class CheckoutResult
         return new self(CheckoutOutcome::Processing, $order);
     }
 
-    /** Paid or closed elsewhere in the same moment — or held back by the caller's own guard —: nothing charged. */
-    public static function closed(): self
+    /**
+     * Paid or closed elsewhere in the same moment — or held back by the caller's own guard —: nothing charged. `$order`: the
+     * one that closed (closedOrder()).
+     */
+    public static function closed(?Order $order = null): self
     {
-        return new self(CheckoutOutcome::Closed);
+        return new self(CheckoutOutcome::Closed, $order);
     }
 
-    /** Made again with its key, its order cancelled since — by support, or unpaid in its time —: nothing charged. */
-    public static function cancelled(): self
+    /**
+     * Made again with its key, its order cancelled since — by support, or unpaid in its time —: nothing charged. Or a
+     * renewal paid and not delivered (another renewal ahead its checkout did not show), or an order the shop's own rule
+     * refused at its delivery: its money back in the wallet.
+     */
+    public static function cancelled(Order $order): self
     {
-        return new self(CheckoutOutcome::Cancelled);
+        return new self(CheckoutOutcome::Cancelled, $order);
+    }
+
+    /** The order that closed or was cancelled, when the checkout knows it: why is on it and its payment. */
+    public function closedOrder(): ?Order
+    {
+        return in_array($this->outcome, [CheckoutOutcome::Closed, CheckoutOutcome::Cancelled], true) ? $this->order : null;
     }
 
     /** The wallet cannot cover it: nothing ordered. */

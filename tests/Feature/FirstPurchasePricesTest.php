@@ -8,6 +8,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\DTO\Buyer;
 use App\Modules\Orders\DTO\OrderKey;
+use App\Modules\Orders\Enums\OrderFailure;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
@@ -26,10 +27,14 @@ use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Models\WalletTransaction;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 
 /**
  * First-purchase prices: paid until the customer has bought (Order::boughtBy(): a purchase refunded since is none) and
@@ -40,6 +45,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class FirstPurchasePricesTest extends DatabaseTestCase
 {
+    use Deadlocks;
+
     private Server $server;
     private Plan $plan;
     private Plan $plain;
@@ -164,7 +171,7 @@ final class FirstPurchasePricesTest extends DatabaseTestCase
         self::assertSame(['150000.00', OrderPricing::Regular], [$again->amount, $again->pricing], 'at the plan\'s price: they have bought');
     }
 
-    public function testOfTwoPaidInTheSameMomentTheEarlierIsDeliveredAndTheLaterFailsReportedForSupport(): void
+    public function testOfTwoPaidInTheSameMomentTheEarlierIsDeliveredAndTheLatersMoneyGoesToTheWallet(): void
     {
         $this->telegram();
         $this->reportGroup();
@@ -180,14 +187,27 @@ final class FirstPurchasePricesTest extends DatabaseTestCase
         self::assertTrue($orders->deliver($earlier));
 
         self::assertSame(OrderStatus::Fulfilled, $earlier->refresh()->status, 'the earlier is their first purchase');
-        self::assertSame([OrderStatus::Failed, FirstPurchaseUsedException::MESSAGE], [$later->refresh()->status, $later->notes], 'the later fails, in the refusal\'s words');
+        self::assertSame([OrderStatus::Cancelled, FirstPurchaseUsedException::MESSAGE], [$later->refresh()->status, $later->notes], 'the later is closed, in the refusal\'s words');
         self::assertSame([$this->server->id], array_column(FakeProvider::$created, 'server'), 'one service, on the earlier one\'s location');
-        self::assertStringContainsString(FirstPurchaseUsedException::MESSAGE, ReportMessage::query()->where('ref', "delivery:{$later->id}")->sole()->text, 'reported as any failed delivery, with its retry');
+        $line = WalletTransaction::query()->where('user_id', $this->ali->id)->sole();
+        self::assertSame(['50000.00', sprintf(OrderService::LINE_NOT_DELIVERED, $later->id)], [$line->amount, $line->description]);
+        self::assertTrue($later->payments()->firstOrFail()->wentToWallet());
+        self::assertSame(1, ReportMessage::query()->where('text', 'like', '%' . FirstPurchaseUsedException::MESSAGE . '%')->count(), 'the group hears it once');
 
-        // Support's retry finds it so again: their money goes back.
-        self::assertTrue($orders->deliver($later->refresh()));
-        self::assertSame([OrderStatus::Failed, FirstPurchaseUsedException::MESSAGE], [$later->refresh()->status, $later->notes]);
+        self::assertFalse($orders->deliver($later->refresh()), 'nothing is left to deliver');
         self::assertCount(1, FakeProvider::$created);
+    }
+
+    public function testOneThatFailedSoInAnEarlierVersionGivesItsMoneyBackOnceRetried(): void
+    {
+        $this->paidByCard($this->firstPurchase($this->server));
+        $old = $this->paid($this->firstPurchase($this->server));
+        $old->forceFill(['status' => OrderStatus::Failed, 'paid_turn' => User::takePaidTurn($this->ali->id), 'notes' => (new FirstPurchaseUsedException())->leftToSupport()])->save();
+        self::assertSame(OrderFailure::FirstPurchaseUsed, OrderFailure::of($old));
+
+        self::assertTrue($this->service(OrderService::class)->deliver($old));
+
+        self::assertSame([OrderStatus::Cancelled, '50000.00'], [$old->refresh()->status, $this->ali->balance()]);
     }
 
     public function testOneWaitingForItsReceiptWhileTheWalletBuysAnotherIsNoLongerTheFirst(): void
@@ -203,9 +223,49 @@ final class FirstPurchasePricesTest extends DatabaseTestCase
         // Support approves its receipt.
         $this->service(PaymentActions::class)->approve($this->receipt($this->cardPayment($first, $this->cardMethod())), $this->panelActor());
 
-        self::assertSame([OrderStatus::Failed, FirstPurchaseUsedException::MESSAGE], [$first->refresh()->status, $first->notes], 'the wallet\'s was paid first: theirs is the first purchase, and support gives this one\'s money back');
+        self::assertSame([OrderStatus::Cancelled, FirstPurchaseUsedException::MESSAGE], [$first->refresh()->status, $first->notes], 'the wallet\'s was paid first: theirs is the first purchase, and this one\'s money goes to the wallet');
         self::assertCount(1, FakeProvider::$created);
         self::assertSame([self::text(BotText::PayFirstPurchaseUsed, ['order' => $first->id])], $this->telegram()->sentTo(self::TELEGRAM_ID), 'the customer told why, never that support will deliver it');
+    }
+
+    /** @param int $step The seconds the server's clock moves between two payments: none, or back */
+    #[TestWith([0], 'in one instant')]
+    #[TestWith([-3600], 'the clock set back between them')]
+    public function testOfAnyNumberPaidAtOnceOneIsTheFirstWhateverTheClockSays(int $step): void
+    {
+        $orders = array_map(fn(int $i): Order => $this->purchaseOrder($this->ali, $this->plan, $this->server, ['amount' => '50000.00', 'pricing' => OrderPricing::FirstPurchase]), range(1, 5));
+
+        foreach (array_reverse($orders) as $order) {
+            $this->paidByCard($order);
+            Carbon::setTestNow(now()->addSeconds($step));
+        }
+
+        $statuses = array_map(static fn(Order $order): OrderStatus => $order->refresh()->status, $orders);
+        self::assertSame([OrderStatus::Cancelled, OrderStatus::Cancelled, OrderStatus::Cancelled, OrderStatus::Cancelled, OrderStatus::Fulfilled], $statuses, 'the one paid first, the last ordered');
+        $turns = array_map(static fn(Order $order): ?int => $order->paid_turn, array_reverse($orders));
+        $sorted = array_unique($turns);
+        sort($sorted);
+        self::assertSame($sorted, $turns, 'each has its own place, in the order they were paid');
+        self::assertSame(end($turns), $this->ali->refresh()->last_paid_turn);
+
+        self::assertSame('200000.00', $this->ali->balance(), 'what the four paid is theirs');
+
+        // The first given back too, they are a newcomer again: none of the closed ones stands in the way.
+        self::assertTrue($this->service(PaymentService::class)->refund($orders[4]->payments()->firstOrFail(), 'admin', null));
+        self::assertSame([OrderPricing::FirstPurchase, OrderStatus::Fulfilled], [($again = $this->buy($this->ali, $this->plan, $this->server))->pricing, $again->status]);
+    }
+
+    public function testASettlementADeadlockAbortedTakesItsPlaceOnce(): void
+    {
+        $order = $this->firstPurchase($this->server);
+        $payment = $this->receipt($this->cardPayment($order, $this->cardMethod()));
+        $this->swap(ConnectionInterface::class, $this->outermost(), PaymentService::class);
+        $met = $this->deadlockOn('update ' . self::sqlTable('users') . ' set "last_paid_turn"');
+
+        self::assertTrue($this->service(PaymentService::class)->approve($payment, 'admin'));
+
+        self::assertSame([1, OrderStatus::Fulfilled], [$met(), $order->refresh()->status]);
+        self::assertSame([$order->paid_turn, 1], [$this->ali->refresh()->last_paid_turn, count(FakeProvider::$created)]);
     }
 
     public function testAPurchaseAtThePriceIsHeldToNothing(): void

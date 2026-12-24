@@ -4,18 +4,22 @@ declare(strict_types=1);
 
 namespace App\Modules\Discounts\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Discounts\Enums\DiscountType;
 use App\Modules\Discounts\Models\Concerns\DiscountScope;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
  * A discount code a customer types at a checkout («کد تخفیف»), kept and matched in upper case (Services\DiscountCodes).
  * A use is an order made with it that is neither cancelled nor refunded, so an order that expires unpaid, or is refunded,
- * gives its use back.
+ * gives its use back. One an order's gift made (`gifted`, Services\DiscountCodes::gift()) is one customer's alone, or
+ * for a friend of the one it was given to.
  *
  * @property int $id
  * @property string $code Upper case
@@ -35,8 +39,13 @@ use Illuminate\Support\Carbon;
  * @property int|null $max_uses
  * @property int|null $per_user
  * @property bool $enabled
+ * @property int|null $user_id The one customer who may use it; null for anyone
+ * @property int|null $not_user_id The one customer who may not: a code for a friend of theirs
+ * @property bool $gifted An order's gift made it
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
+ * @property-read User|null $user
+ * @property-read User|null $giver
  * @property-read int|null $uses withCount: its orders neither cancelled nor refunded
  * @property-read bool|null $kept withExists: an order other than a cancelled one names it — kept for that order's history (Services\DiscountCodes::delete())
  */
@@ -44,6 +53,7 @@ class DiscountCode extends Model
 {
     use BelongsToBot;
     use DiscountScope;
+    use StampsEachSave;
 
     protected $table = 'discount_codes';
 
@@ -64,6 +74,9 @@ class DiscountCode extends Model
         'max_uses',
         'per_user',
         'enabled',
+        'user_id',
+        'not_user_id',
+        'gifted',
     ];
 
     /** @var array<string, string> */
@@ -82,17 +95,41 @@ class DiscountCode extends Model
         'max_uses' => 'integer',
         'per_user' => 'integer',
         'enabled' => 'boolean',
+        'user_id' => 'integer',
+        'not_user_id' => 'integer',
+        'gifted' => 'boolean',
     ];
 
     protected $attributes = [
         'enabled' => true,
         'first_purchase_only' => false,
+        'gifted' => false,
     ];
 
     /** Whether it applies to an order on server `$serverId` (null: none chosen, which only "every server" reaches). */
     public function takesServer(?int $serverId): bool
     {
         return $this->server_ids === null || ($serverId !== null && in_array($serverId, $this->server_ids, true));
+    }
+
+    /**
+     * Whose alone it is; null for a code anyone may use.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Who was given it for a friend; null for any other code.
+     *
+     * @return BelongsTo<User, $this>
+     */
+    public function giver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'not_user_id');
     }
 
     /**

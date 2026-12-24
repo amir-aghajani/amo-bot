@@ -58,7 +58,7 @@ final class ChannelsScreen extends BaseScreen
                 $on = $args[0] === '1';
                 $values = $this->source()->load($admin);
                 if (($values['join_required'] ?? false) === $on) {
-                    $admin->notice('عضویت اجباری همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+                    $admin->notice('عضویت اجباری از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
                     break;
                 }
                 $ask = $on && ($args[1] ?? '') !== 'y' ? SwitchesScreen::asks($admin, 'join_required', true) : null;
@@ -70,7 +70,7 @@ final class ChannelsScreen extends BaseScreen
                 $admin->notice(Json::on($values, 'join_required') ? '✅ عضویت اجباری روشن شد' : '⏸ عضویت اجباری خاموش شد');
                 break;
             case 'add':
-                return $admin->ask((new Prompt('افزودن کانال', self::ID, 'add', [], 'لینک عمومی یا نام کاربری کانال یا گروه؛ برای کانال خصوصی شناسه عددی آن را بدهید، لینک عضویت را ربات خودش می‌سازد. ربات باید پیش از این مدیر آن‌جا شده باشد.', Button::to(Words::CANCEL, self::ID, self::VIEW)))
+                return $admin->ask((new Prompt('افزودن کانال', self::ID, 'add', [], 'اول ربات را مدیر کانال یا گروه کنید، بعد لینک عمومی یا نام کاربری‌اش را بفرستید. برای کانال خصوصی شناسه عددی‌اش را بفرستید؛ لینک عضویت را ربات خودش می‌سازد.', Button::to(Words::CANCEL, self::ID, self::VIEW)))
                     ->example('@mychannel'));
         }
 
@@ -80,7 +80,7 @@ final class ChannelsScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         if ($action === 'add') {
-            $channel = (array) ($admin->api->post('/bot/channels', ['link' => $answer->latin()])['channel'] ?? []);
+            $channel = Json::part($admin->api->post('/bot/channels', ['link' => $answer->latin()]), 'channel');
             $admin->notice('✅ «' . (string) ($channel['title'] ?? '') . '» اضافه شد');
         }
 
@@ -94,9 +94,9 @@ final class ChannelsScreen extends BaseScreen
      */
     private function view(Admin $admin): View
     {
-        $required = ($this->source()->load($admin)['join_required'] ?? false) === true;
+        $required = Json::on($this->source()->load($admin), 'join_required');
         $channels = self::channels($admin);
-        $lost = array_filter($channels, static fn(array $channel): bool => ($channel['bot_is_admin'] ?? false) !== true);
+        $lost = array_filter($channels, static fn(array $channel): bool => !Json::on($channel, 'bot_is_admin'));
 
         $view = View::make(self::TITLE, ...BotScreens::PATH);
         if (!$required) {
@@ -105,7 +105,7 @@ final class ChannelsScreen extends BaseScreen
             $view->line('ℹ️ تا وقتی این لیست خالی است، چیزی از مشتری خواسته نمی‌شود.');
         }
         if ($lost !== []) {
-            $view->line('⚠️ ربات در ' . Fmt::e(implode('، ', array_map(static fn(array $channel): string => '«' . (string) ($channel['title'] ?? '') . '»', $lost))) . ' مدیر نیست؛ تا وقتی درست نشود، آن کانال بررسی نمی‌شود و جلوی کسی را نمی‌گیرد.');
+            $view->line('⚠️ ربات در ' . Fmt::e(implode('، ', array_map(static fn(array $channel): string => '«' . Fmt::name((string) ($channel['title'] ?? '')) . '»', $lost))) . ' مدیر نیست؛ تا وقتی درست نشود، آن کانال بررسی نمی‌شود و جلوی کسی را نمی‌گیرد.');
         }
         $view->card([
             'عضویت اجباری' => Fmt::onOff($required),

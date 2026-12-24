@@ -7,6 +7,7 @@ namespace App\Core\Database;
 use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -31,14 +32,11 @@ final class Page
      */
     public const TYPED_MAX = 1024;
 
-    /** The marks that set a text's direction and draw nothing: U+061C, U+200E/U+200F, the embeddings and the isolates. */
-    private const DIRECTION_MARKS = '/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u';
-
     /** What a search term's own `%` and `_` (and this character itself) are escaped with in a LIKE pattern. */
     private const LIKE_ESCAPE = '!';
 
     /**
-     * Up to this many rows a search finds are handed to a list as ids (matches()); a term that finds more stays a
+     * Up to this many rows a search finds are handed to a list as ids (matches()); a term that finds more goes as a
      * subquery. Kept low so a broad term costs little to find out (measured on 40,000 customers).
      */
     private const MATCHES_LISTED = 200;
@@ -79,7 +77,7 @@ final class Page
     {
         $sort?->apply($query);
         $total = (clone $query)->count();
-        $page = min($request->page, max(1, (int) ceil($total / self::PER_PAGE)));
+        $page = min($request->page, self::lastOf($total));
 
         return new self($present($query->forPage($page, self::PER_PAGE)->get()), $page, $total, $sort);
     }
@@ -120,7 +118,7 @@ final class Page
 
     public function lastPage(): int
     {
-        return max(1, (int) ceil($this->total / self::PER_PAGE));
+        return self::lastOf($this->total);
     }
 
     /** @return array<string, int|string> {page, per_page, total, last_page}, a sorted list's {sort, dir}, and the list's figures */
@@ -147,9 +145,7 @@ final class Page
      */
     public static function term(array $query, int $most = self::TERM_MAX): string
     {
-        $typed = (string) preg_replace(self::DIRECTION_MARKS, '', Input::text($query, 'search'));
-
-        return mb_substr(Persian::latinDigits(trim($typed)), 0, $most);
+        return mb_substr(Persian::latinDigits(trim(Text::undirected(Input::text($query, 'search')))), 0, $most);
     }
 
     /**
@@ -183,16 +179,31 @@ final class Page
     /**
      * What a search of another table finds (`$keys`: e.g. the customers matching a term), for a list to narrow itself
      * with whereIn(): the keys themselves when there are at most MATCHES_LISTED — the list's index then reads only those
-     * rows, and the LIKE scan runs once for the page, its count and its figures — else the subquery.
+     * rows, and the LIKE scan runs once for the page, its count and its figures — else a subquery read once and kept.
+     * Its limit, larger than any table, is what keeps it apart: MySQL and MariaDB merge a subquery without one into the
+     * list, and may then look up the searched row of every row of the list.
      *
      * @template TModel of Model
-     * @param Builder<TModel> $keys
+     * @param Builder<TModel> $keys Selecting the model's key alone
      * @return list<int|string>|Builder<TModel>
      */
     public static function matches(Builder $keys): array|Builder
     {
-        $found = (clone $keys)->limit(self::MATCHES_LISTED + 1)->pluck($keys->getModel()->getKeyName())->all();
+        $key = $keys->getModel()->getKeyName();
+        $found = (clone $keys)->limit(self::MATCHES_LISTED + 1)->pluck($key)->all();
+        if (count($found) <= self::MATCHES_LISTED) {
+            return array_values($found);
+        }
 
-        return count($found) > self::MATCHES_LISTED ? $keys : array_values($found);
+        $kept = $keys->getModel()->newQueryWithoutScopes();
+        $kept->getQuery()->fromSub((clone $keys)->limit(PHP_INT_MAX), 'found')->select("found.{$key}");
+
+        return $kept;
+    }
+
+    /** The last page of `$total` rows: 1 for none. */
+    private static function lastOf(int $total): int
+    {
+        return max(1, (int) ceil($total / self::PER_PAGE));
     }
 }

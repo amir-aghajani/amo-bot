@@ -51,7 +51,8 @@ final class TutorialWriter
             $made = $this->db->transaction(function () use ($run, $tutorial, $title, $links): bool {
                 $device = $this->device($run, $tutorial);
                 $namesakes = TutorialGuide::query()->where('platform_id', $device)->where('title', $title)->get(['id', 'title']);
-                $shops = $namesakes->first(fn(TutorialGuide $guide): bool => $guide->title === $title && !$this->claimed($run, $guide->id));
+                // One that stands for another of the other bot's guides already is not the shop's: this one is a guide of its own.
+                $shops = $namesakes->first(fn(TutorialGuide $guide): bool => $guide->title === $title && !$this->links->claims($run->import, Links::TUTORIAL, $guide->id));
                 if ($shops !== null) {
                     $this->links->add($run->import, Links::TUTORIAL, $tutorial->key, $shops->id);
 
@@ -111,15 +112,6 @@ final class TutorialWriter
     }
 
     /**
-     * Whether a guide stands for another of the other bot's guides already (an import of this bot linked it): a second
-     * one of its title is a guide of its own, never folded into the first.
-     */
-    private function claimed(Run $run, int $guide): bool
-    {
-        return $this->links->claims($run->import, Links::TUTORIAL, $guide);
-    }
-
-    /**
      * A name the database has free (`$taken` asks it, as its unique index compares): numbered «(۲)», «(۳)»… after the
      * name, cut to leave the number room; the name itself when every number is taken, for the editor to refuse.
      *
@@ -164,7 +156,7 @@ final class TutorialWriter
             $url = trim($link['url']);
             $problem = count($kept) >= Limits::LINKS ? 'هر آموزش حداکثر ' . Persian::number(Limits::LINKS) . ' لینک نصب دارد.' : Words::webAddressProblem($url, 'آدرس لینک');
             if ($problem !== null) {
-                $refused[] = "«{$label}» " . Run::isolate($url) . ": {$problem}";
+                $refused[] = "«{$label}» " . Text::isolated($url) . ": {$problem}";
 
                 continue;
             }

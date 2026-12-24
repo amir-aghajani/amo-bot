@@ -77,7 +77,7 @@ final class LoyaltyTiersScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $parts = [Icons::LOYALTY . ' ' . (string) ($row['name'] ?? ''), self::from($row)];
+        $parts = [Icons::LOYALTY . ' ' . Fmt::name((string) ($row['name'] ?? '')), self::from($row)];
         if ((int) ($row['discount_percent'] ?? 0) > 0) {
             $parts[] = self::percent($row['discount_percent']) . ' تخفیف';
         }

@@ -133,7 +133,8 @@ final class ChannelMembership
 
     /**
      * One channel asked of Telegram. Unanswered counts as joined; when the channel itself is the reason — not a moment's
-     * outage, nor a refusal about this one customer (an id Telegram does not know there) —, it is flagged for the admin.
+     * outage, a token Telegram no longer takes, nor a refusal about this one customer (an id it does not know there) —, it is
+     * flagged for the admin.
      */
     private function isMember(BotChannel $channel, int $telegramId): bool
     {
@@ -141,7 +142,7 @@ final class ChannelMembership
             $member = $this->api->getChatMember($channel->chat_id, $telegramId);
         } catch (TelegramApiException $e) {
             $this->logger->warning('Membership check for channel {chat} failed: {message}', ['chat' => $channel->chat_id, 'message' => $e->getMessage()]);
-            if ($channel->bot_is_admin && !$e->refusal()->isTransient() && !Refusal::aboutTheUser($e->getMessage())) {
+            if ($channel->bot_is_admin && !$e->refusal()->isTransient() && !$e->is(Refusal::TokenRejected) && !Refusal::aboutTheUser($e->getMessage())) {
                 $channel->forceFill(['bot_is_admin' => false, 'checked_at' => now()])->save();
             }
 

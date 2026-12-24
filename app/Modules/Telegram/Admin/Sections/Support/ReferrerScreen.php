@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
+use App\Support\Money;
 
 /**
  * One referrer (a row of ReferrersScreen's page): who, how many their link brought, what it earned them and when the
@@ -26,18 +29,18 @@ final class ReferrerScreen extends KeptRowScreen
     protected function view(Admin $admin, array $row): View
     {
         $id = (int) ($row['id'] ?? 0);
-        $user = is_array($row['user'] ?? null) ? $row['user'] : null;
+        $user = Json::object($row, 'user');
         $alerts = (int) ($row['alerts'] ?? 0);
         $earned = Words::figure($row['earned'] ?? null);
-        $view = View::make(ReferralsScreen::REFERRER . ' معرف ' . Words::name($user), ...ReferralsScreen::under(Fmt::bare(ReferralsScreen::REFERRERS)));
+        $view = View::make(ReferralsScreen::REFERRER . ' معرف ' . Customer::name($user), ...ReferralsScreen::under(Fmt::bare(ReferralsScreen::REFERRERS)));
         if ($alerts > 0) {
             $view->line(ReferralsScreen::ALERT . ' ' . Fmt::number($alerts) . ' هشدار روی این معرف است؛ تا رفع آن، هدیه شروع و جایزه دعوت به او داده نمی‌شود.');
         }
         $view->card([
             'معرف' => Words::account($user) . Words::banned($row['status'] ?? null),
             'زیرمجموعه‌ها' => Fmt::number((int) ($row['referrals'] ?? 0)) . ' نفر',
-            'پورسانت دریافتی' => (float) $earned > 0 ? Fmt::money($earned) : Fmt::NONE,
-            'آخرین زیرمجموعه' => Words::ago(is_string($row['last_referral_at'] ?? null) ? $row['last_referral_at'] : null),
+            'پورسانت دریافتی' => Money::isPositive($earned) ? Fmt::money($earned) : Fmt::NONE,
+            'آخرین زیرمجموعه' => Words::ago(Json::text($row, 'last_referral_at')),
         ]);
 
         return $view->grid(

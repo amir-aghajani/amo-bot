@@ -28,7 +28,7 @@ final class Words
     private const MONTH = 30 * self::DAY;
     private const YEAR = 365 * self::DAY;
 
-    /** How long ago a moment the panel wrote was: "۳ روز قبل", "همین حالا" within the minute, "در ۲ ساعت" ahead; "—" for none. */
+    /** How long ago a moment the panel wrote was: "۳ روز قبل", "همین حالا" within the minute, "۲ ساعت دیگر" ahead; "—" for none. */
     public static function ago(?string $iso): string
     {
         $moment = Fmt::moment($iso);
@@ -40,7 +40,7 @@ final class Words
             return 'همین حالا';
         }
 
-        return $seconds > 0 ? 'در ' . self::span($seconds) : self::span(-$seconds) . ' قبل';
+        return $seconds > 0 ? self::span($seconds) . ' دیگر' : self::span(-$seconds) . ' قبل';
     }
 
     /** How long until a deadline, rounded up (the panel's timeLeft): "۱۲ روز مانده", "۵ ساعت مانده", "تمام شده". */
@@ -100,7 +100,7 @@ final class Words
 
     /**
      * A customer as the panel's UserIdentity names them (UserDirectory::presentRef()): their name — isolated, so a Latin
-     * one keeps its order in a Persian line (Customer::isolate()) —, their @username beside it; "—" for none.
+     * one keeps its order in a Persian line (Customer::name()) —, their @username beside it; "—" for none.
      *
      * @param array<string, mixed>|null $ref
      */
@@ -111,24 +111,7 @@ final class Words
         }
         $handle = is_string($ref['username'] ?? null) && $ref['username'] !== '' ? ' · ' . Fmt::ltr('@' . $ref['username']) : '';
 
-        return Fmt::e(Customer::isolate(self::name($ref))) . $handle;
-    }
-
-    /**
-     * A customer's name alone, as plain text for a button: their name, else their @username, Telegram id or email.
-     *
-     * @param array<string, mixed>|null $ref
-     */
-    public static function name(?array $ref): string
-    {
-        foreach (['name', 'username', 'telegram_id', 'email'] as $key) {
-            $value = $ref[$key] ?? null;
-            if ((is_string($value) && trim($value) !== '') || is_int($value)) {
-                return $key === 'username' ? '@' . $value : (string) $value;
-            }
-        }
-
-        return 'بی‌نام';
+        return Fmt::e(Customer::name($ref)) . $handle;
     }
 
     /**
@@ -146,10 +129,10 @@ final class Words
         return self::person($ref) . $telegram . ' · ' . Fmt::id(is_int($ref['id'] ?? null) ? $ref['id'] : null);
     }
 
-    /** A customer's standing, beside their name where the panel marks it: «🚫 مسدود» for a banned one, nothing else. */
+    /** A customer's standing, beside their name where the panel marks it: «⛔️ مسدود» for a banned one, nothing else. */
     public static function banned(mixed $status): string
     {
-        return $status === 'banned' ? ' · 🚫 مسدود' : '';
+        return $status === 'banned' ? ' · ' . Customer::banned() : '';
     }
 
     /** "⭐⭐⭐⭐" — a rating of 1 to 5. */

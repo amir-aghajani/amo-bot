@@ -8,11 +8,11 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Security\Encrypter;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\Enums\AuthMode;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
+use App\Modules\Providers\Support\PanelTokens;
 use Tests\TestCase;
 
 /**
@@ -123,7 +123,7 @@ final class MarzbanDriverTest extends TestCase
     /** The connector, for its card and form alone: no token is ever kept. */
     private static function driver(): MarzbanDriver
     {
-        return new MarzbanDriver(new MarzbanTokens(new Encrypter(''), ''));
+        return new MarzbanDriver(new PanelTokens(new Encrypter(''), ''));
     }
 
     /**

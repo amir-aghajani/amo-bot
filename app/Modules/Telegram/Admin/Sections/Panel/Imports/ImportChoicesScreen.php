@@ -46,7 +46,7 @@ final class ImportChoicesScreen extends BaseScreen
         $buttons = [];
         $about = ['آنچه از قبل با همین انتقال یا انتقال قبلی آمده، دوباره نمی‌آید؛ موجودی هر مشتری فقط یک بار اضافه می‌شود.'];
         $n = 0;
-        // Many switches: each button its chip and the switch (DESIGN §3), what each brings — counted — in the folded help.
+        // Many switches: a button shows its state and its name alone; what each brings — counted — is in the folded help.
         foreach (Words::parts((array) $import['survey']) as [$title, $words, $switches]) {
             $about[] = '<b>' . Fmt::e($title) . '</b>: ' . Fmt::e($words);
             foreach ($switches as $switch) {

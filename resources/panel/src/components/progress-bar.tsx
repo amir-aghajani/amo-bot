@@ -23,7 +23,14 @@ export function ProgressBar({ label, value, max, tone = 'info' }: ProgressBarPro
   const share = max > 0 ? Math.min(1, Math.max(0, value / max)) : 1
 
   return (
-    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(value, max)} className="h-1.5 w-full overflow-hidden rounded-full bg-fill-hover">
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={Math.min(Math.max(0, value), max)}
+      className="h-1.5 w-full overflow-hidden rounded-full bg-fill-hover"
+    >
       <div className={cn('h-full rounded-full transition-[width]', FILLS[tone])} style={{ width: `${share * 100}%` }} />
     </div>
   )

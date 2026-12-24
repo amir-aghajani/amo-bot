@@ -25,9 +25,12 @@ final class ChatSession
     /** Seconds a held /start link waits: one taken later belongs to a visit long over. */
     private const START_LINK_WAITS = 3600;
 
+    /** The messages the chat is owed (Notifications\OwedMessages): written by that alone, any process at any moment. */
+    public const OWED = '_owed';
+
     private bool $dirty = false;
 
-    public function __construct(private readonly TelegramSession $model) {}
+    public function __construct(private TelegramSession $model) {}
 
     /** The step the chat is at; null outside any flow. */
     public function state(): ?string
@@ -77,6 +80,28 @@ final class ChatSession
         $this->model->state = null;
         $this->model->data = $this->facts();
         $this->dirty = true;
+    }
+
+    /**
+     * clear(), written at once: for a tap on another flow's screen, whose handler may still fail or read the chat again
+     * (claim()) — the step it left must not come back with either.
+     */
+    public function leave(): void
+    {
+        $this->clear();
+        $this->save();
+    }
+
+    /**
+     * Leave the step `$state` after all, though what was to follow it failed: what the handler kept meanwhile is dropped,
+     * and a chat another update brought to a step since stays there.
+     */
+    public function leaveAfterFailure(string $state): void
+    {
+        if ($this->claim($state)) {
+            $this->reload();
+            $this->leave();
+        }
     }
 
     /**
@@ -151,13 +176,50 @@ final class ChatSession
         $this->dirty = false;
     }
 
-    /** Write what the update changed (Eloquent skips values that are as they were). */
+    /**
+     * The chat's row went with every other (a restore of a backup starts the chats over): made anew, for save() to write
+     * what this update still holds of the chat — the state, the facts — into it.
+     */
+    public function startOver(): void
+    {
+        $held = $this->model;
+        $this->model = TelegramSession::query()->createOrFirst(['chat_id' => $held->chat_id], ['data' => []]);
+        $this->model->state = $held->state;
+        $this->model->data = $held->data;
+        $this->dirty = true;
+    }
+
+    /**
+     * Write what the update changed (Eloquent skips values that are as they were) — but what the chat is owed (OWED), as
+     * the row has it now: a notice may have been put down since the update read the chat, or one gone out.
+     */
     public function save(): void
     {
-        if ($this->dirty) {
-            $this->model->save();
-            $this->dirty = false;
+        if (!$this->dirty) {
+            return;
         }
+        $dirty = $this->model->getDirty();
+        if (!$this->model->exists || !isset($dirty['data'])) {
+            $this->model->save();
+        } elseif (!$this->isOwed() && $this->model->newQuery()->whereKey($this->model->getKey())->whereNull('data->' . self::OWED)->toBase()->update($dirty) === 1) {
+            // Owed nothing then nor now, as nearly every chat: one write.
+            $this->model->syncOriginal();
+        } else {
+            $this->model->getConnection()->transaction(function (): void {
+                $stored = $this->model->newQuery()->whereKey($this->model->getKey())->lockForUpdate()->value('data');
+                $data = $this->model->data ?? [];
+                unset($data[self::OWED]);
+                $this->model->data = $data + array_intersect_key(is_array($stored) ? $stored : [], [self::OWED => true]);
+                $this->model->save();
+            });
+        }
+        $this->dirty = false;
+    }
+
+    /** Whether the chat was owed a message as the update began. */
+    public function isOwed(): bool
+    {
+        return $this->get(self::OWED) !== null;
     }
 
     /** @return array<string, mixed> The chat's own facts in the data bag: what outlives a flow. */

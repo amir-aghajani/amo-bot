@@ -11,7 +11,7 @@ namespace App\Modules\Telegram\Api;
 final class BotToken
 {
     /** The bot's id (Telegram's numbers keep growing), a colon, the secret (35 characters today). */
-    public const PATTERN = '/^\d{5,20}:[A-Za-z0-9_-]{30,64}$/';
+    public const PATTERN = '/^\d{5,20}:[A-Za-z0-9_-]{30,64}$/D';
 
     // A left-to-right mark (U+200E) before the handle and the example: in a Persian line, in Telegram as in the panel,
     // «@BotFather» would read «BotFather@» and the token its two halves swapped.

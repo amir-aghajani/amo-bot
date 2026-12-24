@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { BotSettingsData } from '@/lib/api-types'
 import { botSettingsQuery } from '@/lib/queries'
@@ -20,11 +19,7 @@ export function WithBotSettings({ what, children }: WithBotSettingsProps) {
   const read = useQuery(botSettingsQuery)
   const failure = useReadFailure(read)
   if (!read.data) {
-    return failure.error ? (
-      <ErrorState what={what} error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
-    ) : (
-      <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label={`در حال بارگذاری ${what}`} />
-    )
+    return failure.error ? <ReadFailure what={what} failure={failure} /> : <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label={`در حال بارگذاری ${what}`} />
   }
   const { data } = read
 

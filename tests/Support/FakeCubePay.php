@@ -10,7 +10,6 @@ use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\Response;
-use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 
 /**
@@ -18,20 +17,25 @@ use Psr\Http\Message\RequestInterface;
  * as `kind` says — a card payment (an authority, the card to show, a few Toman added to the sum) by default, a crypto
  * one or a choice of the two —, and gives an order opened again while unpaid the same page; verify-payment.php answers a
  * card payment's authority (402 unpaid, 200 the first time it is paid then 409, 410 once closed);
- * check-order-status.php answers any other by its order id. pay() and close() are the customer paying and the page's
- * time running out; refuse() makes the next opening a refusal; down() takes it out of reach. Any call without TOKEN is a
- * 401. Records each call (`calls`). A Guzzle handler: TestCase::cubePay() makes it the outgoing client's transport.
+ * check-order-status.php answers any other by its order id, naming it — another with `namesOrder`, whether it names any
+ * is assumed — and in the state say() gave it, whatever it is. pay() and close() are the customer paying and the page's
+ * time running out; refuse() makes the next opening a refusal; down() takes it out of reach. A call with another
+ * account's token, OTHER_TOKEN, finds none of the orders TOKEN opened; one with neither is a 401. Records each call (`calls`). A Guzzle handler: TestCase::cubePay() makes it the outgoing client's transport.
  */
 final class FakeCubePay
 {
-    /** The merchant's API token it knows. */
+    /** The API tokens it knows: the merchant's, and another account's. */
     public const TOKEN = 'cp-test-token-1234';
+    public const OTHER_TOKEN = 'cp-test-token-5678';
 
     /** The card it shows for a card payment. */
     public const CARD = '6219861900412221';
 
     /** The Toman it adds to a card payment's sum. */
-    public const OFFSET = 37;
+    private const OFFSET = 37;
+
+    /** The minutes a card payment's page takes money. */
+    private const MINUTES = 30;
 
     /** What CubePay makes of the next orders: card, crypto or choice. */
     public string $kind = 'card';
@@ -42,11 +46,17 @@ final class FakeCubePay
     /** @var list<array{method: string, url: string, body: array<string, mixed>}> */
     public array $calls = [];
 
-    /** @var array<string, array{order_id: string, kind: string, authority: string|null, price: int, state: string, verified: bool, request: array<string, mixed>}> By order id */
+    /** @var array<string, array{order_id: string, kind: string, authority: string|null, price: int, state: string, verified: bool, closes: string, request: array<string, mixed>}> By order id */
     public array $orders = [];
+
+    /** The order an answer by order id names; null for the one asked about. */
+    public ?string $namesOrder = null;
 
     /** @var array{int, string}|null The next opening's refusal: its status and message */
     private ?array $refusal = null;
+
+    /** @var array<string, string> By order id: the state check-order-status.php says of it, whatever became of it (say()) */
+    private array $said = [];
 
     private bool $down = false;
 
@@ -61,8 +71,12 @@ final class FakeCubePay
         if ($this->down) {
             return new RejectedPromise(new ConnectException('cubevps.ir is out of reach in this test.', $request));
         }
-        if ($request->getHeaderLine('Authorization') !== 'Bearer ' . self::TOKEN) {
+        $token = substr($request->getHeaderLine('Authorization'), strlen('Bearer '));
+        if (!in_array($token, [self::TOKEN, self::OTHER_TOKEN], true)) {
             return self::answer(401, ['success' => false, 'message' => 'توکن ارسال نشده یا نامعتبر است.']);
+        }
+        if ($token === self::OTHER_TOKEN) {
+            return self::answer(404, ['success' => false, 'message' => 'سفارشی با این order_id پیدا نشد.']);
         }
 
         $endpoint = $request->getMethod() . ' ' . strtok($url, '?');
@@ -85,6 +99,12 @@ final class FakeCubePay
     public function close(string $order): void
     {
         $this->order($order)['state'] = 'expired';
+    }
+
+    /** An answer by order id says the order is in that state, whatever became of it. */
+    public function say(string $order, string $state): void
+    {
+        $this->said[$this->order($order)['order_id']] = $state;
     }
 
     /** The next opening is refused with that HTTP status and message. */
@@ -137,6 +157,7 @@ final class FakeCubePay
                 'price' => $price,
                 'state' => 'pending',
                 'verified' => false,
+                'closes' => now()->addMinutes(self::MINUTES)->utc()->toIso8601String(),
                 'request' => $body,
             ];
         }
@@ -148,8 +169,8 @@ final class FakeCubePay
                 'authority' => $open['authority'],
                 'card' => ['number' => self::CARD, 'holder' => 'CubePay Holder', 'sheba' => null],
                 'pay_amount_toman' => $open['price'] + self::OFFSET,
-                'expires_at' => Carbon::now()->addMinutes(30)->utc()->toIso8601String(),
-                'expires_in_minutes' => 30,
+                'expires_at' => $open['closes'],
+                'expires_in_minutes' => self::MINUTES,
                 'show_card_in_bot' => $this->showCard,
             ]);
         }
@@ -192,14 +213,16 @@ final class FakeCubePay
             return self::answer(404, ['success' => false, 'message' => 'سفارشی با این order_id پیدا نشد.']);
         }
 
-        return self::answer(200, ['success' => true] + match ($order['state']) {
+        $said = isset($this->said[$id]) ? ['status' => $this->said[$id]] : [];
+
+        return self::answer(200, ['success' => true, 'order_id' => $this->namesOrder ?? $id] + $said + match ($order['state']) {
             'pending' => $order['kind'] === 'choice' ? ['status' => 'choosing_method'] : ['method' => 'crypto', 'status' => 'waiting'],
             'expired' => ['method' => 'crypto', 'status' => 'expired'],
             default => $order['kind'] === 'choice' ? ['method' => 'card', 'status' => 'verified'] : ['method' => 'crypto', 'status' => 'finished'],
         });
     }
 
-    /** @return array{order_id: string, kind: string, authority: string|null, price: int, state: string, verified: bool, request: array<string, mixed>} */
+    /** @return array{order_id: string, kind: string, authority: string|null, price: int, state: string, verified: bool, closes: string, request: array<string, mixed>} */
     private function &order(string $key): array
     {
         foreach ($this->orders as $id => &$order) {

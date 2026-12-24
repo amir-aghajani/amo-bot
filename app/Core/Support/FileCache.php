@@ -48,7 +48,7 @@ final class FileCache
             return;
         }
 
-        foreach (glob($this->directory . '/*') ?: [] as $kept) {
+        foreach (Files::in($this->directory) as $kept) {
             if (!self::fresh($kept)) {
                 Files::delete($kept);
             }

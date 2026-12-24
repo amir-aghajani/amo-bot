@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 import type { ReactNode } from 'react'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
@@ -8,7 +9,7 @@ import { createQueryClient } from '@/lib/query-client'
 /**
  * Waits until `assertion` holds — what a hook or a component shows once the server has answered —, letting the event
  * loop turn in between (Node's own setImmediate: neither a timer, which ticks every 15 ms on Windows, nor one a test
- * faked). Fails with the assertion's own error after two seconds.
+ * faked). Fails with the assertion's own error after two seconds — on Node's own clock, which runs on while time is faked.
  */
 export async function until(assertion: () => void): Promise<void> {
   const deadline = performance.now() + 2_000

@@ -87,7 +87,7 @@ final readonly class PackagesMap
     }
 
     /**
-     * The words that mean no limit: a list of texts.
+     * The words that mean no limit: a list of texts, trimmed as the panel's is read (Reader::package()).
      *
      * @return list<string>
      */
@@ -102,7 +102,7 @@ final readonly class PackagesMap
         foreach ($raw as $word) {
             $word = $problems->text($word, $where, max: 100);
             if ($word !== null) {
-                $words[] = $word;
+                $words[] = trim($word);
             }
         }
 

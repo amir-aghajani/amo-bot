@@ -7,7 +7,6 @@ namespace App\Core\Forms;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\FieldRefused;
-use App\Core\Forms\Fields\Secret;
 
 /**
  * A named set of fields saved together: a settings card (its key is the group `PUT …/{group}` saves) or a driver's
@@ -35,7 +34,7 @@ final class Form
             $named[$field->name] = true;
         }
         foreach ($fields as $field) {
-            foreach ($field instanceof Secret ? array_keys($field->boundTo) : [] as $name) {
+            foreach ($field->boundTo() as $name) {
                 if (!isset($named[$name])) {
                     throw new \LogicException("The secret \"{$field->name}\" of the form \"{$key}\" is bound to \"{$name}\", which is no field of it.");
                 }
@@ -101,6 +100,31 @@ final class Form
         $values = [];
         foreach ($this->fields as $field) {
             $values[$field->name] = $field->present($field->cast($kept($field)));
+        }
+
+        return $values;
+    }
+
+    /**
+     * What the fields named in `$sent` come to once read, as the screen would show them — one that is refused, as it was
+     * sent. No secret is among them: a screen is never told what one holds, nor that it changed.
+     *
+     * @param array<string, mixed> $sent
+     * @param \Closure(Field<mixed>): mixed $kept What is kept under a field's key (null: nothing)
+     * @return array<string, mixed> By field name
+     */
+    public function readings(array $sent, \Closure $kept): array
+    {
+        $values = [];
+        foreach ($this->fields as $field) {
+            if (!array_key_exists($field->name, $sent) || $field->type() === FieldType::Secret) {
+                continue;
+            }
+            try {
+                $values[$field->name] = $field->present($field->read($sent, $kept($field)));
+            } catch (FieldRefused) {
+                $values[$field->name] = $sent[$field->name];
+            }
         }
 
         return $values;

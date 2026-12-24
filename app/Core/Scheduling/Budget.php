@@ -18,30 +18,51 @@ final class Budget
     /** Seconds one request of an open screen works on a job; the screen asks again while it stays open. */
     public const SCREEN_SECONDS = 3;
 
-    /** The end of the turn running now (microtime); null outside a run. */
+    /** The end of the turn running now (now()); null outside a run. */
     private ?float $deadline = null;
 
-    /** The moment the work running now stops (microtime). */
+    /** The moment a test holds now() at (setTestNow()); null for the real one. */
+    private static ?float $testNow = null;
+
+    /** The moment the work running now stops (now()). */
     public function deadline(): float
     {
-        return $this->deadline ?? microtime(true) + self::OUTSIDE_A_RUN;
+        return $this->deadline ?? self::now() + self::OUTSIDE_A_RUN;
     }
 
     /** Seconds left, with the fraction: a turn's share of a busy run may be under a second, and is still time to work. */
     public function seconds(): float
     {
-        return max(0.0, $this->deadline() - microtime(true));
+        return max(0.0, $this->deadline() - self::now());
     }
 
     /** Start a turn of `$seconds`, or end the run (null). */
     public function turn(?float $seconds): void
     {
-        $this->deadline = $seconds === null ? null : microtime(true) + max(0.0, $seconds);
+        $this->deadline = $seconds === null ? null : self::now() + max(0.0, $seconds);
     }
 
-    /** The moment one request of an open screen stops working on a job (microtime): SCREEN_SECONDS from now. */
+    /** The moment one request of an open screen stops working on a job (now()): SCREEN_SECONDS from now. */
     public static function screen(): float
     {
-        return microtime(true) + self::SCREEN_SECONDS;
+        return self::now() + self::SCREEN_SECONDS;
+    }
+
+    /**
+     * The clock a budget is measured by: real seconds (microtime), not the shop's clock. The jobs an open screen works
+     * (screen()) ask it whether their time is up.
+     */
+    public static function now(): float
+    {
+        return self::$testNow ?? microtime(true);
+    }
+
+    /**
+     * Holds now() still at `$now` for a test — its request then works a job through however slow the machine is, or stops
+     * where the test moves the clock past its budget —; null lets it run again.
+     */
+    public static function setTestNow(?float $now): void
+    {
+        self::$testNow = $now;
     }
 }

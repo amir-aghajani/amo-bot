@@ -14,6 +14,7 @@ use GuzzleHttp\Psr7\Response;
 use Psr\Log\LoggerInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
+use Tests\Support\Pixel;
 
 /**
  * The editors' premium emoji: the ones an admin showed the bot (/emoji), whether the bot may send them, how Telegram
@@ -23,9 +24,6 @@ use Tests\Support\FakeTelegram;
  */
 final class AdminCustomEmojisApiTest extends HttpTestCase
 {
-    /** A one-pixel PNG: a picture Telegram might hand over. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-
     /** The start of a .tgs (gzip) and of a WebM (EBML): how an animated and a video sticker are told apart. */
     private const TGS = "\x1f\x8b\x08\x00lottie";
     private const WEBM = "\x1a\x45\xdf\xa3webm";
@@ -45,7 +43,10 @@ final class AdminCustomEmojisApiTest extends HttpTestCase
     {
         $emojis = $this->service(CustomEmojis::class);
         $emojis->remember([['id' => '111', 'emoji' => '🔥']]);
+        $seen = fn(): int => $this->decode($this->get('/api/admin/changes'))['versions']['emoji'];
+        $before = $seen();
         $emojis->remember([['id' => '222', 'emoji' => '🎁']]);
+        self::assertGreaterThan($before, $seen(), 'an open picker is told to read again');
 
         $listed = $this->decode($this->get('/api/admin/bot/custom-emojis'));
         self::assertSame(['222', '111'], array_column($listed['emojis'], 'id'), 'the latest seen first');
@@ -68,7 +69,7 @@ final class AdminCustomEmojisApiTest extends HttpTestCase
 
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('image/png', $response->getHeaderLine('Content-Type'));
-        self::assertSame(base64_decode(self::PNG, true), (string) $response->getBody());
+        self::assertSame(Pixel::PNG, (string) $response->getBody());
         self::assertStringContainsString('max-age=86400', $response->getHeaderLine('Cache-Control'));
         self::assertSame(['getFile', '111.png'], $this->telegram()->calls(), 'the kept picture: no need to ask for the sticker');
         self::assertSame('thumb-111', $this->telegram()->params(0)['file_id']);
@@ -79,10 +80,10 @@ final class AdminCustomEmojisApiTest extends HttpTestCase
         $emojis = new CustomEmojis($this->service(BotApi::class), $this->service(LoggerInterface::class), new FileCache($this->scratchDir()));
         $emojis->remember([['id' => '111', 'emoji' => '🔥']]);
         $this->telegram()->reset();
-        $this->filesAt(['thumb-111' => ['thumbnails/111.png', (string) base64_decode(self::PNG, true)], 'sticker-111' => ['animations/111.tgs', self::TGS]]);
+        $this->filesAt(['thumb-111' => ['thumbnails/111.png', Pixel::PNG], 'sticker-111' => ['animations/111.tgs', self::TGS]]);
 
         foreach ([1, 2] as $ignored) {
-            self::assertSame(base64_decode(self::PNG, true), $emojis->picture('111')['body'] ?? null);
+            self::assertSame(Pixel::PNG, $emojis->picture('111')['body'] ?? null);
             self::assertSame(self::TGS, $emojis->animation('111')['body'] ?? null);
         }
 
@@ -200,7 +201,7 @@ final class AdminCustomEmojisApiTest extends HttpTestCase
     private function picturesAt(string $path): void
     {
         $this->telegram()->on('getFile', static fn(array $params): array => ['file_id' => $params['file_id'], 'file_path' => $path]);
-        $this->telegram()->on(basename($path), static fn(): Response => new Response(200, [], (string) base64_decode(self::PNG, true)));
+        $this->telegram()->on(basename($path), static fn(): Response => new Response(200, [], Pixel::PNG));
     }
 
     /**

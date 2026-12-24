@@ -1,10 +1,10 @@
 import { Info } from 'lucide-react'
+import { ReportedIn } from '@/components/bot/settings/switch-card'
 import { useBotSettingsGroup, useHeldWhile } from '@/components/bot/settings/use-bot-settings-group'
 import { Callout } from '@/components/callout'
 import { MoneyField } from '@/components/money-field'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
-import { TextLink } from '@/components/text-link'
 import { api } from '@/lib/api'
 import type { BotSettingsData, BotWalletTransfersSettingsRequest } from '@/lib/api-types'
 import { formatNumber, wholeNumberOf } from '@/lib/format'
@@ -87,11 +87,7 @@ export function WalletTransfersSection({ settings }: { settings: BotSettingsData
           <li>در تاریخچه کیف پول هر دو یک خط ثبت می‌شود که نام دیگری را دارد، و هر دو خبردار می‌شوند. انتقال برگشت ندارد؛ برای اصلاح، موجودی را از پنجره کیف پول مشتری دستی کم و زیاد کنید.</li>
           <li>سقف روزانه جمع انتقال‌های هر مشتری از نیمه‌شب، به ساعت فروشگاه است. {`هر مشتری در ساعت حداکثر ${formatNumber(WALLET_TRANSFERS.TRANSFERS)} انتقال انجام می‌دهد.`}</li>
           <li>
-            هر انتقال در{' '}
-            <TextLink to="/bot-settings/reports" inline>
-              گروه گزارش‌ها
-            </TextLink>
-            ، تاپیک «شارژ کیف پول»، گزارش می‌شود.
+            <ReportedIn what="هر انتقال" topic="شارژ کیف پول" />
           </li>
         </ul>
       </Callout>

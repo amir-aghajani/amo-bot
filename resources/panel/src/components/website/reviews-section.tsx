@@ -45,7 +45,7 @@ export function ReviewsSection({ website }: { website: Website }) {
             روشن کنید.
           </>
         ) : (
-          'مهمان‌ها هم پشت تایید امنیتی وب‌سایت نظر می‌نویسند.'
+          'مهمان‌ها هم بعد از تایید امنیتی وب‌سایت می‌توانند نظر بنویسند.'
         )}
       </Callout>
     </SectionCard>

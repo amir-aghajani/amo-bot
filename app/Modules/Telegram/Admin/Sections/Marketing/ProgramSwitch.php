@@ -38,6 +38,6 @@ trait ProgramSwitch
         }
         Origin::opened($admin, $this->screen(), []);
 
-        return $this->turn($admin, 0, $this->fields()[0], $values, true, false);
+        return $this->turn($admin, $this->fields()[0], $values, true, false);
     }
 }

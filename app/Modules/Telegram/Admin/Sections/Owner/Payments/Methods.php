@@ -9,6 +9,7 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Forms\DescribedForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Support\Money;
 use Illuminate\Database\Connection;
 
 /**
@@ -27,6 +28,17 @@ final class Methods
     public static function all(Admin $admin): array
     {
         return Json::rows($admin->api->get('/payment-methods'), 'methods');
+    }
+
+    /**
+     * Whether the shop's wallet is switched off: it pays for the use of a «پرداخت به ازای مصرف» plan's service, so none is
+     * sold then (ServerSelector::USAGE_WALLET_OFF, the words that say it).
+     *
+     * @throws ApiRefusal
+     */
+    public static function walletOff(Admin $admin): bool
+    {
+        return array_filter(self::all($admin), static fn(array $method): bool => ($method['driver'] ?? null) === 'wallet' && Json::on($method, 'enabled')) === [];
     }
 
     /**
@@ -57,7 +69,7 @@ final class Methods
     public static function located(Admin $admin, int $id, ?array $method = null): array
     {
         $method ??= self::find($admin, (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0));
-        foreach (array_values(array_filter((array) ($method['cards'] ?? []), is_array(...))) as $index => $card) {
+        foreach (Json::rows($method ?? [], 'cards') as $index => $card) {
             if ((int) ($card['id'] ?? 0) === $id) {
                 return [$method, $index];
             }
@@ -130,15 +142,14 @@ final class Methods
      */
     public static function saveCards(Admin $admin, Encrypter $crypt, array $method, array $cards): array
     {
-        $saved = self::saveWith($admin, $crypt, $method, ['cards' => $cards])['method'] ?? [];
-
-        return is_array($saved) ? $saved : [];
+        return Json::part(self::saveWith($admin, $crypt, $method, ['cards' => $cards]), 'method');
     }
 
     /**
      * A method saved again as it is with `$changes` over it (its account age, a card method's cards): the label, switch
      * and bounds kept, the driver's fields as kept (a secret unsent: kept), a card method's cards as they are unless
-     * `$changes` names them — the API's whole answer (`method`, and `webhook` for a gateway that registers one).
+     * `$changes` names them — the API's whole answer (`method`, and `webhook` for a gateway that registers one). Refused
+     * once anyone saved it since `$method` was read (its `updated_at`: OpenedRow), as all of it goes back.
      *
      * @param array<string, mixed> $method
      * @param array<string, mixed> $changes
@@ -154,7 +165,7 @@ final class Methods
             $body['cards'] = self::cards($method);
         }
 
-        return $admin->api->put('/payment-methods/' . (int) ($method['id'] ?? 0), $changes + $body);
+        return $admin->api->put('/payment-methods/' . (int) ($method['id'] ?? 0), $changes + $body + ['updated_at' => $method['updated_at'] ?? null]);
     }
 
     /**
@@ -166,13 +177,23 @@ final class Methods
      */
     public static function cards(array $method): array
     {
-        return array_values(array_map(static fn(array $card): array => [
+        return array_map(static fn(array $card): array => [
             'id' => (int) ($card['id'] ?? 0),
             'number' => (string) ($card['number'] ?? ''),
             'holder' => (string) ($card['holder'] ?? ''),
             'bank' => (string) ($card['bank'] ?? ''),
             'enabled' => Json::on($card, 'enabled'),
-            'daily_cap' => is_scalar($card['daily_cap'] ?? null) ? (string) (int) round((float) $card['daily_cap']) : '',
-        ], array_filter((array) ($method['cards'] ?? []), is_array(...))));
+            'daily_cap' => self::cap($card),
+        ], Json::rows($method, 'cards'));
+    }
+
+    /**
+     * A card's daily cap as a form holds it and the API takes it: whole Toman; '' for none.
+     *
+     * @param array<string, mixed> $card
+     */
+    public static function cap(array $card): string
+    {
+        return is_numeric($card['daily_cap'] ?? null) ? Money::digits($card['daily_cap']) : '';
     }
 }

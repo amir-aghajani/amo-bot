@@ -41,7 +41,7 @@ final class Resend implements MailDriver
                     'resend_key',
                     'MAIL_RESEND_API_KEY',
                     '',
-                    pattern: '/^re_[A-Za-z0-9_-]{8,200}$/',
+                    pattern: '/^re_[A-Za-z0-9_-]{8,200}\z/',
                     mismatch: 'کلید API سرویس Resend را همان‌طور که resend.com › API Keys نشان می‌دهد کپی کنید؛ با re_ شروع می‌شود.',
                     missing: self::KEY_MISSING,
                     spec: new FieldSpec('کلید API', hint: 'در resend.com › API Keys بسازید؛ با re_ شروع می‌شود.'),

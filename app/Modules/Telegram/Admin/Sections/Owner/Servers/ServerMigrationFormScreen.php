@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Subscriptions\Enums\MigrationMode;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words as OwnerWords;
@@ -37,7 +38,7 @@ final class ServerMigrationFormScreen extends BaseScreen
     /** What each way does, under its choice. */
     private const MODE_HINTS = [
         'migrate' => 'پنل این سرور جواب می‌دهد: هر سرویس از روی پنل خوانده می‌شود، با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته می‌شود و از این سرور حذف می‌شود.',
-        'rescue' => 'پنل این سرور از دسترس خارج شده است: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و پنل این سرور پرسیده نمی‌شود. کلاینت‌های قبلی روی آن می‌مانند و وقتی دوباره جواب بدهد، خودکار حذف می‌شوند.',
+        'rescue' => 'پنل این سرور از دسترس خارج شده است: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و از پنل این سرور چیزی پرسیده نمی‌شود. کلاینت‌های قبلی روی آن می‌مانند و وقتی دوباره جواب بدهد، خودکار حذف می‌شوند.',
     ];
 
     public function allows(AdminSeat $seat): bool
@@ -150,7 +151,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             ->card([
                 'از سرور' => Fmt::e(Fmt::name((string) ($state['name'] ?? ''))),
                 'سرور مقصد' => $target === null ? 'انتخاب نشده' : Fmt::e(Fmt::name((string) ($target['name'] ?? ''))),
-                'روش' => Fmt::e(ServerMigrationsScreen::MODES[$mode] ?? $mode),
+                'روش' => Fmt::e(MigrationMode::tryFrom($mode)?->label() ?? $mode),
                 'سرویس‌های غیرفعال‌شده هم منتقل شوند' => Fmt::onOff($disabled),
                 'پیام به مشتری‌ها' => Fmt::onOff($notify),
                 'فقط سرویس‌های این پلن‌ها' => count($choices) > 1 ? ($names === [] ? 'همه پلن‌ها' : Fmt::e(implode('، ', $names))) : null,
@@ -160,18 +161,18 @@ final class ServerMigrationFormScreen extends BaseScreen
         }
 
         $services = (int) ($preview['services'] ?? 0);
-        $problem = is_array($preview['target'] ?? null) && is_string($preview['target']['problem'] ?? null) ? $preview['target']['problem'] : null;
+        $problem = Json::text(Json::part($preview, 'target'), 'problem');
         if ($services === 0) {
             $view->line('روی این سرور سرویسی با این انتخاب برای انتقال نیست.');
         } else {
-            $shops = implode('، ', array_map(static fn(mixed $row): string => is_array($row) ? Fmt::name((string) ($row['shop']['name'] ?? '')) . ' ' . Fmt::number((int) ($row['services'] ?? 0)) : '', (array) ($preview['shops'] ?? [])));
+            $shops = implode('، ', array_map(static fn(array $row): string => Fmt::name((string) ($row['shop']['name'] ?? '')) . ' ' . Fmt::number((int) ($row['services'] ?? 0)), Json::rows($preview, 'shops')));
             $view->line('📦 ' . Fmt::number($services) . ' سرویس منتقل می‌شود (' . Fmt::e($shops) . ')؛ لینک و کانفیگ‌های هر کدام عوض می‌شود.');
             if ($problem !== null) {
                 $view->line('⛔️ ' . Fmt::e($problem));
             }
-            $room = is_array($preview['target'] ?? null) && is_int($preview['target']['room'] ?? null) ? $preview['target']['room'] : null;
-            if ($target !== null && $room !== null && $room < $services) {
-                $view->line('⚠️ ظرفیت سرور مقصد فقط برای ' . Fmt::number($room) . ' سرویس دیگر جا دارد؛ بعد از آن انتقال ناتمام می‌ماند و بقیه روی همین سرور هستند.');
+            $room = Json::part($preview, 'target')['room'] ?? null;
+            if ($target !== null && is_int($room) && $room < $services) {
+                $view->line('⚠️ سرور مقصد فقط برای ' . Fmt::number($room) . ' سرویس دیگر جا دارد؛ پر که شد، انتقال ناتمام می‌ماند و بقیه روی همین سرور می‌مانند.');
             }
         }
 
@@ -186,14 +187,18 @@ final class ServerMigrationFormScreen extends BaseScreen
         }
         OwnerWords::wayOut($view, self::ID, self::edited($state), $target !== null && $services > 0 && $problem === null ? Button::to(($mode === 'rescue' ? '🛟' : '✔️') . ' شروع انتقال', self::ID, 'start')->success() : null);
 
-        $view->help(implode("\n\n", [
-            '<b>' . Fmt::e(ServerMigrationsScreen::MODES['migrate']) . '</b>: ' . Fmt::e(self::MODE_HINTS['migrate']),
-            '<b>' . Fmt::e(ServerMigrationsScreen::MODES['rescue']) . '</b>: ' . Fmt::e(self::MODE_HINTS['rescue']),
+        return $view->help(implode("\n\n", [
+            self::about('migrate'),
+            self::about('rescue'),
             '<b>سرویس‌های غیرفعال‌شده</b>: سرویس‌هایی که پشتیبانی غیرفعال کرده است، غیرفعال روی سرور مقصد ساخته می‌شوند. سرویس‌های تمام‌شده منتقل نمی‌شوند.',
-            '<b>پیام به مشتری‌ها</b>: هر مشتری لینک، کانفیگ‌ها یا نام کاربری و رمز جدید را، هر کدام که سرور مقصد تحویل می‌دهد، در تلگرام، از ربات فروشگاه خودش، یا با ایمیل می‌گیرد.',
+            '<b>پیام به مشتری‌ها</b>: هر چه سرور مقصد تحویل می‌دهد (لینک، کانفیگ‌ها یا نام کاربری و رمز جدید) برای هر مشتری فرستاده می‌شود: در تلگرام از ربات فروشگاه خودش، یا با ایمیل.',
         ]));
+    }
 
-        return $view;
+    /** A way of moving, its name and what it does (HTML). */
+    private static function about(string $mode): string
+    {
+        return '<b>' . MigrationMode::from($mode)->label() . '</b>: ' . self::MODE_HINTS[$mode];
     }
 
     /**
@@ -237,8 +242,8 @@ final class ServerMigrationFormScreen extends BaseScreen
     {
         $view = View::make('🎯 سرور مقصد', ...self::under($state));
         $buttons = [];
-        foreach ((array) ($admin->api->get('/servers')['servers'] ?? []) as $server) {
-            if (!is_array($server) || (int) ($server['id'] ?? 0) === (int) ($state['server'] ?? 0)) {
+        foreach (Json::rows($admin->api->get('/servers'), 'servers') as $server) {
+            if ((int) ($server['id'] ?? 0) === (int) ($state['server'] ?? 0)) {
                 continue;
             }
             $name = Fmt::name((string) ($server['name'] ?? ''));
@@ -253,7 +258,7 @@ final class ServerMigrationFormScreen extends BaseScreen
             $buttons[] = Button::to(($chosen ? Words::PICKED : '') . $name . ' · ' . Fmt::number($active) . ' سرویس فعال' . (is_int($server['capacity'] ?? null) ? ' از ظرفیت ' . Fmt::number($server['capacity']) : ''), self::ID, 'tgt', (int) $server['id']);
         }
         if ($buttons === []) {
-            $view->line('سرور دیگری نیست که سرویس‌ها به آن بروند.');
+            $view->line('الان سروری نیست که بتوانید سرویس‌ها را به آن منتقل کنید.');
         }
 
         return $view->paged(1, $buttons, (int) ($state['tp'] ?? 1), static fn(int $page): array => [self::ID, 'target', [$page]])->back(self::ID);
@@ -267,12 +272,10 @@ final class ServerMigrationFormScreen extends BaseScreen
         $mode = (string) ($state['mode'] ?? 'migrate');
 
         return View::make('روش', ...self::under($state))
-            ->line('<b>' . ServerMigrationsScreen::MODES['migrate'] . '</b>: ' . Fmt::e(self::MODE_HINTS['migrate']))
-            ->line()
-            ->line('<b>' . ServerMigrationsScreen::MODES['rescue'] . '</b>: ' . Fmt::e(self::MODE_HINTS['rescue']))
-            ->row(
-                Button::to(($mode === 'migrate' ? Words::PICKED : '') . ServerMigrationsScreen::MODES['migrate'] . ' · پنل جواب می‌دهد', self::ID, 'md', 0),
-                Button::to(($mode === 'rescue' ? Words::PICKED : '') . ServerMigrationsScreen::MODES['rescue'] . ' · پنل از دسترس خارج شده', self::ID, 'md', 1),
+            ->lines(self::about('migrate'), '', self::about('rescue'))
+            ->tiles(
+                Button::to(($mode === 'migrate' ? Words::PICKED : '') . MigrationMode::Migrate->label() . ' · پنل جواب می‌دهد', self::ID, 'md', 0),
+                Button::to(($mode === 'rescue' ? Words::PICKED : '') . MigrationMode::Rescue->label() . ' · پنل از دسترس خارج شده', self::ID, 'md', 1),
             )
             ->back(self::ID);
     }
@@ -292,11 +295,9 @@ final class ServerMigrationFormScreen extends BaseScreen
             $view->line(Fmt::number((int) $preview['unplanned']) . ' سرویس بدون پلن منتقل نمی‌شود.');
         }
         $buttons = [];
-        foreach ((array) ($preview['plans'] ?? []) as $plan) {
-            if (is_array($plan)) {
-                $ticked = in_array((int) ($plan['id'] ?? 0), $plans, true);
-                $buttons[] = Button::to(Words::tick($ticked) . Fmt::name((string) ($plan['name'] ?? '')) . ' · ' . Fmt::name((string) ($plan['shop'] ?? '')) . ' · ' . Fmt::number((int) ($plan['services'] ?? 0)) . ' سرویس', self::ID, 'pl', (int) ($plan['id'] ?? 0), $ticked ? 0 : 1);
-            }
+        foreach (Json::rows($preview, 'plans') as $plan) {
+            $ticked = in_array((int) ($plan['id'] ?? 0), $plans, true);
+            $buttons[] = Button::to(Words::tick($ticked) . Fmt::name((string) ($plan['name'] ?? '')) . ' · ' . Fmt::name((string) ($plan['shop'] ?? '')) . ' · ' . Fmt::number((int) ($plan['services'] ?? 0)) . ' سرویس', self::ID, 'pl', (int) ($plan['id'] ?? 0), $ticked ? 0 : 1);
         }
 
         return $view->paged(1, $buttons, (int) ($state['pp'] ?? 1), static fn(int $page): array => [self::ID, 'plans', [$page]])->back(self::ID);
@@ -351,8 +352,8 @@ final class ServerMigrationFormScreen extends BaseScreen
         if ($id === 0) {
             return null;
         }
-        foreach ((array) ($admin->api->get('/servers')['servers'] ?? []) as $server) {
-            if (is_array($server) && (int) ($server['id'] ?? 0) === $id) {
+        foreach (Json::rows($admin->api->get('/servers'), 'servers') as $server) {
+            if ((int) ($server['id'] ?? 0) === $id) {
                 return $server;
             }
         }

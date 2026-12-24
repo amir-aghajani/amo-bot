@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Models;
 
 use App\Core\Database\Casts\Encrypted;
+use App\Core\Database\StampsEachSave;
+use App\Core\Http\Origin;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Keyboard\KeyboardLayout;
+use App\Modules\Telegram\Texts\PremiumText;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -46,12 +49,15 @@ use Illuminate\Support\Carbon;
  * @property int $test_duration_hours a test's term
  * @property bool $test_on_hold whether a test's term counts from its first connection, else from the moment it is made
  * @property Carbon|null $created_at
- * @property Carbon|null $updated_at
+ * @property Carbon|null $updated_at when its form was last saved: what the shop learns of the panel, and the tests' terms, are
+ *                                   written without it (Core\Database\OpenedRow)
  * @property-read Collection<int, ServerInbound> $inbounds
  * @property-read Collection<int, Subscription> $subscriptions
  */
 class Server extends Model
 {
+    use StampsEachSave;
+
     /** How long the shop leaves a panel alone after it failed: every try costs a connect timeout, and the bot waits it. */
     public const BACKOFF_MINUTES = 10;
 
@@ -125,7 +131,7 @@ class Server extends Model
     {
         $id = $this->meta['emoji_id'] ?? null;
 
-        return is_string($id) && preg_match('/^\d{1,20}$/D', $id) === 1 ? $id : null;
+        return PremiumText::isId($id) ? $id : null;
     }
 
     /** How many location buttons share its button's row in the bot (the server form's `button_row`): 1, 2 or 3. */
@@ -141,12 +147,46 @@ class Server extends Model
     }
 
     /**
+     * Whether its customers may open the configs inside the link it hands («کانفیگ‌های داخل لینک», the form's
+     * `link_configs` kept in `meta`), each with its own link and QR code: yes unless the owner switched it off
+     * (ServiceConfigs::offered() decides with the delivery and the connector).
+     */
+    public function linkConfigs(): bool
+    {
+        return ($this->meta['link_configs'] ?? true) !== false;
+    }
+
+    /**
      * Whether the panel hands out subscription links, as of the last check — what a customer gets while the server's
      * delivery has the link, so such a server without them (or never checked) cannot be sold.
      */
     public function servesSubscriptions(): bool
     {
         return $this->serves_subscriptions === true;
+    }
+
+    /**
+     * The servers of this one's panel, itself among them: one panel may be added twice to sell two locations, and a client
+     * of it is then the panel's, whichever of them it was sold on. The same connector at the same address — the origin as
+     * Origin writes it, and the path —; one panel under two addresses is taken for two.
+     *
+     * @return list<int> Their ids
+     */
+    public function ofItsPanel(): array
+    {
+        $address = self::panelAddress($this->base_url);
+        $panel = self::query()->where('driver', $this->driver)->pluck('base_url', 'id')
+            ->filter(static fn(mixed $other): bool => self::panelAddress((string) $other) === $address);
+
+        return array_values(array_unique([$this->id, ...array_map(intval(...), $panel->keys()->all())]));
+    }
+
+    /** An address in the one form two are compared in; one that is no address, as it is written. */
+    private static function panelAddress(string $address): string
+    {
+        $origin = Origin::of($address);
+
+        return $origin === null ? $address : $origin . rtrim((string) parse_url(trim($address), PHP_URL_PATH), '/');
     }
 
     /** Room for one more client: no capacity set, or fewer active services on it than it. */
@@ -176,11 +216,12 @@ class Server extends Model
     /**
      * Whether the shop leaves the panel alone for now: its last contact failed less than BACKOFF_MINUTES ago. The tasks
      * skip it and a customer's screen says it could not read the service, instead of waiting out a timeout; the first
-     * contact after that, or the admin's own check, finds out whether it is back.
+     * contact after that, or the admin's own check, finds out whether it is back. A contact dated further ahead than that
+     * was written under a clock that ran fast, and leaves nothing alone.
      */
     public function isBackingOff(): bool
     {
-        return $this->last_error !== null && $this->last_checked_at !== null && $this->last_checked_at->isAfter(now()->subMinutes(self::BACKOFF_MINUTES));
+        return $this->last_error !== null && $this->last_checked_at !== null && $this->last_checked_at->isBetween(now()->subMinutes(self::BACKOFF_MINUTES), now()->addMinutes(self::BACKOFF_MINUTES), false);
     }
 
     /**

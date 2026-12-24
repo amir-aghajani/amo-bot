@@ -36,10 +36,10 @@ use App\Support\Money;
  */
 final class CustomerGates
 {
-    public const NO_TELEGRAM = 'این بخش برای حساب‌هایی است که به تلگرام وصل‌اند؛ اول حساب تلگرام خود را به حسابتان وصل کنید.';
+    public const NO_TELEGRAM = 'این بخش برای حساب‌هایی است که به تلگرام وصل‌اند؛ اول تلگرام خود را به حسابتان وصل کنید.';
     public const NO_PHONE = 'اول در ربات فروشگاه شماره موبایل خود را تایید کنید و بعد دوباره امتحان کنید.';
     /** A number on file of another country, while the shop takes Iranian numbers alone. */
-    public const NO_IRANIAN_PHONE = "این فروشگاه فقط شماره‌های ایران (\u{200E}+98) را می‌پذیرد؛ در ربات فروشگاه یک شماره ایرانی تایید کنید یا با پشتیبانی تماس بگیرید.";
+    public const NO_IRANIAN_PHONE = "این فروشگاه فقط شماره‌های ایران (\u{200E}+98) را می‌پذیرد؛ در ربات فروشگاه یک شماره ایرانی تایید کنید یا به پشتیبانی پیام بدهید.";
     public const CHANNELS = 'اول در %s عضو شوید و بعد دوباره امتحان کنید.';
 
     /** Requests of a customer's that ask Telegram about the shop's channels, per CHANNEL_WINDOW seconds. */
@@ -136,7 +136,7 @@ final class CustomerGates
         if ($this->phone->asks($customer, ...$moments)) {
             return $this->noPhone($customer);
         }
-        $missing = $this->membership->missingFor($customer, fn() => $this->limiter->enforce([['gates|channels|' . $customer->id, self::CHANNEL_CHECKS, self::CHANNEL_WINDOW]], 'درخواست زیادی فرستاده‌اید'));
+        $missing = $this->membership->missingFor($customer, fn() => $this->limiter->enforce([['gates|channels|' . $customer->id, self::CHANNEL_CHECKS, self::CHANNEL_WINDOW]], 'درخواست‌های زیادی فرستاده‌اید'));
 
         return $missing === [] ? null : sprintf(self::CHANNELS, implode('، ', array_map(static fn(BotChannel $channel): string => "«{$channel->title}»", $missing)));
     }

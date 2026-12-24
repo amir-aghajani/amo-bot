@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Handlers;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Catalog\DTO\Package;
+use App\Modules\Catalog\Services\SellingCurrencies;
 use App\Modules\Discounts\Exceptions\DiscountCodeRefusedException;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\DTO\Quote;
@@ -12,10 +14,12 @@ use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\DTO\ExtraOffer;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\CustomerExtras;
+use App\Modules\Subscriptions\Services\ExtrasSettings;
 use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
@@ -67,6 +71,9 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         private readonly ServiceCard $card,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
+        private readonly ExtrasSettings $settings,
+        private readonly SellingCurrencies $currencies,
     ) {}
 
     /** The kind's screen for the service. */
@@ -111,7 +118,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
         $kind = ExtraKind::tryFrom($args[1] ?? '');
         if ($kind === null || count($args) > 4) {
-            $ctx->edit($this->texts->get(BotText::Unknown));
+            $ctx->notUnderstood($this->texts->get(BotText::Unknown));
 
             return;
         }
@@ -127,12 +134,12 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         };
     }
 
-    /** The checkout `extra:{service}:{kind}:{q}` drawn again, for Checkouts. */
-    public function drawCheckout(Context $ctx, array $args, ?string $code = null): void
+    /** The checkout `extra:{service}:{kind}:{q}` drawn again, for Checkouts. An extra comes with no gift. */
+    public function drawCheckout(Context $ctx, array $args, ?string $code = null, ?int $gift = null): void
     {
         $kind = ExtraKind::tryFrom($args[1] ?? '');
         if ($kind === null || count($args) !== 3) {
-            $ctx->edit($this->texts->get(BotText::Unknown));
+            $ctx->notUnderstood($this->texts->get(BotText::Unknown));
 
             return;
         }
@@ -168,7 +175,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
             return;
         }
         $at = self::checkoutCallback($subscription->id, $kind, $quantity);
-        [$quote, $dropped] = $this->screen->quote($ctx, $at, $this->price($ctx, $subscription, $kind, $base), $typed);
+        [$quote, $dropped] = $this->screen->quote($ctx, $at, $this->price($ctx, $subscription, $kind, $quantity, $base), $typed);
         $price = $quote->amount();
 
         $terms = match ($kind) {
@@ -177,25 +184,26 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
             ExtraKind::Devices => ServiceTerms::extra($subscription, 0, 0, $quantity),
         };
         $after = $this->card->values($terms->preview($subscription));
+        $amount = $this->prices->messages()->format($price);
         $text = match ($kind) {
             ExtraKind::Traffic => $this->texts->render(BotText::ExtraTrafficCheckout, [
                 'client' => $subscription->shownAs(),
                 'extra_traffic' => $kind->words($quantity),
-                'amount' => Money::format($price),
+                'amount' => $amount,
                 'remaining' => $after['remaining'],
                 'expires' => $after['expires'],
             ]),
             ExtraKind::Time => $this->texts->render(BotText::ExtraTimeCheckout, [
                 'client' => $subscription->shownAs(),
                 'extra_time' => $kind->words($quantity),
-                'amount' => Money::format($price),
+                'amount' => $amount,
                 'expires' => $after['expires'],
                 'remaining' => $after['remaining'],
             ]),
             ExtraKind::Devices => $this->texts->render(BotText::ExtraDevicesCheckout, [
                 'client' => $subscription->shownAs(),
                 'extra_devices' => $kind->words($quantity),
-                'amount' => Money::format($price),
+                'amount' => $amount,
                 'days_left' => self::daysLeft($offer),
                 'devices' => Messages::devices($terms->ipLimit),
                 'expires' => $after['expires'],
@@ -203,7 +211,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         };
 
         $pay = static fn(PaymentMethod $method): string => CallbackData::build(self::PREFIX, $subscription->id, $kind->value, $quantity, $method->id);
-        $this->screen->show($ctx, $this->screen->priced($text, $quote, $dropped), $kind->orderType(), $quote->amount(), $pay, self::screenCallback($subscription->id, $kind), free: !Money::isPositive($price), quote: $quote, checkout: $at);
+        $this->screen->show($ctx, $this->screen->priced($text, $quote, $dropped), $kind->orderType(), $price, $pay, self::screenCallback($subscription->id, $kind), free: !Money::isPositive($price), quote: $quote, checkout: $at);
     }
 
     /** The kind's screen, while the service may take the kind now. */
@@ -226,32 +234,34 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         $automatic = $this->pricing->automatic($ctx->user);
         $charged = static fn(string $price): string => Pricing::extraOffer($automatic, $subscription, $kind, $price)->amount();
         $values = $this->card->values($subscription);
+        $typed = $this->typedHint($kind, $offer, $charged);
         $text = match ($kind) {
             ExtraKind::Traffic => $this->texts->render(BotText::ExtraTrafficMenu, [
                 'client' => $values['client'],
                 'remaining' => $values['remaining'],
                 'expires' => $values['expires'],
-                'typed' => $this->typedHint($kind, $offer, $charged),
+                'typed' => $typed,
             ]),
             ExtraKind::Time => $this->texts->render(BotText::ExtraTimeMenu, [
                 'client' => $values['client'],
                 'expires' => $values['expires'],
                 'remaining' => $values['remaining'],
                 'restart' => $subscription->isExpiredByTime() ? $this->texts->part(BotText::ExtraTimeRestart) : '',
-                'typed' => $this->typedHint($kind, $offer, $charged),
+                'typed' => $typed,
             ]),
             ExtraKind::Devices => $this->texts->render(BotText::ExtraDevicesMenu, [
                 'client' => $values['client'],
                 'devices' => Messages::devices($subscription->ip_limit),
                 'expires' => $values['expires'],
                 'days_left' => self::daysLeft($offer),
-                'typed' => $this->typedHint($kind, $offer, $charged),
+                'typed' => $typed,
             ]),
         };
 
+        $style = $this->prices->buttons();
         $options = array_map(fn(array $choice): array => InlineKeyboard::callback($this->texts->render(BotText::ExtraOption, [
             'extra' => $kind->words($choice['quantity']),
-            'amount' => Money::format($charged($choice['price'])),
+            'amount' => $style->format($charged($choice['price'])),
         ]), self::checkoutCallback($subscription->id, $kind, $choice['quantity'])), $offer->choices());
         $keyboard = InlineKeyboard::make()->grid($options, 2)->row($this->buttons->back(SubscriptionHandler::serviceCallback($subscription->id)));
 
@@ -278,8 +288,6 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         }
         $subscription = $this->services->find($ctx, (int) $ctx->session->get(self::SERVICE, 0));
         if ($subscription === null) {
-            $ctx->session->clear();
-
             return;
         }
         $offer = $this->offer($ctx, $subscription, $kind);
@@ -315,7 +323,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         try {
             $base = $this->extras->quote($subscription, $kind, $quantity);
         } catch (ValidationException $e) {
-            array_key_exists('status', $e->errors()) ? $this->unavailable($ctx, $subscription) : $this->show($ctx, $subscription, $kind);
+            array_key_exists('status', $e->errors()) ? $this->unavailable($ctx, $subscription, $kind) : $this->show($ctx, $subscription, $kind);
 
             return;
         }
@@ -326,7 +334,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
                 $methodId,
                 $kind->orderType(),
                 self::checkoutCallback($subscription->id, $kind, $quantity),
-                $this->price($ctx, $subscription, $kind, $base),
+                $this->price($ctx, $subscription, $kind, $quantity, $base),
                 fn(?OrderKey $key, Quote $quote): Order => $this->orders->openExtra($ctx->user, $subscription, $kind, $quantity, $base, $key, $quote),
                 fn() => $this->checkout($ctx, $subscription, $kind, $quantity),
             );
@@ -335,10 +343,16 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         }
     }
 
-    /** @return \Closure(?string): Quote The extra's price for the customer, from the shop's `$base`, with a given code. */
-    private function price(Context $ctx, Subscription $subscription, ExtraKind $kind, string $base): \Closure
+    /**
+     * The extra's price for the customer, from the shop's `$base` for `$quantity`, with a given code — and its price as
+     * written in another currency for that quantity (Pricing::extra()): what its checkout shows a way asked in that
+     * currency asks, and what its order keeps.
+     *
+     * @return \Closure(?string): Quote
+     */
+    private function price(Context $ctx, Subscription $subscription, ExtraKind $kind, int $quantity, string $base): \Closure
     {
-        return fn(?string $code): Quote => $this->pricing->extra($ctx->user, $subscription, $kind, $base, $code);
+        return fn(?string $code): Quote => $this->pricing->extra($ctx->user, $subscription, $kind, $base, $code, quantity: $quantity);
     }
 
     /** What the customer may buy of the kind for the service now; null after saying they may not (unavailable()). */
@@ -346,7 +360,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
     {
         $offer = $this->extras->offer($subscription, $kind);
         if ($offer === null) {
-            $this->unavailable($ctx, $subscription);
+            $this->unavailable($ctx, $subscription, $kind);
         }
 
         return $offer;
@@ -354,10 +368,13 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
 
     /**
      * The service cannot take the kind now: a popup on the button pressed, nothing else changes — or, for an amount
-     * typed (no button to answer), a message with the way back to the service, the amount no longer awaited. An agent's
-     * shop whose selling is suspended sells no extra: it says so in place of the screen (CheckoutScreen::paused()).
+     * typed (no button to answer), a message with the way back to the service, the amount no longer awaited. Its words
+     * are ExtraUnavailable's — or, the kind's price written in a currency whose rate is not usable now, that currency's
+     * (paused()); for a service the wallet pays as it is used («پرداخت به ازای مصرف»), which takes none, MeteredGates'
+     * (UsageExtrasRefused). An agent's shop whose selling is suspended sells no extra: it says so in place of the screen
+     * (CheckoutScreen::paused()).
      */
-    private function unavailable(Context $ctx, Subscription $subscription): void
+    private function unavailable(Context $ctx, Subscription $subscription, ExtraKind $kind): void
     {
         $back = SubscriptionHandler::serviceCallback($subscription->id);
         if (!$subscription->shop()->sells()) {
@@ -365,7 +382,29 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
 
             return;
         }
-        $ctx->alert($this->texts->get(BotText::ExtraUnavailable), ['reply_markup' => $this->buttons->backOnly($back)]);
+        $words = $subscription->isMetered() ? $this->texts->get(BotText::UsageExtrasRefused) : $this->paused($subscription, $kind) ?? $this->texts->get(BotText::ExtraUnavailable);
+        $ctx->alert($words, ['reply_markup' => $this->buttons->backOnly($back)]);
+    }
+
+    /**
+     * Why `$kind` is not sold for the service now as far as its price goes, in the customer's words: the extras list it is
+     * sold from (its plan's own, else the shop's: ExtrasSettings::listFor()) is priced in a currency whose rate is not
+     * usable now (SellingCurrencies::refusal()), or a price of the kind comes past the most one may be at the rate now
+     * (CustomerExtras::TOO_MUCH) — as CustomerExtras::quote() refuses it. Null for any other reason, which
+     * ExtraUnavailable says: the shop sells no extras, or the service cannot take that kind now (CustomerExtras::refusal()).
+     */
+    private function paused(Subscription $subscription, ExtraKind $kind): ?string
+    {
+        if (!$this->settings->enabled() || $this->extras->refusal($subscription, $kind) !== null) {
+            return null;
+        }
+        $list = $this->settings->listFor($subscription->plan);
+        $paused = $this->currencies->refusal($list->currency);
+        if ($paused !== null) {
+            return $paused->getMessage();
+        }
+
+        return $list->of($kind)->within(Package::PRICE_MAX) ? null : CustomerExtras::TOO_MUCH;
     }
 
     /**
@@ -388,7 +427,7 @@ final class ExtrasHandler implements Handler, RedrawableCheckout
         }, [
             'least' => Persian::number($offer->min),
             'most' => Persian::number($offer->max),
-            'unit_price' => Money::format($charged($unitPrice)),
+            'unit_price' => $this->prices->messages()->format($charged($unitPrice)),
         ]);
     }
 

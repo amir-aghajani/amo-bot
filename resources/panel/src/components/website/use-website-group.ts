@@ -1,10 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import type { SecretState, Website, WebsiteRequest, WebsiteResponse } from '@/lib/api-types'
 import { queryKeys } from '@/lib/query-keys'
-import { trimmed, useForm } from '@/lib/use-form'
-import type { SettingsGroup } from '@/lib/use-settings-group'
+import { trimmed } from '@/lib/use-form'
+import { useSettingsGroup, type SettingsGroup } from '@/lib/use-settings-group'
 
 /**
  * A secret the website keeps, as its field (SecretField) shows it: nothing of it comes back, so its placeholder only says
@@ -15,23 +13,18 @@ export function keptSecret(kept: boolean): SecretState {
 }
 
 /**
- * One website-settings card as a form: its save PATCHes the card's own fields (`request`), and `dirty` is whatever that
- * PATCH would change. The answered website replaces the page's read, and the card restarts from it (`draftOf`); another
+ * One website-settings card as a settings group: its save PATCHes the card's own fields (`request`), and `dirty` is
+ * whatever that PATCH would change. The answered website replaces the page's read, which the card follows; another
  * card's save leaves this draft alone.
  */
 export function useWebsiteGroup<T extends object>(website: Website, draftOf: (website: Website) => T, request: (values: T) => WebsiteRequest): SettingsGroup<T> {
-  const queryClient = useQueryClient()
-  const form = useForm(draftOf(website), { follow: true, reads: (values) => trimmed(request(values)) })
-
-  const save = async (): Promise<boolean> => {
-    const { values } = form
-    const result = await form.submit(() => api.patch('/website', request(values)))
-    if (result === undefined) return false
-    queryClient.setQueryData<WebsiteResponse>(queryKeys.website, result)
-    form.reset(draftOf(result.website))
-    toast.success('تنظیمات وب‌سایت ذخیره شد')
-    return true
-  }
-
-  return { ...form, save }
+  return useSettingsGroup({
+    save: (body) => api.patch('/website', body),
+    request,
+    queryKey: queryKeys.website,
+    apply: (_current: WebsiteResponse | undefined, answer: WebsiteResponse) => answer,
+    initial: draftOf(website),
+    saved: 'تنظیمات وب‌سایت ذخیره شد',
+    reads: (values) => trimmed(request(values)),
+  })
 }

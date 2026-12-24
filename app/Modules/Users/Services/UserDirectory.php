@@ -8,6 +8,7 @@ use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Telegram\Gates\PhoneRequirement;
 use App\Modules\Users\Contracts\CustomerTiers;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
@@ -17,6 +18,7 @@ use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Models\WalletTransfer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
  * The customers screen («کاربران»): a filterable, searchable page with each customer's counts, groups and loyalty tier
@@ -24,7 +26,9 @@ use Illuminate\Database\Eloquent\Collection;
  */
 final class UserDirectory
 {
-    public const LEDGER_LINES = 50;
+    /** The latest lines a customer's ledger shows. */
+    private const LEDGER_LINES = 50;
+
     /** Digits below this length search ids only, not phone numbers. */
     private const PHONE_MIN = 4;
 
@@ -32,6 +36,7 @@ final class UserDirectory
         private readonly WalletService $wallet,
         private readonly Reviewers $reviewers,
         private readonly CustomerTiers $tiers,
+        private readonly PhoneRequirement $phoneRule,
     ) {}
 
     /** A page of customers by status, role, group and loyalty tier, searched, newest first or by a column. */
@@ -111,10 +116,15 @@ final class UserDirectory
         ];
     }
 
-    /** @return array<string, mixed> One row with its counts and loyalty tier read now (after an edit of a single user). */
+    /**
+     * One row with its counts and loyalty tier, all read now (after an edit of a single user).
+     *
+     * @return array<string, mixed>
+     * @throws ModelNotFoundException the account was merged into another meanwhile
+     */
     public function presentWithCounts(User $user): array
     {
-        return $this->presentAll(new Collection([$user->loadCount(self::counts())->load('groups')]))[0];
+        return $this->presentAll(new Collection([$user->newQueryWithoutScopes()->withCount(self::counts())->with('groups')->findOrFail($user->id)]))[0];
     }
 
     /**
@@ -156,6 +166,8 @@ final class UserDirectory
     {
         return self::presentRef($user) + [
             'phone' => $user->phone,
+            // The shop's phone rule does not take that number now — another country's —: they are asked for another.
+            'phone_refused' => $this->phoneRule->refuses($user),
             // Excused from the shop's phone rule: never asked for their number.
             'phone_exempt' => $user->phone_exempt,
             'status' => $user->status->value,
@@ -220,7 +232,7 @@ final class UserDirectory
         if (strlen($digits) < self::PHONE_MIN || !ctype_digit($digits)) {
             return [];
         }
-        $dialled = preg_match('/^00?([1-9][0-9]*)$/', $digits, $match) === 1 ? $match[1] : '';
+        $dialled = preg_match('/^00?([1-9][0-9]*)\z/', $digits, $match) === 1 ? $match[1] : '';
 
         return strlen($dialled) >= self::PHONE_MIN ? [$digits, $dialled] : [$digits];
     }

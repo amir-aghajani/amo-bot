@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
@@ -58,6 +59,6 @@ final class MiniAppScreen extends BaseScreen
                 Button::to('🖼 لوگو', LogoScreen::ID),
                 Button::to('👁 پیش‌نمایش', PreviewScreen::ID),
             )
-            ->back('hc');
+            ->back(Screens::SETTINGS);
     }
 }

@@ -10,9 +10,12 @@ use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ExtraKind;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\ExtrasHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -109,6 +112,18 @@ final class BotDiscountCodesTest extends BotTestCase
         self::assertSame('420000.00', $this->ali->balance());
     }
 
+    public function testACodePastedWithInvisibleCharactersIsTheCode(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        foreach (["\u{200F}nowruz\u{200E}", "\u{2068}NOWRUZ\u{2069}", "now\u{200C}ruz", "\u{FEFF}\u{00A0}NOWRUZ\u{00A0}"] as $pasted) {
+            self::assertSame('NOWRUZ', DiscountCodes::normalize($pasted), (string) json_encode($pasted));
+        }
+        $this->send($this->tap($this->checkoutOf($this->plan, $this->server)));
+        $this->send($this->tap(DiscountCodeHandler::askCallback($this->checkoutOf($this->plan, $this->server))));
+        $this->send($this->message("\u{200F}nowruz\u{200E}"));
+        self::assertSame([$this->checkoutText('80000', ['کد NOWRUZ' => '20000'], '100000')], $this->said(), 'found, not a wrong try');
+    }
+
     public function testACodeThatDoesNotHoldSaysWhyAndAnotherIsAwaited(): void
     {
         $this->discountCode('ONCE', 20, ['ends_at' => now()->subHour()]);
@@ -125,6 +140,66 @@ final class BotDiscountCodesTest extends BotTestCase
 
         $this->send($this->message('good'));
         self::assertSame([$this->checkoutText('90000', ['کد GOOD' => '10000'], '100000')], $this->said());
+    }
+
+    public function testWhatIsNoCodeIsRefusedAndTakesNothingOff(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $checkout = $this->checkoutOf($this->plan, $this->server);
+        $this->send($this->tap($checkout));
+        $this->send($this->tap(DiscountCodeHandler::askCallback($checkout)));
+
+        foreach (["\u{200F}", '%', 'NOWRU_', "' OR '1'='1", '<b>NOWRUZ</b>', 'NOWRUZ GOOD', "NOW\nRUZ", '۵۰،۰۰۰', '-20', str_repeat('N', 4096), null] as $typed) {
+            $this->send($this->message($typed, $typed === null ? ['sticker' => ['file_id' => 's1']] : []));
+            self::assertSame([self::text(BotText::DiscountCodeRefused, ['reason' => DiscountCodes::NOT_FOUND])], $this->said(), (string) json_encode(mb_substr((string) $typed, 0, 20)));
+        }
+
+        // Still awaited, and nothing of what was typed kept for the checkout: it is paid at its whole price.
+        $this->send($this->tap($checkout));
+        self::assertSame([$this->checkoutText('100000')], $this->said());
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->wallet)));
+        self::assertSame(['100000.00', '0.00', null], [Order::query()->sole()->amount, Order::query()->sole()->discount_amount, Order::query()->sole()->discount_code_id]);
+        self::assertSame('400000.00', $this->ali->balance());
+    }
+
+    public function testAWalletATomanShortOfThePriceAfterTheCodePaysNothingAndOneThatHoldsItExactlyPays(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $this->wallet($this->ali, '79999');
+        $checkout = $this->checkoutOf($this->plan, $this->server);
+        $this->send($this->tap($checkout));
+        $this->send($this->tap(DiscountCodeHandler::askCallback($checkout)));
+        $this->send($this->message('NOWRUZ'));
+
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->wallet)));
+        self::assertSame([self::text(BotText::PayInsufficient, ['balance' => Money::format('79999'), 'amount' => Money::format('80000'), 'missing' => Money::format('1')])], $this->said());
+        self::assertSame(['79999.00', 0], [$this->ali->balance(), Subscription::query()->count()], 'nothing taken, nothing delivered');
+
+        $this->wallet($this->ali, '80000');
+        $this->send($this->tap($checkout));
+        self::assertSame([$this->checkoutText('80000', ['کد NOWRUZ' => '20000'], '100000')], $this->said(), 'the code still kept for it');
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->wallet)));
+        self::assertSame(['0.00', 1], [$this->ali->balance(), Subscription::query()->count()]);
+        self::assertSame([OrderStatus::Fulfilled, '80000.00'], [Order::query()->sole()->status, Order::query()->sole()->amount]);
+    }
+
+    /** «پرداخت دوباره», a code awaited, and the order's receipt approved meanwhile: the code typed changes nothing of it. */
+    public function testACodeTypedForAnOrderPaidMeanwhileTakesNothingAndOrdersNothing(): void
+    {
+        $this->discountCode('NOWRUZ', 20);
+        $checkout = $this->checkoutOf($this->plan, $this->server);
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->card)));
+        $order = Order::query()->sole();
+        $this->send($this->tap(PurchaseHandler::reopenCallback($order->id)));
+        $this->send($this->tap(DiscountCodeHandler::askCallback($checkout)));
+        $payment = $this->receipt($order->payments()->sole());
+        $this->service(PaymentService::class)->approve($payment, 'admin');
+
+        $this->send($this->message('NOWRUZ'));
+
+        self::assertSame([$this->checkoutText('80000', ['کد NOWRUZ' => '20000'], '100000')], $this->said(), 'a checkout to look at: another purchase, should they pay it');
+        self::assertSame([1, 1, '500000.00'], [Order::query()->count(), Subscription::query()->count(), $this->ali->balance()], 'nothing more ordered or taken');
+        self::assertSame([OrderStatus::Fulfilled, '100000.00', null], [$order->refresh()->status, $order->amount, $order->discount_code_id], 'what was paid stands');
     }
 
     public function testACardsScreenKeepsTheCodeAndItIsJudgedAgainAsItIsPaid(): void
@@ -146,7 +221,7 @@ final class BotDiscountCodesTest extends BotTestCase
         // Someone else's order took the use once theirs was cancelled.
         $this->service(OrderService::class)->cancel($order, OrderService::NOTE_CANCELLED_BY_SUPPORT);
         $sara = $this->customer(['telegram_id' => 7001]);
-        $this->service(OrderService::class)->openPurchase($sara, $this->plan, $this->server, quote: $this->service(\App\Modules\Orders\Services\Pricing::class)->purchase($sara, $this->plan, $this->server, 'LAST'));
+        $this->service(OrderService::class)->openPurchase($sara, $this->plan, $this->server, quote: $this->service(Pricing::class)->purchase($sara, $this->plan, $this->server, 'LAST'));
 
         $this->send($this->tap($this->payButton($this->plan, $this->server, $this->wallet)));
         self::assertSame([self::text(BotText::DiscountCodeLost, ['reason' => DiscountCodes::USED_UP])], $this->said());
@@ -161,7 +236,7 @@ final class BotDiscountCodesTest extends BotTestCase
     {
         $this->discountCode('ONE', 50, ['per_user' => 1]);
         $other = $this->plan(['name' => 'دوماهه', 'price' => '200000.00'], $this->server);
-        $held = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->server, quote: $this->service(\App\Modules\Orders\Services\Pricing::class)->purchase($this->ali, $this->plan, $this->server, 'ONE'));
+        $held = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->server, quote: $this->service(Pricing::class)->purchase($this->ali, $this->plan, $this->server, 'ONE'));
 
         $this->send($this->tap($this->checkoutOf($other, $this->server)));
         $this->send($this->tap(DiscountCodeHandler::askCallback($this->checkoutOf($other, $this->server))));

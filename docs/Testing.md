@@ -2,118 +2,280 @@
 
 # Testing
 
-How the test suites are built, what each base class and helper gives you, and what keeps the code honest beyond the
-tests themselves. Run everything with `composer check` and `pnpm check` before a pull request
-([Development](Development.md#the-checks)).
+How to run the tests, how to write one of each kind, and what the suite will ask of your change. Nothing here can be tried
+against a live VPN panel, a payment gateway or Telegram, so the tests are the only proof the shop works: some 11,100 in
+PHP, and 1,100 for the panels' logic.
 
-## The PHP suite
+## Running them
 
-`vendor/bin/phpunit` (or `composer test`) runs `tests/Unit` and `tests/Feature`, some 3,700 tests:
+| Command | What it runs |
+|---|---|
+| `vendor/bin/phpunit tests/Feature/GiftCodesTest.php` | one file; add `--filter testName` for one test |
+| `composer test` | the whole PHP suite, in one process — some minutes ([in shards](#in-shards), a few times faster) |
+| `composer check` | the code style, PHPStan and the PHP suite |
+| `pnpm test` | the panels' tests; `pnpm check` adds the types, the linter and the rest |
+| `php scripts/docs.php --check` | the documentation: a generated page that is stale, a link that leads nowhere |
 
-- **On its own configuration**: the app boots once per test process on a `config.php` of the suite's own
-  (`TestCase::CONFIG`: an in-memory SQLite database, a fixed `APP_KEY`, UTC, no bot token, no panel login), deleted as
-  soon as it is read — never this machine's. Every file the app writes (`TestCase::FILES`: the install lock and keys, the
-  throttle's counts, uploads, the scheduler's state…) goes to a folder of the run's own, emptied after each test.
-- **On prefixed tables**: every table is behind `TestCase::TABLE_PREFIX` (`amo_`), as on a shop that shares its database
-  (`DB_PREFIX`), so SQL that names a table bare fails a test. Raw SQL names its columns through the grammar
-  (`$query->getQuery()->getGrammar()->wrap('orders.created_at')`); a test that knows a statement by its table names it
-  with `sqlTable('orders')` (`"amo_orders"`), and its own raw SQL adds `TABLE_PREFIX`.
-- **Off the network**: every outgoing transport answers "no network" until a test hands it a fake, and nothing sleeps.
-- **Strict**: random order, and a deprecation, a notice or stray output fails a test. PHPStan checks the tests too.
+The tests need PHP with `pdo_sqlite`, and nothing else: no database server, no network, no `config.php` of yours. With
+`gd`, `sodium` and `zip` nothing is skipped for want of an extension
+(`php -d extension=sodium -d extension=zip vendor/bin/phpunit`). Run `composer check` and `pnpm check` before a pull
+request ([Development](Development.md#the-checks)).
 
-## The base classes
+### In shards
+
+Every process has a database, a folder and a clock of its own, so the suite may run in several side by side — in a Bash
+shell (Git Bash on Windows), eight of them:
+
+```bash
+rm -rf build/shards && mkdir -p build/shards
+find tests -name '*Test.php' | awk '{ print > ("build/shards/list" NR % 8) }'
+for i in 0 1 2 3 4 5 6 7; do
+  php vendor/bin/phpunit --no-progress --do-not-cache-result $(cat build/shards/list$i) > build/shards/out$i.txt 2>&1 &
+done; wait
+grep -hE '^(OK|Tests:|[0-9]+\) |PHP Fatal)' build/shards/out*.txt
+```
+
+`--do-not-cache-result` keeps them from writing one cache file between them. A shard that says neither `OK` nor `Tests:`
+did not finish: read its file.
+
+### When one fails
+
+- The order is random. The seed is printed: `--random-order-seed=…` repeats that very order.
+- The log goes nowhere during a test. `logs()` keeps what is logged from the moment you call it: ask it at the top of the
+  test to see why something failed.
+- A warning, a deprecation, a notice, stray output or a test that asserts nothing fails the run too.
+
+## What every test stands on
+
+- **A configuration of its own** (`TestCase::CONFIG`): SQLite in memory, a fixed `APP_KEY`, no bot token, no panel login.
+  Every file the app writes (`TestCase::FILES`) goes to a folder of the run, emptied after each test.
+- **No network, no waiting.** Every outgoing call answers "no network" until the test asks for a [fake](#fakes), and
+  nothing sleeps.
+- **The same start for each test.** Every test runs in a transaction rolled back after it; the container goes back to what
+  the boot left in it, no session is open, and what a test hung on the connection is taken off. No test sees another's.
+- **The clock stands still** at the second the test began, until `Carbon::setTestNow()` moves it. The leases, the throttle
+  and the TOTP codes read it, and so does a test: `now()`, never `time()`. (A file's age is real seconds: a
+  test of it says so in a comment, and leaves a slow machine a margin. A run's time budget is real seconds too, but a
+  test of a job an open page works holds it still with `Budget::setTestNow()`: one request then works it through on any
+  machine.)
+- **The shop is in Tehran** (`TestCase::ZONE`), three and a half hours ahead of the UTC the app keeps, so code that takes
+  one for the other fails. A stored moment, and one the API answers, is written in UTC («2026-10-20T20:30:00+00:00»); what a
+  customer reads, as the shop's clock says it («۲۹ مهر ۱۴۰۵، ۰۰:۰۰»). `shopTime('2026-10-10 22:30:00')` is the moment that
+  clock shows; `LocalTime::use('America/Havana')` is another zone, put back by itself.
+- **Every table has a prefix** (`TestCase::TABLE_PREFIX`, `amo_`), as on a shop that shares its database, so SQL that names
+  a table bare fails. A test that knows a statement by its table names it with `sqlTable('orders')`.
+
+## Writing a test
+
+A test's name is a sentence that says what is proved — `testTheMoneyMovesWithALineInEachWalletNamingTheOther` —, its class
+has a docblock saying what it covers, and its rows come from [the fixtures](#fixtures). Assert what the shop *did* —
+the order, the ledger line to the Toman, the call to the panel — before what it said.
+
+**See it fail before you trust it.** Break the line of the product it names, run it, and put the line back. A test that
+passes both ways proves nothing, and is worse than none.
+
+### The base classes
 
 | Class | For | Gives |
 |---|---|---|
-| `Tests\TestCase` | a unit test that needs the app | `app()`, `service()`, `config()`, `swap()`, `logs()`, `configFile()`, `scratchDir()`, and the fakes below |
-| `Tests\DatabaseTestCase` | anything that touches the database | the tables made once a process, every test in a transaction rolled back after it, the `Fixtures` |
+| `Tests\TestCase` | a unit test that needs the app | `app()`, `service()`, `config()`, `swap()`, `logs()`, `configFile()`, `scratchDir()`, and the fakes |
+| `Tests\DatabaseTestCase` | anything that touches the database | the transaction round every test, the `Fixtures`, `whileListening()` |
 | `Tests\HttpTestCase` | the API | `get()`, `postJson()`… (with the CSRF header), `send()` (without), `upload()`, `loginAsAdmin()`, `loginAsAgent()`, `openShop()`, `bearer()`, `loginAsStaff()`, `storeApi()`, `unchecked()`, `decode()` |
-| `Tests\BotTestCase` | the Telegram bot | `send($this->message(…))`, `tap()`, `contact()`, the report group's `groupTap()`, `groupText()`, `groupReply()`, `botMembership()`; then `calls()`, `params()`, `said()`, `popup()`, `inlineKeyboard()`, `callbacks()`, `buttonsUnder()`; for the management, `owner()` (`OWNER` linked as the shop's owner), `tapAs()` and `sayAs()` (as them), `lastSaid()`, `offered()` |
+| `Tests\BotTestCase` | the Telegram bot | `send($this->message(…))`, `tap()`, `contact()`; the report group's `groupTap()`, `groupText()`, `groupReply()`, `botMembership()`; the management's `owner()`, `tapAs()`, `sayAs()`. Then what came of it: `said()`, `lastSaid()`, `calls()`, `params()`, `popup()`, `inlineKeyboard()`, `callbacks()`, `buttonsUnder()`, `offered()`, `windowButtons()`, `windowLabels()`, `windowButton($data)` |
 
-A few things to know:
+A class that needs neither the app nor the database extends PHPUnit's own `TestCase`.
 
-- **Swap a leaf, not a service.** The container is one per process. A test hands the app its double by replacing a
-  transport or a file path, never a service that others hold. `swap($id, $double, ...$rebuild)` exists for the rare
-  one-off double, listing the entries that hold it so they are rebuilt and restored.
-- **The change feed** counts the test's transaction as the database (`ChangeFeed::countAsCommitted()`), so writes in a
-  test move the panels' areas as committed writes would.
-- **Leave event listeners as you found them**: a test that ends with them changed fails. Never `forget()` one by hand,
-  which drops the app's own listeners too. To act at a precise moment — another process's move in a race — use
-  `whileListening($event, $listener, $work)`, which puts the listeners back;
-  `whileTheOrderClosesOnceRead()` is the settlement's race. `withTheTurnOver($work)` runs work as at the end of a
-  scheduler's turn.
-- **HTTP tests validate both ways** against the API description ([API contract](API-Contract.md)). A request no client
-  sends goes through `unchecked()`.
-- **The shop counts as installed** in an HTTP test; `installed(false)` plays a fresh one, `configureAdmin(null)` one
-  without a login. `loginAsAdmin()` opens the session directly — signing in over HTTP is the auth tests' business.
-- **Time** is moved with `Carbon::setTestNow()`; the throttle, the TOTP codes and the leases all read the shop's clock.
+### An endpoint
+
+```php
+public function testABatchOfNoCodesIsRefusedUnderItsCountAndMakesNone(): void
+{
+    $this->loginAsAdmin();
+
+    $answer = $this->postJson('/api/admin/gift-codes', ['count' => 0, 'kind' => 'wallet', 'amount' => '50000', 'batch' => 'نوروز']);
+
+    self::assertSame(422, $answer->getStatusCode(), (string) $answer->getBody());
+    self::assertSame(['count'], array_keys($this->decode($answer)['errors']));
+    self::assertSame(0, GiftCode::query()->count(), 'nothing was made');
+}
+```
+
+**Every request and every answer is held to `resources/api/openapi.yaml`** ([API contract](API-Contract.md)): the path, the
+query (a parameter the operation does not name fails), the headers, the body, the status, the content type and every field
+— one the description lacks fails, and so does a required one that is missing. So describe a new operation first. A
+request no client would send goes through `unchecked()`; its answer is still checked. What the checker cannot see is a
+field inside a list no test fills: give an answer's lists a row.
+
+Ask it as everyone who may not: another seat, another agent, a customer of another shop. The shop counts as installed;
+`installed(false)` plays a fresh one.
+
+### A screen of the bot
+
+```php
+public function testAShopThatGivesNoTestsSaysSoAndAsksNoPanel(): void
+{
+    $this->fakePanel();
+    $this->sellingServer();
+
+    $this->send($this->message('/free'));
+
+    self::assertSame(self::text(BotText::TestOff), $this->lastSaid());
+    self::assertSame([], $this->panelHttp()->calls());
+}
+```
+
+The fake Telegram refuses what Telegram refuses — broken HTML, a text too long, a button it would not take —, and
+`windowCall()` and `buttonsCall()` fail when no screen was drawn, so "the button is not there" is never true of nothing.
+With the clock standing still, a chat's 21st update is a flood the bot leaves unanswered, and `send()` fails saying so:
+move the clock between taps (a test of the flood itself sets `$floods`).
+
+### A payment gateway
+
+Its own test, `<Name>PaymentsTest`: paid, refused, closed, paid a lower amount, the callback forged, repeated or come
+first. Then its lines in `GatewayAnswersLostTest`, which walks every online gateway through an answer that never came — a
+timeout, an empty 200, a proxy's page, another site's JSON, an error after the work was done —: none is the gateway's word,
+and the next ask settles the payment once. `answerLost($path, $instead)` plays one in any test.
+
+### A VPN panel's connector
+
+Its contract test holds each call to the panel's own description (`PanelDescription`, over
+`tests/Fixtures/<panel>-openapi.json`), and each operation to every way a call fails: `PanelFailures::all()` gives each
+failure with whether the panel may have done the work all the same, `CatchesPanelFailures` what the connector threw. The
+rule: an answer that is not understood is never "nothing there", and "maybe done" is never "not done". What the shop then
+does with it is `PanelNotUnderstoodTest`'s and `LostAnswersTest`'s.
+
+### Twice, at once, or cut short
+
+- **The same request twice**: `RequestsDoneOnceTest` — one key, one row, the first's answer.
+- **Two at once**: the trait `Tests\Support\EveryMoment` runs the second request whole between two reads of the first, at
+  every moment there is (`Store\StoreTwoAtOnceTest`).
+- **The process dies** between the panel's answer and the record: `PanelWritesOnceTest`; in the bot's management,
+  `UnsavedChat` presses the same button again with the chat as it was.
+- **A deadlock**: the trait `Tests\Support\Deadlocks` fails the next statements as MariaDB breaks one (error 1213), and
+  `outermost()` tries again as the outermost transaction does.
+- **A row's lock**: SQLite has none, so `ShownLocks` writes the lock a read asks for into its SQL.
+- **At one precise moment**: `whileListening($event, $listener, $work)`, which puts the app's own listeners back. Never
+  `forget()` one by hand. `withTheTurnOver($work)` runs work as at the end of a scheduler's turn.
+- **A refusal that wrote nothing anywhere**: `WholeDatabase`, before and after.
+
+### Doubles
+
+Within a test the container is one, as in a request. Replace a leaf — a transport, a file path —, never a service others
+hold. `swap($id, $double, ...$rebuild)` is for the rare one-off double: it lists the entries made already that hold it, so
+they are made again around it.
 
 ## Fixtures
 
-Rows come from `Tests\Support\Fixtures`, never from `Model::create()` in a test. Each maker has the defaults a test
-rarely cares about and `$overrides`, merged last, for the ones it does: `customer()`, `webCustomer()`, `admin()`,
-`plan()`, `sellingServer()` (on the fake panel, ready to sell), `fakeServer()`, `panelServer()`, `cardMethod()`,
-`purchaseOrder()`, `cardPayment()`, `receipt()`, `subscription()`, `agent()`, `agentBot()`, `website()`,
-`customerSession()`, `ticket()`, `review()` and more. Some build a whole scenario: `buy()` (paid from the wallet),
-`renew()`, `paidByCard()` (a receipt sent and approved), `reportGroup()` (connected, every topic made), the programs'
-switches (`referralProgram()`, `agencyProgram()`, `extrasOnSale()`…). The mini app's: `miniApp()` (the shop's, switched
-on, with a store key of its own — `storeApi($door, $path)` of `HttpTestCase` takes it or a website), and
-`launchData($telegramId, $madeAt, $startParam, $token)`, the launch data Telegram would hand it, signed with the main
-bot's token (`FakeTelegram::TOKEN`) or an agent's (`FakeTelegram::AGENT_TOKEN`); `Tests\Support\TelegramLaunch` makes and
-signs such data field by field, for a test of what does not hold. Balances are ledgers: `wallet($user, $balance)` and
-`traffic($bot, $gb)` add the one line that brings them there. A fixture builds in the current shop; wrap it in
-`CurrentBot::run($bot, …)` for an agent's. `panelActor()` and `groupAdminActor()` are the actors for a test that calls a
-service directly.
+Rows come from `Tests\Support\Fixtures`, never from `Model::create()` in a test. Each maker has the defaults a test rarely
+cares about, and `$overrides`, merged last, for the ones it does.
+
+- **Rows**: `customer()`, `webCustomer()`, `admin()`, `plan()`, `sellingServer()` (on the fake panel, ready to sell),
+  `fakeServer()`, `panelServer()`, `cardMethod()`, `purchaseOrder()`, `cardPayment()`, `receipt()`, `subscription()`,
+  `agent()`, `agentBot()`, `website()`, `customerSession()`, `ticket()`, `review()` and more.
+- **Whole scenes**: `buy()` (paid from the wallet), `renew()`, `paidByCard()` (a receipt sent and approved),
+  `reportGroup()` (connected, every topic made), and the programs' switches (`referralProgram()`, `agencyProgram()`,
+  `extrasOnSale()`…).
+- **Balances are ledgers**: `wallet($user, $balance)` and `traffic($bot, $gb)` add the one line that brings them there.
+- **An agent's shop**: wrap the fixture in `CurrentBot::run($bot, …)`; else it builds in the current one.
+- **Who acts**: `panelActor()` and `groupAdminActor()` for a service called directly; `linkOwner($telegramId)` makes an
+  account the owner in the bot.
+- **The mini app**: `miniApp()` with its store key, and `launchData()`, signed as Telegram signs it
+  (`Tests\Support\TelegramLaunch` makes it field by field, for what does not hold).
+- **Traits for one area**: `Tests\Feature\Metering\MeteredServices` (pay as you go), and of `Tests\Support` `GiftRows`
+  (gifts with a purchase) and `BackupFiles` (a backup made, changed and restored).
+- **A picture** that need only be one: `Tests\Support\Pixel::PNG`.
+- **A price in another currency**: set the rate as the owner does, through `RateUpdater::configure()`
+  ([Internals: exchange rates](Internals-Rates.md#tests)).
 
 ## Fakes
 
-Each fake stands in for one outside party and records what the app sent it. A fake of an HTTP service is a Guzzle
-handler put under the app's one outgoing client: `TestCase::outgoingFake($class)` makes it the first time a test asks
-for it and puts it in place, and the client is offline again after the test. Each such fake has its helper below,
-which calls `outgoingFake()`.
+Each stands in for one outside party and records what the app sent it. A fake of an HTTP service is a Guzzle handler under
+the app's one outgoing client: `outgoingFake($class)` puts it in place the first time a test asks, and the client is
+offline again after. The gateways' and most others have a helper that does it.
 
 | Fake | Stands for | Reach it with |
 |---|---|---|
 | `Support\FakeTelegram` | the Bot API and bot:poll's long polls | `telegram()` — `reply()`, `fail()`, `on($method, …)`, `calls()`, `params()`, `sentTo()` |
-| `Support\FakePanel` | any other outgoing HTTP: a VPN panel, Resend | `panelHttp()` — `ok()`, `fail()`, `raw()`, `refuse()`, `calls()`, `request()`, `params()`, `options()` |
-| `Fakes\FakePanelDriver`, `Fakes\FakeProvider` | a VPN panel connector, for everything above the connector | `fakePanel()`, then a server with `driver: fake` |
-| `Support\FakeCustomPanel` | a panel with a Marzban-like API, as `tests/Fixtures/custom-panel-marzban.json` describes it to «پنل سفارشی» | `outgoingFake(FakeCustomPanel::class)` — its `users`, `calls` and each request's `timeouts`; broken on purpose by `$ignores` (a field an update does not keep), `$refuses` (a 500), `$pages` (a web server's own HTML 404), `$breaks` (a handler that throws), `$takes` (seconds each answer takes on the app's clock — past the request's timeout it times out as cURL does), and watched by `$watch` |
-| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`, `FakePayPing` | each online gateway's API | `cubePay()`, `zarinpal()`, `atlasPay()`, `aban()`, `aqayePardakht()`, `variza()`, `bluepal()`, `rialit()`, `nowPayments()`, `zibal()`, `nextPay()`, `bitPayIr()`, `vandar()` — PayPing's by `outgoingFake(FakePayPing::class)` — each pays, closes or refuses a payment as its gateway does, `down()` takes it out of reach; `FakeVariza::webhook()` writes and signs a webhook for the test to send, `FakeRialit::webhook()` writes Rialit's unsigned one with its headers, `FakeNowPayments::ipn()` NOWPayments' signed notice of a payment (signed as its documentation's PHP or Node.js example signs it), `pick()` being the customer's coin picked on its invoice's page; `FakeRialit` passes on a payer's fee (`feePercent`), answers under `data` (`wrapped`), refuses as Rialit does (`ipAllowed`, `limited`, `failing`) and keeps the account's one webhook address (`webhookUrl`; each change counted in `changes` and `notices`, 20 an hour), and `FakeBluepal` answers as a young API may (`$loose`) |
-| `Support\FakeRikhtam` | Rikhtam's one address (`rikhtam.com/api.php`) for one gateway's key: `hook`, its crypto invoices, its deposits no invoice took (`$pending`) and attaching one (`$onAttach`) | `rikhtam()` — `pay()` and `expire()` move a crypto invoice on, `down()` takes it out of reach; `deposit()`, `cryptoPaid()` and `healthTest()` write what Rikhtam posts to the shop, for the test to send |
-| `Support\FakeTelegramLogin`, `FakeGoogleLogin` | the OpenID providers (keys signed by `SigningKey`) | `telegramLogin()`, `googleLogin()` |
-| `Support\FakeTurnstile`, `AltchaWidget` | Cloudflare's siteverify; a visitor's browser solving ALTCHA | `turnstile()`; `AltchaWidget::solve()` |
-| `Fakes\RecordingMailTransport` | the mail server | `mail()` — `sent()`, `to()`, `codeIn()`, `failing()` |
+| `Support\FakePanel` | any other outgoing HTTP: a VPN panel, Resend | `panelHttp()` — `ok()`, `fail()`, `raw()`, `refuse()`, `calls()`, `request()`, `params()`, `options()`; a request nothing was queued for fails the test, unless `$obliging` |
+| `Fakes\FakePanelDriver`, `Fakes\FakeProvider` | a VPN panel's connector, for everything above it | `fakePanel()`, then a server with `driver: fake`; `$failing` fails before the work, `$unanswered` after it |
+| `Support\FakeCustomPanel`, `FakePackagePanel` | a «پنل سفارشی» like Marzban, and a reseller's panel of fixed packages | `outgoingFake(FakeCustomPanel::class)`; each is broken on purpose by its public switches |
+| `Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`, `FakeBluepal`, `FakeRialit`, `FakeRikhtam`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`, `FakePayPing` | each payment gateway's API | a helper of its name — `cubePay()`, `zarinpal()` … —, PayPing's by `outgoingFake(FakePayPing::class)`. Each pays, closes or refuses as its gateway does, and `down()` takes it out of reach; the ones that call the shop write their webhook for the test to send (`FakeVariza::webhook()`, `FakeNowPayments::ipn()`, `FakeRikhtam::deposit()`) |
+| `Support\FakeTelegramLogin`, `FakeGoogleLogin` | the OpenID providers | `telegramLogin()`, `googleLogin()` |
+| `Support\FakeTurnstile`, `AltchaWidget` | Cloudflare's check; a browser solving ALTCHA | `turnstile()`; `AltchaWidget::solve()` |
+| `Fakes\RecordingMailTransport`, `RecordingSmsSender` | the mail server, the SMS provider | `mail()`, `sms()` |
+| `Support\FakeRates` | the exchange-rate sources, each with its real answer (`tests/Fixtures/rates`) | `outgoingFake(FakeRates::class)` — `edit()`, `answer()`, `restore()`, `down()` |
+| `Support\FakeGitHub`, `FakeRelease` | GitHub's newest release, and one signed for the test | the update tests' `UpdateTestCase` |
 | `Fakes\ProbedDriver` | a database whose probe the test answers | `probedDatabase($key)` |
-| `Support\FakeGitHub`, `FakeRelease` | GitHub's latest release and its files (`down()`, `answer()`, `storeOn()`), and a release signed for the test | the update tests' `UpdateTestCase`: `$this->gitHub` (`outgoingFake(FakeGitHub::class)`), `release()` |
 | `Fakes\NullSleeper`, `RecordingSleeper` | waiting | in place from the boot; the recording one when a test asserts the waits |
 
-`tests/Fakes` also holds small stand-ins a single test needs as a named class (a handler that throws, a task that
-counts its runs, a leased table).
+A gateway's fake is written from its documentation, not from recorded answers: where the documentation is silent, the
+fake's docblock says what it assumes.
 
 ## Guards beyond the tests
 
-- **Query budgets**: `tests/Feature/ListQueriesTest` reads every list of the panels and the Store API with a few rows
-  and with many and fails when the second asks more queries; `BotQueryBudgetTest` holds each common bot screen to its
-  queries and Telegram calls. Raising a budget says what the new query buys.
-- **Layers**: `tests/Unit/Core/LayersTest` fails when Core or Support names a module, or when the modules a module
-  names differ from its `MODULES` map ([Architecture](Architecture.md#modules)).
-- **Routes**: `tests/Feature/RouteGuardsTest` walks every route through every guard in order, and with another shop's
-  row; `tests/Feature/Store/MiniAppDoorTest` asks every Store API route under a website's key and the mini app's, and
-  finds missing exactly what the description marks `x-door` for the other. `tests/Feature/BotAdmin/BotAdminDoorTest`
-  holds the bot's management to its door: nothing from outside gets in, a seat never takes another's door, an admin
-  works with the seat of the bot they write to, and the owner's linked Telegram accounts are the owner's alone
-  ([Internals: Telegram bot](Internals-Telegram-Bot.md#the-shops-management)).
-- **The bot has every setting**: `tests/Feature/BotAdmin/SettingsParityTest` holds the bot's copy of the panel's
-  settings index to the panel's, and every section of it to a place in the bot's management — a screen it has, a field
-  or a part of that card —, or to why the panel alone sets it ([Extending](Extending.md#a-setting)).
-- **The API description**: `tests/Unit/Http/ApiDescriptionTest` holds `resources/api/openapi.yaml` to the routes, its
-  objects closed, and readable by a website's own tools ([API contract](API-Contract.md#how-the-php-side-is-held-to-it)).
-- **Upgrades**: `tests/Unit/Database/UpgradesTest` holds every schema change to its upgrade ([Database](Database.md#upgrades)).
-- **Backups**: `tests/Feature/Backups/BackupTablesTest` holds every table to one kind of `BackupTables`, and every foreign
-  key between a shop's rows and the owner's to a rule the restore knows ([Architecture](Architecture.md#backups)).
-- **Drivers**: `tests/Unit/Drivers/DriverFormsTest` holds each driver's request shape to its form
-  ([Drivers](Drivers.md#the-kernel)).
-- **Dead code**: PHPStan's dead-code detector fails on anything nothing calls — a test is no caller.
+Some tests walk the live routes, the API's description, the schema or the bot's buttons rather than a list written by
+hand. So a new thing fails them until it is given its case, and the message says where.
+[The tests that ask for what is new](Extending.md#the-tests-that-ask-for-what-is-new) is the list to look at before you
+start. What they hold:
+
+- **Who may.** `RouteGuardsTest` walks every route through every guard, and with another shop's row.
+  `AnotherShopsRowsTest` names another shop's row in every body and filter of the panels' API and the website's admin API;
+  `Store\CustomersWallTest` another customer's in the Store API: each is answered as a number no row has, and nothing
+  changes. `Store\MiniAppDoorTest` holds each door of the Store API to its own routes, `StaffGrantsTest` and
+  `Store\StaffGrantDoorsTest` the website's admins to their grants.
+- **Buttons.** `BotAdmin\DangerousButtonsTest` presses the management's irreversible buttons as people who may not;
+  `CustomerCards\CardGuardTest` does so with every button of the report group's customer card. A Telegram client can send
+  any button's data, so leaving one off a screen guards nothing.
+- **Secrets.** `CommandSecretsTest` (no command prints one as it fails), `Unit\Providers\PanelSecretsTest` (no failure of a
+  connector carries one, however the panel repeats it), `BotAdmin\TypedSecretsTest` (one typed in the bot is deleted from
+  the chat and written nowhere), `Security\TypedAddressesTest` (a kept secret goes only to the address it was given for).
+- **Someone else's save.** `AdminFormsOverOthersTest`, `AdminSettingsOverOthersTest` and `BotAdmin\FormsOverOthersTest`.
+- **What a screen costs.** `ListQueriesTest` reads every list with a few rows and with many, and fails when the second asks
+  more queries; `BotQueryBudgetTest` holds each common bot screen to its queries and Telegram calls. Raising a budget says
+  what the new query buys.
+- **Prices.** `PriceLeakWalkTest` gives the shop a display of its own and walks every place a customer reads a price: no
+  text may still say full Toman but where the walk says why.
+- **The schema.** `Unit\Database\UpgradesTest` upgrades the first release's database by every file, once, twice and cut
+  short, and holds it to a fresh install's; `Backups\BackupTablesTest` and `Unit\Accounts\AccountMergerReferencesTest` ask
+  what a backup and a merge do with each table.
+- **The code's shape.** `Unit\Core\LayersTest` holds each module to the ones it may name ([Architecture](Architecture.md#modules)),
+  `Unit\Drivers\DriverFormsTest` each driver's form to its request, `Unit\Http\ApiDescriptionTest` the description to the
+  routes, and `BotAdmin\SettingsParityTest` the bot to every setting the panel has.
+- **Descriptions of panels.** `CustomPanelDetectAcceptanceTest` builds a «پنل سفارشی» from each description in
+  `tests/Fixtures/custom-detect` and holds the recipe to its fake panel; `Unit\Providers\Custom\Detect\FixturesShapeTest`
+  holds each description to that fake.
+
+**One list of cases for PHP and TypeScript.** What the panels compute as the server does is written once under
+`tests/Fixtures`, and a test on each side reads it — a change on one side fails until the other agrees:
+
+| Fixture | Holds |
+|---|---|
+| `prices.json` | how a price is shown, and how one typed is read («نمایش قیمت») |
+| `number-lists.json` | a typed list of numbers |
+| `amounts.json` | arithmetic on amounts |
+| `labels.json` | the words of every status and kind the panels show: `Unit\EnumLabelsTest` prints the line to write |
+| `bot-texts.json` | how a bot text and an emoji in it are read |
+| `custom-panel-*.json` | «پنل سفارشی»'s recipes |
+
+A bound, a pattern or a refusal's words that a PHP constant holds is read from the constant itself by the panels' tests
+(`src/test/php.ts`).
+
+**PHPStan** reads the app, the scripts and the tests at level 6, with two extensions of the project's own (`phpstan/src`):
+the types Eloquent's forwarded query methods lose, and `WholeTextPatternRule`, which refuses a pattern that ends at `$`
+([Conventions](Conventions.md#reading-input); the tests' own patterns are left out). Its dead-code detector fails on what
+nothing calls, and **a test is no caller**; the few methods only the tests may call are listed in `phpstan.neon`, each with
+why.
+
+## What no test here can show
+
+- **A live panel, gateway or Telegram.** The fakes are written from documentation. A change to a connector or a gateway is
+  tried on a real one before anyone relies on it — say in the pull request whether it was.
+- **MySQL and MariaDB.** The suite runs on SQLite, which has no row locks, no deadlocks and looser column types. What two
+  processes really do to one row, and an upgrade on a full database, have to be tried on a throwaway database of your own
+  (never a shop's). Only an import's database source has a test for it, run when `AMOBOT_TEST_MYSQL` names one.
+- **How a screen looks.** No test draws a page: look at it.
+- **A few things on Windows** — file permissions, links, a web server's PHP — are skipped there; CI runs on Linux. Read the
+  skipped count: a skipped test proves nothing.
 
 ## The panels
 
@@ -124,20 +286,15 @@ app's — is checked by looking at the page (`pnpm dev`; the mini app in the pan
 [«پیش‌نمایش»](Mini-App.md#preview)).
 
 Every test gets a fake server in place of `fetch` (`src/test/server`: `server().on(method, path, answer)`, `hold()`,
-`sent()`); a request no route answers fails the test, and so does one the API description does not take
-(`src/test/contract`, which has a test of its own). `src/test/render` has `providers()`, the query client and the
-router a hook stands on, and `until()`; `src/test/rows` makes a whole API row, and time is faked — nothing waits for
-real. [Internals: panels](Internals-Panels.md) has more.
-
-## The documentation
-
-`php scripts/docs.php --check` fails while a generated page is stale, or a link between pages leads nowhere
-([Contributing](Contributing.md#documentation)).
+`sent()`). A request no route answers fails the test, and so does one the API description does not take, a query parameter
+it does not name included (`src/test/contract`). `src/test/render` has `providers()`, the query client and the router a
+hook stands on, and `until()`; `src/test/rows` makes a whole API row, and time is faked — nothing waits for real.
+[Internals: panels](Internals-Panels.md) has more.
 
 ## CI
 
 Every push to `main` and every pull request to it runs on GitHub Actions (`.github/workflows/ci.yml`): `composer check`
 and the documentation's check on PHP 8.3, 8.4 and 8.5 — every version a shop may run, each held to the whole suite —,
-and the panels' `pnpm check` and a production build. The update tests need the `sodium` and `zip` extensions, and
-Hiddify Manager's key tests (a new link's WireGuard and SSH keys) `sodium`, which CI has; locally,
-`php -d extension=sodium -d extension=zip vendor/bin/phpunit` runs them.
+and the panels' `pnpm check` and a production build. The run of a push to `main` that passed them all goes on, in that
+same run, to release the commit when it is a version's ([Releasing](Releasing.md#publishing-it)); a pull request's run
+ends with the checks.

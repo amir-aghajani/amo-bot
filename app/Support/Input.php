@@ -19,14 +19,29 @@ final class Input
     /** Text that is not UTF-8: no browser sends it, and the database takes nothing else. */
     public const NOT_UTF8 = 'متن این فیلد درست نیست؛ آن را با کدگذاری UTF-8 بفرستید.';
 
-    /** The whole part of an amount: up to twelve digits, or thousands separated by commas or spaces («1,5» is no 15). */
-    private const WHOLE = '[0-9]{1,3}(?:[, ][0-9]{3})+|[0-9]{1,12}';
+    /**
+     * The whole part of an amount, in numberOf()'s text: up to twelve digits, or thousands separated by commas or spaces
+     * («1,5» is no 15).
+     */
+    public const WHOLE = '[0-9]{1,3}(?:[, ][0-9]{3})+|[0-9]{1,12}';
 
     /** The most an amount reads as: twelve digits. */
-    private const AMOUNT_MOST = 999_999_999_999;
+    public const AMOUNT_MOST = 999_999_999_999;
 
     /** A Telegram id: a positive number of at most 16 digits (Telegram's ids fit in 52 bits). */
-    private const TELEGRAM_ID = '/^[1-9][0-9]{0,15}$/';
+    private const TELEGRAM_ID = '/^[1-9][0-9]{0,15}\z/';
+
+    /**
+     * A number whose thousands are set apart by «،» (a comma among them): groups of exactly three digits after the first,
+     * nothing of a number on either side.
+     */
+    private const PERSIAN_COMMAS = '/(?<![0-9.,،])[0-9]{1,3}(?:[,،][0-9]{3})+(?![,،]?[0-9])/u';
+
+    /**
+     * «٬» where it sets no thousands apart: not between a group of at most three digits and one of exactly three («۱٬۵»,
+     * «۵۰۰۰٬۰۰۰»).
+     */
+    private const LOOSE_THOUSANDS_MARK = '/(?<!\p{Nd})٬|\p{Nd}{4}٬|٬(?!\p{Nd}{3}(?!\p{Nd}))/u';
 
     /** Booleans as browsers and JSON send them: true/1/"1"/"true"/"on"/"yes"; everything else is false. */
     public static function truthy(mixed $value): bool
@@ -41,6 +56,20 @@ final class Input
     }
 
     /**
+     * A switch: `$default` when it is left out (or null) — refused without one —, and never read as "off" when it is no
+     * boolean at all.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException 422 on `$field`
+     */
+    public static function switch(array $input, string $field, ?bool $default = null): bool
+    {
+        $value = $input[$field] ?? $default;
+
+        return self::isBoolean($value) ? self::truthy($value) : throw ValidationException::on($field, Validation::NOT_A_SWITCH);
+    }
+
+    /**
      * A trimmed string; missing or non-scalar = "".
      *
      * @param array<string, mixed> $input
@@ -51,6 +80,28 @@ final class Input
         $value = $input[$field] ?? '';
 
         return is_scalar($value) ? trim(self::utf8((string) $value, $field)) : '';
+    }
+
+    /**
+     * text() of a one-line field (a name, a subject): every run of whitespace, a line break among it, one space.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException 422 on `$field`: not UTF-8
+     */
+    public static function line(array $input, string $field): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', self::text($input, $field)));
+    }
+
+    /**
+     * text() of a field of several lines (a message, a note): its line breaks kept, each written "\n".
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException 422 on `$field`: not UTF-8
+     */
+    public static function lines(array $input, string $field): string
+    {
+        return str_replace(["\r\n", "\r"], "\n", self::text($input, $field));
     }
 
     /**
@@ -83,7 +134,7 @@ final class Input
     }
 
     /**
-     * A non-negative integer of up to nine digits; anything else = null.
+     * A non-negative integer of up to nine digits, no separator in it (wholeOf() takes those); anything else = null.
      *
      * @param array<string, mixed> $input
      */
@@ -97,7 +148,7 @@ final class Input
     {
         $text = self::digitsOf($value);
 
-        return preg_match('/^\d{1,9}$/', $text) === 1 ? (int) $text : null;
+        return preg_match('/^[0-9]{1,9}\z/', $text) === 1 ? (int) $text : null;
     }
 
     /**
@@ -112,26 +163,32 @@ final class Input
     }
 
     /**
-     * A whole number an admin types into a form ("10000", "10,000", "۱۰٬۰۰۰"): thousands separators allowed, no unit, no
-     * fraction; null otherwise.
+     * A whole number an admin types into a form ("10000", "10,000", "۱۰٬۰۰۰", «۱۰،۰۰۰»): thousands separators allowed, no
+     * unit, no fraction; null otherwise.
      */
     public static function wholeOf(mixed $value): ?int
     {
         $text = self::numberOf($value);
 
-        return preg_match('/^(?:' . self::WHOLE . ')$/', $text) === 1 ? self::integerOf(str_replace([',', ' '], '', $text)) : null;
+        return preg_match('/^(?:' . self::WHOLE . ')\z/', $text) === 1 ? self::integerOf(str_replace([',', ' '], '', $text)) : null;
     }
 
     /**
      * Split a typed list of numbers ("50,000, 100,000", "۵۰٬۰۰۰، ۱۰۰٬۰۰۰") on spaces, «،» and commas — except a comma
-     * between groups of three digits, a thousands separator — each part for wholeOf() to read.
+     * between groups of three digits, a thousands separator («،» never is, in a list: «۱۰۰،۲۰۰» is two numbers) — each part
+     * for wholeOf() to read. «٬» is the thousands mark and parts no numbers: anywhere else («۱٬۵»), the entry is one part
+     * no number reads. The panels' wholesOf() reads a list the same way (tests/Fixtures/number-lists.json).
      *
      * @return list<string>
      */
     public static function numbersOf(string $typed): array
     {
+        if (preg_match(self::LOOSE_THOUSANDS_MARK, Text::undirected($typed)) === 1) {
+            return [$typed];
+        }
+
         // Text that is not UTF-8 matches nothing: it is one part no number reads, never an empty list.
-        return preg_match_all('/[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[^\s,،]+/u', self::numberOf($typed), $matches) !== false ? $matches[0] : [$typed];
+        return preg_match_all('/[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[^\s,،]+/u', self::listOf($typed), $matches) !== false ? $matches[0] : [$typed];
     }
 
     /**
@@ -142,10 +199,10 @@ final class Input
      */
     public static function amountOf(mixed $value, Unit $unit): ?int
     {
-        $text = str_replace(['ي', 'ك'], ['ی', 'ک'], self::numberOf($value));
+        $text = Persian::letters(self::numberOf($value));
         $scales = $unit->scales();
         $scaled = $scales === [] ? '' : '(' . implode('|', array_keys($scales)) . ')?[\s\x{200C}]*';
-        if (preg_match('/^(' . self::WHOLE . ')(?:\.0{1,2})?[\s\x{200C}]*' . $scaled . '(?:' . $unit->words() . ')?$/iu', $text, $match) !== 1) {
+        if (preg_match('/^(' . self::WHOLE . ')(?:\.0{1,2})?[\s\x{200C}]*' . $scaled . '(?:' . $unit->words() . ')?\z/iu', $text, $match) !== 1) {
             return null;
         }
 
@@ -197,7 +254,7 @@ final class Input
     /** decimal()'s rule for one value. */
     public static function decimalOf(mixed $value): ?string
     {
-        if (preg_match('/^(' . self::WHOLE . ')(\.[0-9]{1,2})?$/', self::numberOf($value), $match) !== 1) {
+        if (preg_match('/^(' . self::WHOLE . ')(\.[0-9]{1,2})?\z/', self::numberOf($value), $match) !== 1) {
             return null;
         }
 
@@ -233,21 +290,32 @@ final class Input
     }
 
     /**
-     * The value as Latin-digit text, whatever it was sent as; "" for anything that is not a scalar, and for a boolean — a
-     * JSON `true` is no 1 (a plan's, a service's id).
+     * One number as listOf() gives a list, «،» between groups of exactly three digits a comma too («۵۰،۰۰۰», as many people
+     * type thousands): what the readers of amounts here and PriceStyle::read() match.
      */
-    private static function digitsOf(mixed $value): string
+    public static function numberOf(mixed $value): string
     {
-        return Persian::latinDigits(is_scalar($value) && !is_bool($value) ? trim((string) $value) : '');
+        $text = self::listOf($value);
+
+        return preg_replace_callback(self::PERSIAN_COMMAS, static fn(array $number): string => str_replace('،', ',', $number[0]), $text) ?? $text;
     }
 
     /**
-     * An amount as Latin-digit text with its separators kept: «٬» becomes a comma (Persian::latinDigits() would drop it,
-     * and «۱٬۵» is no 15), and any space — a pasted no-break or thin space too — an ASCII one.
+     * Typed numbers as digitsOf() gives them, any space among them — a pasted no-break or thin space too — an ASCII one,
+     * and «،» left as it is: in a list it parts the numbers.
      */
-    private static function numberOf(mixed $value): string
+    public static function listOf(mixed $value): string
     {
-        return self::digitsOf(is_string($value) ? preg_replace('/\h/u', ' ', str_replace('٬', ',', $value)) ?? $value : $value);
+        return self::digitsOf(is_string($value) ? preg_replace('/\h/u', ' ', $value) ?? $value : $value);
+    }
+
+    /**
+     * The value as Latin-digit text (Persian::latinDigits()), whatever it was sent as, without the direction marks pasted
+     * with it; "" for anything that is not a scalar, and for a boolean — a JSON `true` is no 1 (a plan's, a service's id).
+     */
+    private static function digitsOf(mixed $value): string
+    {
+        return is_scalar($value) && !is_bool($value) ? Persian::latinDigits(trim(Text::undirected((string) $value))) : '';
     }
 
     /**

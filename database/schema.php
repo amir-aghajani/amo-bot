@@ -16,6 +16,16 @@ use Illuminate\Database\Schema\Blueprint;
 return [
     'tables' => [
         /*
+         * `change_versions` — the panels' live view (Core\Database\ChangeFeed): a version per area of the shop, bumped
+         * when a write to one of its tables commits — the installation's (`users`), a shop's (`users.3`) and every
+         * shop's (`users.*`). First: the rows a new shop starts with are counted as they are written.
+         */
+        'change_versions' => static function (Blueprint $table): void {
+            $table->string('area', 32)->primary();
+            $table->unsignedBigInteger('version')->default(0);
+        },
+
+        /*
          * The bots, each with a shop of its own: #1 is the main bot (its token and @username live in config.php), the
          * others agents' («نماینده»). A shop's rows carry `bot_id` (Bots\CurrentBot); servers, grants and the agency's
          * tables belong to the installation. `user_id` is the agent (a main-bot customer; no foreign key, since users
@@ -52,6 +62,8 @@ return [
             $table->string('minimum_warned_month', 7)->nullable();
             $table->timestamp('selling_suspended_at')->nullable();
             $table->string('suspension_reason', 16)->nullable();
+            // When the servers and plans kept from the shop were last changed, for a form open on them (OpenedRow).
+            $table->timestamp('hidden_saved_at')->nullable();
             $table->timestamps();
         },
 
@@ -62,10 +74,6 @@ return [
          * the bot's runtime state (Telegram\BotState). The installation's configuration is config.php, not this.
          *
          * `sequences` — named counters that only go up (Core\Database\Sequence), e.g. the number in "USER_7".
-         *
-         * `change_versions` — the panels' live view (Core\Database\ChangeFeed): a version per area of the shop, bumped
-         * when a write to one of its tables commits — the installation's (`users`), a shop's (`users.3`) and every
-         * shop's (`users.*`).
          */
         'settings' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -80,11 +88,6 @@ return [
         'sequences' => static function (Blueprint $table): void {
             $table->string('name', 64)->primary();
             $table->unsignedBigInteger('value')->default(0);
-        },
-
-        'change_versions' => static function (Blueprint $table): void {
-            $table->string('area', 32)->primary();
-            $table->unsignedBigInteger('version')->default(0);
         },
 
         /*
@@ -144,11 +147,16 @@ return [
             $table->boolean('bot_blocked')->default(false);
             $table->foreignId('agency_level_id')->nullable()->constrained('agency_levels')->restrictOnDelete();
             $table->decimal('credit_limit', 14, 2)->default(0);
+            // When the agent's terms were last changed (level, credit, end, minimum), for a form open on them
+            // (OpenedRow): the row's `updated_at` moves with much else.
+            $table->timestamp('agency_saved_at')->nullable();
             // A percent off whatever the customer buys, theirs for good (Discounts: «تخفیف اختصاصی»); 0 none.
             $table->unsignedTinyInteger('discount_percent')->default(0);
             // When an import learned they had bought in the bot the shop came from («انتقال از ربات دیگر»): no newcomer
             // here — no first-purchase price or code, no newcomers' test, no referral start gift; null: none known.
             $table->timestamp('bought_elsewhere_at')->nullable();
+            // The last place taken in their purchases' order (`orders.paid_turn`): the next one is always after it.
+            $table->unsignedBigInteger('last_paid_turn')->nullable();
             // Excused from the shop's phone rule (Telegram\Gates\PhoneRequirement): never asked for their number.
             $table->boolean('phone_exempt')->default(false);
             $table->string('referral_code', 16)->nullable()->unique();
@@ -380,6 +388,28 @@ return [
         },
 
         /*
+         * `keyed_requests` — the requests done once whose Idempotency-Key has no row of its own to be kept on
+         * (Core\Database\KeyedRequests): a service extended, a message to a customer, a ticket opened, a review, a batch of
+         * gift codes, a grant. `user_id` is the customer who sent it, 0 for support or a guest (so no foreign key); `digest`
+         * what it asked, `status` doing, done or unsure, `outcome` what it came to (an id, a word). Kept a week.
+         */
+        'keyed_requests' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->unsignedBigInteger('user_id')->default(0);
+            $table->string('key', 64);
+            $table->string('digest', 64);
+            $table->string('status', 8);
+            $table->string('outcome', 32)->nullable();
+            $table->timestamp('created_at')->nullable();
+
+            // One request a key: of two at once, the index lets one in.
+            $table->unique(['bot_id', 'user_id', 'key']);
+            // The keys a week old, forgotten (ExpireOrdersTask).
+            $table->index(['bot_id', 'created_at']);
+        },
+
+        /*
          * Every notice the shop sent a customer (Notifications\Services\Notices), kept for their website's feed however
          * it reached them: `type` (NoticeType), `text` (Telegram HTML), `subject_type` + `subject_id` (the order, service
          * or ticket to link to), `read_at`. Kept 180 days.
@@ -526,6 +556,25 @@ return [
             // The label its card wears in the mini app and on the website (Catalog\Enums\PlanBadge); null for none.
             $table->string('badge', 16)->nullable();
             $table->boolean('is_active')->default(true);
+            // Where it is sold: in the purchase lists («در خرید») and in renewals («در تمدید»), both by default.
+            $table->boolean('for_purchase')->default(true);
+            $table->boolean('for_renewal')->default(true);
+            // The currency its prices are written in («ارز قیمت»; Rates\Enums\Currency, IRT for Toman); for another one, its
+            // prices as written (price, first_purchase_price, agent_price: decimal text at the currency's scale), the
+            // regular price fixed in other currencies (code → decimal text, charged as is by a method in that currency),
+            // and the pricing rate and rounding step its Toman prices — the columns above, which every reader uses —
+            // were last worked out at.
+            $table->string('price_currency', 8)->default('IRT');
+            $table->text('base_prices')->nullable();
+            $table->text('fixed_prices')->nullable();
+            $table->string('priced_rate', 32)->nullable();
+            $table->unsignedInteger('priced_step')->nullable();
+            // How it is paid for: `term` — its price buys a period and a quota —, or `usage` («پرداخت به ازای مصرف»): its
+            // price is a one-time creation fee and the wallet pays each GB the service uses at `gb_price`, the Toman per GB
+            // worked out like the prices above (as written in the plan's currency under `base_prices`). Never changed once
+            // an order or a service points at the plan.
+            $table->string('billing', 8)->default('term');
+            $table->decimal('gb_price', 14, 2)->nullable();
             // An agent's plan the owner keeps from sale («پنهان‌شده توسط پشتیبانی»), whatever its own switch says.
             $table->boolean('hidden_by_owner')->default(false);
             $table->integer('sort')->default(0);
@@ -642,9 +691,32 @@ return [
             $table->unsignedBigInteger('counted_used_bytes')->default(0);
             $table->string('lease_token', 32)->nullable();
             $table->timestamp('leased_until')->nullable();
+            // «پرداخت به ازای مصرف»: the wallet pays the traffic it uses (`metered`, the row's own, never its plan's). The
+            // panel's used bytes last metered (the cursor: a reading above it is new usage), the usage metered and not yet
+            // turned into money, the Toman per GB last charged at, what was charged in all (bytes and Toman) and when last;
+            // switched off for balance (when the shop decided it, why — `wallet`: the customer's own balance, `pool`: the
+            // agent's traffic in an agent's shop —, and whether the panel confirmed it) — apart from support's
+            // `disabled_at` —; and when the customer was last warned their balance runs low.
+            $table->boolean('metered')->default(false);
+            $table->unsignedBigInteger('meter_counter_bytes')->default(0);
+            $table->unsignedBigInteger('meter_unbilled_bytes')->default(0);
+            $table->decimal('meter_gb_price', 14, 2)->nullable();
+            $table->unsignedBigInteger('meter_billed_bytes')->default(0);
+            $table->decimal('meter_spent', 14, 2)->default(0);
+            $table->timestamp('meter_charged_at')->nullable();
+            $table->timestamp('meter_off_at')->nullable();
+            $table->string('meter_off_reason', 8)->nullable();
+            $table->boolean('meter_panel_off')->default(false);
+            $table->timestamp('meter_warned_at')->nullable();
+            // A move to another server past undoing: the new client, and what the move writes on this row once its old
+            // client is gone (DTO\KeptMove: encrypted JSON), kept before the old panel is asked to delete it. Null but
+            // while a move is at that point, or its process died there: the next change of the service finishes it.
+            $table->text('moving')->nullable();
             $table->timestamps();
 
             $table->unique(['server_id', 'remote_name']);
+            // A server's metered services, for the meter's minute run.
+            $table->index(['metered', 'server_id']);
             // A customer's services by state, counted from the index with the shop's `bot_id` filter (users screen).
             $table->index(['user_id', 'bot_id', 'status']);
             // A shop's services by state and deadline: the screen's tabs and counts, ending soon, automatic renewal, reminders.
@@ -681,10 +753,15 @@ return [
 
         /*
          * Days and traffic given to running services (an outage made good, a gift), with the `reason` customers read
-         * when `notify`. A grant covers the services that existed when it was issued (`upto_subscription_id`) in its
-         * `audience` and has a part per server (`grant_parts`), each worked through past its cursor by whoever holds its
-         * lease, so a panel out of reach holds up only its own server. A grant's status is its parts'. One part runs
-         * per server at a time: `running_server_id` (generated) is unique.
+         * when `notify`. A grant covers the services in its `audience` that existed when it was issued
+         * (`upto_subscription_id`), each named once in `grant_shares`, and has a part per server they were on then
+         * (`grant_parts`), worked through by whoever holds its lease. A grant's status is its parts'. One part runs per
+         * server at a time: `running_server_id` (generated) is unique.
+         *
+         * `grant_shares` — a service's share of a grant, in the part of the server it was on when the grant was issued,
+         * wherever it has moved since: `reached_at` is when its turn came (null: still to come), written before its panel
+         * is touched, so it is given once. A share outlives its service (no foreign key), which is then passed by.
+         * `grant_parts.moved` counts those reached on another server than the part's.
          */
         'grants' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -708,11 +785,11 @@ return [
             // A server deleted takes its parts with it in ServerService::delete().
             $table->foreignId('server_id')->constrained('servers')->restrictOnDelete();
             $table->string('status', 16);
-            $table->unsignedBigInteger('last_subscription_id')->default(0);
             $table->unsignedInteger('total')->default(0);
             $table->unsignedInteger('granted')->default(0);
             $table->unsignedInteger('skipped')->default(0);
             $table->unsignedInteger('failed')->default(0);
+            $table->unsignedInteger('moved')->default(0);
             $table->string('waiting_reason', 500)->nullable();
             $table->string('last_failure', 500)->nullable();
             $table->string('lease_token', 32)->nullable();
@@ -727,18 +804,60 @@ return [
             $table->index('status');
         },
 
+        'grant_shares' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('grant_id')->constrained('grants')->cascadeOnDelete();
+            $table->foreignId('grant_part_id')->constrained('grant_parts')->cascadeOnDelete();
+            $table->unsignedBigInteger('subscription_id');
+            $table->timestamp('reached_at')->nullable();
+
+            $table->unique(['grant_id', 'subscription_id']);
+            // A part's shares still to come, in the services' order (its own name: the columns' would be too long).
+            $table->index(['grant_part_id', 'reached_at', 'subscription_id'], 'grant_shares_next_index');
+        },
+
+        /*
+         * `kept_gifts` — the gifts of days and traffic on their way to a panel (Subscriptions\Services\KeptGifts), each
+         * here from before the panel is asked until it is known what became of it. `kind` + `subject_id`: what it is of —
+         * a spin of the wheel, a winner of the draw, a grant's part (DTO\GiftFor) —; `state` sending (its process is at it,
+         * or died) or unsure (the panel never answered); `details` (JSON) what is sent, as an order keeps a change
+         * (`orders.sending`), and what settling it needs (a spin's cost, the agent's traffic drawn); `created_at` when it
+         * began, then when it turned unsure: its time to be settled is counted from it. `bot_id` is the shop of the
+         * service. No foreign key on `subscription_id`: a gift outlives its service, for its spin's cost to go back and its
+         * grant to count it. A prize of Toman or of a plan's free service, which goes to none, is owed here too, with
+         * `subscription_id` 0 (Rewards\Services\Rewards::owe()). Beside the gifts, a free test's client about to be made (KeptClients): `kind` test,
+         * `subscription_id` 0 — there is no service yet —, `subject_id` its `test_accounts` row, `details` the client.
+         */
+        'kept_gifts' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->unsignedBigInteger('subscription_id');
+            $table->string('kind', 8);
+            $table->unsignedBigInteger('subject_id');
+            $table->string('state', 8);
+            $table->text('details');
+            $table->timestamp('created_at')->nullable();
+
+            // One row a gift; and a service's gifts, which every change of it asks for first (its own name: the columns',
+            // after the longest table prefix, would pass MySQL's 64 characters).
+            $table->unique(['subscription_id', 'kind', 'subject_id'], 'kept_gifts_unique');
+            // Those whose time to be settled has come (GiveGiftsTask, GrantsTask).
+            $table->index(['kind', 'state', 'created_at']);
+        },
+
         /*
          * A server's services moved to another in bulk («انتقال سرویس‌ها»): `mode` migrate («مهاجرت») while the source's
          * panel answers, rescue («نجات») when it does not. A job covers every shop's services on the source when it was
          * started (`upto_subscription_id`) — the active ones, those switched off by support with `include_disabled`, only
-         * `plan_ids`' when given — and is worked through past its cursor by whoever holds its lease, as a grant's part
-         * is. One open job (queued, running, paused) per source: `open_source_id` (generated) is unique; MySQL cannot
-         * cascade on the column it is computed from, so ServerService::delete() removes a server's jobs itself.
+         * `plan_ids`' when given — and is worked through past its cursor by whoever holds its lease; `carrying` is the
+         * service at the cursor from its claim until it is counted passed by or failed, so each is counted once. One open
+         * job (queued, running, paused) per source: `open_source_id` (generated) is unique; MySQL cannot cascade on the
+         * column it is computed from, so ServerService::delete() removes a server's jobs itself.
          *
          * `migration_failures` — each service a job could not move, and why. `migration_leftovers` — each client a move
          * left on a panel (a rescue's on the source's, one a panel did not say it deleted or made), a job's or a single
-         * move's (no `migration_id`), removed once that panel answers again (`removed_at`); it outlives its job, which a
-         * deleted server takes with it.
+         * move's (no `migration_id`), or a metered service's that a restore of its shop left out; removed once that panel
+         * answers again (`removed_at`); it outlives its job, which a deleted server takes with it.
          */
         'server_migrations' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
@@ -751,6 +870,7 @@ return [
             $table->string('status', 16);
             $table->unsignedBigInteger('upto_subscription_id')->default(0);
             $table->unsignedBigInteger('last_subscription_id')->default(0);
+            $table->unsignedBigInteger('carrying')->nullable();
             $table->unsignedInteger('total')->default(0);
             $table->unsignedInteger('moved')->default(0);
             $table->unsignedInteger('failed')->default(0);
@@ -925,10 +1045,17 @@ return [
             $table->unsignedInteger('max_uses')->nullable();
             $table->unsignedInteger('per_user')->nullable();
             $table->boolean('enabled')->default(true);
+            // A code of one customer's alone (`user_id`), or of anyone but one (`not_user_id`: the buyer whose gift for a
+            // friend it is); both null: anyone's. `gifted`: an order's gift made it (order_gifts.discount_code_id).
+            $table->foreignId('user_id')->nullable()->constrained('users')->cascadeOnDelete();
+            $table->foreignId('not_user_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->boolean('gifted')->default(false);
             $table->timestamps();
 
             // A code a customer types, found in their shop (its case aside: kept in upper case).
             $table->unique(['bot_id', 'code']);
+            // The codes list without the gifts' own, and those that ended, cleaned up.
+            $table->index(['bot_id', 'gifted', 'ends_at']);
         },
 
         'sales' => static function (Blueprint $table): void {
@@ -955,7 +1082,6 @@ return [
             $table->decimal('min_spent', 14, 2)->default(0);
             $table->unsignedTinyInteger('discount_percent')->default(0);
             $table->unsignedTinyInteger('cashback_percent')->default(0);
-            $table->unsignedInteger('sort')->default(0);
             $table->timestamps();
 
             $table->unique(['bot_id', 'name']);
@@ -998,6 +1124,53 @@ return [
             $table->index(['bot_id', 'enabled']);
         },
 
+        /*
+         * Gifts that come with a purchase or a renewal («هدیه همراه خرید»). `gift_offers` — one offer: the plans and
+         * categories it is for (both null: every plan, as a sale's), when it holds (a purchase, a renewal, one made at
+         * least `early_days` before the period in use ends; a first purchase only; its window), how many orders may take
+         * it (`max_uses`, `per_user`), and how its gifts go: all of them, one the customer picks, or one drawn by weight
+         * (`mode`). `gift_items` — what it gives: days, traffic (GB, or a percent of the plan's), devices, wallet credit
+         * (Toman, or a percent of what is paid up to `max_amount`), a free service (`plan_id`), or a discount code
+         * (Toman or percent up to `max_amount`, good for `code_days`, for the buyer or a friend of theirs). What an order
+         * was promised and given is its `order_gifts`.
+         */
+        'gift_offers' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->string('name', 64);
+            $table->string('mode', 8)->default('all');
+            $table->boolean('on_purchase')->default(true);
+            $table->boolean('on_renewal')->default(false);
+            $table->unsignedInteger('early_days')->nullable();
+            $table->json('plan_ids')->nullable();
+            $table->json('category_ids')->nullable();
+            $table->boolean('first_purchase_only')->default(false);
+            $table->timestamp('starts_at')->nullable();
+            $table->timestamp('ends_at')->nullable();
+            $table->unsignedInteger('max_uses')->nullable();
+            $table->unsignedInteger('per_user')->nullable();
+            $table->boolean('enabled')->default(true);
+            $table->timestamps();
+
+            // The offers a shop runs now, read with every plan shown.
+            $table->index(['bot_id', 'enabled']);
+        },
+
+        'gift_items' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('gift_offer_id')->constrained('gift_offers')->cascadeOnDelete();
+            $table->string('kind', 16);
+            $table->decimal('amount', 14, 2)->nullable();
+            $table->boolean('percent')->default(false);
+            $table->decimal('max_amount', 14, 2)->nullable();
+            $table->foreignId('plan_id')->nullable()->constrained('plans')->nullOnDelete();
+            $table->unsignedInteger('code_days')->nullable();
+            $table->boolean('code_for_friend')->default(false);
+            $table->unsignedInteger('weight')->default(1);
+            $table->unsignedInteger('sort')->default(0);
+            $table->timestamps();
+        },
+
         'orders' => static function (Blueprint $table): void {
             $table->bigIncrements('id');
             $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
@@ -1014,8 +1187,15 @@ return [
             $table->unsignedInteger('devices')->nullable();
             // A purchase's client name the buyer asked for (typed, or drawn at random); null for the shop's pattern.
             $table->string('client_name', 64)->nullable();
-            // How a renewal adds its package (Subscriptions\Enums\RenewalMethod); null for any other order.
+            // How a renewal adds its package (Subscriptions\Enums\RenewalMethod); null for any other order. The renewals
+            // ahead its checkout showed as replaced (`replaces_seen`, a JSON list of order ids; null: none shown): its
+            // delivery replaces only those.
             $table->string('renewal_method', 16)->nullable();
+            $table->text('replaces_seen')->nullable();
+            // A renewal's change as its delivery is about to send it to the panel (JSON: the terms, what it writes on the
+            // service and on itself, the orders it replaces): a delivery resumed after the panel took it records it as
+            // kept, never working it out again; null once delivered.
+            $table->text('sending')->nullable();
             // What a renewal gave its service — the term and traffic it added as delivered (signed: a reset that replaced
             // more than it gave gave less than nothing), its plan when it had none (one added by its link), a term when it
             // never ended, a quota when it was unlimited —, what its refund takes back; the term (in hours, and the
@@ -1029,6 +1209,8 @@ return [
             $table->integer('given_hours')->nullable();
             $table->bigInteger('given_bytes')->nullable();
             $table->boolean('gave_plan')->default(false);
+            // The plan a renewal onto another plan replaced (null: it changed none), which its refund puts back.
+            $table->unsignedBigInteger('plan_was')->nullable();
             $table->boolean('gave_term')->default(false);
             $table->boolean('gave_quota')->default(false);
             $table->unsignedInteger('term_was')->nullable();
@@ -1044,9 +1226,17 @@ return [
             $table->decimal('amount', 14, 2);
             // Which of the plan's prices it was made at (Orders\Enums\OrderPricing).
             $table->string('pricing', 16)->default('regular');
+            // The gifts its buyer picked where an offer lets them choose one (gift_items ids in order, "12,45"), as they were
+            // sent; null: none was. What it promises is its order_gifts, and `gifts_key` the key of that promise
+            // (GiftPromise::key(); null: nothing), which a request made again with its Idempotency-Key must have shown.
+            $table->string('gift_picks', 191)->nullable();
+            $table->string('gifts_key', 8)->nullable();
             // What came off its price (Orders\DTO\Quote): the total, the lines (source, words, Toman), and the code used.
             $table->decimal('discount_amount', 14, 2)->default(0);
             $table->json('discounts')->nullable();
+            // What it came to in currencies other than Toman where its price was written exactly in them (its plan's own
+            // currency and fixed prices, an extras list's or the builder's), after its discounts: code → decimal text.
+            $table->text('priced')->nullable();
             $table->foreignId('discount_code_id')->nullable()->constrained('discount_codes')->nullOnDelete();
             $table->text('notes')->nullable();
             $table->text('diagnosis')->nullable();
@@ -1054,9 +1244,15 @@ return [
             // decision keeps —, and their note; both null for an order the customer made.
             $table->string('created_by', 191)->nullable();
             $table->text('support_note')->nullable();
+            // Its place among its customer's purchases and months of usage in the order they were paid, taken under a lock on
+            // their row as it was paid (User::takePaidTurn()): of any two the smaller was paid first, whatever the clock said.
+            // Null for any other order, and one not paid.
+            $table->unsignedBigInteger('paid_turn')->nullable();
             $table->timestamp('fulfilled_at')->nullable();
-            // When a refund took back what a renewal or an extra gave its service: once.
+            // When a refund took back what a renewal or an extra gave its service: once — or a newer renewal replaced a
+            // renewal whose period had not begun (`replaced_by`: that order's id; its money stays with the shop).
             $table->timestamp('taken_back_at')->nullable();
+            $table->unsignedBigInteger('replaced_by')->nullable();
             // The share of it a prorated refund gave back when support deleted its service (Toman): null while none did. A
             // payment's full refund is refused once it is set, and no prorated refund counts the order again.
             $table->decimal('refunded_amount', 14, 2)->nullable();
@@ -1074,13 +1270,16 @@ return [
             // their page, the unpaid ones a website's checkout may leave open).
             $table->index(['user_id', 'bot_id', 'status']);
             $table->index('subscription_id');
+            // The orders a renewal replaced (the orders screen's «جایگزین سفارش #M»).
+            $table->index('replaced_by');
             // A plan's sales (the plans screen).
             $table->index(['plan_id', 'status']);
             // A shop's orders by status and type (the screen's tabs, its type filter and their counts, the dashboard's
-            // attention card) and by day (the dates, the dashboard): with the amount, what a list sold is summed from
-            // the index alone.
-            $table->index(['bot_id', 'status', 'type', 'amount']);
-            $table->index(['bot_id', 'created_at', 'status', 'amount']);
+            // attention card) and by day (the dates, the dashboard's orders but the months of usage charges), each with
+            // what an order kept (Order::keptAmount()): counted and summed from the index alone. Named short: Laravel's
+            // names pass MySQL's 64 after a long prefix.
+            $table->index(['bot_id', 'status', 'type', 'amount', 'refunded_amount'], 'orders_tally_index');
+            $table->index(['bot_id', 'created_at', 'status', 'type', 'amount', 'refunded_amount'], 'orders_day_index');
             // A code's uses — in all, and a customer's —, counted from the index (Discounts\Services\DiscountCodes).
             $table->index(['discount_code_id', 'user_id', 'status']);
             // What each customer of the shop spent (Order::spending() at Order::keptAmount()) summed from the index alone,
@@ -1088,6 +1287,52 @@ return [
             // the user_id index above and reads every order's row — seconds on a large shop with little memory. Named
             // short: Laravel's name passes MySQL's 64 after a long prefix.
             $table->index(['bot_id', 'user_id', 'status', 'type', 'amount', 'refunded_amount'], 'orders_spending_index');
+        },
+
+        /*
+         * What an order's gift offers promised it, fixed as it was made — an offer edited or deleted since changes none —,
+         * and what became of each (`status`: promised, due once its delivery begins, given, void, taken back;
+         * Rewards\Services\OrderGifts). A gift all or picked is a row of its own; a lucky box is one row whose `kind` is
+         * null until its draw, `options` (JSON) what it may give with their weights. `amount` is what it comes to: days,
+         * devices, Toman, or a code's percent or Toman; traffic is `bytes`. `worth` is what it cost the shop in Toman where
+         * that is known (wallet credit, a free service's price). `capped` and `first_only` are the offer's as it was
+         * promised. A free service is an order of its own (`gift_order_id`), a code its row (`discount_code_id`).
+         */
+        'order_gifts' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->foreignId('order_id')->constrained('orders')->cascadeOnDelete();
+            $table->foreignId('gift_offer_id')->nullable()->constrained('gift_offers')->nullOnDelete();
+            $table->foreignId('gift_item_id')->nullable()->constrained('gift_items')->nullOnDelete();
+            $table->string('offer_name', 64);
+            $table->string('mode', 8);
+            $table->string('kind', 16)->nullable();
+            $table->decimal('amount', 14, 2)->nullable();
+            $table->unsignedBigInteger('bytes')->nullable();
+            $table->boolean('percent')->default(false);
+            $table->decimal('max_amount', 14, 2)->nullable();
+            $table->foreignId('plan_id')->nullable()->constrained('plans')->nullOnDelete();
+            $table->string('plan_name', 191)->nullable();
+            $table->unsignedInteger('code_days')->nullable();
+            $table->boolean('code_for_friend')->default(false);
+            $table->json('options')->nullable();
+            $table->boolean('capped')->default(false);
+            $table->boolean('first_only')->default(false);
+            $table->decimal('worth', 14, 2)->nullable();
+            $table->string('status', 16)->default('promised');
+            $table->string('reason', 24)->nullable();
+            $table->foreignId('gift_order_id')->nullable()->constrained('orders')->nullOnDelete();
+            $table->foreignId('discount_code_id')->nullable()->constrained('discount_codes')->nullOnDelete();
+            $table->timestamp('given_at')->nullable();
+            // When its giving last failed: the task that gives what is still due waits longer each time.
+            $table->timestamp('tried_at')->nullable();
+            $table->timestamps();
+
+            // An offer's orders, counted for its caps.
+            $table->index(['gift_offer_id', 'order_id']);
+            // What is still due, over every shop; and a shop's gifts by day (the report and its list).
+            $table->index(['status', 'id']);
+            $table->index(['bot_id', 'status', 'given_at']);
         },
 
         /*
@@ -1107,11 +1352,15 @@ return [
             $table->foreignId('redeemed_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamp('redeemed_at')->nullable();
             $table->foreignId('order_id')->nullable()->constrained('orders')->nullOnDelete();
+            // The Idempotency-Key of the request that made its batch, on every code of it; null without one.
+            $table->string('request_key', 64)->nullable();
             $table->timestamps();
 
             $table->unique(['bot_id', 'code']);
             // A batch's codes, the newest first (the panel's list).
             $table->index(['bot_id', 'batch']);
+            // The codes a request made, for the same request sent again (GiftCodes::make()).
+            $table->index(['bot_id', 'request_key']);
         },
 
         'wheel_spins' => static function (Blueprint $table): void {
@@ -1143,6 +1392,30 @@ return [
             $table->timestamp('created_at')->nullable();
 
             $table->index(['user_id', 'bot_id']);
+        },
+
+        // «پرداخت به ازای مصرف»: one line a wallet charge of a metered service — its bytes, Toman, the price per GB it was
+        // charged at, the wallet line that took it and (an agent's shop) the bytes drawn from the agent's traffic —, gathered
+        // into the customer's month's `usage` order once that month is over (`order_id`, null until then).
+        'usage_charges' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->foreignId('bot_id')->default(1)->constrained('bots')->restrictOnDelete();
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->foreignId('subscription_id')->nullable()->constrained('subscriptions')->nullOnDelete();
+            $table->foreignId('server_id')->nullable()->constrained('servers')->nullOnDelete();
+            $table->unsignedBigInteger('bytes');
+            $table->decimal('amount', 14, 2);
+            $table->decimal('gb_price', 14, 2);
+            $table->foreignId('wallet_transaction_id')->nullable()->constrained('wallet_transactions')->nullOnDelete();
+            $table->unsignedBigInteger('pool_bytes')->default(0);
+            $table->foreignId('order_id')->nullable()->constrained('orders')->nullOnDelete();
+            $table->timestamp('created_at')->nullable();
+
+            $table->index(['bot_id', 'created_at']);
+            // A shop's charges not yet gathered into a month's order (order_id null), oldest first: the rollup's probe.
+            $table->index(['bot_id', 'order_id', 'created_at']);
+            $table->index(['subscription_id', 'order_id']);
+            $table->index(['user_id', 'order_id', 'created_at']);
         },
 
         'lottery_draws' => static function (Blueprint $table): void {
@@ -1194,6 +1467,14 @@ return [
             $table->foreignId('card_id')->nullable()->constrained('payment_cards')->restrictOnDelete();
             $table->string('status', 16)->default('pending');
             $table->decimal('amount', 14, 2);
+            // The currency its gateway was asked in when not Toman (NOWPayments' USD), what it was asked in it, and the
+            // Toman per unit behind it (the payment rate, or the one the order's exact price in it comes to); `amount` stays Toman.
+            $table->string('currency', 8)->nullable();
+            $table->string('currency_amount', 32)->nullable();
+            $table->string('currency_rate', 32)->nullable();
+            // What it was worth in Toman (Payment::worth(): its foreign sum at its rate, never above `amount`) — what money it
+            // brings back and what the shop's takings count; null for a Toman payment (worth its `amount`).
+            $table->decimal('worth', 14, 2)->nullable();
             $table->string('reference', 191)->nullable();
             // An online gateway's invoice (GatewayKind::Online): the page the customer pays on, until when it takes money
             // there, the gateway's own details of it, and when the shop last asked the gateway about it.
@@ -1203,6 +1484,9 @@ return [
             $table->timestamp('checked_at')->nullable();
             $table->string('receipt_file_id', 255)->nullable();
             $table->string('receipt_path', 255)->nullable();
+            // The receipt picture's fingerprint (a SHA-256 in hex): the same picture sent for two payments of the shop has
+            // the same one. Null for no receipt, or one kept before it was.
+            $table->string('receipt_digest', 64)->nullable();
             $table->string('receipt_name', 255)->nullable();
             $table->string('receipt_note', 1024)->nullable();
             $table->integer('receipt_message_id')->nullable();
@@ -1213,12 +1497,16 @@ return [
             $table->timestamps();
 
             // A shop's payments by status — the screen's tabs, the receipts waiting for review — and its takings by day (the
-            // dashboard's revenue: the method, the amount and the order — whether a refund was a top-up's — read from the
-            // index alone, no row read; its own name, the columns' would pass MySQL's 64 characters); its payments by the
-            // day they were made (the screen's dates, with what the list took in); a method's payments, counted from the index.
-            $table->index(['bot_id', 'status', 'paid_at', 'payment_method_id', 'amount', 'order_id'], 'payments_takings_index');
-            $table->index(['bot_id', 'created_at', 'status', 'amount']);
+            // dashboard's revenue, the daily report: the method, what it brought in — Payment::takings() — and the order,
+            // whether a refund was a top-up's); its payments by the day they were made (the screen's dates), with their
+            // takings: both summed from the index alone. Named short: the columns' names would pass MySQL's 64.
+            $table->index(['bot_id', 'status', 'paid_at', 'payment_method_id', 'amount', 'worth', 'order_id'], 'payments_worth_index');
+            $table->index(['bot_id', 'created_at', 'status', 'amount', 'worth'], 'payments_day_index');
+            // A method's payments, counted from the index; and the one its gateway's webhook names, by its reference.
             $table->index(['payment_method_id', 'bot_id']);
+            $table->index(['payment_method_id', 'reference']);
+            // The shop's payments a receipt picture was sent for.
+            $table->index(['bot_id', 'receipt_digest']);
             // What a card took in today (its daily cap), summed from the index alone; a card's payments, counted from it —
             // both read without the shop's `bot_id` filter (PaymentCards): a card's payments are its shop's.
             $table->index(['card_id', 'created_at', 'status', 'amount']);
@@ -1319,7 +1607,8 @@ return [
             $table->string('request_key', 64)->nullable();
             $table->timestamp('created_at')->nullable();
 
-            $table->index(['bot_id', 'id']);
+            // A bot's balance off the index alone, as a wallet's: the charge that locks its last line locks that line only.
+            $table->index(['bot_id', 'id', 'balance_after'], 'traffic_transactions_balance_index');
             $table->index('order_id');
             // A key answered by the one line it wrote (TrafficPool::adjust()).
             $table->unique(['bot_id', 'request_key']);
@@ -1574,6 +1863,10 @@ return [
             $table->integer('blocked')->default(0);
             $table->integer('failed')->default(0);
             $table->unsignedBigInteger('last_user_id')->default(0);
+            // The customer claimed and not counted yet: still the cursor's when a run is taken over, its worker died at them.
+            $table->unsignedBigInteger('sending_to')->nullable();
+            // Of `failed`, the customers a worker died at: whether the message reached them nobody knows.
+            $table->unsignedInteger('interrupted')->default(0);
             $table->integer('progress_message_id')->nullable();
             $table->string('lease_token', 32)->nullable();
             $table->timestamp('leased_until')->nullable();
@@ -1750,6 +2043,55 @@ return [
             // A report's problems by reason, and by kind.
             $table->index(['import_id', 'reason']);
             $table->index(['import_id', 'kind']);
+        },
+
+        /*
+         * «نرخ ارز» (Rates): the installation's one set of exchange rates, the owner's, in Toman per unit — kept as text
+         * in the decimals' own form ("295699", "13828245455.12345678"), never a float: SQLite keeps a decimal column's
+         * value as one, and a rate is compared, accepted and shown exactly as read.
+         *
+         * `exchange_rates` — a row a currency (Rates\Enums\Currency): its `live_rate`, the last good read of its
+         * sources (`source`, at `fetched_at`; `source_time` when the source dated it), and its `pricing_rate`, what every
+         * price in it comes to Toman at (moved to the live rate only past the owner's threshold, at `priced_at`) — both
+         * before the owner's markup. `status` is where it stands (RateStatus: missing, waiting, fresh, held); a rate the
+         * spike guard holds, or a first rate waiting for the owner, is `held_rate` (from `held_source`, read at
+         * `held_at`: when it was read, or priced if earlier). `last_error` is why the last run read nothing new;
+         * `held_alerted` and `stale_alerted` keep each alert to the report group to once an episode, and
+         * `held_alerted_at` a hold's to once in a few hours, however it flaps (RateUpdater::ALERT_COOLDOWN_HOURS).
+         *
+         * `exchange_rate_history` — what each run changed (`event`: live, pricing, held, waiting, accepted, manual),
+         * kept a few days (RateUpdater::HISTORY_DAYS): the spike guard reads the rate a window began at from it.
+         */
+        'exchange_rates' => static function (Blueprint $table): void {
+            $table->string('currency', 8)->primary();
+            $table->string('live_rate', 32)->nullable();
+            $table->string('pricing_rate', 32)->nullable();
+            $table->string('source', 32)->nullable();
+            $table->timestamp('fetched_at')->nullable();
+            $table->timestamp('source_time')->nullable();
+            $table->timestamp('priced_at')->nullable();
+            $table->string('status', 16)->default('missing');
+            $table->string('held_rate', 32)->nullable();
+            $table->string('held_source', 32)->nullable();
+            $table->timestamp('held_at')->nullable();
+            $table->string('last_error', 500)->nullable();
+            $table->boolean('held_alerted')->default(false);
+            $table->timestamp('held_alerted_at')->nullable();
+            $table->boolean('stale_alerted')->default(false);
+            $table->timestamp('updated_at')->nullable();
+        },
+
+        'exchange_rate_history' => static function (Blueprint $table): void {
+            $table->bigIncrements('id');
+            $table->string('currency', 8);
+            $table->string('event', 16);
+            $table->string('rate', 32);
+            $table->string('source', 32)->nullable();
+            $table->timestamp('created_at')->nullable();
+
+            // A currency's changes in order; the oldest pruned.
+            $table->index(['currency', 'created_at']);
+            $table->index('created_at');
         },
     ],
 

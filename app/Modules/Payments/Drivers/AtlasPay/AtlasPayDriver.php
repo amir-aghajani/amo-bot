@@ -11,6 +11,7 @@ use App\Core\Forms\Form;
 use App\Core\Security\Encrypter;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use GuzzleHttp\ClientInterface;
 
@@ -21,6 +22,8 @@ use GuzzleHttp\ClientInterface;
  */
 final class AtlasPayDriver implements GatewayDriver
 {
+    use InToman;
+
     public function __construct(
         private readonly ClientInterface $http,
         private readonly Encrypter $encrypter,
@@ -42,7 +45,7 @@ final class AtlasPayDriver implements GatewayDriver
                     'api_key',
                     'api_key',
                     '',
-                    pattern: '/^[\x21-\x7e]{8,255}$/',
+                    pattern: '/^[\x21-\x7e]{8,255}$/D',
                     mismatch: 'کلید API را همان‌طور که اطلس‌پی داده است کپی کنید؛ فاصله و حروف فارسی ندارد.',
                     missing: 'کلید API اطلس‌پی را وارد کنید.',
                     spec: new FieldSpec('کلید API', hint: 'کلید اختصاصی فروشگاه شما در اطلس‌پی. فقط فروشگاه آن را دارد و رمزنگاری‌شده نگه داشته می‌شود.', ltr: true),

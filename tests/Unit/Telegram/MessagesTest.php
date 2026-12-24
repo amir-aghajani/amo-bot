@@ -6,13 +6,15 @@ namespace Tests\Unit\Telegram;
 
 use App\Modules\Telegram\Messages;
 use App\Support\Persian;
+use App\Support\Prices\PriceCurrency;
+use App\Support\Prices\PriceStyle;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * How the bot words traffic, terms (in days, hours or both), when a service ends, shares, gifts,
+ * How the bot words traffic, terms (in days, hours or both), when a service ends, shares, gifts, money about to move,
  * placeholders and row numbers in Persian sentences.
  */
 final class MessagesTest extends TestCase
@@ -104,6 +106,24 @@ final class MessagesTest extends TestCase
         self::assertSame(['۰ تومان', '۰ تومان'], [Messages::balance('-0.40'), Messages::balance('-0.49')], 'under half a Toman: no debt of nothing');
         self::assertSame('۱ تومان بدهی', Messages::balance('-0.50'), 'rounded as the amount shows');
         self::assertSame([false, false, true], [Messages::isDebt('0.00'), Messages::isDebt('-0.49'), Messages::isDebt('-0.50')]);
+    }
+
+    public function testAnAgentsTrafficBelowZeroReadsAsADebtButNeverADebtOfNothing(): void
+    {
+        self::assertSame('۱۲ گیگابایت', Messages::trafficBalance(12 * Traffic::GIGABYTE));
+        self::assertSame('۲٫۵ گیگابایت بدهی', Messages::trafficBalance(-5 * Traffic::GIGABYTE / 2), 'used past it by pay-as-you-go services: never a bare minus, nor nothing');
+        self::assertSame('۵۱۲ مگابایت بدهی', Messages::trafficBalance(-512 * Traffic::MEGABYTE));
+        self::assertSame([Messages::bytes(0), Messages::bytes(0)], [Messages::trafficBalance(0), Messages::trafficBalance(-100)], 'a debt that reads as nothing is none');
+        self::assertSame(Messages::bytes(7 * Traffic::GIGABYTE), Messages::trafficBalance(7 * Traffic::GIGABYTE), 'above zero as traffic always reads');
+    }
+
+    public function testMoneyAboutToMoveShowsTheFullTomanBesideAStyleThatDoesNotShowIt(): void
+    {
+        self::assertSame('۸۸۰٬۰۰۰ تومان', Messages::moved(880000, PriceStyle::canonical()));
+        self::assertSame('۸۸۰٬۰۰۰ تومان', Messages::moved(880000, new PriceStyle(PriceCurrency::Rial, 1, 'تومان')), 'Rial with its one zero dropped under «تومان»: full Toman already, said once');
+        self::assertSame('۸۸۰٬۰۰۰ هزار تومان (۸۸۰٬۰۰۰ تومان)', Messages::moved(880000, new PriceStyle(PriceCurrency::Toman, 0, 'هزار تومان')), 'no zero dropped, yet the unit says thousands: the full Toman beside it');
+        self::assertSame('۸۸۰ ت (۸۸۰٬۰۰۰ تومان)', Messages::moved(880000, new PriceStyle(PriceCurrency::Toman, 3, 'ت')));
+        self::assertSame('۸٬۸۰۰٬۰۰۰ ریال (۸۸۰٬۰۰۰ تومان)', Messages::moved(880000, new PriceStyle(PriceCurrency::Rial, 0, 'ریال')));
     }
 
     public function testFillFillsEachVariableAndNeverReadsAValueAgain(): void

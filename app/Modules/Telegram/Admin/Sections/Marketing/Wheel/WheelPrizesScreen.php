@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -34,6 +35,9 @@ final class WheelPrizesScreen extends ListScreen
 
     /** What a slice switched on but never drawn says in place of its chance: a free service whose plan is gone. */
     private const PLAN_GONE = 'پلنش حذف شده';
+
+    /** The same where the plan is there but hidden from the shop's sale since it was picked. */
+    private const PLAN_HIDDEN = 'پلنش از فروش پنهان شده';
 
     /** The program in a paragraph: the panel's ⓘ. */
     private const PROGRAM = 'مشتری در ربات دکمه «گردونه شانس» را می‌زند و گردونه را می‌چرخاند؛ پیام چند بار جابه‌جا می‌شود و روی یکی از جایزه‌ها می‌ایستد. جایزه همان لحظه داده می‌شود: شارژ کیف پول، حجم یا زمان روی سرویس فعال او، یا یک سرویس رایگان. هر مشتری بعد از هر چرخش باید تا نوبت بعدی صبر کند؛ اگر جایزه‌ای همان لحظه داده نشود، هزینه چرخش برمی‌گردد و آن چرخش حساب نمی‌شود.' . "\n\n"
@@ -127,11 +131,11 @@ final class WheelPrizesScreen extends ListScreen
         $chance = self::chance($row, $this->prizes);
         $odds = match (true) {
             $chance !== null => 'شانس ' . Fmt::percent($chance),
-            $enabled => self::PLAN_GONE,
+            $enabled => Json::on($row, 'plan_hidden') ? self::PLAN_HIDDEN : self::PLAN_GONE,
             default => 'غیرفعال',
         };
 
-        return Button::to(Marketing::dot($enabled) . ' ' . (string) ($row['label'] ?? '') . ' · ' . $odds, WheelPrizeScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        return Button::to(Marketing::dot($enabled) . ' ' . Fmt::name((string) ($row['label'] ?? '')) . ' · ' . $odds, WheelPrizeScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -165,18 +169,18 @@ final class WheelPrizesScreen extends ListScreen
      */
     public static function notice(Admin $admin, bool $on): ?array
     {
-        return Links::menuNotice($admin, $on, 'wheel', Marketing::WHEEL, 'چرخاندن گردونه در ربات');
+        return Links::menuNotice($admin, $on, 'wheel', Marketing::WHEEL, 'در ربات گردونه را بچرخانند');
     }
 
     /**
-     * Whether the wheel may land on a slice: switched on, and — a free service — its plan still there (a slice whose plan
-     * was deleted is never drawn; its share goes to the rest).
+     * Whether the wheel may land on a slice: switched on, and — a free service — its plan still there and not hidden from
+     * the shop's sale (else it is never drawn; its share goes to the rest).
      *
      * @param array<string, mixed> $prize
      */
     private static function drawn(array $prize): bool
     {
-        return (bool) ($prize['enabled'] ?? false) && (($prize['kind'] ?? null) !== 'plan' || is_array($prize['plan'] ?? null));
+        return (bool) ($prize['enabled'] ?? false) && (($prize['kind'] ?? null) !== 'plan' || (is_array($prize['plan'] ?? null) && !Json::on($prize, 'plan_hidden')));
     }
 
     /**

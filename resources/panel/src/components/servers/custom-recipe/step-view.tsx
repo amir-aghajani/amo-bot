@@ -1,19 +1,6 @@
-import { CODE_FACE } from '@/components/servers/custom-recipe/parts'
+import { CodeBlock } from '@/components/servers/custom-recipe/parts'
 import type { CustomPanelStep } from '@/lib/api-types'
 import { answerShown, maskedRead } from '@/lib/custom-panel/trial'
-import { cn } from '@/lib/utils'
-
-/** A block of code-like text: left to right, kept as written, scrolled within its height rather than stretching the page. */
-function CodeBlock({ label, children }: { label: string; children: string }) {
-  return (
-    <div className="grid gap-1">
-      <span className="text-caption text-muted-foreground">{label}</span>
-      <pre dir="ltr" className={cn(CODE_FACE, 'max-h-64 overflow-auto rounded-lg border border-border bg-fill/40 px-3 py-2 text-start text-caption leading-relaxed break-all whitespace-pre-wrap')}>
-        {children}
-      </pre>
-    </div>
-  )
-}
 
 /**
  * One step's request and answer as the panel saw them — the method and address, the headers, the body; the answer's

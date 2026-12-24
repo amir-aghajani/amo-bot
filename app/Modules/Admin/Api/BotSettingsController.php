@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
-use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Subscriptions\DTO\ClientNamePattern;
@@ -23,12 +22,13 @@ final class BotSettingsController extends ApiController
         private readonly QrBackground $background,
     ) {}
 
-    /** GET /bot/settings — with the variables a client name pattern may hold, for «نام کاربری سرویس»'s hint and example */
+    /** GET /bot/settings — with a client name pattern's defaults and the variables it may hold, for «نام کاربری سرویس»'s hint and example */
     public function index(Request $request, Response $response): Response
     {
         return $this->json($response, [
             'settings' => $this->settings->present(),
             'qr_background' => $this->background->describe(),
+            'name_defaults' => ['name_pattern' => ClientNamePattern::DEFAULT, 'test_name_pattern' => ClientNamePattern::TEST_DEFAULT],
             'name_variables' => ClientNamePattern::variables(now()),
         ]);
     }
@@ -44,7 +44,7 @@ final class BotSettingsController extends ApiController
     /** POST /bot/qr-background — multipart, `file`: the new background */
     public function uploadBackground(Request $request, Response $response): Response
     {
-        $this->background->store($this->uploadedFile($request) ?? throw ValidationException::on('file', 'تصویری انتخاب نشده است.'));
+        $this->background->store($this->uploadedPicture($request));
 
         return $this->json($response, ['qr_background' => $this->background->describe()]);
     }

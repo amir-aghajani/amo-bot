@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports\Core;
 
-use App\Core\Exceptions\ValidationException;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportStage;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 
 /**
@@ -22,12 +21,7 @@ final class ReadBeforeTest extends ImportTestCase
     {
         $import = $this->readBefore($this->reviewed());
 
-        try {
-            $this->imports()->start($import);
-            self::fail('started an import read by an earlier version');
-        } catch (ValidationException $e) {
-            self::assertSame(['import' => [ImportRefusedException::READ_BEFORE]], $e->errors());
-        }
+        self::assertSame(['import' => [ImportRefusals::READ_BEFORE]], $this->refusedWith(fn() => $this->imports()->start($import)));
         self::assertSame(ImportPhase::Review, $import->refresh()->phase);
 
         $counts = $this->imports()->present($import)['survey']['counts'];
@@ -42,7 +36,7 @@ final class ReadBeforeTest extends ImportTestCase
         $this->step($import, Budget::unlimited());
 
         $import->refresh();
-        self::assertSame([ImportPhase::Failed, ImportRefusedException::READ_BEFORE], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, ImportRefusals::READ_BEFORE], [$import->phase, $import->error]);
     }
 
     /** Still reading across the update — its staged rows an earlier version's, secrets as they were —: it stops so too. */
@@ -54,7 +48,7 @@ final class ReadBeforeTest extends ImportTestCase
         $this->step($import, Budget::unlimited());
 
         $import->refresh();
-        self::assertSame([ImportPhase::Failed, ImportRefusedException::READ_BEFORE], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, ImportRefusals::READ_BEFORE], [$import->phase, $import->error]);
     }
 
     /** The import as an earlier version left it: its survey's counts without the kinds this version added. */

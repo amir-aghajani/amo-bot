@@ -9,8 +9,9 @@ use App\Core\Support\Files;
 /**
  * Swaps the app's top-level paths (app/, vendor/, public/, the root .htaccess…) for a release's, and back. A folder is
  * renamed (instant on one file system) aside into previous/; a file is copied aside and replaced in one rename, so it is
- * never missing. Both directions read each path's state off the disk, so a crash at any point is finished or taken back
- * by whichever code runs next. cPanel's own blocks in the .htaccess files (the PHP version) are carried into the
+ * never missing. Both directions read each path's state off the disk, so a crash between them is finished or taken back
+ * later — one that leaves some paths swapped and some not by public/index.php (CutInstall), since such a mix may run no
+ * update screen. cPanel's own blocks in the .htaccess files (the PHP version) are carried into the
  * release's — without them the shop could wake up on another PHP.
  */
 final class AppFolders

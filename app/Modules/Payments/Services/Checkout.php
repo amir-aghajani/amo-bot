@@ -27,6 +27,7 @@ use App\Modules\Payments\Exceptions\ReceiptInReviewException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Users\Contracts\UnpaidUsage;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 
@@ -49,11 +50,14 @@ final class Checkout
         private readonly PaymentMethods $methods,
         private readonly ReceiptsInReview $inReview,
         private readonly OnlinePayments $online,
+        private readonly UnpaidUsage $usage,
     ) {}
 
     /**
      * What the wallet lacks to pay `$price` (an agent's credit counting) — what a top-up must bring, a debt included: a
-     * top-up pays it off first —; null when it can, and for any other method.
+     * top-up pays it off first —; null when it can, and for any other method. Asked as the wallet is about to pay, before
+     * anything is ordered: what its customer's «پرداخت به ازای مصرف» services used is charged first (UnpaidUsage), in
+     * transactions of its own — so never asked inside one that holds the customer's row.
      */
     public function shortfall(User $user, PaymentMethod $method, string $price): ?Shortfall
     {
@@ -61,6 +65,7 @@ final class Checkout
         if (!$method->isWallet() || !Money::isPositive($price)) {
             return null;
         }
+        $this->usage->charge($user);
         $balance = $user->balance();
         $spendable = Money::add($balance, $user->credit());
         if (Money::compare($spendable, $price) >= 0) {
@@ -78,7 +83,7 @@ final class Checkout
      *   allow(), with the customer's own open payment shown again) —: refused, nothing ordered; and should the payment
      *   find no card after all, the order this request made is cancelled at once and its key forgotten (withdraw());
      * - a card payment while another receipt of the customer's is in review (ReceiptsInReview): refused, nothing ordered;
-     * - a short wallet: nothing is ordered;
+     * - a short wallet, once the usage it owes is charged (shortfall()): nothing is ordered;
      * - `$guard`, the caller's own hold (the bot: a checkout's wallet pays once), may close the checkout;
      * - an order paid or closed elsewhere at the same moment is `closed` — or, with a key, the other request's result;
      * - an order with an online payment held for support (OnlinePayments::isHeld()) is refused, whatever the method;
@@ -105,11 +110,10 @@ final class Checkout
     {
         $request = $key === null ? null : new OrderKey($key, $method->id);
         $order = $request === null ? null : $this->keyedOrder($user, $request, $open);
-        if ($order !== null && !self::payable($order)) {
-            return $this->standing($order, madeAgain: true);
-        }
-
         if ($order !== null) {
+            if (!self::payable($order)) {
+                return $this->standing($order, madeAgain: true);
+            }
             self::refuseHeld($order);
         }
 
@@ -149,7 +153,8 @@ final class Checkout
             // No card took it after all — the last room went in the same moment, or the open payment that let the method
             // in was another order's: what this request opened goes with the refusal.
             if ($opening && $order !== null) {
-                $this->withdraw($order, $request, $e->getMessage());
+                // Kept on the order in full Toman: the message itself is worded for the customer.
+                $this->withdraw($order, $request, $e->kept());
             }
 
             throw $e;
@@ -171,11 +176,14 @@ final class Checkout
         }
 
         // Settled on the spot (the wallet): the order as it ended — or, the gateway having said no (the wallet spent, an
-        // online gateway that would not open it), still open.
+        // online gateway that would not open it), still open. A renewal its delivery would not replace a renewal ahead by
+        // (one its checkout did not show), or an order the shop's own rule refused at its delivery, is cancelled, its money
+        // back in the wallet: answered as its replay answers.
         $order->refresh();
 
         return match (true) {
             $payment->status === PaymentStatus::Failed => CheckoutResult::refused($order, $payment),
+            $order->status === OrderStatus::Cancelled => CheckoutResult::cancelled($order),
             in_array($order->status, [OrderStatus::Fulfilled, OrderStatus::Failed], true) => CheckoutResult::settled($order),
             default => CheckoutResult::processing($order),
         };
@@ -254,7 +262,7 @@ final class Checkout
         return match ($order->status) {
             OrderStatus::Fulfilled, OrderStatus::Failed, OrderStatus::Refunded => CheckoutResult::settled($order),
             OrderStatus::Paid, OrderStatus::Processing => CheckoutResult::processing($order),
-            OrderStatus::Cancelled => $madeAgain ? CheckoutResult::cancelled() : CheckoutResult::closed(),
+            OrderStatus::Cancelled => $madeAgain ? CheckoutResult::cancelled($order) : CheckoutResult::closed($order),
             OrderStatus::Pending => $this->awaiting($order),
         };
     }

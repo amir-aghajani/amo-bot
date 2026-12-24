@@ -40,4 +40,17 @@ final readonly class Package
     {
         return new self($days * self::HOURS_A_DAY, Traffic::bytesOfGb($gb), $ipLimit);
     }
+
+    /**
+     * The package with days, traffic and devices more — an order's gifts —: each left as it is where the
+     * package has no limit of it (0), which more would turn into one.
+     */
+    public function plus(int $days, int $bytes, int $devices): self
+    {
+        return new self(
+            $this->hours === 0 ? 0 : $this->hours + $days * self::HOURS_A_DAY,
+            $this->bytes === 0 ? 0 : $this->bytes + $bytes,
+            $this->ipLimit === 0 ? 0 : $this->ipLimit + $devices,
+        );
+    }
 }

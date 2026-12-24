@@ -116,7 +116,7 @@ final class NewcomersTest extends ImportTestCase
         $server = $this->sellingServer();
         $plan = $this->plan([], $server);
         $this->referralProgram(overrides: ['referral_reward_every' => 2, 'referral_reward_plan_id' => $plan->id]);
-        $this->migrator->customers = [new ImportedCustomer('r', 3001), new ImportedCustomer('f', 3002, referrerKey: 'r', boughtBefore: true), new ImportedCustomer('g', 3003, referrerKey: 'r')];
+        $this->migrator->customers = [new ImportedCustomer('r', 3001), new ImportedCustomer('f', 3002, referrerKey: 'r', boughtBefore: true), new ImportedCustomer('g', 3003, referrerKey: 'r'), new ImportedCustomer('h', 3004, referrerKey: 'r')];
         $this->importAll();
 
         $this->buy(User::query()->where('telegram_id', 3002)->sole(), $plan, $server);
@@ -124,5 +124,8 @@ final class NewcomersTest extends ImportTestCase
         $this->buy(User::query()->where('telegram_id', 3003)->sole(), $plan, $server);
 
         self::assertSame(0, ReferralReward::query()->count(), 'one referral\'s first purchase counted, not two: the one who bought there is not');
+
+        $this->buy(User::query()->where('telegram_id', 3004)->sole(), $plan, $server);
+        self::assertSame(1, ReferralReward::query()->count(), 'the second who never bought there makes the two');
     }
 }

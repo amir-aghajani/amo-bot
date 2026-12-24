@@ -26,9 +26,6 @@ final class HiddifyApiException extends PanelApiException
     /** The conflict's status, which the shop reads as a name taken (ProvisioningService::named()): the next is tried. */
     private const CONFLICT = 409;
 
-    /** Whether the call was a write: anything but a GET. */
-    private readonly bool $write;
-
     public function __construct(
         string $method,
         string $path,
@@ -40,8 +37,7 @@ final class HiddifyApiException extends PanelApiException
         /** Every call fails so: the server is left alone a while. */
         private readonly bool $broken = false,
     ) {
-        parent::__construct(self::callFailed('Hiddify', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
-        $this->write = $method !== 'GET';
+        parent::__construct(self::callFailed('Hiddify', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /** A panel older than the shop drives, by the version it reports. */
@@ -71,12 +67,9 @@ final class HiddifyApiException extends PanelApiException
         return parent::hidesAnothersClient() && !$this->broken;
     }
 
-    /**
-     * A 5xx on a write may be Hiddify's error after its database took the write: asked about before it is done again. A
-     * duplicate key was the database refusing it.
-     */
-    public function mayHaveBeenDone(): bool
+    /** A 5xx on a write as any panel's — but a duplicate key was the database refusing it. */
+    protected function leavesWriteOpen(): bool
     {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500 && !$this->clash));
+        return !$this->clash && parent::leavesWriteOpen();
     }
 }

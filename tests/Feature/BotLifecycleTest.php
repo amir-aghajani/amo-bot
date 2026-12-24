@@ -63,7 +63,7 @@ final class BotLifecycleTest extends DatabaseTestCase
 
         $secret = $this->file->get('TELEGRAM_WEBHOOK_SECRET');
         self::assertNotNull($secret);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{48}$/', $secret);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{48}\z/', $secret);
         self::assertSame("https://shop.example/panel/webhooks/telegram/{$secret}", $url);
         self::assertSame($secret, $this->telegram()->params(0)['secret_token']);
     }

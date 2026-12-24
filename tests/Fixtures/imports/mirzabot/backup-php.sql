@@ -138,7 +138,7 @@ INSERT INTO `config` (`scope`,`name`,`value`) VALUES
 ('setting','cron_status','{\"day\":true,\"volume\":true,\"remove\":true,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}'),
 ('setting','daywarn','3'),
 ('setting','get_number','onAuthenticationphone'),
-('setting','id_support','mirza_support'),
+('setting','id_support','mirzashop_help'),
 ('setting','iran_number','onAuthenticationiran'),
 ('setting','removedayc','2'),
 ('setting','roll_Status','rolleon'),
@@ -454,7 +454,7 @@ CREATE TABLE `support_message` (
   `time` varchar(200) NOT NULL,
   `status` enum('Answered','Pending','Unseen','Customerresponse','close') NOT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=6DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `support_message` (`id`,`Tracking`,`idsupport`,`iduser`,`name_departman`,`text`,`result`,`time`,`status`) VALUES
 ('1','48213','1000000001','5012345671','☎️ بخش عمومی','سلام، سرویس وصل نمیشه','سلام، لطفا دوباره امتحان کنید','2024/11/03 05:43:20','Answered'),

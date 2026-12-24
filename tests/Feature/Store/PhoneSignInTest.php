@@ -17,6 +17,7 @@ use App\Modules\Accounts\Services\PhoneSignIn;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Models\Bot;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Modules\Store\Models\Website;
 use App\Modules\Telegram\Models\ReportMessage;
@@ -26,7 +27,9 @@ use App\Support\Mobile;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Factory\StreamFactory;
 use Tests\Fakes\RecordingSmsSender;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTurnstile;
@@ -66,7 +69,7 @@ final class PhoneSignInTest extends HttpTestCase
 
         self::assertSame([202, ['sent' => true, 'expires_in' => PhoneSignIn::CODE_SECONDS, 'resend_in' => SignInThrottle::CODE_EVERY_SECONDS]], [$sent->getStatusCode(), $this->decode($sent)]);
         $code = (string) $this->sms->lastCodeTo(self::PHONE);
-        self::assertMatchesRegularExpression('/^\d{6}$/', $code, 'six digits, to the number in E.164');
+        self::assertMatchesRegularExpression('/^\d{6}\z/', $code, 'six digits, to the number in E.164');
         self::assertStringNotContainsString($code, (string) AuthChallenge::query()->sole()->secret_hash, 'the code is kept nowhere as it is');
 
         $signedIn = $this->verify(Persian::digits($code), '9121234567');
@@ -162,6 +165,32 @@ final class PhoneSignInTest extends HttpTestCase
         self::assertSame(0, User::query()->count());
     }
 
+    /** Six digits open what they were texted for: that number, in that shop, for a sign-in. */
+    public function testACodeOpensNoOtherNumberShopOrPurpose(): void
+    {
+        $this->sms(forAgents: true);
+        $agentsSite = CurrentBot::run($this->agentBot(), fn(): Website => $this->website(['phone_login' => true]));
+        $victim = $this->customer(['phone' => '+989351234567']);
+        $this->start();
+        $this->start('09351234567');
+        $code = (string) $this->sms->lastCodeTo(self::PHONE);
+
+        if ($code !== $this->sms->lastCodeTo('+989351234567')) {
+            $this->assertWrongCode($this->verify($code, '09351234567'), "another customer's number");
+        }
+        $this->assertWrongCode($this->postJson($this->storeApi($agentsSite, '/auth/phone/verify'), ['phone' => self::PHONE, 'code' => $code]), "in an agent's shop");
+
+        // A code texted to a signed-in customer adding the number to their account signs nobody in.
+        Carbon::setTestNow(now()->addSeconds(PhoneSignIn::CODE_SECONDS + 1));
+        $this->bearer($this->customerSession($this->webCustomer()));
+        self::assertSame(202, $this->postJson($this->storeApi($this->website, '/me/identities/phone'), ['phone' => self::PHONE])->getStatusCode());
+        $this->bearer(null);
+        $this->assertWrongCode($this->verify((string) $this->sms->lastCodeTo(self::PHONE)), 'for another purpose');
+
+        self::assertSame(0, CustomerSession::query()->where('user_id', $victim->id)->count(), 'nobody signed in to the account of the other number');
+        self::assertSame(0, CurrentBot::everywhere(static fn(): int => User::query()->where('phone', self::PHONE)->count()), 'nor an account made with this one');
+    }
+
     public function testANewCodeWaitsAMinuteAndReplacesTheLast(): void
     {
         $this->start();
@@ -192,17 +221,80 @@ final class PhoneSignInTest extends HttpTestCase
         $more = $this->start();
 
         self::assertSame(429, $more->getStatusCode());
-        self::assertStringContainsString('برای این شماره پیامک زیادی فرستاده شد', (string) $this->decode($more)['message']);
+        self::assertStringContainsString('برای این شماره پیامک‌های زیادی فرستاده شد', (string) $this->decode($more)['message']);
         self::assertCount(SignInThrottle::SMS_NUMBER_HOURLY, $this->sms->sent);
         self::assertSame(202, $this->start('09351234567')->getStatusCode(), "another number's own budget");
+    }
+
+    public function testANumberGetsTenCodesADayFromEveryShopTogether(): void
+    {
+        $this->sms(forAgents: true);
+        $agentsSite = CurrentBot::run($this->agentBot(), fn(): Website => $this->website(['phone_login' => true]));
+        for ($code = 1; $code <= SignInThrottle::SMS_NUMBER_DAILY; $code++) {
+            self::assertSame(202, $this->startFrom('198.51.100.1', self::PHONE, $code % 2 === 0 ? $agentsSite : $this->website)->getStatusCode(), "code {$code}");
+            Carbon::setTestNow(now()->addSeconds(intdiv(3600, SignInThrottle::SMS_NUMBER_HOURLY)));
+        }
+        Carbon::setTestNow(now()->addHour());
+
+        foreach ([$this->website, $agentsSite] as $website) {
+            self::assertSame(429, $this->startFrom('203.0.113.50', self::PHONE, $website)->getStatusCode(), 'from any network, and any shop');
+        }
+        self::assertCount(SignInThrottle::SMS_NUMBER_DAILY, $this->sms->sent);
+        Carbon::setTestNow(now()->addDay());
+        self::assertSame(202, $this->start()->getStatusCode(), 'the next day');
+    }
+
+    public function testOneAddressNetworkAsksForTwentyCodesAnHour(): void
+    {
+        for ($code = 1; $code <= SignInThrottle::SMS_NETWORK_HOURLY; $code++) {
+            self::assertSame(202, $this->startFrom('203.0.113.7', sprintf('0912000%04d', $code))->getStatusCode(), "code {$code}");
+        }
+
+        $refused = $this->startFrom('203.0.113.7', '09129999999');
+
+        self::assertSame(429, $refused->getStatusCode());
+        self::assertSame('3600', $refused->getHeaderLine('Retry-After'), 'until its hour is over');
+        self::assertCount(SignInThrottle::SMS_NETWORK_HOURLY, $this->sms->sent);
+        self::assertSame(202, $this->startFrom('198.51.100.9', '09129999999')->getStatusCode(), "another network is not held up, nor the number's turn spent");
+    }
+
+    /** The owner pays for every code: past the shop's hour none goes, whoever asks and from wherever. */
+    public function testPastTheShopsBudgetNoCodeIsTexted(): void
+    {
+        $this->sms(forAgents: true);
+        $throttle = $this->service(SignInThrottle::class);
+        for ($code = 1; $code <= SignInThrottle::SMS_SHOP_HOURLY; $code++) {
+            $throttle->texting(self::from("198.51.100.{$code}"), sprintf('+98912000%04d', $code));
+        }
+
+        self::assertSame([503, SignInRefusedException::SMS_OFF], $this->message($this->start()));
+        self::assertSame([], $this->sms->sent);
+
+        $agentsSite = CurrentBot::run($this->agentBot(), fn(): Website => $this->website(['phone_login' => true]));
+        self::assertSame(202, $this->startFrom('203.0.113.9', self::PHONE, $agentsSite)->getStatusCode(), "another shop's budget is its own");
+        Carbon::setTestNow(now()->addHour());
+        self::assertSame(202, $this->start()->getStatusCode(), 'an hour on — and the refused one spent no turn');
+    }
+
+    public function testPastTheInstallationsBudgetNoShopTextsACode(): void
+    {
+        $throttle = $this->service(SignInThrottle::class);
+        $shops = array_map(fn(int $agent): Bot => $this->agent(overrides: ['telegram_id' => $agent])->ownBot ?? self::fail('The agent has no shop.'), [9001, 9002, 9003]);
+        for ($code = 1; $code <= SignInThrottle::SMS_INSTALLATION_HOURLY; $code++) {
+            CurrentBot::run($shops[$code % 3], static fn() => $throttle->texting(self::from("198.51.{$code}.1"), sprintf('+98912000%04d', $code)));
+        }
+
+        self::assertSame([503, SignInRefusedException::SMS_OFF], $this->message($this->start()), 'the main shop texted none of them: every shop together');
+        self::assertSame([], $this->sms->sent);
     }
 
     public function testTheNumbersWrongCodesAreBudgetedAndStopItsCodesBeingTried(): void
     {
         for ($code = 1; $code * AuthChallenges::CODE_ATTEMPTS <= SignInThrottle::CODE_FAILURES_HOURLY; $code++) {
             $this->start();
+            $wrong = $this->sms->lastCodeTo(self::PHONE) === '000000' ? '111111' : '000000';
             for ($try = 1; $try <= AuthChallenges::CODE_ATTEMPTS; $try++) {
-                $this->verify('000000');
+                $this->assertWrongCode($this->verify($wrong), "code {$code}, try {$try}");
             }
             Carbon::setTestNow(now()->addSeconds(PhoneSignIn::RESEND_SECONDS + 1));
         }
@@ -210,7 +302,7 @@ final class PhoneSignInTest extends HttpTestCase
         self::assertSame(202, $this->start()->getStatusCode(), 'wrong codes never stop a code going');
         $locked = $this->verify('000000');
         self::assertSame(429, $locked->getStatusCode(), 'its budget of wrong codes spent');
-        self::assertStringContainsString('کد اشتباه زیادی برای این شماره وارد شد', (string) $this->decode($locked)['message']);
+        self::assertStringContainsString('کدهای اشتباه زیادی برای این شماره وارد شد', (string) $this->decode($locked)['message']);
         self::assertSame(429, $this->verify((string) $this->sms->lastCodeTo(self::PHONE))->getStatusCode(), 'they stop its codes being tried, the right one too');
 
         Carbon::setTestNow(now()->addHour());
@@ -231,9 +323,8 @@ final class PhoneSignInTest extends HttpTestCase
         $signIn = $this->service(PhoneSignIn::class);
         $site = $this->website->smsOpen(true);
         for ($guess = 1; $guess <= SignInThrottle::MAX_ACCOUNT_ATTEMPTS; $guess++) {
-            $from = (new ServerRequestFactory())->createServerRequest('POST', '/', ['REMOTE_ADDR' => "10.0.{$guess}.1"]);
             try {
-                CurrentBot::run($site->shop(), fn() => $signIn->verify($site, $from, ['phone' => self::PHONE, 'code' => 'no code']));
+                CurrentBot::run($site->shop(), fn() => $signIn->verify($site, self::from("10.0.{$guess}.1"), ['phone' => self::PHONE, 'code' => 'no code']));
                 self::fail('no code opens anything');
             } catch (ValidationException) {
                 // A wrong code, as every one is.
@@ -457,6 +548,25 @@ final class PhoneSignInTest extends HttpTestCase
     private function start(string $phone = self::PHONE, ?string $captcha = null): ResponseInterface
     {
         return $this->postJson($this->storeApi($this->website, '/auth/phone'), ['phone' => $phone] + ($captcha === null ? [] : ['captcha' => $captcha]));
+    }
+
+    /**
+     * A code asked for from `$network` on `$website` (the fixtures' own) — straight into the app: the description has
+     * nothing to say of where a request came from.
+     *
+     * @phpstan-impure
+     */
+    private function startFrom(string $network, string $phone, ?Website $website = null): ResponseInterface
+    {
+        return $this->app()->http()->handle(self::from($network, $this->storeApi($website ?? $this->website, '/auth/phone'))
+            ->withHeader('Content-Type', 'application/json')
+            ->withBody((new StreamFactory())->createStream((string) json_encode(['phone' => $phone]))));
+    }
+
+    /** A request from `$network`, as the throttle reads where one came from. */
+    private static function from(string $network, string $path = '/'): ServerRequestInterface
+    {
+        return (new ServerRequestFactory())->createServerRequest('POST', "http://localhost{$path}", ['REMOTE_ADDR' => $network]);
     }
 
     /** @param array<string, string> $more */

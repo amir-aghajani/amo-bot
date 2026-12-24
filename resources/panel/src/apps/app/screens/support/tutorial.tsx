@@ -3,11 +3,10 @@ import { BookOpen, Laptop, Layers, MessageCircleQuestion, Monitor, Smartphone, S
 import { deviceFirst, deviceKind, importable, useTutorial } from '@/apps/app/parts/tutorial'
 import { GuideCard } from '@/apps/app/screens/support/parts/guides'
 import { TelegramHtml } from '@/apps/app/screens/support/parts/telegram-html'
-import { backTo } from '@/apps/app/screens/support/parts/words'
 import { selection } from '@/apps/app/telegram/haptics'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Skeleton } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreTutorialPlatform, TutorialPlatformKind } from '@/lib/api-types'
 import { cn } from '@/lib/utils'
@@ -110,11 +109,11 @@ export default function TutorialScreen() {
   const platform = platforms.find((each) => each.id === chosen) ?? platforms[0]
 
   return (
-    <Screen back={backTo('/')} title="آموزش">
-      {tutorial.isPending ? (
-        <Loading />
-      ) : tutorial.isError ? (
-        <ErrorView error={tutorial.error} retry={() => void tutorial.refetch()} />
+    <Screen back title="آموزش">
+      {tutorial.data === undefined ? (
+        <FirstRead of={tutorial}>
+          <Loading />
+        </FirstRead>
       ) : (
         <>
           {text !== '' && (
@@ -125,7 +124,7 @@ export default function TutorialScreen() {
           )}
 
           {platform === undefined ? (
-            text === '' && <Empty icon={BookOpen} title="هنوز آموزشی اینجا نیست" text="برای راهنمایی اتصال به پشتیبانی پیام دهید." />
+            text === '' && <Empty icon={BookOpen} title="هنوز آموزشی اینجا نیست" text="برای راهنمایی اتصال به پشتیبانی پیام بدهید." />
           ) : (
             <Section
               title={platforms.length > 1 ? 'دستگاه خود را انتخاب کنید' : platform.name}
@@ -152,7 +151,7 @@ export default function TutorialScreen() {
 
       <Section>
         <Row icon={Wifi} title="سرویس‌های من" subtitle="لینک اشتراک و اتصال سریع" to="/services" />
-        <Row icon={MessageCircleQuestion} tint="#ff9500" title="جواب سوالتان را پیدا نکردید؟" subtitle="به پشتیبانی پیام دهید" to="/support/new" />
+        <Row icon={MessageCircleQuestion} tint="#ff9500" title="جواب سوال خود را پیدا نکردید؟" subtitle="به پشتیبانی پیام بدهید" to="/support/new" />
       </Section>
     </Screen>
   )

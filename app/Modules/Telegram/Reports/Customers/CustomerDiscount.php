@@ -12,7 +12,9 @@ use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Update\GroupHandler;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
+use App\Support\Input;
 use App\Support\Persian;
+use App\Support\Validation;
 
 /**
  * «🏷 تخفیف» on a customer's card in the report group (CustomerCards: the checks, the look, the questions): their own
@@ -42,7 +44,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
     private const QUESTION = 'تخفیف اختصاصی چند درصد باشد؟ عددی از ۰ تا ۱۰۰ بنویسید؛ ۰ یعنی بدون تخفیف.';
     private const PLACEHOLDER = 'درصد، از ۰ تا ۱۰۰';
     private const NO_PERCENT = 'درصد را با رقم بنویسید: عددی از ۰ تا ۱۰۰؛ ۰ یعنی بدون تخفیف.';
-    private const SET_TO = 'تخفیف اختصاصی %s٪ شد.';
+    private const SET_TO = 'تخفیف اختصاصی %s شد.';
     private const REMOVED = 'تخفیف اختصاصی برداشته شد.';
 
     public function __construct(
@@ -91,8 +93,8 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
         if ($reply->kind !== self::ASK) {
             return;
         }
-        $percent = CustomerCards::number((string) preg_replace('/[\s%٪\x{200C}]+$/u', '', $reply->text));
-        if ($percent === null || $percent > 100) {
+        $percent = Input::wholeOf((string) preg_replace('/[\s%٪\x{200C}]+\z/u', '', $reply->text));
+        if ($percent === null || $percent > Validation::PERCENT_MAX) {
             $this->cards->retry($reply, self::NO_PERCENT);
 
             return;
@@ -128,7 +130,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
     {
         $lines = [
             CustomerCards::header($user, 'تخفیف اختصاصی'),
-            '🏷 تخفیف اختصاصی: ' . ($user->discount_percent > 0 ? Persian::digits($user->discount_percent) . '٪' : 'ندارد'),
+            '🏷 تخفیف اختصاصی: ' . ($user->discount_percent > 0 ? Persian::percent($user->discount_percent) : 'ندارد'),
             self::ABOUT,
         ];
         $locked = $this->lockOf($user, $admin);
@@ -147,7 +149,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
         $keyboard = InlineKeyboard::make();
         if ($this->lockOf($user, $admin) === null) {
             $presets = array_map(static fn(int $percent): array => CustomerCards::button(
-                ($percent === $user->discount_percent ? '✅ ' : '') . ($percent === 0 ? 'بدون تخفیف' : Persian::digits($percent) . '٪'),
+                ($percent === $user->discount_percent ? '✅ ' : '') . ($percent === 0 ? 'بدون تخفیف' : Persian::percent($percent)),
                 CustomerCards::data(self::PREFIX, self::SET, $user->id, $percent),
             ), self::PRESETS);
             $keyboard->grid([...$presets, CustomerCards::button('✍️ درصد دیگر', CustomerCards::data(self::PREFIX, self::ASK, $user->id))], 3);
@@ -159,7 +161,7 @@ final class CustomerDiscount implements GroupHandler, AnswersPrompts
     /** The word for a percent set: «تخفیف اختصاصی ۱۵٪ شد.», or taken away. */
     private static function changed(User $user): string
     {
-        return $user->discount_percent > 0 ? sprintf(self::SET_TO, Persian::digits($user->discount_percent)) : self::REMOVED;
+        return $user->discount_percent > 0 ? sprintf(self::SET_TO, Persian::percent($user->discount_percent)) : self::REMOVED;
     }
 
     /**

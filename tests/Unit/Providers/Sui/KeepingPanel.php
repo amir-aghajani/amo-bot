@@ -12,10 +12,10 @@ use Tests\Support\FakePanel;
 
 /**
  * An S-UI with one client (id 7) that keeps what a save sends it as S-UI does — its counters and totals unless both
- * counters come as 0 (then folded into the totals), its own columns; a delete by the bare id — and answers every read with the client as it now is, its list as S-UI's
- * (without config and links, the term's and totals' columns as zeros): a transport for a flow whose calls a queue cannot
- * say ahead (a sale, a renewal, a new link). With `coreDown`, it refuses to close sessions, as S-UI does while sing-box
- * is down.
+ * counters come as 0 (then folded into the totals), its own columns; a delete by the bare id — and answers every read
+ * with the client as it now is, its list as S-UI's (without config and links, the term's and totals' columns as zeros):
+ * a transport for a flow whose calls a queue cannot say ahead (a sale, a renewal, a new link). With `coreDown`, it
+ * refuses to close sessions, as S-UI does while sing-box is down.
  */
 final class KeepingPanel
 {

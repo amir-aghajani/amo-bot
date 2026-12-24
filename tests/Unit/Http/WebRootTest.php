@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class WebRootTest extends TestCase
 {
-    private const DENIED = ['bin', 'bootstrap', 'config', 'database', 'docs', 'resources', 'routes', 'scripts', 'storage', 'tests'];
+    private const DENIED = ['bin', 'bootstrap', 'config', 'database', 'docs', 'phpstan', 'resources', 'routes', 'scripts', 'storage', 'tests'];
 
     public function testEveryFolderButPublicRefusesEverything(): void
     {
@@ -26,6 +26,23 @@ final class WebRootTest extends TestCase
             self::assertMatchesRegularExpression('/^\s*Require all denied\s*$/m', $rules, $folder);
             self::assertMatchesRegularExpression('/^\s*Deny from all\s*$/m', $rules, "{$folder}, under Apache 2.2");
         }
+    }
+
+    /** A folder added to the project is added to DENIED, with its rule: what git ignores (vendor/, a build) is none of it. */
+    public function testEveryFolderOfTheProjectIsHeldToThat(): void
+    {
+        $root = dirname(__DIR__, 3);
+        preg_match_all('~^/([\w-]+)/$~m', self::read('.gitignore'), $ignored);
+        $folders = [];
+        foreach (new \DirectoryIterator($root) as $entry) {
+            if ($entry->isDir() && !str_starts_with($entry->getFilename(), '.')) {
+                $folders[] = $entry->getFilename();
+            }
+        }
+        $folders = array_values(array_diff($folders, $ignored[1], ['public', 'app']));
+        sort($folders);
+
+        self::assertSame(self::DENIED, $folders);
     }
 
     public function testTheSourcesFolderSendsTheMiniAppsAddressOnAndServesNothingOfItsOwn(): void
@@ -38,7 +55,7 @@ final class WebRootTest extends TestCase
         self::assertNotEmpty($rewriting, 'the forward, where rewriting is available');
         self::assertStringContainsString('RewriteCond %{REQUEST_URI}::$0 ^(.*)app/(.*)::\2$', $rewriting[1]);
         self::assertStringContainsString('RewriteRule ^.*$ %1public/app/%2 [L]', $rewriting[1]);
-        self::assertMatchesRegularExpression('~\[L\]\s+RewriteRule \^ - \[F\]\s*$~', $rewriting[1], 'what the forward cannot place is refused');
+        self::assertMatchesRegularExpression('~\[L\]\s+RewriteRule \^ - \[F\]\s*\z~', $rewriting[1], 'what the forward cannot place is refused');
 
         // The condition places the address as Apache would: the folder's address, then what follows app/.
         foreach (['/app/0123456789abcdef01234567/' => '/', '/shop/app/assets/x.js' => '/shop/', '/app/app/0123/' => '/app/'] as $uri => $base) {
@@ -63,11 +80,11 @@ final class WebRootTest extends TestCase
 
         preg_match('/<FilesMatch "([^"]+)">\s*<IfModule mod_authz_core\.c>\s*Require all denied/', $rules, $refused);
         self::assertNotEmpty($refused, 'a FilesMatch that refuses');
-        foreach (['config.php', 'config.php.bak', 'config.php~', 'composer.json', 'composer.lock', 'phpunit.xml', 'phpstan.neon', '.php-cs-fixer.php'] as $file) {
+        foreach (['config.php', 'config.php.bak', 'config.php~', '.config.php.swp', '#config.php#', '.#config.php', '.env', 'composer.json', 'composer.lock', 'phpunit.xml', 'phpstan.neon', '.php-cs-fixer.php'] as $file) {
             self::assertMatchesRegularExpression("~{$refused[1]}~", $file, "{$file} is refused — a copy of config.php an editor left beside it too");
         }
-        foreach (['index.php', 'myconfig.php'] as $file) {
-            self::assertDoesNotMatchRegularExpression("~{$refused[1]}~", $file, "{$file} is no file of the project's own");
+        foreach (['index.php', 'myconfig.php', '.well-known'] as $file) {
+            self::assertDoesNotMatchRegularExpression("~{$refused[1]}~", $file, "{$file} is not refused");
         }
     }
 

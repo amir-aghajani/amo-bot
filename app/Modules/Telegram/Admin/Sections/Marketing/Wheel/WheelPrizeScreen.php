@@ -18,7 +18,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * on the wheel —, «✏️ ویرایش» (WheelPrizeForm), «🔼»/«🔽» moving it a place (the panel's drag: POST
  * /wheel/prizes/reorder), its switch and «🗑 حذف» — asked first, with the panel's words.
  *
- * Actions: `on` (id), `off` (id), `up` (id, place), `down` (id, place), `del` (id: asks), `gone` (id: deletes).
+ * Actions: `on` (id), `off` (id), `up` and `down` (id, its place now, from 1), `del` (id: asks), `gone` (id: deletes).
  */
 final class WheelPrizeScreen extends BaseScreen
 {
@@ -45,11 +45,8 @@ final class WheelPrizeScreen extends BaseScreen
             case 'down':
                 $ids = array_map(static fn(array $prize): int => (int) ($prize['id'] ?? 0), Marketing::all($admin, '/wheel/prizes', 'prizes'));
                 $at = array_search($id, $ids, true);
-                $to = $at === false ? false : ($action === 'up' ? $at - 1 : $at + 1);
-                // The button names the place it moves the slice from: a second tap, or one under a window the order
-                // changed since, finds it elsewhere and moves nothing.
-                $from = isset($args[1]) ? self::id($args, 1) : $at;
-                if ($at !== false && $from === $at && $to >= 0 && $to < count($ids)) {
+                $to = (int) $at + ($action === 'up' ? -1 : 1);
+                if ($at !== false && self::stillAt($args, 1, $at + 1) && isset($ids[$to])) {
                     [$ids[$at], $ids[$to]] = [$ids[$to], $ids[$at]];
                     $admin->api->post('/wheel/prizes/reorder', ['ids' => $ids]);
                     $admin->notice($action === 'up' ? '🔼 جایزه یک جا بالاتر رفت' : '🔽 جایزه یک جا پایین‌تر رفت');
@@ -80,7 +77,7 @@ final class WheelPrizeScreen extends BaseScreen
     {
         $id = (int) ($row['id'] ?? 0);
         $enabled = (bool) ($row['enabled'] ?? false);
-        $place = (int) array_search($id, array_map(static fn(array $prize): int => (int) ($prize['id'] ?? 0), $prizes), true);
+        $place = (int) array_search($id, array_map(static fn(array $prize): int => (int) ($prize['id'] ?? 0), $prizes), true) + 1;
         $chance = WheelPrizesScreen::chance($row, $prizes);
 
         return View::make(Icons::WHEEL . ' ' . (string) ($row['label'] ?? ''), ...Marketing::in(Marketing::WHEEL))
@@ -94,13 +91,10 @@ final class WheelPrizeScreen extends BaseScreen
                     $enabled => 'هیچ؛ پلن دیگری برایش انتخاب کنید',
                     default => 'روی گردونه نیست',
                 },
-                'جای روی گردونه' => Fmt::number($place + 1) . ' از ' . Fmt::number(count($prizes)),
+                'جای روی گردونه' => Fmt::number($place) . ' از ' . Fmt::number(count($prizes)),
             ])
             ->row($enabled ? null : Button::to(Words::ACTIVATE, self::ID, 'on', $id)->success(), Button::to(Words::EDIT, WheelPrizeForm::ID, 'edit', $id)->primary())
-            ->row(
-                $place > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $place) : null,
-                $place < count($prizes) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $place) : null,
-            )
+            ->row(...self::movers($place, count($prizes), self::ID, $id))
             ->row($enabled ? Button::to(Words::DEACTIVATE, self::ID, 'off', $id)->danger() : null, Button::to(Words::DELETE, self::ID, 'del', $id)->danger())
             ->back(WheelPrizesScreen::ID);
     }

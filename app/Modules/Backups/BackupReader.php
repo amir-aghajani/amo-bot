@@ -8,29 +8,35 @@ use App\Core\Application;
 use App\Core\Database\Schema;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\Encrypter;
-use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Backups\Exceptions\BackupRefusals;
 use App\Modules\Bots\Models\Bot;
 
 /**
  * Reads a backup file BackupWriter wrote. read() checks it whole before anything is restored: a backup of AmoBot, signed
  * by this installation's key over every line, by this version or an older one no older than the oldest it restores
- * (BackupTables::OLDEST_RESTORABLE), holding only the tables its scope holds
- * — and, a shop's, only that shop's rows: each own row with its `bot_id`, each child row under a parent row of the file.
- * rows() then gives its rows, a line at a time.
+ * (BackupTables::OLDEST_RESTORABLE), holding only the tables its scope holds — and, a shop's, only that shop's rows
+ * (ShopRows). An upload is a stranger's file until its signature verifies: before that nothing past its header is
+ * decoded, and no more than PIECE_BYTES of it is in memory at once. rows() then gives its rows, a line at a time.
  */
 final class BackupReader
 {
+    /** The most of a file read at once before its signature verifies: more than a header, its first line, weighs. */
+    private const PIECE_BYTES = 65536;
+
+    /** How the signature's line, the last, begins: every other holds a row (a list), a table, the counts or the header. */
+    private const SIGNATURE_LINE = '{"signature":';
+
     public function __construct(
         private readonly Encrypter $encrypter,
         private readonly Schema $schema,
     ) {}
 
-    /** @throws ValidationException (BackupRefusedException's words) when the file is none the shop restores */
+    /** @throws ValidationException (BackupRefusals' words) when the file is none the shop restores */
     public function read(string $path): BackupContents
     {
         $file = @gzopen($path, 'rb');
         if ($file === false) {
-            throw BackupRefusedException::because(BackupRefusedException::NOT_A_BACKUP);
+            throw BackupRefusals::because(BackupRefusals::NOT_A_BACKUP);
         }
 
         try {
@@ -51,12 +57,10 @@ final class BackupReader
             return null;
         }
         try {
-            $first = gzgets($file);
+            $version = self::header($file)['app_version'] ?? null;
         } finally {
             gzclose($file);
         }
-        $header = is_string($first) ? json_decode($first, true) : null;
-        $version = is_array($header) ? $header['app_version'] ?? null : null;
 
         return is_string($version) && $version !== '' ? $version : null;
     }
@@ -95,82 +99,100 @@ final class BackupReader
     /** @param resource $file */
     private function check($file): BackupContents
     {
-        $signature = hash_init('sha256', HASH_HMAC, $this->encrypter->macKey(BackupWriter::PURPOSE));
-        $first = gzgets($file);
-        $header = is_string($first) ? json_decode($first, true) : null;
-        if (!is_array($header) || ($header['format'] ?? null) !== BackupWriter::FORMAT || !is_int($header['format_version'] ?? null)) {
-            throw BackupRefusedException::because(BackupRefusedException::NOT_A_BACKUP);
+        $header = self::header($file);
+        if (($header['format'] ?? null) !== BackupWriter::FORMAT || !is_int($header['format_version'] ?? null)) {
+            throw BackupRefusals::because(BackupRefusals::NOT_A_BACKUP);
         }
-        hash_update($signature, (string) $first);
 
         // A shop's file names an agent's shop: the main shop is backed up only with the whole installation.
         $id = $header['shop']['id'] ?? null;
         $scope = match (true) {
             ($header['scope'] ?? null) !== 'shop' => BackupScope::installation(),
             is_int($id) && $id > Bot::MAIN => BackupScope::shop($id),
-            default => throw BackupRefusedException::because(BackupRefusedException::NOT_A_BACKUP),
+            default => throw BackupRefusals::because(BackupRefusals::NOT_A_BACKUP),
         };
-        $held = BackupTables::of($scope, $this->schema->tables());
+        if (!$this->isSigned($file)) {
+            throw BackupRefusals::because(BackupRefusals::BROKEN);
+        }
+
         $columns = [];
         $rows = [];
         $declared = null;
-        $signed = false;
         $guard = new ShopRows($scope);
         $table = null;
-
-        while (($line = gzgets($file)) !== false) {
+        gzrewind($file);
+        gzgets($file);
+        while ($declared === null && ($line = gzgets($file)) !== false) {
             $document = json_decode($line, true);
-            if (!is_array($document) || $signed) {
-                throw BackupRefusedException::because(BackupRefusedException::BROKEN);
-            }
-            if (array_key_exists('signature', $document)) {
-                $signed = is_string($document['signature']) && hash_equals(hash_final($signature), $document['signature']);
-                if (!$signed) {
-                    throw BackupRefusedException::because(BackupRefusedException::BROKEN);
-                }
-
-                continue;
-            }
-            hash_update($signature, $line);
-
-            if (array_is_list($document)) {
-                if ($table === null) {
-                    throw BackupRefusedException::because(BackupRefusedException::BROKEN);
-                }
+            if (is_array($document) && array_is_list($document) && $table !== null) {
                 $rows[$table]++;
                 $guard->row($table, $columns[$table], $document);
-            } elseif (isset($document['table'], $document['columns']) && is_string($document['table']) && is_array($document['columns'])) {
+            } elseif (is_string($document['table'] ?? null) && is_array($document['columns'] ?? null) && !isset($columns[$document['table']])) {
                 $table = $document['table'];
-                if (isset($columns[$table])) {
-                    throw BackupRefusedException::because(BackupRefusedException::BROKEN);
-                }
                 $columns[$table] = array_values(array_map('strval', $document['columns']));
                 $rows[$table] = 0;
-            } elseif (isset($document['end']['rows']) && is_array($document['end']['rows'])) {
+            } elseif (is_array($document['end']['rows'] ?? null)) {
                 $declared = $document['end']['rows'];
             } else {
-                throw BackupRefusedException::because(BackupRefusedException::BROKEN);
+                throw BackupRefusals::because(BackupRefusals::BROKEN);
             }
         }
-
-        if (!$signed || $declared != $rows) {
-            throw BackupRefusedException::because(BackupRefusedException::BROKEN);
+        if ($declared !== $rows) {
+            throw BackupRefusals::because(BackupRefusals::BROKEN);
         }
+
         $version = (string) ($header['app_version'] ?? '');
         if ($version === '' || version_compare($version, Application::VERSION, '>')) {
-            throw BackupRefusedException::because(sprintf(BackupRefusedException::NEWER, $version, Application::VERSION));
+            throw BackupRefusals::because(sprintf(BackupRefusals::NEWER, $version, Application::VERSION));
         }
         if (version_compare($version, BackupTables::OLDEST_RESTORABLE, '<')) {
-            throw BackupRefusedException::because(sprintf(BackupRefusedException::OLDER, $version, Application::VERSION, BackupTables::OLDEST_RESTORABLE));
+            throw BackupRefusals::because(sprintf(BackupRefusals::OLDER, $version, Application::VERSION, BackupTables::OLDEST_RESTORABLE));
         }
         // Only what its scope holds — signed by this installation's own writer, so never otherwise but for a bug.
-        if (array_diff(array_keys($columns), $held) !== [] || $guard->strays()) {
-            throw BackupRefusedException::because(BackupRefusedException::STRAY_ROWS);
+        if (array_diff(array_keys($columns), BackupTables::of($scope, $this->schema->tables())) !== [] || $guard->strays()) {
+            throw BackupRefusals::because(BackupRefusals::STRAY_ROWS);
         }
 
         $shop = $scope->shop === null ? null : ['id' => $scope->shop, 'username' => self::text($header['shop']['username'] ?? null), 'title' => self::text($header['shop']['title'] ?? null)];
 
         return new BackupContents($scope, $shop, $version, (string) ($header['made_at'] ?? ''), $rows);
+    }
+
+    /**
+     * The file's header, its first line; none when that is no JSON object, or longer than a header is.
+     *
+     * @param resource $file At its start
+     * @return array<array-key, mixed>
+     */
+    private static function header($file): array
+    {
+        $first = gzgets($file, self::PIECE_BYTES);
+        $header = is_string($first) ? json_decode($first, true) : null;
+
+        return is_array($header) ? $header : [];
+    }
+
+    /**
+     * Whether the file ends in this installation's signature over every line before it.
+     *
+     * @param resource $file
+     */
+    private function isSigned($file): bool
+    {
+        $signature = hash_init('sha256', HASH_HMAC, $this->encrypter->macKey(BackupWriter::PURPOSE));
+        $startsLine = true;
+        gzrewind($file);
+        while (($piece = gzgets($file, self::PIECE_BYTES)) !== false) {
+            if ($startsLine && str_starts_with($piece, self::SIGNATURE_LINE)) {
+                $given = json_decode($piece, true)['signature'] ?? null;
+
+                return is_string($given) && hash_equals(hash_final($signature), $given) && gzgets($file, 2) === false;
+            }
+            hash_update($signature, $piece);
+            $startsLine = str_ends_with($piece, "\n");
+        }
+
+        return false;
     }
 
     private static function text(mixed $value): ?string

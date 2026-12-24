@@ -48,7 +48,7 @@ final class ReferralDirectory
             'referred' => (int) ($referred->referred ?? 0),
             'commissions' => $commissions,
             'paid' => $paid,
-            'alerts' => ReferralAlert::query()->count(),
+            'alerts' => ReferralAlert::standing()->count(),
         ];
     }
 
@@ -64,7 +64,7 @@ final class ReferralDirectory
             ->withCount('referrals')
             ->withMax('referrals', 'created_at')
             ->addSelect(['earned' => self::earned(ReferralCommission::query())->whereColumn('referral_commissions.referrer_id', 'users.id')])
-            ->addSelect(['open_alerts' => ReferralAlert::query()->selectRaw('COUNT(*)')->whereColumn('referral_alerts.referrer_id', 'users.id')]);
+            ->addSelect(['open_alerts' => ReferralAlert::standing()->selectRaw('COUNT(*)')->whereColumn('referral_alerts.referrer_id', 'users.id')]);
         if ($list->term !== '') {
             User::matching($query, $list->term);
         }
@@ -84,12 +84,12 @@ final class ReferralDirectory
 
     /**
      * The alerts on referrers whose referrals look made up, the newest first: who, why and how many as it was raised —
-     * each standing until support clears it. Searched by the referrer; the list numbers its rows by them, «#12» being the
+     * each standing (ReferralAlert::standing()) until support clears it. Searched by the referrer; the list numbers its rows by them, «#12» being the
      * alerts on customer 12 alone (the referrers list's way here).
      */
     public function alerts(PageRequest $list): Page
     {
-        $query = ReferralAlert::query()->with('referrer')->latest('id');
+        $query = ReferralAlert::standing()->with('referrer')->latest('id');
         $list->search($query, static function (Builder $query, string $term): void {
             $query->whereIn('referrer_id', User::idsMatching($term));
         }, 'referrer_id');

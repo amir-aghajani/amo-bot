@@ -25,6 +25,7 @@ use App\Modules\Store\Http\StoreMiddleware;
 use App\Modules\Store\Presenters\StaffPresenter;
 use App\Modules\Store\Services\CustomerNotifications;
 use App\Modules\Telegram\Api\TelegramUnreachableException;
+use App\Modules\Telegram\Gates\PhoneRequirement;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -44,6 +45,7 @@ final class MeController extends ApiController
         private readonly CustomerNotifications $notifications,
         private readonly Loyalty $loyalty,
         private readonly Perks $perks,
+        private readonly PhoneRequirement $phoneRule,
     ) {}
 
     /**
@@ -100,6 +102,8 @@ final class MeController extends ApiController
     /**
      * PUT /me/biometric — a new secret for the mini app to keep behind the device's fingerprint or face; proving it again
      * (POST /me/reauthenticate, `biometric`) makes this session recent. Shown this once; one set before is replaced.
+     *
+     * @throws AccountRefusedException 422 a session the mini app did not sign in
      */
     public function biometric(Request $request, Response $response): Response
     {
@@ -163,7 +167,8 @@ final class MeController extends ApiController
     }
 
     /**
-     * What GET /me and PATCH /me answer: the account, its unread notices, what the admin API lets them do (`staff`),
+     * What GET /me and PATCH /me answer: the account, whether the number on file is one the shop's phone rule does not take
+     * now (PhoneRequirement: another country's, asked again), its unread notices, what the admin API lets them do (`staff`),
      * whether the customers' perks reach them (Perks), their loyalty tier, and this session — how it signed in, whether
      * it keeps a fingerprint secret, and until when it counts as recently signed in (null: prove a way in again before
      * what asks it).
@@ -175,6 +180,7 @@ final class MeController extends ApiController
 
         return $this->json($response, [
             'customer' => AccountPresenter::present($customer->user),
+            'phone_refused' => $this->phoneRule->refuses($customer->user),
             'unread_notifications' => $this->notifications->unread($customer->user),
             'staff' => StaffPresenter::present(StoreMiddleware::door($request), $customer),
             'perks' => !$this->perks->withheld($customer->user),

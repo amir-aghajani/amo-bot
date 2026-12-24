@@ -5,9 +5,8 @@ import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmActions } from '@/components/confirm-modal'
 import { CopyBox } from '@/components/copy-box'
-import { ErrorState } from '@/components/error-state'
 import { FormError } from '@/components/form-footer'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -16,6 +15,7 @@ import type { GatewayWebhookState, PaymentMethodRow, PaymentMethodWebhookRespons
 import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
 import type { Status } from '@/lib/statuses'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /*
  * A gateway that keeps one webhook address per merchant account, which its API reads and sets (Rialit's): the shop
@@ -90,7 +90,8 @@ export function GatewayWebhook({ method, attention, held }: GatewayWebhookProps)
   const failure = useReadFailure(read)
   const [asking, setAsking] = useState(false)
   const register = useMutation({
-    mutationFn: (replace: boolean) => api.post(`/payment-methods/${method.id}/webhook`, { replace }),
+    // A replace names the address the question showed: another one there since is left, and shown instead.
+    mutationFn: (replaced: string | null) => api.post(`/payment-methods/${method.id}/webhook`, replaced === null ? { replace: false } : { replace: true, expected: replaced }),
     meta: { quiet: true },
     onSuccess: ({ webhook }) => {
       if (webhook.state === 'ours') toast.success(webhook.message ?? `آدرس فروشگاه در ${gateway} ثبت شد`)
@@ -100,6 +101,8 @@ export function GatewayWebhook({ method, attention, held }: GatewayWebhookProps)
   })
   const busy = register.isPending || read.isFetching
   const waits = busy || held
+  // From the press on: each registration is a security notice to the account's owner, so a double click sends one.
+  const { press } = usePressHold()
 
   const block = useRef<HTMLElement>(null)
   /** The state's own button (register, replace, ask again): where the focus goes back to while it is there. */
@@ -145,7 +148,7 @@ export function GatewayWebhook({ method, attention, held }: GatewayWebhookProps)
 
       {webhook === undefined ? (
         failure.error ? (
-          <ErrorState what={`وضعیت وب‌هوک ${gateway}`} error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+          <ReadFailure what={`وضعیت وب‌هوک ${gateway}`} failure={failure} />
         ) : (
           <Skeleton className="h-4 w-3/4" />
         )
@@ -179,13 +182,13 @@ export function GatewayWebhook({ method, attention, held }: GatewayWebhookProps)
                       setAsking(false)
                     })
                   }
-                  onConfirm={() => settle(() => register.mutate(true))}
+                  onConfirm={() => settle(() => register.mutate(webhook.url ?? ''))}
                 />
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
                 {webhook.state === 'none' && (
-                  <Button ref={action} size="sm" icon={Link2} busy={register.isPending} aria-disabled={waits} onClick={() => settle(() => register.mutate(false))}>
+                  <Button ref={action} size="sm" icon={Link2} busy={register.isPending} aria-disabled={waits} onClick={() => press(() => settle(() => register.mutate(null)))}>
                     ثبت آدرس فروشگاه
                   </Button>
                 )}
@@ -206,7 +209,7 @@ export function GatewayWebhook({ method, attention, held }: GatewayWebhookProps)
                 )}
                 {webhook.state === 'unknown' && (
                   <Button ref={action} size="sm" variant="secondary" icon={RefreshCw} busy={read.isFetching} aria-disabled={waits} onClick={() => settle(() => void read.refetch())}>
-                    دوباره امتحان
+                    امتحان دوباره
                   </Button>
                 )}
               </div>

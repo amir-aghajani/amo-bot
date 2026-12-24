@@ -5,7 +5,7 @@ import { optionsRead } from '@/components/check-list'
 import { driverDraft, driverPayload, type DriverDraft } from '@/components/driver-form/draft'
 import { DriverFields } from '@/components/driver-form/driver-fields'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { MoneyField } from '@/components/money-field'
 import { PageTabs, tabPanel, type PageTab } from '@/components/page-tabs'
 import { AccessLists } from '@/components/payments/access-lists'
@@ -20,11 +20,12 @@ import type { DriverDescription, DriverValues, PaymentMethodCreateRequest, Payme
 import { amountDraft, formatNumber, wholeNumberOf } from '@/lib/format'
 import { customerGroupsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
-import { asAmount, asWhole, trimmed, useForm } from '@/lib/use-form'
+import { asAmount, asWhole, trimmed } from '@/lib/use-form'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface MethodFormProps {
   driver: DriverDescription
-  /** Present when editing: a method of that driver. */
+  /** Present when editing: a method of that driver, as the list has it now (useRowForm). */
   method?: PaymentMethodRow
   /**
    * Saved: the method as saved, and whether the save found its gateway's webhook going to another site's address this
@@ -63,6 +64,15 @@ type Part = 'settings' | 'access'
 
 /** The one field of the form that lives under «دسترسی»: a refusal of it opens that part, any other the settings. */
 const ACCESS_FIELD = 'min_account_days'
+
+/** The part a refused field is in; null for the method's last save (`updated_at`: useRowForm), said by the actions under both. */
+function partOf(field: string): Part | null {
+  if (field === 'updated_at') return null
+  return field === ACCESS_FIELD ? 'access' : 'settings'
+}
+
+/** What a method's change may change besides the list: whether the usage plans are sold, which the wallet's switch holds. */
+export const METHOD_CHANGES = [queryKeys.plans, queryKeys.account, queryKeys.dashboards]
 
 /** What the days typed mean, under the field: the rule they make, or how to have none. */
 function ageHint(typed: string): string {
@@ -130,10 +140,12 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
     // A new card method starts with one blank card to fill in.
     ...(cards ? { cards: row && 'cards' in row ? cardsDraft(row.cards) : [newCard([])] } : {}),
   })
-  const { values, set, reset, revert, error, errors, formError, busy, dirty, submit, handleSubmit } = useForm<MethodDraft>(
-    () => draftOf(method),
+  const { values, set, reset, revert, error, errors, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<MethodDraft>(
+    method ?? null,
+    draftOf(method),
     // What the server would read otherwise: the bounds, the cards' caps and the days by their digits («۵۰٬۰۰۰» is 50000).
     {
+      list: queryKeys.paymentMethods,
       reads: (draft) =>
         trimmed({
           ...formOf(draft),
@@ -148,9 +160,19 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
   const save = handleSubmit(async () => {
     const form = formOf(values)
     const data = await submit(
-      () => (method ? api.put(`/payment-methods/${method.id}`, form as PaymentMethodUpdateRequest) : api.post('/payment-methods', { ...form, driver: driver.key } as PaymentMethodCreateRequest)),
+      () =>
+        method
+          ? api.put(`/payment-methods/${method.id}`, { ...form, ...opened } as PaymentMethodUpdateRequest)
+          : api.post('/payment-methods', { ...form, driver: driver.key } as PaymentMethodCreateRequest),
       // A refused save opens the part that holds what to fix: the settings, unless the age rule alone was refused.
-      { onInvalid: (refused) => show(Object.keys(refused).length > 0 && Object.keys(refused).every((field) => field === ACCESS_FIELD) ? 'access' : 'settings') },
+      {
+        onInvalid: (refused) => {
+          const parts = Object.keys(refused).map(partOf)
+          if (parts.length === 0 || parts.includes('settings')) show('settings')
+          else if (parts.includes('access')) show('access')
+        },
+        invalidates: METHOD_CHANGES,
+      },
     )
     if (!data) return
     reset(draftOf(data.method))
@@ -158,14 +180,19 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
     // that is news only when this view did not say so already (the same address), or the owner is nagged on every save.
     const { webhook } = data
     const shown = method && queryClient.getQueryData<PaymentMethodWebhookResponse>(queryKeys.paymentMethodWebhook(method.id))?.webhook
-    const elsewhere = webhook?.state === 'elsewhere' && !(shown?.state === 'elsewhere' && shown.url === webhook.url)
+    const webhookElsewhere = webhook?.state === 'elsewhere' && !(shown?.state === 'elsewhere' && shown.url === webhook.url)
     if (webhook) keepWebhook(queryClient, data.method.id, webhook)
-    toastSaved(method ? 'روش پرداخت ذخیره شد' : 'روش پرداخت اضافه شد', webhook, driver.label, elsewhere)
-    if (elsewhere) setAttention((count) => count + 1)
-    onSaved(data.method, elsewhere)
+    toastSaved(method ? 'روش پرداخت ذخیره شد' : 'روش پرداخت اضافه شد', webhook, driver.label, webhookElsewhere)
+    if (webhookElsewhere) setAttention((count) => count + 1)
+    onSaved(data.method, webhookElsewhere)
   })
 
-  const actions = <FormActions error={formError} onCancel={onCancel} submitLabel={method ? 'ذخیره تغییرات' : 'افزودن روش'} busy={busy} dirty={dirty} onRevert={revert} />
+  const actions = (
+    <>
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={method ? 'ذخیره تغییرات' : 'افزودن روش'} busy={busy} dirty={dirty} onRevert={revert} />
+    </>
+  )
 
   const settings = (
     <>
@@ -182,8 +209,8 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
           value={text(values, 'min_amount')}
           onChange={(amount) => set('min_amount', amount)}
           error={error('min_amount')}
-          says={(money) => `= ${money}؛ مبلغ‌های کمتر این روش را نمی‌بینند.`}
-          hint="مبلغ‌های کمتر این روش را نمی‌بینند؛ خالی یعنی بدون محدودیت."
+          says={(money) => `= ${money}؛ برای مبلغ کمتر، این روش به مشتری نشان داده نمی‌شود.`}
+          hint="برای مبلغ کمتر، این روش به مشتری نشان داده نمی‌شود؛ خالی یعنی بدون محدودیت."
         />
         <MoneyField
           id="method_max"
@@ -192,8 +219,8 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
           value={text(values, 'max_amount')}
           onChange={(amount) => set('max_amount', amount)}
           error={error('max_amount')}
-          says={(money) => `= ${money}؛ مبلغ‌های بیشتر این روش را نمی‌بینند.`}
-          hint="مبلغ‌های بیشتر این روش را نمی‌بینند؛ خالی یعنی بدون محدودیت."
+          says={(money) => `= ${money}؛ برای مبلغ بیشتر، این روش به مشتری نشان داده نمی‌شود.`}
+          hint="برای مبلغ بیشتر، این روش به مشتری نشان داده نمی‌شود؛ خالی یعنی بدون محدودیت."
         />
       </div>
 
@@ -243,7 +270,7 @@ export function MethodForm({ driver, method, onSaved, onCancel, webhookFirst = f
     label: (
       <span className="inline-flex items-center gap-1.5">
         {label}
-        {Object.keys(errors).some((field) => (field === ACCESS_FIELD ? 'access' : 'settings') === value) && (
+        {Object.keys(errors).some((field) => partOf(field) === value) && (
           <>
             <span aria-hidden className="size-1.5 rounded-full bg-danger" />
             <span className="sr-only">(دارای خطا)</span>

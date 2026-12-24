@@ -1,16 +1,16 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Check, ChevronLeft, CircleSlash, Wifi } from 'lucide-react'
 import { keys } from '@/apps/app/lib/query'
 import { problemOf, store } from '@/apps/app/lib/store'
-import { serviceTitle } from '@/apps/app/parts/service'
+import { serviceTitle, statusOf } from '@/apps/app/parts/service'
 import { selection, tap } from '@/apps/app/telegram/haptics'
 import { Button } from '@/apps/app/ui/button'
+import { FieldError } from '@/apps/app/ui/fields'
 import { Sheet } from '@/apps/app/ui/sheet'
-import { ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { FirstRead, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { NamedRef, StoreSubscriptionsResponse } from '@/lib/api-types'
-import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
 
 /*
@@ -32,6 +32,7 @@ interface ServicePickerProps {
 
 export function ServicePicker({ value, onChange, pending = false, error }: ServicePickerProps) {
   const [open, setOpen] = useState(false)
+  const id = useId()
   const services = useInfiniteQuery({
     queryKey: pickerPages,
     queryFn: ({ pageParam }) => store.get<StoreSubscriptionsResponse>('/subscriptions', new URLSearchParams({ page: String(pageParam) })),
@@ -47,9 +48,11 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
   }
 
   return (
-    // Laid out as a Field is (ui/fields), its label and note 16px in — not one, so the button keeps its own words as its name.
+    // Laid out as a Field is (ui/fields), its label and note 16px in — not one: a button's name is its label and what it shows.
     <div className="flex flex-col gap-2">
-      <span className="text-section-header px-4 text-footnote font-semibold">سرویس مربوط</span>
+      <span id={`${id}-label`} className="text-section-header px-4 text-footnote font-semibold">
+        سرویس مربوط
+      </span>
       <button
         type="button"
         onClick={() => {
@@ -57,32 +60,34 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
           setOpen(true)
         }}
         aria-haspopup="dialog"
+        aria-labelledby={`${id}-label ${id}-value`}
+        aria-describedby={`${id}-note`}
         className={cn('press rounded-control bg-section flex h-12 w-full items-center gap-3 px-4 text-start shadow-card', error !== undefined && 'ring-2 ring-danger')}
       >
         <Wifi aria-hidden className="text-accent-text size-5 shrink-0" />
-        <span className={cn('min-w-0 flex-1 truncate text-body', value === null && 'text-hint')}>{value !== null ? value.name : pending ? 'در حال خواندن…' : 'هیچ‌کدام'}</span>
+        <span id={`${id}-value`} className={cn('min-w-0 flex-1 truncate text-body', value === null && 'text-hint')}>
+          {value !== null ? value.name : pending ? 'در حال خواندن…' : 'هیچ‌کدام'}
+        </span>
         <ChevronLeft aria-hidden className="text-hint size-4.5 shrink-0 opacity-50" />
       </button>
       {error !== undefined ? (
-        <p className="px-4 text-caption text-danger" role="alert">
-          {error}
-        </p>
+        <FieldError id={`${id}-note`}>{error}</FieldError>
       ) : (
-        <p className="text-hint px-4 text-caption">اگر سوال درباره یکی از سرویس‌هایتان است، آن را انتخاب کنید.</p>
+        <p id={`${id}-note`} className="text-hint px-4 text-caption">
+          اگر سوال شما درباره یکی از سرویس‌هاست، آن را انتخاب کنید.
+        </p>
       )}
 
       <Sheet open={open} onClose={() => setOpen(false)} title="درباره کدام سرویس؟">
         <div className="card overflow-hidden" role="radiogroup" aria-label="سرویس‌ها">
           <Choice icon={CircleSlash} tint="var(--app-hint)" title="هیچ‌کدام" subtitle="سوال کلی، بدون سرویس" picked={value === null} onPick={() => choose(null)} />
           {services.data === undefined ? (
-            services.isError ? (
-              <ErrorView error={services.error} retry={() => void services.refetch()} />
-            ) : (
+            <FirstRead of={services}>
               <div className="flex flex-col gap-2 p-4" role="status" aria-label="در حال بارگذاری">
                 <Skeleton className="h-10" />
                 <Skeleton className="h-10" />
               </div>
-            )
+            </FirstRead>
           ) : (
             rows.map((service) => (
               <Choice
@@ -92,10 +97,10 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
                 subtitle={
                   service.label ? (
                     <>
-                      <span className="ltr">{service.name}</span> · {SUBSCRIPTION_STATUS[service.status].label}
+                      <span className="ltr">{service.name}</span> · {statusOf(service).label}
                     </>
                   ) : (
-                    SUBSCRIPTION_STATUS[service.status].label
+                    statusOf(service).label
                   )
                 }
                 picked={value?.id === service.id}
@@ -106,7 +111,7 @@ export function ServicePicker({ value, onChange, pending = false, error }: Servi
         </div>
         {services.isFetchNextPageError && (
           <div className="mt-2">
-            <Notice tone="danger">{problemOf(services.error)}</Notice>
+            <Refusal>{problemOf(services.error)}</Refusal>
           </div>
         )}
         {services.hasNextPage && (

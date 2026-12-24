@@ -67,6 +67,9 @@ final class PanelConnection
         /** The SOCKS5 proxy every request to the panel goes through, its login in it (proxy()); null = straight there. */
         #[\SensitiveParameter]
         public readonly ?string $proxy = null,
+        /** @var list<string> The server's secrets, which no failure may quote (PanelSecrets). */
+        #[\SensitiveParameter]
+        public readonly array $secrets = [],
     ) {}
 
     /** The connection a stored server describes. */
@@ -81,6 +84,7 @@ final class PanelConnection
             timeout: (int) ($server->meta['timeout'] ?? self::DEFAULT_TIMEOUT),
             subscriptionUrl: $subscriptionUrl !== '' ? $subscriptionUrl : null,
             proxy: $proxied ? self::proxy((string) $server->proxy_host, (int) $server->proxy_port, $server->proxy_username, $server->proxy_password) : null,
+            secrets: PanelSecrets::of($server),
         );
     }
 
@@ -121,9 +125,9 @@ final class PanelConnection
     /**
      * The form's field of the panel's address: an http(s) URL with a host and no credentials, query or fragment, kept in
      * `base_url`, worded by the connector (`$hint`, `$placeholder`) and refusing the panel's own pages (`$pages`, a
-     * pattern on the path, refused with `$pagesRefusal`).
+     * pattern on the path, refused with `$pagesRefusal`; null for a panel whose pages are not known).
      */
-    public static function address(string $hint, string $placeholder, string $pages, string $pagesRefusal): Url
+    public static function address(string $hint, string $placeholder, ?string $pages = null, string $pagesRefusal = ''): Url
     {
         return new Url(
             self::ADDRESS,
@@ -151,7 +155,7 @@ final class PanelConnection
     public static function options(string $subscriptionHint, string $subscriptionPlaceholder): array
     {
         return [
-            new Toggle('verify_tls', 'meta.verify_tls', true, spec: new FieldSpec('بررسی گواهی TLS', hint: 'برای پنل‌هایی با گواهی خودامضا خاموش کنید.', advanced: true)),
+            new Toggle('verify_tls', 'meta.verify_tls', true, spec: new FieldSpec('بررسی گواهی TLS', hint: 'برای پنل‌هایی با گواهی خودامضا خاموش کنید. وقتی خاموش است، هر کس سر راه این اتصال باشد می‌تواند توکن یا رمز پنل را بخواند.', advanced: true)),
             new Number(
                 'timeout',
                 'meta.timeout',
@@ -179,14 +183,14 @@ final class PanelConnection
                 advanced: true,
             )),
             new ProxyHost('proxy_host', 'proxy_host', spec: new FieldSpec('آدرس پراکسی', hint: 'نام هاست یا IP، بدون socks5:// و بدون پورت.', placeholder: 'proxy.example.com', advanced: true, when: self::WITH_PROXY, ltr: true)),
-            new Number('proxy_port', 'proxy_port', self::PROXY_PORT, label: 'پورت پراکسی', min: 1, max: 65535, spec: new FieldSpec('پورت پراکسی', placeholder: (string) self::PROXY_PORT, advanced: true, when: self::WITH_PROXY)),
+            new Number('proxy_port', 'proxy_port', self::PROXY_PORT, label: 'پورت پراکسی', min: 1, max: 65535, spec: new FieldSpec('پورت پراکسی', placeholder: (string) self::PROXY_PORT, advanced: true, when: self::WITH_PROXY, ltr: true)),
             new Text(
                 'proxy_username',
                 'proxy_username',
                 '',
                 label: 'نام کاربری پراکسی',
                 max: self::PROXY_LOGIN_MAX,
-                pattern: '/^[^\x00-\x1f\x7f]+$/u',
+                pattern: '/^[^\x00-\x1f\x7f]+$/Du',
                 mismatch: 'نام کاربری پراکسی نباید کاراکتر کنترلی داشته باشد.',
                 spec: new FieldSpec('نام کاربری پراکسی', hint: 'برای پراکسی بدون ورود خالی بگذارید.', advanced: true, when: self::WITH_PROXY, ltr: true),
             ),
@@ -195,7 +199,7 @@ final class PanelConnection
                     'proxy_password',
                     'proxy_password',
                     '',
-                    pattern: '/^[^\x00-\x1f\x7f]{1,255}$/u',
+                    pattern: '/^[^\x00-\x1f\x7f]{1,255}$/Du',
                     mismatch: 'رمز پراکسی حداکثر 255 کاراکتر است، بدون کاراکترهای کنترلی.',
                     hint: Secret::hidden(),
                     boundTo: ['proxy_host' => null, 'proxy_port' => null],
@@ -250,6 +254,18 @@ final class PanelConnection
         }
 
         return $options;
+    }
+
+    /**
+     * The scheme, host and port of the panel's address, its path left out — a secret one, say, which no link a customer
+     * gets may carry: what a path the panel gives from its root is made absolute on.
+     */
+    public function origin(): string
+    {
+        $parts = parse_url($this->baseUrl);
+        $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+
+        return ($parts['scheme'] ?? 'https') . '://' . ($parts['host'] ?? '') . $port;
     }
 
     /**

@@ -6,7 +6,7 @@ namespace App\Modules\Telegram\Admin\Sections\Panel\Search;
 
 /**
  * Where the bot has every setting of the panel — the panel's settings search index (PanelSettings, generated from the
- * panel's own sections) mapped onto the bot's screens —, and the search over it («⚙️ جستجوی تنظیمات»). Each section of
+ * panel's own sections) mapped onto the bot's screens —, and the search over it («🔎 جستجوی تنظیمات»). Each section of
  * the panel's is a screen of the bot's (SECTIONS), its settings opening that screen unless SETTINGS says otherwise: a
  * field of the card by its API name (opened as its button would: a typed field asked, a switch shown on its card or
  * part), a part of the card, another screen, or — the panel alone sets it — the screen that says why. SettingsParityTest
@@ -46,7 +46,9 @@ final class SettingsIndex
         '/bot-settings/expired-services' => ['bse', 'حذف سرویس‌های منقضی‌شده', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['expired', 'cleanup', 'delete', 'منقضی', 'حذف خودکار', 'پاک کردن', 'سرویس تمام‌شده']],
         '/bot-settings/extras' => ['bsx', 'حجم، زمان و کاربر اضافه', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['extra', 'traffic', 'devices', 'addon', 'حجم اضافه', 'زمان اضافه', 'کاربر اضافه', 'ترافیک اضافه', 'افزایش حجم', 'خرید حجم', 'خرید اضافه']],
         '/bot-settings/general' => ['bsg', 'عمومی', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['enable', 'disable', 'on', 'off', 'ربات خاموش', 'روشن کردن ربات', 'خاموش کردن ربات', 'phone', 'شماره', 'شماره موبایل', 'تلفن', 'support', 'پشتیبانی', 'آیدی پشتیبانی']],
+        '/bot-settings/payg' => ['bsu', 'پرداخت به ازای مصرف', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['payg', 'pay as you go', 'usage', 'metered', 'per gb', 'مصرفی', 'پرداخت به ازای مصرف', 'پرداخت بر اساس مصرف', 'قیمت هر گیگ', 'قیمت هر گیگابایت', 'خاموش شدن سرویس', 'برداشت از کیف پول', 'کمترین برداشت', 'یادآوری موجودی']],
         '/bot-settings/payments' => ['bsp', 'پرداخت کارت به کارت', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['card to card', 'card', 'receipt', 'کارت به کارت', 'کارت', 'شماره کارت', 'رسید', 'فیش', 'واریز', 'اسکرین شات', 'screenshot']],
+        '/bot-settings/prices' => ['bsd', 'نمایش قیمت', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['price', 'prices', 'price display', 'currency', 'toman', 'rial', 'قیمت', 'قیمت‌ها', 'نمایش قیمت', 'تومان', 'تومن', 'ریال', 'واحد', 'واحد پول', 'صفر', 'حذف صفر', 'سه صفر', 'هزار تومان', 'کوتاه کردن قیمت', 'قالب قیمت']],
         '/bot-settings/qr' => ['bsq', 'کد QR', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['qr', 'qr code', 'qrcode', 'barcode', 'کیو آر', 'کیوآر', 'بارکد']],
         '/bot-settings/referral' => ['bsf', 'قوانین زیرمجموعه‌گیری', ['فروش', 'زیرمجموعه‌گیری'], ['referral', 'invite', 'affiliate', 'commission', 'زیرمجموعه', 'رفرال', 'معرف', 'دعوت', 'لینک دعوت', 'پورسانت', 'کمیسیون']],
         '/bot-settings/reminders' => ['bsm', 'یادآوری به مشتری', [...self::SETTINGS_MENU, 'تنظیمات ربات'], ['reminder', 'notification', 'expire', 'یادآوری', 'اعلان', 'هشدار', 'انقضا', 'اتمام حجم', 'پایان سرویس']],
@@ -68,6 +70,9 @@ final class SettingsIndex
         '/payment-methods' => ['pmd', 'تایید خودکار واریز', ['فروشگاه', 'روش‌های پرداخت'], ['forapp', 'rikhtam', 'sms', 'bank sms', 'auto verify', 'فوراپ', 'فور اپ', 'ریختم', 'پیامک', 'پیامک بانک', 'اس ام اس', 'تایید خودکار', 'تایید واریز', 'درگاه']],
         '/payments' => ['py', 'پرداخت‌ها', ['فروش'], ['payment', 'payments', 'transaction', 'تراکنش', 'پرداخت', 'رسید', 'receipt', 'فیش', 'واریز']],
         '/payments/deposits' => ['dp', 'واریزهای پیامکی', ['فروش'], ['deposit', 'deposits', 'sms', 'bank sms', 'forapp', 'rikhtam', 'واریز', 'پیامک', 'پیامک بانک', 'پیامک واریز', 'اس ام اس', 'فوراپ', 'ریختم']],
+        '/purchase-gifts' => ['go', 'هدیه همراه خرید', ['تخفیف و جوایز'], ['gift', 'bonus', 'extra', 'loot box', 'هدیه', 'هدیه خرید', 'هدیه تمدید', 'هدیه خرید اول', 'تمدید زودهنگام', 'جعبه شانس', 'حجم هدیه', 'روز هدیه', 'سرویس هدیه', 'بونوس', 'اشانتیون']],
+        '/purchase-gifts/report' => ['gor', 'گزارش هدیه‌ها', ['تخفیف و جوایز', 'هدیه همراه خرید'], ['gift report', 'گزارش هدیه', 'هزینه هدیه', 'هدیه‌های داده‌شده', 'هدیه داده نشده']],
+        '/rates' => ['fx', 'نرخ ارز', ['فروشگاه'], ['exchange rate', 'exchange rates', 'fx', 'dollar', 'usd', 'tether', 'usdt', 'crypto', 'نرخ', 'نرخ ارز', 'نرخ دلار', 'قیمت دلار', 'نرخ تتر', 'دلار', 'تتر', 'ارز', 'ارز دیجیتال', 'کریپتو', 'wallex', 'nobitex', 'tgju', 'sarfe', 'والکس', 'نوبیتکس', 'صرافی', 'دریافت دوباره', 'پذیرفتن نرخ']],
         '/referrals' => ['rf', 'زیرمجموعه‌گیری', ['فروش'], ['referral', 'invite', 'affiliate', 'زیرمجموعه', 'رفرال', 'معرف', 'دعوت']],
         '/referrals/alerts' => ['rfa', 'هشدارهای زیرمجموعه‌گیری', ['فروش', 'زیرمجموعه‌گیری'], ['fake', 'fraud', 'alert', 'هشدار', 'فیک', 'تقلب', 'زیرمجموعه فیک']],
         '/referrals/commissions' => ['rfc', 'پورسانت‌ها', ['فروش', 'زیرمجموعه‌گیری'], ['commission', 'پورسانت', 'کمیسیون', 'سود معرف']],
@@ -117,7 +122,7 @@ final class SettingsIndex
     ];
 
     /** Why the panel's own login is the panel's alone. */
-    private const LOGIN = 'نام کاربری و رمز عبور ورود به پنل فقط از خود پنل عوض می‌شوند؛ با ذخیره آن‌جا، دستگاه‌های دیگر از پنل خارج می‌شوند.';
+    private const LOGIN = 'نام کاربری و رمز عبور ورود به پنل فقط از خود پنل عوض می‌شوند؛ با ذخیره آنجا، دستگاه‌های دیگر از پنل خارج می‌شوند.';
 
     /**
      * The settings the bot opens otherwise than as their section does, by address and key: `f` the field of that API
@@ -149,6 +154,7 @@ final class SettingsIndex
         ],
         '/bot-settings/extras' => [
             'فروش-حجم-زمان-و-کاربر-اضافه' => ['f' => 'extras_enabled'],
+            'extras_currency' => ['f' => 'extras_currency', 'w' => ['ارز', 'دلار', 'تتر', 'قیمت ارزی', 'قیمت به دلار', 'usd', 'usdt']],
             'حجم-اضافه' => ['p' => 0],
             'قیمت-هر-گیگابایت-تومان' => ['f' => 'extra_traffic_price'],
             'حجم-های-پیشنهادی' => ['f' => 'extra_traffic_options'],
@@ -181,6 +187,20 @@ final class SettingsIndex
             'هدایت-پرداخت-کارت-به-کارت-به-پیوی-پشتیبانی' => ['f' => 'card_to_support'],
             'هر-مشتری-فقط-یک-رسید-در-انتظار-بررسی' => ['f' => 'receipt_single'],
         ],
+        '/bot-settings/prices' => [
+            'نمایش-سفارشی' => ['p' => 0],
+            'price_custom_currency' => ['f' => 'price_custom_currency', 'w' => ['ریال', 'تومان']],
+            'price_custom_zeros' => ['f' => 'price_custom_zeros', 'w' => ['صفر', 'حذف صفر', 'هزار']],
+            'price_custom_unit' => ['f' => 'price_custom_unit', 'w' => ['واحد', 'تومان', 'هزار تومان']],
+            'کجا-نشان-داده-شود' => ['s' => 'bsd'],
+            'price_bot_messages' => ['f' => 'price_bot_messages'],
+            'price_bot_buttons' => ['f' => 'price_bot_buttons'],
+            'price_web' => ['f' => 'price_web'],
+            'نمایش-اصلی' => ['p' => 1],
+            'price_main_currency' => ['f' => 'price_main_currency', 'w' => ['ریال', 'تومان']],
+            'price_main_zeros' => ['f' => 'price_main_zeros', 'w' => ['صفر', 'حذف صفر']],
+            'price_main_unit' => ['f' => 'price_main_unit', 'w' => ['واحد', 'تومان']],
+        ],
         '/bot-settings/qr' => [
             'ساخت-کد-qr' => ['f' => 'qr_enabled'],
         ],
@@ -210,11 +230,12 @@ final class SettingsIndex
         ],
         '/bot-settings/renewal' => [
             'حجم-باقی-مانده-به-دوره-جدید-منتقل-شود' => ['f' => 'carry_traffic'],
+            'تغییر-پلن-در-تمدید' => ['f' => 'renewal_plan_change', 'w' => ['plan change', 'change plan', 'switch plan', 'upgrade', 'ارتقا', 'ارتقای پلن', 'عوض کردن پلن', 'پلن دیگر']],
             'استانه-مجاز-تمدید' => ['p' => 0],
             'renew_window_days' => ['f' => 'renew_window_days'],
             'renew_window_percent' => ['f' => 'renew_window_percent'],
             'روش-های-تمدید' => ['p' => 1],
-            'تمدید-پلن-فعلی' => ['f' => 'renew_extend'],
+            'افزایش-روز-و-حجم' => ['f' => 'renew_extend', 'w' => ['extend', 'تمدید پلن فعلی', 'تمدید عادی']],
             'ریست-حجم-افزایش-روز' => ['f' => 'renew_reset_traffic'],
             'ریست-زمان-انتقال-حجم' => ['f' => 'renew_reset_time'],
             'renew_default_method' => ['f' => 'renew_default_method'],
@@ -228,6 +249,13 @@ final class SettingsIndex
         ],
         '/bot-settings/service-claims' => [
             'مشتری-ها-بتوانند-سرویس-را-با-لینکش-اضافه-کنند' => ['f' => 'claim_enabled'],
+        ],
+        '/bot-settings/payg' => [
+            'فروش-پلن-های-پرداخت-به-ازای-مصرف' => ['f' => 'payg_enabled'],
+            'payg_stop_balance' => ['f' => 'payg_stop_balance', 'w' => ['بدهی', 'موجودی منفی', 'قطع سرویس']],
+            'payg_least_charge' => ['f' => 'payg_least_charge'],
+            'payg_warn_gb' => ['f' => 'payg_warn_gb', 'w' => ['هشدار موجودی', 'کم شدن موجودی']],
+            'payg_delete_after_days' => ['f' => 'payg_delete_after_days', 'w' => ['حذف خودکار']],
         ],
         '/bot-settings/service-transfers' => [
             'مشتری-ها-بتوانند-سرویسشان-را-به-مشتری-دیگری-منتق' => ['f' => 'transfer_enabled'],
@@ -256,6 +284,7 @@ final class SettingsIndex
         ],
         '/custom-services' => [
             'سرویس-دلخواه-فعال-باشد' => ['f' => 'custom_enabled'],
+            'custom_currency' => ['f' => 'custom_currency', 'w' => ['ارز', 'دلار', 'تتر', 'قیمت ارزی', 'قیمت به دلار', 'usd', 'usdt']],
             'حجم' => ['p' => 0],
             'مدت' => ['p' => 1],
             'سرور-و-کاربر' => ['p' => 2],
@@ -306,6 +335,15 @@ final class SettingsIndex
             'مینی-اپ-روشن-باشد' => ['f' => 'enabled'],
             'دکمه-منوی-ربات' => ['f' => 'menu_button'],
             'mini_app_menu_button_text' => ['f' => 'menu_button_text'],
+        ],
+        // «نرخ ارز»'s numbers (RateNumbersScreen): the page itself is the currencies, their rates and the sources.
+        '/rates' => [
+            'قاعده-های-نرخ' => ['s' => 'fxn'],
+            'rates_rounding_step' => ['s' => 'fxn', 'f' => 'rounding_step', 'w' => ['round', 'rounding', 'گرد', 'رند', 'رند کردن', 'گرد کردن قیمت']],
+            'rates_threshold' => ['s' => 'fxn', 'f' => 'threshold', 'w' => ['threshold', 'آستانه', 'تغییر قیمت']],
+            'rates_max_age_hours' => ['s' => 'fxn', 'f' => 'max_age_hours', 'w' => ['stale', 'max age', 'کهنه', 'عمر نرخ', 'تازگی نرخ']],
+            'rates_spike' => ['s' => 'fxn', 'f' => 'spike', 'w' => ['spike', 'جهش', 'نرخ مشکوک', 'نگه داشتن نرخ']],
+            'rates_agreement' => ['s' => 'fxn', 'f' => 'agreement', 'w' => ['agreement', 'توافق', 'اولین نرخ', 'دو منبع']],
         ],
         '/settings/advanced' => [
             'adv_cron_token' => ['w' => ['cron token', 'توکن کرون', 'کرون از وب']],

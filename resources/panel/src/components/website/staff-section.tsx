@@ -15,13 +15,13 @@ function draftOf({ staff }: Website): Draft {
 }
 
 /** What each grant lets the shop's admins do on the website, in the grants' own order (the API's). */
-const GRANTS: { value: StaffGrant; label: string; hint: string }[] = [
+const GRANTS = [
   {
     value: 'catalog',
     label: 'پلن‌ها و دسته‌بندی‌ها',
     hint: 'ساختن، ویرایش، مرتب کردن، روشن و خاموش کردن و حذف پلن‌ها و دسته‌بندی‌ها؛ و گروه‌های مشتری: ساختن، ویرایش، مرتب کردن و حذف آن‌ها و گذاشتن مشتری در گروه «همکار» (قیمت نماینده).',
   },
-  { value: 'wallet', label: 'کیف پول مشتری', hint: 'افزایش و کم کردن موجودی کیف پول مشتری.' },
+  { value: 'wallet', label: 'کیف پول مشتری', hint: 'کم و زیاد کردن موجودی کیف پول مشتری.' },
   {
     value: 'refunds',
     label: 'بازپرداخت',
@@ -36,10 +36,13 @@ const GRANTS: { value: StaffGrant; label: string; hint: string }[] = [
   { value: 'manual_orders', label: 'افزودن سفارش برای مشتری', hint: 'ساختن سرویس برای مشتری به صورت رایگان، از کیف پولش یا با پولی که بیرون از فروشگاه گرفته شده؛ بلافاصله تحویل می‌شود.' },
   { value: 'delete', label: 'حذف یا انتقال سرویس', hint: 'حذف همیشگی سرویس مشتری از سرورش و از فروشگاه، یا انتقال آن به حساب مشتری دیگر.' },
   { value: 'account_security', label: 'امنیت حساب مشتری', hint: 'خاموش کردن ورود دو مرحله‌ای حساب وب‌سایت مشتری و خارج کردنش از همه دستگاه‌ها.' },
-]
+] as const satisfies readonly { value: StaffGrant; label: string; hint: string }[]
+
+/** The grants the card words: one the API adds is a type error at switched() until it is among them, never dropped by a save. */
+type Worded = (typeof GRANTS)[number]['value']
 
 /** The grants with one of them switched: kept in the grants' own order, as the server keeps them, so a draft put back reads as unchanged. */
-function switched(grants: StaffGrant[], grant: StaffGrant, on: boolean): StaffGrant[] {
+function switched(grants: Worded[], grant: Worded, on: boolean): StaffGrant[] {
   return GRANTS.map(({ value }) => value).filter((value) => (value === grant ? on : grants.includes(value)))
 }
 
@@ -56,7 +59,7 @@ export function StaffSection({ website }: { website: Website }) {
     <SectionCard
       form={group}
       title="مدیریت فروشگاه از وب‌سایت"
-      description="مدیران ربات با حساب وب‌سایت خودشان کارهای روزانه فروشگاه را در وب‌سایت انجام می‌دهند: رسیدها و پرداخت‌ها، سفارش‌ها، سرویس‌ها، تیکت‌ها، مشتری‌ها و ارسال‌های همگانی. روش‌های پرداخت، ربات، گروه گزارش‌ها، وب‌سایت و اینکه چه کسی مدیر است در وب‌سایت نیست: از پنل تغییر می‌کند، یا مدیر ربات آن را از «⚙️ مدیریت» ربات تغییر می‌دهد. ورود هر مدیر تا ۱۲ ساعت برای کار مدیریتی معتبر است و بعد از آن باید ورودش را دوباره تایید کند؛ تایید پرداخت هم، چون سرویس تحویل می‌دهد، ورود ۱۵ دقیقه گذشته را می‌خواهد."
+      description="مدیران ربات با حساب وب‌سایت خودشان کارهای روزانه فروشگاه را در وب‌سایت انجام می‌دهند: رسیدها و پرداخت‌ها، سفارش‌ها، سرویس‌ها، تیکت‌ها، مشتری‌ها و ارسال‌های همگانی. تنظیم روش‌های پرداخت، ربات، گروه گزارش‌ها و وب‌سایت، و تعیین مدیرها در وب‌سایت نیست؛ از پنل یا از «⚙️ مدیریت» ربات انجام می‌شود. ورود هر مدیر تا ۱۲ ساعت برای کار مدیریتی معتبر است و بعد از آن باید دوباره تاییدش کند؛ برای تایید پرداخت، چون سرویس تحویل می‌دهد، باید در ۱۵ دقیقه گذشته وارد شده یا ورودش را دوباره تایید کرده باشد."
     >
       <Callout tone="info" icon={Info}>
         مدیران ربات همان کاربرانی هستند که نقش مدیر دارند؛ آن‌ها را در{' '}
@@ -66,8 +69,8 @@ export function StaffSection({ website }: { website: Website }) {
         ببینید و از منوی هر کاربر، مدیر ربات کنید یا مدیریت را بردارید.
       </Callout>
       <Callout tone="warning" icon={TriangleAlert}>
-        هر مدیر فقط درباره حساب خودش محدود است: پرداخت، کیف پول، سرویس و نظر خودش با مدیر دیگری است و حساب مدیران و نماینده‌ها در وب‌سایت تغییر نمی‌کند. ولی دو مدیر این کارها را برای هم انجام می‌دهند؛
-        پس نقش مدیر را فقط به کسانی بدهید که به آن‌ها اعتماد دارید.
+        هیچ مدیری درباره حساب خودش تصمیم نمی‌گیرد: پرداخت، کیف پول، سرویس و نظر خودش با مدیر دیگری است، و حساب مدیران و نماینده‌ها در وب‌سایت تغییر نمی‌کند. ولی دو مدیر این کارها را برای هم انجام
+        می‌دهند؛ پس نقش مدیر را فقط به کسانی بدهید که به آن‌ها اعتماد دارید.
       </Callout>
 
       <SwitchRow

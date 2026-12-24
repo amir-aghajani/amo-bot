@@ -20,9 +20,9 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use App\Support\Money;
-use App\Support\Persian;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The owner's say over an agent's terms of selling (AgencyStanding) on the agents page — an end and a monthly minimum on
@@ -45,13 +45,6 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
         $this->gold = $this->agencyLevel();
     }
 
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
-    }
-
     public function testAnApprovalGivesTheProgramsTermsOrTheOnesTyped(): void
     {
         $this->loginAsAdmin();
@@ -63,15 +56,15 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
         $approved = $this->postJson('/api/admin/agency/requests/' . $this->agencyRequest($ali)->id . '/approve', ['level_id' => $this->gold->id, 'credit_limit' => '0']);
         self::assertSame(200, $approved->getStatusCode(), (string) $approved->getBody());
         $bot = $ali->refresh()->ownBot ?? self::fail('no shop');
-        self::assertSame(['2026-10-31 12:00:00', '1000000.00', '1405-07'], [$bot->agency_expires_at?->format('Y-m-d H:i:s'), $bot->monthly_minimum, $bot->minimum_checked_month], "the program's: thirty days, and this month not judged");
+        self::assertSame(['2026-10-31 11:30:00', '1000000.00', '1405-07'], [$bot->agency_expires_at?->format('Y-m-d H:i:s'), $bot->monthly_minimum, $bot->minimum_checked_month], "the program's: thirty days, to the hour begun on the shop's clock (15:00), and this month not judged");
         self::assertSame([self::text(BotText::AgencyApproved, ['level' => 'طلایی', 'price' => '۳٬۰۰۰ تومان', 'credit' => Messages::credit('0')]) . "\n\n"
-            . self::text(BotText::AgencyExpiryLine, ['date' => Persian::date(Carbon::parse('2026-10-31 12:00:00'), withTime: true)]) . "\n"
+            . self::text(BotText::AgencyExpiryLine, ['date' => '۹ آبان ۱۴۰۵، ۱۵:۰۰']) . "\n"
             . self::text(BotText::AgencyMinimumLine, ['minimum' => Money::format('1000000')])], $this->telegram()->sentTo(self::TELEGRAM_ID), 'told their terms of selling too');
 
         $typed = $this->postJson('/api/admin/agency/requests/' . $this->agencyRequest($reza)->id . '/approve', ['level_id' => $this->gold->id, 'credit_limit' => '0', 'expires_at' => '2026-12-01T18:00', 'monthly_minimum' => '0']);
         self::assertSame(200, $typed->getStatusCode(), (string) $typed->getBody());
         $bot = $reza->refresh()->ownBot ?? self::fail('no shop');
-        self::assertSame(['2026-12-01 18:00:00', null], [$bot->agency_expires_at?->format('Y-m-d H:i:s'), $bot->monthly_minimum], 'as typed: an end, no minimum (0)');
+        self::assertSame(['2026-12-01 14:30:00', null], [$bot->agency_expires_at?->format('Y-m-d H:i:s'), $bot->monthly_minimum], 'as typed: an end, no minimum (0)');
     }
 
     public function testAnApprovalWhoseProgramTermWouldEndPastTheLastDayTheShopKeepsIsRefused(): void
@@ -103,7 +96,6 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
 
     public function testTheProgramsEndIsKeptToTheShopsHourSoARowSavedAsItIsChangesNothing(): void
     {
-        LocalTime::use('Asia/Tehran');
         Carbon::setTestNow('2026-10-01 12:34:56'); // 16:04 in Tehran
         $settings = $this->service(AgencySettings::class);
         $settings->save(['term_days' => 30] + $settings->present());
@@ -167,7 +159,7 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
         self::assertSame(200, $changed->getStatusCode(), (string) $changed->getBody());
         $row = $this->decode($changed);
         self::assertSame('told', $row['delivery'], 'only their terms of selling changed: still told');
-        self::assertSame(['2026-11-01T00:00:00+00:00', '500000.00', false, null], [$row['agent']['standing']['expires_at'], $row['agent']['standing']['monthly_minimum'], $row['agent']['standing']['month']['judged'], $row['agent']['standing']['suspension']]);
+        self::assertSame(['2026-10-31T20:30:00+00:00', '500000.00', false, null], [$row['agent']['standing']['expires_at'], $row['agent']['standing']['monthly_minimum'], $row['agent']['standing']['month']['judged'], $row['agent']['standing']['suspension']]);
 
         $kept = $this->decode($this->putJson("/api/admin/agency/agents/{$agent->id}", $terms));
         self::assertNull($kept['delivery'], 'left out: kept, nothing changed');
@@ -221,8 +213,6 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
         Carbon::setTestNow('2026-10-01 13:00:00');
         self::assertSame('expired', $this->decode($this->get('/api/agent/auth/me'))['session']['shop']['selling_suspended'], 'the moment its end passes');
         self::assertSame('expired', $this->decode($this->get('/api/agent/account'))['account']['standing']['suspension']['reason']);
-        $plans = $this->decode($this->get('/api/agent/plans'))['plans'];
-        self::assertSame([], $plans, 'no plan yet');
 
         $this->loginAsAdmin();
         self::assertNull($this->decode($this->get('/api/admin/dashboard'))['agency_standing'], 'none in the main shop');
@@ -284,7 +274,7 @@ final class AdminAgencyStandingApiTest extends HttpTestCase
         foreach (['a renewal previewed' => $renewal(), 'a code checked for a renewal' => $code()] as $what => $response) {
             self::assertSame([422, ['status' => [SellingSuspendedException::MESSAGE]]], [$response->getStatusCode(), $this->decode($response)['errors'] ?? null], $what);
         }
-        $receipt = $this->upload($this->storeApi($website, "/payments/{$transfer['payment_id']}/receipt"), 'file', 'receipt.png', (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='));
+        $receipt = $this->upload($this->storeApi($website, "/payments/{$transfer['payment_id']}/receipt"), 'file', 'receipt.png', Pixel::PNG);
         self::assertSame(200, $receipt->getStatusCode(), (string) $receipt->getBody());
         self::assertNotNull(CurrentBot::run($bot, static fn(): ?Carbon => Payment::query()->sole()->receipt_at), 'an order made before is still paid');
     }

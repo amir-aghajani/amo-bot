@@ -13,8 +13,9 @@
 </IfModule>
 
 # Never serve project internals — the shop's config.php above all, and any copy of it an editor left beside it
-# (config.php.bak, config.php~) —, even if rewriting is unavailable.
-<FilesMatch "^(config\.php.*|composer\.(json|lock)|phpunit\.xml|phpstan\.neon|\.php-cs-fixer\.php)$">
+# (config.php.bak, config.php~, .config.php.swp, #config.php#) — nor any other dot file, even if rewriting is
+# unavailable. /.well-known/ is a host's own (a certificate's proof).
+<FilesMatch "^(#?config\.php.*|composer\.(json|lock)|phpunit\.xml|phpstan\.neon|\.(?!well-known$).*)$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>

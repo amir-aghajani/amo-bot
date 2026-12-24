@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Core\Config;
 
+use App\Core\Support\Files;
+
 /**
  * The configuration read with dot notation ("session.lifetime"): each config/<part>.php returns a closure making its
  * part from config.php's settings. set() is for values that change while the process runs (a settings save) and tests.
@@ -18,7 +20,7 @@ final class Repository
     {
         $items = [];
 
-        foreach (glob(rtrim($directory, '/\\') . '/*.php') ?: [] as $file) {
+        foreach (Files::in(rtrim($directory, '/\\'), '.php') as $file) {
             $part = require $file;
             if (!$part instanceof \Closure) {
                 throw new \LogicException("{$file} must return a closure: static fn(ConfigValues \$settings): array => […].");

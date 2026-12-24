@@ -1,0 +1,795 @@
+openapi: 3.0.3
+info:
+  title: Partner Sales API
+  version: 3.4.0
+  description: >-
+    The reseller side of the panel. Create clients on one of your plans, find and edit them, switch them on or off,
+    delete them, buy a plan again for a client or add days to its plan, and read your credit.
+
+
+    Every request needs your API token as a bearer token (`Authorization: Bearer <token>`); without it, or with a
+    wrong one, the answer is 401. Traffic is always in gigabytes (GB). Moments are ISO 8601 date-times in UTC
+    (`2026-03-01T08:30:00.000000Z`); plain dates are `YYYY-MM-DD`. Prices and credit are in Toman (IRT).
+
+
+    Every create and every plan bought costs the plan's price against your credit: past it, or while an unpaid invoice
+    blocks your sales, the answer is 403. Validation failures answer 422 with each field's messages.
+  contact:
+    name: Partner support
+servers:
+  - url: /api/v1
+    description: Under the panel's own address
+tags:
+  - name: Clients
+    description: Your clients and their plans
+  - name: Plans
+    description: The plans you sell
+  - name: Seller
+    description: Your credit
+security:
+  - bearerAuth: []
+paths:
+  /clients:
+    get:
+      tags: [Clients]
+      operationId: listClients
+      summary: List clients
+      description: >-
+        Your clients, newest first, a page at a time. `name` and `username` narrow the list to the clients whose name or
+        username contains the text given (in part, ignoring case). Listed clients carry no plan history; see Show client.
+      parameters:
+        - name: page
+          in: query
+          description: The page to read, from 1.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: recordPerPage
+          in: query
+          description: Clients on a page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: name
+          in: query
+          description: Only clients whose name contains this text.
+          schema:
+            type: string
+            maxLength: 255
+        - name: username
+          in: query
+          description: Only clients whose username contains this text.
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        '200':
+          description: A page of clients.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/show:
+    get:
+      tags: [Clients]
+      operationId: showClient
+      summary: Show client
+      description: One client by its id, with every plan it has had (`plans`), queued ones included.
+      parameters:
+        - $ref: '#/components/parameters/ClientIdQuery'
+      responses:
+        '200':
+          description: The client.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client]
+                properties:
+                  client:
+                    $ref: '#/components/schemas/ClientDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: No client of yours has this id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: Client not found.
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/store:
+    post:
+      tags: [Clients]
+      operationId: storeClient
+      summary: Create client
+      description: >-
+        Creates a client on an enabled plan, which starts at once. The panel makes the username itself (your prefix and
+        random letters) and answers the new client's id; read the client (Show client) for its username and
+        subscription link. The plan's price is charged to your credit.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [password, plan_id]
+              properties:
+                password:
+                  type: string
+                  minLength: 5
+                  maxLength: 8
+                  description: The client's password, 5 to 8 characters.
+                plan_id:
+                  type: string
+                  format: uuid
+                  description: The id of one of your enabled plans (Get enabled plans).
+                name:
+                  type: string
+                  description: A name of your own for the client, shown in your panel.
+                email:
+                  type: string
+                phone:
+                  type: string
+                telegram_id:
+                  type: string
+                  description: The client's Telegram username or id.
+                chat_id:
+                  type: string
+                  description: The client's Telegram chat id.
+                is_child_protection_enabled:
+                  type: boolean
+                  description: Send `1` or `true` to turn child protection on; off otherwise.
+      responses:
+        '200':
+          description: The client was created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, client_id, text_to_copy]
+                properties:
+                  message:
+                    type: string
+                    example: client has been created
+                  client_id:
+                    type: string
+                    format: uuid
+                    description: The new client's id.
+                  text_to_copy:
+                    type: string
+                    description: The plan, username and password, ready to send to the client.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/NoCredit'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/update:
+    post:
+      tags: [Clients]
+      operationId: updateClient
+      summary: Edit client
+      description: Changes only the fields sent. An id that is not one of your clients is a validation failure (422).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: The client's id.
+                name:
+                  type: string
+                  nullable: true
+                password:
+                  type: string
+                  minLength: 5
+                email:
+                  type: string
+                  nullable: true
+                phone:
+                  type: string
+                  nullable: true
+                telegram_id:
+                  type: string
+                  nullable: true
+                chat_id:
+                  type: integer
+                  nullable: true
+                is_child_protection_enabled:
+                  type: boolean
+                notes:
+                  type: string
+                  nullable: true
+                  description: Your notes on the client.
+      responses:
+        '200':
+          $ref: '#/components/responses/ClientChanged'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/update-is-active:
+    post:
+      tags: [Clients]
+      operationId: updateClientIsActive
+      summary: Switch client on or off
+      description: A client switched off cannot connect; its plans keep running. An unknown id is a validation failure.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, is_active]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                is_active:
+                  type: boolean
+                  description: true to switch the client on, false to switch it off.
+      responses:
+        '200':
+          $ref: '#/components/responses/ClientChanged'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/delete:
+    post:
+      tags: [Clients]
+      operationId: deleteClient
+      summary: Delete client
+      description: >-
+        Deletes the client. The price of every plan still queued for it is given back to your credit, which
+        `refund_message` says (empty when nothing was given back).
+      requestBody:
+        $ref: '#/components/requestBodies/ClientId'
+      responses:
+        '200':
+          description: The client was deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, refund_message]
+                properties:
+                  message:
+                    type: string
+                    example: client has been deleted
+                  refund_message:
+                    type: string
+                    description: What was given back to your credit, in Persian; empty when nothing was.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/RecordNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/get-enabled-plans:
+    get:
+      tags: [Plans]
+      operationId: getEnabledPlans
+      summary: Get enabled plans
+      description: The plans you may sell now (create a client on, or buy again for one).
+      responses:
+        '200':
+          description: The enabled plans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plans]
+                properties:
+                  plans:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EnabledPlan'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /clients/add-plan:
+    post:
+      tags: [Clients]
+      operationId: addPlanToClient
+      summary: Buy a plan again for a client
+      description: >-
+        Buys one more of an enabled plan for the client. With a plan running it is queued and starts when the running
+        one ends (the running one is not changed); with none running it starts at once. The plan's price is charged to
+        your credit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, plan_id]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: The client's id.
+                plan_id:
+                  type: string
+                  format: uuid
+                  description: The id of one of your enabled plans.
+      responses:
+        '200':
+          description: The plan was bought.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                message: plan has been added
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/NoCredit'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /clients/extend-plan:
+    post:
+      tags: [Clients]
+      operationId: extendClientPlan
+      summary: Add days to a client's plan
+      description: >-
+        Moves the end of one of the client's plans (the running one, or one that ended) later by `extend_days` days. A
+        plan that ended and now reaches past today runs again when no other plan runs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, client_plan_id, extend_days]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: The client's id.
+                client_plan_id:
+                  type: string
+                  format: uuid
+                  description: The id of the client's plan (a client's `active_plan.id`, or one of `plans`).
+                extend_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  description: Days to add.
+      responses:
+        '200':
+          description: The days were added.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, old_expire_date, new_expire_date]
+                properties:
+                  message:
+                    type: string
+                    example: plan has been extended
+                  old_expire_date:
+                    type: string
+                    format: date
+                    description: The plan's end before, YYYY-MM-DD (UTC).
+                  new_expire_date:
+                    type: string
+                    format: date
+                    description: The plan's end now, YYYY-MM-DD (UTC).
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: >-
+            The plan cannot be given days: it is still queued, it is unlimited, or its traffic is used up. `message`
+            says which.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '404':
+          $ref: '#/components/responses/RecordNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+  /seller/balance:
+    get:
+      tags: [Seller]
+      operationId: getSellerBalance
+      summary: Your balance and credit
+      responses:
+        '200':
+          description: Your balance.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Your API token, from the reseller dashboard.
+  parameters:
+    ClientIdQuery:
+      name: id
+      in: query
+      required: true
+      description: The client's id.
+      schema:
+        type: string
+        format: uuid
+  requestBodies:
+    ClientId:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties:
+              id:
+                type: string
+                format: uuid
+                description: The client's id.
+  responses:
+    Unauthenticated:
+      description: The bearer token is missing or wrong.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+          example:
+            message: Unauthenticated.
+    ValidationFailed:
+      description: The request did not pass validation. `errors` holds each field's messages; `message` repeats the first.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+    RecordNotFound:
+      description: No such client (or, for extend-plan, no such plan of the client's).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+          example:
+            message: Record not found.
+    NoCredit:
+      description: >-
+        Insufficient credit: the plan's price is more than your available credit, or your sales are blocked until an
+        unpaid invoice is paid (see Your balance and credit). `message` says which.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Message'
+          example:
+            message: Your credit is not enough for this plan.
+    ClientChanged:
+      description: The client was changed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, client]
+            properties:
+              message:
+                type: string
+                example: client has been updated
+              client:
+                $ref: '#/components/schemas/Client'
+  schemas:
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    ValidationError:
+      type: object
+      required: [message, errors]
+      properties:
+        message:
+          type: string
+          example: The password field is required. (and 1 more error)
+        errors:
+          type: object
+          description: Each field that failed, with its messages.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            password: [The password field is required.]
+            plan_id: [The plan id field is required.]
+    Client:
+      type: object
+      required:
+        - id
+        - username
+        - password
+        - name
+        - email
+        - phone
+        - telegram_id
+        - chat_id
+        - is_active
+        - is_activated
+        - is_expired
+        - is_child_protection_enabled
+        - count_of_devices
+        - created_at
+        - expire_date
+        - subscription_link
+        - active_plan
+        - notes
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+          description: Made by the panel when the client is created (your prefix and random letters).
+          example: abcqwxyz
+        password:
+          type: string
+        name:
+          type: string
+          nullable: true
+          description: Your name for the client.
+        email:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        telegram_id:
+          type: string
+          nullable: true
+        chat_id:
+          nullable: true
+          description: The Telegram chat id, as it was given (text when it came with Create client).
+          oneOf:
+            - type: integer
+            - type: string
+        is_active:
+          type: boolean
+          description: Switched on (true) or off (false).
+        is_activated:
+          type: boolean
+          description: true once the client has had a plan.
+        is_expired:
+          type: boolean
+          description: true when the client has had plans and none runs now.
+        is_child_protection_enabled:
+          type: boolean
+        count_of_devices:
+          type: integer
+          description: Devices that may connect at once, by the current (or last) plan.
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-03-01T08:30:00.000000Z'
+        expire_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the running plan ends, or when the last plan ended.
+          example: '2026-04-03T08:30:00.000000Z'
+        subscription_link:
+          type: string
+          format: uri
+          description: The client's subscription link.
+        active_plan:
+          nullable: true
+          description: The plan running now; null when none runs.
+          allOf:
+            - $ref: '#/components/schemas/ClientPlan'
+        notes:
+          type: string
+          nullable: true
+    ClientPage:
+      type: object
+      required: [total_clients, clients]
+      properties:
+        total_clients:
+          type: integer
+          description: How many clients you have in all, whatever the filters.
+        clients:
+          type: object
+          required: [data, current_page, last_page, per_page, total, next_page_url, prev_page_url]
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Client'
+            current_page:
+              type: integer
+            last_page:
+              type: integer
+            per_page:
+              type: integer
+            total:
+              type: integer
+              description: How many clients match the filters.
+            next_page_url:
+              type: string
+              format: uri
+              nullable: true
+            prev_page_url:
+              type: string
+              format: uri
+              nullable: true
+    ClientDetail:
+      allOf:
+        - $ref: '#/components/schemas/Client'
+        - type: object
+          required: [plans]
+          properties:
+            plans:
+              type: array
+              description: Every plan the client has had, oldest first, queued ones included.
+              items:
+                $ref: '#/components/schemas/ClientPlan'
+    ClientPlan:
+      type: object
+      required:
+        - id
+        - plan_id
+        - title
+        - is_active
+        - is_in_queue
+        - created_at
+        - activated_at
+        - queued_at
+        - expire_date
+        - expired_at
+        - used_traffic
+        - traffic_amount
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: This plan of the client's (not the plan sold).
+        plan_id:
+          type: string
+          format: uuid
+          description: The plan sold (Get enabled plans).
+        title:
+          type: string
+        is_active:
+          type: boolean
+        is_in_queue:
+          type: boolean
+          description: Bought while another plan runs; starts when that one ends.
+        created_at:
+          type: string
+          format: date-time
+        activated_at:
+          type: string
+          format: date-time
+          nullable: true
+        queued_at:
+          type: string
+          format: date-time
+          nullable: true
+        expire_date:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the plan ends; null while it is queued.
+        expired_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the plan ended (its end, or when its traffic ran out); null while it runs.
+        used_traffic:
+          type: number
+          description: Traffic used on this plan, in GB.
+          example: 2.75
+        traffic_amount:
+          type: integer
+          nullable: true
+          description: The plan's traffic in GB; null for an unlimited plan.
+          example: 15
+    EnabledPlan:
+      type: object
+      required:
+        - id
+        - sell_price
+        - title
+        - full_period_text
+        - full_period_days
+        - period
+        - period_unit
+        - count_of_devices
+        - traffic_amount
+        - type
+      properties:
+        id:
+          type: string
+          format: uuid
+        sell_price:
+          type: integer
+          description: The plan's selling price, in Toman (IRT).
+          example: 60000
+        title:
+          type: string
+          example: Silver 30 GB, one month
+        full_period_text:
+          type: string
+          example: 1 Months
+        full_period_days:
+          type: integer
+          description: Days the plan runs, bonus days included.
+          example: 33
+        period:
+          type: integer
+          example: 1
+        period_unit:
+          type: string
+          example: Months
+        count_of_devices:
+          type: integer
+          description: Devices that may connect at once.
+        traffic_amount:
+          description: The plan's traffic in GB, or the text "Unlimited".
+          oneOf:
+            - type: integer
+            - type: string
+              enum: [Unlimited]
+          example: 15
+        type:
+          type: string
+          example: Premium
+    Balance:
+      type: object
+      required:
+        - wallet_balance
+        - currency
+        - debt_amount
+        - current_invoice_amount
+        - unpaid_invoices_amount
+        - credit_limit
+        - available_credit
+        - is_blocked_by_unpaid_invoice
+      properties:
+        wallet_balance:
+          type: number
+          description: Money in your wallet.
+        currency:
+          type: string
+          example: IRT
+        debt_amount:
+          type: number
+        current_invoice_amount:
+          type: number
+          description: This month's invoice so far.
+        unpaid_invoices_amount:
+          type: number
+        credit_limit:
+          type: number
+          nullable: true
+          description: Credit allowed above your wallet; null for no limit.
+        available_credit:
+          type: number
+          nullable: true
+          description: What you may still spend (credit limit plus wallet, less the invoice); null for no limit.
+        is_blocked_by_unpaid_invoice:
+          type: boolean
+          description: true while an invoice older than 7 days is unpaid; sales are refused (403) until it is paid.

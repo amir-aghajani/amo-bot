@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Payments;
 
+use App\Modules\Payments\Services\PaymentCards;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -27,9 +28,6 @@ final class PaymentCardsScreen extends BaseScreen
 
     public const TITLE = '💳 کارت‌ها';
 
-    /** The most cards a method keeps (PAYMENT_CARDS.MOST). */
-    public const MOST = 20;
-
     /** The fewest characters of a holder a card's row keeps beside one group named: fewer, the group is counted. */
     private const HOLDER_LEAST = 10;
 
@@ -47,7 +45,7 @@ final class PaymentCardsScreen extends BaseScreen
         $on = array_filter($cards, static fn(array $card): bool => Json::on($card, 'enabled'));
         $view = View::make(self::TITLE, ...PaymentWords::under((string) ($method['label'] ?? '')))
             ->total(count($cards), 'کارت', Fmt::number(count($on)) . ' فعال');
-        $why = PaymentWords::unoffered($method) ?? PaymentWords::groupsOnly($method) ?? PaymentWords::everyoneFull($method);
+        $why = PaymentWords::warning($method);
         if ($why !== null) {
             $view->line('⚠️ ' . Fmt::e($why));
         } elseif ($toSupport) {
@@ -56,10 +54,10 @@ final class PaymentCardsScreen extends BaseScreen
         foreach ($cards as $card) {
             $view->row(Button::to(self::label($card, $toSupport), PaymentCardScreen::ID, Nav::SHOW, (int) ($card['id'] ?? 0)));
         }
-        if (count($cards) < self::MOST) {
+        if (count($cards) < PaymentCards::MOST) {
             $view->row(Button::to(Words::add('کارت'), PaymentCardFormScreen::ID, 'new', (int) $method['id'])->success());
         } else {
-            $view->note('بیشتر از ' . Fmt::number(self::MOST) . ' کارت نمی‌شود.');
+            $view->note('یک روش حداکثر ' . Fmt::number(PaymentCards::MOST) . ' کارت دارد.');
         }
 
         return $view->help('به هر پرداخت یکی از کارت‌های فعال به تصادف نشان داده می‌شود، از میان کارت‌هایی که سقف روزانه‌شان جای آن مبلغ را دارد؛ همان پرداخت همیشه همان کارت را نشان می‌دهد. کارتی که سقف روزانه‌اش پر شده تا فردا نشان داده نمی‌شود.' . "\n" . PaymentWords::FOR_GROUPS . ' گروه‌های هر کارت در صفحه همان کارت، «' . PaymentCardGroupsScreen::TITLE . '»، انتخاب می‌شوند. وقتی گروهی ساخته‌اید، کارت تازه غیرفعال ساخته می‌شود و صفحه گروه‌هایش همان موقع باز می‌شود: گروه‌هایش را انتخاب کنید، یا برای همه بگذارید، و بعد فعالش کنید.')
@@ -82,7 +80,7 @@ final class PaymentCardsScreen extends BaseScreen
             ? ' · امروز ' . Fmt::percent(min(100, (int) round((float) ($card['today'] ?? 0) * 100 / $cap))) . ' سقف'
             : '';
         $groups = $toSupport ? [] : PaymentWords::groups($card);
-        $counted = $groups === [] ? '' : ' · ' . Icons::GROUPS . ' ' . Fmt::plain(Fmt::number(count($groups))) . ' گروه';
+        $counted = $groups === [] ? '' : ' · ' . Icons::GROUPS . ' ' . Fmt::number(count($groups)) . ' گروه';
         $head = PaymentWords::dot($card, $toSupport) . " \u{2068}" . substr((string) ($card['number'] ?? ''), -4) . "\u{2069} · ";
         $named = count($groups) === 1 ? ' · ' . Icons::GROUPS . ' ' . Fmt::cut($groups[0], 12) : $counted;
         $shown = Button::LABEL_MOST - mb_strlen($head . $take . $named) >= self::HOLDER_LEAST ? $named : $counted;

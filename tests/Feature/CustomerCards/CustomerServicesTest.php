@@ -11,16 +11,13 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Messages;
-use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Texts\BotText;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use App\Support\Persian;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
-use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
 
 /**
@@ -31,19 +28,10 @@ use Tests\Fakes\FakeProvider;
  * customer told. A service of anyone else is not found; the admin's own account and an agent's are only read; only the
  * report group's bot admins press.
  */
-final class CustomerServicesTest extends BotTestCase
+final class CustomerServicesTest extends CustomerCardTestCase
 {
-    /** The shop's bot, as a group addresses its commands. */
-    private const BOT = 'amo_shop_bot';
-
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
     /** The customer's Telegram chat, where the bot tells them. */
     private const ALI = 7070;
-
-    /** @var array<string, int> */
-    private array $threads;
 
     private User $ali;
     private Server $server;
@@ -54,9 +42,6 @@ final class CustomerServicesTest extends BotTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-09-20 12:00:00');
-        $this->config(['telegram.username' => self::BOT]);
-        $this->threads = $this->reportGroup();
-        $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => self::ALI, 'username' => 'ali']);
         $this->server = $this->sellingServer();
         $this->plan = $this->plan();
@@ -160,7 +145,7 @@ final class CustomerServicesTest extends BotTestCase
 
         $off = $this->owned('ali_2', ['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()]);
         $this->send($this->press("us:v:{$id}:{$off->id}"));
-        self::assertStringContainsString("\n🚦 وضعیت: ⏸ غیرفعال شده\n", $this->params(0)['text']);
+        self::assertStringContainsString("\n🚦 وضعیت: ⏸ غیرفعال\n", $this->params(0)['text']);
         self::assertSame([['▶️ فعال', '🔄 همگام‌سازی'], ['🗑 حذف'], ['⬅️ سرویس‌ها']], $this->labels(0), 'switched on again, not off');
         self::assertSame('success', $this->inlineKeyboard(0)[0][0]['style']);
 
@@ -276,23 +261,21 @@ final class CustomerServicesTest extends BotTestCase
         $this->send($this->press("us:xt:{$id}:{$service->id}"));
 
         self::assertSame(['sendMessage', 'answerCallbackQuery'], $this->calls());
-        $question = $this->params(0)['text'];
-        self::assertSame("چند روز و چند گیگ به سرویس ali_1 اضافه شود؟ اول روز و بعد گیگ را با یک فاصله بنویسید؛ مثلا «30 10»، یا «30 0» فقط برای روز. \u{200E}@boss", $question);
+        self::assertSame("چند روز و چند گیگ به سرویس ali_1 اضافه شود؟ اول روز و بعد گیگ را با یک فاصله بنویسید؛ مثلا «30 10»، یا «30 0» فقط برای روز. \u{200E}@boss", $this->params(0)['text']);
         self::assertTrue($this->markup(0)['force_reply']);
         self::assertSame(CustomerCards::WRITE_REPLY, $this->popup());
-        $prompt = ReportMessage::query()->where('ref', 'like', 'ask:us:%')->sole();
-        self::assertSame("ask:us:xt:{$id}:" . self::CARD . ":{$service->id}", $prompt->ref);
-        $promptId = (int) $prompt->message_id;
+        self::assertSame("ask:us:xt:{$id}:" . self::CARD . ":{$service->id}", $this->question()?->ref);
+        $prompt = $this->prompt();
 
-        $this->send($this->groupReply($question, 'سی روز', $this->threads['users'], $promptId));
+        $this->send($this->reply($prompt, 'سی روز'));
         self::assertSame(['sendMessage'], $this->calls());
         self::assertSame('اول تعداد روز و بعد گیگ را با یک فاصله بنویسید؛ مثلا «30 10»، یا «30 0» فقط برای روز.', $this->params(0)['text']);
 
-        $this->send($this->groupReply($question, '0 0', $this->threads['users'], $promptId));
+        $this->send($this->reply($prompt, '0 0'));
         self::assertSame('زمان یا حجمی برای افزودن وارد کنید.', $this->params(0)['text'], 'refused as the extension refuses it; the question kept');
         self::assertSame([], FakeProvider::$updated);
 
-        $this->send($this->groupReply($question, '۳۰ ۱۰', $this->threads['users'], $promptId));
+        $this->send($this->reply($prompt, '۳۰ ۱۰'));
 
         $spec = FakeProvider::lastUpdate('ali_1');
         self::assertSame([40 * Traffic::GIGABYTE, '2026-11-19 12:00:00'], [$spec->totalBytes, $spec->expiry->deadline()?->format('Y-m-d H:i:s')]);
@@ -300,7 +283,7 @@ final class CustomerServicesTest extends BotTestCase
         self::assertCount(1, $this->telegram()->sentTo(self::ALI));
         self::assertSame((string) self::CARD, $this->params(1)['message_id']);
         self::assertStringContainsString("\n📊 مصرف: ۲۰ گیگابایت از ۴۰ گیگابایت · مانده: ۲۰ گیگابایت\n", $this->params(1)['text']);
-        self::assertSame((string) $promptId, $this->params(2)['message_id']);
+        self::assertSame((string) $prompt, $this->params(2)['message_id']);
         self::assertSame('✅ ۳۰ روز و ۱۰ گیگابایت به سرویس ali_1 اضافه شد؛ مشتری خبردار شد.', $this->params(3)['text']);
     }
 
@@ -345,15 +328,15 @@ final class CustomerServicesTest extends BotTestCase
     {
         $service = $this->mirrored($this->owned('ali_1'));
         $this->send($this->press("us:xt:{$this->ali->id}:{$service->id}"));
-        $promptId = (int) ReportMessage::query()->where('ref', 'like', 'ask:us:%')->sole()->message_id;
+        $prompt = $this->prompt();
 
-        $this->send($this->groupReply('…', '7 0', $this->threads['users'], $promptId));
+        $this->send($this->reply($prompt, '7 0'));
         self::assertCount(1, FakeProvider::$updated);
         self::assertCount(1, $this->telegram()->sentTo(self::ALI));
 
         // Answered again — before the question was deleted, once Telegram no longer deletes it, or by another admin —:
         // nothing more.
-        $this->send($this->groupReply('…', '7 0', $this->threads['users'], $promptId));
+        $this->send($this->reply($prompt, '7 0'));
         self::assertCount(1, FakeProvider::$updated, 'given once');
         self::assertSame([], $this->telegram()->sentTo(self::ALI), 'the customer told once');
         self::assertSame(['sendMessage'], $this->calls());
@@ -405,10 +388,11 @@ final class CustomerServicesTest extends BotTestCase
         $this->send($this->press("us:r:{$id}:{$s}"));
 
         self::assertStringEndsWith("\n\n❓ <b>سرویس <code>ali_1</code> حذف شود؟</b> کلاینتش از پنل سرور هم پاک می‌شود و این کار برگشت ندارد. مشتری خبردار می‌شود.\n💰 برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است؛ چیزی به کیف پول مشتری برنمی‌گردد.", $this->params(0)['text'], 'nothing paid for it: the plain delete, and why (the quote\'s reason)');
-        self::assertSame(["us:v:{$id}:{$s}", "us:rs:{$id}:{$s}"], $this->callbacks(0));
+        $yes = $this->carrying("us:rs:{$id}:{$s}");
+        self::assertSame(["us:v:{$id}:{$s}", $yes], $this->callbacks(0));
         self::assertSame([], FakeProvider::$deleted, 'asked, not made');
 
-        $this->send($this->press("us:rs:{$id}:{$s}"));
+        $this->send($this->press($yes));
 
         self::assertFalse(Subscription::query()->whereKey($s)->exists(), 'gone for good');
         self::assertSame([['server' => $this->server->id, 'name' => 'ali_1']], FakeProvider::$deleted);
@@ -423,7 +407,7 @@ final class CustomerServicesTest extends BotTestCase
 
     public function testTheirOwnAccountAndAnAgentsAreShownNotChanged(): void
     {
-        $boss = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
+        $boss = $this->boss;
         $mine = $this->mirrored($this->subscription($boss, $this->plan, $this->server, 'boss_1'));
 
         $this->send($this->press("us:v:{$boss->id}:{$mine->id}"));
@@ -436,7 +420,7 @@ final class CustomerServicesTest extends BotTestCase
             self::assertSame(ActorRefusedException::OWN_ACCOUNT, $this->popup(), $press);
         }
         self::assertSame([[], [], []], [FakeProvider::$enabled, FakeProvider::$deleted, FakeProvider::$updated], 'no panel was touched');
-        self::assertSame(0, ReportMessage::query()->where('ref', 'like', 'ask:us:%')->count(), 'nothing asked');
+        self::assertNull($this->question(), 'nothing asked');
 
         $agent = $this->agent(overrides: ['telegram_id' => 9292, 'username' => 'agent_reza']);
         $theirs = $this->mirrored($this->subscription($agent, $this->plan, $this->server, 'reza_1'));
@@ -480,17 +464,5 @@ final class CustomerServicesTest extends BotTestCase
     private function owned(string $name, array $overrides = []): Subscription
     {
         return $this->subscription($this->ali, $this->plan, $this->server, $name, $overrides);
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
-    /** @return list<list<string>> The labels of the n-th call's inline buttons, row by row. */
-    private function labels(int $call): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard($call));
     }
 }

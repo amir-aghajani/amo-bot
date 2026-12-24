@@ -24,7 +24,7 @@ final class PanelPreferences
     /** The most favorites a list keeps. */
     public const MOST = 100;
 
-    private const ID = '~^(page|section|setting):/\S*$~u';
+    private const ID = '~^(page|section|setting):/\S*$~Du';
     private const ID_LENGTH = 200;
 
     private const NOT_A_LIST = 'فهرست علاقه‌مندی‌ها درست فرستاده نشده؛ صفحه را دوباره باز کنید.';

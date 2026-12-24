@@ -21,6 +21,7 @@ use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The tickets screen (both panels): the list (latest activity first, by status, customer and search, the open ones
@@ -31,9 +32,6 @@ use Tests\HttpTestCase;
  */
 final class AdminTicketsApiTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private User $ali;
 
     protected function setUp(): void
@@ -154,7 +152,7 @@ final class AdminTicketsApiTest extends HttpTestCase
 
         // With a picture, as a form.
         $this->telegram()->reset();
-        $response = $this->upload("/api/admin/tickets/{$ticket->id}/messages", 'file', 'guide.png', (string) base64_decode(self::PNG), ['body' => 'این راهنما را ببینید.']);
+        $response = $this->upload("/api/admin/tickets/{$ticket->id}/messages", 'file', 'guide.png', Pixel::PNG, ['body' => 'این راهنما را ببینید.']);
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $message = $this->decode($response)['ticket']['messages'][2];
         self::assertSame(['name' => 'guide.png', 'kept' => true], $message['attachment']);
@@ -217,46 +215,6 @@ final class AdminTicketsApiTest extends HttpTestCase
 
         self::assertSame('2026-10-08 12:09:00', $this->readAt($ticket), 'a panel\'s answer too');
         self::assertSame([true, null, true, null], $seen());
-    }
-
-    /**
-     * The ticks on the customer's own messages in their ticket, as their website reads it (`seen`; null for support's).
-     *
-     * @return \Closure(): list<bool|null>
-     */
-    private function customersTicks(Ticket $ticket): \Closure
-    {
-        $website = $this->website();
-        $token = $this->customerSession($this->ali);
-
-        return function () use ($website, $token, $ticket): array {
-            $this->bearer($token);
-            $detail = $this->decode($this->get($this->storeApi($website, "/tickets/{$ticket->id}")))['ticket'];
-            $this->bearer(null);
-
-            return array_column($detail['messages'], 'seen');
-        };
-    }
-
-    /** When support last read the ticket, as kept now; null for never. */
-    private function readAt(Ticket $ticket): ?string
-    {
-        return $ticket->refresh()->support_read_at?->toDateTimeString();
-    }
-
-    /**
-     * How many statements `$work` sent that write the tickets table.
-     *
-     * @param \Closure(): mixed $work
-     */
-    private function ticketWrites(\Closure $work): int
-    {
-        $writes = 0;
-        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$writes): void {
-            $writes += str_starts_with($query->sql, 'update ' . self::sqlTable('tickets')) ? 1 : 0;
-        }, $work);
-
-        return $writes;
     }
 
     public function testClosingTellsTheCustomerAndAClosedTicketOpensAgainOnlyOnce(): void
@@ -362,5 +320,45 @@ final class AdminTicketsApiTest extends HttpTestCase
         $none = $this->get("/api/admin/tickets/{$ticket->id}/messages/{$first->id}/attachment");
         self::assertSame([404, 'این پیام تصویری ندارد.'], [$none->getStatusCode(), $this->decode($none)['message']]);
         self::assertSame(404, $this->get("/api/admin/tickets/{$ticket->id}/messages/999/attachment")->getStatusCode());
+    }
+
+    /**
+     * The ticks on the customer's own messages in their ticket, as their website reads it (`seen`; null for support's).
+     *
+     * @return \Closure(): list<bool|null>
+     */
+    private function customersTicks(Ticket $ticket): \Closure
+    {
+        $website = $this->website();
+        $token = $this->customerSession($this->ali);
+
+        return function () use ($website, $token, $ticket): array {
+            $this->bearer($token);
+            $detail = $this->decode($this->get($this->storeApi($website, "/tickets/{$ticket->id}")))['ticket'];
+            $this->bearer(null);
+
+            return array_column($detail['messages'], 'seen');
+        };
+    }
+
+    /** When support last read the ticket, as kept now; null for never. */
+    private function readAt(Ticket $ticket): ?string
+    {
+        return $ticket->refresh()->support_read_at?->toDateTimeString();
+    }
+
+    /**
+     * How many statements `$work` sent that write the tickets table.
+     *
+     * @param \Closure(): mixed $work
+     */
+    private function ticketWrites(\Closure $work): int
+    {
+        $writes = 0;
+        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$writes): void {
+            $writes += str_starts_with($query->sql, 'update ' . self::sqlTable('tickets')) ? 1 : 0;
+        }, $work);
+
+        return $writes;
     }
 }

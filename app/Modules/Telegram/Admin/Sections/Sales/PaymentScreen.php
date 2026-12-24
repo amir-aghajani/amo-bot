@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Metering\MeteredGates;
+use App\Modules\Payments\Services\Receipts;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
@@ -14,6 +17,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
@@ -21,35 +25,29 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Money;
 
 /**
- * One payment (the panel's review dialog, GET /payments/{id}): its receipt — the screen is the picture, its summary card
- * the caption; a receipt that is no picture is sent as a file —, or why it has none; its standing and who decided it, its
- * customer, what it paid for, its method and gateway, its moments and notes; its order and service a button each. What
- * its state allows (`actions`): approve and deliver, ask the online gateway, reject (with a reason for the customer, or
- * without), cancel (asked first), remind the customer, retry the delivery, and refund to the wallet (asked first). An
- * open card payment while Rikhtam is connected takes «📎 پیوست واریز ریختم»: the deposits Rikhtam holds that matched no
- * payment (GET /payments/{id}/rikhtam, the closest first, kept in the screen's state — a deposit's id is no button's to carry, only a
- * mark of it the kept one must match, so a stale or second tap never attaches another —), one picked, asked first, and
- * attached (POST /payments/{id}/rikhtam), which approves the payment; Rikhtam's words are the notice. Whatever else comes
- * of it — the payment taken another way meanwhile, Rikhtam out of reach — is said over the payment as it now stands.
- * The seat's own payment (Customer::own()) offers no approval, deposit nor refund: those are another admin's.
+ * One payment (the panel's review dialog, GET /payments/{id}): its receipt — the screen is the picture, its card the
+ * caption; one that is no picture is sent as a file —, or why it has none, and what its state allows (`actions`). The
+ * seat's own payment (Customer::own()) offers no approval, deposit nor refund: those are another admin's.
  *
- * The review queue (a receipt in review walked to, or opened from the shop's payments — not from a customer's list, an
- * order, a deposit or the search, whose way back is there): «✅ تایید و …، بعدی» approves
- * and opens the next receipt waiting, a rejection moves on the same way, «⏭ رسید بعدی» skips — as the dialog's «بعدی»
- * walks the queue; a delivery that failed stays on the payment, its retry right there. An approval judged on a receipt in
- * review is made only while it still is (stillInReview()): an old window's never approves one decided meanwhile.
+ * A receipt in review opened from the shop's payments, or walked to, is in the review queue: a decision opens the next
+ * one waiting. An approval, a cancel and a refund are held by the API to what their buttons showed (asShown()): a receipt
+ * rejected since is not approved over, a refund never takes a service its question said nothing of. A Rikhtam deposit's
+ * button carries its place in the list kept and a mark of its id, so a stale or second tap attaches no other.
  *
- * Actions: `ok` (`r` after the id: judged on a receipt in review), `okn` (approve, then the next receipt), `ck`, `no`
- * (asks how) → `nog` | `non` (asks the reason) — each `q` after the id in the queue, to move on after —, `cx` (asks) →
- * `cxg` | `cxn`, `rm` (the reminders sent as it was drawn: a button drawn before the last sends none), `rt`, `rf`
- * (asks) → `rfg` | `rfn`, `fl` (the receipt as a file), `nx` (the next receipt; 0: the first), `bg` (Rikhtam's
+ * Actions: `ok` (`r` after the id: judged on a receipt in review; else the status it is approved by hand in), `okn`
+ * (approve, then the next receipt), `ck` (its gateway asked), `tx` (asks the transaction id to ask it with), `no` (asks
+ * how) → `nog` | `non` (asks the reason) — each `q` after the id in the queue, to move on after —, `cx` (asks) → `cxg` |
+ * `cxn` (each the status after the id), `rm` (the reminders sent as it was drawn: a button drawn before the last sends
+ * none), `rt`, `rf` (asks) → `rfg` | `rfn` (each the refund's fingerprint after the id), `fl` (the receipt as a file), `nx` (the next receipt; 0: the first), `bg` (Rikhtam's
  * deposits, asked afresh) → `bgl` (n: their page n) → `bgp` (n, mark: deposit n, asks) → `bgy` (n, mark: attached) —
  * each with the payment's id.
  *
  * State: `rikhtam` (`id`: the payment, `deposits`: as Rikhtam listed them); `walk` (the receipt the queue walked to
- * last); `reminded` (`id`: the payment last reminded, `n`: how many times); where it was opened from — a list, an order, a
+ * last); `reminded` (`id`: the payment last reminded, `n`: how many times); `reminder` (`id`: the payment on the
+ * screen, `nonce`: what its next reminder's Idempotency-Key is made of); where it was opened from — a list, an order, a
  * deposit, the search (CustomerRowsScreen::opened()) —, where «⬅️ بازگشت» goes.
  */
 final class PaymentScreen extends BaseScreen
@@ -59,14 +57,23 @@ final class PaymentScreen extends BaseScreen
     /** A decision's argument after the payment's id: made in the review queue, the next receipt follows it. */
     private const QUEUE = 'q';
 
-    /** An approval's argument after the payment's id: judged on a receipt in review, made only while it still is. */
+    /**
+     * An approval's argument after the payment's id: judged on a receipt in review, made only while it still is. One by
+     * hand carries the payment's status in its place.
+     */
     private const RECEIPT = 'r';
+
+    /** The status «لغو پرداخت» is asked in that makes it support's word that they settled it (settlesHeld()). */
+    private const SETTLES = 'cancelled';
 
     /** The screen's state of the receipt the queue walked to last (onwards()). */
     private const WALK = 'walk';
 
     /** The screen's state of the reminders sent from it (reminders()): the payment, and how many. */
     private const REMINDED = 'reminded';
+
+    /** The screen's state of the reminder its window offers (reminderKey()): the payment, and the key it goes under. */
+    private const REMINDER_KEY = 'reminder';
 
     /** The longest note or reason the card carries (a caption holds 1000 characters, the receipt's facts beside it). */
     private const NOTE_MOST = 200;
@@ -82,10 +89,13 @@ final class PaymentScreen extends BaseScreen
         'extra_devices' => ['افزودن کاربر', 'کاربر به سرویس اضافه شد'],
     ];
 
-    /** Said of a payment approved whose delivery failed (its order's notes say why). */
-    private const UNDELIVERED = 'تایید شد ولی تحویل انجام نشد';
+    /**
+     * What the refund of an order paid and never delivered takes back, whatever it was for (PaymentService::refund()):
+     * nothing. The panel's same sentence (lib/refunds.ts, UNDELIVERED_REFUND; its test holds it to this one).
+     */
+    private const UNDELIVERED_REFUND = 'این سفارش تحویل نشده است، پس چیزی از مشتری پس گرفته نمی‌شود؛ بعد از بازپرداخت هم دیگر تحویل داده نمی‌شود.';
 
-    /** The panel's words for a cancellation, asked first. */
+    /** What cancelling does, asked first (the panel's words). */
     private const CANCELLING = 'این پرداخت لغو می‌شود؛ سفارشش هم لغو می‌شود و مشتری خبردار می‌شود، مگر رسید پرداخت دیگری از همین سفارش در انتظار بررسی باشد.';
 
     /**
@@ -96,9 +106,6 @@ final class PaymentScreen extends BaseScreen
 
     /** What rejecting does, as the panel's bulk dismissal says it of each receipt. */
     private const REJECTING = 'پرداخت ناموفق می‌شود و سفارشش باز می‌ماند تا مشتری دوباره بپردازد یا خودش منقضی شود. مشتری در تلگرام یا با ایمیل خبردار می‌شود.';
-
-    /** A refund's words where it takes back what the order gave a service. */
-    private const TAKES_BACK = 'مبلغ به کیف پول مشتری برمی‌گردد و %s پس گرفته می‌شود. اگر پنل جواب ندهد یا سرویس غیرفعال باشد، بازپرداخت انجام نمی‌شود.';
 
     /** «ثبت شماره تراکنش»'s hint (%d: the payment, its invoice number at the gateway), the panel's TransactionForm's words. */
     private const TRANSACTION = 'پرداختی را در پنل درگاه پیدا کنید که شماره فاکتورش %d است و شماره تراکنش آن را بفرستید؛ فروشگاه با آن از درگاه می‌پرسد و اگر پرداخت شده باشد، آن را تایید می‌کند.';
@@ -122,29 +129,23 @@ final class PaymentScreen extends BaseScreen
         $queue = ($args[1] ?? '') === self::QUEUE;
         switch ($action) {
             case 'ok':
-                if (($args[1] ?? '') === self::RECEIPT) {
-                    self::stillInReview($admin, $id);
-                }
-                $payment = self::row($admin->api->post("/payments/{$id}/approve"));
-                $this->approved($admin, $id, $payment);
-
-                return $this->view($admin, $payment);
             case 'okn':
-                self::stillInReview($admin, $id);
                 // The receipt after it, found while it is still in the queue: one skipped before stays behind.
-                $after = self::next($admin, $id);
-                $payment = self::row($admin->api->post("/payments/{$id}/approve"));
-                if (!$this->approved($admin, $id, $payment)) {
+                $after = $action === 'okn' ? self::next($admin, $id) : null;
+                $payment = self::asShown($admin, "/payments/{$id}/approve", 'expected_status', $action === 'okn' || ($args[1] ?? '') === self::RECEIPT ? PaymentsScreen::REVIEW : $args[1] ?? '');
+                if ($payment === null) {
+                    // A second tap of «تایید، بعدی»: the window is on the next receipt already, and stays on it.
+                    $walked = $admin->state(self::ID)[self::WALK] ?? null;
+
+                    return $action === 'okn' && $walked !== null && $walked !== $id ? View::stay() : $this->view($admin, self::payment($admin, $id));
+                }
+                if (!$this->approved($admin, $id, $payment) || $action === 'ok') {
                     return $this->view($admin, $payment);
                 }
 
                 return $this->onwards($admin, $id, $after);
             case 'ck':
-                $answer = $admin->api->post("/payments/{$id}/check");
-                $payment = self::row($answer);
-                $this->checked($admin, $payment, (string) ($answer['state'] ?? ''), ($answer['asked'] ?? true) !== false);
-
-                return $this->view($admin, $payment);
+                return $this->asked($admin, $admin->api->post("/payments/{$id}/check"));
             case 'tx':
                 return $admin->ask((new Prompt('شماره تراکنش', self::ID, 'tx', [$id], Fmt::e(sprintf(self::TRANSACTION, $id)), Button::to(Words::CANCEL, self::ID, 'show', $id)))
                     ->example('25000'));
@@ -161,72 +162,58 @@ final class PaymentScreen extends BaseScreen
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                 );
             case 'nog':
-                return $this->decided($admin, $id, 'reject', null, Sales::REJECT . ' پرداخت ' . Fmt::id($id) . ' رد شد', $queue);
+                return $this->rejected($admin, $id, null, $queue);
             case 'non':
                 return $admin->ask((new Prompt('دلیل رد کردن', self::ID, 'non', $queue ? [$id, self::QUEUE] : [$id], 'مشتری این متن را می‌بیند.', Button::to(Words::CANCEL, self::ID, 'show', $id)))
                     ->example('مبلغ رسید با سفارش نمی‌خواند')
                     ->limits(Sales::NOTE_LIMIT));
             case 'cx':
-                $settles = self::settlesHeld(self::payment($admin, $id));
-
-                return Sales::choose(
-                    $admin,
-                    'پرداخت ' . Fmt::id($id) . ($settles ? ' تسویه‌شده ثبت شود؟' : ' لغو شود؟'),
-                    Fmt::e($settles ? self::SETTLING_HELD : self::CANCELLING),
-                    true,
-                    Button::to(Sales::WITH_NOTE, self::ID, 'cxn', $id),
-                    Button::to(Sales::WITHOUT_NOTE, self::ID, 'cxg', $id),
-                    Button::to(Words::CANCEL, self::ID, 'show', $id),
-                );
+                return $this->cancelling($admin, self::payment($admin, $id));
             case 'cxg':
-                return $this->decided($admin, $id, 'cancel', null, self::cancelled($admin, $id));
+                return $this->cancelled($admin, $id, null, $args[1] ?? '');
             case 'cxn':
-                return self::settlesHeld(self::payment($admin, $id))
-                    ? $admin->ask((new Prompt('توضیح', self::ID, 'cxn', [$id], 'روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود.'))
+                // Worded as its question was: the answer is held to the status that one showed.
+                $seen = $args[1] ?? '';
+
+                return $seen === self::SETTLES
+                    ? $admin->ask((new Prompt('توضیح', self::ID, 'cxn', [$id, $seen], 'روی پرداخت ثبت می‌شود و مشتری آن را کنار پرداخت در حسابش می‌بیند؛ پیامی برایش فرستاده نمی‌شود.'))
                         ->example('در درگاه بررسی شد و مبلغ به کیف پول برگشت')
                         ->limits(Sales::NOTE_LIMIT))
-                    : $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'cxn', [$id], 'مشتری این متن را با خبر لغو می‌بیند.'))
+                    : $admin->ask((new Prompt('توضیح برای مشتری', self::ID, 'cxn', [$id, $seen], 'مشتری این متن را با خبر لغو می‌بیند.'))
                         ->example('سفارش تکراری بود')
                         ->limits(Sales::NOTE_LIMIT));
             case 'rm':
                 $sent = self::reminders($admin, $id);
-                if (isset($args[1]) && ctype_digit($args[1]) && (int) $args[1] !== $sent) {
+                if (self::id($args, 1) !== $sent) {
                     // A window drawn before the last reminder (a second tap, an old window): the customer is not told twice.
-                    $admin->notice(Sales::REMIND . ' یادآوری پرداخت ' . Fmt::id($id) . ' همین حالا فرستاده شده بود');
+                    $admin->notice(Sales::REMIND . ' یادآوری پرداخت ' . Fmt::id($id) . ' قبلا فرستاده شده است؛ دوباره فرستاده نشد');
 
                     return $this->view($admin, self::payment($admin, $id));
                 }
-                $answer = $admin->api->post("/payments/{$id}/remind");
+                // Under the key its window was drawn with: pressed again as its process died, it is sent once.
+                $nonce = self::reminderKey($admin, $id);
+                $answer = $admin->api->post("/payments/{$id}/remind", headers: $nonce === null ? [] : ['Idempotency-Key' => Customer::requestKey(['nonce' => $nonce], ['payment' => $id])]);
+                $admin->remember(self::ID, [self::REMINDER_KEY => null]);
                 $payment = self::row($answer);
                 if ($this->reminded($admin, $payment, (string) ($answer['delivery'] ?? ''))) {
-                    // Counted once it reached the customer: one that did not may be tried again from the same window.
+                    // Counted once it reached the customer, or may have: one that did not may be tried again from the same window.
                     $admin->remember(self::ID, [self::REMINDED => ['id' => $id, 'n' => $sent + 1]]);
                 }
 
                 return $this->view($admin, $payment);
             case 'rt':
                 $payment = self::row($admin->api->post("/payments/{$id}/retry"));
-                $this->settled($admin, $payment, 'باز هم تحویل نشد', '✅ پرداخت ' . Fmt::id($id) . ' تحویل دوباره انجام شد');
+                $this->settled($admin, $payment, '✅ پرداخت ' . Fmt::id($id) . ' تحویل دوباره انجام شد', 'دوباره امتحان شد', again: true);
 
                 return $this->view($admin, $payment);
             case 'rf':
-                $payment = self::payment($admin, $id);
-
-                return Sales::choose(
-                    $admin,
-                    'پرداخت ' . Fmt::id($id) . ' بازپرداخت شود؟',
-                    Fmt::e(self::refunding($payment)),
-                    true,
-                    Button::to(Sales::WITH_NOTE, self::ID, 'rfn', $id),
-                    Button::to(Sales::WITHOUT_NOTE, self::ID, 'rfg', $id),
-                    Button::to(Words::CANCEL, self::ID, 'show', $id),
-                );
+                return $this->refunding($admin, self::payment($admin, $id));
             case 'rfg':
-                return $this->refunded($admin, $id, null);
+                return $this->refunded($admin, $id, null, $args[1] ?? '');
             case 'rfn':
-                return $admin->ask((new Prompt('توضیح بازپرداخت', self::ID, 'rfn', [$id], 'در تراکنش کیف پول مشتری ثبت می‌شود.'))
+                return $admin->ask((new Prompt('توضیح بازپرداخت', self::ID, 'rfn', [$id, $args[1] ?? ''], 'در تراکنش کیف پول مشتری ثبت می‌شود.'))
                     ->example('سرویس وصل نشد')
-                    ->limits('اختیاری؛ حداکثر ۱۹۰ نویسه'));
+                    ->limits('اختیاری؛ حداکثر ۱۹۰ کاراکتر'));
             case 'fl':
                 if ($admin->send($admin->api->file("/payments/{$id}/receipt"), 'رسید پرداخت ' . Fmt::id($id))) {
                     $admin->notice(Sales::FILE . ' فایل رسید فرستاده شد');
@@ -240,9 +227,9 @@ final class PaymentScreen extends BaseScreen
             case 'bgl':
                 return $this->deposits($admin, $id, self::page($args, 1), false);
             case 'bgp':
-                return $this->attaching($admin, $id, self::id($args, 1), $args[2] ?? '');
+                return $this->attaching($admin, $args);
             case 'bgy':
-                return $this->attach($admin, $id, self::id($args, 1), $args[2] ?? '');
+                return $this->attach($admin, $args);
         }
 
         return $this->show($admin, $args);
@@ -253,23 +240,22 @@ final class PaymentScreen extends BaseScreen
         $id = self::id($args);
 
         return match ($action) {
-            'non' => $this->decided($admin, $id, 'reject', $answer->text(), Sales::REJECT . ' پرداخت ' . Fmt::id($id) . ' رد شد', ($args[1] ?? '') === self::QUEUE),
-            'cxn' => $this->decided($admin, $id, 'cancel', $answer->text(), self::cancelled($admin, $id)),
-            'rfn' => $this->refunded($admin, $id, $answer->text()),
-            'tx' => $this->transacted($admin, $id, $answer->latin()),
+            'non' => $this->rejected($admin, $id, $answer->text(), ($args[1] ?? '') === self::QUEUE),
+            'cxn' => $this->cancelled($admin, $id, $answer->text(), $args[1] ?? ''),
+            'rfn' => $this->refunded($admin, $id, $answer->text(), $args[1] ?? ''),
+            // Asked of the payment's gateway as the customer's return would have been.
+            'tx' => $this->asked($admin, $admin->api->post("/payments/{$id}/transaction", ['transaction' => $answer->latin()])),
             default => $this->show($admin, $args),
         };
     }
 
     /**
-     * «ثبت شماره تراکنش» answered: the transaction id asked of the payment's gateway as the customer's return would have
-     * been (POST /payments/{id}/transaction), what it said told as «استعلام از درگاه»'s.
+     * The gateway asked («استعلام از درگاه», «ثبت شماره تراکنش»): what it said, over the payment as it then is.
      *
-     * @throws ApiRefusal
+     * @param array<string, mixed> $answer
      */
-    private function transacted(Admin $admin, int $id, string $transaction): View
+    private function asked(Admin $admin, array $answer): View
     {
-        $answer = $admin->api->post("/payments/{$id}/transaction", ['transaction' => $transaction]);
         $payment = self::row($answer);
         $this->checked($admin, $payment, (string) ($answer['state'] ?? ''), ($answer['asked'] ?? true) !== false);
 
@@ -306,10 +292,100 @@ final class PaymentScreen extends BaseScreen
         return Json::text($payment, 'status') === 'cancelled' && Json::on($payment, 'held') && Json::on(Json::part($payment, 'actions'), 'cancel');
     }
 
-    /** The toast of «لغو پرداخت» done: cancelled — or, on a payment held after its order closed, settled. */
-    private static function cancelled(Admin $admin, int $id): string
+    /**
+     * An operation at `$path` with what its button showed of the payment (`$field`: `expected_status`,
+     * `refund_fingerprint`), which the API holds it to: the payment as it then is — or null, nothing done and said so, when
+     * it is no longer that (a 409), or a window from before its buttons said it: shown, or asked about, as it now stands.
+     *
+     * @param array<string, string> $more What else is sent (a note)
+     * @return array<string, mixed>|null
+     * @throws ApiRefusal any other refusal
+     */
+    private static function asShown(Admin $admin, string $path, string $field, string $seen, array $more = []): ?array
     {
-        return Sales::CANCEL . ' پرداخت ' . Fmt::id($id) . (self::settlesHeld(self::payment($admin, $id)) ? ' تسویه‌شده ثبت شد' : ' لغو شد');
+        if ($seen === '') {
+            $admin->alert(Words::CHANGED_SINCE);
+
+            return null;
+        }
+        try {
+            return self::row($admin->api->post($path, [$field => $seen] + $more));
+        } catch (ApiRefusal $refusal) {
+            if ($refusal->status !== 409 || $refusal->field('status') === null) {
+                throw $refusal;
+            }
+            $admin->alert($refusal->lines());
+
+            return null;
+        }
+    }
+
+    /**
+     * «لغو پرداخت» asked, its buttons holding the status it is asked in; the payment as it stands once nothing is left to
+     * cancel.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private function cancelling(Admin $admin, array $payment): View
+    {
+        if (!Json::on(Json::part($payment, 'actions'), 'cancel')) {
+            return $this->view($admin, $payment);
+        }
+        $id = (int) ($payment['id'] ?? 0);
+        $seen = (string) Json::text($payment, 'status');
+        $settles = self::settlesHeld($payment);
+
+        return Sales::choose(
+            $admin,
+            'پرداخت ' . Fmt::id($id) . ($settles ? ' تسویه‌شده ثبت شود؟' : ' لغو شود؟'),
+            Fmt::e($settles ? self::SETTLING_HELD : self::CANCELLING),
+            true,
+            Button::to(Sales::WITH_NOTE, self::ID, 'cxn', $id, $seen),
+            Button::to(Sales::WITHOUT_NOTE, self::ID, 'cxg', $id, $seen),
+            Button::to(Words::CANCEL, self::ID, 'show', $id),
+        );
+    }
+
+    /**
+     * Cancelled as asked — or, asked of a payment held after its order closed (`$seen` SETTLES), settled —; one no longer in
+     * the status `$seen` is asked about again, as it is now.
+     *
+     * @throws ApiRefusal
+     */
+    private function cancelled(Admin $admin, int $id, ?string $note, string $seen): View
+    {
+        $payment = self::asShown($admin, "/payments/{$id}/cancel", 'expected_status', $seen, $note === null ? [] : ['note' => $note]);
+        if ($payment === null) {
+            return $this->cancelling($admin, self::payment($admin, $id));
+        }
+        $admin->notice(Sales::CANCEL . ' پرداخت ' . Fmt::id($id) . ($seen === self::SETTLES ? ' تسویه‌شده ثبت شد' : ' لغو شد'));
+
+        return $this->view($admin, $payment);
+    }
+
+    /**
+     * «بازپرداخت» asked, its buttons holding the fingerprint of what it says (`refund_fingerprint`); the payment as it
+     * stands once it is not to be refunded.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private function refunding(Admin $admin, array $payment): View
+    {
+        $seen = Json::text($payment, 'refund_fingerprint');
+        if ($seen === null || !Json::on(Json::part($payment, 'actions'), 'refund')) {
+            return $this->view($admin, $payment);
+        }
+        $id = (int) ($payment['id'] ?? 0);
+
+        return Sales::choose(
+            $admin,
+            'پرداخت ' . Fmt::id($id) . ' بازپرداخت شود؟',
+            Fmt::e(self::givesBack($payment) . ' ' . self::undoes(Json::part($payment, 'order')) . self::commissionBack($payment)) . self::giftsBack($payment),
+            true,
+            Button::to(Sales::WITH_NOTE, self::ID, 'rfn', $id, $seen),
+            Button::to(Sales::WITHOUT_NOTE, self::ID, 'rfg', $id, $seen),
+            Button::to(Words::CANCEL, self::ID, 'show', $id),
+        );
     }
 
     /**
@@ -392,7 +468,7 @@ final class PaymentScreen extends BaseScreen
         } else {
             $choices = [];
             foreach ($deposits as $n => $deposit) {
-                $choices[] = Button::to(self::depositLabel($deposit, $amount), self::ID, 'bgp', $id, $n, self::mark($deposit));
+                $choices[] = Button::to(self::depositLabel($deposit, $amount), self::ID, 'bgp', $id, $n)->about((string) Json::text($deposit, 'uid'));
             }
             $view->paged(1, $choices, $page, static fn(int $at): array => [self::ID, 'bgl', [$id, $at]]);
         }
@@ -403,14 +479,17 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * Deposit `$n` of the kept list (`$mark` its mark), asked before it is attached to payment `$id`: what it is — how far
-     * from the payment's sum —, and what attaching it does.
+     * A deposit of the kept list (`$args`: the payment, the deposit's place, its mark), asked before it is attached to the
+     * payment: what it is — how far from the payment's sum —, and what attaching it does.
      *
+     * @param list<string> $args
      * @throws ApiRefusal
      */
-    private function attaching(Admin $admin, int $id, int $n, string $mark): View
+    private function attaching(Admin $admin, array $args): View
     {
-        $deposit = self::keptDeposit($admin, $id, $n, $mark);
+        $id = self::id($args);
+        $n = self::id($args, 1);
+        $deposit = self::keptDeposit($admin, $args);
         if ($deposit === null) {
             return $this->relisted($admin, $id);
         }
@@ -418,7 +497,7 @@ final class PaymentScreen extends BaseScreen
             // Short of the order's own price: attaching it would be refused (Deposits::attach()), so it is not offered.
             $admin->notice('⚠️ این واریز از مبلغ خود سفارش کمتر است و پرداخت را تایید نمی‌کند؛ اگر مشتری باقی را هم واریز کرده، آن واریز را انتخاب کنید.');
 
-            return $this->deposits($admin, $id, intdiv($n, View::CHOICES_MOST) + 1, false);
+            return $this->deposits($admin, $id, self::depositPage($n), false);
         }
         $payment = self::payment($admin, $id);
         $sum = (string) (Json::text($deposit, 'amount') ?? '0');
@@ -434,24 +513,26 @@ final class PaymentScreen extends BaseScreen
 
         return $admin->confirm(
             'واریز ریختم به پرداخت ' . Fmt::id($id) . ' پیوست شود؟',
-            Button::to(Words::yes('پیوست و تایید'), self::ID, 'bgy', $id, $n, self::mark($deposit)),
-            Button::to(Words::CANCEL, self::ID, 'bgl', $id, intdiv($n, View::CHOICES_MOST) + 1),
+            Button::to(Words::yes('پیوست و تایید'), self::ID, 'bgy', $id, $n)->about((string) Json::text($deposit, 'uid')),
+            Button::to(Words::CANCEL, self::ID, 'bgl', $id, self::depositPage($n)),
             $card . "\n" . 'پرداخت با این واریز تایید می‌شود و ' . self::brings($payment)[0] . ' انجام می‌شود. ریختم کارمزد معمولش را برای این واریز می‌گیرد.',
         );
     }
 
     /**
-     * Deposit `$n` (`$mark` its mark) attached to payment `$id` — the tap answered at once, since Rikhtam calls the shop
+     * The deposit asked of (attaching()'s `$args`) attached to its payment — the tap answered at once, since Rikhtam calls the shop
      * back in the middle of it, and what came of it said over the screen after: approved — Rikhtam's fee and words with
      * it —, or the delivery failed, said with why. Rikhtam's refusal (the deposit taken meanwhile, short of the order's
      * price) is said and its deposits asked again; anything else — Rikhtam out of reach (it may have attached it all the
      * same), the payment taken another way meanwhile — over the payment as it now stands.
      *
+     * @param list<string> $args
      * @throws ApiRefusal
      */
-    private function attach(Admin $admin, int $id, int $n, string $mark): View
+    private function attach(Admin $admin, array $args): View
     {
-        $deposit = self::keptDeposit($admin, $id, $n, $mark);
+        $id = self::id($args);
+        $deposit = self::keptDeposit($admin, $args);
         if ($deposit === null) {
             return $this->relisted($admin, $id);
         }
@@ -480,7 +561,7 @@ final class PaymentScreen extends BaseScreen
 
             return $this->view($admin, $payment);
         }
-        $this->settled($admin, $payment, self::UNDELIVERED, '✅ پرداخت ' . Fmt::id($id) . ' با واریز ریختم تایید شد و ' . self::brings($payment)[1] . $said);
+        $this->settled($admin, $payment, '✅ پرداخت ' . Fmt::id($id) . ' با واریز ریختم تایید شد و ' . self::brings($payment)[1] . $said, 'با واریز ریختم تایید شد');
 
         return $this->view($admin, $payment);
     }
@@ -515,28 +596,26 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * Deposit `$n` of what was kept for payment `$id`, while it is still the one marked `$mark`; null when nothing is kept
-     * for it (another payment's, or gone) or another deposit is there now.
+     * The deposit a button names — its place among those kept for the payment —, while it is still the one the button is
+     * about (Rikhtam's id of it: Button::about()); null when nothing is kept for the payment (another's is, or it is gone)
+     * or another deposit is there now.
      *
+     * @param list<string> $args
      * @return array<string, mixed>|null
      */
-    private static function keptDeposit(Admin $admin, int $id, int $n, string $mark): ?array
+    private static function keptDeposit(Admin $admin, array $args): ?array
     {
         $kept = (array) ($admin->state(self::ID)['rikhtam'] ?? []);
-        $deposit = (int) ($kept['id'] ?? 0) === $id ? ((array) ($kept['deposits'] ?? []))[$n] ?? null : null;
+        $deposit = (int) ($kept['id'] ?? 0) === self::id($args) ? ((array) ($kept['deposits'] ?? []))[self::id($args, 1)] ?? null : null;
+        $uid = is_array($deposit) ? Json::text($deposit, 'uid') : null;
 
-        return is_array($deposit) && is_string($deposit['uid'] ?? null) && $deposit['uid'] !== '' && hash_equals(self::mark($deposit), $mark) ? $deposit : null;
+        return $uid !== null && Button::isAbout($args, $uid) ? $deposit : null;
     }
 
-    /**
-     * What a deposit's buttons carry of it beside its place in the list: a mark of its id (Telegram carries 64 bytes of a
-     * button's data, and Rikhtam's ids are longer), which the kept deposit must still match.
-     *
-     * @param array<string, mixed> $deposit
-     */
-    private static function mark(array $deposit): string
+    /** The page of the kept list deposit `$n` is on (from 1). */
+    private static function depositPage(int $n): int
     {
-        return hash('crc32b', (string) ($deposit['uid'] ?? ''));
+        return intdiv($n, View::CHOICES_MOST) + 1;
     }
 
     /**
@@ -547,12 +626,11 @@ final class PaymentScreen extends BaseScreen
         if (!is_numeric($sum) || !is_numeric($price)) {
             return '';
         }
-        $gap = bcsub($sum, $price, 2);
 
-        return match (bccomp($gap, '0', 2)) {
+        return match (Money::compare($sum, $price)) {
             0 => ' — درست همان مبلغ پرداخت',
-            -1 => ' — ' . Fmt::money(ltrim($gap, '-')) . ' کمتر از مبلغ پرداخت',
-            default => ' — ' . Fmt::money($gap) . ' بیشتر از مبلغ پرداخت',
+            -1 => ' — ' . Fmt::money(Money::subtract($price, $sum)) . ' کمتر از مبلغ پرداخت',
+            default => ' — ' . Fmt::money(Money::subtract($sum, $price)) . ' بیشتر از مبلغ پرداخت',
         };
     }
 
@@ -571,7 +649,7 @@ final class PaymentScreen extends BaseScreen
         return implode(' · ', array_filter([
             match (true) {
                 ($deposit['covers'] ?? true) === false => '⚠️ ',
-                is_numeric($sum) && is_numeric($amount) && bccomp($sum, $amount, 2) === 0 => '🎯 ',
+                is_numeric($sum) && is_numeric($amount) && Money::compare($sum, $amount) === 0 => '🎯 ',
                 default => '',
             } . Fmt::money($sum),
             $account !== null ? "\u{2068}····{$account}\u{2069}" : null,
@@ -580,24 +658,36 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * A decision with a note for the customer, or none (reject, cancel): the payment as the panel then has it — or, made
-     * in the review queue (`$queue`), the next receipt waiting.
+     * The receipt rejected, with a note for the customer or none: the payment as the panel then has it — or, made in the
+     * review queue (`$queue`), the next receipt waiting. One decided meanwhile is refused by the API: only a receipt in
+     * review is rejected.
      *
      * @throws ApiRefusal
      */
-    private function decided(Admin $admin, int $id, string $decision, ?string $note, string $done, bool $queue = false): View
+    private function rejected(Admin $admin, int $id, ?string $note, bool $queue): View
     {
         $after = $queue ? self::next($admin, $id) : null;
-        $payment = self::row($admin->api->post("/payments/{$id}/{$decision}", $note === null ? null : ['note' => $note]));
-        $admin->notice($done);
+        $payment = self::row($admin->api->post("/payments/{$id}/reject", $note === null ? null : ['note' => $note]));
+        $admin->notice(Sales::REJECT . ' پرداخت ' . Fmt::id($id) . ' رد شد');
 
         return $queue ? $this->onwards($admin, $id, $after) : $this->view($admin, $payment);
     }
 
-    private function refunded(Admin $admin, int $id, ?string $note): View
+    /**
+     * Refunded as asked; one that would do otherwise by now than its question said (`$seen`) — its order delivered since,
+     * another amount — is asked again in the words that are true.
+     *
+     * @throws ApiRefusal
+     */
+    private function refunded(Admin $admin, int $id, ?string $note, string $seen): View
     {
-        $payment = self::row($admin->api->post("/payments/{$id}/refund", $note === null ? null : ['note' => $note]));
-        $admin->notice(Sales::REFUND . ' پرداخت ' . Fmt::id($id) . ((Json::part($payment, 'order')['type'] ?? '') === 'wallet_topup' ? ' بازپرداخت شد' : ' به کیف پول بازپرداخت شد'));
+        // Read before it: once refunded, nothing more goes back.
+        $back = Json::text(self::payment($admin, $id), 'refund_amount') ?? '0';
+        $payment = self::asShown($admin, "/payments/{$id}/refund", 'refund_fingerprint', $seen, $note === null ? [] : ['note' => $note]);
+        if ($payment === null) {
+            return $this->refunding($admin, self::payment($admin, $id));
+        }
+        $admin->notice(Sales::REFUND . ' پرداخت ' . Fmt::id($id) . (Money::isPositive($back) ? ' به کیف پول بازپرداخت شد' : ' بازپرداخت شد'));
 
         return $this->view($admin, $payment);
     }
@@ -610,20 +700,29 @@ final class PaymentScreen extends BaseScreen
      */
     private function approved(Admin $admin, int $id, array $payment): bool
     {
-        return $this->settled($admin, $payment, self::UNDELIVERED, '✅ پرداخت ' . Fmt::id($id) . ' تایید شد و ' . self::brings($payment)[1]);
+        return $this->settled($admin, $payment, '✅ پرداخت ' . Fmt::id($id) . ' تایید شد و ' . self::brings($payment)[1], 'تایید شد');
     }
 
     /**
-     * Said after an approval or a retry: delivered — or the delivery failed, said with why (the retry is right there).
-     * Returns whether it was delivered.
+     * Said after an approval or a retry (`$again`) — `$how` it was settled, as the words say it —: delivered (`$done`) —
+     * or not (Sales::undelivered(); the retry is right there once it failed), or a renewal not delivered because another came
+     * ahead of it that its checkout had not shown, its money in the customer's wallet (Sales::landedInWallet()), said with
+     * why — never «تحویل داده شد». Returns whether it was delivered.
      *
      * @param array<string, mixed> $payment
      */
-    private function settled(Admin $admin, array $payment, string $failed, string $done): bool
+    private function settled(Admin $admin, array $payment, string $done, string $how, bool $again = false): bool
     {
-        $order = Json::part($payment, 'order');
-        if (($order['status'] ?? '') === 'failed') {
-            $admin->alert('پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ' . $failed . '. ' . (Json::text($order, 'notes') ?? ''));
+        // Or another order the shop's own rule refused at its delivery: its money in the wallet the same way.
+        $renewal = Sales::landedInWallet($payment);
+        if ($renewal || Json::on($payment, 'to_wallet')) {
+            $admin->alert('پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ' . $how . ' ولی ' . ($renewal ? 'تمدید' : 'سفارش') . ' انجام نشد: ' . Sales::whyInWallet($payment));
+
+            return false;
+        }
+        $undelivered = Sales::undelivered(Json::part($payment, 'order'), $again);
+        if ($undelivered !== null) {
+            $admin->alert('پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ' . $undelivered);
 
             return false;
         }
@@ -633,7 +732,8 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * What the gateway said when asked: paid — into its order, or, the order closed meanwhile, into the wallet —, still
+     * What the gateway said when asked: paid — into its order, or into the wallet, why said with it (the payment's own
+     * note: its order closed meanwhile; a renewal it paid not delivered, said as an approval's is, never ✅) —, still
      * waiting, or its page closed; or that it could not be asked at all (`$asked` false: it answers only with what the
      * customer's return names, and none came — the panel's «ثبت شماره تراکنش» gives it one).
      *
@@ -642,20 +742,30 @@ final class PaymentScreen extends BaseScreen
     private function checked(Admin $admin, array $payment, string $state, bool $asked = true): void
     {
         $number = 'پرداخت ' . Fmt::id((int) ($payment['id'] ?? 0)) . ' ';
-        $order = Json::part($payment, 'order');
-        if ($state === 'paid' && !Json::on($payment, 'to_wallet') && ($order['status'] ?? '') === 'failed') {
-            $admin->alert($number . self::UNDELIVERED . '. ' . (Json::text($order, 'notes') ?? ''));
+        if ($state === 'paid' && Sales::landedInWallet($payment)) {
+            $admin->alert($number . 'در درگاه پرداخت شده بود ولی تمدید انجام نشد: ' . Sales::whyInWallet($payment));
+
+            return;
+        }
+        if ($state === 'paid' && Json::on($payment, 'to_wallet')) {
+            // Past what a toast holds: atop the screen, whole, when it does not fit a popup.
+            $admin->alert('✅ ' . $number . 'در درگاه پرداخت شده بود؛ ' . (Json::text($payment, 'description') ?? 'مبلغ به کیف پول مشتری رفت'));
+
+            return;
+        }
+        $undelivered = $state === 'paid' ? Sales::undelivered(Json::part($payment, 'order')) : null;
+        if ($undelivered !== null) {
+            $admin->alert($number . $undelivered);
 
             return;
         }
         if (!$asked && $state !== 'paid') {
-            // Past what a toast holds: atop the screen, whole, when it does not fit a popup.
             $admin->alert($number . 'از درگاه پرسیده نشد: این درگاه فقط با شماره تراکنشی که هنگام بازگشت مشتری می‌دهد جواب می‌دهد و بازگشتی به فروشگاه نرسید. اگر مشتری پرداخت کرده است، شماره تراکنش را از پنل درگاه بردارید و «' . Sales::TRANSACTION . ' ثبت شماره تراکنش» را بزنید');
 
             return;
         }
         $admin->notice(match ($state) {
-            'paid' => '✅ ' . $number . (Json::on($payment, 'to_wallet') ? 'در درگاه پرداخت شده بود؛ سفارشش بسته بود و مبلغ به کیف پول مشتری رفت' : 'در درگاه پرداخت شده بود؛ تایید شد و ' . self::brings($payment)[1]),
+            'paid' => '✅ ' . $number . 'در درگاه پرداخت شده بود؛ تایید شد و ' . self::brings($payment)[1],
             'waiting' => 'ℹ️ ' . $number . 'هنوز در درگاه پرداخت نشده است',
             default => '⚠️ ' . $number . 'در درگاه پرداخت نشد و مهلت صفحه پرداخت تمام شده است',
         });
@@ -672,25 +782,29 @@ final class PaymentScreen extends BaseScreen
         return (int) ($kept['id'] ?? 0) === $id ? (int) ($kept['n'] ?? 0) : 0;
     }
 
+    /** The `nonce` payment `$id`'s next reminder goes under, as its window was drawn (view()); null for a window from before. */
+    private static function reminderKey(Admin $admin, int $id): ?string
+    {
+        $kept = Json::part($admin->state(self::ID), self::REMINDER_KEY);
+
+        return (int) ($kept['id'] ?? 0) === $id && is_string($kept['nonce'] ?? null) ? $kept['nonce'] : null;
+    }
+
     /**
      * Whether the reminder reached the customer — in Telegram, by email —, and why not when it did not. Returns whether it
-     * did.
+     * did, or may have.
      *
      * @param array<string, mixed> $payment
      */
     private function reminded(Admin $admin, array $payment, string $delivery): bool
     {
-        $telegram = Json::text(Json::part($payment, 'user'), 'telegram_id') !== null;
-        $why = match ($delivery) {
-            'told' => null,
-            'emailed' => null,
-            'turned_away' => 'مشتری ربات را مسدود کرده یا حسابش دیگر نیست',
-            'unreachable' => $telegram ? 'تلگرام در دسترس نبود' : 'سرور ایمیل در دسترس نبود',
-            'refused' => 'تلگرام پیام را نپذیرفت',
-            default => 'این مشتری تلگرام ندارد، و ایمیلی هم برایش نرفت: ایمیلی ندارد، یا ارسال ایمیل راه نیفتاده است',
-        };
-        if ($why !== null) {
-            $admin->alert('یادآوری فرستاده نشد: ' . $why . '.');
+        if ($delivery === 'unsure') {
+            $admin->alert(Words::unsure('یادآوری', 'مشتری'));
+
+            return true;
+        }
+        if (!in_array($delivery, ['told', 'emailed'], true)) {
+            $admin->alert('یادآوری فرستاده نشد: ' . Words::notTold('مشتری', $delivery, Json::text(Json::part($payment, 'user'), 'telegram_id') !== null) . '.');
 
             return false;
         }
@@ -700,21 +814,184 @@ final class PaymentScreen extends BaseScreen
     }
 
     /**
-     * What a refund does for what the payment paid for, as the panel's confirmation says it.
+     * What a refund does besides the money, for what the payment paid for (plain text): what it takes back, and when it is
+     * refused — nothing, for an order never delivered.
+     *
+     * @param array<string, mixed> $order
+     */
+    private static function undoes(array $order): string
+    {
+        if (!self::delivered($order)) {
+            return self::UNDELIVERED_REFUND;
+        }
+        $replacedBy = $order['replaced_by'] ?? null;
+        $service = 'اگر پنل جواب ندهد، بازپرداخت انجام نمی‌شود.';
+
+        return match ((string) ($order['type'] ?? '')) {
+            // A renewal a newer one replaced gave nothing the service still has: the money alone goes back. Those it
+            // replaced itself stay replaced either way.
+            'renewal' => (is_int($replacedBy)
+                ? 'روزها و حجم این تمدید وقتی سفارش ' . Fmt::id($replacedBy) . ' جایش را گرفت از سرویس برداشته شده بود؛ با بازپرداخت چیزی در سرویس عوض نمی‌شود.'
+                : 'زمان و حجمی که این تمدید به سرویس داده پس گرفته می‌شود. ' . $service) . self::staysReplaced(Sales::replacedOrders($order)),
+            'traffic' => 'حجمی که نماینده با آن خریده بود از حجم رباتش کم می‌شود؛ اگر از آن حجم فروخته باشد، بازپرداخت انجام نمی‌شود.',
+            'extra_traffic' => 'حجمی که به سرویس اضافه شده پس گرفته می‌شود. ' . $service,
+            'extra_time' => 'زمانی که به سرویس اضافه شده پس گرفته می‌شود. ' . $service,
+            'extra_devices' => 'کاربرهایی که به سرویس اضافه شده پس گرفته می‌شود. ' . $service,
+            'wallet_topup' => 'اگر خرجش کرده باشد، بازپرداخت انجام نمی‌شود.',
+            default => (is_int($order['gift_of'] ?? null) ? 'سرویس' : 'سرویسی که با این خرید ساخته شده') . ' از پنل و فروشگاه حذف می‌شود. اگر پنل جواب ندهد یا سفارش دیگری (تمدید، حجم، زمان یا کاربر اضافه) روی سرویس باشد، بازپرداخت انجام نمی‌شود.',
+        };
+    }
+
+    /**
+     * The commission a top-up's refund takes back out of the referrer's wallet (`commission_back`), a sentence after the
+     * others (plain text); '' for a payment that takes none.
      *
      * @param array<string, mixed> $payment
      */
-    private static function refunding(array $payment): string
+    private static function commissionBack(array $payment): string
     {
-        return match ((string) (Json::part($payment, 'order')['type'] ?? '')) {
-            'renewal' => sprintf(self::TAKES_BACK, 'زمان و حجمی که این تمدید به سرویس داده'),
-            'traffic' => 'مبلغ به کیف پول نماینده برمی‌گردد و حجمی که با آن خریده بود از حجم رباتش کم می‌شود؛ اگر از آن حجم فروخته باشد، بازپرداخت انجام نمی‌شود.',
-            'extra_traffic' => sprintf(self::TAKES_BACK, 'حجمی که به سرویس اضافه شده'),
-            'extra_time' => sprintf(self::TAKES_BACK, 'زمانی که به سرویس اضافه شده'),
-            'extra_devices' => sprintf(self::TAKES_BACK, 'کاربرهایی که به سرویس اضافه شده'),
-            'wallet_topup' => 'مبلغ را خودتان بیرون از فروشگاه به مشتری برگردانید؛ همین مبلغ از کیف پولش کم می‌شود. اگر خرجش کرده باشد، بازپرداخت انجام نمی‌شود.',
-            default => 'مبلغ به کیف پول مشتری برمی‌گردد و سرویسی که با این خرید ساخته شده از پنل و فروشگاه حذف می‌شود. اگر پنل جواب ندهد یا سفارش دیگری (تمدید، حجم، زمان یا کاربر اضافه) روی سرویس باشد، بازپرداخت انجام نمی‌شود.',
+        $commission = Json::text($payment, 'commission_back');
+
+        return $commission === null
+            ? ''
+            : ' پورسانتی که این شارژ برای معرف مشتری آورد (' . Fmt::plain(Fmt::money($commission)) . ') هم از کیف پول معرف کم می‌شود؛ اگر معرف آن را خرج کرده باشد، بازپرداخت انجام نمی‌شود.';
+    }
+
+    /**
+     * Whether the order gave what it was paid for: what a refund takes back.
+     *
+     * @param array<string, mixed> $order
+     */
+    private static function delivered(array $order): bool
+    {
+        return ($order['status'] ?? '') === 'fulfilled';
+    }
+
+    /**
+     * A payment asked of its gateway in another currency than Toman (NOWPayments' dollars), as its card says it: that sum
+     * and the Toman a unit it was converted at (or what its exact price was worth at), and what it was worth in Toman —
+     * never more than its amount; none for a payment in Toman.
+     *
+     * @param array<string, mixed> $payment
+     * @return array<string, string>
+     */
+    private static function inCurrency(array $payment): array
+    {
+        $currency = self::foreign($payment);
+        if ($currency === null) {
+            return [];
+        }
+        $rate = Json::text($payment, 'currency_rate');
+
+        return [
+            'مبلغ ارزی' => Currencies::amount(Json::text($payment, 'currency_amount'), $currency)
+                . ($rate === null ? '' : ' · هر ' . Fmt::e($currency->title()) . ' ' . Currencies::rate($rate)),
+            'ارزش به تومان' => Fmt::money(Json::text($payment, 'worth') ?? Json::text($payment, 'amount')),
+        ];
+    }
+
+    /**
+     * The currency other than Toman the payment was asked in, with its sum there; null for one in Toman.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function foreign(array $payment): ?Currency
+    {
+        $currency = Currencies::of(Json::text($payment, 'currency'));
+
+        return $currency->isBase() || Json::text($payment, 'currency_amount') === null ? null : $currency;
+    }
+
+    /**
+     * What a refund gives back, with its figures, said first (plain text): a payment asked in another currency, what it
+     * was asked there, at what rate and what that was worth; then what goes back (`refund_amount`, the refund's own sum) —
+     * what the payment was worth (never the order's Toman) less the cashback its order holds (`cashback`) and the wallet
+     * credit its gifts gave (`gifts.wallet`) — or, a top-up's, what leaves the wallet (nothing for one never delivered), the
+     * money given back outside the shop. A free service that came with an order as its gift is said to be one: no money
+     * goes back for it.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function givesBack(array $payment): string
+    {
+        $order = Json::part($payment, 'order');
+        if (is_int($order['gift_of'] ?? null)) {
+            return 'این سرویس هدیه سفارش ' . Fmt::id($order['gift_of']) . ' است و برایش پولی پرداخت نشده؛ چیزی به کیف پول برنمی‌گردد و آن سفارش سر جایش می‌ماند.';
+        }
+        $type = (string) ($order['type'] ?? '');
+        $currency = self::foreign($payment);
+        $amount = (string) (Json::text($payment, 'amount') ?? '0');
+        $worth = (string) (Json::text($payment, 'worth') ?? $amount);
+        $cashback = Json::text($payment, 'cashback') ?? '0';
+        $rate = Json::text($payment, 'currency_rate');
+        $money = static fn(string $toman): string => Fmt::plain(Fmt::money($toman));
+        $said = $currency === null ? '' : 'این پرداخت ' . Currencies::plain(Json::text($payment, 'currency_amount'), $currency) . ' بوده'
+            . ($rate === null ? '' : '، هر ' . $currency->title() . ' ' . Fmt::plain(Currencies::rate($rate)))
+            . '، و ارزش آن ' . $money($worth) . ' است'
+            . (Money::compare($worth, $amount) < 0 ? '، کمتر از مبلغ سفارش (' . $money($amount) . ')' : '') . '. ';
+        if ($type === 'wallet_topup') {
+            $foreign = $currency === null ? null : Currencies::plain(Json::text($payment, 'currency_amount'), $currency);
+
+            return $said . (self::delivered($order)
+                ? 'با بازپرداخت، همین ' . $money($worth) . ' از کیف پول مشتری کم می‌شود و ' . ($foreign ?? 'مبلغ') . ' را خودتان بیرون از فروشگاه به او برگردانید.'
+                : ($foreign ?? $money($worth)) . ' را خودتان بیرون از فروشگاه به مشتری برگردانید.');
+        }
+        $who = $type === 'traffic' ? 'نماینده' : 'مشتری';
+        $not = $currency === null ? '' : ' — نه مبلغ سفارش';
+        $gifts = Json::text(Json::part($payment, 'gifts'), 'wallet') ?? '0';
+        $less = [
+            ...(Money::isPositive($cashback) ? ['کش‌بکی که سفارشش گرفته (' . $money($cashback) . ')'] : []),
+            ...(Money::isPositive($gifts) ? ['شارژ کیف پولی که هدیه گرفته بود (' . $money($gifts) . ')'] : []),
+        ];
+        // None for a payment with nothing to refund (an old window's button): refused when asked, as before.
+        $back = Json::text($payment, 'refund_amount') ?? $worth;
+        $paid = ($currency === null ? 'مبلغ پرداخت' : 'ارزش پرداخت') . ' (' . $money($worth) . ')';
+
+        return $said . match (true) {
+            !Money::isPositive($worth) => 'برای این سفارش پولی پرداخت نشده است و چیزی به کیف پول ' . $who . ' برنمی‌گردد.',
+            $less === [] => 'با بازپرداخت، ' . $money($back) . ' به کیف پول ' . $who . ' برمی‌گردد' . $not . '.',
+            Money::isPositive($back) => 'با بازپرداخت، ' . $paid . ' منهای ' . implode(' و ', $less) . '، یعنی ' . $money($back) . '، به کیف پول ' . $who . ' برمی‌گردد' . $not . '.',
+            default => 'با بازپرداخت، از ' . $paid . ' منهای ' . implode(' و ', $less) . ' چیزی نمی‌ماند و پولی به کیف پول ' . $who . ' برنمی‌گردد.',
         };
+    }
+
+    /**
+     * What a refund does with each gift the order came with («هدیه همراه خرید»), under its question (HTML): taken back — one
+     * not given yet never is —, why it stays with the customer, or gone already with the renewal a newer one replaced; ''
+     * for an order with none.
+     *
+     * @param array<string, mixed> $payment
+     */
+    private static function giftsBack(array $payment): string
+    {
+        $lines = array_map(
+            static fn(array $gift): string => '• ' . Fmt::e(($gift['words'] ?? '') . ': ' . (Json::text($gift, 'why') ?? match (true) {
+                !Json::on($gift, 'given') => 'دیگر داده نمی‌شود',
+                Json::on($gift, 'replaced') => 'با جایگزین شدن تمدید برداشته شده',
+                default => 'پس گرفته می‌شود',
+            })),
+            Json::rows(Json::part($payment, 'gifts'), 'items'),
+        );
+
+        return $lines === [] ? '' : "\n\n<b>" . Icons::PURCHASE_GIFTS . " هدیه‌های این سفارش</b>\n" . implode("\n", $lines);
+    }
+
+    /**
+     * What a renewal's refund leaves of the renewals it replaced (`$replaced`), as the panel's confirmation says it: they
+     * stay replaced — their days and traffic do not come back, and a refund of one gives its money alone —; "" for none.
+     *
+     * @param list<int> $replaced
+     */
+    private static function staysReplaced(array $replaced): string
+    {
+        if ($replaced === []) {
+            return '';
+        }
+        $ids = implode('، ', array_map(Fmt::id(...), $replaced));
+
+        return count($replaced) === 1
+            ? ' سفارش ' . $ids . ' که این تمدید جایش را گرفت جایگزین‌شده می‌ماند: روزها و حجمش به سرویس برنمی‌گردد و بازپرداخت آن هم فقط مبلغش را برمی‌گرداند.'
+            : ' سفارش‌های ' . $ids . ' که این تمدید جایشان را گرفت جایگزین‌شده می‌مانند: روزها و حجمشان به سرویس برنمی‌گردد و بازپرداخت آن‌ها هم فقط مبلغشان را برمی‌گرداند.';
     }
 
     /**
@@ -742,21 +1019,6 @@ final class PaymentScreen extends BaseScreen
         }
 
         return $first;
-    }
-
-    /**
-     * Refuses an approval judged on payment `$id`'s receipt in review once the payment is no longer in review — decided
-     * by someone else meanwhile, or by this same button tapped again from an old window —: the API would take an owner's
-     * approval of a rejected card payment as one by hand, over the rejection. Refused, the window stays as it is.
-     *
-     * @throws ApiRefusal
-     */
-    private static function stillInReview(Admin $admin, int $id): void
-    {
-        $status = (string) (self::payment($admin, $id)['status'] ?? '');
-        if ($status !== PaymentsScreen::REVIEW) {
-            throw new ApiRefusal(422, 'پرداخت ' . Fmt::id($id) . ' دیگر در انتظار بررسی نیست و وضعیتش «' . Fmt::bare(Sales::word(Sales::PAYMENT_STATUS, $status)) . '» است؛ با این دکمه تایید نشد.');
-        }
     }
 
     /**
@@ -796,6 +1058,7 @@ final class PaymentScreen extends BaseScreen
         $description = Json::text($payment, 'description');
         $expires = Json::text($payment, 'link_expires_at');
         $failed = ($order['status'] ?? '') === 'failed' ? Json::text($order, 'notes') : null;
+        $replacedBy = is_int($order['replaced_by'] ?? null) ? $order['replaced_by'] : null;
         $created = Sales::when($payment, 'created_at');
         $sent = Sales::when($receipt, 'sent_at');
         $note = static fn(?string $text): ?string => $text === null ? null : Fmt::e(Fmt::cut($text, self::NOTE_MOST));
@@ -804,15 +1067,23 @@ final class PaymentScreen extends BaseScreen
         if ($failed !== null) {
             $view->line('⚠️ <b>تحویل انجام نشد:</b> ' . $note($failed));
         }
+        if (is_int($payment['same_receipt'] ?? null)) {
+            $view->line('⚠️ ' . sprintf(Receipts::SAME_PICTURE, Fmt::id($payment['same_receipt'])));
+        }
         $view->card([
-            'وضعیت' => Fmt::e(Sales::word(Sales::PAYMENT_STATUS, $status))
+            'وضعیت' => Fmt::e(Sales::word(Sales::paymentStatuses(), $status))
                 . (Json::on($payment, 'auto_approved') ? ' · خودکار، بعد از مهلت بررسی' : '')
                 . ($held ? ' · ' . Sales::HELD : '')
                 . ($reviewer !== null && !Json::on($payment, 'auto_approved') ? ' · ' . Sales::reviewer($reviewer, Json::text($payment, 'reviewer_name')) : ''),
             'مبلغ' => '<b>' . Fmt::money(Json::text($payment, 'amount')) . '</b>',
+            // Asked of its gateway in another currency: that sum and its rate, and what it was worth — what a refund, a
+            // credit to the wallet, cashback and commission count.
+            ...self::inCurrency($payment),
             'تخفیف' => Sales::discounts($order),
             ...Sales::customerFacts(Json::part($payment, 'user')),
-            'بابت' => Fmt::e(implode(' · ', array_filter([Sales::word(Sales::ORDER_TYPE, $order['type'] ?? ''), $brings[1] ?? null, Json::text($order, 'plan') === null ? null : Fmt::name(Json::text($order, 'plan')), Json::text($order, 'server') === null ? null : Fmt::name(Json::text($order, 'server'))]))),
+            'بابت' => Fmt::e(implode(' · ', array_filter([Sales::orderType($order['type'] ?? ''), $brings[1] ?? null, Json::text($order, 'plan') === null ? null : Sales::planMoved(Json::text($order, 'plan_was'), (string) Json::text($order, 'plan')), Json::text($order, 'server') === null ? null : Fmt::name(Json::text($order, 'server'))]))),
+            Sales::GIFT_OF => is_int($order['gift_of'] ?? null) ? 'سفارش ' . Fmt::id($order['gift_of']) : null,
+            Sales::REPLACED_BY => $replacedBy !== null ? Sales::replacedBy($replacedBy, (string) ($order['status'] ?? '')) : null,
             'روش' => Fmt::e((string) ($payment['method'] ?? '')) . (Json::text($payment, 'summary') !== null ? ' · ' . PaymentWords::summary((string) Json::text($payment, 'summary')) : '')
                 . ($online && Json::text($payment, 'gateway_label') !== null ? ' · درگاه ' . Fmt::e((string) Json::text($payment, 'gateway_label')) : ''),
             ($online ? 'شناسه در درگاه' : 'مرجع') => Json::text($payment, 'reference') !== null ? Fmt::code(Json::text($payment, 'reference')) : null,
@@ -862,12 +1133,16 @@ final class PaymentScreen extends BaseScreen
         if ($own && (Json::on($actions, 'approve') || Json::on($actions, 'rikhtam') || Json::on($actions, 'refund'))) {
             $view->note('این پرداخت خود شماست؛ تایید یا بازپرداختش با مدیر دیگری است.');
         }
+        // A month's usage order («پرداخت به ازای مصرف»): the wallet paid it as the services were used — never refunded.
+        if (($order['type'] ?? '') === 'usage' && $status === 'paid') {
+            $view->note(Fmt::e(MeteredGates::USAGE_REFUND));
+        }
         $approves = !$own && Json::on($actions, 'approve');
         $view->row(
             match (true) {
                 !$approves => null,
                 $queue => Button::to(Sales::APPROVE . ' تایید و ' . $does . '، بعدی', self::ID, 'okn', $id)->success(),
-                default => Button::to(Sales::APPROVE . ' ' . ($inReview ? 'تایید' : 'تایید دستی') . ' و ' . $does, self::ID, 'ok', $id, ...($inReview ? [self::RECEIPT] : []))->success(),
+                default => Button::to(Sales::APPROVE . ' ' . ($inReview ? 'تایید' : 'تایید دستی') . ' و ' . $does, self::ID, 'ok', $id, $inReview ? self::RECEIPT : $status)->success(),
             },
             Json::on($actions, 'reject') ? Button::to(Sales::REJECT . ' رد کردن', self::ID, 'no', $id, ...($queue ? [self::QUEUE] : []))->danger() : null,
         );
@@ -875,6 +1150,9 @@ final class PaymentScreen extends BaseScreen
         $tab = (array) ($admin->state(PaymentsScreen::ID)['f'] ?? []);
         $walks = $queued && ($inReview || ($tab['status'] ?? null) === PaymentsScreen::REVIEW);
         $view->row($walks ? Button::to(Sales::NEXT . ' رسید بعدی', self::ID, 'nx', $id) : null);
+        if (Json::on($actions, 'remind') && self::reminderKey($admin, $id) === null) {
+            $admin->remember(self::ID, [self::REMINDER_KEY => ['id' => $id, 'nonce' => bin2hex(random_bytes(8))]]);
+        }
         $view->tiles(
             Json::on($actions, 'check') ? Button::to(Sales::CHECK . ' استعلام از درگاه', self::ID, 'ck', $id)->primary() : null,
             Json::on($actions, 'transaction') ? Button::to(Sales::TRANSACTION . ' ثبت شماره تراکنش', self::ID, 'tx', $id) : null,
@@ -887,7 +1165,8 @@ final class PaymentScreen extends BaseScreen
         $service = is_numeric($order['subscription_id'] ?? null) ? (int) $order['subscription_id'] : 0;
         // Their way back is this payment (CustomerRowsScreen::origin()), but for the order it was opened from, whose own
         // way back stays: the two never send back to each other.
-        $view->row(Button::to(Sales::mark(Sales::ORDER_STATUS, $order['status'] ?? '') . ' سفارش ' . Fmt::id($orderId) . ' · ' . Fmt::bare(Sales::word(Sales::ORDER_STATUS, $order['status'] ?? '')), OrderScreen::ID, 'show', $orderId, ...CustomerRowsScreen::origin($admin, self::ID, $id, OrderScreen::ID, $orderId)))
+        $view->row(Button::to(Sales::mark(Sales::orderStatuses(), $order['status'] ?? '') . ' سفارش ' . Fmt::id($orderId) . ' · ' . Fmt::bare(Sales::word(Sales::orderStatuses(), $order['status'] ?? '')), OrderScreen::ID, 'show', $orderId, ...CustomerRowsScreen::origin($admin, self::ID, $id, OrderScreen::ID, $orderId)))
+            ->row($replacedBy !== null ? Button::to(Sales::REPLACED . ' سفارش ' . Fmt::id($replacedBy), OrderScreen::ID, 'show', $replacedBy, ...CustomerRowsScreen::origin($admin, self::ID, $id, OrderScreen::ID, $replacedBy)) : null)
             ->row($service > 0 ? Button::to(Icons::SERVICES . ' سرویس ' . Fmt::id($service), SubscriptionScreen::ID, 'show', $service, ...CustomerRowsScreen::origin($admin, self::ID, $id, SubscriptionScreen::ID, $service)) : null)
             ->row(...Sales::customerButtons(Json::part($payment, 'user')));
         // What undoes or ends it, last.

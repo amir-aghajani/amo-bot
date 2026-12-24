@@ -103,6 +103,17 @@ final class RikhtamDepositsTest extends HttpTestCase
         self::assertCount(1, FakeProvider::$created);
     }
 
+    public function testATimeTheShopCannotKeepReadsAsNowAndAnIdThatIsNoTextIsRefused(): void
+    {
+        $payment = $this->openCardPayment($this->ali);
+        $form = $this->rikhtam->deposit(self::rial($payment), 'dep-clock');
+
+        self::assertSame(422, $this->rikhtamSends(['uid' => "dep-\xff"] + $form)->getStatusCode(), 'not UTF-8: never a 500 from the database');
+        self::assertSame(200, $this->rikhtamSends(['sms_time' => str_repeat('9', 18), 'ts' => str_repeat('9', 18)] + $form)->getStatusCode());
+        self::assertSame(now()->toDateTimeString(), Deposit::query()->sole()->received_at?->toDateTimeString());
+        self::assertSame(PaymentStatus::Paid, $payment->refresh()->status);
+    }
+
     public function testASumNoPaymentAsksIsA404KeptForSupport(): void
     {
         $payment = $this->openCardPayment($this->ali);
@@ -265,16 +276,6 @@ final class RikhtamDepositsTest extends HttpTestCase
         self::assertSame(['dep-10', 'dep-11', 'dep-12', 'dep-17', 'dep-14', 'dep-15'], Deposit::query()->where('status', DepositStatus::Unmatched->value)->orderBy('id')->pluck('external_id')->all(), 'each kept, its note saying why');
     }
 
-    /** A wallet top-up of 50,000 Toman paid with the Rikhtam crypto method `$method`, its invoice made. */
-    private function cryptoPayment(PaymentMethod $method): Payment
-    {
-        $orders = $this->service(OrderService::class);
-
-        return $this->service(Checkout::class)
-            ->pay($this->ali, $method, OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->ali, 50000, $key))
-            ->payment();
-    }
-
     public function testADepositOfAPaymentSupportApprovedConfirmsItAndOneTooOldOrBeingDecidedPaysNothing(): void
     {
         $approved = $this->openCardPayment($this->ali);
@@ -290,7 +291,7 @@ final class RikhtamDepositsTest extends HttpTestCase
         self::assertCount(1, FakeProvider::$created);
 
         $open = $this->openCardPayment($this->customer(['telegram_id' => 9500]));
-        $old = $this->rikhtamSends($this->rikhtam->deposit(self::rial($open), 'dep-51', ['sms_time' => (string) (time() - 73 * 3600)]));
+        $old = $this->rikhtamSends($this->rikhtam->deposit(self::rial($open), 'dep-51', ['sms_time' => (string) now()->subHours(73)->getTimestamp()]));
         self::assertSame([404, DepositStatus::Ignored, PaymentStatus::Pending], [$old->getStatusCode(), Deposit::query()->where('external_id', 'dep-51')->value('status'), $open->refresh()->status], 'older than three days');
 
         // The same deposit, sent again while another request still decides it: Rikhtam is asked to send it later.
@@ -386,6 +387,16 @@ final class RikhtamDepositsTest extends HttpTestCase
         return $this->service(PaymentService::class)->createForOrder($order, $this->card)['payment'];
     }
 
+    /** A wallet top-up of 50,000 Toman paid with the Rikhtam crypto method `$method`, its invoice made. */
+    private function cryptoPayment(PaymentMethod $method): Payment
+    {
+        $orders = $this->service(OrderService::class);
+
+        return $this->service(Checkout::class)
+            ->pay($this->ali, $method, OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->ali, 50000, $key))
+            ->payment();
+    }
+
     /**
      * ForApp's forward of a bank's deposit SMS to the shop (its own webhook, the shop's key), received now: what the shop
      * answered.
@@ -395,7 +406,7 @@ final class RikhtamDepositsTest extends HttpTestCase
      */
     private function forApp(array $body): array
     {
-        $body += ['test' => false, 'unit' => 'rial', 'is_deposit' => true, 'sender' => '+98700070', 'bank' => 'ملت', 'body' => 'بانک ملت', 'received_at_ms' => time() * 1000];
+        $body += ['test' => false, 'unit' => 'rial', 'is_deposit' => true, 'sender' => '+98700070', 'bank' => 'ملت', 'body' => 'بانک ملت', 'received_at_ms' => now()->getTimestampMs()];
         $request = (new ServerRequestFactory())->createServerRequest('POST', 'https://shop.example' . str_replace(['{source:[a-z0-9]+}', '{bot:[0-9]+}'], ['forapp', (string) Bot::MAIN], Urls::DEPOSIT_WEBHOOK))
             ->withHeader('Content-Type', 'application/json')
             ->withHeader('X-API-Key', $this->service(DepositSettings::class)->key())

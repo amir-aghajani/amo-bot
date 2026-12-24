@@ -17,9 +17,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { api, ApiError } from '@/lib/api'
 import type { DepositSettingsResponse } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
+import { focusLost } from '@/lib/focus'
 import { formatDate, formatMoney } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /** Rikhtam's site: its panel, where the owner makes the shop's gateway and copies its key. */
 const RIKHTAM = 'https://rikhtam.com'
@@ -48,8 +50,7 @@ function useFocusOnChange(value: boolean, target: () => HTMLElement | null | und
   useEffect(() => {
     if (last.current === value) return
     last.current = value
-    const active = document.activeElement
-    if (!(active instanceof HTMLElement) || active === document.body || !active.isConnected) target()?.focus()
+    if (focusLost()) target()?.focus()
   })
 }
 
@@ -109,7 +110,7 @@ function RikhtamConnect({ settings }: { settings: DepositSettingsResponse }) {
           )}{' '}
           بسازید و «کلید امنیتی» آن را کپی کنید.
         </Step>
-        <Step n={2}>کلید را این‌جا بگذارید و «اتصال» را بزنید؛ فروشگاه آدرس خودش را در ریختم ثبت می‌کند و لازم نیست چیزی را آن‌جا بگذارید.</Step>
+        <Step n={2}>کلید را اینجا بگذارید و «اتصال» را بزنید؛ فروشگاه آدرس خودش را در ریختم ثبت می‌کند و لازم نیست چیزی را آنجا بگذارید.</Step>
         <Step n={3}>در برنامه ریختم، حساب بانکی کارت‌هایی را که مشتری‌ها به آن‌ها واریز می‌کنند به همین درگاه وصل کنید.</Step>
         <Step n={4}>با «تست سلامت درگاه» در پنل یا برنامه ریختم، اتصال را بسنجید.</Step>
       </ol>
@@ -235,6 +236,8 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
     },
   })
   const busy = hook.isPending || forget.isPending
+  // From the press on: a double click registers the address once.
+  const { press } = usePressHold()
   const domain = rikhtam.domain ?? hostOf(rikhtam.callback_url)
   // A key Rikhtam changed or revoked, replaced here (RikhtamKeyForm): put away, the focus goes back to «تعویض کلید».
   const [replacing, setReplacing] = useState(false)
@@ -263,7 +266,7 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
 
       {!settings.enabled && (
         <Callout tone="warning" icon={TriangleAlert}>
-          تایید خودکار واریز خاموش است: تا روشنش نکنید، واریزهای ریختم خودکار هیچ پرداختی را تایید نمی‌کنند، ولی پیوست دستی یک واریز به پرداخت همچنان کار می‌کند.
+          تایید خودکار واریز خاموش است؛ تا روشنش نکنید، واریزهای ریختم هیچ پرداختی را خودکار تایید نمی‌کنند، ولی همچنان می‌توانید واریزی را دستی به یک پرداخت پیوست کنید.
         </Callout>
       )}
 
@@ -271,7 +274,7 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
         label="آدرس فروشگاه در ریختم"
         value={rikhtam.callback_url}
         copied="آدرس فروشگاه کپی شد"
-        hint="فروشگاه این آدرس را خودش در ریختم ثبت کرده است؛ برای مراجعه است و لازم نیست جایی بگذارید."
+        hint="فروشگاه این آدرس را خودش در ریختم ثبت کرده است؛ فقط برای اطلاع شماست و لازم نیست آن را جایی بگذارید."
       />
 
       <ul className="grid list-disc gap-1.5 ps-5 text-footnote text-muted-foreground">
@@ -282,7 +285,7 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
 
       {/* Every one held while one runs — held, not disabled, so the one pressed keeps the focus. */}
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" icon={RefreshCw} busy={hook.isPending} aria-disabled={busy || replacing} onClick={() => hook.mutate()}>
+        <Button variant="secondary" icon={RefreshCw} busy={hook.isPending} aria-disabled={busy || replacing} onClick={() => press(() => hook.mutate())}>
           ثبت دوباره آدرس
         </Button>
         <Button
@@ -316,7 +319,7 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
       {replacing && (
         <div className="grid gap-3 border-t border-border pt-5">
           <p className="text-footnote text-muted-foreground">
-            کلید تازه درگاه را از پنل ریختم، بخش «درگاه‌ها»، کپی کنید و این‌جا بگذارید؛ فروشگاه آن را جای کلید فعلی نگه می‌دارد و آدرس خودش را دوباره در ریختم ثبت می‌کند.
+            کلید تازه درگاه را از پنل ریختم، بخش «درگاه‌ها»، کپی کنید و اینجا بگذارید؛ فروشگاه آن را جای کلید فعلی نگه می‌دارد و آدرس خودش را دوباره در ریختم ثبت می‌کند.
           </p>
           <RikhtamKeyForm
             settings={settings}
@@ -338,7 +341,7 @@ function RikhtamConnected({ settings }: { settings: DepositSettingsResponse }) {
         confirmLabel="قطع اتصال"
         destructive
         pending={forget.isPending}
-        error={forget.error ? messageOf(forget.error) : null}
+        failure={forget.error}
         onConfirm={() => forget.mutate()}
       >
         کلید امنیتی از فروشگاه پاک می‌شود و واریزهایی که ریختم از این به بعد خبر می‌دهد هیچ پرداختی را تایید نمی‌کنند. درگاه در پنل ریختم سر جایش می‌ماند؛ برای وصل کردن دوباره، کلیدش را دوباره

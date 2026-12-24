@@ -12,18 +12,17 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The HMPanel transport: the API key as the bearer of every call under /api, and every way the panel, or something in
@@ -31,6 +30,8 @@ use Tests\Support\FakePanel;
  */
 final class HmPanelClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://hm.test';
     private const KEY = 'hmp_q8Xv2kL0bN7rT4yZ1aS6dF3gH9jK5mP2';
 
@@ -59,13 +60,14 @@ final class HmPanelClientTest extends TestCase
         self::assertSame('Bearer ' . self::KEY, $this->panel->request(1)->getHeaderLine('Authorization'));
     }
 
-    public function testASuccessWithoutAnObjectIsAnEmptyOne(): void
+    /** A read's is no answer: AnswerNotUnderstoodTest. */
+    public function testAWritesSuccessWithoutAnObjectIsAnEmptyOne(): void
     {
         $this->panel->raw(new Response(200, [], ''), self::json(200, true), new Response(204));
         $client = $this->client();
 
         self::assertSame([], $client->post('/v1/clients/c1/reset-usage'));
-        self::assertSame([], $client->get('/v1/clients/c1'));
+        self::assertSame([], $client->patch('/v1/clients/c1', ['enable' => true]));
         $client->delete('/v1/clients/c1');
         self::assertCount(3, $this->panel->calls());
     }
@@ -117,6 +119,7 @@ final class HmPanelClientTest extends TestCase
         self::assertInstanceOf(HmPanelApiException::class, $failure);
         self::assertSame([403, 'Forbidden resource'], [$failure->httpStatus, $failure->panelMessage]);
         self::assertFalse($failure->unavailable());
+        self::assertFalse($failure->hidesAnothersClient(), 'HMPanel answers 404 for another admin\'s client: a 403 is no name taken');
     }
 
     public function testOnlyHmPanelsClientNotFoundMeansNoSuchClient(): void
@@ -219,6 +222,24 @@ final class HmPanelClientTest extends TestCase
         self::assertStringStartsWith('پنل درخواست را رد کرد. HMPanel هر کلید API', $said['message'], 'the owner reads the remedy');
         self::assertSame('Rate limit exceeded', $said['detail']);
         self::assertSame('سرور در دسترس نبود.', ProviderErrorPresenter::summary($failure));
+
+        // Said by a limiter in front of the panel, in no JSON.
+        $this->panel->raw(new Response(429, ['Content-Type' => 'text/html'], '<html><body>429 Too Many Requests</body></html>'));
+        $failure = self::failure(fn() => $this->client()->get('/v1/clients/search'));
+        self::assertInstanceOf(HmPanelApiException::class, $failure);
+        self::assertTrue($failure->unavailable());
+    }
+
+    /** The panel's own answer cut short is no page to quote: it carries clients' tokens. To a write, with a success, it may be done. */
+    public function testJsonCutShortQuotesNoneOfItAndLeavesAWriteMaybeDone(): void
+    {
+        foreach (['a write' => true, 'a read' => false] as $case => $write) {
+            $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"id":"c1","subToken":"9f8e7d6c5b'));
+            $failure = self::failure(fn() => $write ? $this->client()->post('/v1/clients', []) : $this->client()->get('/v1/clients/c1'));
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure, $case);
+            self::assertStringNotContainsString('9f8e7d6c5b', $failure->getMessage() . $failure->excerpt, $case);
+            self::assertSame($write, $failure->mayHaveBeenDone(), $case);
+        }
     }
 
     public function testAnswersThatAreNotTheApiAreUnexpected(): void
@@ -251,7 +272,7 @@ final class HmPanelClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to hm.test port 443: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to hm.test port 443: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get('/v1/me'));
 
@@ -281,17 +302,5 @@ final class HmPanelClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

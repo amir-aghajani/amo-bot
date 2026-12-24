@@ -35,10 +35,9 @@ A picture opens at full size («دانلود تصویر» for one the browser ca
 
 **«پاسخ به مشتری»**: «متن پاسخ» (4000 characters at most) and, optionally, one picture — JPG, PNG or WebP, 10 MB at most
 —, then «ارسال پاسخ». While it sends, the text and the picture cannot be changed: what goes is what you see. Pressing
-«ارسال پاسخ» again after the panel got no answer never sends the answer twice. The ticket
-becomes «پاسخ‌داده‌شده» and the customer is told: in Telegram, with your picture and the
-buttons «✍️ پاسخ» and «🗂️ مشاهده تیکت» (a long answer cut, the whole on the website), or — a customer Telegram cannot
-reach — by email; the answer is on their website either way. Answering a **closed** ticket opens it again as
+«ارسال پاسخ» again after the panel got no answer never sends the answer twice. The ticket becomes «پاسخ‌داده‌شده» and the
+customer is told: in Telegram, with your picture and the buttons «✍️ پاسخ» and «🗂️ مشاهده تیکت» (a long answer cut, the
+whole on the website), or — a customer Telegram cannot reach — by email; the answer is on their website either way. Answering a **closed** ticket opens it again as
 «پاسخ‌داده‌شده», and drops the customer's rating.
 
 The page's one button follows the status:
@@ -67,8 +66,9 @@ reading: only the ticks change.
 
 The group's «تیکت‌ها» topic hears every ticket, while a group is connected and the topic is on: a new one with its
 first message — a picture uploaded on the website or a panel as its photo; one sent in the bot is only mentioned —, then
-each later message (the customer's, or an answer from a panel, the website or the bot's management — «از مدیریت
-ربات»), its closing, opening again and rating, each a reply under the one before. While the ticket is open, the latest carries **«🔒 بستن تیکت»**, which closes it as the panel does.
+each later message (the customer's, or an answer from a panel, the website or the bot's management), its closing,
+opening again and rating, each a reply under the one before. While the ticket is open, the latest carries
+**«🔒 بستن تیکت»**, which closes it as the panel does.
 
 **A bot admin's reply to any of a ticket's reports is the answer**, sent to the customer: words, or a photo with a
 caption. The bot says under it «✅ پاسخ برای مشتری فرستاده شد.», or why not — not a bot admin, written anonymously

@@ -15,14 +15,15 @@ with the number of devices you set. The main shop's alone, and off until you swi
   may be [renewed with a package built](#renewing-a-built-service); off, nothing is built, the services built already
   stay, and they renew on a plan picked.
 - **حجم** and **مدت** — each with its own:
-  - **tiers**: rows of «از» and «قیمت» — from so many gigabytes (or days) on, so many Toman each. Up to ten rows, in any
-    order; a list without a row sells nothing.
-  - **the bounds** («کمترین», «بیشترین»): what a customer may build, 1 to 10,000 GB and 1 to 365 days. Nothing below
-    the first tier is sold, whatever the least says.
+  - **tiers**: rows of «از» and «قیمت» — from so many gigabytes (or days) on, so many Toman each (or so much of the
+    tiers' currency: [below](#prices-in-another-currency)). Up to ten rows, in any order; a list without a row sells
+    nothing.
+  - **the bounds** («کمترین», «بیشترین»): what a customer may build, within 1 to 10,000 GB (500 at most by default) and 1
+    to 365 days (90 by default). Nothing below the first tier is sold, whatever the least says.
   - **the buttons** («دکمه‌های پیشنهادی»): up to eight amounts offered as buttons; the customer may type any other amount
     within the bounds. A button outside the bounds is not shown.
-- **سرور و کاربر** — «تعداد کاربر هم‌زمان», the devices at once on a built service (0 for unlimited), and the servers
-  it is built on. A server switched off, full, or without the subscription links or configs it hands over
+- **سرور و کاربر** — «تعداد کاربر هم‌زمان», the devices at once on a built service (2 by default, 100 at most; 0 for
+  unlimited), and the servers it is built on, 50 at most. A server switched off, full, or without the subscription links or configs it hands over
   ([what customers get](Servers.md#what-customers-get)) is not offered until it can take a client again. A server that
   sells packages is refused here («این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.»): a built service's terms
   are the customer's, never a panel's package ([Servers](Servers.md#a-server-that-sells-packages)). One ticked before it
@@ -46,8 +47,27 @@ customer who notices builds the larger one. The days are priced the same way, an
 for 30 days at «از ۳۰: ۱٬۵۰۰» a day costs 125,000 + 45,000 = 170,000 Toman.
 
 Then the customer's discounts come off it, as for a purchase of no plan: their own percent, their loyalty tier's or a
-sale's — only a sale of every plan reaches it —, and a discount code that is not limited to certain plans or categories (one limited to
-servers holds on those servers). A first-purchase price or an agent price is a plan's: a built service has none.
+sale's — only a sale of every plan reaches it —, and a discount code that is not limited to certain plans or categories
+(one limited to servers holds on those servers). A first-purchase price or an agent price is a plan's: a built service
+has none.
+
+### Prices in another currency
+
+«ارز قیمت», on «تنظیمات سرویس دلخواه»: «تومان», or a currency switched on in [«نرخ ارز»](Exchange-Rates.md) whose rate
+is usable now. In another currency the tiers' prices are written in it (`0.03` Tether a gigabyte) — both lists, one
+currency —, and a service built is priced there: the gigabytes' price and the days' added up in the currency, then
+turned into Toman once at its «نرخ قیمت‌ها», rounded up to whole Toman (the owner's rounding step is a plan's). The
+checkout's two lines add up to it, the days' line taking what is left after the gigabytes'. «ماشین حساب قیمت» shows
+the same.
+
+- **Changing the currency empties the tiers** of both lists, to be written in the new one; the same numbers sent again
+  are refused. A currency whose rate is not usable is not picked.
+- **While its rate is not usable** — switched off, waiting for its first rate, too old — nothing is built, nor renewed
+  with a package built: the bot and the website say «قیمت این مورد به … است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره
+  امتحان کنید.» ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)). A price past the most a price may
+  be at the rate now is refused too.
+- **The order keeps its price in the currency** («قیمت ارزی»), and a payment method in that currency asks it exactly
+  ([Orders and payments](Orders-And-Payments.md#a-payment-in-another-currency)).
 
 ## What the customer does
 
@@ -65,6 +85,8 @@ In «خرید اشتراک» the bot shows «🛠 ساخت سرویس دلخوا
 Paid, it is delivered as any purchase: one client on every inbound the server sells, named as the customer chose, its
 term from the first connection, with the devices you set. The service has **no plan**: «🌿 نام سرویس» reads «سرویس
 دلخواه». Its extras sell at the shop's prices ([Bot settings](Bot-Settings.md#extra-traffic-time-and-devices)).
+[Gifts with a purchase](Purchase-Gifts.md) come with plans alone: neither a built service nor its renewal with the
+builder brings any.
 
 Every text of the builder is in the shop group of the bot texts, their names starting `custom_`
 ([Bot texts reference](Bot-Texts-Reference.md#group-shop)). On the shop's website the same is `GET /custom-services`
@@ -74,11 +96,12 @@ and `POST /custom-services/orders` ([Store API: buying](Store-API-Buying.md#a-se
 
 A built service has no plan, so its renewal — «تمدید» on its screen, or «♻️ تمدید سرویس» in the menu — first lists what
 to renew it on, as for a service added by its link ([Services added by their link](Service-Claims.md#renewing-one)): the
-plans on sale on its server (their category asked first when they are in more than one), and under them, while the
-builder is on, **«🛠 تمدید با سرویس دلخواه»** — alone when no plan is sold there. That button leads through the same GB and days (buttons, or any amount typed within the bounds) — no
-server to pick: a renewal makes no new client — to the renewal's checkout: «🌿 نام سرویس» reads «سرویس دلخواه · ۵۰ گیگ ·
-۳۰ روز», and the rest is any renewal's ([Bot guide](Bot-Guide.md#renewing)): the shop's renewal window, its methods, the
-discount code and the ways to pay.
+plans offered in renewals on its server ([Plans](Plans.md#where-it-is-sold); their category asked first when they are in
+more than one), and under them, while the builder is on, **«🛠 تمدید با سرویس دلخواه»** — alone when no plan is sold
+there. That button leads through the same GB and days (buttons, or any amount typed within the bounds) — no server to
+pick: a renewal makes no new client — to the renewal's checkout: «🌿 نام سرویس» reads «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز»,
+and the rest is any renewal's ([Bot guide](Bot-Guide.md#renewing)): the shop's renewal window, its methods, the discount
+code and the ways to pay.
 
 The price is the builder's tiers, discounted as a renewal of no plan: a sale for renewals of every plan, the customer's
 own percent or tier, and a code not limited to certain plans or categories (one limited to servers holds on the service's own server).
@@ -100,6 +123,7 @@ renewal's ([Orders and payments](Orders-And-Payments.md#refunds)).
 
 - **Tiers set per unit.** A tier's «قیمت» is the price of one gigabyte or one day, not of the whole tier.
 - **Changing the tiers** changes the price of a checkout already on a customer's screen: what they pay is worked out
-  again when they pay. An unpaid order keeps the price it was made at.
+  again when they pay. An unpaid order keeps the price it was made at. Tiers in another currency move their Toman with
+  the rate the same way.
 - **Changing the devices** applies to what is built from then on — an unpaid order of the same, found again at its
   checkout, takes the new number —; a service built already keeps its own.

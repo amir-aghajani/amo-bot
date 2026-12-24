@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
-use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Payments\Services\GatewayWebhooks;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Support\Input;
-use App\Support\Validation;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -83,20 +81,17 @@ final class PaymentMethodsController extends ApiController
     }
 
     /**
-     * POST /payment-methods/{id}/webhook — {replace?}: the shop's address registered with its gateway where it has none,
-     * in place of another only with `replace`; a 422 on `driver` as GET.
+     * POST /payment-methods/{id}/webhook — {replace?, expected?}: the shop's address registered with its gateway where it
+     * has none, in place of another only with `replace` — and, with `expected`, only of that one; a 422 on `driver` as GET.
      *
      * @param array<string, string> $args
      */
     public function hook(Request $request, Response $response, array $args): Response
     {
         $method = $this->methods->find($this->routeId($args));
-        $replace = $this->input($request)['replace'] ?? false;
-        if (!Input::isBoolean($replace)) {
-            throw ValidationException::on('replace', Validation::NOT_A_SWITCH);
-        }
+        $expected = Input::text($this->input($request), 'expected');
 
-        return $this->json($response, ['webhook' => $this->webhooks->register($method, Input::truthy($replace))]);
+        return $this->json($response, ['webhook' => $this->webhooks->register($method, $this->switch($request, 'replace', false), $expected === '' ? null : $expected)]);
     }
 
     /** POST /payment-methods/reorder — {ids: [..]} in the new checkout order. */

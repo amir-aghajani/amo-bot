@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Core\Security\RateLimiter;
 use App\Core\Support\FileCache;
+use App\Core\Support\Files;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Users\Enums\PictureFolder;
@@ -17,6 +18,7 @@ use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Carbon;
 use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\LoggerInterface;
 use Tests\TestCase;
 
@@ -41,6 +43,30 @@ final class CustomerPicturesTest extends TestCase
             self::assertSame([20, 40, 'image/jpeg'], self::imageOf($this->kept(self::rotated(self::jpeg(40, 20), $order), 'jpg')), $what);
         }
         self::assertSame([40, 20, 'image/jpeg'], self::imageOf($this->kept(self::jpeg(40, 20), 'jpg')), 'one without EXIF as it is');
+    }
+
+    /** Where the stored picture's top corners — left, then right — are seen, by its EXIF Orientation. */
+    #[TestWith([1, 'top left', 'top right'])]
+    #[TestWith([2, 'top right', 'top left'])]
+    #[TestWith([3, 'bottom right', 'bottom left'])]
+    #[TestWith([4, 'bottom left', 'bottom right'])]
+    #[TestWith([5, 'top left', 'bottom left'])]
+    #[TestWith([6, 'top right', 'bottom right'])]
+    #[TestWith([7, 'bottom right', 'top right'])]
+    #[TestWith([8, 'bottom left', 'top left'])]
+    public function testEachWayACameraIsHeldIsTurnedToTheRightSide(int $orientation, string $left, string $right): void
+    {
+        $kept = imagecreatefromstring($this->kept(self::rotated(self::jpeg(64, 32, marked: true), 'II', $orientation), 'jpg')) ?: self::fail('no picture kept');
+        [$width, $height] = [imagesx($kept), imagesy($kept)];
+
+        $seen = [];
+        foreach (['top left' => [1, 1], 'top right' => [3, 1], 'bottom left' => [1, 3], 'bottom right' => [3, 3]] as $corner => [$x, $y]) {
+            $color = imagecolorat($kept, intdiv($width * $x, 4), intdiv($height * $y, 4));
+            $seen[(($color >> 16) & 0xFF) > 128 ? 'red' : ((($color >> 8) & 0xFF) > 128 ? 'green' : 'black')][] = $corner;
+        }
+
+        self::assertSame([[$left], [$right]], [$seen['red'] ?? [], $seen['green'] ?? []]);
+        self::assertSame($orientation < 5 ? [64, 32] : [32, 64], [$width, $height]);
     }
 
     public function testWhatIsKeptIsGdsOwnWritingNotTheSendersFile(): void
@@ -80,7 +106,7 @@ final class CustomerPicturesTest extends TestCase
                 self::assertSame([503, 'امروز بیش از این تصویری پذیرفته نمی‌شود؛ چند ساعت دیگر دوباره بفرستید.'], [$e->status(), $e->getMessage()]);
             }
         }
-        self::assertCount(1, glob($this->app()->container()->get('receipts.path') . '/*') ?: [], 'nothing more kept');
+        self::assertCount(1, Files::in($this->app()->container()->get('receipts.path')), 'nothing more kept');
         self::assertCount(1, array_filter($logs->getRecords(), static fn(LogRecord $record): bool => str_contains($record->message, 'for the rest of the day')), 'its owner hears it once');
 
         Carbon::setTestNow(now()->addDay());
@@ -129,22 +155,27 @@ final class CustomerPicturesTest extends TestCase
         return (string) ob_get_clean();
     }
 
-    private static function jpeg(int $width, int $height): string
+    /** A black JPEG — `$marked`, its top left quarter red and its top right one green. */
+    private static function jpeg(int $width, int $height, bool $marked = false): string
     {
         $image = imagecreatetruecolor($width, $height) ?: throw new \RuntimeException('GD made no picture.');
+        if ($marked) {
+            imagefilledrectangle($image, 0, 0, intdiv($width, 2) - 1, intdiv($height, 2) - 1, 0xFF0000);
+            imagefilledrectangle($image, intdiv($width, 2), 0, $width - 1, intdiv($height, 2) - 1, 0x00FF00);
+        }
         ob_start();
         imagejpeg($image);
 
         return (string) ob_get_clean();
     }
 
-    /** The JPEG with an EXIF segment saying its camera was turned a quarter clockwise (Orientation 6), in that byte order. */
-    private static function rotated(string $jpeg, string $order): string
+    /** The JPEG with an EXIF segment saying how its camera was held — turned a quarter clockwise (6) unless told —, in that byte order. */
+    private static function rotated(string $jpeg, string $order, int $orientation = 6): string
     {
         $little = $order === 'II';
         $short = static fn(int $value): string => pack($little ? 'v' : 'n', $value);
         $long = static fn(int $value): string => pack($little ? 'V' : 'N', $value);
-        $tiff = $order . $short(42) . $long(8) . $short(1) . $short(0x0112) . $short(3) . $long(1) . $short(6) . $short(0) . $long(0);
+        $tiff = $order . $short(42) . $long(8) . $short(1) . $short(0x0112) . $short(3) . $long(1) . $short($orientation) . $short(0) . $long(0);
         $segment = "Exif\0\0" . $tiff;
 
         return substr($jpeg, 0, 2) . "\xFF\xE1" . pack('n', strlen($segment) + 2) . $segment . substr($jpeg, 2);

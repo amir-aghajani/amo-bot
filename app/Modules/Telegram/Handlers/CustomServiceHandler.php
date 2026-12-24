@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Handlers;
 
+use App\Core\Exceptions\ValidationException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\DTO\CustomPrice;
 use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Enums\CustomQuantity;
 use App\Modules\Catalog\Services\CustomServices;
+use App\Modules\Catalog\Services\CustomServiceSettings;
+use App\Modules\Catalog\Services\SellingCurrencies;
 use App\Modules\Discounts\Exceptions\DiscountCodeRefusedException;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\DTO\Quote;
@@ -17,6 +21,7 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\CustomerRenewal;
@@ -29,6 +34,7 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
+use App\Modules\Telegram\Texts\PlainWording;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Support\Money;
@@ -51,9 +57,13 @@ use App\Support\Traffic;
  *   custom:r:{service}:{from}                            → the GB (`from` is where the renewal was opened, as RenewalHandler's)
  *   custom:r:{service}:{from}:{gb}                       → the days
  *   custom:r:{service}:{from}:{gb}:{days}[:{method}]     → the renewal's checkout, by the method (RenewalHandler::methodArg())
- *   custom:r:{service}:{from}:{gb}:{days}:{method}:{pay} → pay: a renewal of no plan (OrderService::openCustomRenewal())
+ *   custom:r:{service}:{from}:{gb}:{days}:{method}:{pay}:{seen} → pay: a renewal of no plan (OrderService::
+ *                                                          openCustomRenewal()), its checkout having shown what it
+ *                                                          replaces (`{seen}`, as RenewalHandler's pay buttons carry it)
  * An amount typed outside the bounds is refused, saying them, and another awaited; one tapped that left them since shows
- * its step again. Once nothing is offered, the customer is told so, with the way back to the plans (or to the renewal).
+ * its step again. Once nothing is offered, the customer is told so, with the way back to the plans (or to the renewal) —
+ * in the words of the tiers' currency while its rate is what stands in the way (SellingCurrencies::refusal()), and a
+ * package priced past the most a price may be at the rate now in the builder's own (CustomServices::quote()).
  */
 final class CustomServiceHandler implements Handler, RedrawableCheckout
 {
@@ -80,6 +90,9 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         private readonly TypedAmounts $amounts,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
+        private readonly CustomServiceSettings $settings,
+        private readonly SellingCurrencies $currencies,
     ) {}
 
     /** The days for `$gb` GB. */
@@ -120,10 +133,13 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         return CallbackData::build(self::PREFIX, self::RENEW, $subscriptionId, $from, $gb, $days, ...$place > 0 ? [$place] : []);
     }
 
-    /** That checkout's button paying with the way to pay `$wayId`, by `$method`. */
-    public static function renewalPayCallback(int $subscriptionId, int $from, int $gb, int $days, RenewalMethod $method, int $wayId): string
+    /**
+     * That checkout's button paying with the way to pay `$wayId`, by `$method`, the checkout having shown the renewals
+     * ahead of the fingerprint `$seen` replaced ('' for none: RenewalHandler::fingerprintArg()).
+     */
+    public static function renewalPayCallback(int $subscriptionId, int $from, int $gb, int $days, RenewalMethod $method, int $wayId, string $seen = ''): string
     {
-        return CallbackData::build(self::PREFIX, self::RENEW, $subscriptionId, $from, $gb, $days, RenewalHandler::methodArg($method), $wayId);
+        return CallbackData::build(self::PREFIX, self::RENEW, $subscriptionId, $from, $gb, $days, RenewalHandler::methodArg($method), $wayId, RenewalHandler::fingerprintArg($seen));
     }
 
     /**
@@ -146,7 +162,7 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
 
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
         if (($args[0] ?? null) === self::RENEW) {
-            $this->renewal($ctx, array_map(intval(...), array_slice($args, 1)));
+            $this->renewal($ctx, array_slice($args, 1));
 
             return;
         }
@@ -160,23 +176,23 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
             2 => $this->server($ctx, $args[0], $args[1]),
             3 => $this->checkout($ctx, $args[0], $args[1], $args[2]),
             4 => $this->buy($ctx, $args[0], $args[1], $args[2], $args[3]),
-            default => $ctx->edit($this->texts->get(BotText::Unknown)),
+            default => $ctx->notUnderstood($this->texts->get(BotText::Unknown)),
         };
     }
 
     /**
      * The checkout `custom:{gb}:{days}:{server}`, or a renewal's `custom:r:{service}:{from}:{gb}:{days}[:{method}]`,
-     * drawn again, for Checkouts.
+     * drawn again, for Checkouts. A service built comes with no gift.
      */
-    public function drawCheckout(Context $ctx, array $args, ?string $code = null): void
+    public function drawCheckout(Context $ctx, array $args, ?string $code = null, ?int $gift = null): void
     {
         $renewal = ($args[0] ?? null) === self::RENEW;
         if ($renewal && in_array(count($args), [5, 6], true)) {
-            $this->renewal($ctx, array_map(intval(...), array_slice($args, 1)), $code);
+            $this->renewal($ctx, array_slice($args, 1), $code);
         } elseif (!$renewal && count($args) === 3) {
             $this->checkout($ctx, (int) $args[0], (int) $args[1], (int) $args[2], $code);
         } else {
-            $ctx->edit($this->texts->get(BotText::Unknown));
+            $ctx->notUnderstood($this->texts->get(BotText::Unknown));
         }
     }
 
@@ -285,14 +301,15 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         $at = self::checkoutCallback($gb, $days, $server->id);
         [$quote, $dropped] = $this->screen->quote($ctx, $at, $this->price($ctx, $price, $server), $typed);
 
+        $style = $this->prices->messages();
         $text = $this->texts->render(BotText::CustomCheckout, [
             'traffic' => self::gbWords($gb),
-            'traffic_price' => Money::format($price->traffic),
+            'traffic_price' => $style->format($price->traffic),
             'duration' => self::dayWords($days),
-            'days_price' => Money::format($price->time),
+            'days_price' => $style->format($price->time),
             'devices' => Messages::devices($this->custom->devices()),
             'server' => PremiumText::server($server),
-            'amount' => Money::format($quote->amount()),
+            'amount' => $style->format($quote->amount()),
         ]);
         $this->screen->show(
             $ctx,
@@ -334,13 +351,17 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
 
     /**
      * `custom:r:{service}:{from}[:…]` (`$args` after `custom:r:`): a step of renewing the customer's service with a
-     * package built, while it may be (renewing()); `$code` is the one typed at its checkout.
+     * package built, while it may be (renewing()); `$code` is the one typed at its checkout. A pay button's last argument
+     * is the fingerprint of what its checkout replaced, no number (RenewalHandler::fingerprintNamed()); one drawn before
+     * buttons carried it has none.
      *
-     * @param list<int> $args
+     * @param list<string> $args
      * @throws DiscountCodeRefusedException when `$code` does not hold
      */
     private function renewal(Context $ctx, array $args, ?string $code = null): void
     {
+        $seen = RenewalHandler::fingerprintNamed($args[6] ?? null);
+        $args = array_map(intval(...), count($args) === 7 ? array_slice($args, 0, 6) : $args);
         $from = max(0, $args[1] ?? 0);
         $subscription = $this->renewing($ctx, $args[0] ?? 0, $from);
         if ($subscription === null) {
@@ -350,8 +371,8 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
             2 => $this->step($ctx, null, $subscription, $from),
             3 => $this->step($ctx, $args[2], $subscription, $from),
             4, 5 => $this->renewalCheckout($ctx, $subscription, $from, $args[2], $args[3], RenewalHandler::methodNamed($args[4] ?? 0), $code),
-            6 => $this->renewalPay($ctx, $subscription, $from, $args[2], $args[3], RenewalHandler::methodNamed($args[4]) ?? RenewalMethod::Extend, $args[5]),
-            default => $ctx->edit($this->texts->get(BotText::Unknown)),
+            6 => $this->renewalPay($ctx, $subscription, $from, $args[2], $args[3], RenewalHandler::methodNamed($args[4]) ?? RenewalMethod::Extend, $args[5], $seen),
+            default => $ctx->notUnderstood($this->texts->get(BotText::Unknown)),
         };
     }
 
@@ -363,17 +384,31 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
      */
     private function renewalCheckout(Context $ctx, Subscription $subscription, int $from, int $gb, int $days, ?RenewalMethod $method = null, ?string $code = null, ?Order $reopened = null): void
     {
-        if ($this->sells($ctx, $gb, $days, $subscription, $from)) {
-            $this->renewals->checkout($ctx, $subscription, $from, $code, method: $method, built: $this->custom->quote($gb, $days), reopened: $reopened);
+        $built = $this->built($ctx, $subscription, $from, $gb, $days);
+        if ($built !== null) {
+            $this->renewals->checkout($ctx, $subscription, $from, $code, method: $method, built: $built, reopened: $reopened);
         }
     }
 
-    /** A way to pay picked at that checkout: the renewal paid (RenewalHandler::pay()), while they may be built. */
-    private function renewalPay(Context $ctx, Subscription $subscription, int $from, int $gb, int $days, RenewalMethod $method, int $wayId): void
+    /**
+     * A way to pay picked at that checkout: the renewal paid (RenewalHandler::pay(), its checkout having shown the
+     * renewals ahead of the fingerprint `$seen` replaced), while they may be built.
+     */
+    private function renewalPay(Context $ctx, Subscription $subscription, int $from, int $gb, int $days, RenewalMethod $method, int $wayId, string $seen): void
     {
-        if ($this->sells($ctx, $gb, $days, $subscription, $from)) {
-            $this->renewals->pay($ctx, $subscription, $from, $wayId, $method, built: $this->custom->quote($gb, $days));
+        $built = $this->built($ctx, $subscription, $from, $gb, $days);
+        if ($built !== null) {
+            $this->renewals->pay($ctx, $subscription, $from, $wayId, $method, built: $built, seen: $seen);
         }
+    }
+
+    /**
+     * What `$gb` GB for `$days` days cost to renew the service with; null once the customer was shown the step to choose
+     * again (sells()), or told why they cannot be bought now (quote()).
+     */
+    private function built(Context $ctx, Subscription $subscription, int $from, int $gb, int $days): ?CustomPrice
+    {
+        return $this->sells($ctx, $gb, $days, $subscription, $from) ? $this->quote($ctx, $gb, $days, RenewalHandler::checkoutCallback($subscription->id, $from)) : null;
     }
 
     /**
@@ -385,8 +420,6 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
     {
         $subscription = $this->renewals->service($ctx, $id, $from);
         if ($subscription === null) {
-            $ctx->session->clear();
-
             return null;
         }
         if (!CustomerRenewal::picksPlan($subscription)) {
@@ -454,7 +487,9 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         }
         foreach ($servers as $server) {
             if ($server->id === $serverId) {
-                return [$this->custom->quote($gb, $days), $server, count($servers) > 1];
+                $price = $this->quote($ctx, $gb, $days);
+
+                return $price === null ? null : [$price, $server, count($servers) > 1];
             }
         }
         // The server picked takes none now: the servers as they are.
@@ -497,11 +532,42 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         return false;
     }
 
-    /** Nothing may be built now: said, out of the flow, with «بازگشت» to `$back` (the plans, or the renewal). */
+    /**
+     * Nothing may be built now: said, out of the flow, with «بازگشت» to `$back` (the plans, or the renewal) — in
+     * CustomUnavailable's words, or, the builder switched on in the main shop with its tiers priced in a currency whose
+     * rate is not usable now, in that currency's (SellingCurrencies::refusal()).
+     */
     private function unavailable(Context $ctx, string $back = MainMenu::PLANS): void
     {
+        $paused = CurrentBot::isMain() && $this->settings->enabled() ? $this->currencies->refusal($this->custom->currency()) : null;
+        $this->refuse($ctx, $paused === null ? $this->texts->get(BotText::CustomUnavailable) : PlainWording::html($paused->getMessage()), $back);
+    }
+
+    /**
+     * What `$gb` GB for `$days` days cost now (CustomServices::quote()); null once the customer was told why not, with
+     * «بازگشت» to `$back`: its tiers' currency without a usable rate, or a price past the most one may be at the rate now
+     * — the builder's own words, never a failure.
+     */
+    private function quote(Context $ctx, int $gb, int $days, string $back = MainMenu::PLANS): ?CustomPrice
+    {
+        try {
+            return $this->custom->quote($gb, $days);
+        } catch (ValidationException $e) {
+            $why = $e->errors()['status'][0] ?? null;
+            if ($why === null) {
+                throw $e;
+            }
+            $this->refuse($ctx, PlainWording::html($why), $back);
+
+            return null;
+        }
+    }
+
+    /** `$words` (Telegram HTML) in place of the step, out of the flow, with «بازگشت» to `$back`. */
+    private function refuse(Context $ctx, string $words, string $back): void
+    {
         $ctx->session->clear();
-        $ctx->edit($this->texts->get(BotText::CustomUnavailable), ['reply_markup' => $this->buttons->backOnly($back)]);
+        $ctx->edit($words, ['reply_markup' => $this->buttons->backOnly($back)]);
     }
 
     /**
@@ -514,17 +580,15 @@ final class CustomServiceHandler implements Handler, RedrawableCheckout
         return $renewing === null ? $this->texts->render($buying, $values) : $this->texts->render($renewal, $values + ['client' => $renewing->shownAs()]);
     }
 
-    /**
-     * The quantity's tiers, a line each («• از ۵۰ گیگابایت: ۲٬۵۰۰ تومان»); a line the admin emptied leaves nothing behind.
-     */
+    /** The quantity's tiers, a line each («• از ۵۰ گیگابایت: ۲٬۵۰۰ تومان»). */
     private function tiers(CustomQuantity $quantity): Html
     {
-        $lines = array_map(fn(array $tier): Html => $this->texts->part(BotText::CustomTier, [
-            'from' => self::words($quantity, $tier['from']),
-            'unit_price' => Money::format($tier['price']),
-        ]), $this->custom->tiers($quantity)->tiers);
+        $style = $this->prices->messages();
 
-        return Html::lines(...array_filter($lines, static fn(Html $line): bool => $line->html !== ''));
+        return Html::lines(...array_map(fn(array $tier): Html => $this->texts->part(BotText::CustomTier, [
+            'from' => self::words($quantity, $tier['from']),
+            'unit_price' => $style->format($tier['price']),
+        ]), $this->custom->tiers($quantity)->tiers));
     }
 
     /**

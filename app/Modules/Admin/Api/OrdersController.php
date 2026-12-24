@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Principal;
-use App\Modules\Orders\Exceptions\RequestKeyReusedException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\ManualOrders;
 use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Orders\Services\OrderDirectory;
-use App\Modules\Store\Http\IdempotencyKey;
+use App\Modules\Rewards\DTO\GiftDeal;
+use App\Modules\Rewards\DTO\GiftLine;
+use App\Modules\Rewards\Exceptions\GiftsChangedException;
 use App\Modules\Subscriptions\Services\SubscriptionDirectory;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
@@ -42,7 +45,8 @@ final class OrdersController extends ApiController
      * @param array<string, string> $args
      * @throws ActorRefusedException 403 a shop admin's own account
      * @throws ValidationException 422 under the field refused
-     * @throws RequestKeyReusedException 422 on `idempotency_key`
+     * @throws KeyReusedException 422 on `idempotency_key`
+     * @throws GiftsChangedException 409 on `expected_gifts`: other gifts now than gifts() answered
      */
     public function store(Request $request, Response $response, array $args): Response
     {
@@ -56,6 +60,29 @@ final class OrdersController extends ApiController
             'order' => $this->orders->present($order),
             'subscription' => $service === null ? null : $this->subscriptions->present($service),
         ], $made ? 201 : 200);
+    }
+
+    /**
+     * GET /users/{id}/orders/gifts?plan_id=&server_id=&amount=&gift_picks= — the gifts store() would give the customer with
+     * that order now, offer by offer, and their key, which the order sends back as `expected_gifts`.
+     *
+     * @param array<string, string> $args
+     * @throws ActorRefusedException 403 a shop admin's own account
+     * @throws ValidationException 422 on `plan_id`, `server_id`, `amount` or `gift_picks`
+     */
+    public function gifts(Request $request, Response $response, array $args): Response
+    {
+        $promise = $this->manual->gifts($this->load(User::class, $args), Principal::of($request)->actor(), $request->getQueryParams());
+
+        return $this->json($response, [
+            'gifts' => array_map(static fn(GiftDeal $deal): array => [
+                'offer_id' => $deal->offerId,
+                'name' => $deal->name,
+                'mode' => $deal->mode->value,
+                'gifts' => array_map(static fn(GiftLine $line): array => ['id' => $line->itemId, 'kind' => $line->kind->value, 'words' => $line->words(), 'picked' => $line->itemId === $deal->picked], $deal->lines),
+            ], $promise->deals),
+            'gifts_key' => $promise->key(),
+        ]);
     }
 
     /** GET /orders?search=&status=&type=&user=&from=&to=&sort=&dir=&page= */

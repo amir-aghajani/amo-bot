@@ -40,7 +40,7 @@ final class CustomEmojiHandlerTest extends BotTestCase
         ));
         // A message the bot sends comes back with its premium emoji only while Telegram lets the bot use them.
         $this->telegram()->on('sendMessage', fn(array $params): mixed => $this->copyRefused && str_contains($params['text'], '<tg-emoji') ? FakeTelegram::error(403, 'Forbidden: bot was blocked by the user') : [
-            'message_id' => random_int(1000, 9999),
+            'message_id' => 1000 + count($this->telegram()->history),
             'chat' => ['id' => (int) $params['chat_id'], 'type' => 'private'],
             'entities' => $this->premiumOwner && str_contains($params['text'], '<tg-emoji') ? [['type' => 'custom_emoji', 'offset' => 0, 'length' => 2, 'custom_emoji_id' => '111']] : [],
         ]);
@@ -146,6 +146,7 @@ final class CustomEmojiHandlerTest extends BotTestCase
         $this->send($this->message('/emoji', [], 6161));
 
         self::assertSame([], $this->calls());
+        self::assertNull($this->service(SessionStore::class)->load(6161)->state(), 'nor is their next message waited for');
     }
 
     public function testTheLibraryKeepsTheLatestAndAnEmojiSeenAgainIsNotNew(): void
@@ -161,7 +162,8 @@ final class CustomEmojiHandlerTest extends BotTestCase
         }
         $emojis->remember($many);
 
-        self::assertSame(CustomEmojis::MAX, CustomEmoji::query()->count(), 'the oldest go');
+        self::assertSame(CustomEmojis::MAX, CustomEmoji::query()->count());
+        self::assertSame('900006', CustomEmoji::query()->oldest('id')->value('emoji_id'), 'the seven too many were the oldest: the two kept first and five of these');
         self::assertSame(array_fill(0, 4, 'getCustomEmojiStickers'), $this->telegram()->calls(), 'once a time, the last in two: Telegram answers for 200 at most');
         self::assertCount(5, json_decode($this->telegram()->params(3)['custom_emoji_ids'], true));
     }

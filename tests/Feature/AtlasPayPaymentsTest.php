@@ -83,7 +83,7 @@ final class AtlasPayPaymentsTest extends HttpTestCase
         self::assertSame("https://t.me/atlaspaybot/pay?startapp=order_{$id}_{$order['tracking']}", $result->payLink()->url);
         self::assertSame(['50007.00', '7.00'], [$result->payLink()->amount, $result->payLink()->fee], 'its markup and last digit, apart');
         self::assertNull($result->payLink()->card, 'no card without its direct payment info');
-        self::assertEqualsWithDelta(time() + 20 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(20)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         $invoices = $this->service(OnlineInvoices::class);
@@ -146,18 +146,37 @@ final class AtlasPayPaymentsTest extends HttpTestCase
 
     public function testAnAnswerForAnotherOrderOrASmallerSumIsHeld(): void
     {
-        $payment = $this->topUp('50000')->payment()->refresh();
-        $id = $this->atlasPay->onlyOrder();
-        $this->atlasPay->pay($id);
-        $this->atlasPay->orders[$id]['ref'] = 'amo-1-0000000000';
+        foreach (['another order' => ['50000', ['ref' => 'amo-1-0000000000']], 'a smaller sum' => ['60000', ['total' => 40007, 'received' => 40007]]] as $case => [$amount, $said]) {
+            $payment = $this->topUp($amount, $this->atlasPayMethod("اطلس‌پی ({$case})"))->payment()->refresh();
+            $id = (int) $payment->invoice['order_id'];
+            $this->atlasPay->pay($id);
+            $this->atlasPay->orders[$id] = $said + $this->atlasPay->orders[$id];
 
-        try {
-            $this->service(OnlinePayments::class)->check($payment);
-            self::fail('another order is never this payment');
-        } catch (GatewayUnavailableException $e) {
-            self::assertTrue($e->held);
+            try {
+                $this->service(OnlinePayments::class)->check($payment);
+                self::fail("{$case} is never this payment");
+            } catch (GatewayUnavailableException $e) {
+                self::assertTrue($e->held, $case);
+            }
+            self::assertSame([PaymentStatus::Pending, OrderStatus::Pending, '0.00'], [$payment->refresh()->status, $payment->order->status, $this->customer->balance()], "{$case}: nothing delivered");
         }
-        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
+    /** A call to one payment's address is about that payment alone, whatever order it names; the address's secret opens it. */
+    public function testACallNamingAnotherPaidOrderPaysNothingAndAForgedAddressIsNone(): void
+    {
+        $paid = $this->topUp('50000')->payment()->refresh();
+        $paidId = (int) $paid->invoice['order_id'];
+        $unpaid = $this->topUp('40000', $this->atlasPayMethod('اطلس‌پی ۲'))->payment()->refresh();
+        $this->atlasPay->pay($paidId);
+        $call = ['event' => 'order.confirmed', 'orderId' => $paidId, 'merchantOrderRef' => $paid->invoice['ref'], 'totalAmountToman' => 50007, 'status' => 'confirmed', 'timestamp' => '2026-10-15T10:00:00.000Z'];
+
+        self::assertSame(['paid' => false], $this->decode($this->send('POST', $this->callbackPath($unpaid), $call)));
+        self::assertSame([PaymentStatus::Pending, PaymentStatus::Pending], [$unpaid->refresh()->status, $paid->refresh()->status], 'neither: AtlasPay was asked of the unpaid one alone');
+
+        $forged = substr($this->callbackPath($paid), 0, -4) . 'beef';
+        self::assertSame(404, $this->send('POST', $forged, $call)->getStatusCode());
+        self::assertSame([PaymentStatus::Pending, []], [$paid->refresh()->status, $this->atlasPay->callsTo("/orders/{$paidId}/verify")], 'nothing asked for it');
     }
 
     public function testAnAnswerThatDoesNotSayItsOrderOrSumIsHeld(): void
@@ -187,7 +206,7 @@ final class AtlasPayPaymentsTest extends HttpTestCase
     {
         $gateway = new AtlasPayGateway(FakeAtlasPay::KEY, self::client(new Response(201, [], (string) json_encode([
             'orderId' => 58, 'trackingCode' => 'abcd1234', 'totalAmountToman' => 40000,
-            'paymentDeadlineAt' => gmdate('Y-m-d\TH:i:s\Z', time() + 1200), 'customerStartLink' => 'https://t.me/atlaspaybot?start=x',
+            'paymentDeadlineAt' => now()->addMinutes(20)->toIso8601ZuluString(), 'customerStartLink' => 'https://t.me/atlaspaybot?start=x',
         ]))), $this->service(Encrypter::class));
 
         try {

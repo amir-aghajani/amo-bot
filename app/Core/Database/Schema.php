@@ -7,6 +7,7 @@ namespace App\Core\Database;
 use App\Core\Database\Drivers\DatabaseDriver;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Fluent;
 
 /**
  * The tables database/schema.php describes. create() makes the ones a database lacks (the installer, the tests);
@@ -43,18 +44,60 @@ final class Schema
     }
 
     /**
-     * Make the tables this database does not have, in order, each with the rows a new shop starts with.
+     * The columns of a table a row may be given a value for: all but the generated ones (grant_parts.running_server_id),
+     * which the database computes and refuses a value for. Whatever copies rows whole — a backup, its restore, rebuild() —
+     * copies these.
      *
-     * @return list<string> The tables made
+     * @return list<string>
      */
-    public function create(): array
+    public function writable(string $table): array
+    {
+        $columns = array_filter($this->db->getSchemaBuilder()->getColumns($table), static fn(array $column): bool => ($column['generation'] ?? null) === null);
+
+        return array_values(array_column($columns, 'name'));
+    }
+
+    /** Whether every table is there, whole: none that a creation cut short left without its indexes or keys. */
+    public function isWhole(): bool
+    {
+        return $this->missing() === [] && $this->halfMade($this->tables()) === [];
+    }
+
+    /**
+     * Make the tables this database does not have, in order, each with the rows a new shop starts with, and finish the one
+     * an earlier creation was cut short in. `$enough` is asked after each: true leaves the rest for the next call.
+     *
+     * @param (\Closure(): bool)|null $enough
+     * @return list<string> The tables made or finished
+     */
+    public function create(?\Closure $enough = null): array
     {
         $missing = $this->missing();
-        foreach ($missing as $table) {
-            $this->make($table, withRows: true);
+        $there = array_values(array_diff($this->tables(), $missing));
+        $halfMade = $this->halfMade($there);
+        // Each table gets its rows before the next is made: only the last one there can still wait for its own.
+        $last = array_slice($there, -1)[0] ?? null;
+        $made = [];
+        foreach ($this->tables() as $table) {
+            if (in_array($table, $missing, true)) {
+                $this->make($table, withRows: true);
+            } elseif (isset($halfMade[$table])) {
+                $this->finish($table, $halfMade[$table]);
+                $this->fill($table);
+            } elseif ($table === $last && $missing !== [] && $this->isEmpty($table)) {
+                $this->fill($table);
+
+                continue;
+            } else {
+                continue;
+            }
+            $made[] = $table;
+            if ($enough !== null && $enough()) {
+                break;
+            }
         }
 
-        return $missing;
+        return $made;
     }
 
     /**
@@ -72,14 +115,12 @@ final class Schema
 
         $schema->withoutForeignKeyConstraints(function () use ($schema): void {
             foreach ($this->tables() as $table) {
-                if (!$schema->hasTable($table . self::ASIDE)) {
-                    if ($schema->hasTable($table)) {
-                        $this->moveAside($table);
-                    }
-                } else {
+                if ($schema->hasTable($table . self::ASIDE)) {
                     // From a rebuild that stopped: the old rows stay aside, and what it made beside them is made again
                     // below, as the schema says now — that may be what stopped it.
                     $schema->dropIfExists($table);
+                } elseif ($schema->hasTable($table)) {
+                    $this->moveAside($table);
                 }
             }
         });
@@ -102,11 +143,75 @@ final class Schema
     private function make(string $table, bool $withRows): void
     {
         $this->db->getSchemaBuilder()->create($table, $this->definition['tables'][$table]);
+        if ($withRows) {
+            $this->fill($table);
+        }
+    }
 
+    /** Put in the rows a new shop starts with, where the table has some. */
+    private function fill(string $table): void
+    {
         $rows = $this->definition['rows'][$table] ?? null;
-        if ($withRows && $rows !== null) {
+        if ($rows !== null) {
             $this->db->table($table)->insert($rows());
         }
+    }
+
+    private function isEmpty(string $table): bool
+    {
+        return !$this->db->table($table)->exists();
+    }
+
+    /**
+     * Those of `$tables` — all there — without an index or a foreign key of theirs, each with the commands that add what it
+     * lacks: MySQL is sent the table first and each of its keys after it, so a creation cut short stops between them. Only
+     * an empty one: a table with a row in it is a shop's, whose keys are its upgrades' to add.
+     *
+     * @param list<string> $tables
+     * @return array<string, non-empty-list<Fluent<string, mixed>>>
+     */
+    private function halfMade(array $tables): array
+    {
+        $there = $this->driver->keys($this->db);
+        $halfMade = [];
+        foreach ($tables as $table) {
+            // As the builder makes it: told first that it creates a table, or its columns would count as commands.
+            $blueprint = new Blueprint($this->db, $table);
+            $blueprint->create();
+            $this->definition['tables'][$table]($blueprint);
+            // Compiled for the keys named on a column (`->unique()`), which join the commands then.
+            $blueprint->toSql();
+            $lacking = [];
+            foreach ($blueprint->getCommands() as $command) {
+                $kind = $command->get('name');
+                if (in_array($kind, ['index', 'unique', 'foreign'], true) && !in_array((array) $command->get('columns'), $there[$table][$kind] ?? [], true)) {
+                    $lacking[] = $command;
+                }
+            }
+            if ($lacking !== [] && $this->isEmpty($table)) {
+                $halfMade[$table] = $lacking;
+            }
+        }
+
+        return $halfMade;
+    }
+
+    /**
+     * Send the database `$commands` of a table's own blueprint again (halfMade()), each as it would have been sent then.
+     *
+     * @param list<Fluent<string, mixed>> $commands
+     */
+    private function finish(string $table, array $commands): void
+    {
+        $blueprint = new class ($this->db, $table) extends Blueprint {
+            /** @param list<Fluent<string, mixed>> $commands */
+            public function send(array $commands): void
+            {
+                $this->commands = $commands;
+                $this->build();
+            }
+        };
+        $blueprint->send($commands);
     }
 
     /**
@@ -131,15 +236,13 @@ final class Schema
     {
         $schema = $this->db->getSchemaBuilder();
         $aside = $table . self::ASIDE;
-        $columns = $schema->getColumnListing($table);
         if (!$schema->hasTable($aside)) {
             return ['table' => $table, 'rows' => null, 'added' => [], 'dropped' => []];
         }
 
+        $columns = $schema->getColumnListing($table);
         $old = $schema->getColumnListing($aside);
-        // A generated column is the database's to compute (grant_parts.running_server_id): never copied.
-        $generated = array_column(array_filter($schema->getColumns($table), static fn(array $column): bool => ($column['generation'] ?? null) !== null), 'name');
-        $shared = array_values(array_diff(array_intersect($columns, $old), $generated));
+        $shared = array_values(array_intersect($this->writable($table), $old));
         $this->db->table($table)->delete();
         $this->db->table($table)->insertUsing($shared, $this->db->table($aside)->select($shared));
 

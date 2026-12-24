@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
+use App\Modules\Metering\Services\UsageRollup;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\Enums\ConnectionFailure;
@@ -19,9 +20,12 @@ use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Feature\Metering\MeteredServices;
+use Tests\Support\Deadlocks;
 
 /**
  * Free test accounts: what a test gets on its server (on hold or from the moment it is made), the quota — the switch,
@@ -31,6 +35,9 @@ use Tests\Fakes\FakeProvider;
  */
 final class TestAccountsTest extends DatabaseTestCase
 {
+    use Deadlocks;
+    use MeteredServices;
+
     private Server $server;
     private User $ali;
 
@@ -138,29 +145,40 @@ final class TestAccountsTest extends DatabaseTestCase
         self::assertSame(2, TestAccount::query()->where('user_id', $boss->id)->count(), 'no quota for the bot\'s admins');
     }
 
+    public function testAGigabyteOfUsagePaidForMakesABuyerItsMonthGatheredOrNotYet(): void
+    {
+        $this->testsOn(['test_newcomers_only' => true]);
+        $charge = $this->openCharge($this->ali);
+        $charge->forceFill(['bytes' => Traffic::GIGABYTE - 1])->save();
+        self::assertCount(1, $this->tests()->offer($this->ali), 'under a GB of usage buys nothing');
+
+        $charge->forceFill(['bytes' => Traffic::GIGABYTE])->save();
+        self::assertSame(TestRefusal::NewcomersOnly, $this->refused(fn() => $this->tests()->offer($this->ali))->reason, 'charged, its month not over');
+
+        $this->service(UsageRollup::class)->closeFor($this->ali);
+        $this->assertGathered($this->ali, $charge);
+        self::assertSame(TestRefusal::NewcomersOnly, $this->refused(fn() => $this->tests()->offer($this->ali))->reason);
+    }
+
     public function testTheShopsCapADayOnItsClockCountsTheBotsAdminsWithoutRefusingThem(): void
     {
         LocalTime::use('Asia/Tehran');
-        try {
-            $this->testsOn(['test_daily_limit' => 1]);
-            // 20:00 UTC is 23:30 in Tehran.
-            Carbon::setTestNow('2026-10-07 20:00:00');
-            $boss = $this->admin(['telegram_id' => 7010, 'username' => 'boss']);
-            $this->tests()->issue($boss, $this->server->id);
+        $this->testsOn(['test_daily_limit' => 1]);
+        // 20:00 UTC is 23:30 in Tehran.
+        Carbon::setTestNow('2026-10-07 20:00:00');
+        $boss = $this->admin(['telegram_id' => 7010, 'username' => 'boss']);
+        $this->tests()->issue($boss, $this->server->id);
 
-            self::assertSame(TestRefusal::DailyLimit, $this->refused(fn() => $this->tests()->issue($this->ali, $this->server->id))->reason, 'the admin\'s test counts');
-            $this->tests()->issue($boss, $this->server->id);
-            self::assertSame(2, TestAccount::query()->count(), 'the cap never refuses an admin');
+        self::assertSame(TestRefusal::DailyLimit, $this->refused(fn() => $this->tests()->issue($this->ali, $this->server->id))->reason, 'the admin\'s test counts');
+        $this->tests()->issue($boss, $this->server->id);
+        self::assertSame(2, TestAccount::query()->count(), 'the cap never refuses an admin');
 
-            // 21:00 UTC is 00:30 in Tehran: a new day for the shop, the same day in UTC.
-            Carbon::setTestNow('2026-10-07 21:00:00');
-            $this->tests()->issue($this->ali, $this->server->id);
-            self::assertSame(3, TestAccount::query()->count());
-            $reza = $this->customer(['telegram_id' => 7003, 'username' => 'reza']);
-            self::assertSame(TestRefusal::DailyLimit, $this->refused(fn() => $this->tests()->issue($reza, $this->server->id))->reason, 'the new day began at 20:30 UTC: Ali\'s test counts');
-        } finally {
-            LocalTime::use('UTC');
-        }
+        // 21:00 UTC is 00:30 in Tehran: a new day for the shop, the same day in UTC.
+        Carbon::setTestNow('2026-10-07 21:00:00');
+        $this->tests()->issue($this->ali, $this->server->id);
+        self::assertSame(3, TestAccount::query()->count());
+        $reza = $this->customer(['telegram_id' => 7003, 'username' => 'reza']);
+        self::assertSame(TestRefusal::DailyLimit, $this->refused(fn() => $this->tests()->issue($reza, $this->server->id))->reason, 'the new day began at 20:30 UTC: Ali\'s test counts');
     }
 
     public function testSwitchedOffOrNoServerGivesNone(): void
@@ -218,6 +236,23 @@ final class TestAccountsTest extends DatabaseTestCase
         $this->server->forceFill(['last_error' => null])->save();
         $this->tests()->issue($this->ali, $this->server->id);
         self::assertSame(1, TestAccount::query()->count(), 'the quota was given back');
+    }
+
+    /** Its claim is written anew: the first try's «issued» was rolled back, though the claim in memory held it. */
+    public function testATestWhoseWritingADeadlockAbortedIsGivenAndCounted(): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), ProvisioningService::class, TestAccounts::class);
+        $this->telegram();
+        $this->reportGroup();
+        // Its last write.
+        $met = $this->deadlockOn('insert into ' . self::sqlTable('report_messages'));
+
+        $test = $this->tests()->issue($this->ali, $this->server->id);
+
+        self::assertSame(1, $met());
+        $given = TestAccount::query()->sole();
+        self::assertSame([$test->id, true], [$given->subscription_id, $given->issued_at !== null]);
+        self::assertSame([1, []], [count(FakeProvider::$created), FakeProvider::$deleted]);
     }
 
     public function testATestOnAServerDeliveringConfigsGetsThemAndOneWhosePanelGivesNoneIsNotGiven(): void

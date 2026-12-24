@@ -8,6 +8,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Notifications\Enums\Delivery;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\Enums\PaymentStatus;
@@ -164,7 +165,7 @@ final class BotCardTransferTest extends BotTestCase
         self::assertSame(1, Money::compare($asked, '120000'), 'a sum of its own: a few Toman more than the order');
         self::assertSame([$this->cardInstructions($asked, suffix: BotText::PayInstructionsAuto)], $this->said());
         self::assertStringContainsString('دقیقا همین مبلغ را واریز کنید، تا آخرین رقم', $this->said()[0]);
-        self::assertStringContainsString('نیازی به فرستادن رسید نیست', $this->said()[0]);
+        self::assertStringContainsString('لازم نیست رسید بفرستید', $this->said()[0]);
         self::assertStringNotContainsString(trim(self::text(BotText::PayInstructionsSuffix)), $this->said()[0], 'the receipt asked for only should the sum not approve itself');
         self::assertSame(Money::rials($asked), $this->inlineKeyboard(1)[0][0]['copy_text']['text'], 'the exact sum copied, in Rial');
 
@@ -312,7 +313,10 @@ final class BotCardTransferTest extends BotTestCase
 
         $this->send($this->tap($this->checkoutOf($this->plan, $this->server)));
         $this->send($this->tap($this->payButton($this->plan, $this->server, $this->walletMethod())));
-        self::assertSame(2, Order::query()->count(), 'the wallet still pays');
+        $bought = Order::query()->latest('id')->firstOrFail();
+        self::assertNotSame($first->order_id, $bought->id);
+        self::assertSame([OrderStatus::Fulfilled, '380000.00'], [$bought->status, $this->ali->balance()], 'the wallet still pays');
+        self::assertSame(PaymentStatus::AwaitingReview, $first->refresh()->status, 'the receipt still with support');
 
         // While the shop takes card payments in support's private chat, no receipt is awaited here: the card is not held back.
         $this->botSettings('general', ['support_contact' => '@amo_support']);

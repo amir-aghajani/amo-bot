@@ -26,6 +26,7 @@ use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The website's checkout: ways to pay, a purchase on a server that sells it, a top-up within bounds, wallet and card
@@ -33,9 +34,6 @@ use Tests\HttpTestCase;
  */
 final class StoreCheckoutTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a receipt by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
 
     private User $customer;
@@ -69,7 +67,7 @@ final class StoreCheckoutTest extends HttpTestCase
 
         $methods = fn(string $for): array => $this->decode($this->get($this->storeApi($this->website, "/payment-methods?for={$for}")))['methods'] ?? [];
 
-        $unbound = ['min_amount' => null, 'max_amount' => null];
+        $unbound = ['min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null];
         $both = [['id' => $wallet->id, 'label' => 'کیف پول', 'kind' => 'instant'] + $unbound, ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual'] + $unbound];
         self::assertSame($both, $methods('purchase'), 'every way switched on whose driver is installed, in checkout order');
         self::assertSame($both, $methods('renewal'));
@@ -301,8 +299,13 @@ final class StoreCheckoutTest extends HttpTestCase
         $refused = $this->placeTopUp($this->website, 50000, $this->card, 'one-more');
 
         self::assertSame([429, '600'], [$refused->getStatusCode(), $refused->getHeaderLine('Retry-After')]);
-        self::assertSame('درخواست پرداخت زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
+        self::assertSame('درخواست‌های پرداخت زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
         self::assertSame(1, Order::query()->count(), 'the top-up not made');
+
+        $own = $this->customerSession($this->customer);
+        $this->bearer($this->customerSession($this->customer(['telegram_id' => 7001])));
+        self::assertSame(200, $this->placeTopUp($this->website, 50000, $this->card)->getStatusCode(), 'another customer is not held up');
+        $this->bearer($own);
 
         Carbon::setTestNow(now()->addMinutes(10));
         self::assertSame(200, $this->placeTopUp($this->website, 50000, $this->card, 'one-more')->getStatusCode(), 'the window over');
@@ -321,7 +324,7 @@ final class StoreCheckoutTest extends HttpTestCase
             'extra traffic' => $this->send('POST', $this->storeApi($this->website, "/subscriptions/{$service->id}/extra-traffic"), ['gb' => 10, 'method_id' => $this->card->id], ['Idempotency-Key' => 'extra-1']),
             'extra time' => $this->send('POST', $this->storeApi($this->website, "/subscriptions/{$service->id}/extra-time"), ['days' => 7, 'method_id' => $this->card->id], ['Idempotency-Key' => 'extra-2']),
             'a top-up' => $this->placeTopUp($this->website, 50000, $this->card),
-            'a receipt' => $this->upload($this->storeApi($this->website, "/payments/{$transfer['payment_id']}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG)),
+            'a receipt' => $this->upload($this->storeApi($this->website, "/payments/{$transfer['payment_id']}/receipt"), 'file', 'receipt.png', Pixel::PNG),
         ] as $what => $response) {
             self::assertSame([503, CheckoutRefusedException::PAUSED], [$response->getStatusCode(), $this->decode($response)['message']], $what);
         }

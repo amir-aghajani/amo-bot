@@ -106,7 +106,6 @@ final class CustomDriverTest extends TestCase
         self::assertFalse($driver->capabilitiesOf(self::server($bare))->ipLimit, 'an on-hold update without it');
 
         self::assertSame(CustomDriver::NO_LINKS, $driver->capabilitiesOf(self::server(['broken' => true]))->noLinks);
-        $this->panel();
         self::assertInstanceOf(UnreadyProvider::class, $driver->connect(self::server(['broken' => true]), new PanelHttp((new FakePanel())->client(), new NullLogger())));
         self::assertInstanceOf(ProviderException::class, self::thrown(static fn() => (new UnreadyProvider())->findClient('a')));
         self::assertNull((new UnreadyProvider())->findClientByLink(ClientLink::find('https://sub.example/x/abcdefghijklmnop') ?? self::fail()), 'a link finds no client on it either');
@@ -118,9 +117,9 @@ final class CustomDriverTest extends TestCase
         $terms = $driver->capabilitiesOf(self::server(RecipeTest::marzban()));
         self::assertFalse($terms->packages || $terms->addDays || $terms->credentials || $terms->inbounds);
 
-        $connectix = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-connectix.json'), true);
-        self::assertIsArray($connectix);
-        $packages = $driver->capabilitiesOf(self::server($connectix));
+        $packageRecipe = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-package.json'), true);
+        self::assertIsArray($packageRecipe);
+        $packages = $driver->capabilitiesOf(self::server($packageRecipe));
         self::assertTrue($packages->packages);
         self::assertTrue($packages->inbounds, 'its packages');
         self::assertFalse($packages->oneInbound, 'many on sale at once');
@@ -128,8 +127,8 @@ final class CustomDriverTest extends TestCase
         self::assertTrue($packages->credentials, 'read from its answer');
         self::assertFalse($packages->ipLimit, 'the package keeps the devices: none sent');
         self::assertSame(['inbounds' => true, 'link_rotation' => false, 'configs' => false, 'packages' => true, 'add_days' => true, 'credentials' => true], $packages->traits());
-        unset($connectix['requests']['add_days']);
-        self::assertFalse($driver->capabilitiesOf(self::server($connectix))->addDays);
+        unset($packageRecipe['requests']['add_days']);
+        self::assertFalse($driver->capabilitiesOf(self::server($packageRecipe))->addDays);
 
         $secret = RecipeTest::marzban();
         $secret['secret'] = ['length' => 8, 'chars' => 'a-z0-9'];
@@ -186,11 +185,6 @@ final class CustomDriverTest extends TestCase
     private function driver(): CustomDriver
     {
         return $this->service(CustomDriver::class);
-    }
-
-    private function panel(): void
-    {
-        $this->app();
     }
 
     /**

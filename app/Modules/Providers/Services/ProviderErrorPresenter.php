@@ -14,7 +14,9 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Support\Persian;
+use App\Support\Text;
 
 /**
  * A connector failure in words, for two audiences. The owner, who runs the servers, gets the diagnosis — the same for
@@ -25,6 +27,9 @@ use App\Support\Persian;
  */
 final class ProviderErrorPresenter
 {
+    /** The most of a panel's own words (or of the address it redirects to) shown and kept: a panel sets no such limit. */
+    private const WORDS_MAX = 500;
+
     /** @return array{message: string, detail: string} The owner's diagnosis and its technical detail. */
     public static function explain(ProviderException $e): array
     {
@@ -32,14 +37,29 @@ final class ProviderErrorPresenter
             $e instanceof ConnectionException => [self::withHint(self::connection($e->failure), $e->hint), $e->detail],
             $e instanceof AuthenticationException => [self::withHint(self::authentication($e), $e->hint), $e->panelMessage],
             $e instanceof UnexpectedResponseException => [self::withHint(self::unexpected($e), $e->hint), $e->isRedirect() ? '' : $e->excerpt],
-            $e instanceof ResponseTooLargeException => [sprintf('پاسخ پنل بزرگ‌تر از %s مگابایت بود و خوانده نشد؛ مطمئن شوید آدرس پنل همان آدرس API آن است.', Persian::digits(intdiv($e->most, 1024 * 1024))), ''],
+            $e instanceof ResponseTooLargeException => [sprintf($e->most < PanelHttp::ANSWER_MOST
+                ? "پاسخ پنل بزرگ‌تر از %s مگابایت بود و حافظه PHP این هاست برای خواندنش کافی نیست؛ \u{2068}memory_limit\u{2069} را در تنظیمات PHP هاست بیشتر کنید. اگر کاربرهای این پنل زیاد نیستند، آدرس آن را بررسی کنید."
+                : 'پاسخ پنل بزرگ‌تر از %s مگابایت بود و خوانده نشد؛ مطمئن شوید آدرس پنل همان آدرس API آن است.', Persian::digits(intdiv($e->most, 1024 * 1024))), ''],
             $e instanceof NotFoundException => ['موردی که خواسته شد روی پنل پیدا نشد.', $e->getMessage()],
             $e instanceof UnsupportedOperationException => ['این پنل چنین امکانی ندارد.', $e->getMessage()],
             $e instanceof PanelApiException => [self::withHint('پنل درخواست را رد کرد.', $e->hint), $e->panelMessage !== '' ? $e->panelMessage : self::http($e->httpStatus)],
             default => ['ارتباط با پنل به مشکل خورد.', $e->getMessage()],
         };
 
-        return ['message' => $message, 'detail' => trim($detail)];
+        $left = $e->leftClient();
+
+        return ['message' => $left === null ? $message : self::withHint($message, self::leftClient($left, $e->leftRetried())), 'detail' => self::line($detail)];
+    }
+
+    /**
+     * What to do about a client the panel may have been left with (ProviderException::maybeLeft()) — `$retried`: one its
+     * order's next try looks for and delivers.
+     */
+    public static function leftClient(string $name, bool $retried = false): string
+    {
+        return sprintf($retried
+            ? 'شاید کلاینت %s روی پنل ساخته شده باشد. با «تلاش دوباره برای تحویل»، اگر آنجا باشد همان به مشتری می‌رسد و دوباره ساخته نمی‌شود. اگر مبلغ سفارش را برمی‌گردانید، خودتان از پنل حذفش کنید.'
+            : 'شاید کلاینت %s روی پنل ساخته شده باشد؛ اگر آنجا هست و سرویس کسی نیست، از خود پنل حذفش کنید.', Text::isolated($name));
     }
 
     /** The owner's diagnosis on one line, the detail in parentheses: a server's `last_error`, a grant's failures. */
@@ -101,6 +121,7 @@ final class ProviderErrorPresenter
     private static function connection(ConnectionFailure $failure): string
     {
         return match ($failure) {
+            ConnectionFailure::Address => 'آدرس پنل این سرور درست نیست؛ آن را در تنظیمات اتصال سرور اصلاح کنید.',
             ConnectionFailure::Dns => 'نام دامنه پنل پیدا نشد؛ آدرس پنل را بررسی کنید.',
             ConnectionFailure::Refused => 'پنل روی این آدرس و پورت پاسخ نمی‌دهد؛ پورت، فایروال و روشن بودن سرور را بررسی کنید.',
             ConnectionFailure::Timeout => 'پنل جواب نداد (تایم‌اوت)؛ دسترسی شبکه را بررسی کنید یا «تایم‌اوت اتصال» را در تنظیمات اتصال سرور بیشتر کنید.',
@@ -129,12 +150,18 @@ final class ProviderErrorPresenter
         $http = self::http($e->httpStatus);
 
         return match (true) {
-            $e->isRedirect() => "پنل درخواست را به {$e->location} هدایت می‌کند ({$http})؛ آدرس پنل را مطابق آن اصلاح کنید.",
+            $e->isRedirect() => 'پنل درخواست را به ' . self::line($e->location) . " هدایت می‌کند ({$http})؛ آدرس پنل را مطابق آن اصلاح کنید.",
             $e->httpStatus === 404 => "پنل این مسیر را نمی‌شناسد ({$http}).",
             $e->httpStatus === 403 => "پنل دسترسی به این درخواست را رد کرد ({$http}).",
             $e->httpStatus >= 500 => "پنل یا ریورس‌پراکسی جلوی آن خطای سرور داد ({$http})؛ لاگ پنل یا تنظیمات پراکسی را بررسی کنید.",
-            default => "پاسخ پنل قابل خواندن نبود ({$http})؛ به‌جای API یک صفحه وب برگشت.",
+            default => "پاسخ پنل قابل خواندن نبود ({$http})؛ به جای API یک صفحه وب برگشت.",
         };
+    }
+
+    /** What the panel or cURL said, on one line of valid text, at most WORDS_MAX long. */
+    private static function line(string $said): string
+    {
+        return Text::fit(trim((string) preg_replace('/\s+/u', ' ', mb_scrub($said))), self::WORDS_MAX);
     }
 
     /** The diagnosis, then the driver's remedy when it gave one. */

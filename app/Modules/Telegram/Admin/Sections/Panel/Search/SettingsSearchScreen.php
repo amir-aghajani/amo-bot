@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Prompt;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
@@ -27,9 +28,6 @@ final class SettingsSearchScreen extends BaseScreen
 {
     public const ID = 'ss';
 
-    /** The menu it is on. */
-    private const MENU = 'hc';
-
     /** Results a page. */
     private const PER_PAGE = 10;
 
@@ -45,7 +43,7 @@ final class SettingsSearchScreen extends BaseScreen
             self::ID,
             'q',
             hint: 'یک یا چند کلمه از نام تنظیم، فارسی یا انگلیسی.',
-            cancel: Button::to(Words::CANCEL, self::MENU),
+            cancel: Button::to(Words::CANCEL, Screens::SETTINGS),
         ))->example('حداقل شارژ'));
     }
 
@@ -98,7 +96,7 @@ final class SettingsSearchScreen extends BaseScreen
             ->row(Button::to(Icons::SEARCH . ' جستجوی دیگر', self::ID)->primary());
 
         return $view->help('هر کلمه‌ای که می‌نویسید در نام تنظیم، توضیحش یا جایش پیدا می‌شود؛ نتیجه‌ها از بهترین. دکمه هر نتیجه همان تنظیم را باز می‌کند: عدد یا متن را همان‌جا می‌پرسد، و کلید را در کارت خودش نشان می‌دهد تا با یک ضربه روشن یا خاموشش کنید.')
-            ->back(self::MENU);
+            ->back(Screens::SETTINGS);
     }
 
     /** A result's button: its title and the place it is in (a section, the menu it is under), «🧰» for the panel's alone. */

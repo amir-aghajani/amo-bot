@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 
@@ -105,7 +106,7 @@ final class UsersScreen extends ListScreen
 
     protected function parent(): string
     {
-        return 'hl';
+        return Screens::SALES;
     }
 
     protected function endpoint(): string
@@ -126,7 +127,7 @@ final class UsersScreen extends ListScreen
     protected function filters(): array
     {
         return [
-            'status' => [self::ANY => 'همه وضعیت‌ها', 'active' => Words::ACTIVE, 'banned' => Customer::BANNED],
+            'status' => [self::ANY => 'همه وضعیت‌ها', 'active' => Words::ACTIVE, 'banned' => Customer::banned()],
             'role' => [self::ANY => 'همه نقش‌ها', 'admin' => Icons::BOT_ADMINS . ' مدیران ربات', 'customer' => Icons::CUSTOMER . ' مشتری‌ها'],
         ];
     }
@@ -157,7 +158,7 @@ final class UsersScreen extends ListScreen
 
         return $narrowed
             ? 'کاربری پیدا نشد؛ جستجو را کوتاه‌تر کنید یا فیلترها را بردارید.'
-            : 'هنوز کاربری ثبت نشده است. اولین کسی که به ربات ' . Fmt::ltr('/start') . ' بزند یا در وب‌سایت ثبت‌نام کند این‌جا ظاهر می‌شود.';
+            : 'هنوز کاربری ثبت نشده است. اولین کسی که به ربات ' . Fmt::ltr('/start') . ' بزند یا در وب‌سایت ثبت‌نام کند اینجا ظاهر می‌شود.';
     }
 
     /**

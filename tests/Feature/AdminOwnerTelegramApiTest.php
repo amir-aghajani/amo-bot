@@ -43,7 +43,7 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
         $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir', 'username' => 'amir']);
         $this->customer(['telegram_id' => 7003, 'first_name' => 'Sara', 'username' => '']);
         foreach ([7001, 7002, 7003] as $id) {
-            $this->linked($id);
+            $this->linkOwner($id);
         }
 
         self::assertSame([
@@ -70,8 +70,8 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
         $second = $this->decode($this->postJson(self::URL . '/link', self::PROVEN));
         $links = $this->service(OwnerLinks::class);
         self::assertNotSame($first['link']['url'], $second['link']['url']);
-        self::assertFalse($links->opens(self::payload($first['link']['url'])), 'a new link ends the last');
-        self::assertTrue($links->opens(self::payload($second['link']['url'])));
+        self::assertFalse($links->opens(self::startOf($first['link']['url'])), 'a new link ends the last');
+        self::assertTrue($links->opens(self::startOf($second['link']['url'])));
     }
 
     public function testALinkAsksThePanelsPasswordFirst(): void
@@ -88,7 +88,7 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
 
         $made = $this->postJson(self::URL . '/link', self::PROVEN);
         self::assertSame(200, $made->getStatusCode(), (string) $made->getBody());
-        self::assertTrue($this->service(OwnerLinks::class)->opens(self::payload($this->decode($made)['link']['url'])));
+        self::assertTrue($this->service(OwnerLinks::class)->opens(self::startOf($this->decode($made)['link']['url'])));
     }
 
     public function testAWrongPasswordIsAFailedSignInCountedWithTheLogins(): void
@@ -109,10 +109,10 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
     {
         $raised = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
         $admin = $this->customer(['telegram_id' => 7002, 'first_name' => 'Sara', 'role' => UserRole::Admin]);
-        $this->linked(7001);
+        $this->linkOwner(7001);
         $raised->forceFill(['role' => UserRole::Admin])->save();
         $this->service(OwnerLinks::class)->raised(7001);
-        $this->linked(7002);
+        $this->linkOwner(7002);
 
         $left = $this->decode($this->deleteJson(self::URL . '/7001'));
         self::assertSame([7002], array_column($left['accounts'], 'telegram_id'));
@@ -127,13 +127,13 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
 
     public function testALinkOpenedInTheBotNeverBringsBackAnAccountThePanelLetGoMeanwhile(): void
     {
-        $this->linked(7001);
+        $this->linkOwner(7001);
         $links = $this->service(OwnerLinks::class);
-        $link = $links->link() ?? self::fail('No link: the main bot has no username.');
+        $payload = $this->ownerLink();
         // The panel lets 7001 go in its own process; the bot's (bot:poll) still holds the settings it read before.
         Setting::query()->where('bot_id', Bot::MAIN)->where('key', OwnerLinks::IDS)->update(['value' => json_encode([])]);
 
-        self::assertTrue($links->redeem(self::payload($link['url']), 7002));
+        self::assertTrue($links->redeem($payload, 7002));
 
         $stored = Setting::query()->where('bot_id', Bot::MAIN)->where('key', OwnerLinks::IDS)->value('value');
         self::assertSame([7002], json_decode((string) $stored, true), 'the account let go stays let go');
@@ -146,19 +146,5 @@ final class AdminOwnerTelegramApiTest extends HttpTestCase
         self::assertSame(404, $this->get('/api/agent/settings/owner-telegram')->getStatusCode());
         self::assertSame(404, $this->postJson('/api/agent/settings/owner-telegram/link', self::PROVEN)->getStatusCode());
         self::assertSame([], $this->service(OwnerLinks::class)->ids());
-    }
-
-    /** `$telegramId` linked as the owner, as opening a fresh link from that account does. */
-    private function linked(int $telegramId): void
-    {
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link() ?? self::fail('No link: the main bot has no username.');
-        self::assertTrue($links->redeem(self::payload($link['url']), $telegramId));
-    }
-
-    /** What a link's /start carries. */
-    private static function payload(string $url): string
-    {
-        return substr($url, (int) strpos($url, '=') + 1);
     }
 }

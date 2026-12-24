@@ -41,7 +41,7 @@ final class Altcha implements CaptchaDriver, IssuesChallenges
      * A salt the shop issues: 24 random hex characters, `?`, what it carries (its expiry, its action) as a query, and the
      * delimiter `&` that ends it — so the number after it cannot be read into it.
      */
-    private const SALT = '/^([0-9a-f]{24})\?([^?]*)&$/';
+    private const SALT = '/^([0-9a-f]{24})\?([^?]*)&\z/';
 
     /** Refusal codes, the same as Turnstile's: not a solution of ours; expired or spent. */
     private const INVALID = 'invalid-input-response';
@@ -79,7 +79,8 @@ final class Altcha implements CaptchaDriver, IssuesChallenges
      */
     public function challenge(array $values, ?string $action): array
     {
-        $salt = bin2hex(random_bytes(12)) . '?' . http_build_query(['expires' => now()->getTimestamp() + self::CHALLENGE_SECONDS] + ($action === null ? [] : ['action' => $action])) . '&';
+        $carried = ['expires' => now()->getTimestamp() + self::CHALLENGE_SECONDS] + ($action === null ? [] : ['action' => $action]);
+        $salt = bin2hex(random_bytes(12)) . '?' . http_build_query($carried, '', '&') . '&';
         $challenge = hash('sha256', $salt . random_int(0, self::MAX_NUMBER));
 
         return [

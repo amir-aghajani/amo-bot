@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { MiniAppSettings, MiniAppSettingsRequest, MiniAppSettingsResponse } from '@/lib/api-types'
 import { copyText } from '@/lib/clipboard'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /** The longest menu button words the server keeps (Store\Services\MiniApps). */
 const MENU_BUTTON_TEXT_MAX = 32
@@ -144,15 +145,16 @@ function MenuButtonAgain() {
     mutationFn: () => api.patch('/mini-app', {}),
     onSuccess: (result: MiniAppSettingsResponse) => {
       // A refusal shows as the page's warning, read from the answer.
-      applyAnswer(result)
+      applyAnswer(() => result)
       if (result.menu_button_error === null) toast.success('دکمه منوی ربات دوباره تنظیم شد')
     },
   })
+  const pressed = usePressHold()
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-footnote text-muted-foreground">آدرس برنامه یا توکن ربات عوض شده؟ دکمه منوی ربات را با آدرس فعلی دوباره تنظیم کنید.</span>
-      <Button size="sm" variant="secondary" icon={RefreshCw} busy={apply.isPending} onClick={() => apply.mutate()}>
+      <Button size="sm" variant="secondary" icon={RefreshCw} busy={apply.isPending || pressed.held} onClick={() => pressed.press(() => apply.mutate())}>
         تنظیم دوباره دکمه منو
       </Button>
     </div>

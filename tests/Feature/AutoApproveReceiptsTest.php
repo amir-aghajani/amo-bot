@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Scheduling\Budget;
 use App\Core\Scheduling\Scheduler;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Services\OrderService;
@@ -65,11 +67,11 @@ final class AutoApproveReceiptsTest extends DatabaseTestCase
         self::assertSame(PaymentStatus::AwaitingReview, $payment->refresh()->status, 'not yet: the window is 30 minutes');
         self::assertSame([], $this->telegram()->calls());
 
-        Carbon::setTestNow($sent->copy()->addMinutes(29));
+        Carbon::setTestNow($sent->copy()->addMinutes(30)->subSecond());
         $this->task()->run();
-        self::assertSame(PaymentStatus::AwaitingReview, $payment->refresh()->status, 'still inside the window');
+        self::assertSame(PaymentStatus::AwaitingReview, $payment->refresh()->status, 'still inside the window, to its last second');
 
-        Carbon::setTestNow($sent->copy()->addMinutes(31));
+        Carbon::setTestNow($sent->copy()->addMinutes(30));
         $this->task()->run();
 
         $payment->refresh();
@@ -141,6 +143,43 @@ final class AutoApproveReceiptsTest extends DatabaseTestCase
         self::assertSame($told, $this->telegram()->sentTo(self::TELEGRAM_ID), 'the customer heard the refusal alone');
     }
 
+    /** Approved by hand — or by another run — between the timer's reading and its turn: one delivery, one message. */
+    public function testAReceiptApprovedAsTheTimerReachedItIsDeliveredAndToldOnce(): void
+    {
+        $payment = $this->receiptOn($this->timed);
+        Carbon::setTestNow(now()->addHours(2));
+        $read = Payment::query()->with(['method', 'order'])->findOrFail($payment->id);
+        $this->service(PaymentActions::class)->approve($payment, $this->panelActor());
+        $told = $this->telegram()->sentTo(self::TELEGRAM_ID);
+
+        self::assertFalse($this->service(PaymentActions::class)->autoApprove($read));
+        $this->task()->run();
+
+        self::assertSame([PaymentStatus::Paid, 'root'], [$payment->refresh()->status, $payment->reviewer], "support's decision stands, under their name");
+        self::assertCount(1, FakeProvider::$created, 'delivered once');
+        self::assertSame($told, $this->telegram()->sentTo(self::TELEGRAM_ID), 'told once');
+    }
+
+    /** The scheduler runs the timer shop by shop: a run approves its own shop's receipts, by that shop's methods' windows. */
+    public function testARunIsItsOwnShopsAlone(): void
+    {
+        $mine = $this->receiptOn($this->timed);
+        $bot = $this->agentBot(traffic: 100);
+        $theirs = CurrentBot::run($bot, fn(): Payment => $this->receipt($this->cardPayment($this->topUpOrder($this->customer(['telegram_id' => 7100]), '50000.00'), $this->cardMethod(autoApproveAfter: 60))));
+        $status = static fn(): PaymentStatus => CurrentBot::run($bot, static fn(): PaymentStatus => $theirs->refresh()->status);
+
+        Carbon::setTestNow(now()->addMinutes(60)->subSecond());
+        $this->task()->run();
+        CurrentBot::run($bot, fn() => $this->task()->run());
+        self::assertSame([PaymentStatus::Paid, PaymentStatus::AwaitingReview], [$mine->refresh()->status, $status()], "the main shop's window is over, the agent's is not");
+
+        Carbon::setTestNow(now()->addSecond());
+        $this->task()->run();
+        self::assertSame(PaymentStatus::AwaitingReview, $status(), "the main shop's run approves none of the agent's");
+        CurrentBot::run($bot, fn() => $this->task()->run());
+        self::assertSame(PaymentStatus::Paid, $status());
+    }
+
     public function testTheCustomerIsToldWhenFulfilmentFailsAfterAutoApproval(): void
     {
         $payment = $this->receiptOn($this->timed);
@@ -170,6 +209,21 @@ final class AutoApproveReceiptsTest extends DatabaseTestCase
         self::assertTrue($logs->hasErrorThatContains("Auto-approval of payment {$first->id} failed"));
         self::assertSame([OrderStatus::Failed, OrderService::DELIVERY_BROKEN], [$broken->refresh()->status, $broken->notes]);
         self::assertSame(OrderStatus::Fulfilled, $second->refresh()->order->status, 'the next receipt was still accepted');
+    }
+
+    public function testARunOutOfTimeLeavesTheRestToTheNext(): void
+    {
+        $payment = $this->receiptOn($this->timed);
+        Carbon::setTestNow(now()->addHour());
+        $budget = $this->service(Budget::class);
+
+        $budget->turn(0.0);
+        $this->task()->run();
+        self::assertSame(PaymentStatus::AwaitingReview, $payment->refresh()->status);
+
+        $budget->turn(null);
+        $this->task()->run();
+        self::assertSame(PaymentStatus::Paid, $payment->refresh()->status);
     }
 
     /** A purchase paid with the method, its receipt just sent. */

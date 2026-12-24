@@ -1,8 +1,8 @@
 /*
  * Every react-query key of the panels, flat: no key is a prefix of another, so invalidating one never sweeps a
  * neighbour. A paged list appends its view object under its key. A one-row key (`server(id)`) has an `every…` family
- * key beside it, which the live updates invalidate to refetch whichever row of that kind is on screen (query-keys.test
- * holds these rules).
+ * key beside it, which the live updates invalidate to refetch whichever row of that kind is on screen; `dashboards` and
+ * `purchaseGifts` are families too (query-keys.test holds these rules).
  */
 export const queryKeys = {
   /** The shop's name and whether it is installed (lib/app-info) — the one key a new session keeps (lib/auth). */
@@ -30,6 +30,10 @@ export const queryKeys = {
   /** What an import did not bring, a page of it (its report), by the import and the view. */
   importProblems: (id: number, view: { reason: string; page: number }) => ['import-problems', id, view] as const,
   plans: ['plans'] as const,
+  /** The currencies a price form offers, each usable or not, with its pricing rate and the owner's rounding step (`GET /currencies`). */
+  currencies: ['currencies'] as const,
+  /** «نرخ ارز» (the owner's, the main shop's): every currency's rate and how it is made, the global numbers, the sources. */
+  rates: ['rates'] as const,
   planCategories: ['plan-categories'] as const,
   planOptions: ['plan-options'] as const,
   servers: ['servers'] as const,
@@ -73,6 +77,8 @@ export const queryKeys = {
   subscriptions: ['subscriptions'] as const,
   subscription: (id: number) => ['subscription', id] as const,
   everySubscription: ['subscription'] as const,
+  /** A metered service's wallet charges, newest first (its dialog's «برداشت‌ها از کیف پول»). */
+  usageCharges: (id: number) => ['usage-charges', id] as const,
   /** What deleting a service would give back to its customer's wallet now (its delete's «بازگرداندن به کیف پول»). */
   refundQuote: (id: number) => ['refund-quote', id] as const,
   /** Who a service would go to by a typed Telegram id, as the server judges it (components/subscriptions/transfer-form). */
@@ -141,6 +147,15 @@ export const queryKeys = {
   /** The discount codes (pages/discount-codes) and the timed sales (pages/sales). */
   discountCodes: ['discount-codes'] as const,
   sales: ['sales'] as const,
+  /**
+   * «هدیه همراه خرید» (pages/purchase-gifts): the offers — a plan's form reads them too —, what the gifts given came to,
+   * and the paged list of them. Under the offers, what they give an order support makes a customer by hand: read again
+   * with them.
+   */
+  purchaseGifts: ['purchase-gifts'] as const,
+  orderGifts: (user: number) => ['purchase-gifts', 'order', user] as const,
+  purchaseGiftReport: ['purchase-gift-report'] as const,
+  purchaseGiftsGiven: ['purchase-gifts-given'] as const,
   /**
    * Whether a picture of the API's the browser did not draw — a receipt, a ticket message's — is there to download, or
    * why it is not (components/api-picture): by its address.

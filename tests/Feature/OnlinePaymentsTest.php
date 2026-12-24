@@ -37,6 +37,7 @@ use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Store\Services\CustomerOnlinePayments;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
@@ -44,8 +45,10 @@ use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
+use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 use Tests\Support\FakeCubePay;
 
@@ -54,8 +57,9 @@ use Tests\Support\FakeCubePay;
  * it is only ever the gateway's word — asked when it calls back, when the customer or support asks, and now and then by
  * the task —, settled once and told once; money taken after its order closed goes to the wallet; a page whose time is
  * over gives way to a new payment, and is given up on long after — unless the gateway holds money on it, its order kept
- * for it, then support's in the end (at once, should the gateway close it); an answer that does not fit holds it for support, told once, its order paid no other way; the callback
- * asks a few times a minute at most; the return page says what came of it, and where to look.
+ * for it, then support's in the end (at once, should the gateway close it); an answer that does not fit holds it for
+ * support, told once, its order paid no other way; the callback asks a few times a minute at most; the return page says
+ * what came of it, and where to look.
  */
 final class OnlinePaymentsTest extends HttpTestCase
 {
@@ -92,7 +96,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertSame('https://cubevps.ir/smspay/pay.php?authority=' . $order['authority'], $result->payLink()->url);
         self::assertSame('50037.00', $result->payLink()->amount, 'the exact sum CubePay asks: a few Toman more than the order');
         self::assertNull($result->payLink()->card, 'no card in the bot unless the merchant asked CubePay for it');
-        self::assertEqualsWithDelta(time() + 30 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(30)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         self::assertSame([
             'order_id' => $this->service(OnlineInvoices::class)->orderId($payment),
@@ -418,6 +422,118 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertSame(PaymentStatus::Failed, $quiet->refresh()->status);
     }
 
+    public function testAPaymentItsGatewayNeverAnsweredAboutSaysSoAndSupportHearsOfItNeverThatItWasNotPaid(): void
+    {
+        $this->reportGroup();
+        $payment = $this->topUp('50000')->payment();
+        $this->cubePay->pay((string) $payment->reference);
+        $this->answerLost('/verify-payment.php', new Response(503));
+        Carbon::setTestNow(now()->addHours(ScheduleSettings::LATE_HOURS + 1));
+        $this->service(OnlinePaymentsTask::class)->run();
+
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNANSWERED], [$payment->refresh()->status, $payment->note]);
+        self::assertFalse(OnlinePayments::closedKnownUnpaid($payment));
+        self::assertFalse(OnlinePayments::isHeld($payment), 'closed: the order is the customer\'s to pay again');
+        $reports = ReportMessage::query()->where('topic', Topic::Errors->value)->pluck('text')->all();
+        self::assertCount(1, $reports);
+        self::assertStringContainsString(sprintf("درگاه نتیجه پرداخت آنلاین را نگفت</b> · پرداخت \u{200E}#%d", $payment->id), $reports[0]);
+        self::assertStringContainsString('<code>' . $payment->reference . '</code>', $reports[0]);
+        self::assertStringContainsString('HTTP 503', $reports[0], 'what went wrong as it was asked last');
+
+        // CubePay answers again, and support asks: the money was there.
+        self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
+        self::assertSame([PaymentStatus::Paid, '50000.00'], [$payment->refresh()->status, $this->customer->balance()]);
+    }
+
+    public function testAGatewayThatSaysUnpaidAfterItWasGivenUpOnUnansweredIsItsWord(): void
+    {
+        $payment = $this->topUp('50000')->payment();
+        $this->cubePay->close((string) $payment->reference);
+        $this->answerLost('/verify-payment.php');
+        Carbon::setTestNow(now()->addHours(ScheduleSettings::LATE_HOURS + 1));
+        $this->service(OnlinePaymentsTask::class)->run();
+        self::assertSame(PaymentService::NOTE_UNANSWERED, $payment->refresh()->note);
+
+        self::assertSame(OnlineState::Closed, $this->service(OnlinePayments::class)->check($payment));
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_LINK_CLOSED], [$payment->refresh()->status, $payment->note]);
+        self::assertTrue(OnlinePayments::closedKnownUnpaid($payment));
+    }
+
+    public function testALongOutageTellsTheReportGroupOfAFewPaymentsAMethodNotOfEveryPageLeftOpen(): void
+    {
+        $this->reportGroup();
+        foreach (range(1, 7) as $i) {
+            $this->topUp((string) (20000 + $i * 1000));
+        }
+        $this->cubePay->down();
+        Carbon::setTestNow(now()->addHours(ScheduleSettings::LATE_HOURS + 1));
+        $this->service(OnlinePaymentsTask::class)->run();
+
+        self::assertSame(7, Payment::query()->where('note', PaymentService::NOTE_UNANSWERED)->count(), 'each says so itself');
+        self::assertSame(5, ReportMessage::query()->where('topic', Topic::Errors->value)->count());
+    }
+
+    /** What CubePay says by order id names the order: another's "paid" is held, never delivered as this one's. */
+    public function testACryptoOrdersPaidWordThatNamesAnotherOrderIsHeldForSupport(): void
+    {
+        $this->cubePay->kind = 'crypto';
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $this->cubePay->pay($this->cubePay->onlyOrder());
+        $this->cubePay->namesOrder = 'amo-999-another';
+
+        try {
+            $this->service(OnlinePayments::class)->check($payment);
+            self::fail('another order\'s money');
+        } catch (GatewayUnavailableException $e) {
+            self::assertTrue($e->held);
+        }
+        self::assertSame([PaymentStatus::Pending, PaymentService::NOTE_HELD, '0.00'], [$payment->refresh()->status, $payment->note, $this->customer->balance()]);
+    }
+
+    public function testACryptoOrderInAStateTheShopDoesNotKnowIsAskedOnThenGivenUpOnAsUnanswered(): void
+    {
+        $logs = $this->logs();
+        $this->reportGroup();
+        $this->cubePay->kind = 'crypto';
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $this->cubePay->say($this->cubePay->onlyOrder(), 'partially_paid');
+        $task = $this->service(OnlinePaymentsTask::class);
+
+        $task->run();
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+        self::assertTrue($logs->hasWarningThatContains('"partially_paid"'), 'the log says which state');
+
+        Carbon::setTestNow(now()->addHours(ScheduleSettings::LATE_HOURS + 2));
+        $task->run();
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNANSWERED], [$payment->refresh()->status, $payment->note]);
+        self::assertStringContainsString('partially_paid', (string) ReportMessage::query()->where('topic', Topic::Errors->value)->value('text'));
+    }
+
+    /** A token of another account at CubePay knows none of the orders the old one opened: no word that they were not paid. */
+    public function testACryptoOrderAnotherTokenDoesNotKnowIsNeverClosedAsUnpaidForIt(): void
+    {
+        $this->cubePay->kind = 'crypto';
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $this->cubePay->pay($this->cubePay->onlyOrder());
+        $config = $this->method->config;
+        $driver = $this->service(GatewayRegistry::class)->find(CubePayGateway::key()) ?? throw new \LogicException('CubePay is not registered.');
+        $this->method->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['token' => FakeCubePay::OTHER_TOKEN])])->save();
+        $online = $this->service(OnlinePayments::class);
+        self::assertSame(OnlineState::Waiting, $online->check($payment->load('method')), 'its page open: not started, maybe');
+
+        Carbon::setTestNow(now()->addHours(2));
+        try {
+            $online->check($payment);
+            self::fail('closed on another account\'s word');
+        } catch (GatewayUnavailableException $e) {
+            self::assertFalse($e->held);
+        }
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+
+        $this->method->forceFill(['config' => $config])->save();
+        self::assertSame(OnlineState::Paid, $online->check($payment->load('method')), 'the old token back');
+    }
+
     public function testTheTaskAsksAsOftenAsTheOwnerSays(): void
     {
         $this->service(Settings::class)->set('schedule.online_payments_check_minutes', 10, Bot::MAIN);
@@ -624,8 +740,9 @@ final class OnlinePaymentsTest extends HttpTestCase
         $this->cubePay->orders[$this->cubePay->onlyOrder()]['price'] = 40000;
         try {
             $this->service(OnlinePayments::class)->check($payment);
-        } catch (GatewayUnavailableException) {
-            // Held.
+            self::fail('held');
+        } catch (GatewayUnavailableException $e) {
+            self::assertTrue($e->held);
         }
 
         // Support settles it with the customer at CubePay, then cancels it here.
@@ -634,7 +751,7 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertFalse(OnlinePayments::awaitsSupport($payment->refresh()));
         self::assertSame(OnlineState::Closed, $this->service(OnlinePayments::class)->check($payment), 'nothing left to ask: answered closed, not held');
         self::assertCount(1, $this->cubePay->callsTo(CubePayGateway::VERIFY));
-        self::assertNotInstanceOf(PaymentHeldException::class, $this->checkoutRefusal());
+        self::assertSame(CheckoutOutcome::Link, $this->topUp('50000')->outcome, 'paid anew');
     }
 
     public function testHeldPaymentsNeverCrowdOutTheTasksOtherPayments(): void
@@ -917,6 +1034,32 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertStringNotContainsString('بانک', $html);
     }
 
+    public function testAPurchaseTheCallbackSettlesWhileTheTaskAsksIsDeliveredOnce(): void
+    {
+        $payment = $this->purchase();
+        $this->cubePay->pay((string) $payment->reference);
+        $this->meanwhileVerify(fn() => self::assertSame(['paid' => true], $this->decode($this->send('POST', $this->callbackPath($payment)))));
+
+        $this->service(OnlinePaymentsTask::class)->run();
+
+        self::assertCount(2, $this->cubePay->callsTo(CubePayGateway::VERIFY), 'both asked: the task heard "verified before"');
+        self::assertSame([PaymentStatus::Paid, OrderStatus::Fulfilled], [$payment->refresh()->status, $payment->order->status]);
+        self::assertSame([1, 1, '0.00'], [count(FakeProvider::$created), Subscription::query()->count(), $this->customer->balance()], 'one service, and nothing in the wallet beside it');
+        self::assertSame(1, Notification::query()->where('type', NoticeType::PaymentSettled->value)->count(), 'told once');
+    }
+
+    public function testAPurchasePaidForLessThanItAskedDeliversNothing(): void
+    {
+        $payment = $this->purchase();
+        $this->cubePay->pay((string) $payment->reference);
+        $this->cubePay->orders[$this->cubePay->onlyOrder()]['price'] = 119_999;
+
+        self::assertSame(['paid' => false], $this->decode($this->send('POST', $this->callbackPath($payment))));
+
+        self::assertTrue(OnlinePayments::isHeld($payment->refresh()));
+        self::assertSame([OrderStatus::Pending, [], 0, '0.00'], [$payment->order->status, FakeProvider::$created, Subscription::query()->count(), $this->customer->balance()]);
+    }
+
     public function testAPageSettledByAnotherCallAsTheCheckoutAsksIsNotShownTwice(): void
     {
         $first = $this->topUp('50000')->payment();
@@ -980,23 +1123,20 @@ final class OnlinePaymentsTest extends HttpTestCase
         self::assertTrue($logs->hasWarningThatContains('has no API token'));
     }
 
-    /** What a top-up of the same order now throws; null when it goes through. */
-    private function checkoutRefusal(): ?\Throwable
-    {
-        try {
-            $this->topUp('50000');
-        } catch (\Throwable $e) {
-            return $e;
-        }
-
-        return null;
-    }
-
     private function topUp(string $amount, ?PaymentMethod $method = null): CheckoutResult
     {
         $orders = $this->service(OrderService::class);
 
         return $this->service(Checkout::class)->pay($this->customer, $method ?? $this->method, OrderType::WalletTopUp, $amount, fn(?OrderKey $key): Order => $orders->openTopUp($this->customer, (int) $amount, $key));
+    }
+
+    /** A purchase of the one-month plan (120,000 Toman), its page opened on CubePay. */
+    private function purchase(): Payment
+    {
+        $this->withoutQr();
+        $server = $this->sellingServer();
+
+        return $this->service(PaymentService::class)->createForOrder($this->purchaseOrder($this->customer, $this->plan([], $server), $server), $this->method)['payment']->refresh();
     }
 
     /** What a gateway's open() keeps when it hands back money not verified in time: how long to ask at the open pace. */

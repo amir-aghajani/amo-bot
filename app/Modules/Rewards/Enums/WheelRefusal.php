@@ -17,6 +17,8 @@ enum WheelRefusal: string
     case Empty = 'empty';
     /** Their wallet cannot pay the spin. */
     case Short = 'short';
+    /** A spin costs other than their screen showed. */
+    case Repriced = 'repriced';
 
     public function message(): string
     {
@@ -26,6 +28,7 @@ enum WheelRefusal: string
             self::TooSoon => 'هنوز نوبت چرخش بعدی شما نرسیده است.',
             self::Empty => 'گردونه شانس فعلا جایزه‌ای برای شما ندارد.',
             self::Short => 'موجودی کیف پول برای چرخش کافی نیست.',
+            self::Repriced => 'هزینه چرخش تغییر کرده است؛ هزینه تازه را ببینید و اگر هنوز می‌خواهید، دوباره بچرخانید.',
         };
     }
 }

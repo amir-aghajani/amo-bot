@@ -16,6 +16,12 @@ enum ChallengePurpose: string
     /** The code emailed to a new address, keeping the account the sign-up makes once it is typed back. */
     case SignUp = 'sign_up';
 
+    /**
+     * What a sign-up refused for now would have kept, for one of the same address still on its way to its code
+     * (Services\EmailSignIn::register()): no code, and nobody spends it.
+     */
+    case SignUpRefused = 'sign_up_refused';
+
     /** The code emailed to a customer's address for a new password. */
     case PasswordReset = 'password_reset';
 
@@ -31,7 +37,7 @@ enum ChallengePurpose: string
     /** The code texted to the account's own mobile, proving it again on the session that asked (about it: that session). */
     case PhoneReauth = 'phone_reauth';
 
-    /** A password sign-in's second step, waiting for the code of the account's authenticator app (or a recovery code). */
+    /** The second step of a sign-in by password or by SMS, waiting for the authenticator app's code (or a recovery code). */
     case TwoFactor = 'two_factor';
 
     /** An authenticator app's new secret, waiting for its first code to turn two-factor sign-in on — one a customer. */

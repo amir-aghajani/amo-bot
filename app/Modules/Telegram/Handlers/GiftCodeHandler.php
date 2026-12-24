@@ -11,15 +11,17 @@ use App\Modules\Rewards\Enums\GiftCodeRefusal;
 use App\Modules\Rewards\Exceptions\GiftCodeRefusedException;
 use App\Modules\Rewards\Services\GiftCodes;
 use App\Modules\Rewards\Services\GiftCodeSettings;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\PremiumText;
-use App\Support\Money;
 
 /**
  * «🎁 کد هدیه»: home() asks for a code and awaits it (state `gift.code`); what the customer types is redeemed through
@@ -38,6 +40,8 @@ final class GiftCodeHandler implements Handler
         private readonly MainMenu $menu,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
+        private readonly OwedMessages $owed,
     ) {}
 
     /** The menu's «🎁 کد هدیه»: asks for the code — or, while the shop takes none, says so. */
@@ -78,8 +82,10 @@ final class GiftCodeHandler implements Handler
             return;
         }
 
+        $ctx->done();
         $ctx->session->clear();
-        $ctx->reply($this->redeemed($ctx, $redeemed), $this->back());
+        $words = $this->redeemed($ctx, $redeemed);
+        $this->owed->tell($ctx, OwedMessage::words($words), fn(): array => $ctx->reply($words, $this->back()), $this->texts->get(BotText::DoneUnsent), $this->back());
     }
 
     /** What the code gave: the Toman and the new balance, or the plan's service (delivered, or on its way). */
@@ -87,9 +93,11 @@ final class GiftCodeHandler implements Handler
     {
         $order = $redeemed->given->order;
         if ($order === null) {
+            $style = $this->prices->messages();
+
             return $this->texts->render(BotText::GiftCodeWallet, [
-                'amount' => Money::format($redeemed->code->amount ?? '0'),
-                'balance' => Messages::balance($ctx->user->balance()),
+                'amount' => $style->format($redeemed->code->amount ?? '0'),
+                'balance' => Messages::balance($ctx->user->balance(), $style),
             ]);
         }
 

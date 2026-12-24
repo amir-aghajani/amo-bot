@@ -36,6 +36,14 @@ final class Email
         };
     }
 
+    /** An address as a log line may name it: its first letter and its domain («s***@example.com»). */
+    public static function masked(string $address): string
+    {
+        $at = strrpos($address, '@');
+
+        return $at === false || $at === 0 ? '***' : mb_substr($address, 0, 1) . '***' . substr($address, $at);
+    }
+
     private static function normalize(string $typed): string
     {
         return mb_strtolower(trim($typed));

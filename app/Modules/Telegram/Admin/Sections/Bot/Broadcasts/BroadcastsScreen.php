@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Broadcasts\BroadcastStatus;
 use App\Modules\Telegram\Handlers\BroadcastHandler;
 use App\Modules\Telegram\Messages;
 
@@ -32,12 +33,18 @@ final class BroadcastsScreen extends ListScreen
 {
     public const ID = 'br';
 
-    /** Each state's mark in a row (the panel's BROADCAST_STATUS). */
-    public const MARKS = ['sending' => '🟢', 'paused' => '⏸', 'done' => '✅', 'cancelled' => '🔴'];
+    /** Each state's mark in a row. */
+    private const MARKS = ['sending' => '🟢', 'paused' => '⏸', 'done' => '✅', 'cancelled' => '🔴'];
 
     public const TITLE = Icons::BROADCAST . ' ارسال همگانی';
 
     public function __construct(private readonly BroadcastHandler $composer) {}
+
+    /** @return array<string, string> A run's states as chips, by the API's value */
+    public static function statuses(): array
+    {
+        return Words::chips(self::MARKS, static fn(string $status): string => BroadcastStatus::from($status)->label());
+    }
 
     protected function screen(): string
     {
@@ -86,7 +93,7 @@ final class BroadcastsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'هنوز ارسالی نشده است. هر ارسال با پیشرفتش این‌جا می‌آید.';
+        return 'هنوز ارسالی نشده است. هر ارسال با پیشرفتش اینجا می‌آید.';
     }
 
     protected function item(array $row): Button
@@ -94,7 +101,7 @@ final class BroadcastsScreen extends ListScreen
         $status = self::MARKS[(string) ($row['status'] ?? '')] ?? '•';
         $reached = min((int) ($row['sent'] ?? 0) + (int) ($row['blocked'] ?? 0) + (int) ($row['failed'] ?? 0), (int) ($row['total'] ?? 0));
 
-        return Button::to($status . ' ' . Fmt::plain(Fmt::id((int) ($row['id'] ?? 0))) . ' · ' . BroadcastScreen::what($row, 22) . ' · ' . Fmt::plain(Fmt::number($reached) . '/' . Fmt::number((int) ($row['total'] ?? 0))), BroadcastScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        return Button::to($status . ' ' . Fmt::id((int) ($row['id'] ?? 0)) . ' · ' . BroadcastScreen::what($row, 22) . ' · ' . Fmt::plain(Fmt::number($reached) . '/' . Fmt::number((int) ($row['total'] ?? 0))), BroadcastScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -102,14 +109,14 @@ final class BroadcastsScreen extends ListScreen
         if (self::here($admin)) {
             $view->row(Button::to('➕ پیام همگانی تازه', self::ID, 'new')->success());
         } else {
-            $view->line()->line('<i>پیام همگانی تازه را از ربات همین فروشگاه بفرستید: هر ارسال از ربات خود فروشگاه می‌رود.</i>');
+            $view->line()->line('<i>پیام همگانی تازه را از ربات همین فروشگاه بفرستید: هر فروشگاه پیامش را از ربات خودش می‌فرستد.</i>');
         }
-        // The main bot's shop also has its agents and its servers' customers among its audiences; an agent's bot neither.
+        // The main bot's shop also has its agents among its audiences.
         $view->help(($admin->seat->shop()->isMain()
-            ? 'پیام به گروهی از مشتری‌ها: همه، خریداران، غیرفعال‌ها، یک گروه، نماینده‌ها یا مشتری‌های یک سرور.'
-            : 'پیام به گروهی از مشتری‌های ربات: همه، خریداران، غیرفعال‌ها یا یک گروه.')
+            ? 'پیام به گروهی از مشتری‌ها: همه، خریداران، غیرفعال‌ها، یک گروه، مشتری‌های یک سرور یا نماینده‌ها.'
+            : 'پیام به گروهی از مشتری‌های ربات: همه، خریداران، غیرفعال‌ها، یک گروه یا مشتری‌های یک سرور.')
             . ' پیشرفت هر ارسال هم در ربات و هم همین‌جا دیده می‌شود و از هر دو جا می‌شود متوقف، ادامه یا لغوش کرد. '
-            . self::MARKS['sending'] . ' در حال ارسال · ' . self::MARKS['paused'] . ' متوقف‌شده · ' . self::MARKS['done'] . ' انجام‌شده · ' . self::MARKS['cancelled'] . ' لغوشده');
+            . implode(' · ', self::statuses()));
     }
 
     protected function action(Admin $admin, string $action, array $args): View
@@ -123,9 +130,9 @@ final class BroadcastsScreen extends ListScreen
             ->line(Messages::BROADCAST_ASK)
             ->section('بعد از فرستادن پیام')
             ->lines(
-                '۱. پیش‌نویس آن زیر همین پیام می‌آید: خود پیامتان پیش‌نمایش همان چیزی است که مشتری می‌گیرد.',
+                '۱. پیش‌نویسش زیر همین پیام می‌آید؛ پیام همان‌طور که فرستاده‌اید به دست مشتری می‌رسد.',
                 '۲. مخاطب، کپی یا فوروارد، پین و دکمه‌های زیر پیام را همان‌جا انتخاب می‌کنید.',
-                '۳. «ارسال» یک بار دیگر می‌پرسد: به چند نفر و چه چیزی؛ با «بله» شروع می‌شود.',
+                '۳. «ارسال» را که بزنید، ربات یک بار دیگر می‌پرسد چه چیزی به چند نفر برود؛ با «بله» ارسال شروع می‌شود.',
             )
             ->row(Button::to(Words::CANCEL, self::ID));
     }

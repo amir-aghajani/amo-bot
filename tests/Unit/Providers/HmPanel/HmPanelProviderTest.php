@@ -20,7 +20,9 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -30,6 +32,8 @@ use Tests\TestCase;
  */
 final class HmPanelProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const KEY = 'hmp_q8Xv2kL0bN7rT4yZ1aS6dF3gH9jK5mP2';
     private const MONTH = 30 * 86400;
     private const UUID = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
@@ -210,13 +214,15 @@ final class HmPanelProviderTest extends TestCase
 
     public function testAReadThatFailsAfterThePanelTookTheClientIsAFailureAfterTheWrite(): void
     {
-        $provider = $this->provider([self::json(201, self::row()), new Response(502, [], '')]);
+        foreach (['a proxy\'s page' => new Response(502, [], ''), 'an answer without the client' => self::json(200, ['ok' => true])] as $case => $answer) {
+            $provider = $this->provider([self::json(201, self::row()), $answer]);
 
-        try {
-            $provider->createClient(['p1:in1'], new ClientSpec('amir_1'));
-            self::fail('the read failed');
-        } catch (ProviderException $e) {
-            self::assertTrue($e->mayHaveBeenDone());
+            try {
+                $provider->createClient(['p1:in1'], new ClientSpec('amir_1'));
+                self::fail("{$case}: the read failed");
+            } catch (ProviderException $e) {
+                self::assertTrue($e->mayHaveBeenDone(), $case);
+            }
         }
     }
 
@@ -288,12 +294,103 @@ final class HmPanelProviderTest extends TestCase
         }
     }
 
+    /** Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['p1:in1'], new ClientSpec('amir_1'))],
+            'update' => [[self::client()], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'switch' => [[self::client()], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[self::client()], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[self::client()], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider))->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such client", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $reads = [
+            'a client' => static fn(ProviderInterface $p) => $p->findClient('amir_1'),
+            'every client' => static fn(ProviderInterface $p) => $p->listClients(),
+            'a link\'s' => static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://hm.example/s/9f8e7d6c5b')),
+            'the inbounds' => static fn(ProviderInterface $p) => $p->listInbounds(),
+            'the configs' => static fn(ProviderInterface $p) => $p->configsOf('amir_1'),
+        ];
+        foreach ($reads as $read => $call) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider([]);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider)), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** An answer that is no list of nodes is not "no configs": the customer would be told the service has none. */
+    public function testConfigsAnsweredWithoutTheirListAreNotNone(): void
+    {
+        $provider = $this->provider([self::json(200, self::client()), self::json(200, ['status' => 'ok'])]);
+
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+    }
+
+    /** Bytes as they are, a term from the first connection in negative milliseconds: at the smallest and the largest a plan has. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * 1024 ** 3), 1_000_000 * 1024 ** 3] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $client = self::json(200, self::client(['totalBytes' => $bytes, 'expiryTime' => -$seconds * 1000]));
+                $provider = $this->provider([self::json(201, self::row()), $client, self::json(200, self::row()), $client]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds));
+
+                $made = $provider->createClient(['p1:in1'], $spec);
+                $updated = $provider->updateClient($spec);
+
+                foreach ([0, 2] as $write) {
+                    self::assertSame([$bytes, -$seconds * 1000], [$this->panel->params($write)['total'], $this->panel->params($write)['expiryTime']]);
+                }
+                foreach ([$made, $updated] as $read) {
+                    self::assertSame([$bytes, $seconds], [$read->totalBytes, $read->expiry->pendingSeconds()]);
+                }
+            }
+        }
+
+        // Counters as text (the panel's BigInt), and a term of less than a second: still a term, never "no end".
+        $client = $this->provider([self::json(200, self::client(['upBytes' => '1', 'downBytes' => '5497558138880', 'totalBytes' => '10995116277760', 'expiryTime' => '-500']))])->findClient('amir_1');
+        self::assertSame([1, 5 * 1024 ** 4, 10 * 1024 ** 4, 1], [$client?->uploadBytes, $client?->downloadBytes, $client?->totalBytes, $client?->expiry->pendingSeconds()]);
+    }
+
     public function testAnUpdateOfAClientThePanelDoesNotHaveIsNotFound(): void
     {
         $provider = $this->provider([self::json(404, ['statusCode' => 404, 'message' => 'Client not found'])]);
 
         $this->expectException(NotFoundException::class);
         $provider->updateClient(new ClientSpec('amir_1'));
+    }
+
+    /** A client answered without its id is no address: a write on it would go to the route of the whole list. */
+    public function testAClientWithoutItsIdIsNeverWrittenTo(): void
+    {
+        $nameless = self::json(200, self::client(['id' => null]));
+        $provider = $this->provider([$nameless, $nameless]);
+        $provider->findClient('amir_1');
+
+        try {
+            $provider->deleteClient('amir_1');
+            self::fail('no id to delete by');
+        } catch (UnexpectedResponseException $e) {
+            self::assertFalse($e->mayHaveBeenDone());
+            self::assertSame(['GET /api/v1/clients/lookup', 'GET /api/v1/clients/lookup'], $this->panel->calls());
+        }
     }
 
     public function testRotatingIsNothingItsApiCanDo(): void
@@ -358,10 +455,34 @@ final class HmPanelProviderTest extends TestCase
 
         self::assertSame('amir_1', $provider->findClient('amir_1')?->name);
         self::assertSame(['GET /api/v1/clients/lookup', 'GET /api/v1/clients/search'], $this->panel->calls());
-        self::assertSame('search=amir_1&limit=200', $this->panel->request(1)->getUri()->getQuery());
+        self::assertSame('search=amir_1&page=1&limit=200', $this->panel->request(1)->getUri()->getQuery());
 
         $provider = $this->provider([self::json(200, $other), self::json(200, ['data' => [$other], 'page' => 1, 'limit' => 200, 'total' => 1])]);
         self::assertNull($provider->findClient('amir_1'));
+    }
+
+    /** A name that is a part of many others' is searched for to the end of the matches; an end not reached says nothing of the client. */
+    public function testAClientIsGoneOnlyOnceEveryMatchOfItsNameWasRead(): void
+    {
+        $other = self::json(200, self::client(['id' => 'c5', 'email' => 'sara_9', 'subId' => 'amir_1']));
+        $page = static fn(int $number, int $total, int $rows = 200): Response => self::json(200, ['data' => $rows === 0 ? [] : array_map(static fn(int $i): array => self::client(['id' => "c{$number}{$i}", 'email' => "amir_1{$number}{$i}"]), range(1, $rows)), 'page' => $number, 'limit' => 200, 'total' => $total]);
+
+        $provider = $this->provider([$other, $page(1, 201), self::json(200, ['data' => [self::client()], 'page' => 2, 'limit' => 200, 'total' => 201])]);
+        self::assertSame('amir_1', $provider->findClient('amir_1')?->name, 'on the second page');
+        self::assertSame('search=amir_1&page=2&limit=200', $this->panel->request(2)->getUri()->getQuery());
+
+        self::assertNull($this->provider([$other, $page(1, 210), $page(2, 210, 10)])->findClient('amir_1'), 'none among them all');
+
+        foreach (['a page short of the total' => [$page(1, 450), $page(2, 450, 0)], 'a search that does not page' => [$page(1, 300), $page(1, 300)], 'more than a search reads' => array_map(static fn(int $number): Response => $page($number, 5000), range(1, 5))] as $case => $pages) {
+            $provider = $this->provider([$other, ...$pages]);
+            try {
+                $provider->findClient('amir_1');
+                self::fail("{$case}: no word that the client is gone");
+            } catch (ProviderException $e) {
+                self::assertStringContainsString('matched more clients', $e->getMessage(), $case);
+                self::assertFalse($e->unavailable(), "{$case}: the panel answered");
+            }
+        }
     }
 
     /**

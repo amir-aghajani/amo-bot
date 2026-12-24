@@ -18,6 +18,7 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Emoji\EmojiMap;
+use App\Modules\Telegram\Texts\PremiumText;
 
 /**
  * «💎 ایموجی پرمیوم متن‌ها» (the owner's and an agent's; the panel's card atop «متن‌های ربات»): plain emoji the shop gave a
@@ -55,16 +56,16 @@ final class PremiumTextsScreen extends BaseScreen
     public const GONE = 'این ایموجی دیگر در فهرست نیست';
 
     /** Said of a premium emoji picked that stands for a plain emoji already (an older window, a second tap). */
-    public const ALREADY = 'این ایموجی پرمیوم همین حالا در فهرست است';
+    public const ALREADY = 'این ایموجی پرمیوم از قبل در فهرست است';
 
     /** Said of a premium emoji picked from an older window, taken off the bot's library since. */
     public const NOT_KNOWN = 'این ایموجی پرمیوم دیگر در فهرست ایموجی‌های ربات نیست';
 
     /** Said of a premium emoji taken off an emoji that has none any more (an older window). */
-    public const NOT_SWAPPED = 'این ایموجی همین حالا ایموجی پرمیوم ندارد';
+    public const NOT_SWAPPED = 'این ایموجی دیگر ایموجی پرمیوم ندارد';
 
     /** Said of a plain emoji typed for «ایموجی دیگر» that has a premium emoji already: its page, to change it there. */
-    public const HAS_ONE = 'این ایموجی همین حالا ایموجی پرمیوم دارد؛ از همین صفحه عوضش کنید';
+    public const HAS_ONE = 'این ایموجی از قبل ایموجی پرمیوم دارد؛ از همین صفحه عوضش کنید';
 
     /** The switch's button while the bot was not found able: what it waits for. */
     public const LOCKED = '🔒 روشن کردن، بعد از بررسی موفق';
@@ -82,12 +83,9 @@ final class PremiumTextsScreen extends BaseScreen
 
     private const NAME = 'ایموجی پرمیوم متن‌ها';
 
-    /** The emoji a page of the list (View::CHOICES_MOST), and a row. */
-    private const PER_PAGE = 40;
+    /** The emoji a page of the list, and a row. */
+    private const PER_PAGE = View::CHOICES_MOST;
     private const PER_ROW = 5;
-
-    /** The library's premium emoji a page of the picker, as PremiumEmojisScreen pages them. */
-    private const PICK_PAGE = 24;
 
     public function show(Admin $admin, array $args): View
     {
@@ -105,25 +103,17 @@ final class PremiumTextsScreen extends BaseScreen
             case 'on':
                 return isset($args[0]) ? $this->turn($admin, $args[0] === '1') : $this->show($admin, []);
             case 'e':
-                if (isset($args[1])) {
-                    $admin->remember(self::ID, ['page' => self::page($args, 1)]);
-                }
-
-                return $this->opened($admin, self::tokenAt($args));
             case 'ch':
-                return $this->choose($admin, self::tokenAt($args), self::page($args, 1));
             case 'to':
-                return $this->swap($admin, self::tokenAt($args), self::emojiId($args, 1));
             case 'un':
-                return $this->askUnswap($admin, self::tokenAt($args));
             case 'und':
-                return $this->unswap($admin, self::tokenAt($args));
+                return $this->onEmoji($admin, $action, $args);
             case 'add':
                 return $this->other($admin, self::page($args));
             case 'pk':
-                return $this->picked($admin, self::emojiId($args));
+                return $this->picked($admin, $args[0] ?? '');
             case 'keep':
-                return $this->keep($admin, self::emojiId($args));
+                return $this->keep($admin, $args[0] ?? '');
         }
 
         return $this->show($admin, []);
@@ -131,13 +121,8 @@ final class PremiumTextsScreen extends BaseScreen
 
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
-        $id = self::emojiId($args);
-        if ($action !== 'em' || $id === '') {
-            return $this->show($admin, []);
-        }
-
         // Refused (not one emoji, one the map has): the question again, the API's words over it (AdminHandler).
-        return $this->add($admin, $id, $answer->text());
+        return $action === 'em' && isset($args[0]) ? $this->add($admin, $args[0], $answer->text()) : $this->show($admin, []);
     }
 
     /** An emoji's name in a button's data: the first 8 hex of the md5 of its EmojiMap::key() (❤ and ❤️ one). */
@@ -171,7 +156,7 @@ final class PremiumTextsScreen extends BaseScreen
             'آخرین بررسی' => $ok === null ? null : Fmt::date(Json::text($status, 'checked_at'), true),
             self::NAME => Fmt::onOff($enabled),
             'ایموجی‌های متن‌ها' => Fmt::number(count(array_filter($rows, static fn(array $row): bool => $row['texts'] + $row['menu'] > 0))),
-            'پرمیوم شده' => Fmt::number(count($items)) . ' از ' . Fmt::number($max),
+            'پرمیوم‌شده' => Fmt::number(count($items)) . ' از ' . Fmt::number($max),
         ]);
         if ($ok === false) {
             $view->line('⚠️ ' . self::WHY);
@@ -202,7 +187,7 @@ final class PremiumTextsScreen extends BaseScreen
             )
             ->tiles($here ? Button::to(self::CHECK, self::ID, 'chk') : null, Button::to(PremiumEmojisScreen::TITLE, PremiumEmojisScreen::ID));
 
-        return $view->help('ایموجی‌های معمولی متن‌های ربات، پیش‌فرض یا تغییر یافته، و دکمه‌های شیشه‌ای منوی شروع، پراستفاده‌ترها اول. به هر کدام یک ایموجی پرمیوم بدهید تا در همه متن‌ها با آن فرستاده شود؛ ایموجی اول یک دکمه آیکون آن دکمه می‌شود. متنی که خودش ایموجی پرمیوم دارد همان را نگه می‌دارد. برای ایموجی‌ای که در متن‌ها نیست، «' . self::OTHER . '» را بزنید. ' . self::WHY . ' ایموجی پرمیوم تازه را در «' . PremiumEmojisScreen::TITLE . '» اضافه کنید.')
+        return $view->help('این‌ها ایموجی‌های معمولی متن‌های ربات (پیش‌فرض یا تغییریافته) و دکمه‌های شیشه‌ای منوی شروع هستند، پراستفاده‌ترها اول. به هر کدام یک ایموجی پرمیوم بدهید تا در همه متن‌ها با آن فرستاده شود؛ ایموجی اول یک دکمه آیکون آن دکمه می‌شود. متنی که خودش ایموجی پرمیوم دارد همان را نگه می‌دارد. برای ایموجی‌ای که در متن‌ها نیست، «' . self::OTHER . '» را بزنید. ' . self::WHY . ' ایموجی پرمیوم تازه را در «' . PremiumEmojisScreen::TITLE . '» اضافه کنید.')
             ->refresh(self::ID)
             ->back(TextsScreen::ID);
     }
@@ -222,7 +207,7 @@ final class PremiumTextsScreen extends BaseScreen
 
         $view = View::make('ایموجی ' . $row['emoji'], ...[...self::path(), Fmt::bare(self::TITLE)])->card([
             'استفاده' => self::where($row),
-            'ایموجی پرمیوم' => $id !== null ? self::premium($id, $row['emoji']) : 'ندارد',
+            'ایموجی پرمیوم' => $id !== null ? PremiumEmojisScreen::drawn($id, $row['emoji']) : 'ندارد',
         ]);
         if ($full) {
             $view->note('فهرست پر است: حداکثر ' . Fmt::number(self::most($data)) . ' ایموجی. برای این یکی، ایموجی پرمیوم یکی دیگر را بردارید.');
@@ -285,7 +270,7 @@ final class PremiumTextsScreen extends BaseScreen
     {
         $data = self::read($admin);
         if (Json::on($data, 'enabled') === $on) {
-            $admin->notice(self::NAME . ' همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+            $admin->notice('«' . self::NAME . '» از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
 
             return $this->view($admin, $data);
         }
@@ -296,38 +281,45 @@ final class PremiumTextsScreen extends BaseScreen
     }
 
     /**
-     * Emoji `$token`'s page; gone since (no text carries it, nothing swapped in), said, and the list.
+     * An action on the emoji a button names (token()), the map read as the panel has it now: its page (`e`), the library
+     * for it (`ch`), its premium emoji swapped (`to`), or taken off (`un` asks, `und`). Gone since (no text carries it,
+     * nothing swapped in): said, and the list.
      *
+     * @param list<string> $args
      * @throws ApiRefusal
      */
-    private function opened(Admin $admin, string $token): View
+    private function onEmoji(Admin $admin, string $action, array $args): View
     {
+        if ($action === 'e' && isset($args[1])) {
+            $admin->remember(self::ID, ['page' => self::page($args, 1)]);
+        }
         $data = self::read($admin);
-        $row = self::resolve($data, $token);
+        $row = self::resolve($data, $args[0] ?? '');
         if ($row === null) {
             $admin->notice(self::GONE);
 
             return $this->view($admin, $data);
         }
 
-        return $this->emojiView($admin, $data, $row);
+        return match ($action) {
+            'ch' => $this->choose($admin, $data, $row, self::page($args, 1)),
+            'to' => $this->swap($admin, $data, $row, $args[1] ?? ''),
+            'un' => $this->unswap($admin, $data, $row, null),
+            'und' => $this->unswap($admin, $data, $row, $args),
+            default => $this->emojiView($admin, $data, $row),
+        };
     }
 
     /**
-     * The library to pick emoji `$token`'s premium emoji from, page `$page`; gone, said, and the list; one to add while
-     * the map is full, said, and its page.
+     * The library to pick emoji `$row`'s premium emoji from, page `$page`; one to add while the map is full, said, and its
+     * page.
      *
+     * @param array<string, mixed> $data
+     * @param array{emoji: string, texts: int, menu: int, emoji_id: ?string} $row
      * @throws ApiRefusal
      */
-    private function choose(Admin $admin, string $token, int $page): View
+    private function choose(Admin $admin, array $data, array $row, int $page): View
     {
-        $data = self::read($admin);
-        $row = self::resolve($data, $token);
-        if ($row === null) {
-            $admin->notice(self::GONE);
-
-            return $this->view($admin, $data);
-        }
         if ($row['emoji_id'] === null && count(self::items($data)) >= self::most($data)) {
             $admin->notice(self::full($data));
 
@@ -338,25 +330,20 @@ final class PremiumTextsScreen extends BaseScreen
     }
 
     /**
-     * Premium emoji `$id` swapped in for emoji `$token`: in its item's place, or a new item at the end of the whole list as
-     * the panel has it now; then its page. Gone, unknown to the library since, standing for a plain emoji already, or
-     * one more than the map takes: said.
+     * Premium emoji `$id` swapped in for emoji `$row`: in its item's place, or a new item at the end of the whole list as
+     * the panel has it now; then its page. Unknown to the library since, standing for a plain emoji already, or one more
+     * than the map takes: said.
      *
+     * @param array<string, mixed> $data
+     * @param array{emoji: string, texts: int, menu: int, emoji_id: ?string} $row
      * @throws ApiRefusal
      */
-    private function swap(Admin $admin, string $token, string $id): View
+    private function swap(Admin $admin, array $data, array $row, string $id): View
     {
-        $data = self::read($admin);
-        $row = self::resolve($data, $token);
-        if ($row === null) {
-            $admin->notice(self::GONE);
-
-            return $this->view($admin, $data);
-        }
-        if (self::known($admin, $id) === null) {
+        if (PremiumEmojisScreen::known($admin, $id) === null) {
             $admin->notice(self::NOT_KNOWN);
 
-            return $this->picker($admin, $data, (int) ($admin->state(self::ID)['pick'] ?? 1), $row);
+            return $this->picker($admin, $data, self::pickPage($admin), $row);
         }
         $items = self::items($data);
         $taken = self::find($items, $id);
@@ -365,7 +352,7 @@ final class PremiumTextsScreen extends BaseScreen
 
             return EmojiMap::key($taken['emoji']) === EmojiMap::key($row['emoji'])
                 ? $this->emojiView($admin, $data, $row)
-                : $this->picker($admin, $data, (int) ($admin->state(self::ID)['pick'] ?? 1), $row);
+                : $this->picker($admin, $data, self::pickPage($admin), $row);
         }
         $at = self::at($items, $row['emoji']);
         if ($at !== null) {
@@ -384,19 +371,16 @@ final class PremiumTextsScreen extends BaseScreen
     }
 
     /**
-     * Asked before emoji `$token`'s premium emoji is taken off; gone, or none any more, said.
+     * Emoji `$row`'s premium emoji taken off, asked first: the whole list as the panel has it now, without its item; then
+     * its page, or the list once nothing carries it. None any more: said; another in its place since: asked of that one.
      *
+     * @param array<string, mixed> $data
+     * @param array{emoji: string, texts: int, menu: int, emoji_id: ?string} $row
+     * @param list<string>|null $yes The yes's, about the premium emoji it was asked of; null: asked now
      * @throws ApiRefusal
      */
-    private function askUnswap(Admin $admin, string $token): View
+    private function unswap(Admin $admin, array $data, array $row, ?array $yes): View
     {
-        $data = self::read($admin);
-        $row = self::resolve($data, $token);
-        if ($row === null) {
-            $admin->notice(self::GONE);
-
-            return $this->view($admin, $data);
-        }
         $items = self::items($data);
         $at = self::at($items, $row['emoji']);
         if ($at === null) {
@@ -404,36 +388,15 @@ final class PremiumTextsScreen extends BaseScreen
 
             return $this->emojiView($admin, $data, $row);
         }
+        if ($yes === null || !$admin->stillAbout($yes, $items[$at]['emoji_id'])) {
+            $token = self::token($row['emoji']);
 
-        return $admin->confirm(
-            'ایموجی پرمیوم این ایموجی برداشته شود؟',
-            Button::to(Words::yes('برداشته شود', '🗑'), self::ID, 'und', $token),
-            Button::to(Words::CANCEL, self::ID, 'e', $token),
-            Fmt::e($row['emoji']) . ' ← ' . self::premium($items[$at]['emoji_id'], $row['emoji']) . ': از این به بعد متن‌ها همان ' . Fmt::e($row['emoji']) . ' معمولی را دارند. خود ایموجی پرمیوم در «' . PremiumEmojisScreen::TITLE . '» می‌ماند.',
-        );
-    }
-
-    /**
-     * Emoji `$token`'s premium emoji taken off: the whole list as the panel has it now, without its item; then its page,
-     * or the list once nothing carries it. Gone, or none any more, said.
-     *
-     * @throws ApiRefusal
-     */
-    private function unswap(Admin $admin, string $token): View
-    {
-        $data = self::read($admin);
-        $row = self::resolve($data, $token);
-        if ($row === null) {
-            $admin->notice(self::GONE);
-
-            return $this->view($admin, $data);
-        }
-        $items = self::items($data);
-        $at = self::at($items, $row['emoji']);
-        if ($at === null) {
-            $admin->notice(self::NOT_SWAPPED);
-
-            return $this->emojiView($admin, $data, $row);
+            return $admin->confirm(
+                'ایموجی پرمیوم این ایموجی برداشته شود؟',
+                Button::to(Words::yes('برداشته شود', '🗑'), self::ID, 'und', $token)->about($items[$at]['emoji_id']),
+                Button::to(Words::CANCEL, self::ID, 'e', $token),
+                Fmt::e($row['emoji']) . ' ← ' . PremiumEmojisScreen::drawn($items[$at]['emoji_id'], $row['emoji']) . ': از این به بعد متن‌ها همان ' . Fmt::e($row['emoji']) . ' معمولی را دارند. خود ایموجی پرمیوم در «' . PremiumEmojisScreen::TITLE . '» می‌ماند.',
+            );
         }
         array_splice($items, $at, 1);
         $data = self::save($admin, $items);
@@ -471,11 +434,11 @@ final class PremiumTextsScreen extends BaseScreen
     private function picker(Admin $admin, array $data, int $page, ?array $row = null): View
     {
         $mapped = array_column(self::items($data), 'emoji_id');
-        $library = self::library($admin);
+        $library = PremiumEmojisScreen::library($admin);
         $free = array_values(array_filter($library, static fn(array $emoji): bool => !in_array($emoji['id'], $mapped, true)));
-        [$shown, $page, $pages] = View::slice($free, $page, self::PICK_PAGE);
+        [$shown, $page, $pages] = View::slice($free, $page, PremiumEmojisScreen::PER_PAGE);
         $admin->remember(self::ID, ['pick' => $page]);
-        $first = ($page - 1) * self::PICK_PAGE + 1;
+        $first = ($page - 1) * PremiumEmojisScreen::PER_PAGE + 1;
         $token = $row === null ? null : self::token($row['emoji']);
         $back = $token === null ? [self::ID, Nav::SHOW] : [self::ID, 'e', $token];
 
@@ -483,7 +446,7 @@ final class PremiumTextsScreen extends BaseScreen
         if ($row !== null) {
             $view->card([
                 'ایموجی' => Fmt::e($row['emoji']),
-                'ایموجی پرمیوم فعلی' => $row['emoji_id'] === null ? null : self::premium($row['emoji_id'], $row['emoji']),
+                'ایموجی پرمیوم فعلی' => $row['emoji_id'] === null ? null : PremiumEmojisScreen::drawn($row['emoji_id'], $row['emoji']),
             ]);
         }
         if ($free === []) {
@@ -500,8 +463,11 @@ final class PremiumTextsScreen extends BaseScreen
         }
 
         $drawn = [];
+        $buttons = [];
         foreach ($shown as $n => $emoji) {
-            $drawn[] = Fmt::number($first + $n) . ' ' . self::premium($emoji['id'], $emoji['emoji']);
+            $label = Fmt::number($first + $n) . ' ';
+            $drawn[] = $label . PremiumEmojisScreen::drawn($emoji['id'], $emoji['emoji']);
+            $buttons[] = $token === null ? Button::to($label . $emoji['emoji'], self::ID, 'pk', $emoji['id']) : Button::to($label . $emoji['emoji'], self::ID, 'to', $token, $emoji['id']);
         }
         $view->total(count($free), 'ایموجی پرمیوم')
             ->line()
@@ -509,11 +475,6 @@ final class PremiumTextsScreen extends BaseScreen
             ->note($row === null
                 ? 'یکی را انتخاب کنید؛ بعد پرسیده می‌شود در متن‌ها جای کدام ایموجی معمولی بنشیند.'
                 : 'یکی را انتخاب کنید تا در متن‌ها جای ' . Fmt::e($row['emoji']) . ' بنشیند.');
-        $buttons = [];
-        foreach ($shown as $n => $emoji) {
-            $label = Fmt::plain(Fmt::number($first + $n)) . ' ' . $emoji['emoji'];
-            $buttons[] = $token === null ? Button::to($label, self::ID, 'pk', $emoji['id']) : Button::to($label, self::ID, 'to', $token, $emoji['id']);
-        }
 
         return $view->grid(4, ...$buttons)
             ->pager($page, $pages, self::ID, ...($token === null ? ['add'] : ['ch', $token]))
@@ -528,11 +489,11 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private function picked(Admin $admin, string $id): View
     {
-        $emoji = self::known($admin, $id);
+        $emoji = PremiumEmojisScreen::known($admin, $id);
         if ($emoji === null) {
             $admin->notice(self::NOT_KNOWN);
 
-            return $this->other($admin, (int) ($admin->state(self::ID)['pick'] ?? 1));
+            return $this->other($admin, self::pickPage($admin));
         }
         $data = self::read($admin);
         if (self::find(self::items($data), $id) !== null) {
@@ -552,11 +513,11 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private function keep(Admin $admin, string $id): View
     {
-        $emoji = self::known($admin, $id);
+        $emoji = PremiumEmojisScreen::known($admin, $id);
         if ($emoji === null) {
             $admin->notice(self::NOT_KNOWN);
 
-            return $this->other($admin, (int) ($admin->state(self::ID)['pick'] ?? 1));
+            return $this->other($admin, self::pickPage($admin));
         }
 
         try {
@@ -576,7 +537,7 @@ final class PremiumTextsScreen extends BaseScreen
             self::ID,
             'em',
             [$id],
-            'ایموجی پرمیوم ' . self::premium($id, $emoji) . ' در متن‌ها جای کدام ایموجی معمولی بنشیند؟ یک ایموجی بفرستید، یا همین ' . Fmt::e($emoji) . ' بماند.',
+            'ایموجی پرمیوم ' . PremiumEmojisScreen::drawn($id, $emoji) . ' در متن‌ها جای کدام ایموجی معمولی بنشیند؟ یک ایموجی بفرستید، یا همین ' . Fmt::e($emoji) . ' بماند.',
             Button::to(Words::CANCEL, self::ID),
         ))
             ->current($emoji)
@@ -647,9 +608,7 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private static function save(Admin $admin, array $items): array
     {
-        $list = array_map(static fn(array $item): array => ['emoji' => $item['emoji'], 'emoji_id' => $item['emoji_id']], $items);
-
-        return Json::part($admin->api->put('/bot/premium-texts', ['items' => $list]), 'premium_texts');
+        return Json::part($admin->api->put('/bot/premium-texts', ['items' => $items]), 'premium_texts');
     }
 
     /**
@@ -662,9 +621,9 @@ final class PremiumTextsScreen extends BaseScreen
     {
         $rows = [];
         foreach (Json::rows($data, 'emojis') as $row) {
-            $id = (string) ($row['emoji_id'] ?? '');
+            $id = $row['emoji_id'] ?? null;
             if (is_string($row['emoji'] ?? null) && $row['emoji'] !== '') {
-                $rows[] = ['emoji' => $row['emoji'], 'texts' => (int) ($row['texts'] ?? 0), 'menu' => (int) ($row['menu'] ?? 0), 'emoji_id' => preg_match('/^\d{1,20}$/', $id) === 1 ? $id : null];
+                $rows[] = ['emoji' => $row['emoji'], 'texts' => (int) ($row['texts'] ?? 0), 'menu' => (int) ($row['menu'] ?? 0), 'emoji_id' => PremiumText::isId($id) ? $id : null];
             }
         }
 
@@ -679,9 +638,6 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private static function resolve(array $data, string $token): ?array
     {
-        if ($token === '') {
-            return null;
-        }
         foreach (self::rows($data) as $row) {
             if (self::token($row['emoji']) === $token) {
                 return $row;
@@ -706,8 +662,8 @@ final class PremiumTextsScreen extends BaseScreen
     {
         $items = [];
         foreach (Json::rows($data, 'items') as $item) {
-            $id = (string) ($item['emoji_id'] ?? '');
-            if (preg_match('/^\d{1,20}$/', $id) === 1 && is_string($item['emoji'] ?? null)) {
+            $id = $item['emoji_id'] ?? null;
+            if (PremiumText::isId($id) && is_string($item['emoji'] ?? null)) {
                 $items[] = ['emoji' => $item['emoji'], 'emoji_id' => $id];
             }
         }
@@ -724,7 +680,7 @@ final class PremiumTextsScreen extends BaseScreen
     private static function find(array $items, string $id): ?array
     {
         foreach ($items as $item) {
-            if ($id !== '' && $item['emoji_id'] === $id) {
+            if ($item['emoji_id'] === $id) {
                 return $item;
             }
         }
@@ -748,39 +704,10 @@ final class PremiumTextsScreen extends BaseScreen
         return null;
     }
 
-    /**
-     * The premium emoji the bot knows, latest first (GET /bot/custom-emojis).
-     *
-     * @return list<array{id: string, emoji: string}>
-     * @throws ApiRefusal
-     */
-    private static function library(Admin $admin): array
+    /** The page of the library last shown to pick from. */
+    private static function pickPage(Admin $admin): int
     {
-        $library = [];
-        foreach (Json::rows($admin->api->get('/bot/custom-emojis'), 'emojis') as $emoji) {
-            $id = (string) ($emoji['id'] ?? '');
-            if (preg_match('/^\d{1,20}$/', $id) === 1) {
-                $library[] = ['id' => $id, 'emoji' => (string) ($emoji['emoji'] ?? '')];
-            }
-        }
-
-        return $library;
-    }
-
-    /**
-     * The plain emoji of premium emoji `$id` in the bot's library; null when it is not there.
-     *
-     * @throws ApiRefusal
-     */
-    private static function known(Admin $admin, string $id): ?string
-    {
-        foreach ($id === '' ? [] : self::library($admin) as $emoji) {
-            if ($emoji['id'] === $id) {
-                return $emoji['emoji'];
-            }
-        }
-
-        return null;
+        return (int) ($admin->state(self::ID)['pick'] ?? 1);
     }
 
     /**
@@ -790,7 +717,7 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private static function most(array $data): int
     {
-        return max(1, (int) ($data['max'] ?? 100));
+        return max(1, (int) ($data['max'] ?? EmojiMap::MAX));
     }
 
     /**
@@ -800,7 +727,7 @@ final class PremiumTextsScreen extends BaseScreen
      */
     private static function full(array $data): string
     {
-        return 'فهرست پر است: حداکثر ' . Fmt::plain(Fmt::number(self::most($data))) . ' ایموجی';
+        return 'فهرست پر است: حداکثر ' . Fmt::number(self::most($data)) . ' ایموجی';
     }
 
     /**
@@ -816,32 +743,6 @@ final class PremiumTextsScreen extends BaseScreen
         ]);
 
         return $places === [] ? 'فعلا در هیچ متنی نیست' : 'در ' . implode(' و ', $places);
-    }
-
-    /** Premium emoji `$id` drawn as itself, `$emoji` where Telegram draws it plain. */
-    private static function premium(string $id, string $emoji): string
-    {
-        return '<tg-emoji emoji-id="' . $id . '">' . Fmt::e($emoji) . '</tg-emoji>';
-    }
-
-    /**
-     * The argument at `$index` as a premium emoji's id (digits); '' for none.
-     *
-     * @param list<string> $args
-     */
-    private static function emojiId(array $args, int $index = 0): string
-    {
-        return preg_match('/^\d{1,20}$/', $args[$index] ?? '') === 1 ? (string) $args[$index] : '';
-    }
-
-    /**
-     * The argument at `$index` as an emoji's token (token()); '' for none.
-     *
-     * @param list<string> $args
-     */
-    private static function tokenAt(array $args, int $index = 0): string
-    {
-        return preg_match('/^[0-9a-f]{8}$/', $args[$index] ?? '') === 1 ? (string) $args[$index] : '';
     }
 
     /** @return list<string> «مدیریت › ربات › متن‌های ربات». */

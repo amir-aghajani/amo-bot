@@ -66,7 +66,7 @@ final class AgentAuth implements PanelAuth
     {
         $this->throttle->check(self::WAY, $request);
 
-        $principal = $this->attemptCode(Input::text($input, 'code'), Input::truthy($input['replace'] ?? false));
+        $principal = $this->attemptCode(Input::text($input, 'code'), Input::switch($input, 'replace', false));
         if ($principal === null) {
             $this->throttle->failed(self::WAY, $request);
 
@@ -106,7 +106,8 @@ final class AgentAuth implements PanelAuth
 
     /**
      * Sign the agent's other browsers out: raise the bot's `panel_epoch` (a compare-and-swap — of two at once, the first
-     * ends the other) and hold this session under the new one.
+     * ends the other) and hold this session under the new one. A login link not opened yet ends with them, or whoever
+     * holds it would be back in.
      *
      * @throws SignInRefusedException 401: this session was ended meanwhile
      */
@@ -114,7 +115,7 @@ final class AgentAuth implements PanelAuth
     {
         $bot = $principal->shop;
         $epoch = $bot->panel_epoch + 1;
-        if (Bot::query()->whereKey($bot->id)->where('panel_epoch', $bot->panel_epoch)->update(['panel_epoch' => $epoch]) !== 1) {
+        if (Bot::query()->whereKey($bot->id)->where('panel_epoch', $bot->panel_epoch)->update(['panel_epoch' => $epoch, 'login_code' => null, 'login_code_expires_at' => null]) !== 1) {
             throw SignInRefusedException::signedOut();
         }
         $bot->forceFill(['panel_epoch' => $epoch])->syncOriginalAttribute('panel_epoch');
@@ -147,8 +148,11 @@ final class AgentAuth implements PanelAuth
         $this->session->set(self::KEY, ['bot' => $bot->id, 'agent' => $bot->user_id, 'epoch' => $epoch]);
     }
 
-    /** An agent's bot whose agent still has an agency. */
-    private static function open(Bot $bot): bool
+    /**
+     * An agent's bot whose agent still has an agency: one ended manages nothing, from the panel or the bot's private chat
+     * (Telegram\Admin\AdminSeats).
+     */
+    public static function open(Bot $bot): bool
     {
         return !$bot->isMain() && $bot->status() === BotStatus::Active;
     }

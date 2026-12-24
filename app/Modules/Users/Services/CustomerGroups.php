@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Users\Services;
 
 use App\Core\Database\Ledger;
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
 use App\Core\Database\UniqueName;
 use App\Core\Exceptions\ValidationException;
@@ -17,6 +18,7 @@ use App\Modules\Users\Models\CustomerGroup;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -86,9 +88,10 @@ final class CustomerGroups
      * «زیرمجموعه‌ها هم عضو شوند» switched on takes in every member's referrals at once, down the chain, in the same
      * transaction as the save (referralsJoin()); switched off, or on already, it takes in no one. The members are read
      * as they stand once the group's row is written (a locking read): one put in it at that moment either came first, and
-     * is read, or waits for the save and finds the switch on (assign(), join()).
+     * is read, or waits for the save and finds the switch on (assign(), join()). Tried again on a deadlock
+     * (Ledger::ATTEMPTS), as assign() and join() are: the locking reads of members and referrals may find none.
      *
-     * @param array<string, mixed> $input {name, agent_pricing?, with_referrals?}
+     * @param array<string, mixed> $input {name, agent_pricing?, with_referrals?}, saved on the group as it was opened (OpenedRow)
      * @param int|null $brought Set to how many customers the save brought in through the referrals (0 but switching on)
      * @param-out int $brought
      * @throws ActorRefusedException 403 from the website, «همکار» switched on with an admin in the group; from anywhere,
@@ -98,38 +101,38 @@ final class CustomerGroups
     public function update(CustomerGroup $group, Actor $actor, array $input, ?int &$brought = null): CustomerGroup
     {
         $brought = 0;
-        $fields = self::validate($input, $group);
-        if ($actor->isStaff() && $fields['agent_pricing'] && !$group->agent_pricing && $group->users()->where('role', UserRole::Admin)->exists()) {
-            throw ActorRefusedException::adminInGroup($group->name);
-        }
-        if ($actor->userId !== null && $fields['agent_pricing'] && !$group->agent_pricing && $group->users()->whereKey($actor->userId)->exists()) {
-            throw ActorRefusedException::ownPrices();
-        }
-        $switchedOn = $fields['with_referrals'] && !$group->with_referrals;
-        $this->db->transaction(function () use ($group, $actor, $fields, $switchedOn, &$brought): void {
+        $save = function () use ($group, $actor, $input, &$brought): void {
+            $fields = self::validate($input, $group);
+            if ($fields['agent_pricing'] && !$group->agent_pricing) {
+                if ($actor->isStaff() && $group->users()->where('role', UserRole::Admin)->exists()) {
+                    throw ActorRefusedException::adminInGroup($group->name);
+                }
+                if ($actor->userId !== null && $group->users()->whereKey($actor->userId)->exists()) {
+                    throw ActorRefusedException::ownPrices();
+                }
+            }
+            $switchedOn = $fields['with_referrals'] && !$group->with_referrals;
             UniqueName::save($group->fill($fields), self::TAKEN);
             if ($switchedOn) {
                 $members = array_map(intval(...), $this->db->table('customer_group_user')->where('customer_group_id', $group->id)->sharedLock()->pluck('user_id')->all());
                 $brought = $this->referralsJoin($members, [$group->id], $actor);
             }
-        });
+        };
+        // OpenedRow reads the group anew each try: the model of a try taken back would hold nothing left to save.
+        $this->db->transaction(static fn() => OpenedRow::save($group, $input, $save), Ledger::ATTEMPTS);
 
         return $group->loadCount('users');
     }
 
     /**
      * Deletes the group, its customers taken out of it and its cashback rules with it (the foreign key's cascade) —
-     * refused while a card-to-card card is shown to it alone: with
-     * no group left, the card would be shown to everyone (PaymentCard::groups(): none, everyone). A switched-off card
-     * counts too: switched on again, it would be everyone's. The cards of its cards' methods are locked first, method by
-     * method, each method's as every locker of them reads them (by sort, then id: PaymentMethod::cards(), PaymentCards::
-     * pick(), PaymentMethods::update()) — rows lock as they are read, so the same statement locks them in the same order
-     * —, then the group's row — the order of a card's form, which locks its method's cards before it reads their groups
-     * under a shared lock (PaymentCards::keep()) —, and the cards' groups are then read as they stand (locking reads,
-     * never the transaction's first picture): a card's form saving this group at the same moment either came first, and
-     * its card is counted, or waits, and finds the group gone; of two groups a card is shown to deleted at the same
-     * moment, the second waits for the first, and finds the card shown to it alone. Database work only: tried again on a
-     * deadlock (Ledger::ATTEMPTS).
+     * refused while a card-to-card card, switched off or not, is shown to it alone: with no group left, the card would be
+     * shown to everyone (PaymentCard::groups()).
+     *
+     * The cards of its cards' methods are locked first, by sort and id as every locker of them reads them, then the
+     * group's row — a card form's order (PaymentCards::keep()) —, and the cards' groups are then read as they stand: a
+     * form saving this group at the same moment came first, and its card is counted, or waits, and finds the group gone;
+     * of a card's two groups deleted at once, the second finds the card shown to it alone. Tried again on a deadlock.
      *
      * @throws ValidationException 422 on `cards`, naming them
      */
@@ -199,7 +202,7 @@ final class CustomerGroups
             }
             $taking = array_values(array_map(static fn(CustomerGroup $group): int => $group->id, array_filter($groups, static fn(CustomerGroup $group): bool => $group->with_referrals)));
             $this->referralsJoin([$user->id], $taking, $actor);
-        });
+        }, Ledger::ATTEMPTS);
         $user->unsetRelation('groups');
 
         return $ids;
@@ -234,7 +237,7 @@ final class CustomerGroups
             if ($now->with_referrals) {
                 $this->referralsJoin([$user->id], [$group->id], $actor);
             }
-        });
+        }, Ledger::ATTEMPTS);
 
         return self::groupsOf($user);
     }
@@ -274,6 +277,7 @@ final class CustomerGroups
     {
         $group = CustomerGroup::query()->find($groupId) ?? throw ValidationException::on('group_ids', self::GONE);
         $user->groups()->detach($group->id);
+        $user->unsetRelation('groups');
 
         return self::groupsOf($user);
     }
@@ -301,6 +305,7 @@ final class CustomerGroups
             'sort' => $group->sort,
             'counts' => ['users' => (int) $group->users_count],
             'created_at' => $group->created_at?->toIso8601String(),
+            'updated_at' => $group->updated_at?->toIso8601String(),
         ];
     }
 
@@ -322,7 +327,7 @@ final class CustomerGroups
         $errors = [];
         $name = Input::text($input, 'name');
         $message = match (true) {
-            $name === '' => 'نام گروه را وارد کنید؛ مثلا «VIP» یا «همکاران».',
+            Text::blank($name) => 'نام گروه را وارد کنید؛ مثلا «VIP» یا «همکاران».',
             mb_strlen($name) > self::NAME_MAX => Validation::tooLong('نام گروه', self::NAME_MAX),
             UniqueName::taken($group, $name) => self::TAKEN,
             default => null,

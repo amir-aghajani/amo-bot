@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace App\Core\Http;
 
+use App\Core\Database\Refused;
+use App\Core\Database\Unreachable;
 use App\Core\Exceptions\DomainRuleException;
+use App\Core\Exceptions\RequestCrossedException;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Logging\Redact;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -21,7 +25,8 @@ use Slim\Interfaces\CallableResolverInterface;
 /**
  * Turns every failure into the one JSON error shape (Json::error()). A DomainRuleException is answered with its own
  * status, message and field errors (a 429 with `Retry-After`); a missing row (findOrFail) is a 404; a database that
- * cannot be reached — down, out of reach, or refusing config.php's credentials — is a 503 that says so; anything else
+ * cannot be reached — down, out of reach, or refusing config.php's credentials — is a 503 that says so; a deadlock that
+ * outlived its tries is a 409 to ask again, and a row saved with one deleted meanwhile a 422 (Refused); anything else
  * is the generic 500. A failure is logged once under the request's id, with its trace (not a database out of reach:
  * where it failed says nothing) — and shown in a `debug` block only with APP_DEBUG, to a request from this machine.
  */
@@ -29,6 +34,9 @@ final class ErrorHandler extends SlimErrorHandler
 {
     /** A row the request names that does not exist, or is another shop's. */
     public const NOT_FOUND = 'مورد درخواستی پیدا نشد؛ ممکن است حذف شده باشد.';
+
+    /** Something the request was to be saved with was deleted as it was being saved (a plan being ordered, or given). */
+    public const GONE = 'چیزی که انتخاب کرده بودید همین حالا حذف شد؛ صفحه را تازه کنید و دوباره انتخاب کنید.';
 
     /** The frames of a trace a debug block shows at most. */
     public const DEBUG_FRAMES = 20;
@@ -60,7 +68,11 @@ final class ErrorHandler extends SlimErrorHandler
             $this->exception instanceof DomainRuleException => $this->exception->status(),
             $this->exception instanceof ModelNotFoundException => 404,
             self::databaseUnreachable($this->exception) => 503,
-            default => parent::determineStatusCode(),
+            Refused::crossed($this->exception) => 409,
+            Refused::orphaned($this->exception) => 422,
+            // Not the parent's, which answers any OPTIONS with a 200, whatever failed.
+            $this->exception instanceof HttpException => $this->exception->getCode(),
+            default => 500,
         };
     }
 
@@ -87,10 +99,12 @@ final class ErrorHandler extends SlimErrorHandler
             $exception instanceof DomainRuleException => [$exception->getMessage(), $exception->errors()],
             $exception instanceof ModelNotFoundException => [self::NOT_FOUND, []],
             self::databaseUnreachable($exception) => [self::DATABASE_UNREACHABLE, []],
+            Refused::crossed($exception) => [RequestCrossedException::MESSAGE, []],
+            Refused::orphaned($exception) => [self::GONE, []],
             default => [self::MESSAGES[$this->statusCode] ?? self::MESSAGES[500], []],
         };
 
-        $response = Json::error($this->responseFactory->createResponse($this->statusCode), $message, $this->statusCode, $errors, $this->debug());
+        $response = Json::error($this->responseFactory->createResponse($this->statusCode), $message, $this->statusCode, $errors, $this->debug(), $exception instanceof SettingsChangedException ? $exception->now : null);
 
         // A refusal to try again yet says for how long, and a wrong method which the address takes, as a client reads them.
         return match (true) {
@@ -136,20 +150,15 @@ final class ErrorHandler extends SlimErrorHandler
     }
 
     /**
-     * Whether the database could not be reached: no connection made (PDO's connect error, "SQLSTATE[HY000] [2002] …" —
-     * down, out of reach, refusing the user or database config.php names, or out of connections) or one lost
-     * (LostConnectionDetector's words). Read off the driver's own words, never the statement and values a QueryException
-     * adds to them.
+     * Whether the database could not be reached: no connection made (Unreachable) or one lost (LostConnectionDetector's
+     * words) — read off the driver's own words, never the statement and values a QueryException adds to them.
      */
     private static function databaseUnreachable(\Throwable $exception): bool
     {
         $driver = $exception instanceof QueryException ? $exception->getPrevious() : $exception;
-        if (!$driver instanceof \PDOException) {
-            return false;
-        }
 
-        return preg_match('/^SQLSTATE\[\w{5}\] \[\d+\]/', $driver->getMessage()) === 1
-            || (new LostConnectionDetector())->causedByLostConnection($driver);
+        return Unreachable::is($exception)
+            || ($driver instanceof \PDOException && (new LostConnectionDetector())->causedByLostConnection($driver));
     }
 
     /** A class's name without the file path PHP appends to an anonymous class's. */

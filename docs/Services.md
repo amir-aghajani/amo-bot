@@ -4,10 +4,12 @@
 
 «فروش › اشتراک‌ها», in both panels: the customers' services. A service is one client on a server's panel; the customer
 adds its subscription link to their app, or its configs, each on its own, or signs in with its username and password —
-whichever its server delivers ([what customers get](Servers.md#what-customers-get)). The shop keeps a copy of each
-service's numbers, and the panel is the truth: about every 15 minutes by default the running services are read from
-their panels — counters, quota, end, link, a username and password where the panel gives them; the configs only when
-the service is opened —, and a service whose time or traffic ran out there ends here too.
+whichever its server delivers ([what customers get](Servers.md#what-customers-get)) —, and from a link they may open the
+configs inside it one by one ([the configs inside the link](Servers.md#the-configs-inside-the-link)). The shop keeps a
+copy of each service's numbers, and the panel is the truth: about every 15 minutes by default the running services are
+read from their panels — counters, quota, end, link, a username and password where the panel gives them; the configs
+only when the customer opens the service, or the configs inside its link —, and a service whose time or traffic ran out
+there ends here too.
 
 **The term starts at the first connection**: a new service waits for it — «در انتظار اولین اتصال (n روز)», an hourly
 plan's «(n ساعت)» — and its end is set then. A term is kept in hours (an hourly plan's hours, a daily one's days × 24);
@@ -48,7 +50,8 @@ The link, with «کپی» (a link that no longer works — the client gone from 
 dead; one its server does not hand over, delivering configs alone, is said to be the panel's alone; none kept on a
 server that hands it — its panel gave none yet — is said so, «به‌روزرسانی از پنل» reading it); on a server that delivers
 configs, «کانفیگ‌ها» as last read, each under its name and protocol with its «کپی», and «کپی همه» (none read yet:
-«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read); «نام کاربری و رمز» as last read, each
+«به‌روزرسانی از پنل» reads them; a deleted service's say they were never read) — never the configs inside a link,
+which are the customer's to open; «نام کاربری و رمز» as last read, each
 with its «کپی», on a server that hands them over or for a service that keeps them (one its server does not hand them
 to says so; none read yet: «به‌روزرسانی از پنل» reads them; a deleted service's are shown greyed, no longer working);
 the customer, the plan, the server, the
@@ -75,8 +78,15 @@ service.
 
 A change made on a panel holds the service while it runs: another change of the same service waits a few seconds, then
 is refused («این سرویس همین حالا در حال تغییر است؛ …»). A panel that fails says so — the full diagnosis for you, in
-any shop; a short word for an agent and the shop's admins on its website — and nothing changes. A service deleted elsewhere meanwhile stays on screen
-as it was last read, said to be gone.
+any shop; a short word for an agent and the shop's admins on its website — and nothing changes. A service deleted
+elsewhere meanwhile stays on screen as it was last read, said to be gone.
+
+**A panel that took the request and never answered** is asked what it holds now: when the change is there, it counts as
+done, and the customer is told as ever. When the panel cannot be asked either, nobody can say, and the screen says so —
+«معلوم نیست این کار روی پنل انجام شده باشد؛ چند دقیقه دیگر دوباره امتحان کنید تا وضعیتش مشخص شود.» A switch or a
+delete is safe to press again. So with a customer's «تغییر لینک»: they read that the link «شاید … تغییر کرده باشد» and
+to open the service a few minutes later, where the link it has then is shown; if they stay disconnected,
+«به‌روزرسانی از پنل» here reads it at once.
 
 ### Adding days and traffic
 
@@ -126,7 +136,8 @@ so the customer never keeps two working services.
 - **The old server does not answer**: the batch pauses on a question — «انتقال بدون حذف از سرور قبلی» moves this service
   (and the rest from that server, without asking again) and leaves the old client on its panel until it answers again,
   then it is removed by itself; «لغو انتقال» stops there — what moved stays moved.
-- **The target refuses or fails**: the batch stops, since the next ones would fail the same way.
+- **The target refuses or fails**, or too much was sent to the panels in a minute (an agent's shop): the batch stops,
+  since the next ones would fail the same way; what was not moved stays ticked.
 - **One service's own trouble** (it ended meanwhile, it is busy): the batch goes on; failed ones stay ticked.
 
 While it runs, the dialog's one button is «توقف بعد از این سرویس», and closing the tab asks first. To move every service
@@ -166,10 +177,9 @@ with it on, customers do it themselves in the bot and on the website).
   is cancelled with the transfer — it is no longer theirs to pay for —; one whose online page is still open stays while
   the page takes money, then expires as an unpaid order does — no late asking keeps it —, and money the gateway takes on
   it after that goes to the previous customer's wallet. One whose receipt waits for your review stays, and approved, it
-  is not delivered onto the new customer's service: it fails, its note asking you to give
-  the money back ([refunds](Orders-And-Payments.md#refunds)). So does one paid but not yet sent to the panel as you
-  hand it on. The previous customer is told when such an order fails: the service is no longer theirs, and support
-  settles the payment with them («⚠️ پرداخت سفارش #… ثبت شد، ولی سرویس … پیش از انجام آن به حساب دیگری منتقل شد و دیگر
+  is not delivered onto the new customer's service: it is cancelled, and the money goes to the previous customer's
+  wallet. So does that of one paid but not yet sent to the panel as you hand it on. The previous customer is told: the
+  service is no longer theirs, and what they paid is in their wallet («⚠️ پرداخت سفارش #… ثبت شد، ولی سرویس … پیش از انجام آن به حساب دیگری منتقل شد و دیگر
   سرویس شما نیست؛ …»). While one is being sent to the panel right then, the transfer waits for it: «این سرویس همین حالا
   روی سرور در حال تغییر است؛ چند لحظه بعد دوباره امتحان کنید.» Nor does a refund of what the previous customer bought
   take anything from the new one: it is refused until you take the service back by hand.
@@ -188,9 +198,13 @@ the customer paid for the service's current period is left, by the shop's rule (
 - **«پرداخت دوره فعلی»** — what the counted orders came to, then each of them by number and kind, with its share left
   and what that is worth before the fee: «#12 تمدید: ۴۰٪ از ۱۲۰٬۰۰۰ تومان = ۴۸٬۰۰۰ تومان» (0 when nothing goes back).
   An order counts when it is
-  delivered and not refunded, of this service, placed by its customer since it last changed hands — and, for a service
+  delivered and not refunded — nor a renewal a newer one replaced ([renewals](#renewals)) —, of this service, placed by
+  its customer since it last changed hands — and, for a service
   that ended and was brought back by a renewal or an extra, only since then —, a purchase, a renewal, or extra traffic,
-  time or devices (an order support made by hand for them too, not a gift), each less the cashback it earned. Only
+  time or devices (an order support made by hand for them too, not a gift), each less the cashback it earned and the
+  wallet credit its [gifts](Purchase-Gifts.md#refunds-and-deletes) gave — one paid
+  in another currency counts what its payment was worth, never more than its Toman
+  ([a payment in another currency](Orders-And-Payments.md#a-payment-in-another-currency)). Only
   those since the period the service's limits count from: a renewal that resets the time starts the term afresh, one
   that resets the traffic the traffic's count, an extend renewal neither — so the two may start with different orders;
   extra devices whose period ended are left out.
@@ -199,9 +213,9 @@ the customer paid for the service's current period is left, by the shop's rule (
   them — every paid order of the period, counted or not (a previous owner's, say): as they were
   delivered, but extra days or traffic bought while a renewal waited for the period in use to end come before that
   renewal —, and from what came free — support's «افزایش زمان و حجم», days added on the panel by hand, a grant, a prize,
-  a gift order — last; a purchase's or a renewal's traffic counts as it was delivered, whatever its plan says now.
-  Beside the time, how long the service has left. Unlimited traffic or a service that never ends is not counted
-  («نامحدود؛ حساب نمی‌شود»).
+  a gift order, the days and traffic an order brought as a gift — last; a purchase's or a renewal's traffic counts as it
+  was delivered, whatever its plan says now. Beside the time, how long the service has left. Unlimited traffic or a
+  service that never ends is not counted («نامحدود؛ حساب نمی‌شود»).
 - **«سهم برگشتی»**, **«کارمزد»** and **«مبلغ محاسبه‌شده»** — the share of what was paid that goes back, the rule beside
   it («(کمتر حجم و زمان باقی‌مانده)»): each counted order is worth what is left of what it delivered itself (extra devices, what is
   left of the period they last), by the rule — the time, the traffic, or the less of the two —, so the share may be
@@ -228,6 +242,10 @@ it; the delete's notice tells them («💰 ۵۰٬۰۰۰ تومان بابت با
 - **A service that ended** — its time passed or its traffic used up — gives nothing back, and a refund with its delete
   is refused. **A service with nothing paid** — given free or as a prize, added by its link, brought by an import, or
   bought by whoever had it before — says so too.
+- **The gifts that came with its orders** ([Gifts with a purchase](Purchase-Gifts.md#refunds-and-deletes)) are listed
+  with what becomes of each. Gift days, traffic and devices go with the service. A free service and a discount code stay
+  with the customer. Wallet credit is off the amount already, credit still to be given too, which they get all the same;
+  any other gift not given yet is given no more once money goes back.
 - **The breakdown is checked again**: the delete carries the breakdown it was chosen from (which orders count, what
   each counts, the shop's rule and fee). Should it have changed since — a renewal delivered, a payment of it refunded,
   the rule or the fee changed in the settings —, the delete is
@@ -297,11 +315,89 @@ end and devices are its package's, set by the panel: the copy shows what the pan
 - It is never moved, takes no traffic given, and days given only where its panel adds them. Deleting it — with money
   back by the rule above —, switching it off and on, «تغییر لینک» and handing it to another customer work as anywhere.
 
+### A service paid by the wallet
+
+A service of a «پرداخت به ازای مصرف» plan has no traffic limit and no end: the wallet pays each GB it uses
+([Pay as you go](Pay-As-You-Go.md)). On the list it is marked «مصرفی», and «خاموش» too while it is off for the wallet;
+its tab stays «فعال». Its dialog shows, in place of the traffic and the end, its state in one line, «مصرف تا الان» and what
+of it is not charged yet, «هزینه تا الان», the price per GB, the last charge, when it will be deleted, and «برداشت‌ها».
+
+- **Offered**: «به‌روزرسانی از پنل» (what it reads is counted), «غیرفعال کردن» and «فعال کردن دوباره», «انتقال به سرور
+  دیگر» and «حذف سرویس». «افزایش زمان و حجم» and «انتقال به مشتری دیگر» are not.
+- **«فعال کردن دوباره»** takes your switch-off away; while the wallet cannot pay, the service stays off, and the panel and
+  the customer are told so, with how much to top up.
+- **A move** reads the old server first and charges what it finds, then counts on from the new client. A rescue from a
+  panel that does not answer cannot: what was used since its last reading is not charged.
+- **A delete** reads the panel once more and charges that. It is refused while the panel does not answer, never leaves the
+  client there, and offers no part of the price back.
+
+## Renewals
+
+A customer renews a service in the bot ([Bot guide](Bot-Guide.md#renewing)), the [mini app](Mini-App.md) or on the
+shop's website, and «تمدید خودکار» renews it from the wallet ([below](#what-runs-by-itself)). How a renewal adds its plan
+is the shop's renewal method ([Bot settings](Bot-Settings.md#renewal)); what it counts is the same by every method:
+
+- **The period in use and the one bought, nothing more.** A renewal delivered whose period has not begun yet — a renewal
+  ahead — is replaced by a newer one: its days and traffic are taken off the service, the new renewal is added in their
+  place, and its money stays with the shop (no refund, nothing to the wallet). A service in a 30-day period renewed by
+  30 days has 60; renewed again by 15 before those 30 began, it has 45, not 75. Every method takes the renewals ahead off
+  first, then adds its own.
+- **A service waiting for its first connection**: its first term is the period in use; renewals bought while it waits
+  are ahead, and the next renewal replaces them.
+- **Nothing is replaced unseen.** Before paying, the customer reads what a renewal replaces and that its money does not
+  come back — in the bot, the mini app and on the website —, and the order keeps what they were shown. A renewal paid
+  after another renewal of the service was delivered since its checkout opened (two checkouts open at once) replaces
+  nothing: it is not delivered, its order is cancelled, what paid it goes to the customer's wallet (a free one moves no
+  money) and the customer is told to renew again ([a renewal not
+  delivered](Orders-And-Payments.md#a-renewal-not-delivered)).
+- **Its gifts go with it.** The days, traffic and devices a replaced renewal brought as a gift are taken off with its own
+  ([Gifts with a purchase](Purchase-Gifts.md)).
+- **A gift for renewing early** is said ahead, on the service's screen and in the reminder of its end, while the customer
+  can still reach it: «⏰ اگر تا … تمدید کنید، این هدیه را هم می‌گیرید:»
+  ([an early renewal](Purchase-Gifts.md#an-early-renewal)).
+- **A renewal ahead is shown**: the bot's service screen says from when the next period runs («🔄 این سرویس تمدید شده
+  است؛ دوره بعدی از … شروع می‌شود.»), and so do the mini app's service page and the website, so nobody renews twice by
+  mistake.
+- **A server that sells packages** queues nothing of the shop's: each renewal buys the package again, and nothing is
+  replaced ([above](#a-service-on-a-server-that-sells-packages)).
+- **In an agent's shop** the agent's pool gets back the traffic a replaced renewal drew, less what the customer used of
+  it («بازگشت حجم مصرف‌نشده تمدید جایگزین‌شده · سفارش #…»), and that traffic counts as the pool is weighed for the new
+  renewal.
+- **«آستانه مجاز تمدید»** counts on the period in use — the days to its end, the share of its traffic left
+  ([Bot settings](Bot-Settings.md#renewal)) —: a renewal ahead counts for neither, since the next renewal replaces it.
+- **«تمدید خودکار»** never renews a service that holds a renewal ahead: that would replace a renewal paid for.
+- **Support sees it**: a replaced renewal's order says which order replaced it, and that its money stayed («جایگزین‌شده
+  با: سفارش #… — مبلغش برنگشت»); the newer one, which it replaced («جایگزین: سفارش #…»)
+  ([Orders and payments](Orders-And-Payments.md#orders)).
+  Refunding a replaced renewal gives back its money alone ([refunds](Orders-And-Payments.md#refunds)).
+
+### Renewing on another plan
+
+While «تغییر پلن در تمدید» is on ([Bot settings](Bot-Settings.md#renewal); on by default), a customer may renew a
+service onto another plan of its server, at that plan's renewal price, rather than on its own:
+
+- **Only a plan sold on the same inbounds**: the service keeps its client and inbounds on the panel, so the other plan's
+  entry on its server must take the same inbounds as its own plan's — both «کل سرور», or the same inbounds picked. On a
+  server without inbounds (Hiddify Manager, a «پنل سفارشی») and on one that sells packages, any plan of the server. A
+  plan on other inbounds is another product, and is not offered.
+- **Only a plan switched on and offered in renewals** («فعال» and «در تمدید», [Plans](Plans.md#where-it-is-sold)) — one
+  only renewed among them —, and in an agent's shop one their traffic covers.
+- **The service is on the new plan from then**: its next renewal, «تمدید خودکار» and its extras' prices follow it. Its
+  order says «پلن: A ← B» — A the plan it left, B the plan it renewed onto
+  ([Orders and payments](Orders-And-Payments.md#orders)).
+- **A service whose own plan no longer renews it** («در تمدید» off, or it gives nothing any more) renews only onto
+  another; with none to pick, or with the switch off, it is not renewed, and its customer is told to ask support.
+- **A service without a plan** (added by its link, or built) picks among every plan offered in renewals on its server,
+  whatever its inbounds, switch or not.
+- **A free test never renews** — one brought from another bot with its plan neither.
+- **A refund** of such a renewal puts the plan before back while it is the service's last renewal standing
+  ([refunds](Orders-And-Payments.md#refunds)).
+
 ## Test services
 
 A free test a customer took in the bot ([Test accounts](Test-Accounts.md)) is a service like the others, marked «تست»
 where a service shows its plan — in the list and on the customer's page —; its dialog's «پلن» reads «اکانت تست رایگان».
-It has no plan, so it is never renewed — by the customer or by «تمدید خودکار», which its dialog does not show —, buys no
+It has no plan — one brought from another bot may keep one — and is never renewed — by the customer or by «تمدید خودکار», which its dialog does not show —, buys no
 extra traffic, time or devices, is not reminded of its end, and a server's «افزودن زمان و حجم» and the mass gift pass it
 by. It is never among «رو به انقضا» — here or on the dashboard, whose «اشتراک‌های فعال» leaves it out too — and its end
 is never amber; it still takes room in its server's «ظرفیت».
@@ -318,7 +414,8 @@ A client you made by hand on a panel becomes a customer's service when they send
 ([Services added by their link](Service-Claims.md)). It is a service like the others, kept as its panel had it — its
 client there takes the customer's Telegram id and comment, as a [transferred](#handing-a-service-to-another-customer)
 one does — and filed under «نوع › افزوده‌شده با لینک»; its dialog says when it was added. It has no plan until its
-first renewal, when the customer picks one sold on its server; from then on it renews on that plan. Until then the
+first renewal, when the customer picks one offered in renewals on its server ([Plans](Plans.md#where-it-is-sold)); from
+then on it renews on that plan. Until then the
 dialog's «پلن» reads «بدون پلن» and says the customer picks one when renewing. (A plan a service names cannot be
 deleted, only switched off: [Plans](Plans.md).)
 
@@ -350,7 +447,7 @@ Working an agent's shop — the agent in their panel, or you with their shop ope
   «…» در دسترس است؛ …»): a client left on a working panel would be a second service nobody paid for. A client the shop
   leaves on a panel stays there until you delete it on the panel yourself.
 - **60 panel operations a minute** — reads, extensions, switches, each moved service, deletes — then a short wait
-  («درخواست زیادی به پنل سرورها فرستاده‌اید؛ …»); a longer move batch marks the rest failed. Your own work in the main
+  («درخواست‌های زیادی به پنل سرورها فرستاده‌اید؛ …»); a longer move batch marks the rest failed. Your own work in the main
   shop has no such limit.
 - **Traffic added** comes out of the agent's pool ([above](#adding-days-and-traffic)); a deleted service gives none back.
 - A panel's failure reads to the agent as a short word; you still read the diagnosis.
@@ -373,10 +470,12 @@ How often each of these runs is a default: you set it in
   changed there by hand: traffic, end, and on 3X-UI the device limit, which the next extra then builds on (a renewal
   brings its plan's) — and a username and password where the panel gives them; a panel whose last contact failed is left
   alone ten minutes ([Servers](Servers.md#health)).
-- **Renewal** — the customer renews a service on its own plan at its price today, in the bot or on the website, an ended
-  one too — a running one, once it nears its end if the shop holds it back till then («آستانه مجاز تمدید»; a service
-  that never ends has no end to near, so only a traffic percent can hold it back) —, by one of
-  the shop's renewal methods: the days left carried over and the traffic left by the shop's rule («تمدید پلن فعلی»), the
+- **Renewal** — the customer renews a service on its own plan — or onto another of its server
+  ([another plan](#renewing-on-another-plan)) — at its price today, in the bot or on the website, an ended
+  one too — a running one, once its period in use nears its end if the shop holds it back till then («آستانه مجاز
+  تمدید»; a service that never ends has no end to near, so only a traffic percent can hold it back) —, replacing a
+  renewal ahead of it ([renewals](#renewals)), by one of
+  the shop's renewal methods: the days left carried over and the traffic left by the shop's rule («افزایش روز و حجم»), the
   traffic counted afresh («ریست حجم + افزایش روز»), or the term started again with the traffic carried («ریست زمان +
   انتقال حجم») ([Bot settings](Bot-Settings.md#renewal)). Each brings its plan's device limit, the extra devices bought
   for the period before gone with it ([Plans](Plans.md#devices-and-renewals)). On a server that sells packages, the
@@ -390,15 +489,23 @@ How often each of these runs is a default: you set it in
   told once a window and tried again until it can pay. Not on a plan whose term is shorter than those days — an hourly
   plan's: a renewal adds the plan's term, and a shorter one would leave the service due again at once —, and never for
   a service without a plan (added by its link, or built: [Custom services](Custom-Services.md#renewing-a-built-service))
-  until a renewal on a plan gives it one. A service bought
+  until a renewal on a plan gives it one; nor on a plan taken out of renewals («در تمدید» off: its customer is reminded
+  of the end instead, [Plans](Plans.md#where-it-is-sold)), nor for a service that holds a renewal ahead
+  ([renewals](#renewals)), nor — while it lasts — on a plan priced in a currency whose rate is not usable: nothing is
+  charged, the switch is not offered meanwhile, and its customer is reminded of the end instead; renewed once the rate is
+  back, if still due ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)). A service bought
   at a first-purchase price renews at the plan's price, as any; an agent's or a colleague's at the plan's agent price —
   and only a price within the wallet's least and most amount: one outside them is renewed by hand, its customer reminded
   of its end ([Payment methods](Payment-Methods.md#the-least-and-most-amount)). On a server that sells packages, only
   while its plan's package there still renews it. The service's dialog shows the switch as the customer left it,
   whether it renews then or not.
+- **Pay as you go** — every minute by default, the «پرداخت به ازای مصرف» services of every shop read from their panels and
+  charged to their customers' wallets, then switched off or on again by the balance; and, every 5 minutes, the ended
+  months gathered into their orders and the services off for too long deleted, where the shop asked for that
+  ([Pay as you go](Pay-As-You-Go.md#how-usage-is-charged)).
 - **The next period** — a running service renewed before its end goes on with the paid period: when it ends, the plan's
   device limit takes over and — with the traffic not carried — what is left of the old traffic goes and the new
-  period's begins. The dialog's «دوره بعدی» shows the traffic part; «کاربر هم‌زمان» says from when the plan's device
+  period's begins. A renewal before then replaces the one queued ([renewals](#renewals)). The dialog's «دوره بعدی» shows the traffic part; «کاربر هم‌زمان» says from when the plan's device
   limit holds («از …: ۱ کاربر») while it differs from the one now — also for a renewal whose traffic counted at once.
 - **«یادآوری»** — a service near its end, or near its traffic's end, is told once while it stays there (both off until
   switched on, [Bot settings](Bot-Settings.md#reminders)). A free test never is.

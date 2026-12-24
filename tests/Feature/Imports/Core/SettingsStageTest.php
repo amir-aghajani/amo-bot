@@ -58,10 +58,10 @@ final class SettingsStageTest extends ImportTestCase
         self::assertSame([
             'bot.phone_iran_only' => false, 'bot.phone_on_card' => true, 'bot.phone_on_purchase' => true, 'bot.phone_on_renewal' => false, 'bot.phone_on_test' => true, 'bot.phone_scope' => 'moments',
             'bot.support_contact' => '@shop_support',
-            'custom.days_max' => 60, 'custom.days_min' => 7, 'custom.days_tiers' => [['from' => 1, 'price' => '500.00']], 'custom.servers' => [$server->id],
+            'custom.currency' => 'IRT', 'custom.days_max' => 60, 'custom.days_min' => 7, 'custom.days_tiers' => [['from' => 1, 'price' => '500.00']], 'custom.servers' => [$server->id],
             'custom.traffic_max' => 200, 'custom.traffic_min' => 5, 'custom.traffic_tiers' => [['from' => 1, 'price' => '3000.00']],
             'expired.cleanup_hours' => 48,
-            'extras.enabled' => true, 'extras.time_price' => '1000.00',
+            'extras.currency' => 'IRT', 'extras.enabled' => true, 'extras.time_price' => '1000.00',
             'lottery.exclude_agents' => false, 'lottery.prize' => 'wallet', 'lottery.wallet' => '50000.00', 'lottery.winners' => 2,
             'names.pattern' => 'shop_{random}',
             'referral.first_only' => false, 'referral.rate' => 10, 'referral.renewal_rate' => 0, 'referral.start_referrer' => '5000.00', 'referral.start_when' => 'join',
@@ -159,6 +159,29 @@ final class SettingsStageTest extends ImportTestCase
         self::assertSame(['maxtime', 'maintime'], array_keys($problems), 'the figure past the most, then the one the shop\'s own most (90 days) refuses beside it');
         self::assertStringStartsWith("\u{2068}400\u{2069}: ", (string) $problems['maxtime']);
         self::assertStringStartsWith("\u{2068}100\u{2069}: ", (string) $problems['maintime']);
+    }
+
+    public function testAListsPricesComeOnlyInTheCurrencyTheShopKeepsItIn(): void
+    {
+        $record = static fn(): ImportedSettings => new ImportedSettings('extras', 'extras', ['extras.enabled' => true, 'extras.traffic_price' => '2000', 'extras.traffic_min' => 5, 'extras.currency' => 'IRT'], ['extras.enabled' => 'statusextra', 'extras.traffic_price' => 'priceextravolume', 'extras.traffic_min' => 'mainvolume', 'extras.currency' => 'currency']);
+        // The owner keeps the shop's extras in dollars: its Toman prices would be read as dollars.
+        $this->settings()->set('extras.currency', 'USD');
+
+        $run = $this->write($record());
+
+        self::assertSame(['extras.currency' => 'USD', 'extras.enabled' => true, 'extras.traffic_min' => 5], $this->rows(), 'the price left behind; what is no price comes');
+        self::assertSame(
+            [['priceextravolume', 'refused', 'این قیمت به تومان است و «ارز قیمت» همین بخش در فروشگاه دلار آمریکا است؛ منتقل نشد تا با ارز دیگری خوانده نشود.']],
+            array_map(static fn(array $problem): array => [$problem['source_key'], $problem['reason'], $problem['detail']], $run->problems()),
+        );
+        self::assertSame(['created' => 2, 'linked' => 0, 'skipped' => 2], Run::tally($run->counts())['settings'] ?? null, 'the currency the owner\'s, the price refused');
+
+        // Kept in Toman by the owner: the prices come.
+        Setting::query()->where('key', 'like', 'extras.%')->delete();
+        $this->settings()->refresh();
+        $this->settings()->set('extras.currency', 'IRT');
+        $this->write($record());
+        self::assertSame('2000.00', $this->rows()['extras.traffic_price'] ?? null);
     }
 
     public function testAFieldTheShopHidesIsNotWrittenAndIsSaidSo(): void

@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
-use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Catalog\DTO\PriceTiers;
+use App\Modules\Catalog\Support\Amounts;
+use App\Modules\Rates\Enums\Currency;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Support\Persian;
 
 /**
  * «سرویس دلخواه»'s prices as its settings hold them (the bot settings' `custom_services` group, read from the panel's
  * API): each quantity's tiers — every unit at the rate of the tier the quantity falls into —, the bounds a customer
  * builds within (the least never below the first tier), the amounts offered as buttons, and the price of what a
- * customer builds, the GB's and the days' added (the panel's calculator, Catalog\Services\CustomServices' rule).
+ * customer builds, the GB's and the days' added (the panel's calculator, Catalog\Services\CustomServices' rule). The
+ * tiers' prices are in the builder's «ارز قیمت» (`custom_currency`, Toman at first), kept as decimal text and worked
+ * out with bcmath at its decimals — never a float.
  */
 final class CustomPricing
 {
@@ -22,17 +27,29 @@ final class CustomPricing
     ];
 
     /**
-     * The quantity's tiers, the smallest start first.
+     * The currency the tiers' prices are written in («ارز قیمت»).
      *
      * @param array<string, mixed> $settings
-     * @return list<array{from: int, price: int}>
+     */
+    public static function currency(array $settings): Currency
+    {
+        return Currencies::of($settings['custom_currency'] ?? null);
+    }
+
+    /**
+     * The quantity's tiers, the smallest start first: each its start and its price a unit, as kept (decimal text in the
+     * tiers' currency).
+     *
+     * @param array<string, mixed> $settings
+     * @return list<array{from: int, price: string}>
      */
     public static function tiers(array $settings, string $quantity): array
     {
         $tiers = [];
         foreach ((array) ($settings["custom_{$quantity}_tiers"] ?? []) as $tier) {
-            if (is_array($tier) && is_numeric($tier['from'] ?? null) && is_numeric($tier['price'] ?? null)) {
-                $tiers[] = ['from' => (int) $tier['from'], 'price' => (int) round((float) $tier['price'])];
+            $price = is_array($tier) ? Amounts::kept($tier['price'] ?? null) : null;
+            if (is_array($tier) && is_numeric($tier['from'] ?? null) && $price !== null) {
+                $tiers[] = ['from' => (int) $tier['from'], 'price' => $price];
             }
         }
         usort($tiers, static fn(array $a, array $b): int => $a['from'] <=> $b['from']);
@@ -41,19 +58,19 @@ final class CustomPricing
     }
 
     /**
-     * The tiers as lines: «از ۵۰ گیگابایت: هر گیگابایت ۲٬۵۰۰ تومان».
+     * The tiers as lines: «از ۵۰ گیگابایت: هر گیگابایت ۲٬۵۰۰ تومان» — a price in another currency in Latin («0.03 USDT»).
      *
-     * @param list<array{from: int, price: int}> $tiers
+     * @param list<array{from: int, price: string}> $tiers
      * @return list<string>
      */
-    public static function tierLines(array $tiers, string $quantity): array
+    public static function tierLines(array $tiers, string $quantity, Currency $currency = Currency::IRT): array
     {
         $unit = self::QUANTITIES[$quantity]['unit'];
         if ($tiers === []) {
             return ['بدون پله قیمت، سرویس دلخواه فروخته نمی‌شود.'];
         }
 
-        return array_map(static fn(array $tier): string => '• از ' . Persian::number($tier['from']) . " {$unit}: هر {$unit} " . Fmt::money($tier['price']), $tiers);
+        return array_map(static fn(array $tier): string => '• از ' . Persian::number($tier['from']) . " {$unit}: هر {$unit} " . Currencies::amount($tier['price'], $currency), $tiers);
     }
 
     /**
@@ -96,10 +113,11 @@ final class CustomPricing
     }
 
     /**
-     * The price of `$amount` of the quantity — its tier's rate a unit, and the whole —, or why there is none.
+     * The price of `$amount` of the quantity in the tiers' currency — its tier's rate a unit, and the whole —, or why
+     * there is none.
      *
      * @param array<string, mixed> $settings
-     * @return array{unit: int, total: int}|string
+     * @return array{unit: string, total: string}|string
      */
     public static function quote(array $settings, string $quantity, int $amount): array|string
     {
@@ -109,16 +127,11 @@ final class CustomPricing
             return 'هنوز پله قیمتی ندارد؛ بدون آن فروخته نمی‌شود.';
         }
         [$least, $most] = self::bounds($settings, $quantity);
-        $tier = null;
-        foreach ($tiers as $candidate) {
-            if ($amount >= $candidate['from']) {
-                $tier = $candidate;
-            }
-        }
-        if ($tier === null || $amount < $least || $amount > $most) {
+        $price = (new PriceTiers($tiers))->unitPrice($amount);
+        if ($price === null || $amount < $least || $amount > $most) {
             return 'مشتری بین ' . Persian::number($least) . ' تا ' . Persian::number($most) . " {$unit} می‌سازد.";
         }
 
-        return ['unit' => $tier['price'], 'total' => $tier['price'] * $amount];
+        return ['unit' => $price, 'total' => Amounts::times($price, $amount, self::currency($settings))];
     }
 }

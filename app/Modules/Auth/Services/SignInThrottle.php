@@ -122,10 +122,10 @@ final class SignInThrottle
     private const FAILURES = 'تلاش‌های ناموفق زیاد بود';
 
     /** The wrong codes' refusal, its wait added. */
-    private const CODES_FAILED = 'کد اشتباه زیادی برای این ایمیل وارد شد';
+    private const CODES_FAILED = 'کدهای اشتباه زیادی برای این ایمیل وارد شد';
 
     /** The wrong codes of a mobile number's refusal, its wait added. */
-    private const PHONE_CODES_FAILED = 'کد اشتباه زیادی برای این شماره وارد شد';
+    private const PHONE_CODES_FAILED = 'کدهای اشتباه زیادی برای این شماره وارد شد';
 
     private const HOUR = 3600;
 
@@ -217,8 +217,9 @@ final class SignInThrottle
     /**
      * Count a code emailed to `$address` (a sign-up's, a reset's, or one for an email account `$account` is adding)
      * before it is judged, against the address in its shop and the account, an hour's and a day's. Spent: a 429, no new
-     * code goes to the address until there is room (emailing()), and the day's first refusal runs `$spent`. Counted
-     * whether or not the address has an account, so a refusal gives nothing away.
+     * code goes to the address until there is room (emailing()), and the day's first refusal runs `$spent`. Asked only
+     * while a code waits to be tried (Accounts\Services\EmailSignIn), which one does whether or not the address has an
+     * account: a refusal gives nothing away, and a guess at an address nobody asked a code for costs its owner nothing.
      *
      * @param \Closure(): void $spent
      * @throws TooManyAttemptsException
@@ -246,6 +247,16 @@ final class SignInThrottle
     }
 
     /**
+     * Whether a sign-up already refused may still have its password compared with the waiting one's
+     * (EmailSignIn::register()): ISSUE_MAX a network in the same time, apart from issuing()'s, so a flood of refused
+     * sign-ups costs no hash each.
+     */
+    public function comparing(ServerRequestInterface $request): bool
+    {
+        return $this->limiter->attempt([['compare|' . $this->origin->clientNetwork($request), self::ISSUE_MAX, self::ISSUE_SECONDS]]) === 0;
+    }
+
+    /**
      * Give back what issuing() counted for a captcha token that passed or could not be judged; a refused one keeps it,
      * so a bot's guesses spend its budget and are then refused without asking the provider.
      */
@@ -263,7 +274,7 @@ final class SignInThrottle
      */
     public function verifyingCaptcha(string $website, string $network): void
     {
-        $this->limiter->enforce(self::captchaWindows($website, $network), 'درخواست تایید زیادی فرستاده شد');
+        $this->limiter->enforce(self::captchaWindows($website, $network), 'درخواست‌های تایید زیادی فرستاده شد');
     }
 
     /** Give back the network's count for a token that passed or could not be judged. */
@@ -430,8 +441,8 @@ final class SignInThrottle
 
         return [
             [[["code|{$shop}|{$to}", 1, self::CODE_EVERY_SECONDS]], static fn(int $wait): \Throwable => new TooManyAttemptsException(sprintf('برای این ایمیل همین حالا درخواست شد؛ %s ثانیه دیگر دوباره امتحان کنید.', Persian::digits((string) $wait)), $wait)],
-            [[["email|to|{$to}", self::EMAIL_RECIPIENT_DAILY, self::DAY]], static fn(int $wait): \Throwable => TooManyAttemptsException::wait('امروز ایمیل زیادی برای این آدرس فرستاده شد', $wait)],
-            [$asking, static fn(int $wait): \Throwable => TooManyAttemptsException::wait('ایمیل زیادی درخواست کرده‌اید', $wait)],
+            [[["email|to|{$to}", self::EMAIL_RECIPIENT_DAILY, self::DAY]], static fn(int $wait): \Throwable => TooManyAttemptsException::wait('امروز ایمیل‌های زیادی برای این آدرس فرستاده شد', $wait)],
+            [$asking, static fn(int $wait): \Throwable => TooManyAttemptsException::wait('ایمیل‌های زیادی درخواست کرده‌اید', $wait)],
             [[
                 ["email|shop|hour|{$shop}", self::EMAIL_SHOP_HOURLY, self::HOUR],
                 ["email|shop|day|{$shop}", self::EMAIL_SHOP_DAILY, self::DAY],
@@ -459,8 +470,8 @@ final class SignInThrottle
             [[
                 ["sms|to|hour|{$phone}", self::SMS_NUMBER_HOURLY, self::HOUR],
                 ["sms|to|day|{$phone}", self::SMS_NUMBER_DAILY, self::DAY],
-            ], static fn(int $wait): \Throwable => TooManyAttemptsException::wait('برای این شماره پیامک زیادی فرستاده شد', $wait)],
-            [$asking, static fn(int $wait): \Throwable => TooManyAttemptsException::wait('پیامک زیادی درخواست کرده‌اید', $wait)],
+            ], static fn(int $wait): \Throwable => TooManyAttemptsException::wait('برای این شماره پیامک‌های زیادی فرستاده شد', $wait)],
+            [$asking, static fn(int $wait): \Throwable => TooManyAttemptsException::wait('پیامک‌های زیادی درخواست کرده‌اید', $wait)],
             [[
                 ["sms|shop|hour|{$shop}", self::SMS_SHOP_HOURLY, self::HOUR],
                 ["sms|shop|day|{$shop}", self::SMS_SHOP_DAILY, self::DAY],

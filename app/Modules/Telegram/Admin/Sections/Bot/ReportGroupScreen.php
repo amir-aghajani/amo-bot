@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Settings\Origin;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Reports\ReportGroup;
 
 /**
  * «📋 گروه گزارش‌ها» (the owner's and an agent's; the panel's report group card): not connected, the steps in Telegram and
@@ -24,7 +25,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * goes back there (Origin).
  *
  * Actions: `link` (a new connect link), `other` (the steps, to connect another group), `test`, `check`, `cut` (asks),
- * `cutd`, `v` (the card again, its origin kept).
+ * `cutd` (the group's mark), `v` (the card again, its origin kept).
  */
 final class ReportGroupScreen extends BaseScreen
 {
@@ -53,15 +54,20 @@ final class ReportGroupScreen extends BaseScreen
                 $answer = $admin->api->post('/bot/report-group/test');
                 $queued = (int) ($answer['queued'] ?? 0);
                 $sent = (int) ($answer['sent'] ?? 0);
+                $group = self::group($answer);
+                // What was sent counts the reports that waited before the test too: what is left of it is told by the queue.
+                $left = min($queued, (int) ($group['waiting'] ?? 0));
                 if ($queued === 0) {
                     $admin->alert('همه بخش‌های گزارش خاموش است؛ پیامی فرستاده نشد.');
-                } elseif ($sent === $queued) {
-                    $admin->notice('✅ پیام تست به ' . Fmt::plain(Fmt::number($sent)) . ' تاپیک فرستاده شد');
+                } elseif ($left > 0) {
+                    $admin->alert(Fmt::number($left) . ' پیام تست در صف ارسال ماند.');
+                } elseif ($sent < $queued) {
+                    $admin->alert('تلگرام ' . Fmt::number($queued - $sent) . ' پیام تست را نپذیرفت؛ «🔍 بررسی دوباره» را بزنید.');
                 } else {
-                    $admin->alert(Fmt::plain(Fmt::number($queued - $sent)) . ' پیام تست در صف ارسال ماند.');
+                    $admin->notice('✅ پیام تست به ' . Fmt::number($queued) . ' تاپیک فرستاده شد');
                 }
 
-                return $this->view($admin, self::group($answer), false);
+                return $this->view($admin, $group, false);
             case 'check':
                 $group = self::group($admin->api->post('/bot/report-group/check'));
                 if (is_string($group['problem'] ?? null)) {
@@ -75,13 +81,23 @@ final class ReportGroupScreen extends BaseScreen
                 $group = self::group($admin->api->get('/bot/report-group'));
 
                 return $admin->confirm(
-                    'قطع اتصال گروه گزارش‌ها؟',
-                    Button::to(Words::yes('قطع شود', '✂️'), self::ID, 'cutd'),
+                    'اتصال گروه گزارش‌ها قطع شود؟',
+                    Button::to(Words::yes('قطع شود', '✂️'), self::ID, 'cutd')->about(self::chat($group)),
                     Button::to(Words::CANCEL, self::ID, self::VIEW),
                     (is_string($group['title'] ?? null) ? 'گزارش‌ها دیگر به «' . Fmt::e($group['title']) . '» فرستاده نمی‌شود و گزارش‌هایی که در صف مانده‌اند دور ریخته می‌شوند. ' : '')
                         . 'ربات در گروه می‌ماند و پیام‌های قبلی سر جایشان هستند؛ اگر نمی‌خواهید، ربات را از تلگرام از گروه بیرون کنید.',
                 );
             case 'cutd':
+                $group = self::group($admin->api->get('/bot/report-group'));
+                if (!Json::on($group, 'connected')) {
+                    // Cut already: a second tap, the panel meanwhile.
+                    $admin->notice('گروه گزارش‌ها از قبل وصل نیست.');
+
+                    return $this->view($admin, $group, false);
+                }
+                if (!$admin->stillAbout($args, self::chat($group))) {
+                    return $this->view($admin, $group, false);
+                }
                 $group = self::group($admin->api->delete('/bot/report-group'));
                 $admin->notice('✂️ اتصال گروه گزارش‌ها قطع شد');
 
@@ -179,16 +195,14 @@ final class ReportGroupScreen extends BaseScreen
      */
     private function steps(View $view, array $group, bool $main): void
     {
-        $link = is_array($group['link'] ?? null) ? $group['link'] : null;
+        $link = Json::object($group, 'link');
         // Step 2 names the buttons the card has now: the link to make first, or the one that adds the bot.
         $view->section('🔗 وصل کردن گروه')
             ->line("۱. در تلگرام یک گروه بسازید (یا گروهی خالی که دارید) و از تنظیمات گروه گزینه \u{2068}Topics\u{2069} (تاپیک‌ها) را روشن کنید.")
             ->line(($link === null ? '۲. «🔗 ساخت لینک اتصال» را بزنید؛ بعد با دکمه «➕ افزودن ربات به گروه»' : '۲. با دکمه «➕ افزودن ربات به گروه»') . ' همان گروه را انتخاب کنید؛ ربات با دسترسی «مدیریت تاپیک‌ها» مدیر گروه می‌شود.')
             ->line('۳. ربات تاپیک‌ها را خودش می‌سازد؛ بعد «🔄 تازه‌سازی» را بزنید تا وصل شدن گروه همین‌جا دیده شود.');
         if (($group['bot_username'] ?? null) === null) {
-            $view->line('⚠️ ' . ($main
-                ? "نام کاربری ربات هنوز مشخص نیست: در «تنظیمات پنل»، بخش «ربات تلگرام»، «بررسی توکن» را بزنید و ذخیره کنید (یا \u{2068}Webhook\u{2069} را ثبت کنید) تا نامش از تلگرام گرفته شود؛ بعد لینک اتصال ساخته می‌شود."
-                : 'ربات این فروشگاه هنوز وصل نشده است: توکنش در ربات اصلی از «نمایندگی» ← «ربات من» فرستاده می‌شود؛ بعد لینک اتصال ساخته می‌شود.'));
+            $view->line('⚠️ ' . Fmt::e($main ? ReportGroup::NO_USERNAME : ReportGroup::NO_AGENT_BOT));
         } elseif ($link !== null) {
             $url = is_string($link['url'] ?? null) ? $link['url'] : '';
             $command = is_string($link['command'] ?? null) ? $link['command'] : null;
@@ -202,10 +216,20 @@ final class ReportGroupScreen extends BaseScreen
         } else {
             $view->row(Button::to('🔗 ساخت لینک اتصال', self::ID, 'link')->primary());
         }
-        $attempt = is_array($group['attempt'] ?? null) ? $group['attempt'] : null;
+        $attempt = Json::object($group, 'attempt');
         if ($attempt !== null) {
             $view->line()->line('⛔️ گروه «' . Fmt::e((string) ($attempt['title'] ?? '')) . '» وصل نشد: ' . Fmt::e((string) ($attempt['message'] ?? '')));
         }
+    }
+
+    /**
+     * The connected group's id, for the yes that cuts it; '' for none.
+     *
+     * @param array<string, mixed> $group
+     */
+    private static function chat(array $group): string
+    {
+        return Json::text($group, 'chat_id') ?? '';
     }
 
     /**

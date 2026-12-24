@@ -62,7 +62,7 @@ final class FieldDescriptionTest extends TestCase
             new Numbers('f', 'F', [], label: 'x', min: 1, max: 9, most: 3, spec: $spec),
             new Toggle('g', 'G', true, spec: $spec),
             new Choice('h', 'H', 'on', ['on'], refusal: 'x', spec: new FieldSpec('x', options: ['on' => 'روشن'])),
-            new Secret('i', 'I', '', pattern: '/^.+$/', mismatch: 'x', spec: $spec),
+            new Secret('i', 'I', '', pattern: '/^.+\z/', mismatch: 'x', spec: $spec),
             new EmailAddress('j', 'J', '', label: 'x', spec: $spec),
             new Url('k', 'K', 'https://example.com', label: 'x', refusal: 'x', spec: $spec),
         ];
@@ -84,7 +84,7 @@ final class FieldDescriptionTest extends TestCase
         self::assertSame([5, 120, 'ثانیه', 30], [$timeout->describe()['min'], $timeout->describe()['max'], $timeout->describe()['unit'], $timeout->describe()['default']], "the number's own unit, when its spec names none");
         self::assertSame('شماره', $port->describe()['unit'], "the spec's unit first");
         self::assertSame([1, 1000, 'تومان', [50, 100]], [$presets->describe()['min'], $presets->describe()['max'], $presets->describe()['unit'], $presets->describe()['default']], "each of a list's numbers");
-        self::assertSame([0.0, 1000000.0, '0.00'], [$credit->describe()['min'], $credit->describe()['max'], $credit->describe()['default']]);
+        self::assertSame([0, 1_000_000, '0.00'], [$credit->describe()['min'], $credit->describe()['max'], $credit->describe()['default']]);
     }
 
     public function testAChoiceWordsEachOfItsValuesInItsOrder(): void
@@ -100,8 +100,8 @@ final class FieldDescriptionTest extends TestCase
 
     public function testASecretSaysItIsOneWhatItBelongsWithAndNeverItsValue(): void
     {
-        $password = new Secret('password', 'MAIL_PASSWORD', 'stored-by-default', pattern: '/^.+$/', mismatch: 'x', missing: 'رمز را وارد کنید.', boundTo: ['host' => null, 'port' => null], moved: 'سرور عوض شد؛ رمز را دوباره وارد کنید.', spec: new FieldSpec('رمز عبور'));
-        $token = new Secret('token', 'TOKEN', '', pattern: '/^.+$/', mismatch: 'x', spec: new FieldSpec('توکن'));
+        $password = new Secret('password', 'MAIL_PASSWORD', 'stored-by-default', pattern: '/^.+\z/', mismatch: 'x', missing: 'رمز را وارد کنید.', boundTo: ['host' => null, 'port' => null], moved: 'سرور عوض شد؛ رمز را دوباره وارد کنید.', spec: new FieldSpec('رمز عبور'));
+        $token = new Secret('token', 'TOKEN', '', pattern: '/^.+\z/', mismatch: 'x', spec: new FieldSpec('توکن'));
 
         $described = $password->describe();
         self::assertSame(['secret', true, ['host', 'port'], 'سرور عوض شد؛ رمز را دوباره وارد کنید.', null, true], [$described['type'], $described['secret'], $described['bound_to'], $described['moved'], $described['default'], $described['required']]);

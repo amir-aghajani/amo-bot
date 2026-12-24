@@ -5,12 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature\Tutorials;
 
 use App\Core\Database\Upgrades;
-use App\Core\Security\Encrypter;
-use App\Modules\Backups\BackupReader;
 use App\Modules\Backups\Backups;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
-use App\Modules\Backups\Restorer;
 use App\Modules\Backups\Tasks\SendBackupsTask;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
@@ -23,9 +19,8 @@ use App\Modules\Tutorials\Services\GuideMedia;
 use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Tutorials\Support\Limits;
 use Illuminate\Database\Connection;
-use Slim\Psr7\Factory\StreamFactory;
-use Slim\Psr7\UploadedFile;
 use Tests\DatabaseTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * «آموزش» and the backups: a file made before it (0.8.0–0.11.0) holds none of its tables, so its restore leaves the
@@ -40,6 +35,9 @@ use Tests\DatabaseTestCase;
  */
 final class TutorialsRestoreTest extends DatabaseTestCase
 {
+    use BackupFiles;
+    use TutorialFolder;
+
     private const JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00a-picture";
     private const JPEG_2 = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00another-picture-since";
 
@@ -76,7 +74,7 @@ final class TutorialsRestoreTest extends DatabaseTestCase
         $main = $this->tree();
         $since = CurrentBot::run($bot, fn() => $this->customer(['telegram_id' => 777_001]));
 
-        $restored = $this->restore($path);
+        [$restored] = $this->restore($path);
 
         self::assertArrayNotHasKey('tutorial_platforms', $restored);
         self::assertFalse(CurrentBot::run($bot, static fn(): bool => $since::query()->whereKey($since->id)->exists()), 'the rest as the file has it');
@@ -117,9 +115,6 @@ final class TutorialsRestoreTest extends DatabaseTestCase
         self::assertSame(0, TutorialPlatform::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('bot_id', $gone->id)->count(), 'nor its devices');
         self::assertSame(0, TutorialMedia::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('bot_id', $gone->id)->count());
         self::assertFileDoesNotExist($goneFile);
-        foreach (['tutorial_platforms', 'tutorial_guides', 'tutorial_media'] as $table) {
-            self::assertSame([], $this->db()->select('PRAGMA foreign_key_check(' . self::sqlTable($table) . ')'), "every key of {$table} holds");
-        }
     }
 
     /** A file made since «آموزش» holds its tables even empty: the shop's are replaced by them — none. */
@@ -133,7 +128,7 @@ final class TutorialsRestoreTest extends DatabaseTestCase
             return $this->path($this->upload(self::JPEG));
         });
 
-        $restored = $this->restore($path);
+        [$restored] = $this->restore($path);
 
         self::assertSame(0, $restored['tutorial_platforms']);
         self::assertSame(0, CurrentBot::run($bot, static fn(): int => TutorialPlatform::query()->count()));
@@ -245,7 +240,7 @@ final class TutorialsRestoreTest extends DatabaseTestCase
         self::assertFalse($files->has($media));
         $zip = "PK\x03\x04" . str_repeat('z', 2 * 1024 * 1024);
         $guide = TutorialGuide::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($media->guide_id);
-        $added = CurrentBot::run($bot, fn(): TutorialMedia => $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream($zip), 'app.zip', null, strlen($zip)), []));
+        $added = CurrentBot::run($bot, fn(): TutorialMedia => $this->service(GuideMedia::class)->upload($guide, $this->sent('app.zip', $zip), []));
         self::assertNotNull($added->path, 'a 2 MB upload is taken');
 
         // Its file put back by hand: shown again, and counted.
@@ -309,6 +304,32 @@ final class TutorialsRestoreTest extends DatabaseTestCase
     }
 
     /**
+     * A shop installed under a path holding [ ], which a pattern reads as one of the characters inside: its kept states are
+     * seen all the same, and the files put aside that they may name wait.
+     */
+    public function testAKeptStateHoldsTheFilesPutAsideInAFolderWhosePathReadsAsAPattern(): void
+    {
+        $bot = $this->agentBot();
+        $aside = (string) $this->app()->container()->get('tutorials.path') . '/' . $bot->id . '/.swept';
+        @mkdir($aside, 0o777, true);
+        file_put_contents($file = $aside . '/' . str_repeat('8', 32) . '.jpg', 'put aside after the kept state');
+        touch($file, time() - 2 * 86400);
+        $folder = $this->scratchDir() . '/a[1]';
+        mkdir($folder . '/kept/shop-' . $bot->id, 0o777, true);
+        file_put_contents($state = $folder . '/kept/shop-' . $bot->id . '/amobot-backup-before-restore.json.gz', 'x');
+        touch($state, time() - 10 * 86400);
+        $backups = $this->app()->container()->make(Backups::class, ['folder' => $folder]);
+        self::assertInstanceOf(Backups::class, $backups);
+
+        $backups->tidyTutorials();
+        self::assertFileExists($file, 'the kept state may name it');
+
+        unlink($state);
+        $backups->tidyTutorials();
+        self::assertFileDoesNotExist($file, 'no state is left that could');
+    }
+
+    /**
      * An agent cycling «upload, restore an earlier backup» piles up no disk outside its quota: what was put aside counts
      * in its quota until it goes, and goes after SWEPT_DAYS whatever state kept long ago may still name it.
      */
@@ -339,7 +360,7 @@ final class TutorialsRestoreTest extends DatabaseTestCase
     {
         $guide = TutorialGuide::query()->where('title', 'Happ')->orderBy('id')->firstOrFail();
 
-        return $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream($bytes), 'a.jpg', null, strlen($bytes)), []);
+        return $this->service(GuideMedia::class)->upload($guide, $this->sent('a.jpg', $bytes), []);
     }
 
     private function path(TutorialMedia $media): string
@@ -350,61 +371,10 @@ final class TutorialsRestoreTest extends DatabaseTestCase
         return $path;
     }
 
-    private function backup(BackupScope $scope): string
-    {
-        $path = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        $this->service(BackupWriter::class)->write($scope, $path);
-
-        return $path;
-    }
-
-    /**
-     * The file restored as it is.
-     *
-     * @return array<string, int> The rows put back, by table
-     */
-    private function restore(string $path): array
-    {
-        $contents = $this->service(BackupReader::class)->read($path);
-        $restorer = $this->service(Restorer::class);
-
-        return $restorer->restore($path, $contents, $restorer->analyse($path, $contents));
-    }
-
-    /**
-     * The file as 0.11.0 wrote it: of that version, with none of «آموزش»'s tables (nor their counts at its end), signed
-     * again by this installation — restored, the upgrades since run after it.
-     */
+    /** The file as 0.11.0 wrote it, before «آموزش» had tables: restored, the upgrades since run after it. */
     private function beforeTutorials(string $path): string
     {
-        $lines = gzfile($path) ?: [];
-        array_pop($lines);
-        $signature = hash_init('sha256', HASH_HMAC, $this->service(Encrypter::class)->macKey(BackupWriter::PURPOSE));
-        $out = '';
-        $skipping = false;
-        foreach ($lines as $i => $line) {
-            $document = json_decode($line, true);
-            if (is_array($document) && isset($document['table'])) {
-                $skipping = str_starts_with((string) $document['table'], 'tutorial_');
-            } elseif (is_array($document) && isset($document['end']['rows'])) {
-                $skipping = false;
-                $document['end']['rows'] = array_filter($document['end']['rows'], static fn(string $table): bool => !str_starts_with($table, 'tutorial_'), ARRAY_FILTER_USE_KEY);
-                $line = json_encode($document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-            } elseif ($i === 0 && is_array($document)) {
-                $line = json_encode(['app_version' => '0.11.0'] + $document, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-            }
-            if ($skipping) {
-                continue;
-            }
-            hash_update($signature, $line);
-            $out .= $line;
-        }
-        $out .= json_encode(['signature' => hash_final($signature)]) . "\n";
-        $copy = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        file_put_contents($copy, (string) gzencode($out));
-        self::assertSame('0.11.0', $this->service(BackupReader::class)->read($copy)->appVersion);
-
-        return $copy;
+        return $this->olderFile($path, '0.11.0', ['tutorial_platforms', 'tutorial_guides', 'tutorial_media']);
     }
 
     /**

@@ -36,7 +36,7 @@ export function DetailModal<T extends { id: number }>({ subject, gone = false, t
         <SubjectGone value={gone}>
           {gone && (
             <Callout tone="warning" icon={TriangleAlert} role="status" className="mb-4">
-              این مورد دیگر وجود ندارد؛ جای دیگری حذف شده است. آنچه این‌جا می‌بینید آخرین وضعیتی است که از آن خوانده شد.
+              این مورد دیگر وجود ندارد؛ جای دیگری حذف شده است. آنچه اینجا می‌بینید آخرین وضعیتی است که از آن خوانده شد.
             </Callout>
           )}
           <Fragment key={subject.id}>{children(subject)}</Fragment>

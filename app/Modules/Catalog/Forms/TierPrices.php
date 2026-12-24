@@ -4,23 +4,24 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Forms;
 
-use App\Core\Forms\Fields\PricedRows;
 use App\Support\Money;
+use App\Support\Persian;
 
 /**
  * A price by tiers (DTO\PriceTiers) as a list of {from, price}: each `from` a whole number from 1 to `$max`, each price
- * whole Toman above zero per unit (PricedRows). At most MOST tiers.
+ * per unit above zero in the list's currency (ListedPrices). At most MOST tiers.
  *
- * @extends PricedRows<array{from: int, price: string}>
+ * @extends ListedPrices<array{from: int, price: string}>
  */
-final class TierPrices extends PricedRows
+final class TierPrices extends ListedPrices
 {
     /** How many tiers a price list holds at most. */
     public const MOST = 10;
 
-    public function __construct(string $name, string $key, string $label, int $max, string $unit, int $priceMax)
+    /** @param \Closure(array<string, mixed>): ListCurrency $currency How a save reads its prices: its list's currency */
+    public function __construct(string $name, string $key, string $label, int $max, string $unit, int $priceMax, \Closure $currency)
     {
-        parent::__construct($name, $key, $label, $max, $unit, $priceMax, 'from', self::MOST);
+        parent::__construct($name, $key, $label, $max, $unit, $priceMax, 'from', self::MOST, $currency);
     }
 
     protected function notAList(): string
@@ -40,11 +41,15 @@ final class TierPrices extends PricedRows
 
     protected function priceOutside(int $amount): string
     {
-        return sprintf('قیمت پله از %s باید مبلغی بین %s تا %s باشد.', $this->words($amount), Money::format(1), Money::format($this->priceMax));
+        $currency = $this->readIn();
+
+        return $currency->isBase()
+            ? sprintf('قیمت پله از %s باید بین %s تا %s باشد.', $this->words($amount), Money::format(1), Money::format($this->priceMax))
+            : sprintf('قیمت پله از %s باید مبلغی بیشتر از صفر به %s باشد، با حداکثر %s رقم اعشار.', $this->words($amount), $currency->title(), Persian::digits($currency->scale()));
     }
 
     protected function tooMany(): string
     {
-        return sprintf('%s حداکثر %d پله است.', $this->label, self::MOST);
+        return sprintf('%s حداکثر %d پله می‌تواند داشته باشد.', $this->label, self::MOST);
     }
 }

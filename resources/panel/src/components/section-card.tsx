@@ -1,14 +1,14 @@
 import type { FormEvent, ReactNode } from 'react'
-import { ChangedElsewhere, FormError, SaveFooter } from '@/components/form-footer'
+import { FormError, SaveFooter, SettingsFields } from '@/components/form-footer'
 import { Card, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import type { SettingsGroup } from '@/lib/use-settings-group'
 
 interface SectionCardProps {
   /**
    * The group's form (useSettingsGroup): the card saves it, reverts it and says what failed — a wait the server asked
-   * for counting down —, and that the group was saved elsewhere under its draft.
+   * for counting down —, and that someone else changed the group under its draft.
    */
-  form: Pick<SettingsGroup<object>, 'save' | 'busy' | 'dirty' | 'elsewhere' | 'revert' | 'formError' | 'failure'>
+  form: Pick<SettingsGroup<object>, 'save' | 'busy' | 'dirty' | 'revert' | 'formError' | 'failure'> & Partial<Pick<SettingsGroup<object>, 'theirs'>>
   title: string
   description: ReactNode
   /** Lock the save for another reason (config.php cannot be written). */
@@ -35,11 +35,13 @@ export function SectionCard({ form, title, description, disabled, actions, child
           </CardHeading>
         </CardHeader>
         <div className="grid gap-5 px-4 pb-5">
-          <ChangedElsewhere shown={form.elsewhere} onTake={form.revert} />
-          {children}
+          <SettingsFields form={form} onSaveOver={() => void form.save()}>
+            {children}
+          </SettingsFields>
           <FormError message={form.formError} failure={form.failure} />
         </div>
-        <SaveFooter saving={form.busy} dirty={form.dirty} onRevert={form.revert} disabled={disabled} start={actions} />
+        {/* Not while someone else's values are on screen: «ذخیره» would save what is not seen. */}
+        <SaveFooter saving={form.busy} dirty={form.dirty} onRevert={form.revert} disabled={disabled || form.theirs?.shown} start={actions} />
       </form>
     </Card>
   )

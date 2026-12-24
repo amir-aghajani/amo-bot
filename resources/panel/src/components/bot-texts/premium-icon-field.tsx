@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Sparkles, TriangleAlert, X } from 'lucide-react'
 import { PremiumEmoji } from '@/components/bot-texts/premium-emoji'
 import { PremiumEmojiPicker } from '@/components/bot-texts/premium-emoji-picker'
@@ -21,17 +21,26 @@ interface PremiumIconFieldProps {
   note: ReactNode
   /** What is wrong with it as it stands; null for nothing. */
   warning?: string | null
+  /** The server's refusal of it: said in the warning's place, the field marked invalid and focused by a refused submit. */
+  error?: string
 }
 
 /**
  * One premium emoji chosen from the bot's list (PremiumEmojiPicker) — a bot text's button icon, a plan's or a category's
- * name's —: shown as Telegram draws it, changed or taken off.
+ * name's —: shown as Telegram draws it, changed or taken off. Either way what was pressed goes (the picker, «برداشتن»):
+ * the focus goes to the button that opens the picker, never to the document.
  */
-export function PremiumIconField({ id, legend, icon, onPick, onRemove, chosen, none, note, warning }: PremiumIconFieldProps) {
+export function PremiumIconField({ id, legend, icon, onPick, onRemove, chosen, none, note, warning, error }: PremiumIconFieldProps) {
   const [picking, setPicking] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
 
   return (
-    <fieldset className="grid gap-2">
+    <fieldset
+      className="grid gap-2 rounded-md outline-none focus-visible:focus-ring"
+      data-invalid={error ? '' : undefined}
+      tabIndex={error ? -1 : undefined}
+      aria-describedby={error ? `${id}-error` : undefined}
+    >
       <legend className="mb-1 text-body font-medium">{legend}</legend>
       <div className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5">
         <span aria-hidden className={cn('grid size-9 shrink-0 place-items-center rounded-lg border', icon ? 'border-border bg-fill' : 'border-dashed border-border text-muted-foreground')}>
@@ -43,11 +52,19 @@ export function PremiumIconField({ id, legend, icon, onPick, onRemove, chosen, n
         </span>
         <span className="flex shrink-0 items-center gap-1">
           {icon && (
-            <Button variant="ghost" size="sm" icon={X} onClick={onRemove}>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={X}
+              onClick={() => {
+                onRemove()
+                toggle.current?.focus()
+              }}
+            >
               برداشتن
             </Button>
           )}
-          <Button variant={picking ? 'default' : 'secondary'} size="sm" aria-expanded={picking} aria-controls={picking ? id : undefined} onClick={() => setPicking((open) => !open)}>
+          <Button ref={toggle} variant={picking ? 'default' : 'secondary'} size="sm" aria-expanded={picking} aria-controls={picking ? id : undefined} onClick={() => setPicking((open) => !open)}>
             {icon ? 'تغییر' : 'انتخاب'}
           </Button>
         </span>
@@ -59,15 +76,22 @@ export function PremiumIconField({ id, legend, icon, onPick, onRemove, chosen, n
             onPick={(emoji) => {
               onPick(emoji)
               setPicking(false)
+              toggle.current?.focus()
             }}
           />
         </div>
       )}
-      {warning && (
-        <p className="flex items-start gap-1.5 text-footnote text-warning">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          <span>{warning}</span>
+      {error ? (
+        <p id={`${id}-error`} className="text-footnote text-danger">
+          {error}
         </p>
+      ) : (
+        warning && (
+          <p className="flex items-start gap-1.5 text-footnote text-warning">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>{warning}</span>
+          </p>
+        )
       )}
       <p className="text-footnote leading-relaxed text-muted-foreground">{note}</p>
     </fieldset>

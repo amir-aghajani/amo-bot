@@ -19,6 +19,8 @@ const Toaster = (props: ToasterProps) => {
       theme={theme}
       dir="rtl"
       className="toaster group"
+      // The region's name for a screen reader (sonner's own is English); its shortcut follows it.
+      containerAriaLabel="پیام‌های پنل"
       icons={{
         success: <CircleCheck className="size-4 text-success" aria-hidden />,
         error: <CircleAlert className="size-4 text-danger" aria-hidden />,
@@ -33,7 +35,6 @@ const Toaster = (props: ToasterProps) => {
           description: '!text-footnote !text-muted-foreground',
           actionButton: '!rounded-md !bg-primary !text-primary-foreground',
           cancelButton: '!rounded-md !bg-fill !text-foreground',
-          closeButton: '!border-border !bg-popover !text-muted-foreground',
         },
       }}
       {...props}

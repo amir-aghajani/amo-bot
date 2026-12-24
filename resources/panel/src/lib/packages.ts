@@ -1,14 +1,11 @@
 import type { InboundPackage } from '@/lib/api-types'
-import { formatBytes, formatNumber } from '@/lib/format'
+import { formatBytes, formatNumber, GIGABYTE } from '@/lib/format'
 
 /*
  * A package a panel sells as it is («پکیج», InboundPackage: a reseller's plan, its terms the panel's) as the panels show
  * it, and the plan quota that pairs with it: a plan sold on it must have its traffic, its days × 24 hours and its devices
  * (ServerSelector::matches() on the PHP side), or the plan is refused as it is saved.
  */
-
-/** A gigabyte in bytes (Traffic::GIGABYTE): what a plan's quota is typed in. */
-const GIGABYTE = 1024 ** 3
 
 /** Its traffic in words: «۳۰ گیگابایت», or «حجم نامحدود» for none. */
 export function packageTraffic(terms: Pick<InboundPackage, 'total_bytes'>): string {

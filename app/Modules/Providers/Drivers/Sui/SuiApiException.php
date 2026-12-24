@@ -12,7 +12,7 @@ use App\Modules\Providers\Exceptions\PanelApiException;
  * family's conflict so the shop takes the next name without asking. `panelMessage` is S-UI's own words; the message
  * names the call, for the log. A save S-UI refuses before its commit (`save: …`) is rolled back: nothing was done; one
  * refused under the object's name (`clients: …`) failed its read of the clients to answer with, after the commit, so
- * SuiProvider marks it a failure after the write (afterWrite()).
+ * SuiProvider marks it a failure after the write (afterWrite()). Both are read before the words are masked.
  */
 final class SuiApiException extends PanelApiException
 {
@@ -26,8 +26,22 @@ final class SuiApiException extends PanelApiException
     private const HINT_INBOUND = 'این اینباند در پنل S-UI نیست یا کاربر نمی‌گیرد؛ اینباندهای این سرور را دوباره بخوانید و در پلن، اینباندی را انتخاب کنید که روی پنل هست.';
     private const HINT_NOT_KEPT = 'S-UI جواب موفق داد اما تغییر در پایگاه داده‌اش ذخیره نشد (مثلا دیسک سرور پر است)؛ لاگ پنل را بررسی کنید.';
 
+    /** How S-UI starts a refusal of a save it rolled back. */
+    private const ROLLED_BACK = 'save:';
+
+    /** How S-UI words a row its database did not find (gorm's): the client's, or another the save needs. */
+    private const RECORD_NOT_FOUND = 'record not found';
+
+    /** Whether a save refused so was rolled back: nothing was done. */
+    public readonly bool $rolledBack;
+
+    /** Whether a save rolled back missed a row: the client to change, when the panel does not show it (SuiProvider). */
+    public readonly bool $rowMissing;
+
     public function __construct(string $method, string $action, int $httpStatus, string $panelMessage, string $hint = '')
     {
+        $this->rolledBack = str_starts_with($panelMessage, self::ROLLED_BACK);
+        $this->rowMissing = $this->rolledBack && str_contains($panelMessage, self::RECORD_NOT_FOUND);
         parent::__construct(self::callFailed('S-UI', $method, $action, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
     }
 

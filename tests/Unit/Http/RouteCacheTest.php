@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Http;
 
 use App\Core\Http\RouteCache;
+use App\Core\Support\Files;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -75,6 +76,19 @@ final class RouteCacheTest extends TestCase
         $app = $this->app($this->dir . '/cache');
         self::assertNotContains($first, $this->tables(), 'gone once nobody can be reading it');
         self::assertSame('order 3', $this->get($app, '/shop/orders/3'));
+    }
+
+    /** A shop installed under a path holding [ ], which a pattern reads as one of the characters inside. */
+    public function testTheOldTablesGoFromAFolderWhosePathReadsAsAPattern(): void
+    {
+        $folder = $this->dir . '/a[1]';
+        mkdir($folder);
+        touch($folder . '/routes-old.php', time() - RouteCache::KEEP_OLD_SECONDS - 1);
+
+        $table = $this->app($folder)->getRouteCollector()->getCacheFile();
+
+        self::assertFileDoesNotExist($folder . '/routes-old.php');
+        self::assertFileExists((string) $table);
     }
 
     public function testATableThatDoesNotReadBackIsDroppedAndMadeAgain(): void
@@ -153,6 +167,6 @@ final class RouteCacheTest extends TestCase
     /** @return list<string> The tables kept */
     private function tables(): array
     {
-        return glob($this->dir . '/cache/routes-*.php') ?: [];
+        return Files::in($this->dir . '/cache', '.php', 'routes-');
     }
 }

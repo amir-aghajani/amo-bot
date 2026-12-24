@@ -37,7 +37,7 @@ function orders(request: SentRequest): OrdersPage {
 
 /**
  * The orders list opened at `at` (the panel's address), the address it shows and how it got there, and a way to follow
- * another link meanwhile. Its `server` filter takes a server's id, its `type` filter the two `choices` alone.
+ * another link meanwhile. Its `user` filter takes a customer's id, its `type` filter the two `choices` alone.
  */
 async function ordersList(at = '/orders', statuses: readonly string[] = STATUSES) {
   server().on('GET', '/api/admin/orders', (request) => json(orders(request)))
@@ -49,9 +49,9 @@ async function ordersList(at = '/orders', statuses: readonly string[] = STATUSES
         read: (query) => api.get<OrdersPage>('/orders', query),
         list: 'orders',
         statuses,
-        params: ['server', 'type'],
+        params: ['user', 'type'],
         choices: { type: ['purchase', 'renewal'] },
-        ids: ['server'],
+        ids: ['user'],
         sorts: SORTS,
         address: '/orders',
       }),
@@ -91,12 +91,12 @@ describe('a list opened', () => {
   })
 
   it('takes in what a link to it carries: a search, a status tab, a filter', async () => {
-    const result = await ordersList('/orders?search=%2312&status=failed&server=3')
+    const result = await ordersList('/orders?search=%2312&status=failed&user=3')
 
-    expect(lastQuery()).toEqual({ search: '#12', status: 'failed', server: '3' })
+    expect(lastQuery()).toEqual({ search: '#12', status: 'failed', user: '3' })
     expect(result.current.list.typed).toBe('#12')
     expect(result.current.list.filter).toBe('failed')
-    expect(result.current.list.params).toEqual({ server: '3', type: '' })
+    expect(result.current.list.params).toEqual({ user: '3', type: '' })
     expect(result.current.list.filtered).toBe(true)
     expect(result.current.list.narrowed).toBe(true)
   })
@@ -111,19 +111,19 @@ describe('a list opened', () => {
   })
 
   it('ignores a filter’s value outside its choices the same way, keeping the rest', async () => {
-    const result = await ordersList('/orders?type=traffic&server=3')
+    const result = await ordersList('/orders?type=traffic&user=3')
 
-    expect(result.current.list.params).toEqual({ server: '3', type: '' })
-    expect(lastQuery()).toEqual({ server: '3' })
-    await until(() => expect(at(result)).toBe('/orders?server=3'))
+    expect(result.current.list.params).toEqual({ user: '3', type: '' })
+    expect(lastQuery()).toEqual({ user: '3' })
+    await until(() => expect(at(result)).toBe('/orders?user=3'))
     expect(result.current.navigation).toBe('REPLACE')
   })
 
   it('ignores an id filter’s value that is no whole number — the API would refuse it — and takes it out of its address', async () => {
     for (const typed of ['abc', '3.5', '-2', '0', '۳']) {
-      const result = await ordersList(`/orders?server=${encodeURIComponent(typed)}&type=renewal`)
+      const result = await ordersList(`/orders?user=${encodeURIComponent(typed)}&type=renewal`)
 
-      expect(result.current.list.params, typed).toEqual({ server: '', type: 'renewal' })
+      expect(result.current.list.params, typed).toEqual({ user: '', type: 'renewal' })
       expect(lastQuery(), typed).toEqual({ type: 'renewal' })
       await until(() => expect(at(result)).toBe('/orders?type=renewal'))
     }
@@ -172,6 +172,23 @@ describe('a list opened', () => {
     expect(result.current.list.narrowed).toBe(false)
   })
 
+  it('reads the first page for a page that is none — negative, a fraction, no number, too large to count', async () => {
+    for (const typed of ['-1', '0', '2.5', 'abc', '99999999999999999999']) {
+      const result = await ordersList(`/orders?page=${typed}`)
+
+      expect(lastQuery(), typed).toEqual({})
+      await until(() => expect(at(result)).toBe('/orders'))
+    }
+  })
+
+  it('cuts a search longer than the server reads — an address no web server would take —, in its address too', async () => {
+    const result = await ordersList(`/orders?search=${'a'.repeat(10_000)}`)
+
+    expect(lastQuery()).toEqual({ search: 'a'.repeat(1024) })
+    await until(() => expect(at(result)).toBe(`/orders?search=${'a'.repeat(1024)}`))
+    expect(result.current.navigation).toBe('REPLACE')
+  })
+
   it('takes in nothing from another screen’s address', async () => {
     const result = await ordersList('/payments?search=%2312&status=failed')
 
@@ -182,9 +199,9 @@ describe('a list opened', () => {
   it('shows what a link names when it lands on the open list again — the address is the whole view', async () => {
     const result = await ordersList('/orders?search=amir')
 
-    act(() => void result.current.navigate('/orders?status=pending&server=4'))
+    act(() => void result.current.navigate('/orders?status=pending&user=4'))
 
-    await until(() => expect(lastQuery()).toEqual({ status: 'pending', server: '4' }))
+    await until(() => expect(lastQuery()).toEqual({ status: 'pending', user: '4' }))
     expect(result.current.list.filter).toBe('pending')
     expect(result.current.list.typed).toBe('')
 
@@ -212,20 +229,20 @@ describe('the address', () => {
 
   it('takes the search in place of its last once typing settles', async () => {
     const result = await ordersList()
-    act(() => result.current.list.setParam('server', '7'))
-    await until(() => expect(at(result)).toBe('/orders?server=7'))
+    act(() => result.current.list.setParam('user', '7'))
+    await until(() => expect(at(result)).toBe('/orders?user=7'))
     vi.useFakeTimers()
 
     type(result, ' amir ')
-    expect(at(result)).toBe('/orders?server=7')
+    expect(at(result)).toBe('/orders?user=7')
     await act(() => vi.advanceTimersByTimeAsync(300))
     vi.useRealTimers()
-    await until(() => expect(at(result)).toBe('/orders?server=7&search=amir'))
+    await until(() => expect(at(result)).toBe('/orders?user=7&search=amir'))
 
     // The settled search took the filter's entry's place: back goes to before the filter.
     act(() => void result.current.navigate(-1))
     await until(() => expect(at(result)).toBe('/orders'))
-    expect(result.current.list.params).toEqual({ server: '', type: '' })
+    expect(result.current.list.params).toEqual({ user: '', type: '' })
     expect(result.current.list.typed).toBe('')
   })
 
@@ -337,8 +354,8 @@ describe('narrowing', () => {
     await until(() => expect(shown(result)).toBe('page 1 status=pending'))
 
     act(() => result.current.list.setPage(2))
-    act(() => result.current.list.setParam('server', '7'))
-    await until(() => expect(shown(result)).toBe('page 1 server=7&status=pending'))
+    act(() => result.current.list.setParam('user', '7'))
+    await until(() => expect(shown(result)).toBe('page 1 user=7&status=pending'))
   })
 
   it('goes back to the first page when a filter or a search is cleared, not to the page it left', async () => {
@@ -346,9 +363,9 @@ describe('narrowing', () => {
     act(() => result.current.list.setPage(3))
     await until(() => expect(shown(result)).toBe('page 3 page=3'))
 
-    act(() => result.current.list.setParam('server', '7'))
-    await until(() => expect(shown(result)).toBe('page 1 server=7'))
-    act(() => result.current.list.setParam('server', ''))
+    act(() => result.current.list.setParam('user', '7'))
+    await until(() => expect(shown(result)).toBe('page 1 user=7'))
+    act(() => result.current.list.setParam('user', ''))
     await until(() => expect(shown(result)).toBe('page 1 '))
     expect(result.current.list.filtered).toBe(false)
 
@@ -386,16 +403,16 @@ describe('ordering', () => {
     const result = await ordersList()
     act(() => result.current.list.setOrder({ sort: 'amount', dir: 'asc' }))
     act(() => result.current.list.setFilter('pending'))
-    act(() => result.current.list.setParam('server', '7'))
-    await until(() => expect(lastQuery()).toEqual({ server: '7', status: 'pending', sort: 'amount', dir: 'asc' }))
+    act(() => result.current.list.setParam('user', '7'))
+    await until(() => expect(lastQuery()).toEqual({ user: '7', status: 'pending', sort: 'amount', dir: 'asc' }))
 
     act(() => result.current.list.setPage(2))
-    await until(() => expect(lastQuery()).toEqual({ server: '7', status: 'pending', sort: 'amount', dir: 'asc', page: '2' }))
+    await until(() => expect(lastQuery()).toEqual({ user: '7', status: 'pending', sort: 'amount', dir: 'asc', page: '2' }))
 
     vi.useFakeTimers()
     type(result, 'amir')
     await act(() => vi.advanceTimersByTimeAsync(300))
-    await until(() => expect(lastQuery()).toEqual({ server: '7', search: 'amir', status: 'pending', sort: 'amount', dir: 'asc' }))
+    await until(() => expect(lastQuery()).toEqual({ user: '7', search: 'amir', status: 'pending', sort: 'amount', dir: 'asc' }))
     expect(result.current.list.order).toEqual({ sort: 'amount', dir: 'asc' })
   })
 

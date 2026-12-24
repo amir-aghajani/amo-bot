@@ -8,9 +8,11 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\DTO\Package;
+use App\Modules\Catalog\Enums\PlanBilling;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanServer;
+use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
@@ -29,6 +31,17 @@ use Illuminate\Database\Eloquent\Relations\Relation;
  * On a server that sells fixed packages (ProviderRegistry::sellsPackages()) a plan is sold through its entry's one
  * package, while that package is still on sale and its traffic, term and devices are still the plan's (matches()); the
  * server is never sold whole, nor moved to.
+ *
+ * A plan priced in a currency whose rate is not usable now — or whose Toman were not yet worked out at the rate now
+ * (SellingCurrencies::sells()) — is not sold: left out of the lists (offers()), the owner told why (judge()), and a sale
+ * of it refused at its server (resolve(), in the customer's words) — but what was paid is still delivered (resolve()
+ * `$paid`), a staff order that sets its own price is not held by it (resolve() `$priced`), and it may still be given
+ * (choices(), covers(): a gift or a prize asks no price).
+ *
+ * A «پرداخت به ازای مصرف» plan (Plan::isUsage()) is sold the same way, while its shop sells them (MeteringSettings:
+ * their sale switched on, and the wallet that pays for them; usageStop()) — left out of the lists, the owner told why,
+ * a sale at its price refused; what was paid is delivered —, on servers that switch a client off and on (Capabilities::
+ * $switches); in an agent's shop while the agent has traffic left at all (its service draws what it uses).
  */
 final class ServerSelector
 {
@@ -37,6 +50,19 @@ final class ServerSelector
     private const NO_CHOICE = 'هیچ‌کدام از سرورهای این پلن الان قابل فروش نیست؛ دلیل هر کدام کنار نام همان سرور آمده است.';
     private const NOT_COVERED = 'حجم باقی‌مانده نمایندگی کمتر از حجم این پلن است؛ با خرید حجم، پلن دوباره در ربات دیده می‌شود.';
 
+    /** A usage plan of a shop that does not sell them now (MeteringSettings), in the owner's words and the customer's. */
+    private const USAGE_OFF = '«پرداخت به ازای مصرف» در تنظیمات ربات خاموش است؛ تا روشن نشود، این پلن به مشتری‌ها فروخته نمی‌شود.';
+    private const USAGE_PAUSED = 'پلن «%s» الان فروخته نمی‌شود.';
+
+    /** … and one whose shop has its wallet, which pays for the use, switched off as a way to pay. */
+    public const USAGE_WALLET_OFF = 'روش پرداخت «کیف پول» خاموش است و هزینه مصرف از کیف پول برداشته می‌شود؛ تا در «روش‌های پرداخت» روشن نشود، پلن «پرداخت به ازای مصرف» به مشتری‌ها فروخته نمی‌شود.';
+
+    /** A usage plan of an agent's shop whose traffic is used up: its service would draw from nothing. */
+    private const USAGE_NOT_COVERED = 'حجم نمایندگی تمام شده است؛ پلن «پرداخت به ازای مصرف» با خرید حجم دوباره در ربات دیده می‌شود.';
+
+    /** A usage plan's server whose panel does not switch a client off and on (Capabilities::$switches). */
+    public const USAGE_NO_SWITCH = 'پنل این سرور سرویس را خاموش و روشن نمی‌کند؛ پلن «پرداخت به ازای مصرف» روی آن فروخته نمی‌شود.';
+
     /** An agent's plan the owner keeps from sale (Plan::$hidden_by_owner). */
     public const HIDDEN_PLAN = 'پشتیبانی فروشگاه اصلی این پلن را پنهان کرده است؛ تا آن را آزاد نکند، به مشتری‌ها فروخته نمی‌شود.';
 
@@ -44,7 +70,7 @@ final class ServerSelector
     public const HIDDEN_SERVER = 'پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ سرویس تازه‌ای روی آن ساخته نمی‌شود.';
 
     /** An entry on a package server that picks the whole server, or not exactly one package (PlanService refuses it). */
-    public const PACKAGE_ONE = 'روی سرور پکیجی، پلن باید دقیقا یکی از پکیج‌های سرور را انتخاب کند.';
+    public const PACKAGE_ONE = 'این سرور پکیجی است؛ دقیقا یکی از پکیج‌هایش را برای پلن انتخاب کنید.';
 
     /** A package whose traffic, term or devices are not the plan's (matches()): the package's title, the server's name. */
     public const PACKAGE_MISMATCH = 'پکیج «%s» روی سرور «%s» با حجم، زمان یا تعداد کاربر این پلن یکی نیست.';
@@ -57,12 +83,17 @@ final class ServerSelector
     public const PACKAGES_ONLY = 'این سرور پکیجی است؛ فقط پلنی که به یکی از پکیج‌هایش وصل است روی آن فروخته می‌شود.';
     public const NO_MOVE_TO_PACKAGES = 'این سرور پکیجی است؛ سرویسی به آن منتقل نمی‌شود.';
 
+    /** A move to a server deleted since it was chosen (serverGone()). */
+    private const SERVER_GONE = 'این سرور دیگر نیست؛ سرور دیگری انتخاب کنید.';
+
     /** A renewal on a package server by a plan with no entry there: the plan's name, the server's. */
     public const NO_PACKAGE = 'پلن «%s» روی سرور «%s» پکیجی ندارد؛ با پلنی که روی همین سرور است تمدید کنید.';
 
     public function __construct(
         private readonly ProviderRegistry $providers,
         private readonly ServerReadiness $readiness,
+        private readonly SellingCurrencies $currencies,
+        private readonly MeteringSettings $metering,
     ) {}
 
     /**
@@ -74,6 +105,23 @@ final class ServerSelector
     public function choices(Plan $plan): array
     {
         return $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], $plan->shop()->hiddenServerIds());
+    }
+
+    /**
+     * Those of one shop's plans choices() finds a server for now, by id, read once for them all.
+     *
+     * @param Collection<int, Plan> $plans
+     * @return array<int, true>
+     */
+    public function delivered(Collection $plans): array
+    {
+        if ($plans->isEmpty()) {
+            return [];
+        }
+        $entries = self::entriesOf($plans);
+        $hidden = $plans->firstOrFail()->shop()->hiddenServerIds();
+
+        return array_fill_keys($plans->filter(fn(Plan $plan): bool => $this->choicesAmong($plan, $entries[$plan->id], $hidden) !== [])->modelKeys(), true);
     }
 
     /**
@@ -128,8 +176,9 @@ final class ServerSelector
 
     /**
      * For an agent's panel warning: the shop's traffic balance and its smallest plan's quota when it cannot sell anything
-     * for want of traffic (not even the smallest plan on sale, or none left at all); null while it can, and in the main
-     * shop.
+     * for want of traffic (not even the smallest plan on sale — one customers buy: Plan::purchasable(), a plan only
+     * renewed sells no new service —, or none left at all); null while it can — any traffic left sells a usage plan on
+     * sale while the shop sells them —, and in the main shop.
      *
      * @return array{balance: int, smallest_plan: int|null}|null
      */
@@ -140,7 +189,10 @@ final class ServerSelector
             return null;
         }
         $balance = $bot->trafficBalance();
-        $smallest = Plan::active()->where('traffic_gb', '>', 0)->reorder('traffic_gb')->first();
+        if ($balance > 0 && $this->metering->sells() && Plan::purchasable()->where('billing', PlanBilling::Usage->value)->exists()) {
+            return null;
+        }
+        $smallest = Plan::purchasable()->where('traffic_gb', '>', 0)->where('billing', PlanBilling::Term->value)->reorder('traffic_gb')->first();
         // The traffic alone: a suspended shop sells nothing whatever it holds, which its own notice says.
         if ($balance > 0 && ($smallest === null || self::coveredBy($smallest, $balance))) {
             return null;
@@ -152,18 +204,33 @@ final class ServerSelector
     /**
      * The inbounds a service of `$plan` gets when moved to `$server`: the plan's entry there if it has one, else every
      * inbound the server sells. A server the owner keeps from an agent's shop is no matter here — the owner's moves of a
-     * server's services carry theirs too; a move by hand asks it itself (SubscriptionActions::move()).
+     * server's services carry theirs too; a move by hand asks it itself (SubscriptionActions::move()). A `$metered`
+     * service, whose plan may be gone, goes only where the panel switches a client off and on.
      *
      * @return Collection<int, ServerInbound>
      * @throws NoServerAvailableException saying why the server cannot take it
      */
-    public function moveTarget(?Plan $plan, Server $server): Collection
+    public function moveTarget(?Plan $plan, Server $server, bool $metered = false): Collection
     {
         // A package is bought on the panel, never carried over with what is left of a service.
-        $problem = $this->readiness->problem($server) ?? ($this->providers->sellsPackages($server) ? self::NO_MOVE_TO_PACKAGES : null);
-        $offered = $problem ?? $this->offered($server, $plan?->servers()->where('server_id', $server->id)->first());
+        $problem = $this->readiness->problem($server) ?? match (true) {
+            $this->providers->sellsPackages($server) => self::NO_MOVE_TO_PACKAGES,
+            $metered && !$this->providers->capabilities($server)->switches => self::USAGE_NO_SWITCH,
+            default => null,
+        };
+        $offered = $problem ?? $this->offered($server, $plan?->servers()->where('server_id', $server->id)->first(), $plan);
 
-        return is_string($offered) ? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : $offered;
+        if (is_string($offered)) {
+            throw Server::query()->whereKey($server->id)->exists() ? new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : self::serverGone($server);
+        }
+
+        return $offered;
+    }
+
+    /** The refusal of a move to a server deleted since it was chosen. */
+    public static function serverGone(Server $server): NoServerAvailableException
+    {
+        return new NoServerAvailableException(sprintf('«%s»: %s', $server->name, self::SERVER_GONE));
     }
 
     /**
@@ -187,12 +254,9 @@ final class ServerSelector
      */
     public function builtOn(Server $server): array
     {
-        $offered = $this->readiness->problem($server) === null ? $this->offered($server, null) : null;
-        if ($offered instanceof Collection) {
-            return ['server' => $server, 'inbounds' => $offered];
-        }
+        $offered = $this->readiness->problem($server) ?? $this->offered($server, null);
 
-        throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $this->problem($server) ?? $offered ?? self::NO_INBOUND));
+        return is_string($offered) ? throw new NoServerAvailableException(sprintf('«%s»: %s', $server->name, $offered)) : ['server' => $server, 'inbounds' => $offered];
     }
 
     /**
@@ -253,7 +317,8 @@ final class ServerSelector
     }
 
     /**
-     * Why customers are not shown each plan now (its switch aside), by id; null for one they are shown.
+     * Why customers are not shown each plan now (its switch aside), by id — its currency's rate not usable first —; null
+     * for one they are shown.
      *
      * @param Collection<int, Plan> $plans
      * @return array<int, string|null>
@@ -285,13 +350,22 @@ final class ServerSelector
     /**
      * The customer's choice of server: with no id, the plan's only choice (several require a pick). For a paid order's
      * delivery (`$paid`) the server it names is one even when the owner has kept it from the shop since: what was paid is
-     * delivered.
+     * delivered. A sale at the plan's price (`$priced`) of a plan that does not sell now as far as its currency goes
+     * (SellingCurrencies::sells()) — or of a usage plan while its shop sells none (MeteringSettings) — is refused (in the
+     * customer's words, on `server_id`) — not a paid order's delivery, nor a staff order that names its own price.
      *
      * @return array{server: Server, inbounds: Collection<int, ServerInbound>}
      * @throws NoServerAvailableException
      */
-    public function resolve(Plan $plan, ?int $serverId, bool $paid = false): array
+    public function resolve(Plan $plan, ?int $serverId, bool $paid = false, bool $priced = true): array
     {
+        $paused = $paid || !$priced ? null : $this->currencies->planRefusal($plan);
+        if ($paused !== null) {
+            throw new NoServerAvailableException($paused->getMessage());
+        }
+        if (!$paid && $priced && $this->usageStop($plan) !== null) {
+            throw new NoServerAvailableException(sprintf(self::USAGE_PAUSED, $plan->name));
+        }
         $choices = $paid && $serverId !== null ? $this->choicesAmong($plan, self::entriesOf(new Collection([$plan]))[$plan->id], []) : $this->choices($plan);
         if ($choices === []) {
             throw new NoServerAvailableException("هیچ‌کدام از سرورهای پلن «{$plan->name}» الان در دسترس نیست.");
@@ -299,7 +373,7 @@ final class ServerSelector
 
         if ($serverId === null) {
             if (count($choices) > 1) {
-                throw new NoServerAvailableException("پلن «{$plan->name}» روی چند سرور فروخته می‌شود؛ سفارش باید سرور را مشخص کند.");
+                throw new NoServerAvailableException("پلن «{$plan->name}» روی چند سرور فروخته می‌شود؛ یکی را انتخاب کنید.");
             }
 
             return $choices[0];
@@ -325,17 +399,20 @@ final class ServerSelector
     {
         $entries = self::entriesOf($plans);
         $balances = [];
+        $stops = [];
         $weighed = [];
         foreach ($plans as $plan) {
             $shop = $plan->shop();
             $choices = $this->choicesAmong($plan, $entries[$plan->id], $shop->hiddenServerIds());
             $weighed[$plan->id] = [
                 'reason' => match (true) {
+                    !$this->currencies->sells($plan) => $this->currencies->planReason($plan),
+                    $this->usageStop($plan, $stops) !== null => $this->usageStop($plan, $stops),
                     $entries[$plan->id]->isEmpty() => self::NO_SERVER,
                     $plan->hidden_by_owner => self::HIDDEN_PLAN,
                     !$shop->sells() => SellingSuspendedException::STAFF,
                     $choices === [] => self::NO_CHOICE,
-                    !self::covered($plan, $balances) => self::NOT_COVERED,
+                    !self::covered($plan, $balances) => $plan->isUsage() ? self::USAGE_NOT_COVERED : self::NOT_COVERED,
                     default => null,
                 },
                 'choices' => $choices,
@@ -343,6 +420,28 @@ final class ServerSelector
         }
 
         return $weighed;
+    }
+
+    /**
+     * Why a usage plan is not sold now whatever its servers, in the owner's words: its shop's sale of them switched off, or
+     * the wallet that pays for them; null while it is, and for a plan by the term. Asked once a shop over a list, kept in
+     * `$stops` (by bot id; '' while it sells them).
+     *
+     * @param array<int, string> $stops
+     */
+    private function usageStop(Plan $plan, array &$stops = []): ?string
+    {
+        if (!$plan->isUsage()) {
+            return null;
+        }
+        $shop = $plan->shop()->id;
+        $stop = $stops[$shop] ??= match (true) {
+            !$this->metering->enabled($shop) => self::USAGE_OFF,
+            !$this->metering->walletOn($shop) => self::USAGE_WALLET_OFF,
+            default => '',
+        };
+
+        return $stop === '' ? null : $stop;
     }
 
     /**
@@ -358,10 +457,13 @@ final class ServerSelector
         return $bot->isMain() || ($bot->sells() && self::coveredBy($plan, $balances[$bot->id] ??= $bot->trafficBalance()));
     }
 
-    /** Whether `$balance` bytes of an agent's pool pay for the plan's quota, as its delivery asks (Bot::trafficRefusal()). */
+    /**
+     * Whether `$balance` bytes of an agent's pool pay for the plan's quota, as its delivery asks (Bot::trafficRefusal()) —
+     * a usage plan's, while any is left: its service draws what it uses.
+     */
     private static function coveredBy(Plan $plan, int $balance): bool
     {
-        return Bot::trafficRefusal($plan->trafficBytes(), $balance) === null;
+        return $plan->isUsage() ? $balance > 0 : Bot::trafficRefusal($plan->trafficBytes(), $balance) === null;
     }
 
     /**
@@ -415,7 +517,8 @@ final class ServerSelector
     /**
      * What a sale on the server gets — the entry's inbounds, else every inbound the server sells, or an empty list on a
      * panel without inbounds —, or why there is nothing to sell. On a package server, the entry's one package while it
-     * is on sale and still `$plan`'s (read when not given): never the whole server.
+     * is on sale and still `$plan`'s (read when not given): never the whole server. A usage plan's (`$plan`, as given)
+     * only where the panel switches a client off and on.
      *
      * @return Collection<int, ServerInbound>|string
      */
@@ -424,10 +527,15 @@ final class ServerSelector
         if ($this->providers->sellsPackages($server)) {
             return $entry === null ? self::PACKAGES_ONLY : self::packageOf($server, $entry, $plan ?? Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->findOrFail($entry->plan_id));
         }
-        if (!$this->providers->capabilities($server)->inbounds) {
+        $capabilities = $this->providers->capabilities($server);
+        if ($plan !== null && $plan->isUsage() && !$capabilities->switches) {
+            return self::USAGE_NO_SWITCH;
+        }
+        if (!$capabilities->inbounds) {
             return new Collection();
         }
-        $inbounds = $entry?->sellableInbounds() ?? $server->sellableInbounds();
+        // The entry's server is this one, never read again: deleted meanwhile, it would be none.
+        $inbounds = $entry?->setRelation('server', $server)->sellableInbounds() ?? $server->sellableInbounds();
 
         return $inbounds->isNotEmpty() ? $inbounds : self::NO_INBOUND;
     }

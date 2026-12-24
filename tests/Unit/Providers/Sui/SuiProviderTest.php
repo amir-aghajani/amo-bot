@@ -15,12 +15,16 @@ use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -33,6 +37,8 @@ use Tests\TestCase;
  */
 final class SuiProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const TOKEN = 'Xk3pQ9vLm2Rt7Wz5Ab8Cd1Ef4Gh6Jk0N';
     private const GIB = 1024 ** 3;
     private const UUID = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
@@ -161,7 +167,7 @@ final class SuiProviderTest extends TestCase
         $config = $sent['config'];
         unset($sent['config']);
         $suiName = $sent['name'];
-        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $suiName, 'the shop\'s name with a secret tail');
+        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $suiName, 'the shop\'s name with a secret tail');
         self::assertSame([
             'enable' => true,
             'name' => $suiName,
@@ -194,7 +200,7 @@ final class SuiProviderTest extends TestCase
         $tails = [];
         for ($i = 0; $i < 50; $i++) {
             $name = SuiName::fresh('amir_1');
-            self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $name);
+            self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $name);
             $tails[] = substr($name, -12);
         }
 
@@ -291,6 +297,28 @@ final class SuiProviderTest extends TestCase
             SuiConfig::secrets(self::credentials(), 'amir_1'),
             'each secret once; never a username',
         );
+    }
+
+    /** The description says whose the client is: the comment, or the Telegram id alone; and a client lives on an inbound. */
+    public function testAClientWithoutACommentIsDescribedByItsOwnersTelegramId(): void
+    {
+        foreach ([[42, '42'], [null, '']] as [$telegramId, $desc]) {
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $row = self::row(['name' => SuiPanel::NEW, 'volume' => 0, 'delayStart' => false, 'resetDays' => 0]);
+            $this->panel->ok(self::INBOUNDS, ['clients' => [self::slim($row)]], ['clients' => [$row]]);
+
+            $provider->createClient(['1'], new ClientSpec('amir_1', telegramId: $telegramId));
+
+            self::assertSame($desc, self::sent(1)['desc']);
+        }
+
+        $provider = $this->provider();
+        try {
+            $provider->createClient([], new ClientSpec('amir_1'));
+            self::fail('on no inbound');
+        } catch (\InvalidArgumentException) {
+            self::assertSame([], $this->panel->calls(), 'nothing asked, nothing sent');
+        }
     }
 
     public function testATermIsSentAsSuisColumns(): void
@@ -408,6 +436,36 @@ final class SuiProviderTest extends TestCase
                 self::assertSame(['GET /app/apiv2/clients', 'GET /app/apiv2/clients', 'POST /app/apiv2/save'], $this->panel->calls(), "{$case}: nothing read after it");
             }
         }
+    }
+
+    /**
+     * A save that missed a row does not say whose: the client is gone once the panel shows none by its id. The same words
+     * after the commit are a failure after the write, never the client gone.
+     */
+    public function testASaveThatMissedARowAsksForTheClientBeforeItIsGone(): void
+    {
+        $delete = function (string $said, \Closure $then): \Throwable {
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $this->panel->ok(['clients' => [self::slim()]], ['clients' => [self::row()]]);
+            $this->panel->fail($said);
+            $then();
+            try {
+                $provider->deleteClient('amir_1');
+            } catch (ProviderException $e) {
+                return $e;
+            }
+            self::fail($said);
+        };
+
+        self::assertInstanceOf(NotFoundException::class, $delete('save: record not found', fn() => $this->panel->ok(['clients' => []])));
+        foreach (['still there' => fn() => $this->panel->ok(['clients' => [self::row()]]), 'not known' => fn() => $this->panel->fail('database is locked')] as $case => $then) {
+            $refused = $delete('save: record not found', $then);
+            self::assertInstanceOf(SuiApiException::class, $refused, $case);
+            self::assertFalse($refused->mayHaveBeenDone(), "{$case}: rolled back");
+        }
+        $after = $delete('clients: record not found', static fn() => null);
+        self::assertInstanceOf(SuiApiException::class, $after);
+        self::assertTrue($after->mayHaveBeenDone(), 'after the commit');
     }
 
     public function testAnUpdateSendsTheWholeRowBackChangingOnlyItsTermsAndComment(): void
@@ -911,7 +969,7 @@ final class SuiProviderTest extends TestCase
         $sent = self::sent(2);
         $new = $sent['name'];
         self::assertSame('edit', $this->panel->params(2)['action']);
-        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $new);
+        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $new);
         self::assertNotSame(self::TAILED, $new, 'a new tail: a new link');
         self::assertRenewed(self::credentials(), $sent['config'], $new);
         self::assertSame(array_diff_key($tailed, ['name' => 0, 'config' => 0]), array_diff_key($sent, ['name' => 0, 'config' => 0]), 'limits, term, counters, links and inbounds as they were');
@@ -933,7 +991,7 @@ final class SuiProviderTest extends TestCase
 
         $client = $provider->rotateClientCredentials('amir_1');
 
-        self::assertMatchesRegularExpression('#^https://sub\.example\.com/sub/amir_1~[a-z0-9]{12}$#', (string) $client->subscriptionUrl);
+        self::assertMatchesRegularExpression('#^https://sub\.example\.com/sub/amir_1~[a-z0-9]{12}\z#', (string) $client->subscriptionUrl);
         self::assertSame(['u' => 'amir_1'], $this->panel->params(4));
     }
 
@@ -1020,6 +1078,162 @@ final class SuiProviderTest extends TestCase
         self::assertSame('ali-989121234567', $provider->findClientByLink(self::link('vless://' . self::UUID . '@s.example:443#ali'))?->name);
     }
 
+    /** Read as "no clients", every service on the panel would count as gone. */
+    public function testAnAnswerWithoutTheClientsIsNoEmptyList(): void
+    {
+        foreach (['nothing' => null, 'something else' => ['inbounds' => []]] as $case => $answer) {
+            foreach ([static fn(ProviderInterface $panel): mixed => $panel->listClients(), static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1')] as $call) {
+                $provider = $this->provider();
+                $this->panel->ok($answer);
+                try {
+                    $call($provider);
+                    self::fail("{$case}: no clients were answered");
+                } catch (UnexpectedResponseException $e) {
+                    self::assertFalse($e->mayHaveBeenDone(), $case);
+                }
+            }
+        }
+
+        $provider = $this->provider();
+        $this->panel->ok(['clients' => null]);
+        self::assertSame([], $provider->listClients(), "a panel without a client answers Go's null");
+    }
+
+    /**
+     * Every write, met by every failure: whether it may have been done is said right, and it is sent once. S-UI's own
+     * refusal of a save (`save: …`) is one it rolled back; one it words otherwise comes after its commit.
+     */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $said = static fn(string $msg): Response => new Response(200, ['Content-Type' => 'application/json'], (string) json_encode(['success' => false, 'msg' => $msg, 'obj' => null]));
+        $failures = PanelFailures::all() + ['its own refusal' => [$said('save: no'), false], 'its refusal after the commit' => [$said('clients: no'), true]];
+        $client = [['clients' => [self::slim()]], ['clients' => [self::row()]]];
+        $writes = [
+            'create' => [[self::INBOUNDS], static fn(ProviderInterface $p) => $p->createClient(['1'], new ClientSpec('amir_1'))],
+            'update' => [$client, static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'new link' => [$client, static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [$client, static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [$client, static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [$client, static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach ($failures as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(['subscription_url' => self::SUB]);
+                $this->panel->ok(...$before);
+                PanelFailures::queue($this->panel, $failure);
+
+                $e = self::failure(static fn() => $call($provider), "{$write}: {$case}");
+                self::assertSame($mayHave, $e->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertNotInstanceOf(NotFoundException::class, $e, "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /**
+     * What follows a save, met by every failure: the read of what it left says it may have been done, whatever failed it;
+     * a new link's old connections that would not close leave the link given.
+     */
+    public function testAFailureAfterASaveNeverSaysItWasNotMade(): void
+    {
+        $client = [['clients' => [self::slim()]], ['clients' => [self::row()]], ['clients' => []]];
+        $writes = [
+            'create' => [[self::INBOUNDS, ['clients' => [self::slim(['name' => SuiPanel::NEW])]]], static fn(ProviderInterface $p) => $p->createClient(['1'], new ClientSpec('amir_1'))],
+            'update' => [$client, static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'new link' => [$client, static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [$client, static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [$client, static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [$client, static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach (PanelFailures::all() as $case => [$failure]) {
+            foreach ($writes as $write => [$before, $call]) {
+                $provider = $this->provider(['subscription_url' => self::SUB]);
+                $this->panel->ok(...$before);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertTrue(self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+            }
+
+            $provider = $this->provider(['subscription_url' => self::SUB]);
+            $this->panel->ok(...$client, ...[['clients' => [self::row(['name' => SuiPanel::NEW])]]]);
+            PanelFailures::queue($this->panel, $failure);
+            $link = $provider->rotateClientCredentials('amir_1')->subscriptionUrl;
+            self::assertSame(self::SUB . "/{$this->sui->sent}", $link, "the old connections: {$case}");
+            self::assertCount(1, $this->logged, $case);
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such client", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        foreach (self::reads() + ['the status' => [[], static fn(ProviderInterface $p) => $p->status()]] as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider();
+                $this->panel->ok(...$before);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$read}: {$case}: asked once");
+            }
+        }
+    }
+
+    /**
+     * A success with something else's content is a failure of each read: never no client, no inbounds, nor a link on
+     * settings the panel never gave. Its onlines and a client's links are not among them: S-UI leaves an empty list out.
+     *
+     * @param list<array<string, mixed>> $before
+     * @param \Closure(ProviderInterface): mixed $call
+     */
+    #[DataProvider('reads')]
+    public function testASuccessWithoutWhatWasAskedForIsNeverNothingThere(array $before, \Closure $call): void
+    {
+        foreach (['something else' => ['status' => 'ok'], 'a bare word' => 'ok', 'nothing' => null] as $case => $content) {
+            $provider = $this->provider();
+            $this->panel->ok(...$before, ...[$content]);
+
+            $e = self::failure(static fn() => $call($provider), $case);
+            self::assertNotInstanceOf(NotFoundException::class, $e, $case);
+            self::assertCount(count($before) + 1, $this->panel->calls(), $case);
+        }
+    }
+
+    /** @return array<string, array{list<array<string, mixed>>, \Closure(ProviderInterface): mixed}> Every read a client or an inbound hangs on, by the answers before the one it is named after */
+    public static function reads(): array
+    {
+        $list = ['clients' => [self::slim()]];
+        $config = 'vless://' . self::UUID . '@s.example:443#amir';
+
+        return [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the inbounds' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'a client, in the list' => [[], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'a client, its row' => [[$list], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'the settings for its link' => [[$list, ['clients' => [self::row()]]], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'every client' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'the terms of every client' => [[$list], static fn(ProviderInterface $p) => $p->listClients()],
+            'a config\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link($config))],
+            'the inbounds switched off, for the configs' => [[$list, ['clients' => [self::row()]]], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+        ];
+    }
+
+    /** Bytes and seconds as they are, at the smallest and the largest a plan has; a term from the first traffic in whole days. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * self::GIB), 1_000_000 * self::GIB] as $bytes) {
+            foreach ([1 => 1, 86400 => 1, 3650 * 86400 => 3650] as $seconds => $days) {
+                $provider = $this->provider(['subscription_url' => self::SUB]);
+                $row = self::row(['name' => SuiPanel::NEW, 'volume' => $bytes, 'up' => 0, 'down' => 0, 'resetDays' => $days]);
+                $this->panel->ok(self::INBOUNDS, ['clients' => [self::slim($row)]], ['clients' => [$row]]);
+
+                $client = $provider->createClient(['1'], new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds)));
+
+                self::assertSame([$bytes, $days], [self::sent(1)['volume'], self::sent(1)['resetDays']]);
+                self::assertSame([$bytes, $days * 86400], [$client->totalBytes, $client->expiry->pendingSeconds()], 'never shorter than paid');
+            }
+        }
+    }
+
     /**
      * Sets renewed for the S-UI name `$name`: the 15, each with that name and new secrets, everything else as it was.
      *
@@ -1049,11 +1263,11 @@ final class SuiProviderTest extends TestCase
         $password = $config['trojan']['password'];
         $uuid = $config['vless']['uuid'];
         $key32 = $config['shadowsocks']['password'];
-        self::assertMatchesRegularExpression('/^[0-9A-Za-z]{10}$/', $password);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid, 'a version 4 UUID');
+        self::assertMatchesRegularExpression('/^[0-9A-Za-z]{10}\z/', $password);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $uuid, 'a version 4 UUID');
         self::assertSame(32, strlen((string) base64_decode($key32, true)));
         self::assertSame(16, strlen((string) base64_decode($config['shadowsocks16']['password'], true)));
-        self::assertMatchesRegularExpression('/^[0-9A-Za-z]{32}$/', $config['snell']['userkey']);
+        self::assertMatchesRegularExpression('/^[0-9A-Za-z]{32}\z/', $config['snell']['userkey']);
         foreach (['mixed', 'socks', 'http', 'naive'] as $protocol) {
             self::assertSame(['username' => $name, 'password' => $password], $config[$protocol], $protocol);
         }

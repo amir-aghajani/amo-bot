@@ -87,7 +87,7 @@ final class ZibalPaymentsTest extends HttpTestCase
         // The owner is told what a code changed does to the old code's payments: not shown again, held for support at last.
         $changed = array_values(array_filter($described['notes'], static fn(string $note): bool => str_starts_with($note, 'اگر کد مرچنت را عوض کنید')));
         self::assertCount(1, $changed);
-        self::assertStringContainsString('صفحه آنها دوباره به مشتری نشان داده نمی‌شود', $changed[0]);
+        self::assertStringContainsString('صفحه آن‌ها دوباره به مشتری نشان داده نمی‌شود', $changed[0]);
         self::assertStringContainsString('برای بررسی پشتیبانی نگه داشته', $changed[0]);
     }
 
@@ -101,7 +101,7 @@ final class ZibalPaymentsTest extends HttpTestCase
         $invoices = $this->service(OnlineInvoices::class);
         self::assertSame($invoices->callbackUrl($payment) . '?go=1', $result->payLink()->url, 'the shop\'s own page, leading on to Zibal\'s');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 15 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertEquals(now()->addMinutes(15), $result->payLink()->expiresAt);
         self::assertSame([
             'merchant' => FakeZibal::MERCHANT,
             'amount' => 500000,
@@ -112,7 +112,7 @@ final class ZibalPaymentsTest extends HttpTestCase
         self::assertSame([(string) $track, PaymentStatus::Pending], [$payment->reference, $payment->status]);
         $print = $payment->invoice['credential_print'] ?? null;
         self::assertSame(['track_id' => $track, 'amount' => 500000, 'page' => ZibalGateway::START . $track, 'sandbox' => false, 'credential_print' => $print], $payment->invoice);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', (string) $print, 'a fingerprint of the code it was opened with');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{16}\z/', (string) $print, 'a fingerprint of the code it was opened with');
         self::assertStringNotContainsString(FakeZibal::MERCHANT, (string) json_encode($payment->invoice), 'never the code itself');
 
         // The shop's page: its sum, and one button to Zibal's page that tells Zibal the shop's origin — no asking.

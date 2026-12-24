@@ -75,8 +75,8 @@ final class EntityHtml
         $found = [];
 
         foreach ($entities as $entity) {
-            $id = (string) ($entity['custom_emoji_id'] ?? '');
-            if (($entity['type'] ?? null) !== 'custom_emoji' || preg_match('/^\d{1,20}$/', $id) !== 1 || in_array($id, array_column($found, 'id'), true)) {
+            $id = $entity['custom_emoji_id'] ?? null;
+            if (($entity['type'] ?? null) !== 'custom_emoji' || !PremiumText::isId($id) || in_array($id, array_column($found, 'id'), true)) {
                 continue;
             }
             $emoji = (string) mb_convert_encoding(substr($utf16, (int) ($entity['offset'] ?? 0) * 2, (int) ($entity['length'] ?? 0) * 2), 'UTF-8', 'UTF-16LE');
@@ -110,7 +110,7 @@ final class EntityHtml
             'text_mention' => isset($entity['user']['id']) ? ['<a href="tg://user?id=' . (int) $entity['user']['id'] . '">', '</a>'] : null,
             'blockquote' => ['<blockquote>', '</blockquote>'],
             'expandable_blockquote' => ['<blockquote expandable>', '</blockquote>'],
-            'custom_emoji' => preg_match('/^\d{1,20}$/', (string) ($entity['custom_emoji_id'] ?? '')) === 1
+            'custom_emoji' => PremiumText::isId($entity['custom_emoji_id'] ?? null)
                 ? ['<tg-emoji emoji-id="' . $entity['custom_emoji_id'] . '">', '</tg-emoji>']
                 : null,
             // A date and time: its Unix time, and how the customer's app writes it (none: the words as they are).

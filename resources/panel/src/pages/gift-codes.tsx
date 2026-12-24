@@ -14,7 +14,7 @@ import { Page, PageSection } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { SearchBox } from '@/components/search-box'
-import { RemoveConfirm } from '@/components/sortable-list'
+import { ActionsHead, RemoveConfirm } from '@/components/sortable-list'
 import { StatusBadge, statusTabs } from '@/components/status-badge'
 import { searchLink, TextLink } from '@/components/text-link'
 import { TimeAgo } from '@/components/time-ago'
@@ -26,7 +26,6 @@ import { api } from '@/lib/api'
 import type { GiftCodeBatch, GiftCodeBatchesResponse, GiftCodeRow, GiftCodesResponse, GiftCodeStatus, GiftCodesUnusedResponse } from '@/lib/api-types'
 import { copyText } from '@/lib/clipboard'
 import { idLabel } from '@/lib/direction'
-import { messageOf } from '@/lib/failure'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { botSettingsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
@@ -40,11 +39,12 @@ const CHANGES = [queryKeys.giftCodeBatches]
 
 /** The program in a paragraph, behind the header's ⓘ. */
 const PROGRAM =
-  'هر کد هدیه یک بار استفاده می‌شود: مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان از یک پلن به او می‌دهد. مشتری کد را در ربات از دکمه «کد هدیه» یا در وب‌سایت فروشگاه می‌فرستد؛ بزرگ و کوچکی حروف و خط تیره و فاصله مهم نیست. کسی که پشت سر هم کد اشتباه بفرستد مدتی باید صبر کند، پس کدها حدس زده نمی‌شوند.'
+  'هر کد هدیه یک بار استفاده می‌شود: مبلغی به کیف پول مشتری اضافه می‌کند یا یک سرویس رایگان از یک پلن به او می‌دهد. مشتری کد را در ربات از دکمه «کد هدیه» یا در وب‌سایت فروشگاه می‌فرستد؛ بزرگی و کوچکی حروف، خط تیره و فاصله مهم نیست. کسی که پشت سر هم کد اشتباه بفرستد مدتی باید صبر کند، پس کدها حدس زده نمی‌شوند.'
 
 /**
  * «کدهای هدیه» (both panels): the redeem switch (a bot-settings group), then in a section of its own every code, newest
- * first, filtered by status and batch. Codes are made in batches; a batch's unused codes can be copied or deleted, and so can one unused code.
+ * first, filtered by status and batch. Codes are made in batches; a batch's unused codes can be copied or deleted, and
+ * so can one unused code.
  */
 export function GiftCodesPage() {
   const tabs = useId()
@@ -99,7 +99,7 @@ export function GiftCodesPage() {
         }
       />
 
-      {enabled && <MenuButtonNotice action="gift" label="کد هدیه" screen="فرستادن کد هدیه در ربات" />}
+      {enabled && <MenuButtonNotice action="gift" label="کد هدیه" what="در ربات کد هدیه بفرستند" />}
 
       <WithBotSettings what="تنظیمات کد هدیه">{(settings) => <GiftCodesSettingsCard settings={settings} />}</WithBotSettings>
 
@@ -166,9 +166,7 @@ export function GiftCodesPage() {
                   <TableHead className="hidden md:table-cell">سری</TableHead>
                   <TableHead className="hidden md:table-cell">وضعیت</TableHead>
                   <TableHead className="hidden md:table-cell">استفاده</TableHead>
-                  <TableHead className="w-10">
-                    <span className="sr-only">عملیات</span>
-                  </TableHead>
+                  <ActionsHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -241,7 +239,7 @@ export function GiftCodesPage() {
         confirmLabel="حذف"
         destructive
         pending={discard.isPending}
-        error={discard.error ? messageOf(discard.error) : null}
+        failure={discard.error}
         onConfirm={() => discarding?.batch && discard.mutate(discarding.batch)}
       >
         {discarding &&

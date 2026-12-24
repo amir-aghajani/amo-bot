@@ -63,7 +63,9 @@ minimum, and why their bot sells nothing when it does not — with:
   the same bot replaces it; another bot is refused (its customers know the first) — moving an agent to another bot is
   not done from the panel.
 - **«🔐 ورود به پنل»** — a link to their panel, good once and for ten minutes; its code never reaches a server's logs. A
-  new link replaces the last.
+  new link replaces the last. A browser holds one agent's panel at a time: a link opened where another agent is signed
+  in asks before taking their place, and a tab still showing the other's panel then closes, saying so — nothing done in
+  it reaches the wrong shop. Your own panel stays open beside an agent's.
 - **«➕ افزایش موجودی»**.
 - **«🔄 درخواست تمدید نمایندگی»** — while their agency has an end ([below](#renewing-an-agency)).
 
@@ -76,6 +78,16 @@ it — their traffic, terms and suspension, your servers, what you keep from the
 their account and their dashboard's «نیازمند توجه» say so, and why — and a strip over every other page of their panel
 leads to the account.
 
+**Prices in a currency, at your rates.** An agent may write their plans' prices, their fixed prices in other currencies
+and their extras list in any currency you switched on in [«نرخ ارز»](Exchange-Rates.md#agents-shops) — the rates are
+yours, the main shop's, for every shop: they have no page of rates, and their forms say «این ارز را فروشگاه اصلی روشن
+نکرده است.» for a currency you did not switch on, and «نرخ این ارز الان آماده نیست؛ نرخ‌ها را فروشگاه اصلی تنظیم
+می‌کند و …» for one not usable now. Their plans' Toman move with your rates as yours do, and stop with them: switching a
+currency off, or its rate growing too old, stops what they priced in it too ([Plans](Plans.md#a-price-in-another-currency)).
+A method of theirs that asks in another currency — NOWPayments, should they add it — asks at your rate, unless it has a
+rate of its own. An agent's traffic stays
+priced in Toman, paid in Toman.
+
 The same shop is theirs to run from their own bot's private chat: «⚙️ مدیریت» (or `/admin`) under their menu opens their
 panel's sections as the bot's menus, from the Telegram account the agency is theirs by, with nothing to set up. Their
 bot's admins — the customers they give the role — manage it there with the agent's access while the agency stands
@@ -86,16 +98,28 @@ bot's admins — the customers they give the role — manage it there with the a
 Every purchase and renewal their bot delivers draws its traffic from their pool, once per order. A failed delivery gives
 it back, and so does a purchase, a renewal or extra traffic refunded (the refund takes what it gave back off the
 service), and a service deleted with money back gives back the traffic left of the orders it counted — unless its
-client stays on its panel, still using it ([Services](Services.md#money-back-with-a-delete)). **A pool too short fails
-the order**: it waits for a retry («نیازمند رسیدگی» in their shop), and the agent is
-told in the main bot, with «💾 خرید حجم».
+client stays on its panel, still using it ([Services](Services.md#money-back-with-a-delete)). A renewal a newer one
+replaces before its period began gives back, in that delivery, what the customer had not used of it («بازگشت حجم
+مصرف‌نشده تمدید جایگزین‌شده · سفارش #…») — counted as the pool is weighed for the new renewal, so one the pool alone
+could not cover may still be offered — and, refunded later, the rest as any refund does
+([Services](Services.md#renewals)). **A pool too short fails the order**: it waits for a retry («نیازمند رسیدگی» in
+their shop), and the agent is told in the main bot, with «💾 خرید حجم». But a sale, a renewal or extra traffic that reached the
+panel, its answer lost, is delivered and drawn once it is found there, whatever is left: the pool may go below zero by it, as
+it may by [what pay-as-you-go services used](Pay-As-You-Go.md#agents-shops), and the agent's next traffic covers it.
 
 - The GB their shop gives a service by hand («افزایش زمان و حجم») come out of the pool too.
 - So does the extra traffic their customers buy («حجم اضافه»), which is never offered beyond what the pool holds. Extra
   days and devices cost it nothing.
+- So do the traffic and the free services their own [gifts with a purchase](Purchase-Gifts.md#agents-shops) give: gift
+  traffic with the order it comes with, a free service as it is made. A customer is shown a gift only while the pool
+  covers it.
+- So does what their customers' «پرداخت به ازای مصرف» services use, as it is used: nothing at the sale, then at each
+  charge and at least once every gigabyte. While the pool is used up those services are off, whatever their customers'
+  wallets hold, and come back once traffic is bought ([Pay as you go](Pay-As-You-Go.md#agents-shops)).
 - So in their shop a plan needs traffic (unlimited plans are not sold there), and a plan their pool cannot cover is not
   offered. An order made by hand («افزودن سفارش») is refused up front, in the words a failed delivery gets.
-- Their dashboard says when their traffic sells nothing.
+- Their dashboard says when their traffic sells nothing — weighed against the plans customers can buy, not one only
+  renewed ([Plans](Plans.md#where-it-is-sold)).
 - Their traffic's history — «گردش حجم» on their account page, and in yours the «حجم» dialog of their row in
   «نماینده‌ها» — says who made each change by hand: they (by their bot's @handle), you («پشتیبانی» to them), or an admin
   of their website, by name.
@@ -121,6 +145,8 @@ Past either, **their bot's selling is suspended — never the bot**. From that m
 
 - no purchase, renewal (automatic renewal waits too), extra traffic, time or devices, or top-up;
 - no free test, and no service given by the wheel, a gift code or a referral reward;
+- of the gifts its orders still owe ([Gifts with a purchase](Purchase-Gifts.md#agents-shops)), only wallet credit: the
+  rest waits until selling is open again;
 - the agent and their staff extend no service by hand («افزایش زمان و حجم»: «فروش این فروشگاه متوقف است؛ دلیلش در
   «حساب نمایندگی» آمده است.») — you still may, with their shop open in your panel;
 - nobody makes an order for a customer by hand («افزودن سفارش»), you neither: lift the suspension first («فروش این
@@ -185,7 +211,9 @@ monthly minimum are as they were. **Ending the agency** («لغو نمایندگ
   and take extras, and an order paid before is delivered there, since nothing new is sold. Your own moves still carry
   their services onto it: a server's [«انتقال سرویس‌ها»](Servers.md#moving-its-services), and one service's «انتقال»
   from their shop opened in your panel.
-- **Their plans** — not sold, made by hand nor given as a prize, whatever their own switch says. The agent sees them
+- **Their plans** — not sold, made by hand nor given as a prize, whatever their own switch says, nor picked for a new
+  gift code, wheel slice, draw or reward; one picked before stays picked and is given to nobody (a purchase gift and
+  a wheel slice say so on their pages). The agent sees them
   marked «پنهان‌شده توسط پشتیبانی» on their plans page («پشتیبانی فروشگاه اصلی این پلن را پنهان کرده است؛ …») and cannot
   show them again; a copy of one stays hidden. Services sold on one renew.
 
@@ -197,11 +225,14 @@ the shop's owner.
 «نماینده‌ها»: each agent with their bot («@bot» or «بدون توکن»; «فعال», «وصل نشده», «مشکل دارد» or «غیرفعال», the
 traffic left, how many servers and plans you keep from it, and «فروش متوقف», «پایان: …» or «کف ماهانه نرسیده» when
 their selling is suspended or near it — press it for why), their level and price, their wallet («… تومان بدهی» in red,
-and their credit) and what their bot sold. Filter by level; sort by traffic, balance or sales. The name leads to their
+and their credit) and what their bot sold. Search by name, username, email or Telegram id, or `#12` for customer number 12
+(as «مدیریت نماینده» on their customer page does); filter by level; sort by traffic, balance or sales. The name leads to their
 customer page while the main shop is open. The row's menu:
 
 - **«سطح، اعتبار و شرایط فروش»** — another level or credit, end or monthly minimum (this month's purchases shown above
-  them); the agent is told (the toast says whether it reached them) — saved unchanged, nothing is sent.
+  them); the agent is told (the toast says whether it reached them) — saved unchanged, nothing is sent. This form and
+  «سرورها و پلن‌های پنهان» are [never saved over a change someone else made](Panels.md#live-and-safe-to-leave) while they were
+  open, a renewal you approved among them.
 - **«حجم»** — set their traffic right: «افزایش» or «کاهش» in GB, with an optional note they read in their traffic's
   history; never below zero. **The agent is not told.** Pressing «افزایش حجم» or «کاهش حجم» again after the panel got
   no answer never adjusts twice.
@@ -228,7 +259,10 @@ its level, credit and terms, traffic, hidden servers and plans, suspension and e
 No «نمایندگی» of its own — no menu button, texts or report topic —, no «نماینده‌ها» broadcast audience, no servers (they
 sell on yours; their «خطاها» topic hears of their own failed deliveries, not of servers), and none of the installation's
 settings (their «تنظیمات پنل» has the look and their shop's backups alone). Nor your tutorials: their shop has its own,
-from the defaults as it opens, its files 300 MB in all ([Tutorials](Tutorials.md#agents-shops)).
+from the defaults as it opens, its files 300 MB in all — and yours reach it only as a copy: «کپی از فروشگاه اصلی» on
+«ربات › آموزش‌ها» of their panel, or of their shop opened in yours, and «📥 کپی از فروشگاه اصلی» on «📚 آموزش‌ها» in
+their bot, or while you work their shop from the main bot — theirs to use as much as yours
+([Tutorials](Tutorials.md#agents-shops)).
 
 ## Watch out for
 
@@ -241,3 +275,5 @@ from the defaults as it opens, its files 300 MB in all ([Tutorials](Tutorials.md
   («تمدید خودکار» on or not). Opening their shop in your panel, you may still extend one by hand.
 - **Ending an agency is not suspending it**: «لغو نمایندگی» stops the bot, the panel and the website; «توقف فروش» stops
   only what is sold.
+- **A currency switched off stops agents' plans too**: before switching one off in «نرخ ارز», know that what agents
+  priced in it stops selling in their shops as well ([Exchange rates](Exchange-Rates.md#agents-shops)).

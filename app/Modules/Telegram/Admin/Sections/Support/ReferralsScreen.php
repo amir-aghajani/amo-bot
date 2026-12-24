@@ -15,6 +15,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 
@@ -29,9 +30,6 @@ final class ReferralsScreen extends BaseScreen
     public const ID = 'rf';
 
     public const TITLE = Icons::REFERRALS . ' زیرمجموعه‌گیری';
-
-    /** The menu it is in (Screens: «🛍 فروش»). */
-    public const PARENT = 'hl';
 
     /** Its place in the menus, for the path over its lists and rows (under()). */
     private const PATH = [UiWords::ROOT, Sales::TITLE, 'زیرمجموعه‌گیری'];
@@ -68,13 +66,13 @@ final class ReferralsScreen extends BaseScreen
         $alerts = (int) ($summary['alerts'] ?? 0);
         $paid = Words::figure($summary['paid'] ?? null);
         $lacksButton = $enabled && $this->menuLacksButton($admin);
-        $rules = Links::to($admin, ReferralCard::TITLE, ReferralCard::ID);
+        $rules = $admin->link(ReferralCard::TITLE, ReferralCard::ID);
 
         $view = View::make(self::TITLE, UiWords::ROOT, Sales::TITLE);
         if (!$enabled) {
             $view->line('⛔️ <b>زیرمجموعه‌گیری خاموش است:</b> لینک‌های دعوت کسی را زیرمجموعه نمی‌کنند و پرداختی پورسانت ندارد. زیرمجموعه‌ها و پورسانت‌های قبلی سر جایشان می‌مانند.' . ($rules !== null ? ' روشن کردنش در «' . Fmt::e(Fmt::bare(ReferralCard::TITLE)) . '» است.' : ''));
         } elseif ($lacksButton) {
-            $view->line('⚠️ دکمه «زیرمجموعه‌گیری» در منوی ربات نیست؛ مشتری‌ها به صفحه لینک دعوتشان راهی ندارند.');
+            $view->line('⚠️ ' . KeyboardScreen::missing('زیرمجموعه‌گیری', 'لینک دعوتشان را ببینند'));
         }
 
         $view->card([
@@ -93,12 +91,12 @@ final class ReferralsScreen extends BaseScreen
             Button::to(self::ALERTS . Fmt::badge($alerts), ReferralAlertsScreen::ID),
         );
         if ($lacksButton) {
-            $view->row(Links::to($admin, Icons::KEYBOARDS . ' افزودن دکمه در منوی ربات', KeyboardScreen::ID, Nav::SHOW, 'start')?->primary());
+            $view->row($admin->link(Icons::KEYBOARDS . ' افزودن دکمه در منوی ربات', KeyboardScreen::ID, Nav::SHOW, 'start')?->primary());
         }
         $view->row($enabled ? $rules : $rules?->primary());
 
         return $view->help(Fmt::e(self::PROGRAM) . ($alerts > 0 ? "\n\n<b>" . Fmt::e(self::ALERTS) . '</b>: ' . Fmt::e(ReferralAlertsScreen::HELD) : ''))
-            ->back(self::PARENT)
+            ->back(Screens::SALES)
             ->refresh(self::ID);
     }
 

@@ -66,6 +66,7 @@ final class StoreCustomServicesTest extends HttpTestCase
             'days' => ['tiers' => [['from' => 1, 'price' => '2000.00'], ['from' => 30, 'price' => '1500.00']], 'min' => 1, 'max' => 90, 'options' => [30, 60]],
             'devices' => 2,
             'servers' => [['id' => $this->berlin->id, 'name' => 'Berlin'], ['id' => $this->paris->id, 'name' => 'Paris']],
+            'paused' => null,
         ], $this->decode($this->get($this->storeApi($this->website, '/custom-services')))['custom_services']);
         self::assertTrue($this->decode($this->get($this->storeApi($this->website)))['shop']['custom_services']);
     }
@@ -97,6 +98,7 @@ final class StoreCustomServicesTest extends HttpTestCase
             'base' => '170000.00',
             'discounts' => [['source' => 'personal', 'label' => 'تخفیف اختصاصی شما ۱۰٪', 'amount' => '17000.00', 'percent' => 10]],
             'amount' => '153000.00',
+            'priced' => [],
         ], $this->quote(['gb' => '۵۰', 'days' => 30]));
 
         $coded = $this->quote(['gb' => 50, 'days' => 30, 'server_id' => $this->paris->id, 'discount_code' => 'paris']);
@@ -174,7 +176,7 @@ final class StoreCustomServicesTest extends HttpTestCase
         $drawn = $this->decode($this->order(['gb' => 20, 'days' => 7, 'method_id' => $card->id, 'name_mode' => 'random'], 'k-3'))['checkout']['order']['id'];
         $again = $this->order(['gb' => 20, 'days' => 7, 'method_id' => $card->id, 'name_mode' => 'random'], 'k-3');
         self::assertSame($drawn, $this->decode($again)['checkout']['order']['id'], 'a random name is its key\'s: made again, the same order');
-        self::assertMatchesRegularExpression('/^[23456789a-z]{6}$/', (string) Order::query()->findOrFail($drawn)->client_name);
+        self::assertMatchesRegularExpression('/^[23456789a-z]{6}\z/', (string) Order::query()->findOrFail($drawn)->client_name);
     }
 
     public function testTheServerMayBeLeftOutWhileThereIsOneAndMustBePickedAmongSeveral(): void

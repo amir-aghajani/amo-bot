@@ -22,17 +22,22 @@ use Illuminate\Database\Schema\Builder;
  * run stopped anywhere gives the shops left theirs when run again, and a later run — a restore of an older backup runs
  * every upgrade since — finds no mark: a shop that emptied its «آموزش» keeps it empty.
  *
- * What 0.11.0 did not keep is filled in on every run, only where still unknown, by a few statements over all the rows:
+ * What 0.11.0 did not keep is filled in on every run, only where still unknown and only for what is from before — a
+ * restored shop's rows beside shops long past this —, by a few statements over all the rows:
  * - what a purchase or renewal delivered: a service the customer built its own gigabytes and days, a renewal that
  *   started nothing afresh its own `given_*`, any other its plan's — only while the plan was not changed after the order
  *   was delivered (`plans.updated_at`); else it stays unknown, and a prorated refund reads it off the plan;
  * - `prior_used_bytes`, while 0: what the orders since the count began delivered beyond its quota, where all of their
- *   traffic is known (free traffic given before a move is kept nowhere: taken as none);
+ *   traffic is known (free traffic given before a move is kept nowhere: taken as none). Only in the shops marked for it
+ *   (`upgrade.prior_used` in their `settings`) until it is done: every shop while the last column is not made yet, else
+ *   one with an order whose delivery this run fills in. In any other a quota below what was delivered is one support
+ *   lowered since;
  * - `counted_from`: the latest standing order that brought it back after its time ran out — a renewal that started its
  *   term afresh by any method but «ریست زمان» (not a term ended or first given by the package), or extra days that did
  *   (one brought back from used-up traffic, or by «ریست زمان», is not told apart) — and, in the same statement, when that
  *   order is a renewal that carried the traffic count on, what the count had used by then (`counted_used_bytes`): its
- *   seeded `prior_used_bytes`, as the renewal's delivery writes both; else it stays 0;
+ *   seeded `prior_used_bytes`, as the renewal's delivery writes both; else it stays 0. A renewal whose hours are known
+ *   was delivered since, and wrote both itself if it brought the service back: so the hours are filled in after;
  * - `owner_since`: the notice of its last transfer to its owner (`notifications`, kept 180 days), else the last order of
  *   it another customer made.
  *
@@ -42,6 +47,7 @@ use Illuminate\Database\Schema\Builder;
  */
 return static function (Builder $schema, Connection $db): void {
     $marker = 'upgrade.tutorial_defaults';
+    $seeding = 'upgrade.prior_used';
     $wrap = static fn(string $column): string => $db->getQueryGrammar()->wrap($column);
 
     $createTable = static function (string $table, Closure $columns) use ($schema): void {
@@ -281,6 +287,17 @@ return static function (Builder $schema, Connection $db): void {
             $table->decimal('refunded_amount', 14, 2)->nullable();
         });
     }
+    // The shops whose services' `prior_used_bytes` is to be seeded, marked before anything that tells them is written.
+    $mark = static function (Query $shops) use ($db, $seeding): void {
+        foreach ($shops->pluck('id') as $bot) {
+            if (!$db->table('settings')->where('bot_id', $bot)->where('key', $seeding)->exists()) {
+                $db->table('settings')->insert(['bot_id' => $bot, 'key' => $seeding, 'value' => 'true', 'updated_at' => gmdate('Y-m-d H:i:s')]);
+            }
+        }
+    };
+    if (!$schema->hasColumn('subscriptions', 'counted_used_bytes')) {
+        $mark($db->table('bots'));
+    }
     // What a prorated refund reads (see above).
     $columns = [
         'delivered_bytes' => 'orders', 'delivered_hours' => 'orders', 'used_before_bytes' => 'orders', 'prior_used_bytes' => 'subscriptions',
@@ -303,19 +320,26 @@ return static function (Builder $schema, Connection $db): void {
     // their precedence — a built service's, then a renewal's own, then the plan's ——
     $unknown = static fn(string $column): Query => $db->table('orders')->whereIn('type', ['purchase', 'renewal'])->where('status', 'fulfilled')->whereNull($column);
     $built = static fn(Query $orders): Query => $orders->whereNull('plan_id')->where(static fn(Query $own) => $own->whereNotNull('traffic_bytes')->orWhereNotNull('days'));
-    $fill($built($unknown('delivered_bytes')), ['delivered_bytes' => $db->raw('coalesce(' . $wrap('traffic_bytes') . ', 0)')]);
-    $fill($built($unknown('delivered_hours')), ['delivered_hours' => $db->raw('coalesce(' . $wrap('days') . ', 0) * 24')]);
-    $fill($unknown('delivered_bytes')->where('type', 'renewal')->where('reset_traffic', false)->whereNotNull('given_bytes'), ['delivered_bytes' => $db->raw('case when ' . $wrap('given_bytes') . ' < 0 then 0 else ' . $wrap('given_bytes') . ' end')]);
-    $fill($unknown('delivered_hours')->where('type', 'renewal')->where('reset_term', false)->whereNotNull('given_hours'), ['delivered_hours' => $db->raw('case when ' . $wrap('given_hours') . ' < 0 then 0 else ' . $wrap('given_hours') . ' end')]);
     // Its plan, not changed since the order was delivered (its `fulfilled_at`, or when it was made).
     $plan = static fn(Query $plans): Query => $plans->from('plans')->whereColumn('plans.id', 'orders.plan_id')->whereNotNull('plans.updated_at')
         ->whereRaw($wrap('plans.updated_at') . ' <= coalesce(' . $wrap('orders.fulfilled_at') . ', ' . $wrap('orders.created_at') . ')');
-    $fill($unknown('delivered_bytes')->whereExists($plan), ['delivered_bytes' => $plan($db->query())->selectRaw('round(' . $wrap('plans.traffic_gb') . ' * 1073741824)')]);
-    $fill($unknown('delivered_hours')->whereExists($plan), ['delivered_hours' => $plan($db->query())->select('plans.duration_hours')]);
+    // The traffic first (the hours last of all: see above).
+    $traffic = [
+        [$built($unknown('delivered_bytes')), $db->raw('coalesce(' . $wrap('traffic_bytes') . ', 0)')],
+        [$unknown('delivered_bytes')->where('type', 'renewal')->where('reset_traffic', false)->whereNotNull('given_bytes'), $db->raw('case when ' . $wrap('given_bytes') . ' < 0 then 0 else ' . $wrap('given_bytes') . ' end')],
+        [$unknown('delivered_bytes')->whereExists($plan), $plan($db->query())->selectRaw('round(' . $wrap('plans.traffic_gb') . ' * 1073741824)')],
+    ];
+    foreach ($traffic as [$orders]) {
+        $mark((clone $orders)->distinct()->select('bot_id as id'));
+    }
+    foreach ($traffic as [$orders, $bytes]) {
+        $fill($orders, ['delivered_bytes' => $bytes]);
+    }
 
     // What the services' counts used before their panel's counters last started afresh, while 0: in the order the orders
     // were delivered, a reset-traffic renewal starting the count afresh; one statement for each 500 services.
     $db->table('subscriptions')
+        ->whereIn('bot_id', $db->table('settings')->select('bot_id')->where('key', $seeding))
         ->where('traffic_limit_bytes', '>', 0)
         ->where('prior_used_bytes', 0)
         ->select(['id', 'traffic_limit_bytes'])
@@ -349,6 +373,9 @@ return static function (Builder $schema, Connection $db): void {
                     ->update(['prior_used_bytes' => $db->raw('case ' . $wrap('id') . " {$cases} else " . $wrap('prior_used_bytes') . ' end')]);
             }
         });
+    if ($db->table('settings')->where('key', $seeding)->exists()) {
+        $db->table('settings')->where('key', $seeding)->delete();
+    }
 
     // The latest standing order that brought it back after its time ran out (ServiceTerms: `reset_term` on a renewal by any
     // method but reset_time, of a package with a term, to a service that had one; or on extra days) — when it was
@@ -370,7 +397,9 @@ return static function (Builder $schema, Connection $db): void {
     $latest = static fn(Query $orders): Query => $orders->selectRaw('max(coalesce(' . $wrap('orders.fulfilled_at') . ', ' . $wrap('orders.created_at') . '))');
     $carried = $latest($revived($db->query()))->where('orders.type', 'renewal')->where('orders.reset_traffic', false);
     $last = $latest($revived($db->query()));
-    $fill($db->table('subscriptions')->whereNull('counted_from')->whereExists($revived), [
+    // …one from before among them.
+    $before = static fn(Query $orders): Query => $revived($orders)->where(static fn(Query $kind) => $kind->where('orders.type', 'extra_time')->orWhereNull('orders.delivered_hours'));
+    $fill($db->table('subscriptions')->whereNull('counted_from')->whereExists($before), [
         'counted_from' => $latest($revived($db->query())),
         'counted_used_bytes' => $db->query()->selectRaw(
             'case when ' . $wrap('subscriptions.counted_used_bytes') . ' = 0 and (' . $carried->toSql() . ') = (' . $last->toSql() . ') then '
@@ -378,6 +407,11 @@ return static function (Builder $schema, Connection $db): void {
             [...$carried->getBindings(), ...$last->getBindings()],
         ),
     ]);
+
+    // The hours each order delivered, by the same rules.
+    $fill($built($unknown('delivered_hours')), ['delivered_hours' => $db->raw('coalesce(' . $wrap('days') . ', 0) * 24')]);
+    $fill($unknown('delivered_hours')->where('type', 'renewal')->where('reset_term', false)->whereNotNull('given_hours'), ['delivered_hours' => $db->raw('case when ' . $wrap('given_hours') . ' < 0 then 0 else ' . $wrap('given_hours') . ' end')]);
+    $fill($unknown('delivered_hours')->whereExists($plan), ['delivered_hours' => $plan($db->query())->select('plans.duration_hours')]);
 
     // When it last changed hands: the notice of its last transfer to its owner, else the last order of it another made.
     $received = static fn(Query $notices): Query => $notices->from('notifications')

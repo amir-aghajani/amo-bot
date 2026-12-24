@@ -22,8 +22,8 @@ final class Password
     {
         return match (true) {
             str_contains($password, "\0") => self::NUL,
-            mb_strlen($password) < self::MIN_LENGTH => 'رمز عبور دست‌کم ' . self::MIN_LENGTH . ' کاراکتر است.',
-            strlen($password) > self::MAX_BYTES => 'رمز عبور حداکثر ' . self::MAX_BYTES . ' بایت است: ' . self::MAX_BYTES . ' حرف انگلیسی، یا نصف آن حرف فارسی.',
+            mb_strlen($password) < self::MIN_LENGTH => 'رمز عبور باید دست‌کم ' . self::MIN_LENGTH . ' کاراکتر باشد.',
+            strlen($password) > self::MAX_BYTES => 'رمز عبور خیلی بلند است؛ حداکثر ' . self::MAX_BYTES . ' حرف انگلیسی یا ' . intdiv(self::MAX_BYTES, 2) . ' حرف فارسی بنویسید.',
             default => null,
         };
     }

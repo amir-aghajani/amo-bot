@@ -9,6 +9,7 @@ use App\Core\Sms\Drivers\IpPanel;
 use App\Core\Sms\IpPanelSender;
 use App\Core\Sms\SmsFailedException;
 use App\Modules\Settings\Exceptions\SmsNotReadyException;
+use App\Support\Mobile;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
 
@@ -124,7 +125,7 @@ final class SmsSettingsApiTest extends HttpTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $answer = $this->decode($response);
         self::assertTrue($answer['sent']);
-        self::assertMatchesRegularExpression('/^\d{6}$/', $answer['code']);
+        self::assertMatchesRegularExpression('/^\d{6}\z/', $answer['code']);
         self::assertSame([['to' => '+989121234567', 'code' => $answer['code']]], $provider->sent, 'to the number in E.164, the code the owner is shown');
     }
 
@@ -135,9 +136,9 @@ final class SmsSettingsApiTest extends HttpTestCase
 
         $provider = $this->sms();
         $nowhere = $this->postJson('/api/admin/settings/config/sms/test', ['to' => '0912']);
-        self::assertSame(['to' => ['شماره موبایل گیرنده درست نیست؛ آن را مثل 09121234567 یا +989121234567 بنویسید.']], $this->decode($nowhere)['errors']);
+        self::assertSame(['to' => [Mobile::NOT_A_MOBILE]], $this->decode($nowhere)['errors']);
         $blank = $this->postJson('/api/admin/settings/config/sms/test', ['to' => ' ']);
-        self::assertSame(['to' => ['شماره موبایل گیرنده را وارد کنید.']], $this->decode($blank)['errors']);
+        self::assertSame(['to' => [Mobile::MISSING]], $this->decode($blank)['errors']);
 
         $provider->refuse('IPPanel نپذیرفت: اعتبار شما کافی نیست');
         $refused = $this->postJson('/api/admin/settings/config/sms/test', ['to' => '+989121234567']);

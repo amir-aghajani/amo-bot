@@ -49,10 +49,10 @@ final class TelegramSignIn
     private const STATE_SECONDS = 600;
 
     /** A PKCE S256 challenge: the base64url of a SHA-256, without padding. */
-    private const CHALLENGE = '/^[A-Za-z0-9_-]{43}$/';
+    private const CHALLENGE = '/^[A-Za-z0-9_-]{43}$/D';
 
     /** A PKCE verifier (RFC 7636): 43 to 128 unreserved characters. */
-    private const VERIFIER = '/^[A-Za-z0-9._~-]{43,128}$/';
+    private const VERIFIER = '/^[A-Za-z0-9._~-]{43,128}$/D';
 
     public function __construct(
         private readonly IdTokenVerifier $verifier,
@@ -213,7 +213,7 @@ final class TelegramSignIn
     private static function telegramIdOf(array $claims): ?int
     {
         $id = $claims['id'] ?? null;
-        if (is_string($id) && preg_match('/^[1-9]\d{0,18}$/', $id) === 1) {
+        if (is_string($id) && preg_match('/^[1-9]\d{0,18}$/D', $id) === 1) {
             $id = (int) $id;
         }
 

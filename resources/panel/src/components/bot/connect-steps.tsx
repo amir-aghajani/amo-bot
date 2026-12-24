@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import type { ReportGroupData } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
+import { useFocusReturn } from '@/lib/focus'
 import { formatDate, formatNumber } from '@/lib/format'
 
 /**
@@ -20,6 +21,7 @@ export function ConnectSteps({ group, creating, onCreate }: { group: ReportGroup
   // A bot's @username comes from where its token was given: the main bot's from the owner's settings, an agent's with
   // its token, sent in the main bot.
   const mainShop = useMainShop()
+  const back = useFocusReturn()
 
   return (
     <div className="grid gap-4">
@@ -72,7 +74,8 @@ export function ConnectSteps({ group, creating, onCreate }: { group: ReportGroup
           </Disclosure>
         </div>
       ) : (
-        <Button className="w-fit" icon={Link2} busy={creating} onClick={onCreate}>
+        // The link takes its place: the focus goes back to the page, never to the document.
+        <Button ref={back} className="w-fit" icon={Link2} busy={creating} onClick={onCreate}>
           ساخت لینک اتصال
         </Button>
       )}

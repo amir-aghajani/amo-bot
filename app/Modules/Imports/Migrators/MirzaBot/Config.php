@@ -20,20 +20,29 @@ final class Config
     public const SHOP = 'shop';
     public const TOPIC = 'topic';
 
+    /**
+     * The columns of `setting` the import reads, of either bot — and `text_edit`, which says how new a MirzaBot was
+     * (Panels::of()). No other is staged: the row also keeps the bot's own secrets, under names a fork may add to.
+     */
+    private const COLUMNS = [
+        'Channel_Report', 'Debtsettlement', 'Dice', 'Lottery_prize', 'Lotteryagent', 'NotUser', 'affiliatespercentage', 'affiliatesstatus', 'agentreqprice', 'bulkbuy',
+        'card_verify_status', 'categoryhelp', 'cron_status', 'daywarn', 'get_number', 'id_support', 'iran_number', 'keyboardmain', 'limit_usertest_all', 'premium_emoji_status',
+        'removedayc', 'roll_Status', 'showcard', 'statuscategory', 'statuscategorygenral', 'statusfirstwheel', 'statusnewuser', 'statussupportpv', 'text_edit', 'timeauto_not_verify',
+        'verifystart', 'volumewarn', 'wheelagent', ShopSettings::WHEEL_SWITCH, ShopSettings::WHEEL_PRIZE,
+    ];
+
     /** @param array<string, array<string, ?string>> $scopes */
     private function __construct(private readonly array $scopes) {}
 
     /**
-     * The tables() entries of the settings, for a migrator to stage: `setting` whole (its secrets marked), the rest by
-     * their name and value columns, every value that may be a key encrypted.
+     * The tables() entries of the settings, for a migrator to stage: every value that may be a key encrypted.
      *
-     * @param list<string> $settingSecrets
      * @return array<string, Table>
      */
-    public static function tables(array $settingSecrets): array
+    public static function tables(): array
     {
         return [
-            'setting' => new Table(null, secrets: $settingSecrets),
+            'setting' => new Table(self::COLUMNS),
             'config' => new Table(['scope', 'name', 'value'], secrets: ['value']),
             'paysetting' => new Table(['NamePay', 'ValuePay'], secrets: ['ValuePay']),
             'shopsetting' => new Table(['Namevalue', 'value']),
@@ -44,12 +53,7 @@ final class Config
     public static function of(Staged $staged): self
     {
         $scopes = [self::SETTING => [], self::PAY => [], self::SHOP => [], self::TOPIC => []];
-        foreach ($staged->all('setting') as $row) {
-            unset($row['id']);
-            $scopes[self::SETTING] = $row;
-
-            break;
-        }
+        $scopes[self::SETTING] = $staged->all('setting')[0] ?? [];
         foreach (['paysetting' => [self::PAY, 'NamePay', 'ValuePay'], 'shopsetting' => [self::SHOP, 'Namevalue', 'value'], 'topicid' => [self::TOPIC, 'report', 'idreport']] as $table => [$scope, $name, $value]) {
             foreach ($staged->all($table) as $row) {
                 $key = Cell::text($row[$name] ?? null);
@@ -84,21 +88,19 @@ final class Config
     /** A setting read as a whole number, or null when it is not one. */
     public function int(string $scope, string $name): ?int
     {
-        $value = $this->get($scope, $name);
+        $number = Cell::number($this->get($scope, $name));
 
-        return $value !== null && preg_match('/^-?\d+$/', $value) === 1 ? (int) $value : null;
+        return $number !== null && !str_contains($number, '.') ? (int) $number : null;
     }
 
     /**
-     * A setting kept as JSON, decoded; null when it is not set or not an object or list.
+     * A setting kept as JSON, decoded (Cell::json()).
      *
-     * @return array<array-key, mixed>|null
+     * @return array<array-key, mixed>
      */
-    public function json(string $scope, string $name): ?array
+    public function json(string $scope, string $name): array
     {
-        $value = json_decode((string) $this->get($scope, $name), true);
-
-        return is_array($value) ? $value : null;
+        return Cell::json($this->get($scope, $name));
     }
 
     /** Whether the database kept any setting at all (a backup without them says nothing of the bot's settings). */

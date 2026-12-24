@@ -23,7 +23,7 @@ final class Sold
     /**
      * @param list<Product> $products Every product — its key, name, traffic, days and the panels it is sold on (null for
      *                                every one) — with its plan's key, the customers' first: a name both carry is the
-     *                                customers' plan
+     *                                customers' plan. A traffic that is no number is '', which no service's matches
      */
     public function __construct(private readonly array $products)
     {
@@ -48,7 +48,7 @@ final class Sold
     /**
      * The plan a service on the panel `$panel` was bought under: the product of its name (`name_product`) sold there,
      * else the one plan of the products of its traffic and days (`Volume`, `Service_time`) sold there; null for none, or
-     * more than one.
+     * more than one — or for days that cannot be read, which are never those of a plan without an end.
      */
     public function planOf(?string $name, ?string $volume, ?string $days, string $panel): ?string
     {
@@ -58,9 +58,10 @@ final class Sold
             }
         }
         $volume = Cell::number($volume);
+        $term = Cell::readableCount($days) ? Cell::whole($days) : null;
         $plans = [];
         foreach ($this->products as $product) {
-            if ($volume !== null && $product['volume'] === $volume && $product['days'] === Cell::whole($days) && self::soldOn($product, $panel)) {
+            if ($volume !== null && $product['volume'] === $volume && $product['days'] === $term && self::soldOn($product, $panel)) {
                 $plans[$product['plan']] = true;
             }
         }

@@ -6,9 +6,12 @@ namespace Tests\Feature;
 
 use App\Core\Config\Repository as Config;
 use App\Core\Session\Session;
+use App\Core\Support\Files;
 use App\Modules\Auth\PanelAuthMiddleware;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 
 /**
@@ -125,10 +128,10 @@ final class SessionTest extends HttpTestCase
 
         [, $found] = $this->webRequest([], $config, keep: false);
         self::assertNotSame('', $found['id'], 'a session was opened');
-        self::assertSame([], glob("{$config['save_path']}/sess_*") ?: [], 'and nothing of it stays');
+        self::assertSame([], Files::in($config['save_path'], prefix: 'sess_'), 'and nothing of it stays');
 
         $this->webRequest([], $config, keep: false, method: 'GET');
-        self::assertSame([], glob("{$config['save_path']}/sess_*") ?: [], 'nor of a read\'s');
+        self::assertSame([], Files::in($config['save_path'], prefix: 'sess_'), 'nor of a read\'s');
     }
 
     /**
@@ -153,6 +156,28 @@ final class SessionTest extends HttpTestCase
         self::assertSame('owner', $read['signed_in'], 'and still knows who is signed in');
         self::assertFalse($read['kept'], 'a change it would lose is refused');
         self::assertSame($stored, (string) file_get_contents($file), 'the session is as the write left it');
+    }
+
+    /**
+     * A signed-in change — which may wait on a VPN panel, Telegram or a gateway — lets go of the session once who sent it
+     * is known, so the browser's other requests go on beside it; one that signs out keeps it.
+     */
+    public function testAPanelsChangeLetsGoOfTheSessionOnceWhoSentItIsKnown(): void
+    {
+        $this->loginAsAdmin();
+        $sara = $this->customer();
+        $released = [];
+        $watch = function (QueryExecuted $query) use (&$released): void {
+            if (str_starts_with($query->sql, 'update ' . self::sqlTable('users'))) {
+                $released[] = (new \ReflectionProperty(Session::class, 'released'))->getValue($this->service(Session::class));
+            }
+        };
+        $changed = $this->whileListening(QueryExecuted::class, $watch, fn(): ResponseInterface => $this->putJson("/api/admin/users/{$sara->id}/discount", ['percent' => 10]));
+
+        self::assertSame([200, [true]], [$changed->getStatusCode(), $released], (string) $changed->getBody());
+        self::assertSame(200, $this->get('/api/admin/auth/me')->getStatusCode(), 'still signed in');
+        self::assertLessThan(300, $this->postJson('/api/admin/auth/logout')->getStatusCode());
+        self::assertSame(401, $this->get('/api/admin/auth/me')->getStatusCode(), 'a sign-out is kept');
     }
 
     public function testNothingIsWrittenToASessionTheRequestLetGoOf(): void

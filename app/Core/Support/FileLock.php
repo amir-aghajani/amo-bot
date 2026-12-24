@@ -16,15 +16,17 @@ final class FileLock
     /**
      * Take the lock on `$path` (making the file and folder) if nobody holds it; null when another process does.
      *
-     * @throws \RuntimeException when there is no file to lock: its folder is not writable
+     * @phpstan-impure
+     * @throws \RuntimeException when there is nothing to lock: its folder is not writable, or its disk (some network
+     *                           ones) keeps no locks — never read as another process's hold, which would not end
      */
     public static function take(string $path): ?self
     {
         $handle = self::open($path) ?? throw new \RuntimeException("Cannot lock {$path}: its folder is not writable.");
-        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+        if (!flock($handle, LOCK_EX | LOCK_NB, $held)) {
             fclose($handle);
 
-            return null;
+            return $held === 1 ? null : throw new \RuntimeException("Cannot lock {$path}: its disk keeps no locks.");
         }
 
         return new self($handle);

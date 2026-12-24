@@ -11,11 +11,14 @@ Paths are under the [base address](Store-API.md#the-base-address); every one her
 1. The customer is signed in.
 2. Read the ways to pay that kind of order at its price:
    `GET /payment-methods?for=purchase|renewal|wallet_topup|extra_traffic|extra_time|extra_devices&amount=…`.
-3. When they confirm, make the attempt's `Idempotency-Key`.
+3. When they confirm, make the attempt's `Idempotency-Key`, and keep it until an answer decides it
+   ([the Idempotency-Key](#the-idempotency-key)).
 4. Send the order: `POST /orders`, `POST /custom-services/orders`, `POST /subscriptions/{id}/renewal`,
    `POST /subscriptions/{id}/extra-traffic`, `POST /subscriptions/{id}/extra-time`,
    `POST /subscriptions/{id}/extra-devices` or `POST /wallet/top-up` — all but the top-up with the amount the customer
-   was shown, as `expected_amount` ([the price shown](#the-price-shown)).
+   was shown, as `expected_amount` ([the price shown](#the-price-shown)), a renewal with what it was shown it
+   replaces, as `expected_replaces` ([a renewal](#a-renewal)), and a plan's purchase or renewal with the gifts shown and
+   picked, as `expected_gifts` and `gift_picks` ([the gifts shown](#the-gifts-shown)).
 5. Act on the outcome: delivered, a card to pay, an online gateway's page to pay on, or a delivery under way
    ([what a checkout answers](#what-a-checkout-answers)).
 6. For a card transfer, upload the receipt ([card transfer and the receipt](#card-transfer-and-the-receipt)) and wait
@@ -25,13 +28,19 @@ Paths are under the [base address](Store-API.md#the-base-address); every one her
 
 Nothing is ordered until the way to pay is picked: browsing plans and opening a checkout cost nothing.
 
+Every amount here is whole Toman both ways, what is sent and what is answered. Show it to the customer in the shop's
+display, `GET /`'s `shop.price_display` ([showing a price](Store-API-Shop.md#showing-a-price)) — but a sum to pay to
+the digit in full Toman, as the bot does: a card transfer's ([card transfer and the receipt](#card-transfer-and-the-receipt))
+and a gateway's ([paying online](#paying-online)). The refusals' words already say their amounts in that display; the
+examples on this page show the default, full Toman.
+
 While the shop takes no orders — `GET /`'s `shop.taking_orders` is `false` — every ordering request is `503`, a request
 made again too. There are two reasons:
 
 - **Its bot is switched off** — `فروشگاه فعلا سفارش نمی‌گیرد؛ کمی بعد دوباره سر بزنید.` Every receipt is `503` too.
 - **An agent's shop whose selling the main shop suspended**
   ([the agent's terms](Agency.md#the-terms-of-selling-an-end-and-a-monthly-minimum)) — `فروش این فروشگاه فعلا متوقف
-  است؛ سرویس‌های فعلی شما مثل قبل کار می‌کنند. برای اطلاعات بیشتر با پشتیبانی در تماس باشید.` A receipt is still
+  است؛ سرویس‌های فعلی شما مثل قبل کار می‌کنند. برای اطلاعات بیشتر به پشتیبانی پیام بدهید.` A receipt is still
   taken, so an order made before is still paid. What only prices an order says the same words as a `422` on `status`
   instead: a renewal's preview (`GET /subscriptions/{id}/renewal`), and a code's check for a renewal or an extra
   (`POST /discount-codes/check`). The catalogue offers no plan then, and a code's check for a purchase is a `422` on
@@ -43,9 +52,10 @@ made again too. There are two reasons:
 ```json
 {
   "methods": [
-    { "id": 1, "label": "کیف پول", "kind": "instant", "min_amount": null, "max_amount": "5000000.00" },
-    { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null },
-    { "id": 3, "label": "پرداخت آنلاین", "kind": "online", "min_amount": null, "max_amount": null }
+    { "id": 1, "label": "کیف پول", "kind": "instant", "min_amount": null, "max_amount": "5000000.00", "currency": "IRT", "currency_amount": null },
+    { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null, "currency": "IRT", "currency_amount": null },
+    { "id": 3, "label": "پرداخت آنلاین", "kind": "online", "min_amount": null, "max_amount": null, "currency": "IRT", "currency_amount": null },
+    { "id": 4, "label": "NOWPayments", "kind": "online", "min_amount": null, "max_amount": null, "currency": "USD", "currency_amount": "1.20" }
   ]
 }
 ```
@@ -62,7 +72,7 @@ The list is this customer's: the shop may keep a way for older accounts, or for 
 switched off for everyone else, and never offers one to a customer it blocked
 ([who may use a method](Payment-Methods.md#who-may-use-a-method)). Paying with a way the customer may not use is a
 `422` on `method_id`, nothing ordered, in words of its own naming the way — a blocked customer's ««کارت به کارت (ملت)»
-برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.», a way switched off ««…» فعلا در دسترس نیست؛
+برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.», a way switched off ««…» فعلا در دسترس نیست؛
 روش دیگری انتخاب کنید.», an account too young for it ««…» برای حساب‌های تازه فعال نیست؛ روش دیگری انتخاب کنید.»: ask the
 list again and show it without that way. Something free is taken whatever these rules say.
 
@@ -80,7 +90,53 @@ Each way is offered for the amounts between its `min_amount` and `max_amount` (T
   unpaid payment of it), whatever its bounds: check them yourself.
 
 An empty list means the shop takes no way to pay that kind of order, or that amount, now: say so, as the bot does
-(«برای این مبلغ روش پرداختی نیست؛ مبلغ دیگری انتخاب کنید یا با پشتیبانی تماس بگیرید.»).
+(«برای این مبلغ روش پرداختی نیست؛ مبلغ دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.»).
+
+`currency` is what the way's gateway asks in — `IRT`, Toman, for every way but one in another currency (NOWPayments
+asks in US dollars, `USD`) — and `currency_amount` what it would ask for `amount` there (above: 120,000 Toman at
+100,000 a dollar); both are read as [prices in another currency](#prices-in-another-currency) says.
+
+## Prices in another currency
+
+The shop counts in Toman. A price its owner writes in another currency — a plan's «ارز قیمت» or its «قیمت ثابت ارزی»,
+the extras' list or the builder's tiers in a currency ([Exchange rates](Exchange-Rates.md)) — is sold at what it comes
+to in Toman at the shop's rate, so `price`, `offer_price`, a quote's `amount`, `expected_amount` and the order's
+`amount` stay Toman, as everywhere on this page. Two things say the rest:
+
+- **`priced`** — what the price on screen comes to in the currencies it is written in exactly, by code, after the same
+  discounts took the same share off: decimal text at that currency's decimals, `{}` for none. A plan of 5.00 dollars
+  with 5.10 Tether fixed reads `{ "USD": "4.00", "USDT": "4.08" }` under a 20% sale. A plan has it (for the reader's
+  own price, `offer_price`), as do a code's check (`POST /discount-codes/check`), a built service's quote, a renewal's
+  preview and its plans, an extra's offer and each of its options, and the order made (`order.priced`). The dollar and
+  Tether are two currencies: a Tether price is no dollar price.
+- **A way to pay in another currency** — its `currency` and, given `amount`, its `currency_amount`: that Toman
+  converted at the shop's rate of the currency without the owner's markup (or the way's own rate, NOWPayments'
+  «نرخ هر دلار»), rounded up to the currency's decimals. Its order asks it `priced[currency]` when it has one, else its
+  Toman converted. Show the same beside the way: `priced[currency]` of what is on screen when there is one, else
+  `currency_amount` — the list knows the Toman alone, so a renewal of 500,000 Toman with 7.00 dollars fixed, under a
+  20% sale, lists `4.00` where its order asks `5.60` —, as the API writes it with its code after it («5.60 USD»), set
+  apart left to right ([showing a price](Store-API-Shop.md#showing-a-price)). `currency_amount` is `null` for Toman,
+  without `amount` and for 0. A way whose currency has no usable rate now, and no rate of its own, is not listed — a free
+  order still lists it, asking nothing.
+
+`expected_amount` holds the Toman alone ([the price shown](#the-price-shown)). A sum converted moves with the rate —
+the same Toman, a cent more or less asked, and no `409` —; what the customer pays is what the payment keeps, the
+checkout's `link.currency_amount` ([paying online](#paying-online)): show it before sending them on.
+
+**While a currency has no usable rate** — switched off, no rate read or none accepted yet, or the last one older than
+the owner's limit —, what is priced in it is not sold and no way asks in it; everything else goes on, and it sells again
+once the rate is back. A plan priced in it leaves `GET /plans` (`GET /plans/{id}` is a `404`); a service's extras of a
+list priced in it are all `null` in `GET …/extras`, and the builder's `offered` is `false`, each with `paused` saying why
+(`null` otherwise). Ordering anyway is a `422` in the customer's words, the currency named in them —
+`قیمت این مورد به تتر است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.` —: a purchase on `server_id`, a
+code's check for a purchase before a location is picked on `plan_id`, a renewal on `status` (on `plan_id` for a plan
+named), extras and a built service on `status`, and turning on automatic renewal on `auto_renew`. A plan whose currency
+is usable but whose Toman cannot be worked out at its rate now is refused the same way in words of its own
+(`قیمت این پلن الان در دسترس نیست؛ به پشتیبانی پیام بدهید.`). An extra whose price at the rate now would pass the
+most a price may be is `null` in `GET …/extras`, the others still offered, `paused` and its order saying
+`قیمت این مورد به نرخ الان بیشتر از حد مجاز می‌شود و فروخته نمی‌شود؛ به پشتیبانی پیام بدهید.`; a built service
+so is refused on `status` in its quote and its order (`قیمت این سرویس به نرخ الان …`), the builder still offered. Gifts,
+and orders support makes by hand, go on.
 
 ## The Idempotency-Key
 
@@ -91,32 +147,44 @@ Every ordering request must carry an `Idempotency-Key` header: `POST /orders`, `
 first sent with (`method_id`), for a week. (`POST /wallet/transfer` takes a key too, kept with the transfer it made:
 [sending money to another customer](Store-API-After-Buying.md#sending-money-to-another-customer).)
 
-- **Make one per checkout attempt** — when the customer presses pay —, and a new one whenever they pick another way to
-  pay: a key is tied to its `method_id`.
-- **Send the same key again** — the same body, the same `method_id` — to retry the same request: a network error, a
-  timeout, a `5xx`, a double click. It never makes a second order or a second charge. Two sent in the same moment make
-  one order and get one answer (for an online gateway, the one page the shop keeps for the payment). What it answers
-  depends on where that order stands:
+- **Make one per checkout attempt** — when the customer presses pay.
+- **Send the same key again** to retry the same request: a network error, a timeout, a `5xx`, a double click. It never
+  makes a second order or a second charge.
+- **Keep it until an answer says what became of the order** — a `200`, a `409` or a `422`. No answer, a `5xx` or a `429`
+  does not: the first request may have paid. So keep the key for what the customer is after — this plan, this service's
+  renewal, this amount —, where a closed page finds it again, and send it even when they now pay another way or type another
+  code: the first request may have emptied the wallet or used the code up.
+- **One at a time.** Requests with one key are served one after another. One that comes while the first is still under way
+  waits up to about 5 seconds for it and gets its answer; past them it is a `429` with `Retry-After`
+  (`درخواست قبلی همین سفارش هنوز در حال انجام است؛ چند ثانیه دیگر دوباره امتحان کنید.`): nothing is known of the order yet,
+  so wait and send it again **with the same key** — a new one here may charge the customer twice.
+- **What it answers** depends on where that order stands:
   - **no longer to be paid** — paid, being delivered, delivered, failed, refunded, or its receipt with support: the
-    order as it stands, whatever changed since (a price, the plan, the wallet, the extras on sale);
+    order as it stands, whatever changed since (a price, the plan, the wallet, the extras on sale), and whatever `method_id`,
+    `discount_code`, `server_id`, name, renewal `method` or gifts the request names now;
   - **still to be paid** — a card transfer with no receipt yet, an online payment not paid yet, a wallet payment the
     wallet refused: the request is tried again on that same order, at the price it was made at (its `expected_amount`,
-    when sent, is held to that price, not to today's) — an online one answers the same page while it has more than
+    when sent, is held to that price, not to today's, and its gifts to the ones the order keeps:
+    [the gifts shown](#the-gifts-shown)) — an online one answers the same page while it has more than
     3 minutes left, else a new one ([paying online](#paying-online)) —, and
     today's rules are asked again first, so a plan switched off, a location or a way to pay no longer offered, an amount
     of extra traffic, time or devices no longer sold, or a top-up outside today's bounds is a `422` although the order
     exists (look at `GET /orders`);
   - **cancelled since** — see the next point.
 - **Once that order was cancelled** — by support, or left unpaid for 48 hours by default, perhaps days ago —, a retry with its key
-  is a `409` in words of its own (`این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره از نو
+  is a `409` in words of its own (`این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره، از نو
   شروع کنید.`), not the «همین حالا» `409` of an order closed elsewhere a moment ago
   ([refusals and what to do](#refusals-and-what-to-do)): buying it again is a new attempt, with a new key.
-- **Make a new one** for a new attempt: another plan, location or amount, another way to pay, or after a refusal.
-- **The same key for something else** — another type, plan, server, service, top-up amount, or amount of extra
-  traffic, time or devices — is `422` on `idempotency_key` (`این Idempotency-Key پیش‌تر برای سفارش دیگری به کار رفته
-  است.`). So is the same key with another `method_id` (`این Idempotency-Key پیش‌تر با روش پرداخت دیگری به کار رفته
-  است؛ برای پرداخت به روش دیگر کلید تازه‌ای بسازید.`): it would pay its order another way. A key missing or malformed is
-  `422` on `idempotency_key` too, before the body is read.
+- **Make a new one** for a new attempt: something else to buy, or anything after an answer that settled the last — a refusal
+  among them.
+- **The same key for something else** — another type, plan, package, service, top-up amount, or amount of extra
+  traffic, time or devices — is `422` under `errors.idempotency_key`. That field is how your code tells it: the words are
+  the customer's and do not name the key (`این درخواست پیش‌تر برای سفارش دیگری فرستاده شده بود و این بار انجام نشد. …`).
+  While its order is still to be paid, so is the same thing asked otherwise: another location, name, renewal `method`
+  or `gift_picks` ([the gifts shown](#the-gifts-shown)) — or another `method_id`, in words of its own (`این سفارش پیش‌تر
+  با روش پرداخت دیگری فرستاده شده بود و این بار پرداختی انجام نشد. …`). Nothing was paid by this request: send the
+  request again under a new key, which finds that order where it is the same thing, or makes the one asked for. A key
+  missing or malformed is `422` on `idempotency_key` too, before the body is read.
 
 The shop also finds the customer's open unpaid order of the same thing — same plan, location, price and code; one
 started in the bot, say —, so a new attempt does not make a duplicate either; after a price change it is a new order.
@@ -137,19 +205,29 @@ export async function retrying<T>(send: () => Promise<T>, tries = 3): Promise<T>
     try {
       return await send()
     } catch (e) {
-      const transient = !(e instanceof StoreError) || e.status >= 500 // network failure, timeout, 5xx
-      if (!transient || attempt === tries) throw e
-      await new Promise((r) => setTimeout(r, 1500 * attempt))
+      // Seconds to wait: a 429 of a few means the first is still under way; a longer one is a cap, not worth retrying.
+      const pause = e instanceof StoreError && e.status === 429 ? (e.retryAfter ?? 60) : 1.5 * attempt
+      const transient = !(e instanceof StoreError) || e.status >= 500 || (e.status === 429 && pause <= 10)
+      if (!transient || attempt === tries) throw e // network failures, timeouts and 5xx go again
+      await new Promise((r) => setTimeout(r, pause * 1000))
     }
   }
 }
 
-const key = crypto.randomUUID() // this attempt's — another way to pay is another attempt, another key
+const key = crypto.randomUUID() // this attempt's: kept until an answer says what became of it
 const { checkout } = await retrying(() =>
   store<S['StoreCheckoutResponse']>('/orders', {
     method: 'POST',
     key,
-    json: { plan_id: plan.id, server_id: location.id, method_id: method.id, expected_amount: plan.offer_price },
+    json: {
+      plan_id: plan.id,
+      server_id: location.id,
+      method_id: method.id,
+      expected_amount: plan.offer_price, // what the page showed: the server's price decides, a 409 says it moved
+      expected_gb_price: plan.gb_price, // null but for a plan paid as it is used
+      gift_picks: picks,
+      expected_gifts: location.gifts_key,
+    },
     signal: AbortSignal.timeout(90_000), // a wallet purchase waits for the VPN server to make the service
   }),
 )
@@ -164,13 +242,19 @@ leave the order paid and `failed`, for support to deliver), and only the same ke
 
 `POST /orders` request
 ```json
-{ "plan_id": 3, "server_id": 1, "method_id": 1, "discount_code": "NOWRUZ", "expected_amount": "86400.00" }
+{ "plan_id": 3, "server_id": 1, "method_id": 1, "discount_code": "NOWRUZ", "expected_amount": "86400.00", "gift_picks": [13], "expected_gifts": "c42e90ab" }
 ```
 
 `discount_code` is optional — a code the customer typed ([discount codes](#discount-codes)).
 
 `expected_amount` is optional, but send it every time: the amount the customer saw and confirmed
 ([the price shown](#the-price-shown), below).
+
+`expected_gb_price` is required for a plan paid as it is used (`billing` `usage`), and ignored for any other: the price per
+GB the customer saw ([the price per GB shown](#the-price-per-gb-shown), below).
+
+`expected_gifts` and `gift_picks` are optional, but send them every time as well: the gifts the customer saw, and those they
+picked ([the gifts shown](#the-gifts-shown), below).
 
 `name_mode` and `client_name` are optional — how the new service is named on its panel. Left out, or `sequential`, by
 the shop's pattern (`amir_3`, [Bot settings](Bot-Settings.md#service-usernames)). While the shop offers more —
@@ -194,23 +278,27 @@ A name the customer chose that a service — or a client made by hand on the pan
 gives way to the pattern: show the delivered `subscription.name`, not the name sent.
 
 `server_id` is one of the plan's `locations`, `method_id` one of `GET /payment-methods?for=purchase`. The checks run one
-at a time, in this order, each a `422` on its field (but the `409` of step 6):
+at a time, in this order, each a `422` on its field (but the `409` of steps 7 and 9):
 
-1. `plan_id` — `این پلن الان فروخته نمی‌شود.`: switched off, gone, on no location that can deliver it now, or — in an
-   agent's shop — more than the agent's traffic covers, or kept from sale by the main shop. Read the catalogue again.
+1. `plan_id` — `این پلن الان فروخته نمی‌شود.`: switched off, gone, sold only in renewals («در خرید» off), on no location
+   that can deliver it now, or — in an agent's shop — more than the agent's traffic covers, or kept from sale by the main
+   shop. Read the catalogue again.
 2. `server_id` — `سرور را انتخاب کنید.` when missing; or that location does not sell it now while another of its
    locations does (`سرور #2 برای پلن «یک ماهه ۵۰ گیگ» در دسترس نیست.`): read the plan again (`GET /plans/{id}`) and let
-   the customer pick from its `locations`.
-3. `name_mode` — a way the shop does not offer (`نام رندوم برای سرویس در این فروشگاه فعال نیست.`): read `GET /` again.
+   the customer pick from its `locations`. A plan priced in a currency with no usable rate now is refused here too, in
+   that refusal's words ([prices in another currency](#prices-in-another-currency)): read the catalogue again.
+3. `expected_gb_price` — for a plan paid as it is used: missing, not an amount of whole Toman, or not its price per GB now
+   ([the price per GB shown](#the-price-per-gb-shown)).
+4. `name_mode` — a way the shop does not offer (`نام رندوم برای سرویس در این فروشگاه فعال نیست.`): read `GET /` again.
    `client_name`, for `custom` — `نام کاربری سرویس باید بین ۳ تا ۳۲ کاراکتر و فقط از حروف و رقم انگلیسی، _ و - باشد.`,
-   what the server's panel does not take (`روی این سرور دو علامت _ یا - پشت سر هم در نام کاربری سرویس نمی‌آید.`), or
+   what the server's panel does not take (`روی این سرور نام کاربری سرویس نمی‌تواند دو علامت _ یا - پشت سر هم داشته باشد.`), or
    `این نام روی این سرور گرفته شده است.`: let the customer type another.
-4. `method_id` — missing (`روش پرداخت را انتخاب کنید.`), or a way that does not pay a purchase now
+5. `method_id` — missing (`روش پرداخت را انتخاب کنید.`), or a way that does not pay a purchase now
    (`این روش پرداخت برای این سفارش در دسترس نیست.`).
-5. `discount_code` — the code does not hold for it, worded for the customer ([discount codes](#discount-codes)).
-6. `expected_amount` — not an amount of whole Toman (`مبلغ نمایش‌داده‌شده (expected_amount) را به تومان و بدون اعشار
+6. `discount_code` — the code does not hold for it, worded for the customer ([discount codes](#discount-codes)).
+7. `expected_amount` — not an amount of whole Toman (`مبلغ نمایش‌داده‌شده (expected_amount) را به تومان و بدون اعشار
    بنویسید.`), or not the price now: a `409` ([the price shown](#the-price-shown)).
-7. The way to pay, against the price now known:
+8. The way to pay, against the price now known:
    - `method_id` — outside its bounds (`«کارت به کارت (ملت)» برای مبلغ‌های بین ۱۰٬۰۰۰ تومان و ۵۰۰٬۰۰۰ تومان است؛ روش
      دیگری انتخاب کنید.`), or a card-to-card way none of whose cards this customer may be shown has room for it today
      (`«کارت به کارت (ملت)» امروز برای این مبلغ در دسترس نیست؛ روش دیگری انتخاب کنید.`): read the ways to pay for that
@@ -221,10 +309,15 @@ at a time, in this order, each a `422` on its field (but the `409` of step 6):
 
    Nothing is left ordered. Should no card take it after all as its payment is made, the order just made is cancelled
    at once, and the key is free for this way or another.
+9. `gift_picks` and `expected_gifts` — a gift picked that is not the order's to pick, or other gifts now, a `409`
+   ([the gifts shown](#the-gifts-shown)). A `gift_picks` that is no list of ids is refused before step 1.
 
 Then a plan whose term would end the service after 17 January 2038 («۲۸ دی ۱۴۱۶») — the last day the shop's dates hold —
 is a `422` with no field (`تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.`), and the
-unpaid-order cap of [the Idempotency-Key](#the-idempotency-key) a `422` with no field too. A request made again with its
+unpaid-order cap of [the Idempotency-Key](#the-idempotency-key) a `422` with no field too. So are two of a plan paid as it
+is used (`billing` `usage`), whatever pays its creation fee: the customer's wallet is in debt (`کیف پول شما بدهی دارد؛ …`),
+or one of their services of this kind is off for the balance already (`یکی از سرویس‌های «پرداخت به ازای مصرف» شما به‌خاطر
+موجودی کیف پول خاموش است؛ …`) — a top-up comes first. A request made again with its
 key whose order is no longer to be paid is answered by that order before any of these is asked (or refused on
 `idempotency_key`); one whose order is still to be paid meets them again.
 
@@ -233,13 +326,23 @@ bought no service yet ([first-purchase prices](Store-API-Shop.md#first-purchase-
 agent or a colleague ([agent prices](Store-API-Shop.md#agent-prices)) —, less the customer's largest automatic
 discount and then their code ([discounts](Store-API-Shop.md#discounts)), the wallet judged by what is left. Show the
 checkout at the plan's `offer_price` from the customer's own read of it, with the plan's `checkout_note` under it, and
-the answer's `order.amount` as what was charged — its `pricing` says which price it was, `discounts` what was taken off.
+the answer's `order.amount` as what was charged — its `pricing` says which price it was, `discounts` what was taken off,
+and `priced` what it came to in the currencies the plan's price is written in ([prices in another
+currency](#prices-in-another-currency)).
 
 **A free plan** (`price` `"0.00"`, or a free first purchase, `first_purchase_price` `"0.00"`; a free test account is no
-plan, and is taken in the bot alone) is taken, not paid: whichever way to pay `method_id` names, the shop's own wallet
+plan and no order: [test accounts](Store-API-After-Buying.md#test-accounts)) is taken, not paid: whichever way to pay `method_id` names, the shop's own wallet
 settles it on the spot, taking nothing — no transfer, no line in the customer's wallet — and the answer is `settled`
 with its service, its payment the wallet's at `"0.00"`. Show such a plan's checkout as one button («دریافت رایگان»),
 sending the first of the ways to pay.
+
+**A plan paid as it is used** (`billing` `usage`, [Store API: the shop](Store-API-Shop.md#a-plan-paid-as-it-is-used)) is
+bought the same way, at its creation fee, and one without a fee is taken as a free plan is — but only by a request that
+names its price per GB ([the price per GB shown](#the-price-per-gb-shown)). With a wallet at or below the
+balance the shop stops such services at, it is sold all the same and made switched off, its `meter.state`
+`off_for_balance`: `usage_starts_off` of [the wallet](Store-API-After-Buying.md#the-wallet) says so before the purchase —
+show it, with the top-up beside it. That answer does not count a creation fee the wallet pays, so a wallet that the fee
+empties makes the service switched off too.
 
 ### The price shown
 
@@ -248,7 +351,8 @@ The order is made at the price of the moment the request arrives. The price may 
 saw and confirmed — the plan's `offer_price` (an extra's: its option's `offer_price`,
 [extra traffic, time and devices](#extra-traffic-time-and-devices)), or the `amount` of [the code's check](#discount-codes)
 once they typed a code. It is whole Toman: a JSON number, or text read as [money a customer types](Store-API.md#conventions) is — the
-API's own form (`"86400.00"`) too.
+API's own form (`"86400.00"`) too —, never the figure the shop's display shows («۸۶٫۴ ت»): send the amount as the API
+wrote it.
 
 - **The same price** — the order is made and paid as usual.
 - **Another price now** — a `409` on `expected_amount` that names the price now (`قیمت این سفارش تغییر کرده و الان
@@ -259,6 +363,73 @@ API's own form (`"86400.00"`) too.
 A request made again with its key whose order is still to be paid is held to that order's own amount. Show
 `order.amount` once the answer comes. A service built, a renewal and extra traffic, time or devices take
 `expected_amount` too, with the same answers; a top-up takes none — it is paid at the `amount` it names.
+
+A price written in another currency is held the same way, by its Toman: a pricing rate that moved its Toman since the
+page was drawn is this `409`. A sum a way asks in another currency is not held: it is what the checkout's link says
+([prices in another currency](#prices-in-another-currency)).
+
+### The price per GB shown
+
+A plan paid as it is used has `0` for its price (or a creation fee), its traffic and its days, and the customer's wallet
+then pays for every GB. A site that does not know the kind would sell it as free and unlimited, so its `POST /orders` must
+say what the site showed: `expected_gb_price`, the plan's `gb_price` as the API wrote it (whole Toman, read as
+`expected_amount` is).
+
+```json
+{ "plan_id": 9, "server_id": 1, "method_id": 1, "expected_amount": "0.00", "expected_gb_price": "5000.00" }
+```
+
+- **The same price per GB** — the order is made as usual.
+- **Left out** — or `null`, or blank: a `422` on `expected_gb_price`, in words the customer can act on (`این پلن «پرداخت به
+  ازای مصرف» است و هر گیگابایت مصرفش با قیمت ۵٬۰۰۰ تومان از کیف پول شما برداشته می‌شود، ولی این صفحه آن را نشان نداده
+  است. …`). Nothing is ordered. Until the site shows `gb_price`, leave the plans whose `billing` is `usage` out of its list.
+- **Another price per GB now** — a `422` on it too, naming the price now (`قیمت هر گیگابایت این پلن تغییر کرده و الان ۶٬۰۰۰
+  تومان است؛ پلن را دوباره ببینید و اگر هنوز می‌خواهید، دوباره سفارش دهید.`). Read the plan again, show it, and let the
+  customer confirm: a new attempt, with a new key.
+
+A request made again with its key whose order is paid or closed is answered by that order, whatever the price per GB is
+now; one whose order is still to be paid is held to the price now. For a plan by the term the field is ignored. The
+[code's check](#discount-codes) does not ask for it: it orders nothing, and its `amount` is the creation fee's.
+
+### The gifts shown
+
+What comes with a plan ([the gifts that come with a plan](Store-API-Shop.md#gifts-that-come-with-a-plan)) may change as its
+price may: an offer ends, its last use is taken, a code makes the wallet credit another sum. So a plan's purchase or renewal
+says what was shown and what was picked:
+
+```json
+{ "plan_id": 3, "server_id": 1, "method_id": 1, "expected_amount": "72000.00", "gift_picks": [13], "expected_gifts": "5b1f0c3e" }
+```
+
+- `expected_gifts` — the `gifts_key` of what the customer saw: the picked location's in the catalogue, [the code's
+  check](#discount-codes)'s once they typed a code, or [the renewal's preview](#a-renewal)'s. Send it without a gift too: an
+  offer may have begun since, and its choice is then shown before it is given.
+- `gift_picks` — the `id` of the gift picked in each `choice` offer, one for each, 20 at most. An offer left out gives the
+  first of its gifts; an `all` or a `random` one is never picked from.
+
+What comes back:
+
+- **The same gifts** — the order is made, and its `gifts` say what became of each
+  ([what came with an order](Store-API-After-Buying.md#what-came-with-an-order)).
+- **Other gifts now** — a `409` on `expected_gifts` (`هدیه‌های این سفارش عوض شده است؛ دوباره ببینید و ادامه دهید.`).
+  Nothing is ordered, and nothing is charged. Read the plan, the code's check or the preview again, show its gifts, and let
+  the customer confirm: a new attempt, with a new key.
+- **A gift that is not theirs to pick** — a `422` on `gift_picks`: not one of this order's (`هدیه انتخاب‌شده برای این
+  سفارش نیست؛ یکی از هدیه‌های همین صفحه را انتخاب کنید.`), or two of one offer (`از این هدیه‌ها فقط یکی را می‌شود انتخاب
+  کرد.`): show the gifts again and let them pick. No list of ids at all is the site's code (`هدیه‌های انتخاب‌شده درست
+  فرستاده نشده است؛ صفحه را تازه کنید.`).
+- **`expected_gifts` left out** — or `null`, or blank: the order is made with the gifts of the moment, whatever they are.
+
+**With a key sent before.** An order paid, with support or closed is the answer whatever gifts the request asks, so one whose answer was
+lost never pays twice. While its order is still to be paid, the request must ask that order's own: other `gift_picks` are a
+`422` on `idempotency_key`, and an `expected_gifts` other than the order's — a later checkout found the same unpaid order and
+gave it the gifts it showed — the `409` above; one that sends no `expected_gifts` takes what the order keeps. So a customer
+who picks another gift needs a new key: it finds their unpaid order of the same thing and gives it the new pick, never a
+second order.
+
+An unpaid order that holds a gift only so many orders may have expires as soon as one made with a discount code does: its
+`pay_until` says when. A service the customer builds, a renewal with a package built, extra traffic, time or devices and a
+top-up come with no gifts (`gift_picks` with a package built is a `422` on it).
 
 ## A service the customer builds
 
@@ -274,13 +445,18 @@ be built — anyone may:
     "traffic": { "tiers": [{ "from": 1, "price": "3000.00" }, { "from": 50, "price": "2500.00" }], "min": 1, "max": 500, "options": [10, 50, 100] },
     "days": { "tiers": [{ "from": 1, "price": "2000.00" }, { "from": 30, "price": "1500.00" }], "min": 1, "max": 90, "options": [30, 60] },
     "devices": 2,
-    "servers": [{ "id": 1, "name": "آلمان" }, { "id": 2, "name": "فرانسه" }]
+    "servers": [{ "id": 1, "name": "آلمان" }, { "id": 2, "name": "فرانسه" }],
+    "paused": null
   }
 }
 ```
 
-While `offered` is false — switched off, or none of its servers can take a client now — `servers` and every `tiers`
-and `options` are empty. Offer the `options` as buttons and any whole amount from `min` to `max` typed. A quantity is
+While `offered` is false — switched off, none of its servers can take a client now, or its tiers are written in a
+currency with no usable rate now (`paused` says so in the customer's words; `null` for anything else:
+[prices in another currency](#prices-in-another-currency)) — `servers` and every `tiers` and `options` are empty. Tiers
+written in another currency are shown in Toman, each price its whole Toman at the rate, rounded up; the quote adds the
+GB's and the days' prices in that currency and turns the sum into Toman once, so it may come a few Toman under what the
+tiers shown multiply to — show the quote's. Offer the `options` as buttons and any whole amount from `min` to `max` typed. A quantity is
 priced **whole** at the `price` of the last tier whose `from` it reaches — 49 GB at 3,000 a GB, 50 GB at 2,500 —, and
 the GB's price and the days' are added; you may show that as the customer types. The customer's own price, with their
 discount and — once they type one — a code, is a quote, nothing ordered:
@@ -297,7 +473,8 @@ discount and — once they type one — a code, is a quote, nothing ordered:
     "gb": 50, "days": 30, "devices": 2, "server_id": 1,
     "traffic_price": "125000.00", "days_price": "45000.00", "base": "170000.00",
     "discounts": [{ "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "amount": "17000.00", "percent": 10 }],
-    "amount": "153000.00"
+    "amount": "153000.00",
+    "priced": {}
   }
 }
 ```
@@ -317,7 +494,9 @@ has `plan` null and carries `traffic_bytes`, `days` and `devices` — its `packa
 purchase](#a-purchase)'s, on the server it is built on. The checks, each a `422` on its field:
 
 1. `status` — `ساخت سرویس دلخواه الان در دسترس نیست.`: switched off, no tier, or none of its servers can take a client
-   now. Read `GET /custom-services` again.
+   now; or, its tiers written in a currency with no usable rate now, its `paused` words — or, a price past the most at
+   the rate now, `قیمت این سرویس به نرخ الان بیشتر از حد مجاز می‌شود و فروخته نمی‌شود؛ به پشتیبانی پیام بدهید.`
+   ([prices in another currency](#prices-in-another-currency)). Read `GET /custom-services` again.
 2. `server_id` — `سرور را انتخاب کنید.` left out among several, or `این سرور برای سرویس دلخواه در دسترس نیست.` —
    `این سرور پکیجی است؛ سرویس دلخواه روی آن ساخته نمی‌شود.` for a server that sells packages, which `servers` never
    lists.
@@ -332,7 +511,10 @@ The limits, the `409`s, the `503` and the end date's bound (days that would end 
 ## A renewal
 
 A service is renewed on its own plan at that plan's price today — its agent price for an agent or a colleague
-([agent prices](Store-API-Shop.md#agent-prices)). Show the renewal first, with the plan's `checkout_note` under it:
+([agent prices](Store-API-Shop.md#agent-prices)) —, or on another plan of its server the customer picks (**another
+plan**, below). A renewal counts the period in use and the one it buys: a renewal bought before whose period has not
+begun — a renewal ahead, the service's `renewal_ahead` — is replaced by the new one, its days and traffic dropped and its
+money kept by the shop (**what it replaces**, below). Show the renewal first, with the plan's `checkout_note` under it:
 
 `GET /subscriptions/{id}/renewal` → `200`
 ```json
@@ -340,7 +522,7 @@ A service is renewed on its own plan at that plan's price today — its agent pr
   "renewal": {
     "method": "extend",
     "methods": ["extend", "reset_traffic"],
-    "plan": { "id": 3, "name": "یک ماهه ۵۰ گیگ", "description": null, "checkout_note": null, "price": "120000.00", "traffic_gb": 50, "duration_days": 30, "duration_hours": 720, "devices": 2 },
+    "plan": { "id": 3, "name": "یک ماهه ۵۰ گیگ", "description": null, "checkout_note": null, "price": "120000.00", "traffic_gb": 50, "duration_days": 30, "duration_hours": 720, "devices": 2, "billing": "term", "gb_price": null },
     "custom": null,
     "price": "108000.00",
     "discounts": [{ "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "amount": "12000.00", "percent": 10 }],
@@ -348,14 +530,37 @@ A service is renewed on its own plan at that plan's price today — its agent pr
       "term": { "duration_days": 60, "duration_hours": 1440, "starts_at": "2026-09-20T10:00:00+00:00", "expires_at": "2026-11-19T10:00:00+00:00", "awaits_first_use": false },
       "traffic": { "limit_bytes": 107374182400, "used_bytes": 42949672960, "remaining_bytes": 64424509440 },
       "next_period": { "ends_at": "2026-10-20T10:00:00+00:00", "bytes": 53687091200 },
+      "devices": 2,
       "next_devices": null
-    }
+    },
+    "replaces": null,
+    "priced": {},
+    "gifts": [
+      {
+        "offer_id": 6,
+        "name": "تمدید زودهنگام",
+        "mode": "all",
+        "first_purchase": false,
+        "ends_at": null,
+        "renew_by": "2026-10-15T10:00:00+00:00",
+        "gifts": [{ "id": 21, "kind": "wallet", "amount": "20000.00", "traffic_gb": null, "percent": false, "max_amount": null, "plan_name": null, "code_days": null, "for_friend": false, "words": "۲۰٬۰۰۰ تومان شارژ کیف پول", "picked": false, "location_ids": null }]
+      }
+    ],
+    "gifts_key": "e07d51b2"
   }
 }
 ```
 
 `price` is what it costs the customer today: the plan's price for them less their largest automatic discount, which
-`discounts` says (none, or one). A code is applied as it is paid.
+`discounts` says (none, or one). A code is applied as it is paid. `priced` is what that comes to in the currencies the
+plan's price is written in, after the same discount ([prices in another currency](#prices-in-another-currency)): a
+plan of 500,000 Toman with 7.00 dollars fixed reads `{ "USD": "5.60" }` under a 20% sale, and a dollar way asks that.
+
+`gifts` is what comes with it at that price, as [the catalogue says it](Store-API-Shop.md#gifts-that-come-with-a-plan), and
+`gifts_key` its key. The one above is for renewing early, until its `renew_by`
+([renewing early](Store-API-After-Buying.md#renewing-early)). Pick from a `choice` with `?gift_picks=12,45` and preview
+again: `after` already counts the days, traffic and devices surely given — the picked ones, or the first — but never what a
+lucky box may give. A picked one no longer offered is passed over, the first shown `picked` in its place.
 
 `after` is the service as the renewal would leave it, in a service's own shapes
 ([services](Store-API-After-Buying.md#services)), worked out from the shop's last copy of its server's numbers (the
@@ -363,16 +568,43 @@ renewal itself reads the server as it is paid). The service above runs until 20 
 Renewed, it ends on 19 November, and its quota grows to 100 GB at once (60 GB left). When the current period ends on
 20 October, what is left is cut to at most 50 GB: the 10 GB of the old period go then (`next_period`) — unless the
 shop carries unused traffic, in which case `next_period` is `null`. The days left carry over: a running service gets
-the plan's days on top of its end, one waiting for its first connection a longer term, and an expired one a new term
-from its next connection (its `after.term` then has `awaits_first_use: true`, and no `starts_at` nor `expires_at` until
-that connection).
+the plan's days on top of its end — the period in use's, once what it replaces is dropped (below) —, one waiting for
+its first connection a longer term, and an expired one a new term from its next connection (its `after.term` then has
+`awaits_first_use: true`, and no `starts_at` nor `expires_at` until that connection).
+
+**What it replaces.** `replaces` is `null` while the service holds no renewal ahead. Otherwise it says what the renewal
+drops as it is delivered — the renewals bought whose period has not begun, their days and traffic taken off the service
+and their money **not** given back —, and `after` is the service with them dropped:
+
+```json
+"replaces": { "count": 1, "hours": 720, "days": 30, "bytes": 53687091200, "plans": ["یک ماهه ۵۰ گیگ"], "fingerprint": "3f9a1c2e" }
+```
+
+`count` is how many (more than one only for renewals bought before 0.13.0, which stacked), `hours` the hours they take
+off the end and `days` the same in whole days, rounded up, `bytes` the traffic they take off (0 when they gave none),
+`plans` their plans' names, oldest first («سرویس دلخواه» for a package built), and `fingerprint` what the renewal is sent
+with. So a 30-day period with 30 days bought ahead (60 in all), renewed again with 15, comes to 45 — the period in use's
+30 and the 15 bought —, not 75. A service waiting for its first connection counts its first term as the period in use: renewals bought while
+it waits are ahead. On a server that sells packages nothing is ever ahead and `replaces` is always `null`: the panel
+queues a package itself. Say it plainly beside the price, before the customer pays — what goes, and that its money does
+not come back —, as the bot and the mini app do (the mini app asks once more on the pay tap).
+
+Send its `fingerprint` as `expected_replaces` with the renewal: required while `replaces` is not `null`, left out (or
+blank) while it is. Left out, or another than what the renewal replaces now — a renewal of the service delivered since
+the page was drawn (in the bot, say), or the one ahead begun —, it is a `409` under `errors.expected_replaces`
+(`وضعیت تمدید این سرویس عوض شده است؛ پیش‌فاکتور تازه را ببینید و اگر هنوز می‌خواهید، دوباره پرداخت کنید.`), nothing
+ordered: read the preview again, show what it replaces now, and send the renewal again as a new attempt, **under a new
+`Idempotency-Key`** ([the Idempotency-Key](#the-idempotency-key)). It matters most when the key came to a renewal still
+open — a card's or a gateway's not paid yet, say, when another renewal of the service was delivered meanwhile: that
+order was opened with what the old page showed, so its key keeps answering this `409`. The order keeps what its checkout
+showed, and its delivery replaces nothing else (**a renewal overtaken**, below).
 
 **The renewal method.** `methods` are the ways the shop renews (its admin switches them on); `method` is the one this
 preview is by — the first of them unless you ask for another with `?method=`:
 
 | `method` | the bot calls it | the term | the traffic |
 |---|---|---|---|
-| `extend` | «تمدید پلن فعلی» | the plan's days on top of what is left | on top of the quota; the period's unused traffic as the shop carries it (above) |
+| `extend` | «افزایش روز و حجم» | the plan's days on top of what is left | on top of the quota; the period's unused traffic as the shop carries it (above) |
 | `reset_traffic` | «ریست حجم + افزایش روز» | the plan's days on top of what is left | counted afresh from the plan's: what was left is lost |
 | `reset_time` | «ریست زمان + انتقال حجم» | the plan's, starting again now (`starts_at` now): the days left are lost | the plan's on top of what is left, whatever the shop carries |
 
@@ -387,7 +619,9 @@ the extra devices bought for it on top.
 With more than one, let the customer pick — the price is the same by each — and preview again with `?method=` to show
 the `after` it leaves; send the one picked as `method` with the renewal (and with `POST /discount-codes/check`, for a
 renewal). One the shop does not offer is `422` on `method` (`این روش تمدید در این فروشگاه نیست.`). With one, there is
-nothing to pick and `method` may be left out. A request made again with its `Idempotency-Key` sends the same `method`.
+nothing to pick and `method` may be left out. A request made again with its `Idempotency-Key` sends the same `method` while
+its order is still to be paid (another is a `422` on `idempotency_key`); once paid or closed, that order answers whichever is
+sent.
 
 **On a server that sells packages** ([Servers](Servers.md#a-server-that-sells-packages)) the renewal buys the plan's
 package again on the panel, whatever the method: `methods` holds `method` alone, nothing to pick. `after` shows what the
@@ -397,29 +631,52 @@ from now; a running one keeps the package in use and ends the package's days lat
 service is not `renewable`, and both refuse with the first `422` below.
 
 Then `POST /subscriptions/{id}/renewal` `{ method_id, plan_id? | gb? + days?, method?, discount_code?,
-expected_amount? }`, with an `Idempotency-Key` (the ways to pay: `GET /payment-methods?for=renewal`), answers a checkout
-([what a checkout answers](#what-a-checkout-answers)). Send as `expected_amount` the preview's `price` — or, with a
-code, the `amount` of its check ([the price shown](#the-price-shown)). The preview and the renewal both refuse with
-`422` on `status`:
+expected_amount?, expected_replaces?, gift_picks?, expected_gifts? }`, with an `Idempotency-Key` (the ways to pay: `GET /payment-methods?for=renewal`),
+answers a checkout ([what a checkout answers](#what-a-checkout-answers)). Send as `expected_amount` the preview's `price`
+— or, with a code, the `amount` of its check ([the price shown](#the-price-shown)) —, as `expected_replaces` its
+`replaces.fingerprint` (above), and as `expected_gifts` its `gifts_key`, or that of the code's check
+([the gifts shown](#the-gifts-shown)). The preview and the renewal both refuse with `422` on `status`:
 
-- `تمدید این سرویس در حال حاضر ممکن نیست؛ با پشتیبانی در تماس باشید.` — switched off by support, gone from its server,
-  its plan renewing nothing, without a plan while neither a plan on sale is sold on its server nor the builder is
-  offered, or — in an agent's shop — more than the agent's traffic covers;
-- `برای سرویس ali_1 یک تمدید در حال بررسی یا انجام است.` — another renewal of it is with support or being delivered.
+- `این سرویس را الان نمی‌شود تمدید کرد؛ به پشتیبانی پیام بدهید.` — switched off by support, gone from its server,
+  a free test account (one brought from another bot with a plan too), its plan renewing nothing or taken out of renewals
+  («در تمدید» off) while no other plan is offered, without a plan while neither a plan sold for renewal is sold on its
+  server nor the builder is offered, or — in an agent's shop — more than the agent's traffic covers;
+- `برای سرویس ali_1 یک تمدید در حال بررسی یا انجام است.` — another renewal of it is with support or being delivered;
+- `قیمت این مورد به تتر است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.` — the plan it renews on is priced
+  in a currency with no usable rate now (on `plan_id` for a plan named): it renews again once the rate is back
+  ([prices in another currency](#prices-in-another-currency)).
 
 As it is delivered, a service support switched off since fails the order, for support to finish or give the money back.
+
+**A renewal overtaken.** Two checkouts of one service open at once — one in the bot, one here — may both be paid: the
+first delivered becomes a renewal ahead the second's checkout never showed. The second is then **not delivered**:
+nothing changes on the service, its order is `cancelled`, and its money goes to the customer's wallet — its payment
+`paid`, with `to_wallet` and `not_renewed` true ([orders and payments](Store-API-After-Buying.md#orders-and-payments));
+a free one moves no money. The customer gets a `payment_credited` notice, the report group hears it, and support's
+screens say why. Landed within the request — paid from the wallet, say — or met by a request made again with its key,
+the renewal answers a `409` with no field, in words that say where the money is: paid from the wallet
+`این تمدید انجام نشد: این سرویس زودتر با سفارش دیگری تمدید شد که در پیش‌فاکتور شما نیامده بود. مبلغ آن به کیف پول شما
+برگشت؛ …`, by card or online `… مبلغ آن به کیف پول شما واریز شد؛ …`, a free one with no word of money (`… اگر هنوز
+می‌خواهید، پیش‌فاکتور تازه را ببینید و دوباره تمدید کنید.`). Read the service and the wallet again, show the message,
+and offer to renew again: the new preview shows what it would replace. A renewal paid by card or online, whose order the
+site waits on, lands the same way: its order turns `cancelled` with that payment ([what a checkout
+answers](#what-a-checkout-answers)).
 
 Both refuse a renewal that would end the service after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's dates
 hold, with a `422` of no field (`تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.`). The
 `POST` is refused as `POST /orders` is, too ([refusals and what to do](#refusals-and-what-to-do)): in an agent's shop
 whose selling is suspended, a `503`, which the preview says as a `422` on `status` in the same words. Offer renewal
-while the service's `renewable` is true — or, for a service without a plan, while its `picks_plan` is true (below).
+while the service's `renewable` is true — or, for a service without a plan, while its `picks_plan` is true (below) —,
+or while its `plan_change` is true: with `renewable` false, its own plan renews it no more and the customer picks
+another (**another plan**, below).
 
-**Not yet.** A shop may hold a running service back until it nears its end («آستانه مجاز تمدید»): its
+**Not yet.** A shop may hold a running service back until its period in use nears its end («آستانه مجاز تمدید»): its
 `renewal_window` ([services](Store-API-After-Buying.md#services)) says whether it is `open`, and while it is not, what
-opens it — `opens_at` (the moment its end date comes near enough), `days_before` (for one whose clock waits for its first
-connection: so many days before the end date it will have), `traffic_percent` (once that share of its traffic or less
-is left); whichever comes first, and with none of them its end. A service that never ends by time waits on its traffic
+opens it — `opens_at` (the moment the end of its period in use comes near enough), `days_before` (for one whose clock
+waits for its first connection: so many days before the end date it will have), `traffic_percent` (once that share of
+its period in use's traffic or less is left); whichever comes first, and with none of them its end. A renewal ahead
+counts for neither — the next renewal replaces it —, so a service renewed ahead may be renewed again as its period in
+use nears its end. A service that never ends by time waits on its traffic
 alone, and is let in at once while the shop sets no percent or it has no quota. One whose traffic never runs out, while
 the shop sets no days, waits for that share of its term instead: `opens_at` is when that much of it is left (before its
 first connection, `days_before`). Until the window opens, the preview, the
@@ -430,15 +687,16 @@ always be renewed.
 **A service without a plan** — one added by its link (`claimed_at`,
 [adding a service by its link](Store-API-After-Buying.md#adding-a-service-by-its-link)), one built
 ([a service the customer builds](#a-service-the-customer-builds)) — is renewed on a plan
-the customer picks among those on sale on its server, and that plan becomes its own: its next renewal, and «تمدید
-خودکار», are on it — or [with a package they build](#renewing-with-a-package-built). List the choices first, each plan at
-what renewing on it costs the customer today:
+the customer picks among those its server sells for renewal — switched on and «در تمدید», a plan sold only in renewals
+too, which `GET /plans` never lists ([what it sells](Store-API-Shop.md#what-it-sells)) —, and that plan becomes its own:
+its next renewal, and «تمدید خودکار», are on it — or [with a package they build](#renewing-with-a-package-built). List
+the choices first, each plan at what renewing on it costs the customer today:
 
 `GET /subscriptions/{id}/renewal-plans` → `200`
 ```json
 {
   "plans": [
-    { "id": 3, "name": "یک ماهه ۵۰ گیگ", "description": null, "checkout_note": null, "price": "120000.00", "renewal_price": "108000.00", "discounts": [{ "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "amount": "12000.00", "percent": 10 }], "traffic_gb": 50, "duration_days": 30, "duration_hours": 720, "devices": 2, "category_id": 4 }
+    { "id": 3, "name": "یک ماهه ۵۰ گیگ", "description": null, "checkout_note": null, "price": "120000.00", "renewal_price": "108000.00", "discounts": [{ "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "amount": "12000.00", "percent": 10 }], "traffic_gb": 50, "duration_days": 30, "duration_hours": 720, "devices": 2, "billing": "term", "gb_price": null, "category_id": 4, "current": false, "priced": {}, "gifts": [], "gifts_key": "97d170e1" }
   ],
   "custom_services": true
 }
@@ -446,7 +704,8 @@ what renewing on it costs the customer today:
 
 Each says the category it is listed under (`category_id`, as [`GET /plans`](Store-API-Shop.md#what-it-sells) groups them; null for the
 group without one), and the list comes in that order: show them by category as the bot does — it asks for the category
-first when they are in more than one.
+first when they are in more than one. Each says the `gifts` a renewal onto it brings, and their `gifts_key`, as the preview
+does.
 
 Then pass the one picked as `plan_id`: `GET /subscriptions/{id}/renewal?plan_id=3` previews it, and the `POST` body
 carries it too (and `POST /discount-codes/check`'s, for a renewal). Without it both are `422` on `plan_id` (`یک پلن برای
@@ -454,10 +713,27 @@ carries it too (and `POST /discount-codes/check`'s, for a renewal). Without it b
 نیست.`); while no plan on sale is sold on its server the list is empty — and, the builder not offered either, the
 renewal is refused on `status`, as above. While the service cannot be renewed now — not at all, not yet (its window), or
 a renewal of it under way — the list is empty and `custom_services` false: the renewal would be refused. A service with
-its own plan lists that plan alone, and `custom_services` is false for it; `plan_id` may be left out for it, and sent it
-must be that plan — another is `422` on `plan_id`, so a page drawn before the service's first renewal never pays for a
-plan it did not show. A request made again with its `Idempotency-Key` sends the same `plan_id`: another one is `422` on
-`idempotency_key`.
+its own plan lists that plan first (`current` true; false on every other) — then, while its `plan_change` is true, the
+plans it may change to (below) —, and `custom_services` is false for it; `plan_id` may be left out for it (its own plan),
+and sent it must be one of the list — another is `422` on `plan_id`, so a page drawn before the service's first renewal
+never pays for a plan it did not show. A request made again with its `Idempotency-Key` sends the same `plan_id`: another
+one is `422` on `idempotency_key`; one with no `plan_id` renews on the plan its order was made on — the service's own
+then, which a renewal onto another may have moved since.
+
+**Another plan.** While the service's `plan_change` is true — the shop lets customers change plan as they renew («تغییر
+پلن در تمدید», on by default) and another plan is offered —, a service with a plan may be renewed onto another plan of
+its server **sold on the same inbounds** as its own plan there (both on the whole server, or on the same inbounds
+picked): its client stays where it is, so a plan of other inbounds is another product and is not offered. On a server
+without inbounds, or one that sells packages, every plan of the server sold for renewal is offered. `GET …/renewal-plans`
+lists its own plan first, then the others in the catalogue's order: show its own picked to start with, as the mini app
+does («پلن فعلی»), and preview and send the one picked as `plan_id`. It costs that plan's renewal price — its agent
+price, the automatic discounts and a code as for that plan (`POST /discount-codes/check` with the same `plan_id`) —, and
+once delivered the service is on it: its next renewals, and «تمدید خودکار», follow it. A service whose own plan renews it
+no more — «در تمدید» off, or renewing nothing — while others are offered has `renewable` false and `plan_change` true: it
+must pick, `plan_id` left out being `422` on it (`یک پلن برای تمدید این سرویس انتخاب کنید.`); with none offered it is
+refused on `status`, as above. While the shop's switch is off, `plan_change` is false, the list holds its own plan alone,
+and another `plan_id` is `422` on `plan_id` (`این پلن برای تمدید این سرویس در دسترس نیست.`). A service without a plan
+keeps picking among every plan its server sells for renewal, whatever the switch.
 
 ### Renewing with a package built
 
@@ -477,7 +753,8 @@ a renewal) carry them too:
     "custom": { "gb": 50, "days": 30, "devices": 2, "traffic_price": "125000.00", "days_price": "45000.00" },
     "price": "170000.00",
     "discounts": [],
-    "after": { "…": "as above" }
+    "after": { "…": "as above" },
+    "priced": {}
   }
 }
 ```
@@ -517,35 +794,39 @@ has some, else the shop's. Offer each while the service's `extras.traffic`, `ext
       "offer_price": "1800.00",
       "discount": { "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "percent": 10, "ends_at": null },
       "options": [
-        { "quantity": 10, "price": "18000.00", "offer_price": "16200.00" },
-        { "quantity": 50, "price": "100000.00", "offer_price": "90000.00" }
+        { "quantity": 10, "price": "18000.00", "offer_price": "16200.00", "priced": {} },
+        { "quantity": 50, "price": "100000.00", "offer_price": "90000.00", "priced": {} }
       ],
       "custom": { "min": 1, "max": 100 },
-      "days": null
+      "days": null,
+      "offer_priced": {}
     },
     "time": {
       "price": "1000.00",
       "offer_price": "900.00",
       "discount": { "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "percent": 10, "ends_at": null },
       "options": [
-        { "quantity": 7, "price": "7000.00", "offer_price": "6300.00" },
-        { "quantity": 30, "price": "25000.00", "offer_price": "22500.00" }
+        { "quantity": 7, "price": "7000.00", "offer_price": "6300.00", "priced": {} },
+        { "quantity": 30, "price": "25000.00", "offer_price": "22500.00", "priced": {} }
       ],
       "custom": { "min": 1, "max": 60 },
-      "days": null
+      "days": null,
+      "offer_priced": {}
     },
     "devices": {
       "price": "18000.00",
       "offer_price": "16200.00",
       "discount": { "source": "personal", "label": "تخفیف اختصاصی شما ۱۰٪", "percent": 10, "ends_at": null },
       "options": [
-        { "quantity": 1, "price": "18000.00", "offer_price": "16200.00" },
-        { "quantity": 2, "price": "30000.00", "offer_price": "27000.00" }
+        { "quantity": 1, "price": "18000.00", "offer_price": "16200.00", "priced": {} },
+        { "quantity": 2, "price": "30000.00", "offer_price": "27000.00", "priced": {} }
       ],
       "custom": { "min": 1, "max": 5 },
-      "days": 18
+      "days": 18,
+      "offer_priced": {}
     }
-  }
+  },
+  "paused": null
 }
 ```
 
@@ -571,6 +852,18 @@ has some, else the shop's. Offer each while the service's `extras.traffic`, `ext
   and its cost as it is typed. A typed amount is charged as a whole: `price` times it (a custom count of devices
   prorated as a whole), less `discount.percent` of that (the discount rounded down to whole Toman) — so it may come a
   Toman or so under `offer_price` times it. `null`: the `options` alone.
+- `offer_priced` and each option's `priced` — a list written in another currency (the plan's own extras in the plan's
+  «ارز قیمت», else the shop's in its extras currency): what a unit and each option cost the customer there, after the
+  same discount, by code ([prices in another currency](#prices-in-another-currency)); `{}` for a list in Toman, and
+  always for devices (prorated: a way in another currency converts their Toman). Such a list's prices here are Toman:
+  each unit's whole Toman at the rate, rounded up, an option's at its own. An amount typed comes to `offer_priced` times
+  it, each currency at its decimals, while `discount` is `null`; under a discount the order takes the share off the
+  whole written price and rounds once — 7 GB at 0.03 Tether with 10% off asks 0.19, not 7 × 0.03 less 10% rounded a
+  unit at a time —, so for a typed amount under a discount name the way's currency alone, or ask
+  `POST /discount-codes/check` for its exact `priced`; the checkout's link says the sum asked.
+- `paused` — beside `extras`: why the extras the service could take are not offered now for their list's currency (its
+  rate not usable, or a price past the most at the rate now), in the customer's words; `null` otherwise, and for a kind
+  simply not sold.
 - In an agent's shop, no more traffic than the agent still has to sell is offered: the amounts above it go, and
   `custom.max` comes down to it. Time, likewise, is held to the days that keep the service's end by 17 January 2038
   («۲۸ دی ۱۴۱۶»), the last day the shop's dates hold.
@@ -596,7 +889,7 @@ them as it pays a purchase):
 The amount is a whole number: a JSON number, or the text a customer typed (`"۱۰"` is fine). The checks run one at a
 time, in this order, each a `422` on its field (but the `409` of step 5):
 
-1. `status` — the service cannot take it: `این سرویس فعال نیست؛ با پشتیبانی در تماس باشید.` (switched off by support,
+1. `status` — the service cannot take it: `این سرویس فعال نیست؛ به پشتیبانی پیام بدهید.` (switched off by support,
    gone from its server), `حجم این سرویس نامحدود است.`, `زمان این سرویس نامحدود است.`, `زمان این سرویس تمام شده است؛
    اول زمانش را بخرید یا سرویس را تمدید کنید.` (traffic or devices for one whose time ran out), `حجم این سرویس تمام شده
    است؛ اول حجمش را بخرید یا سرویس را تمدید کنید.` (time for one whose traffic ran out), `تعداد کاربر این سرویس نامحدود
@@ -650,8 +943,8 @@ ordered:
 ```
 
 `for` is `purchase` (`plan_id`, and `server_id` once a location is picked — a code for some servers alone is refused
-until it is), `renewal` (`subscription_id`; for one without a plan the `plan_id` picked, or the `gb` and `days` of a
-package built) or `extra_traffic` / `extra_time` / `extra_devices` (`subscription_id` and
+until it is), `renewal` (`subscription_id`; the `plan_id` picked — for one without a plan, or another plan while its
+`plan_change` is true —, or the `gb` and `days` of a package built) or `extra_traffic` / `extra_time` / `extra_devices` (`subscription_id` and
 `gb` / `days` / `devices` — devices at their share for the days the service has left, as `GET …/extras` shows them).
 
 `POST /discount-codes/check` → `200`
@@ -663,10 +956,37 @@ package built) or `extra_traffic` / `extra_time` / `extra_devices` (`subscriptio
       { "source": "sale", "label": "فروش ویژه نوروز ۲۰٪", "amount": "24000.00", "percent": 20 },
       { "source": "code", "label": "کد NOWRUZ", "amount": "9600.00", "percent": 10 }
     ],
-    "amount": "86400.00"
+    "amount": "86400.00",
+    "priced": {},
+    "gifts": [
+      {
+        "offer_id": 4,
+        "name": "هدیه نوروز",
+        "mode": "choice",
+        "first_purchase": false,
+        "ends_at": "2026-03-21T20:30:00+00:00",
+        "renew_by": null,
+        "gifts": [
+          { "id": 12, "kind": "days", "amount": "5", "traffic_gb": null, "percent": false, "max_amount": null, "plan_name": null, "code_days": null, "for_friend": false, "words": "۵ روز زمان اضافه", "picked": true, "location_ids": null },
+          { "id": 13, "kind": "wallet", "amount": "8640.00", "traffic_gb": null, "percent": false, "max_amount": null, "plan_name": null, "code_days": null, "for_friend": false, "words": "۸٬۶۴۰ تومان شارژ کیف پول", "picked": false, "location_ids": null }
+        ]
+      }
+    ],
+    "gifts_key": "c42e90ab"
   }
 }
 ```
+
+`priced` is what `amount` comes to in the currencies the price is written in, after the same discounts — the code's
+too ([prices in another currency](#prices-in-another-currency)).
+
+`gifts` and `gifts_key` are what comes with it at that `amount` — wallet credit that is a percent follows the code —: show
+them in place of the plan's own, and send this `gifts_key` with the order that carries the code
+([the gifts shown](#the-gifts-shown)). `gifts_key` is `null` for a purchase named without `server_id` while its locations
+give different gifts, and for an extra, which comes with none.
+
+A code an order gave the customer («هدیه همراه خرید») is typed as any other. List them with `GET /discount-codes` and offer
+each for a tap ([codes their orders gave them](Store-API-After-Buying.md#codes-their-orders-gave-them)).
 
 A code that does not hold is a `422` on `code`, worded for the customer; the rest of the request is refused as the
 checkout's own would be (`plan_id`, `server_id`, `status`, `gb`, `days`, `devices`, a `404` for a service not theirs) —
@@ -681,9 +1001,9 @@ in an agent's shop whose selling is suspended, a renewal or an extra on `status`
   (another checkout of theirs) is refused naming that order: `این کد تخفیف روی سفارش پرداخت‌نشده دیگری از شما ثبت است
   (سفارش #53)؛ آن سفارش را پرداخت کنید، یا صبر کنید تا مهلت پرداختش تمام شود و کد آزاد شود.`
 - **A first purchase only.** A code for a first purchase only is checked again as its order is delivered: one whose
-  customer had another purchase paid first meanwhile is never delivered — the order is `failed` with `failure`
-  `first_purchase_used`, and support settles its payment with the customer ([why an order failed](#why-an-order-failed)) —,
-  as [two at once](Store-API-Shop.md#first-purchase-prices) at the first-purchase price.
+  customer had another purchase paid first meanwhile is never delivered — the order is `cancelled` and its money goes to
+  the customer's wallet (its payment `to_wallet`, the `note` why); a checkout paid at once is answered `409` with those
+  words —, as [two at once](Store-API-Shop.md#first-purchase-prices) at the first-purchase price.
 - **Guessing.** Each code that does not hold — here and on the ordering requests — costs one of the customer's 20 an
   hour; then a `429` with `Retry-After`, whatever is typed.
 - **Made again.** A request made again with its `Idempotency-Key` is answered by its order, whatever the code says now.
@@ -699,7 +1019,10 @@ in an agent's shop whose selling is suspended, a renewal or an extra on `status`
 
 `amount` is whole Toman: a JSON number, the text a customer typed (`"۵۰٬۰۰۰ تومان"` and `"۵۰ هزار"` are fine:
 [conventions](Store-API.md#conventions)), or an amount as this API writes one — `GET /wallet`'s presets as they are
-(`"50000.00"`; a fraction other than `.00` is refused). It must be within `GET /wallet`'s `top_up.min` and
+(`"50000.00"`; a fraction other than `.00` is refused). Where the shop's display drops zeros or counts Rial, read what
+the customer typed in the unit they see and send the Toman it makes — «۵۰» typed where «۵۰ ت» shows, sent as it is,
+would be 50 Toman — and show the full Toman beside it before they pay
+([showing a price](Store-API-Shop.md#showing-a-price)). It must be within `GET /wallet`'s `top_up.min` and
 `top_up.max` (`422` on `amount`, e.g. `مبلغ شارژ باید بین ۱۰٬۰۰۰ تومان و ۵۰۰٬۰۰۰٬۰۰۰ تومان باشد.`). It is paid any
 way but the wallet that takes the amount (`GET /payment-methods?for=wallet_topup&amount=…`); the wallet is `422` on
 `method_id` (`کیف پول با خودش شارژ نمی‌شود؛ روش دیگری انتخاب کنید.`). Once paid, the amount lands on the balance.
@@ -712,7 +1035,9 @@ the whole of it lands on the balance once approved.
 Paid online, the gateway's page may ask more than `amount` — a few Toman of the gateway's own, to tell its transfers
 apart, and the gateway's fee the shop passes on to customers (`link.fee`): show `link.amount` as what to pay (Variza's,
 NextPay's, BitPay.ir's, Vandar's, NOWPayments' and Rikhtam's pages ask in their own terms: [paying online](#paying-online)). `amount` — the order's, and its
-payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's.
+payment's — is what lands on the balance once the gateway says it was paid; the rest is the gateway's. A way asked in
+another currency asks the top-up's Toman converted (`link.currency_amount`; a top-up's `priced` is always `{}`), and
+lands what those were worth at the rate it was asked at — never more than `amount`.
 
 ## What a checkout answers
 
@@ -724,13 +1049,17 @@ Every ordering request answers `{ "checkout": { outcome, order, transfer, link, 
 | `settled` | `failed` | paid, but not delivered: `order.failure` says why ([below](#why-an-order-failed)) — a failed delivery support finishes (the money is not lost), or an order never to be delivered whose payment support settles | by `order.failure`: "Paid — support is finishing your order", or that it will not be delivered and support will settle the payment; with a link to the order |
 | `transfer` | `pending` | pay by card: `transfer` says where | show the card and the receipt upload for `transfer.payment_id` ([the receipt](#card-transfer-and-the-receipt)) |
 | `link` | `pending` | pay on an online gateway's page: `link` says where | send the customer to `link.url`, then wait for the gateway's word ([paying online](#paying-online)) |
-| `processing` | `paid` or `processing` | paid, its delivery under way | read `GET /orders/{id}` every few seconds until `fulfilled` or `failed` |
+| `processing` | `paid` or `processing` | paid, its delivery under way | read `GET /orders/{id}` every few seconds until `fulfilled` or `failed` — or, a renewal another overtook, `cancelled` with a payment `not_renewed` ([a renewal overtaken](#a-renewal)) |
 
 A request made again with its key answers its order as it stands now, so it may also be `settled` with a card order
 since approved, or with `refunded` — or the `409` of [the Idempotency-Key](#the-idempotency-key), once the order was
-cancelled; go by `order.status`. A `transfer` whose payment already has its receipt (`awaiting_review`) means it is with
+cancelled, or a renewal's own `409` once it went to the wallet ([a renewal](#a-renewal)); go by `order.status`. A `transfer` whose payment already has its receipt (`awaiting_review`) means it is with
 support. `transfer` and `link` are `null` for every other outcome. Support's own notes on an order are never in the
 answer: `order.failure` says in a word why a `failed` one failed.
+
+`order.gifts` says what came with a plan, gift by gift
+([what came with an order](Store-API-After-Buying.md#what-came-with-an-order)). `subscription` is the order's own service
+alone: a free service among its gifts is an order of its own, and the shop sends the customer its card.
 
 ### Why an order failed
 
@@ -744,7 +1073,9 @@ else one of these. Word it for the customer; the bot tells them the same.
 | `service_changed_hands` | a renewal or extras for a service that support handed to another customer after the order was made: nothing is added to that service | paid, but nothing added — the service is no longer theirs; support settles the payment with them |
 
 Only a `delivery` failure is delivered later, once support retries it; a `first_purchase_used` or
-`service_changed_hands` order is never delivered.
+`service_changed_hands` order is never delivered. These two are rare: such an order is normally `cancelled` instead, its
+money in the wallet ([orders and payments](Store-API-After-Buying.md#orders-and-payments)); it is `failed` when the shop
+cannot be sure nothing was delivered, or when it was paid before version 0.13.0.
 
 `POST /orders` → `200`
 ```json
@@ -771,10 +1102,11 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
       "days": null,
       "devices": null,
       "pay_until": null,
+      "priced": {},
       "payments": [
         {
           "id": 88,
-          "method": { "id": 1, "label": "کیف پول", "kind": "instant", "min_amount": null, "max_amount": "5000000.00" },
+          "method": { "id": 1, "label": "کیف پول", "kind": "instant", "min_amount": null, "max_amount": "5000000.00", "currency": "IRT", "currency_amount": null },
           "status": "paid",
           "amount": "120000.00",
           "created_at": "2026-10-07T12:00:00+00:00",
@@ -783,21 +1115,34 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
           "note": null,
           "reference": null,
           "held": false,
-          "link": null
+          "unasked": false,
+          "to_wallet": false,
+          "not_renewed": false,
+          "link": null,
+          "currency": null,
+          "currency_amount": null
         }
-      ]
+      ],
+      "gifts": [],
+      "gift_of": null
     },
     "transfer": null,
     "link": null,
     "subscription": {
       "id": 17,
       "name": "ali_2",
+      "label": null,
       "status": "active",
       "is_test": false,
       "claimed_at": null,
       "plan": { "id": 3, "name": "یک ماهه ۵۰ گیگ" },
       "server": { "id": 1, "name": "آلمان" },
       "link": "https://sub.example.net/sub/8f1c2e7a9b0d",
+      "configs": null,
+      "configs_offered": true,
+      "configs_inside_link": true,
+      "credentials": null,
+      "delivery": "subscription",
       "traffic": { "limit_bytes": 53687091200, "used_bytes": 0, "remaining_bytes": 53687091200 },
       "term": { "duration_days": 30, "duration_hours": 720, "starts_at": null, "expires_at": null, "awaits_first_use": true },
       "ended_at": null,
@@ -805,12 +1150,18 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
       "auto_renew": { "on": false, "offered": true, "days_before": 2 },
       "renewable": true,
       "picks_plan": false,
+      "plan_change": true,
+      "renewal_ahead": null,
       "renewal_window": { "open": true, "opens_at": null, "days_before": null, "traffic_percent": null },
+      "early_renewal": null,
       "devices": 2,
       "extras": { "traffic": true, "time": true, "devices": true },
       "link_rotation": true,
       "next_period": null,
       "next_devices": null,
+      "metered": false,
+      "meter": null,
+      "deletable": false,
       "presence": null,
       "synced_at": "2026-10-07T12:00:03+00:00",
       "created_at": "2026-10-07T12:00:03+00:00"
@@ -844,10 +1195,11 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
       "days": null,
       "devices": null,
       "pay_until": "2026-10-09T12:10:00+00:00",
+      "priced": {},
       "payments": [
         {
           "id": 89,
-          "method": { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null },
+          "method": { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null, "currency": "IRT", "currency_amount": null },
           "status": "pending",
           "amount": "120000.00",
           "created_at": "2026-10-07T12:10:00+00:00",
@@ -856,9 +1208,16 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
           "note": null,
           "reference": null,
           "held": false,
-          "link": null
+          "unasked": false,
+          "to_wallet": false,
+          "not_renewed": false,
+          "link": null,
+          "currency": null,
+          "currency_amount": null
         }
-      ]
+      ],
+      "gifts": [],
+      "gift_of": null
     },
     "transfer": {
       "payment_id": 89,
@@ -877,32 +1236,43 @@ Only a `delivery` failure is delivered later, once support retries it; a `first_
 }
 ```
 
-A wallet purchase, renewal or extra made on the site sends no notice: this answer is its confirmation.
+A wallet purchase, renewal or extra made on the site sends no notice: this answer is its confirmation. A free service that
+came with it has one of its own, and so has a gift given later (`purchase_gifts`:
+[notice types](Store-API-Notifications.md#notice-types)).
 
 ## Refusals and what to do
 
 | Answer | Why | The site |
 |---|---|---|
 | `422` on `method_id`: `موجودی کیف پول کافی نیست؛ ۷۰٬۰۰۰ تومان کم است.` | the wallet (with an agent's credit) does not cover the price; nothing was ordered | offer a top-up or the card |
-| `422` on `method_id`: `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.` (the way's own name) | support put the customer on that way's block list ([who may use a method](Payment-Methods.md#who-may-use-a-method)); nothing was ordered | read the ways to pay again — it is no longer among them — and offer the others |
+| `422` on `method_id`: `«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.` (the way's own name) | support put the customer on that way's block list ([who may use a method](Payment-Methods.md#who-may-use-a-method)); nothing was ordered | read the ways to pay again — it is no longer among them — and offer the others |
 | `422` on `method_id`, other words | that way cannot pay this kind of order now — switched off, or asking an older account, for this customer —, or it refused the payment | read the ways to pay again |
 | `422` on `method_id`: `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or it would not open the payment; nothing was paid, the order stays open | offer another way, or the same a little later ([paying online](#paying-online)) |
-| `422` on `plan_id` | not on sale now | read the catalogue again (`GET /plans`, with the customer's token) |
+| `422` on `plan_id` | not on sale now (a plan sold only in renewals never is); for a renewal, no plan picked where one must be, or one not in `GET …/renewal-plans` | read the catalogue again (`GET /plans`, with the customer's token) — for a renewal, its plans |
 | `422` on `server_id` | not on that location now, while another of the plan's sells it | read the plan again (`GET /plans/{id}`) and offer its `locations` |
+| `422` on `server_id`, `plan_id` or `status`: `قیمت این مورد به تتر است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.` | priced in a currency with no usable rate now — or, in words of their own, a price that cannot be worked out, or passes the most, at the rate now ([prices in another currency](#prices-in-another-currency)); nothing was ordered | show the message; read the catalogue or the offer again — it sells again once the rate is back |
+| `422` on `discount_code` | the code does not hold for this order, or its last use is held by another unpaid order of theirs ([discount codes](#discount-codes)); nothing was ordered | show the message under the code's field; without the code, the price is the plan's `offer_price` again |
 | `422` on `amount` | a top-up outside the bounds | show the message |
 | `422` on `gb`, `days` or `devices` | extra traffic, time or devices none of which is sold for the service now, an amount that is no whole number, or one not on offer | read the offer again (`GET /subscriptions/{id}/extras`) |
 | `422` on `status` | a renewal not possible now, not yet (the shop's window: the message says from when), or one under way — or extra traffic, time or devices the service cannot take | show the message; link to the orders |
 | `422` on `method` | a renewal method the shop does not offer (switched off since the page was drawn) | preview the renewal again and offer its `methods` |
 | `422` on `expected_amount` | not an amount of whole Toman | the site's code: send the amount shown, as a number or as the API wrote it |
-| `422` on `idempotency_key` | a key reused for something else or with another `method_id`, or none | a new key for a new attempt — and look at `GET /orders` first, the earlier attempt may have gone through |
+| `422` on `expected_gb_price` | a plan paid as it is used, its price per GB left out, not an amount of whole Toman, or another now ([the price per GB shown](#the-price-per-gb-shown)); nothing was ordered | the first two are the site's code: show `gb_price` and send it; another price now: read the plan again, show it, and let the customer confirm |
+| `422` on `gift_picks` | a gift picked that is not this order's to pick, or two of one offer ([the gifts shown](#the-gifts-shown)); nothing was ordered | show the gifts again, let the customer pick, and send it under a new key |
+| `422` on `idempotency_key` | a key reused for something else; or for the same thing by another `method_id`, on another location, under another name, by another renewal `method` or with other `gift_picks`, while its order is still to be paid (nothing was paid: [the Idempotency-Key](#the-idempotency-key)); or no key, or a malformed one | the same thing asked otherwise: send it again under a new key. Something else: the site's code — a key of its own for each thing bought, and look at `GET /orders` first, the earlier attempt may have gone through |
 | `422`, no field: `سفارش‌های پرداخت‌نشده شما زیاد است؛ اول آن‌ها را پرداخت کنید یا بگذارید منقضی شوند.` | 5 unpaid orders open; nothing was ordered | link to the orders: pay one, or let it expire |
+| `422`, no field: `کیف پول شما بدهی دارد؛ …` or `یکی از سرویس‌های «پرداخت به ازای مصرف» شما به‌خاطر موجودی کیف پول خاموش است؛ …` | a plan paid as it is used, by a customer whose wallet is below zero, or one of whose such services is off for the balance; nothing was ordered | show the message, offer a top-up |
 | `422`, no field: `تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.` | a purchase, a service built or a renewal that would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's dates hold; nothing was ordered | offer a shorter plan or package |
 | `422` on `status`: `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ …` | the order's online payment is [held for support](#a-payment-held-for-support): it is paid no other way meanwhile; nothing was charged | show the message, send the customer to support with the order's number |
 | `422` on `status`: `رسید سفارش #142 هنوز در حال بررسی پشتیبانی است؛ …` | a card while the shop takes one receipt at a time and the customer's last receipt (of that order) is still with support; nothing was ordered | show the message, link to that order; the wallet still pays |
 | `409` on `expected_amount`: `قیمت این سفارش تغییر کرده و الان ۱۲۰٬۰۰۰ تومان است؛ اگر هنوز می‌خواهید، دوباره پرداخت کنید.` | the price now is not the `expected_amount` sent — a sale ended, a first purchase made elsewhere ([the price shown](#the-price-shown)); nothing was ordered | read the price again, show it, and let the customer confirm: a new attempt, with a new key |
+| `409` on `expected_replaces`: `وضعیت تمدید این سرویس عوض شده است؛ پیش‌فاکتور تازه را ببینید و اگر هنوز می‌خواهید، دوباره پرداخت کنید.` | a renewal sent without the `fingerprint` of what it replaces, or with another than what it replaces now — another renewal delivered since the page was drawn ([a renewal](#a-renewal)); nothing was ordered | read the preview again, show what it replaces, and let the customer confirm: a new attempt, with a new key |
+| `409` on `expected_gifts`: `هدیه‌های این سفارش عوض شده است؛ دوباره ببینید و ادامه دهید.` | the gifts that come with it now are not those shown — an offer ended or began, its last use was taken —, or, with a key sent before, not those its unpaid order keeps ([the gifts shown](#the-gifts-shown)); nothing was ordered | read the plan, the code's check or the preview again, show its gifts, and let the customer confirm: a new attempt, with a new key |
+| `409`, no field: `این تمدید انجام نشد: …` | a renewal paid whose service got another renewal ahead its checkout did not show: not delivered, its order `cancelled` and its money in the wallet (a free one's: none) — the words say where ([a renewal overtaken](#a-renewal)) | show the message, read the service and the wallet again, and offer to renew again |
 | `409` `این سفارش همین حالا جای دیگری پرداخت یا بسته شد؛ وضعیت آن را در سفارش‌ها ببینید.` | the order was paid or closed elsewhere in the same moment; nothing was charged | show the orders |
-| `409` `این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره از نو شروع کنید.` | made again with its key, its order was cancelled since — by support, or unpaid for 48 hours (by default); nothing was charged | a new attempt, with a new key |
-| `429` `درخواست پرداخت زیادی فرستاده‌اید؛ ۸ دقیقه دیگر دوباره امتحان کنید.` | 30 ordering requests in 10 minutes | hold the pay button for `Retry-After` |
+| `409` `این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره، از نو شروع کنید.` | made again with its key, its order was cancelled since — by support, or unpaid for 48 hours (by default); nothing was charged | a new attempt, with a new key |
+| `429` `درخواست قبلی همین سفارش هنوز در حال انجام است؛ چند ثانیه دیگر دوباره امتحان کنید.` | the first request with this key is still under way ([the Idempotency-Key](#the-idempotency-key)); nothing is known of the order yet | keep the key, wait `Retry-After` and send it again under it, never under a new one |
+| `429` `درخواست‌های پرداخت زیادی فرستاده‌اید؛ ۸ دقیقه دیگر دوباره امتحان کنید.` | 30 ordering requests in 10 minutes | hold the pay button for `Retry-After` |
 | `503` `فروشگاه فعلا سفارش نمی‌گیرد؛ کمی بعد دوباره سر بزنید.` | the shop takes no orders now (its bot switched off); nothing was ordered | say so; offer it again later |
 | `503` `فروش این فروشگاه فعلا متوقف است؛ …` | an agent's shop whose selling the main shop suspended; nothing was ordered (a renewal's preview and a code's check say it as a `422` on `status`) | say so; the customer's services keep working, and a receipt for an earlier order is still taken |
 | `404` | a service that is not this customer's | — |
@@ -919,7 +1289,8 @@ A wallet purchase, renewal or extra made on the site sends no notice: this answe
 ## Card transfer and the receipt
 
 After a `transfer` outcome, show `transfer.card` grouped and left-to-right (`6037 9977 0000 1119`, with a copy button),
-`holder`, `bank` when there is one, `amount` in Toman, with a copy button that copies `amount_rial` — the same sum in
+`holder`, `bank` when there is one, `amount` in full Toman whatever the shop's display (the exact sum to transfer, as
+the bot shows it), with a copy button that copies `amount_rial` — the same sum in
 Rial, ten to the Toman, as Iran's banks count: `1200000`, the digits alone, as a banking app takes them —, and
 `instructions` (the shop's note, `null` without one). The card is the payment's own: a shop with
 several cards shows each payment one of them, picked at random, and the same one every time after — a request made
@@ -960,10 +1331,11 @@ The answer is the order, its payment now `awaiting_review` with `receipt.sent_at
     "days": null,
     "devices": null,
     "pay_until": null,
+    "priced": {},
     "payments": [
       {
         "id": 89,
-        "method": { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null },
+        "method": { "id": 2, "label": "کارت به کارت (ملت)", "kind": "manual", "min_amount": "10000.00", "max_amount": null, "currency": "IRT", "currency_amount": null },
         "status": "awaiting_review",
         "amount": "120000.00",
         "created_at": "2026-10-07T12:10:00+00:00",
@@ -972,9 +1344,16 @@ The answer is the order, its payment now `awaiting_review` with `receipt.sent_at
         "note": null,
         "reference": null,
         "held": false,
-        "link": null
+        "unasked": false,
+        "to_wallet": false,
+        "not_renewed": false,
+        "link": null,
+        "currency": null,
+        "currency_amount": null
       }
-    ]
+    ],
+    "gifts": [],
+    "gift_of": null
   }
 }
 ```
@@ -1001,8 +1380,8 @@ The refusals, in the order they are asked:
    support (`رسید سفارش #142 هنوز در حال بررسی پشتیبانی است؛ …`, naming its order; the same refuses a new card
    checkout). Two of these say what to do next: an order dropped unpaid in time (`مهلت پرداخت این فاکتور تمام شده بود؛
    اگر واریز کرده‌اید، رسید را در «پشتیبانی» بفرستید تا بررسی شود.` — send a customer who transferred to support with
-   the receipt), and a customer support put on the method's block list (`رسید سفارش #142 پذیرفته نمی‌شود؛ لطفا برای
-   پیگیری به پشتیبانی پیام دهید.`, asked before the picture is looked at; the payment stays for support).
+   the receipt), and a customer support put on the method's block list (`رسید سفارش #142 پذیرفته نمی‌شود؛ برای
+   پیگیری به پشتیبانی پیام بدهید.`, asked before the picture is looked at; the payment stays for support).
 4. `422` on `file` when there is none (`تصویر رسید را بفرستید.`).
 5. `503` while the server's disk is too full to take a picture (`فضای ذخیره سرور پر شده و فعلا تصویری پذیرفته نمی‌شود؛
    کمی بعد دوباره امتحان کنید.`), or once the shop took 1 GB of pictures in a day — receipts and tickets' pictures, its
@@ -1010,7 +1389,7 @@ The refusals, in the order they are asked:
    before the other fields are checked, so the same request may still be refused for them later.
 6. `422` on `file` (`تصویر رسید باید JPG، PNG یا WebP باشد.`, `حجم تصویر رسید حداکثر ۱۰ مگابایت می‌تواند باشد.`, or the
    host's own limit) and on `note` (`توضیح حداکثر 1024 کاراکتر است.`), together.
-7. `429` past 10 pictures in an hour (`تصویر زیادی فرستاده‌اید؛ …`): the customer's receipts and their tickets' pictures
+7. `429` past 10 pictures in an hour (`تصویرهای زیادی فرستاده‌اید؛ …`): the customer's receipts and their tickets' pictures
    together, one budget ([the tickets' limits](Store-API-Support-Tickets.md#limits)), a receipt counted once it passed
    its checks.
 
@@ -1058,7 +1437,7 @@ shown. A request made again answers the same payment — given a card, should th
 Support reviews the receipt — in the panel or in the shop's Telegram group —, unless the review window a card may have
 passes first: it accepts on its own a receipt nobody looked at when it was sent in the bot or by a customer whose
 account is a Telegram account (any mini app customer, a website customer who signed in with Telegram), never one only
-an email or a mobile number vouches for. A transfer the bank's SMS confirmed needs no review
+an email or a mobile number vouches for, nor one whose very picture was sent for another payment too. A transfer the bank's SMS confirmed needs no review
 ([confirmed by the bank's SMS](#confirmed-by-the-banks-sms)). Then:
 
 - **Approved** — the payment is `paid` and the order delivered: `fulfilled` (a purchase's, a renewal's or extras'
@@ -1097,12 +1476,14 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
     "transfer": null,
     "link": {
       "payment_id": 90,
-      "url": "https://cubevps.ir/smspay/pay.php?authority=…",
+      "url": "https://pay.gateway.example/pay?authority=…",
       "expires_at": "2026-10-07T12:40:00+00:00",
       "amount": "120037.00",
       "amount_rial": "1200370",
       "fee": null,
-      "card": null
+      "card": null,
+      "currency": null,
+      "currency_amount": null
     },
     "subscription": null
   }
@@ -1126,7 +1507,8 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
   to look at their account on the site, and given no link. Your own page, behind, learns the outcome with
   `POST /payments/{id}/check` or `GET /orders/{id}`.
 - `amount` — what to pay, in Toman: the payment's own, or more when the gateway adds a few Toman to tell its transfers
-  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay. Some gateways' pages ask in their own
+  apart (above: 37) or passes on its fee (`fee`). Show this one as what they pay, in full Toman whatever the shop's
+  display, as the bot does: the page asks exactly this. Some gateways' pages ask in their own
   terms: Variza's asks a few Toman more of its own; NextPay's, BitPay.ir's and Vandar's add their fee when the merchant
   has the payer pay it; and NOWPayments' and Rikhtam's ask the sum in the coin the customer picks. The order's
   `amount` is what they bought, and what a top-up adds to the wallet. `amount_rial` is the same in Rial (ten to the Toman),
@@ -1134,7 +1516,7 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
 - `fee` — of `amount`, the gateway's fee the customer pays, in Toman (`null` for none): the one the shop passes on
   (CubePay), Zarinpal's, Rialit's or PayPing's when the merchant set the payer to pay it, or AtlasPay's markup on the order's
   amount. Say it
-  beside the sum, as the bot does: «شامل ۲٬۰۰۰ تومان کارمزد درگاه».
+  beside the sum, in full Toman like the sum, as the bot does: «شامل ۲٬۰۰۰ تومان کارمزد درگاه».
 - `expires_at` — until when the page takes money: the gateway's own end, or the time the shop keeps its page when the
   gateway gives none. A countdown may show it.
 - `card` — `{ "number", "holder", "bank" }` when the gateway gave a card to show (CubePay's «🤖 نمایش کارت در ربات»,
@@ -1143,6 +1525,12 @@ gateway's own page, and the gateway tells the shop. Its checkout answers `link`,
   ([the receipt](#card-transfer-and-the-receipt)), with `amount` (and `amount_rial` to copy) — the customer may transfer
   exactly that sum to it, and
   the gateway knows the transfer by the sum. No receipt is sent for it.
+- `currency`, `currency_amount` — for a gateway asked in another currency than Toman (NOWPayments: `USD`), what its
+  page asks there, as the payment keeps it: the order's `priced` amount in that currency when it has one, else its
+  Toman converted when the payment was made ([prices in another currency](#prices-in-another-currency)) — `"5.60"`
+  dollars, the customer then picking the coin they pay them in. Show it beside `amount`, as the API writes it with its
+  code («5.60 USD», set apart left to right), as the bot's «💵 مبلغ به دلار آمریکا» line does: it is what the customer
+  pays. `amount` stays the order's Toman. Both `null` for a gateway asked in Toman.
 
 **The outcome.** The gateway tells the shop by itself once the customer paid; the shop then asks the gateway what came
 of the payment — it never takes the call's word for it —, and asks it every few minutes too, until two hours after the
@@ -1170,7 +1558,7 @@ customer comes back:
 
 | `state` | Meaning | The site |
 |---|---|---|
-| `paid` | the money came in: the order paid and delivered — `fulfilled` (`subscription` its service), `failed` (`failure` says why: [why an order failed](#why-an-order-failed)), `paid` or `processing` while under way | show the service, or the order |
+| `paid` | the money came in: the order paid and delivered — `fulfilled` (`subscription` its service), `failed` (`failure` says why: [why an order failed](#why-an-order-failed)), `paid` or `processing` while under way —, or a renewal another overtook: `cancelled`, the money in the wallet (its payment `not_renewed`, [a renewal overtaken](#a-renewal)) | show the service, or the order |
 | `waiting` | nothing yet, and the page still takes money | "not paid yet": the page again, or wait |
 | `closed` | the page closed with nothing paid: a payment still waiting becomes `failed` (`مهلت پرداخت در درگاه تمام شد`) and its order, still `pending`, is paid again by a new attempt; one cancelled with its order stays `cancelled` | pay again, while the order is `pending` |
 
@@ -1186,10 +1574,12 @@ to support rather than to pay again: support reads the transaction id in the gat
 and a payment found paid there still settles — into its order, or the wallet once the order closed. Such a page closed
 fails all the same, its `note` saying why (`مهلت پرداخت در درگاه تمام شد و بازگشتی از صفحه درگاه به فروشگاه نرسید؛ …`),
 and the order's payment says `unasked: true` from then on (`GET /orders/{id}`); `unasked` is false for every other
-payment. Refusals: a `404` for a payment that is not the customer's; a `422` on `status` for one that is no online
+payment. A page the shop gave up on while its gateway did not answer fails too, its `note` saying that nobody knows
+whether it was paid (`مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …`): show it, and let
+the customer check again or write to support. Refusals: a `404` for a payment that is not the customer's; a `422` on `status` for one that is no online
 payment (`بررسی پرداخت فقط برای پرداخت آنلاین است.`), or for one [held for support](#a-payment-held-for-support)
 (`پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.`); a
-`503` while the gateway cannot be asked (`الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بررسی کنید.`
+`503` while the gateway cannot be asked (`درگاه الان جواب نمی‌دهد؛ اگر پرداخت کرده‌اید، کمی بعد دوباره بررسی کنید.`
 — nothing changed: ask again later), or for a payment opened under a merchant code or key its method has changed since,
 which the shop will not ask its gateway about (`فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید
 دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.` — asking again brings nothing: send a customer who paid to support, who
@@ -1219,9 +1609,9 @@ with the same key or a new one, or another way to pay. A receipt for an online p
 فقط برای پرداخت کارت به کارت فرستاده می‌شود.`).
 
 **Paid too late.** Money the gateway takes for an order that closed meanwhile — paid another way, cancelled, or expired
-— is the customer's: it goes to their wallet, the payment `paid` with the note `سفارش پیش از رسیدن این پرداخت بسته شده
-بود؛ مبلغ به کیف پول مشتری رفت`, and they get a `payment_credited` notice; a check answers `paid`, with the order as it
-closed.
+— is the customer's: it goes to their wallet, the payment `paid` with `to_wallet` true and the note `سفارش پیش از رسیدن
+این پرداخت بسته شده بود؛ مبلغ به کیف پول شما واریز شد.`, and they get a `payment_credited` notice; a check answers
+`paid`, with the order as it closed.
 
 ### A payment held for support
 

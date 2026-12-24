@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { isRtl } from '@/lib/direction'
+import { keyedTo } from '@/lib/keyed-to'
 import { cn } from '@/lib/utils'
 
 export interface PageTab<T extends string> {
@@ -74,7 +75,8 @@ export function PageTabs<T extends string>({ value, tabs, onChange, size = 'md',
 
   const measure = useCallback(() => {
     const selected = buttons.current.get(value)
-    if (selected) setMarker({ left: selected.offsetLeft, width: selected.offsetWidth })
+    // None while the value is no tab's (a mode not chosen): no line stays under the last one.
+    setMarker(selected ? { left: selected.offsetLeft, width: selected.offsetWidth } : null)
     edges()
   }, [value, edges])
 
@@ -106,20 +108,11 @@ export function PageTabs<T extends string>({ value, tabs, onChange, size = 'md',
   const chosen = tabs.findIndex((tab) => tab.value === value)
   const stop = chosen === -1 ? 0 : chosen
 
-  // Arrow keys move along the row in its reading direction (Home and End to its ends), picking as they go.
+  // Arrow keys move along the row in its reading direction (up and down too in a radio group, Home and End to its ends),
+  // picking as they go.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
-    const forward = rtl ? 'ArrowLeft' : 'ArrowRight'
-    const backward = rtl ? 'ArrowRight' : 'ArrowLeft'
-
-    let next = stop
-    if (event.key === forward) next = (stop + 1) % tabs.length
-    else if (event.key === backward) next = (stop - 1 + tabs.length) % tabs.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = tabs.length - 1
-    else return
-
-    const target = tabs[next]
+    const next = keyedTo(event, stop, tabs.length, { rtl: getComputedStyle(event.currentTarget).direction === 'rtl', vertical: choice })
+    const target = next === null ? undefined : tabs[next]
     if (!target) return
     event.preventDefault()
     onChange(target.value)

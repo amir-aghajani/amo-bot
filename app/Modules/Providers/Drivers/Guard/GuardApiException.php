@@ -26,7 +26,7 @@ final class GuardApiException extends PanelApiException
     private const CREATE = '/api/subscriptions';
 
     /** A field that is the username, as Go's validation may name it ("username", "Username", "[0].username"). */
-    private const USERNAME_FIELD = '/(?:^|[.\]])user_?name$/i';
+    private const USERNAME_FIELD = '/(?:^|[.\]])user_?name\z/i';
 
     /** Words naming the username, and words for one taken. */
     private const USERNAME_WORDS = '/user[ _-]?name/i';
@@ -39,13 +39,11 @@ final class GuardApiException extends PanelApiException
     private const HINT_FORBIDDEN = 'پنل این کار را به این ادمین نمی‌دهد: مثلا سرویسی که به این فروشنده داده نشده، سقف کاربر یا حجم فروشنده که پر شده، یا ادمینی که غیرفعال است؛ دسترسی‌های ادمین را در پنل بررسی کنید.';
     private const HINT_NOT_KEPT = 'پنل حجم یا زمانی جز آنچه فرستاده شد نگه داشت؛ ممکن است سقف حجم یا زمان فروشنده آن را محدود کرده باشد. سرویس را در پنل بررسی کنید.';
 
-    /** Whether the call was a write: anything but a GET. */
-    private readonly bool $write;
+    private const HINT_CUT_SHORT = 'پنل اشتراک تازه را با حجم یا زمانی جز آنچه فرستاده شد ساخت؛ برای همین همان لحظه حذف شد. احتمالا سقف حجم یا زمان فروشنده آن را محدود کرده است؛ سقف‌های فروشنده را در پنل بررسی کنید و دوباره امتحان کنید.';
 
     public function __construct(string $method, string $path, int $httpStatus, string $panelMessage, string $hint = '')
     {
-        parent::__construct(self::callFailed('Guard', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
-        $this->write = $method !== 'GET';
+        parent::__construct(self::callFailed('Guard', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /**
@@ -73,31 +71,19 @@ final class GuardApiException extends PanelApiException
      */
     public static function messageOf(array $body): string
     {
-        $message = $body['message'] ?? null;
-
-        return match (true) {
-            is_array($message) => implode('; ', Raw::stringsOf($message)),
-            is_scalar($message) => (string) $message,
-            default => '',
-        };
+        return Raw::line($body['message'] ?? null);
     }
 
-    /** A write answered as done whose subscription has other limits than were sent. */
-    public static function notKept(string $method, string $path): self
+    /** A write answered as done whose subscription has other limits than were sent; `$deleted`: a new one, deleted again. */
+    public static function notKept(string $method, string $path, bool $deleted = false): self
     {
-        return new self($method, $path, 200, 'the subscription has other limits than were sent', self::HINT_NOT_KEPT);
+        return new self($method, $path, 200, 'the subscription has other limits than were sent', $deleted ? self::HINT_CUT_SHORT : self::HINT_NOT_KEPT);
     }
 
     /** A seller's list leaves out another admin's subscriptions: a 403 is a rule of the admin's, no name taken. */
     public function hidesAnothersClient(): bool
     {
         return false;
-    }
-
-    /** A 5xx on a write is Guard's own error, which may have come after its database took the write. */
-    public function mayHaveBeenDone(): bool
-    {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
     }
 
     /**

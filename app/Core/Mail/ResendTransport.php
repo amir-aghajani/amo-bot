@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Core\Mail;
 
+use App\Core\Http\AnswerCap;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
 use Symfony\Component\Mailer\Exception\TransportException;
@@ -20,8 +21,14 @@ final class ResendTransport extends AbstractTransport
 {
     public const ENDPOINT = 'https://api.resend.com/emails';
 
+    /** How long Resend may take: a customer waits for their code's email (the SMTP driver's too). */
+    private const TIMEOUT_SECONDS = 15;
+
     /** The most of Resend's own words a refusal carries. */
     private const REASON_MAX = 300;
+
+    /** The most of an answer read, bytes: Resend's is an id, or a refusal's words. */
+    private const ANSWER_MOST = 64 * 1024;
 
     public function __construct(
         private readonly ClientInterface $http,
@@ -51,14 +58,16 @@ final class ResendTransport extends AbstractTransport
                 'allow_redirects' => false,
                 // A refusal is read here, in Resend's words, whatever the client does with one by default.
                 'http_errors' => false,
+                'timeout' => self::TIMEOUT_SECONDS,
                 'json' => self::payload($email),
-            ]);
+            ] + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
             throw new TransportException('Resend could not be reached: ' . $e->getMessage(), 0, $e);
         }
 
         $status = $response->getStatusCode();
-        $answer = json_decode((string) $response->getBody(), true);
+        // One past the cap is not read: its status alone says whether the email was taken.
+        $answer = AnswerCap::past($response, self::ANSWER_MOST) ? null : json_decode((string) $response->getBody(), true);
         if ($status < 200 || $status >= 300) {
             $said = is_array($answer) && is_string($answer['message'] ?? null) ? mb_substr($answer['message'], 0, self::REASON_MAX) : 'no reason given';
 

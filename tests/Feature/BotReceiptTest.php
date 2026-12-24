@@ -15,6 +15,7 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Support\Persian;
 use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The receipt of a card transfer in the bot: a picture and nothing else — a photo, or a picture sent as a file and
@@ -25,9 +26,6 @@ use Tests\BotTestCase;
  */
 final class BotReceiptTest extends BotTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Server $server;
     private Plan $plan;
 
@@ -55,7 +53,7 @@ final class BotReceiptTest extends BotTestCase
 
         // The receipt is in: words now are no answer to it.
         $this->send($this->message('salam'));
-        self::assertNotContains(self::text(BotText::ReceiptWaiting), $this->said());
+        self::assertSame([self::text(BotText::Unknown)], $this->said());
     }
 
     public function testWithoutAReviewWindowTheCustomerIsToldSupportApprovesIt(): void
@@ -132,7 +130,7 @@ final class BotReceiptTest extends BotTestCase
 
         // A real PNG sent as a file is a receipt, under its own name.
         $this->telegram()->reply(['file_path' => 'documents/r.png']);
-        $this->telegram()->raw(new Response(200, [], (string) base64_decode(self::PNG, true)));
+        $this->telegram()->raw(new Response(200, [], Pixel::PNG));
         $this->send($this->message(null, ['document' => ['file_id' => 'png-1', 'file_name' => 'رسید.png', 'mime_type' => 'image/png', 'file_size' => 68]]));
         $payment->refresh();
         self::assertSame(PaymentStatus::AwaitingReview, $payment->status);

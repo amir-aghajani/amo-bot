@@ -107,6 +107,7 @@ const HAPTICS: Record<string, string> = {
 const POPUP_WORDS: Record<string, string> = { ok: 'تایید', close: 'بستن', cancel: 'لغو' }
 
 type Data = Record<string, unknown>
+const isData = (value: unknown): value is Data => typeof value === 'object' && value !== null
 
 /** A message of the protocol: JSON of `{eventType, eventData}`, its data an object (telegram-web-app.js sends '' for none). */
 function parseMessage(data: unknown): { type: string; data: Data } | null {
@@ -117,11 +118,11 @@ function parseMessage(data: unknown): { type: string; data: Data } | null {
   } catch {
     return null
   }
-  if (typeof message !== 'object' || message === null) return null
-  const { eventType, eventData } = message as { eventType?: unknown; eventData?: unknown }
+  if (!isData(message)) return null
+  const { eventType, eventData } = message
   if (typeof eventType !== 'string') return null
 
-  return { type: eventType, data: typeof eventData === 'object' && eventData !== null ? (eventData as Data) : {} }
+  return { type: eventType, data: isData(eventData) ? eventData : {} }
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '')
@@ -152,7 +153,7 @@ interface Fingerprint {
 function storedFingerprint(): Fingerprint {
   try {
     const stored: unknown = JSON.parse(readStored(STORAGE_KEYS.previewFingerprint) ?? '{}')
-    const value = (typeof stored === 'object' && stored !== null ? stored : {}) as Partial<Record<keyof Fingerprint, unknown>>
+    const value = isData(stored) ? stored : {}
     return { requested: value.requested === true, granted: value.granted === true, token: typeof value.token === 'string' ? value.token : '' }
   } catch {
     return { requested: false, granted: false, token: '' }
@@ -278,7 +279,8 @@ export function useWebAppBridge({ frame, src, theme, onClose }: BridgeOptions): 
         if (current.current.fullscreen) setFullscreen(false)
         return
       case 'web_app_open_popup': {
-        const buttons = Array.isArray(data.buttons) && data.buttons.length > 0 ? (data.buttons as Data[]) : [{ type: 'close' }]
+        const sent = Array.isArray(data.buttons) ? data.buttons.filter(isData) : []
+        const buttons: Data[] = sent.length > 0 ? sent : [{ type: 'close' }]
         return update({
           prompt: {
             kind: 'popup',
@@ -337,7 +339,7 @@ export function useWebAppBridge({ frame, src, theme, onClose }: BridgeOptions): 
           prompt: {
             kind: 'fingerprint',
             title: 'اثر انگشت',
-            message: `${text(data.reason) || 'برای تایید، اثر انگشت خود را لمس کنید.'}\n(شبیه‌سازی: دکمه زیر را بزنید)`,
+            message: `${text(data.reason) || 'برای تایید، انگشتتان را روی حسگر بگذارید.'}\n(شبیه‌سازی: دکمه زیر را بزنید)`,
             buttons: [
               { id: 'touch', text: 'لمس اثر انگشت', destructive: false },
               { id: 'cancel', text: 'لغو', destructive: false },

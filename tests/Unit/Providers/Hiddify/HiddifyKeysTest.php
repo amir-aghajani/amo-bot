@@ -9,9 +9,9 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The secrets a Hiddify user is known by, minted as Hiddify mints them: version-4 UUIDs, WireGuard keys as `wg genkey`
- * writes them (pinned to RFC 7748's X25519 vector) and an Ed25519 pair as Python's `cryptography` serializes it —
- * OpenSSH's own private key container, and an "ssh-ed25519" line (pinned to RFC 8032's first vector).
+ * The keys a Hiddify user has beside its UUID, minted as Hiddify mints them: WireGuard keys as `wg genkey` writes them
+ * (pinned to RFC 7748's X25519 vector) and an Ed25519 pair as Python's `cryptography` serializes it — OpenSSH's own
+ * private key container, and an "ssh-ed25519" line (pinned to RFC 8032's first vector).
  */
 final class HiddifyKeysTest extends TestCase
 {
@@ -23,14 +23,9 @@ final class HiddifyKeysTest extends TestCase
     private const ED25519_SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';
     private const ED25519_PUBLIC = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
 
-    private const UUID4 = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
-
-    public function testAUuidIsVersionFourInLowerCase(): void
+    public function testHexDigitsAreWrittenAsAUuidAsTheyAreInLowerCase(): void
     {
-        self::assertMatchesRegularExpression(self::UUID4, HiddifyKeys::uuid4());
-        self::assertNotSame(HiddifyKeys::uuid4(), HiddifyKeys::uuid4());
-        self::assertSame('abcdef01-2345-4789-bbcd-ef0123456789', HiddifyKeys::uuidOf('ABCDEF0123456789FBCDEF0123456789FFFF'), 'the first 32 digits, the version and variant set');
-        self::assertSame('abcdef01-2345-6789-fbcd-ef0123456789', HiddifyKeys::format('ABCDEF0123456789FBCDEF0123456789'), 'written as it is');
+        self::assertSame('abcdef01-2345-6789-fbcd-ef0123456789', HiddifyKeys::format('ABCDEF0123456789FBCDEF0123456789'));
     }
 
     #[RequiresPhpExtension('sodium')]
@@ -46,7 +41,7 @@ final class HiddifyKeysTest extends TestCase
 
         $fresh = HiddifyKeys::wireGuard();
         foreach ($fresh as $key) {
-            self::assertMatchesRegularExpression('#^[A-Za-z0-9+/]{43}=$#', $key, 'standard base64 of 32 bytes');
+            self::assertMatchesRegularExpression('#^[A-Za-z0-9+/]{43}=\z#', $key, 'standard base64 of 32 bytes');
         }
         self::assertSame($fresh['wg_pub'], base64_encode(sodium_crypto_scalarmult_base((string) base64_decode($fresh['wg_pk'], true))));
     }

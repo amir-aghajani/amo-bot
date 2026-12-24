@@ -2,7 +2,9 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import type { KeyboardButtonSpec, KeyboardLayoutData, KeyboardsResponse, KeyboardType } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
+import { queryKeys } from '@/lib/query-keys'
 import { trimmed, useForm } from '@/lib/use-form'
+import { useOpenedSettings } from '@/lib/use-opened-settings'
 
 /** A button's place: its row, and its index in the row's reading order. */
 export interface Position {
@@ -33,7 +35,7 @@ const layoutOf = ({ type, rows }: Values) => ({ type, rows: rows.map((row) => ro
  * makes a new row.
  */
 export function useKeyboardDraft(keyboard: KeyboardLayoutData, limits: KeyboardsResponse['limits'], onSaved: (keyboard: KeyboardLayoutData) => void) {
-  const form = useForm<Values>(draftOf(keyboard), { follow: true, reads: (values) => trimmed(layoutOf(values)) })
+  const form = useOpenedSettings(useForm<Values>(draftOf(keyboard), { follow: true, reads: (values) => trimmed(layoutOf(values)) }), { request: layoutOf, read: queryKeys.keyboards })
   const { rows } = form.values
 
   // Row errors are keyed by position, so any change of the rows makes all of them stale.
@@ -107,8 +109,11 @@ export function useKeyboardDraft(keyboard: KeyboardLayoutData, limits: Keyboards
     },
     // Not a <form>'s submit: the button dialog's own form would sit inside it, and its submit would bubble to this one.
     save: async () => {
-      const data = await form.submit(() => api.put(`/keyboards/${keyboard.name}`, layoutOf(form.values)), {
-        onInvalid: () => toast.error('چیدمان ذخیره نشد؛ خطاها را زیر ردیف‌ها ببینید.'),
+      const data = await form.submit(() => api.put(`/keyboards/${keyboard.name}`, form.body), {
+        onInvalid: (errors) => {
+          // The layout changed elsewhere is said above the rows, not under them.
+          if (!errors.opened) toast.error('چیدمان ذخیره نشد؛ خطاها را زیر ردیف‌ها ببینید.')
+        },
       })
       if (data) {
         toast.success('کیبورد ذخیره شد؛ از این به بعد ربات همین را نشان می‌دهد')

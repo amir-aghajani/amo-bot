@@ -67,6 +67,18 @@ enum NoticeType: string
     /** «یادآوری»: most of a service's traffic is used. */
     case TrafficReminder = 'traffic_reminder';
 
+    /** «پرداخت به ازای مصرف»: the wallet covers little more of a metered service's usage. */
+    case UsageLow = 'usage_low';
+
+    /** «پرداخت به ازای مصرف»: a metered service was switched off: the wallet ran out, or (an agent's shop) for a while. */
+    case UsageOff = 'usage_off';
+
+    /** «پرداخت به ازای مصرف»: a metered service switched off is on again. */
+    case UsageOn = 'usage_on';
+
+    /** «پرداخت به ازای مصرف»: a metered service switched off for the wallet longer than the shop keeps one was deleted. */
+    case UsageDeleted = 'usage_deleted';
+
     /** «تمدید خودکار» renewed a service from the wallet. */
     case AutoRenewed = 'auto_renewed';
 
@@ -160,8 +172,17 @@ enum NoticeType: string
     /** A delivered order earned them cashback in their wallet. */
     case CashbackEarned = 'cashback_earned';
 
+    /** «هدیه همراه خرید»: wallet credit or a discount code their order came with, given after its own message. */
+    case PurchaseGifts = 'purchase_gifts';
+
     /** They won the shop's nightly draw among its buyers, and were given its prize. */
     case LotteryWon = 'lottery_won';
+
+    /** Toman or a free service they won on the wheel, given later: the shop stopped half-way through their spin. */
+    case WheelWon = 'wheel_won';
+
+    /** A prize of the wheel or the draw whose server gave no answer, or that was cut short, turned out not to be given. */
+    case PrizeNotAdded = 'prize_not_added';
 
     /** Support wrote to them by hand, from the panel, the website's admin side or the report group's card. */
     case SupportMessage = 'support_message';
@@ -171,14 +192,15 @@ enum NoticeType: string
     {
         return match ($this) {
             self::PaymentSettled => 'پرداخت شما تایید شد',
-            self::PaymentCredited => 'پرداخت شما به کیف پولتان افزوده شد',
+            self::PaymentCredited => 'مبلغ پرداخت شما به کیف پولتان اضافه شد',
             self::PaymentHeld => 'پرداخت شما به بررسی پشتیبانی رسید',
             self::PaymentRejected => 'رسید پرداخت شما تایید نشد',
             self::OrderCancelled => 'سفارش شما لغو شد',
-            self::PaymentRefunded => 'مبلغ پرداخت شما به کیف پول برگشت داده شد',
+            // Of a free order too, whose refund gives no money back.
+            self::PaymentRefunded => 'سفارش شما برگشت داده شد',
             self::TopUpRefunded => 'پرداخت شارژ کیف پول شما برگشت داده شد',
-            self::WalletSent => 'موجودی کیف پول شما به مشتری دیگری منتقل شد',
-            self::WalletReceived => 'موجودی به کیف پول شما منتقل شد',
+            self::WalletSent => 'مبلغی از کیف پول شما به مشتری دیگری منتقل شد',
+            self::WalletReceived => 'مبلغی به کیف پول شما منتقل شد',
             self::PaymentReminder => 'پرداخت سفارش شما هنوز کامل نشده است',
             self::ServiceDisabled => 'سرویس شما غیرفعال شد',
             self::ServiceEnabled => 'سرویس شما دوباره فعال شد',
@@ -189,6 +211,10 @@ enum NoticeType: string
             self::ServiceGranted => 'زمان یا حجم به سرویس شما اضافه شد',
             self::ExpiryReminder => 'سرویس شما رو به پایان است',
             self::TrafficReminder => 'حجم سرویس شما رو به پایان است',
+            self::UsageLow => 'موجودی کیف پول شما برای مصرف سرویس رو به پایان است',
+            self::UsageOff => 'سرویس پرداخت به ازای مصرف شما خاموش شد',
+            self::UsageOn => 'سرویس شما دوباره روشن شد',
+            self::UsageDeleted => 'سرویس خاموش شما حذف شد',
             self::AutoRenewed => 'سرویس شما خودکار تمدید شد',
             self::AutoRenewShort => 'موجودی کیف پول برای تمدید خودکار کافی نیست',
             self::RenewalFailed => 'تمدید سرویس شما روی سرور انجام نشد',
@@ -220,7 +246,10 @@ enum NoticeType: string
             self::TicketClosed => 'تیکت پشتیبانی شما بسته شد',
             self::LoyaltyTierUp => 'سطح وفاداری شما بالاتر رفت',
             self::CashbackEarned => 'کش‌بک به کیف پول شما اضافه شد',
+            self::PurchaseGifts => 'هدیه سفارش شما رسید',
             self::LotteryWon => 'شما برنده قرعه‌کشی شبانه شدید',
+            self::WheelWon => 'جایزه گردونه شانس شما رسید',
+            self::PrizeNotAdded => 'جایزه شما داده نشد',
             self::SupportMessage => 'پیامی از طرف پشتیبانی',
         };
     }

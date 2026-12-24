@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Lottery;
 
+use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\BotCard;
 use App\Modules\Telegram\Admin\Sections\Marketing\ProgramSwitch;
@@ -36,9 +37,6 @@ final class LotterySettingsScreen extends BotCard
     /** A prize given to one of the winner's services. */
     private const ON_A_SERVICE = 'به جدیدترین سرویس فعال برنده اضافه می‌شود؛ برنده‌ای که سرویس فعالی ندارد کنار می‌رود و نفر بعدی برنده می‌شود.';
 
-    /** The prize kinds, in the panel's order. */
-    private const PRIZES = ['wallet' => 'شارژ کیف پول', 'traffic' => 'حجم', 'days' => 'زمان', 'plan' => 'سرویس رایگان'];
-
     /** @var array<int, string>|null The shop's plans, read once an update, for the plan prize's name */
     private ?array $plans = null;
 
@@ -64,8 +62,7 @@ final class LotterySettingsScreen extends BotCard
 
             return $this->card($admin, $values);
         }
-        $prize = array_search('lottery_prize', array_map(static fn(FieldDef $field): string => $field->name, $this->fields()), true);
-        if ($action === 'c' && self::id($args) === $prize && (array_keys(self::PRIZES)[self::id($args, 1)] ?? null) === 'plan' && !is_int($this->source()->load($admin)['lottery_plan_id'] ?? null)) {
+        if ($action === 'c' && $this->named($args)?->name === 'lottery_prize' && (array_keys(Marketing::drawPrizes())[self::id($args, 1)] ?? null) === 'plan' && !is_int($this->source()->load($admin)['lottery_plan_id'] ?? null)) {
             return $this->planPick($admin, 1);
         }
 
@@ -116,10 +113,10 @@ final class LotterySettingsScreen extends BotCard
         $on = ['lottery_enabled', [true]];
         $fields = [
             FieldDef::toggle('lottery_enabled', 'قرعه‌کشی شبانه فعال باشد'),
-            FieldDef::text('lottery_time', 'ساعت قرعه‌کشی', 'به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود.')
+            FieldDef::text('lottery_time', 'ساعت قرعه‌کشی', 'به وقت فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود.')
                 ->example('۲۱:۳۰')->limits('از ۰۰:۰۰ تا ۲۳:۵۹')->when(...$on),
             FieldDef::number('lottery_winners', 'تعداد برنده‌ها', '', 'هر مشتری حداکثر یک بار برنده می‌شود.')->example('۳')->when(...$on),
-            FieldDef::choice('lottery_prize', 'جایزه هر برنده', self::PRIZES),
+            FieldDef::choice('lottery_prize', 'جایزه هر برنده', Marketing::drawPrizes()),
             FieldDef::money('lottery_wallet', 'مبلغ جایزه', 'به کیف پول برنده اضافه می‌شود.')->when('lottery_prize', ['wallet'])->when(...$on),
             FieldDef::number('lottery_traffic_gb', 'حجم جایزه', 'گیگابایت', self::ON_A_SERVICE)->when('lottery_prize', ['traffic'])->when(...$on),
             FieldDef::number('lottery_days', 'زمان جایزه', 'روز', self::ON_A_SERVICE)->when('lottery_prize', ['days'])->when(...$on),
@@ -142,7 +139,7 @@ final class LotterySettingsScreen extends BotCard
     protected function value(FieldDef $field, array $values): string
     {
         if ($field->name === 'lottery_prize' && ($values['lottery_prize'] ?? null) === 'plan') {
-            return Fmt::e(self::PRIZES['plan'] . ' «' . $this->planName($values) . '»');
+            return Fmt::e(RewardKind::Plan->label() . ' «' . $this->planName($values) . '»');
         }
 
         return parent::value($field, $values);
@@ -170,7 +167,7 @@ final class LotterySettingsScreen extends BotCard
             'wallet' => Fmt::money(is_numeric($values['lottery_wallet'] ?? null) ? (string) $values['lottery_wallet'] : '0') . ' شارژ کیف پول',
             'traffic' => Fmt::number((int) ($values['lottery_traffic_gb'] ?? 0)) . ' گیگابایت حجم',
             'days' => Fmt::number((int) ($values['lottery_days'] ?? 0)) . ' روز زمان',
-            'plan' => self::PRIZES['plan'] . ' «' . ($plans[$id] ?? ($id > 0 ? 'پلن حذف‌شده' : Fmt::NONE)) . '»',
+            'plan' => RewardKind::Plan->label() . ' «' . ($plans[$id] ?? ($id > 0 ? 'پلن حذف‌شده' : Fmt::NONE)) . '»',
             default => Fmt::NONE,
         };
     }
@@ -206,12 +203,12 @@ final class LotterySettingsScreen extends BotCard
      */
     private function planPick(Admin $admin, int $page): View
     {
-        $view = View::make('پلن جایزه', ...[...$this->path(), Fmt::bare($this->title())])
+        $view = View::make('پلن جایزه', ...$this->within())
             ->line('یک سرویس رایگان از این پلن برای برنده ساخته و در ربات فرستاده می‌شود.');
         $kept = $this->source()->load($admin)['lottery_plan_id'] ?? null;
         $buttons = [];
         $at = 0;
-        foreach (Marketing::giftPlans($admin) as $id => $name) {
+        foreach (Marketing::giftPlans($admin, $kept) as $id => $name) {
             $at = $id === $kept ? count($buttons) : $at;
             $buttons[] = Button::to(($id === $kept ? Words::PICKED : '') . $name, self::ID, 'pp', $id);
         }

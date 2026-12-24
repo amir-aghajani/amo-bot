@@ -16,6 +16,7 @@ final class CatalogScreens
         PlanEditScreen::ID => PlanEditScreen::class,
         PlanServersScreen::ID => PlanServersScreen::class,
         PlanExtrasScreen::ID => PlanExtrasScreen::class,
+        PlanCurrencyScreen::ID => PlanCurrencyScreen::class,
         PlanPricesScreen::ID => PlanPricesScreen::class,
         CategoriesScreen::ID => CategoriesScreen::class,
         CategoryScreen::ID => CategoryScreen::class,

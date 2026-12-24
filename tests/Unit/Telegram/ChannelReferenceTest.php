@@ -49,7 +49,7 @@ final class ChannelReferenceTest extends TestCase
 
     public function testAnythingElseIsRejected(): void
     {
-        foreach (['', 'https://example.com/foo', 'abc', '1abc', 'name with space', 'https://t.me/', '12'] as $input) {
+        foreach (['', 'https://example.com/foo', 'abc', '1abc', 'name with space', 'https://t.me/', '12', "https://t.me/my_channel\n/"] as $input) {
             self::assertNull(ChannelReference::parse($input), "\"{$input}\" is not a channel");
         }
     }

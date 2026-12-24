@@ -7,8 +7,10 @@ namespace App\Modules\Telegram;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Services\ServiceTerms;
+use App\Modules\Telegram\Texts\BotTexts;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\PriceStyle;
 use App\Support\Traffic;
 
 /**
@@ -84,12 +86,12 @@ final class Messages
     public const BROADCAST_BTN_BUTTONS = '🔘 دکمه‌ها';
     public const BROADCAST_SEND = '✅ ارسال به %count% نفر';
     /** «ارسال» asked once more, what goes to how many said: the run starts only at its yes. */
-    public const BROADCAST_CONFIRM = '❓ <b>ارسال به %count% نفر شود؟</b>
+    public const BROADCAST_CONFIRM = '❓ <b>به %count% نفر ارسال شود؟</b>
 
 📝 %content%
 👥 %audience%%blocked%%pin%
 
-بعد از شروع، ارسال را می‌شود متوقف یا لغو کرد؛ ولی پیامی که به کسی رسیده برنمی‌گردد.';
+بعد از شروع می‌توانید ارسال را متوقف یا لغو کنید؛ ولی پیامی که به کسی رسیده برنمی‌گردد.';
     public const BROADCAST_CONFIRM_PIN = ' · 📌 پین می‌شود';
     public const BROADCAST_CONFIRM_YES = '✔️ بله، ارسال شود';
     public const BROADCAST_CONFIRM_NO = '✖️ انصراف';
@@ -98,7 +100,7 @@ final class Messages
         'text' => 'متن',
         'photo' => 'عکس',
         'video' => 'ویدیو',
-        'animation' => 'گیف',
+        'animation' => "\u{2068}GIF\u{2069}",
         'document' => 'فایل',
         'audio' => 'آهنگ',
         'voice' => 'پیام صوتی',
@@ -139,6 +141,9 @@ final class Messages
 ✅ برداشته شد: %sent%
 ⚠️ نشد: %failed%
 ⏳ %done% از %total%";
+    /** Of the customers a worker died at: counted under «نرسید» (an unpin's «نشد»). Shown in the panel too. */
+    public const BROADCAST_INTERRUPTED = 'ارسال به %count% نفر نیمه‌کاره ماند و معلوم نیست پیام به دستشان رسیده باشد؛ دوباره فرستاده نمی‌شود و جزو «نرسید» شمرده شده است.';
+    public const UNPIN_INTERRUPTED = 'برداشتن پین برای %count% نفر نیمه‌کاره ماند و معلوم نیست انجام شده باشد؛ جزو «نشد» شمرده شده است.';
     public const BROADCAST_PAUSE = '⏸️ توقف';
     public const BROADCAST_RESUME = '▶️ ادامه';
     public const BROADCAST_STOP = '✖️ لغو ارسال';
@@ -148,9 +153,9 @@ final class Messages
     public const BROADCAST_STOPPED = 'ارسال لغو شد؛ کسانی که گرفته‌اند همان را دارند.';
     public const BROADCAST_UNPINNING = 'لغو پین شروع شد.';
     public const BROADCAST_UNPIN_NOT_PINNED = 'این ارسال پین نشده بود.';
-    public const BROADCAST_UNPIN_OPEN = 'اول ارسال باید تمام یا لغو شود.';
+    public const BROADCAST_UNPIN_OPEN = 'اول باید ارسال تمام یا لغو شود.';
     public const BROADCAST_UNPIN_NOTHING = 'پینی برای برداشتن نمانده، یا برداشتنش در حال انجام است.';
-    public const BROADCAST_UNCHANGED = 'این ارسال دیگر این کار را نمی‌پذیرد.';
+    public const BROADCAST_UNCHANGED = 'این کار دیگر برای این ارسال ممکن نیست.';
     public const BROADCAST_DONE = "📣 ارسال همگانی \u{200E}#%id% تمام شد.
 ✅ رسید: %sent%
 🚫 ربات را مسدود کرده‌اند: %blocked%
@@ -163,7 +168,7 @@ final class Messages
     public const EMOJI_WORKS = 'پیام بالا را ربات خودش فرستاده و ایموجی‌ها پرمیوم مانده‌اند؛ ربات می‌تواند در پیام‌هایش از آن‌ها استفاده کند.';
     public const EMOJI_BLOCKED = "⚠️ تلگرام ایموجی‌های پرمیوم را از پیام ربات برداشت و جایشان ایموجی معمولی گذاشت. ربات فقط وقتی ایموجی پرمیوم می‌فرستد که حسابی که ربات را در \u{200E}@BotFather ساخته اشتراک تلگرام پرمیوم داشته باشد؛ تا آن موقع مشتری‌ها ایموجی معمولی می‌بینند.";
     public const EMOJI_TEMPLATE = 'متن آماده برای «متن‌های ربات» (با لمس کپی می‌شود):';
-    public const EMOJI_TEMPLATE_LONG = 'متن این پیام برای نشان دادن در این‌جا بلند است؛ ایموجی‌هایش در پنل هست.';
+    public const EMOJI_TEMPLATE_LONG = 'متن این پیام بلندتر از آن است که اینجا نشان داده شود؛ ایموجی‌هایش در پنل هست.';
 
     /** A quota: "۳۰ گیگابایت", "۵۱۲ مگابایت" under a gigabyte, "نامحدود" for 0. */
     public static function traffic(int $bytes): string
@@ -181,6 +186,18 @@ final class Messages
             : self::amount($bytes / Traffic::MEGABYTE) . ' ' . self::UNIT_MB;
     }
 
+    /**
+     * What is left of an agent's traffic: "۱۲ گیگابایت", or below zero "۲٫۵ گیگابایت بدهی" — what pay-as-you-go services
+     * used past it, which the next traffic bought pays — as a wallet's debt reads (balance()); a debt that reads as
+     * nothing ("۰ مگابایت") is none.
+     */
+    public static function trafficBalance(int $bytes): string
+    {
+        $debt = $bytes < 0 ? self::bytes(-$bytes) : null;
+
+        return $debt !== null && $debt !== self::bytes(0) ? self::fill(self::DEBT, ['amount' => $debt]) : self::bytes($bytes);
+    }
+
     /** A quantity with up to two decimals, trailing zeros dropped, in Persian: "۳۰", "۱٫۵", "۱٬۰۲۴". */
     private static function amount(float $value): string
     {
@@ -192,7 +209,7 @@ final class Messages
     /** A share, whole percents rounded down: "۸۲٪". */
     public static function percent(int $part, int $whole): string
     {
-        return Persian::digits($whole > 0 ? intdiv($part * 100, $whole) : 0) . '٪';
+        return Persian::percent($whole > 0 ? intdiv($part * 100, $whole) : 0);
     }
 
     /** What a grant or an extension gave a service: "۳ روز و ۱۰ گیگابایت", "۳ روز" or "۱۰ گیگابایت". */
@@ -225,6 +242,18 @@ final class Messages
     }
 
     /**
+     * A «پرداخت به ازای مصرف» plan's terms to support, where another's quota and term are said: «پرداخت به ازای مصرف،
+     * ۵٬۰۰۰ تومان هر گیگابایت از کیف پول مشتری» — `$short` on a button: «مصرفی، ۵٬۰۰۰ تومان هر گیگابایت» —; «—» for a
+     * price per GB it has none of.
+     */
+    public static function usageTerms(?string $gbPrice, bool $short = false): string
+    {
+        $price = ($gbPrice === null ? '—' : Money::format($gbPrice)) . ' هر گیگابایت';
+
+        return $short ? "مصرفی، {$price}" : "پرداخت به ازای مصرف، {$price} از کیف پول مشتری";
+    }
+
+    /**
      * How many devices may connect at once — a plan's, a service's, «کاربر اضافه» bought —, in the one word they are
      * counted in (ExtraKind::Devices): "۲ کاربر", "نامحدود" for 0.
      */
@@ -235,11 +264,14 @@ final class Messages
 
     /**
      * A wallet's balance: "۸۰٬۰۰۰ تومان", or "۲۰٬۰۰۰ تومان بدهی" below zero — anyone's debt, never a bare minus; a debt
-     * under half a Toman reads "۰ تومان", never "۰ تومان بدهی" (isDebt()).
+     * under half a Toman reads "۰ تومان", never "۰ تومان بدهی" (isDebt()). In `$style` for a customer («نمایش قیمت»);
+     * full Toman without one, as admins read it.
      */
-    public static function balance(string $balance): string
+    public static function balance(string $balance, ?PriceStyle $style = null): string
     {
-        return self::isDebt($balance) ? self::fill(self::DEBT, ['amount' => Money::format(Money::subtract(0, $balance))]) : Money::format(Money::atLeastZero($balance));
+        $style ??= PriceStyle::canonical();
+
+        return self::isDebt($balance) ? self::fill(self::DEBT, ['amount' => $style->format(Money::subtract(0, $balance))]) : $style->format(Money::atLeastZero($balance));
     }
 
     /** Whether a balance reads as a debt: below zero by at least the whole Toman Money::format() shows. */
@@ -248,10 +280,20 @@ final class Messages
         return Money::compare(Money::digits($balance), 0) < 0;
     }
 
-    /** An agent's credit: "۵۰۰٬۰۰۰ تومان", "ندارد" for none. */
-    public static function credit(string $limit): string
+    /** An agent's credit: "۵۰۰٬۰۰۰ تومان", "ندارد" for none — in `$style` for a customer, as balance(). */
+    public static function credit(string $limit, ?PriceStyle $style = null): string
     {
-        return Money::isPositive($limit) ? Money::format($limit) : self::NO_CREDIT;
+        return Money::isPositive($limit) ? ($style ?? PriceStyle::canonical())->format($limit) : self::NO_CREDIT;
+    }
+
+    /**
+     * An amount of money a customer is about to move — a top-up to pay, a transfer to confirm —, in `$style`, and when the
+     * style is not full Toman (PriceStyle::showsFullToman()) the full Toman beside it: "۸۸۰ ت (۸۸۰٬۰۰۰ تومان)", so what
+     * they typed in the unit they read is confirmed in the one the money moves in.
+     */
+    public static function moved(string|int $amount, PriceStyle $style): string
+    {
+        return $style->showsFullToman() ? $style->format($amount) : $style->format($amount) . ' (' . Money::format($amount) . ')';
     }
 
     /**
@@ -300,7 +342,7 @@ final class Messages
     {
         $line = substr($before, (int) strrpos("\n" . $before, "\n"));
 
-        return preg_match('/\p{L}/u', (string) preg_replace(['/<[^<>]*>/', '/&#?\w+;/', '/%[A-Za-z_][A-Za-z0-9_]*%/'], '', $line)) === 1;
+        return preg_match('/\p{L}/u', (string) preg_replace(['/<[^<>]*>/', '/&#?\w+;/', BotTexts::VARIABLE], '', $line)) === 1;
     }
 
     /**

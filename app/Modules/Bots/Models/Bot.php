@@ -54,6 +54,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $minimum_warned_month The Jalali month the agent was warned of falling short in
  * @property Carbon|null $selling_suspended_at Since when its shop sells nothing new; null while it sells
  * @property SellingSuspension|null $suspension_reason Why
+ * @property Carbon|null $hidden_saved_at When the servers and plans kept from its shop were last changed (Catalog\Services\AgentRestrictions)
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read User|null $agent
@@ -105,6 +106,7 @@ class Bot extends Model
         'monthly_minimum' => 'decimal:2',
         'selling_suspended_at' => 'datetime',
         'suspension_reason' => SellingSuspension::class,
+        'hidden_saved_at' => 'datetime',
     ];
 
     /** @var list<int>|null hiddenServerIds(), read once for this row */
@@ -175,23 +177,28 @@ class Bot extends Model
     }
 
     /**
-     * Keeps the servers from its shop, in the caller's transaction: these and no other.
+     * Keeps the servers from its shop, in the caller's transaction: these and no other. False when they are the ones kept.
      *
      * @param list<int> $serverIds
      */
-    public function hideServers(array $serverIds): void
+    public function hideServers(array $serverIds): bool
     {
         $serverIds = array_values(array_unique($serverIds));
         sort($serverIds);
         $table = $this->getConnection()->table('bot_hidden_servers');
-        (clone $table)->where('bot_id', $this->id)->whereNotIn('server_id', $serverIds)->delete();
         $kept = (clone $table)->where('bot_id', $this->id)->pluck('server_id')->map(intval(...))->all();
+        $shown = array_values(array_diff($kept, $serverIds));
+        if ($shown !== []) {
+            (clone $table)->where('bot_id', $this->id)->whereIn('server_id', $shown)->delete();
+        }
         $new = array_values(array_diff($serverIds, $kept));
         if ($new !== []) {
             // Two saves at once may both find a server new: the one that comes second keeps the first's row.
             $table->insertOrIgnore(array_map(fn(int $server): array => ['bot_id' => $this->id, 'server_id' => $server], $new));
         }
         $this->hiddenServers = $serverIds;
+
+        return $shown !== [] || $new !== [];
     }
 
     /**
@@ -259,7 +266,7 @@ class Bot extends Model
     {
         return match (true) {
             $bytes <= 0 => TrafficShortException::UNLIMITED,
-            $balance < $bytes => sprintf(TrafficShortException::SHORT, Messages::bytes($bytes), Messages::bytes(max(0, $balance))),
+            $balance < $bytes => sprintf(TrafficShortException::SHORT, Messages::bytes($bytes), Messages::trafficBalance($balance)),
             default => null,
         };
     }

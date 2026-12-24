@@ -9,17 +9,20 @@ use App\Core\Forms\Fields\Choice;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Form;
+use App\Modules\Catalog\Contracts\GivesPlans;
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Referrals\Enums\StartGiftTrigger;
 use App\Modules\Rewards\Forms\PrizePlan;
 use App\Modules\Settings\DeclaresSettings;
 use App\Modules\Settings\Services\Settings;
+use App\Support\Validation;
 
 /**
  * The referral program's settings (the `referral` group, off by default): the commission rates (renewals their own, 0:
  * none) and the first-payment-only rule, the start gift, the plan reward, and the fake-referral alert thresholds (0
  * switches an alert off).
  */
-final class ReferralSettings implements DeclaresSettings
+final class ReferralSettings implements DeclaresSettings, GivesPlans
 {
     /** The largest start gift, either side's, in Toman. */
     public const START_GIFT_MAX = '10000000';
@@ -40,8 +43,8 @@ final class ReferralSettings implements DeclaresSettings
     public function __construct(private readonly Settings $settings)
     {
         $this->enabled = new Toggle('referral_enabled', 'referral.enabled', default: false);
-        $this->rate = new Number('referral_rate', 'referral.rate', default: 10, label: 'درصد پورسانت', min: 1, max: 100);
-        $this->renewalRate = new Number('referral_renewal_rate', 'referral.renewal_rate', default: 10, label: 'درصد پورسانت تمدید', min: 0, max: 100);
+        $this->rate = new Number('referral_rate', 'referral.rate', default: 10, label: 'درصد پورسانت', min: Validation::PERCENT_MIN, max: Validation::PERCENT_MAX);
+        $this->renewalRate = new Number('referral_renewal_rate', 'referral.renewal_rate', default: 10, label: 'درصد پورسانت تمدید', min: 0, max: Validation::PERCENT_MAX);
         $this->firstOnly = new Toggle('referral_first_only', 'referral.first_only', default: false);
         $this->startReferrer = new Amount('referral_start_referrer', 'referral.start_referrer', '0', label: 'هدیه شروع معرف', min: '0', max: self::START_GIFT_MAX);
         $this->startInvitee = new Amount('referral_start_invitee', 'referral.start_invitee', '0', label: 'هدیه شروع زیرمجموعه', min: '0', max: self::START_GIFT_MAX);
@@ -123,6 +126,17 @@ final class ReferralSettings implements DeclaresSettings
     public function rewardPlanId(): ?int
     {
         return $this->settings->read($this->rewardPlan);
+    }
+
+    /** The reward's plan, while its count is 0 too: these settings keep no usage plan (their save refuses it). */
+    public function givenAs(Plan $plan): array
+    {
+        return $this->rewardPlanId() === $plan->id ? ['«جایزه دعوت» در «زیرمجموعه‌گیری»'] : [];
+    }
+
+    public function keepsPlan(): bool
+    {
+        return false;
     }
 
     /** How many joining through one link within alertMinutes() raise an alert; 0: never. */

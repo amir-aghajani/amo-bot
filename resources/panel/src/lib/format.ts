@@ -11,6 +11,7 @@ const JALALI = 'fa-IR-u-ca-persian'
 const numberFormat = new Intl.NumberFormat(LOCALE)
 const wholeFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 })
 const oneDecimalFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 })
+const twoDecimalsFormat = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 })
 const compactFormat = new Intl.NumberFormat(LOCALE, { notation: 'compact', maximumFractionDigits: 1 })
 
 /** `value` in `format`, never «−۰»: a value below zero that rounds to nothing (-0.4 Toman, a "-0.00") is zero. */
@@ -113,25 +114,30 @@ export function formatGb(gb: number): string {
   return gb > 0 ? `${formatNumber(gb)} گیگابایت` : UNLIMITED
 }
 
-const BYTE_UNITS = ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت']
-
 /** A megabyte in bytes: traffic kept in whole MB (a test's) as formatBytes takes it. */
 export const MEGABYTE = 1024 ** 2
 
+/** A gigabyte in bytes (Traffic::GIGABYTE): what a plan's quota is typed in. */
+export const GIGABYTE = 1024 ** 3
+
 /**
- * An amount of traffic or memory in its largest unit: "۱٫۵ گیگابایت", "۵۱۲ مگابایت"; zero is "۰ گیگابایت". (A quota of
- * 0 means unlimited — the caller says `UNLIMITED` itself.)
+ * An amount of traffic — or a file's size, a server's memory — as the bot shows the same one (Messages::bytes): "۱٫۵
+ * گیگابایت", "۵۱۲ مگابایت" under a gigabyte, two decimals at most; zero is "۰ مگابایت". (A quota of 0 means unlimited —
+ * the caller says `UNLIMITED` itself.)
  */
 export function formatBytes(bytes: number): string {
-  let value = Math.max(0, bytes)
-  if (value === 0) return `${formatNumber(0)} گیگابایت`
-  let unit = 0
-  // A value that rounds to 1024 is the next unit's one: "۱ گیگابایت", never "۱٬۰۲۴ مگابایت".
-  while (Math.round(value) >= 1024 && unit < BYTE_UNITS.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${(value < 10 ? oneDecimalFormat : wholeFormat).format(value)} ${BYTE_UNITS[unit]}`
+  const amount = Math.max(0, bytes)
+  return amount >= GIGABYTE ? `${twoDecimalsFormat.format(amount / GIGABYTE)} گیگابایت` : `${twoDecimalsFormat.format(amount / MEGABYTE)} مگابایت`
+}
+
+/**
+ * An agent's traffic left as the bot words it (Messages::trafficBalance): "۱۲ گیگابایت", below zero "۲٫۵ گیگابایت بدهی" —
+ * what pay-as-you-go services used past it, which their next traffic bought pays — as a wallet's debt reads
+ * (formatBalance); a debt that reads as nothing is none.
+ */
+export function formatTrafficBalance(bytes: number): string {
+  const debt = formatBytes(-bytes)
+  return debt === formatBytes(0) ? formatBytes(bytes) : `${debt} بدهی`
 }
 
 /** "۳۰ دقیقه", "۲ ساعت", "۱ ساعت و ۳۰ دقیقه", "۱ روز" — a span of minutes, worded as the bot words it (Persian::minutes). */
@@ -158,7 +164,57 @@ export function toLatinDigits(text: string): string {
 }
 
 /**
- * The digits of what was typed (Persian ones too), for a field that takes nothing else (a card number, a page, minutes).
+ * Persian::latinDigits(): the digits Latin, «٫» a point and «٬» a comma — never dropped: «۱٬۵» is no 15 —, as the server
+ * keeps an address typed on a Persian keyboard. A number is read from it by the readers below alone.
+ */
+export function latinText(text: string): string {
+  return toLatinDigits(text).replace(/٫/g, '.').replace(/٬/g, ',')
+}
+
+/**
+ * A typed host as the server keeps it (a `host` field: Providers\Forms\ProxyHost::read()): its digits and «٫» Latin, in lower
+ * case, an IPv6 address without its brackets — «Proxy.Example.com» is the proxy.example.com kept.
+ */
+export function hostOf(text: string): string {
+  const host = latinText(trimmedAscii(text)).toLowerCase()
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+}
+
+/** PHP's trim(): ASCII whitespace and NUL at either end. */
+export function trimmedAscii(text: string): string {
+  return text.replace(/^[ \t\n\r\v\0]+|[ \t\n\r\v\0]+$/g, '')
+}
+
+/** The marks that set a text's direction and draw nothing (Text::DIRECTION_MARKS): a value copied from a message carries them. */
+const DIRECTION_MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/** PCRE's `\h`, the horizontal spaces: a pasted no-break or thin one too. */
+const HORIZONTAL_SPACE = /[\t \u00a0\u1680\u180e\u2000-\u200a\u202f\u205f\u3000]/g
+
+/** Typed numbers as Input::listOf() gives them: latinText(), no direction mark, every space plain; «،» stays, as it parts a list's numbers. */
+function listText(typed: string): string {
+  return latinText(trimmedAscii(typed.replace(HORIZONTAL_SPACE, ' ').replace(DIRECTION_MARKS, '')))
+}
+
+/** Input::PERSIAN_COMMAS: thousands set apart by «،», in groups of exactly three digits, nothing of a number on either side. */
+const PERSIAN_COMMAS = /(?<![0-9.,،])[0-9]{1,3}(?:[,،][0-9]{3})+(?![,،]?[0-9])/g
+
+/** One typed number as Input::numberOf() gives it: listText(), «،» between groups of three digits a comma too («۵۰،۰۰۰»). */
+export function numberText(typed: string): string {
+  return listText(typed).replace(PERSIAN_COMMAS, (number) => number.replace(/،/g, ','))
+}
+
+/** Input::WHOLE, in numberText()'s text: up to twelve digits, or thousands set apart by commas or spaces («1,5» is no 15). */
+export const WHOLE = '[0-9]{1,3}(?:[, ][0-9]{3})+|[0-9]{1,12}'
+
+/** Input::AMOUNT_MOST: the most an amount reads as, twelve digits. */
+export const AMOUNT_MOST = 999_999_999_999
+
+/** decimalOf()'s number: a whole part and at most two decimals. */
+const DECIMAL = new RegExp(`^(${WHOLE})(\\.[0-9]{1,2})?$`)
+
+/**
+ * The digits of what was typed (Persian ones too), for a field that takes nothing else (a card number, a code).
  * Never for an amount: «1.5» would read as 15 — use `decimalOf`.
  */
 export function digitsOnly(text: string): string {
@@ -167,13 +223,11 @@ export function digitsOnly(text: string): string {
 
 /**
  * A typed amount in the API's form ("1.5", two decimals at most, as Input::decimal reads it): Persian or Arabic digits,
- * «٬» «,» or spaces between groups of three, «٫» «.» or «/» for the decimal point. Null for anything else — never
- * misread as another number.
+ * «٬» «،» «,» or a space between groups of three alone («2,5» is no 25), «٫» «.» or «/» for the decimal point, direction
+ * marks dropped. Null for anything else — never misread as another number.
  */
 export function decimalOf(typed: string): string | null {
-  // Thousands set apart only between groups of three, as Input::decimalOf() reads them: «2,5» is no 25.
-  const text = toLatinDigits(typed.trim()).replace(/٬/g, ',').replace(/\s+/g, ' ').replace(/[٫/]/g, '.')
-  const match = /^(\d{1,3}(?:[, ]\d{3})+|\d{1,12})(\.\d{1,2})?$/.exec(text)
+  const match = DECIMAL.exec(numberText(typed).replace('/', '.'))
   const whole = match?.[1]?.replace(/[, ]/g, '') ?? ''
   return match && whole.length <= 12 ? whole + (match[2] ?? '') : null
 }
@@ -187,15 +241,12 @@ const SCALES: Readonly<Record<string, number>> = { هزار: 1_000, میلیون
  */
 const AMOUNT_WORDS = /^(.*?)[\s\u{200C}]*(هزار|میلیون)?[\s\u{200C}]*(?:تومانی|تومان|تومنی|تومن|ت|toman)?$/iu
 
-/** The most an amount reads as (Input::amountOf()): twelve digits. */
-const AMOUNT_MOST = 999_999_999_999
-
 /**
  * A typed price as whole Toman — «هزار» or «میلیون» and a word of Toman after it allowed («۳۰٬۰۰۰ تومان», «۵۰ هزار تومان») —, read
  * the way the server reads it (`Input::amountOf()`); null for anything else.
  */
 export function tomanOf(typed: string): number | null {
-  const [, typedNumber = '', scale = ''] = AMOUNT_WORDS.exec(typed.trim().replace(/ي/g, 'ی').replace(/ك/g, 'ک')) ?? []
+  const [, typedNumber = '', scale = ''] = AMOUNT_WORDS.exec(numberText(typed).replace(/ي/g, 'ی').replace(/ك/g, 'ک')) ?? []
   const number = decimalOf(typedNumber)
   if (number === null || !/^\d+(?:\.0{1,2})?$/.test(number)) return null
   const amount = Number.parseInt(number, 10) * (SCALES[scale] ?? 1)
@@ -207,7 +258,7 @@ export function decimalInput(typed: string): string {
   return decimalOf(typed) ?? typed.trim()
 }
 
-/** A typed whole number ("10000", "10,000", "۱۰٬۰۰۰") as its digits, read as Input::wholeOf() reads it; else null. */
+/** A typed whole number ("10000", "10,000", "۱۰٬۰۰۰") as its digits, written as Input::wholeOf() takes it — up to twelve digits, an amount's length —; else null. */
 export function wholeOf(typed: string): string | null {
   const number = decimalOf(typed)
   return number !== null && !number.includes('.') ? number : null
@@ -219,16 +270,18 @@ export function wholeNumberOf(typed: string): number | null {
   return number === null ? null : Number(number)
 }
 
+/** Input::LOOSE_THOUSANDS_MARK: «٬» anywhere but between a group of at most three digits and one of exactly three. */
+const LOOSE_THOUSANDS_MARK = /(?<!\p{Nd})٬|\p{Nd}{4}٬|٬(?!\p{Nd}{3}(?!\p{Nd}))/u
+
 /**
  * A typed list of whole numbers ("50000, 100000", "50,000 100,000", "۵۰٬۰۰۰، ۱۰۰٬۰۰۰"), read as Input::numbersOf()
  * reads it: separated by spaces, «،» or commas — except a comma between groups of three digits, which is a thousands
- * separator. Null when one item is not a whole number.
+ * separator («،» never is, in a list: «۱۰۰،۲۰۰» is two numbers). Null when one item is not a whole number, or a «٬» sets
+ * no thousands apart. Both sides are held to tests/Fixtures/number-lists.json.
  */
 export function wholesOf(typed: string): string[] | null {
-  const items =
-    toLatinDigits(typed)
-      .replace(/٬/g, ',')
-      .match(/\d{1,3}(?:,\d{3})+(?!\d)|[^\s,،]+/g) ?? []
+  if (LOOSE_THOUSANDS_MARK.test(typed.replace(DIRECTION_MARKS, ''))) return null
+  const items = listText(typed).match(/[0-9]{1,3}(?:,[0-9]{3})+(?![0-9])|[^\s,،]+/g) ?? []
   const numbers = items.map(wholeOf)
   return numbers.every((number): number is string => number !== null) ? numbers : null
 }
@@ -249,43 +302,33 @@ export function formatCountdown(seconds: number): string {
   return toPersianDigits(`${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`)
 }
 
-const MINUTES_IN_MONTH = 43_200
-const MINUTES_IN_YEAR = 525_600
-
-/** Rounded to the nearest whole, never "-0". */
-const whole = (value: number): number => Math.round(value) || 0
+/** The units a span is worded in, each with its seconds — a month is 30 days, a year 365 — and how many of it make the next one. */
+const SPAN_UNITS = [
+  { name: 'ثانیه', seconds: 1, most: 60 },
+  { name: 'دقیقه', seconds: 60, most: 60 },
+  { name: 'ساعت', seconds: 3_600, most: 24 },
+  { name: 'روز', seconds: 86_400, most: 30 },
+  { name: 'ماه', seconds: 2_592_000, most: 12 },
+  { name: 'سال', seconds: 31_536_000, most: Infinity },
+] as const
 
 /**
- * The time between two moments in its largest unit, rounded: "۴۰ ثانیه", "۵ دقیقه", "۳ ساعت", "۱۲ روز", "۴ ماه",
- * "۲ سال" (a month is 30 days; 12 months are "۱ سال"). Days and longer ignore a daylight-saving hour in between.
+ * A span of seconds in its largest unit, rounded: "۴۰ ثانیه", "۵ دقیقه", "۳ ساعت", "۱۲ روز", "۴ ماه", "۲ سال" (a panel's
+ * uptime). One that rounds to a whole next unit is that unit's: "۱ ساعت", never "۶۰ دقیقه".
  */
-function distance(from: Date, to: Date): string {
-  const [start, end] = from.getTime() <= to.getTime() ? [from, to] : [to, from]
-  const minutes = (end.getTime() - start.getTime()) / 60_000
-  const calendarMinutes = minutes - (end.getTimezoneOffset() - start.getTimezoneOffset())
-  if (minutes < 1) return `${formatNumber(whole(minutes * 60))} ثانیه`
-  if (minutes < 60) return `${formatNumber(whole(minutes))} دقیقه`
-  if (minutes < MINUTES_IN_DAY) return `${formatNumber(whole(minutes / 60))} ساعت`
-  if (calendarMinutes < MINUTES_IN_MONTH) return `${formatNumber(whole(calendarMinutes / MINUTES_IN_DAY))} روز`
-  if (calendarMinutes < MINUTES_IN_YEAR) {
-    const months = whole(calendarMinutes / MINUTES_IN_MONTH)
-    return months === 12 ? `${formatNumber(1)} سال` : `${formatNumber(months)} ماه`
-  }
-  return `${formatNumber(whole(calendarMinutes / MINUTES_IN_YEAR))} سال`
-}
-
-/** A span of seconds in its largest unit: "۳ روز", "۵ ساعت" (a panel's uptime). */
 export function formatSpan(seconds: number): string {
-  return distance(new Date(0), new Date(Math.max(0, seconds) * 1000))
+  const span = Math.max(0, seconds)
+  const unit = SPAN_UNITS.find((each) => Math.round(span / each.seconds) < each.most) ?? SPAN_UNITS[0]
+
+  return `${formatNumber(Math.round(span / unit.seconds))} ${unit.name}`
 }
 
-/** How long ago: "۳ روز قبل" — or ahead, "در ۲ ساعت" —, "همین حالا" within the minute; "—" for none. */
+/** How long ago: "۳ روز قبل" — or ahead, "۲ ساعت دیگر" —, "همین حالا" within the minute; "—" for none. */
 export function timeAgo(moment: Moment | null | undefined): string {
   if (moment === null || moment === undefined || moment === '') return '—'
-  const date = toDate(moment)
-  const now = new Date()
-  if (Math.abs(now.getTime() - date.getTime()) < 60_000) return 'همین حالا'
-  return date > now ? `در ${distance(now, date)}` : `${distance(date, now)} قبل`
+  const seconds = (Date.now() - toDate(moment).getTime()) / 1000
+  if (Math.abs(seconds) < 60) return 'همین حالا'
+  return `${formatSpan(Math.abs(seconds))} ${seconds > 0 ? 'قبل' : 'دیگر'}`
 }
 
 const HOUR_MS = 3_600_000
@@ -350,6 +393,11 @@ export function formatDeadline(iso: string): string {
 export function formatDay(day: string, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' }): string {
   const [year = NaN, month = NaN, date = NaN] = day.split('-').map(Number)
   return jalali({ ...options, timeZone: 'UTC' }).format(Date.UTC(year, month - 1, date))
+}
+
+/** A few things in a sentence: «الف», «الف و ب», «الف، ب و ج» — or with another last word («یا»). */
+export function listed(words: readonly string[], last = 'و'): string {
+  return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join('، ')} ${last} ${words.at(-1)}`
 }
 
 /**

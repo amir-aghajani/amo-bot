@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\GiftCodes;
 
+use App\Modules\Rewards\Enums\GiftCodeStatus;
 use App\Modules\Telegram\Admin\Door\ApiFile;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
@@ -22,12 +23,14 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * استفاده‌نشده» — asked first, with the panel's words. The batch is the one picked on GiftCodesScreen (by its place
  * there), kept by name for every action after.
  *
- * Actions: `file`, `codes`, `drop` (asks), `dropped` (mark: discards — the batch the mark names alone; an older
- * window's carries none).
+ * Actions: `file`, `codes`, `drop` (asks), `dropped` (mark: discards — the batch the mark names alone).
  */
 final class GiftBatchScreen extends BaseScreen
 {
     public const ID = 'gcb';
+
+    /** Its yes names a batch by a mark, not by its place on the list. */
+    protected const NAMED = 0;
 
     /** The most unused codes read for the copy button: more never fit one copy (Button::COPY_MOST). */
     private const COPY_FEW = 20;
@@ -77,17 +80,13 @@ final class GiftBatchScreen extends BaseScreen
 
                 return $admin->confirm(
                     'کدهای استفاده‌نشده سری «' . $name . '» حذف شوند؟',
-                    Button::to(Words::yes('حذف شوند', '🗑'), self::ID, 'dropped', self::mark($name)),
+                    Button::to(Words::yes('حذف شوند', '🗑'), self::ID, 'dropped')->about($name),
                     Button::to(Words::CANCEL, self::ID),
                     Fmt::number($unused) . ' کدی که کسی استفاده نکرده حذف می‌شود و دیگر پذیرفته نمی‌شود.' . ($redeemed > 0 ? ' ' . Fmt::number($redeemed) . ' کد استفاده‌شده برای سابقه می‌ماند.' : ''),
                     danger: true,
                 );
             case 'dropped':
-                // The yes names the batch it asked about: under an older window, with another batch opened since, it
-                // discards nothing.
-                if (isset($args[0]) && $args[0] !== self::mark($name)) {
-                    $admin->alert('این دکمه برای سری دیگری بود؛ چیزی حذف نشد.');
-
+                if (!$admin->stillAbout($args, $name)) {
                     return $this->view($admin, $batch);
                 }
                 $deleted = (int) ($admin->api->post('/gift-codes/discard', ['batch' => $name])['deleted'] ?? 0);
@@ -128,12 +127,6 @@ final class GiftBatchScreen extends BaseScreen
         return new ApiFile(implode("\n", $codes) . "\n", 'text/plain', 'gift-codes.txt');
     }
 
-    /** A batch's name in a few characters a button carries (its name may be longer than callback data takes). */
-    private static function mark(string $name): string
-    {
-        return hash('crc32b', $name);
-    }
-
     /**
      * A batch's unused codes, oldest first (GET /gift-codes/unused).
      *
@@ -159,9 +152,9 @@ final class GiftBatchScreen extends BaseScreen
         return View::make(Icons::GIFT_CODES . ' سری «' . $name . '»', ...Marketing::in(Marketing::GIFT_CODES))
             ->card([
                 'کدها' => Fmt::number((int) ($batch['total'] ?? 0)),
-                'استفاده‌نشده' => Fmt::number($unused),
-                'استفاده‌شده' => Fmt::number((int) ($batch['redeemed'] ?? 0)),
-                'منقضی‌شده' => Fmt::number((int) ($batch['expired'] ?? 0)),
+                GiftCodeStatus::Unused->label() => Fmt::number($unused),
+                GiftCodeStatus::Redeemed->label() => Fmt::number((int) ($batch['redeemed'] ?? 0)),
+                GiftCodeStatus::Expired->label() => Fmt::number((int) ($batch['expired'] ?? 0)),
                 'ساخته شده' => is_string($batch['created_at'] ?? null) ? Fmt::date($batch['created_at'], true) : null,
             ])
             ->row($unused > 0 ? Button::to('📄 فایل کدهای استفاده‌نشده', self::ID, 'file')->primary() : null, Button::to(Icons::GIFT_CODES . ' کدهای این سری', self::ID, 'codes'))

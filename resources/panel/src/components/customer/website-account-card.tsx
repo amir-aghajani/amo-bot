@@ -11,7 +11,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { UserIdentity, userLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { CustomerAccount, CustomerMerge, UserDetailResponse, UserRow } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { formatDate, formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 
@@ -129,7 +128,7 @@ export function WebsiteAccountCard({ customer, account }: WebsiteAccountCardProp
         onClose={() => setAsking(null)}
         destructive
         pending={running.isPending}
-        error={running.error ? messageOf(running.error) : null}
+        failure={running.error}
         onConfirm={() => running.mutate()}
         {...(asking === 'sessions'
           ? {

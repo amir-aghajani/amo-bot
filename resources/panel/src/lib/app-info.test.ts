@@ -17,7 +17,7 @@ afterEach(() => {
 
 describe('the shop as the panel learns it', () => {
   it('shows every date in the shop’s zone once it is known', async () => {
-    server().on('GET', '/api/app', json({ name: 'فروشگاه امو', installed: true, timezone: 'Asia/Tehran' } satisfies AppInfo))
+    server().on('GET', '/api/app', json({ name: 'فروشگاه امو', installed: true, updating: false, timezone: 'Asia/Tehran' } satisfies AppInfo))
     const { result } = renderHook(() => useAppInfo(), { wrapper: providers().wrapper })
 
     await until(() => expect(result.current.data?.name).toBe('فروشگاه امو'))

@@ -9,6 +9,7 @@ use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Telegram\Messages;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\PriceStyle;
 use App\Support\Traffic;
 
 /** One reward to give (Services\Rewards::give()): its kind and how much — Toman, GB or days — or the plan given free. */
@@ -76,12 +77,16 @@ final readonly class Reward
         return $this->kind === RewardKind::Days ? (int) $this->amount : 0;
     }
 
-    /** What it gives, worded for the customer: «۵۰٬۰۰۰ تومان شارژ کیف پول», «۱۰ گیگابایت حجم», «۷ روز زمان», «سرویس «X»». */
-    public function words(): string
+    /**
+     * What it gives, worded for the customer: «۵۰٬۰۰۰ تومان شارژ کیف پول», «۱۰ گیگابایت حجم», «۷ روز زمان», «سرویس «X»» —
+     * a wallet's Toman in `$style`, the place's price style a customer reads it in; full Toman without one (what is kept,
+     * logged or shown to admins).
+     */
+    public function words(?PriceStyle $style = null): string
     {
         return match ($this->kind) {
             RewardKind::Nothing => 'پوچ',
-            RewardKind::Wallet => Money::format($this->amount ?? '0') . ' شارژ کیف پول',
+            RewardKind::Wallet => ($style ?? PriceStyle::canonical())->format($this->amount ?? '0') . ' شارژ کیف پول',
             RewardKind::Traffic => Messages::bytes($this->bytes()) . ' حجم',
             RewardKind::Days => Persian::number($this->dayCount()) . ' روز زمان',
             RewardKind::Plan => 'سرویس «' . ($this->plan->name ?? '') . '»',

@@ -142,9 +142,9 @@ final class Panels
      */
     private function sells(array $row, string $kind, Config $config): bool
     {
-        [$name, $off, $seed] = self::EXTRA_SWITCHES[$kind] ?? [null, null, null];
+        [$name, $off, $seed] = self::EXTRA_SWITCHES[$kind];
 
-        return $name !== null && $config->any() && ($config->get(Config::SHOP, $name) ?? $seed) !== $off;
+        return $config->any() && ($config->get(Config::SHOP, $name) ?? $seed) !== $off;
     }
 
     /**

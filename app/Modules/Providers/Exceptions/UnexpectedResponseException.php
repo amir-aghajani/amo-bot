@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Exceptions;
 
+use App\Modules\Providers\Support\PanelSecrets;
+
 /**
  * Something answered, but not the panel API the driver speaks: a 404 for a route it does not know, a redirect (http to
  * https, a trailing slash), a proxy's HTML error page, a body that is not JSON. `httpStatus`, `location` and `excerpt`
@@ -11,14 +13,19 @@ namespace App\Modules\Providers\Exceptions;
  */
 final class UnexpectedResponseException extends ProviderException
 {
+    public readonly string $excerpt;
+
+    public readonly string $location;
+
     public function __construct(
         public readonly int $httpStatus,
-        public readonly string $excerpt = '',
-        public readonly string $location = '',
+        string $excerpt = '',
+        string $location = '',
         public readonly string $hint = '',
-        ?\Throwable $previous = null,
     ) {
-        parent::__construct(rtrim("The panel did not answer as its API (HTTP {$httpStatus}): " . ($this->isRedirect() ? 'a redirect' : $excerpt), ': '), $httpStatus, $previous);
+        $this->excerpt = PanelSecrets::hide($excerpt);
+        $this->location = PanelSecrets::hide($location);
+        parent::__construct(rtrim("The panel did not answer as its API (HTTP {$httpStatus}): " . ($this->isRedirect() ? 'a redirect' : $excerpt), ': '), $httpStatus);
     }
 
     public function isRedirect(): bool
@@ -31,12 +38,9 @@ final class UnexpectedResponseException extends ProviderException
         return true;
     }
 
-    /**
-     * A 5xx page from something in front of the panel (a proxy that gave up waiting): the panel may have done it — unless
-     * it answered a read before the write was sent (beforeWrite()).
-     */
-    public function mayHaveBeenDone(): bool
+    /** A 5xx page from something in front of the panel (a proxy that gave up waiting): the panel may have done it. */
+    protected function leavesWriteOpen(): bool
     {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || $this->httpStatus >= 500);
+        return $this->httpStatus >= 500;
     }
 }

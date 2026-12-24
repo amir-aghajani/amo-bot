@@ -11,7 +11,6 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Api\TelegramApiException;
-use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Texts\PlainWording;
 
@@ -93,6 +92,15 @@ final class Admin
     }
 
     /**
+     * A button to another section's screen (a customer's page, an order, a filtered list), as the panel's links lead
+     * there; null when it is not built or the seat may not open it (opens()): never a way to a dead end.
+     */
+    public function link(string $label, string $screen, string $action = Nav::SHOW, int|string ...$args): ?Button
+    {
+        return $this->opens($screen) ? Button::to($label, $screen, $action, ...$args) : null;
+    }
+
+    /**
      * Another screen's view: `$screen`'s show() — or `$action` — with `$args` (after a row deleted, its list).
      *
      * @param list<int|string> $args
@@ -151,7 +159,8 @@ final class Admin
      * where it is asked from, «✔️ بله، …» doing it and «✖️ انصراف» not (the management's one cancel word, whatever
      * cancel word `$no` has: wayOut()). The yes is green, or red for a change that destroys (`$danger`; left null, a
      * yes that deletes, cancels, bans, stops or cuts — its label's icon one of DESTRUCTIVE — is); a yes given its own
-     * colour keeps it.
+     * colour keeps it. A yes whose subject its row's id does not name whole carries a mark of it (Button::about()),
+     * held to it when tapped (stillAbout()).
      */
     public function confirm(string $question, Button $yes, Button $no, string $detail = '', ?bool $danger = null): View
     {
@@ -165,6 +174,23 @@ final class Admin
         }
 
         return $view->row($yes, self::wayOut($no));
+    }
+
+    /**
+     * Whether the «بله» tapped is about `$subject` as it is now (Button::about() on confirm()'s yes): the live window's
+     * question goes stale too, once another admin, the panel or a second tap changed what it asked of. One that is not
+     * is said so, for its screen to do nothing and show what is there now.
+     *
+     * @param list<string> $args The tapped button's
+     */
+    public function stillAbout(array $args, string|int ...$subject): bool
+    {
+        if (Button::isAbout($args, ...$subject)) {
+            return true;
+        }
+        $this->alert(Words::CHANGED_SINCE);
+
+        return false;
     }
 
     /**
@@ -286,7 +312,7 @@ final class Admin
             }
 
             return true;
-        } catch (TelegramApiException | TelegramUnreachableException) {
+        } catch (TelegramApiException) {
             $this->alert('تلگرام فایل «' . $file->filename . '» را نفرستاد؛ از پنل بگیرید یا کمی بعد دوباره بخواهید.');
 
             return false;
@@ -317,6 +343,18 @@ final class Admin
     {
         $fact = $this->fact();
         unset($fact['shop']);
+        $fact['screens'] = [];
+        $this->ctx->session->put(self::FACT, $fact);
+    }
+
+    /**
+     * A backup was restored, and every chat with it started over, this one's row gone too: it is written anew, so the
+     * window stays the live one. What the screens kept was of the data as it was before: dropped.
+     */
+    public function startOver(): void
+    {
+        $this->ctx->session->startOver();
+        $fact = $this->fact();
         $fact['screens'] = [];
         $this->ctx->session->put(self::FACT, $fact);
     }

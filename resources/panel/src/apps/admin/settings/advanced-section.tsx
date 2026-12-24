@@ -1,5 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Copy, RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
 import { useConfigGroup } from '@/apps/admin/settings/use-config-group'
 import { Field } from '@/components/field'
 import { IconButton } from '@/components/icon-button'
@@ -15,7 +16,7 @@ import { copyText } from '@/lib/clipboard'
 import { randomToken } from '@/lib/random'
 
 /** The group as its form holds it: the request whole, the numbers as typed, the token blank until one is typed. */
-type Draft = Required<ConfigAdvancedRequest> & { session_lifetime: string; http_timeout: string }
+type Draft = Required<Omit<ConfigAdvancedRequest, 'opened'>> & { session_lifetime: string; http_timeout: string }
 
 /**
  * The cron job that calls the cron address every minute, as cPanel's «Cron Jobs» form takes it in its Command field —
@@ -42,7 +43,7 @@ function CopyLine({ text, label, busy, onCopy }: { text: string; label: string; 
 
 /** The log, the admin's session, the timeout of outgoing requests, and the cron that runs from the web. */
 export function AdvancedSection({ settings, meta, disabled }: { settings: ConfigAdvancedSettings; meta: ConfigSettingsResponse['meta']; disabled: boolean }) {
-  const group = useConfigGroup<Draft>(
+  const group = useConfigGroup<Draft, ConfigAdvancedRequest>(
     {
       log_level: settings.log_level,
       session_lifetime: String(settings.session_lifetime),
@@ -51,8 +52,12 @@ export function AdvancedSection({ settings, meta, disabled }: { settings: Config
       cron_token: '',
       clear_cron_token: false,
     },
-    // The token goes only when typed: left blank, the stored one stays.
-    { save: (values) => api.put('/settings/config/advanced', { ...values, cron_token: values.cron_token || undefined }), saved: 'تنظیمات پیشرفته ذخیره شد' },
+    {
+      save: (body) => api.put('/settings/config/advanced', body),
+      // The token goes only when typed: left blank, the stored one stays.
+      request: (values) => ({ ...values, cron_token: values.cron_token || undefined }),
+      saved: 'تنظیمات پیشرفته ذخیره شد',
+    },
   )
   const { values, set, error } = group
 
@@ -60,7 +65,9 @@ export function AdvancedSection({ settings, meta, disabled }: { settings: Config
   const copyCron = useMutation({
     mutationFn: (_what: 'url' | 'line') => api.get<CronUrlResponse>('/settings/config/cron-url'),
     onSuccess: ({ url }, what) => {
-      if (url) void (what === 'line' ? copyText(cronLine(url), 'خط Cron کپی شد') : copyText(url, 'آدرس Cron کپی شد'))
+      // The token was cleared elsewhere since the page was read: there is no address any more.
+      if (url === null) toast.error('توکن Cron پاک شده است؛ توکن تازه بسازید و ذخیره کنید.')
+      else void (what === 'line' ? copyText(cronLine(url), 'خط Cron کپی شد') : copyText(url, 'آدرس Cron کپی شد'))
     },
   })
   const copying = (what: 'url' | 'line') => copyCron.isPending && copyCron.variables === what
@@ -111,7 +118,7 @@ export function AdvancedSection({ settings, meta, disabled }: { settings: Config
           clear={values.clear_cron_token}
           onClear={(clear) => set('clear_cron_token', clear)}
           error={error('cron_token')}
-          hint="کارهای زمان‌بندی‌شده (تمدید خودکار، یادآوری‌ها، همگام‌سازی سرویس‌ها) با صدا زدن آدرس Cron اجرا می‌شوند: توکن بسازید و ذخیره کنید، بعد خط Cron را که این‌جا آماده می‌شود در فرم Cron Jobs در cPanel بگذارید، یا آدرس را به یک سرویس Cron بیرونی بدهید که هر دقیقه صدایش بزند."
+          hint="کارهای زمان‌بندی‌شده (تمدید خودکار، یادآوری‌ها، همگام‌سازی سرویس‌ها) با صدا زدن آدرس Cron اجرا می‌شوند: توکن بسازید و ذخیره کنید، بعد خط Cron را که اینجا آماده می‌شود در فرم Cron Jobs در cPanel بگذارید، یا آدرس را به یک سرویس Cron بیرونی بدهید که هر دقیقه صدایش بزند."
           action={
             <Button
               variant="secondary"

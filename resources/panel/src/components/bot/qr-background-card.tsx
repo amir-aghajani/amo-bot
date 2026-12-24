@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ImageUp, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/confirm-modal'
+import { FilePick } from '@/components/file-pick'
 import { FormError } from '@/components/form-footer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,7 +24,6 @@ const ACCEPT = 'image/png,image/jpeg,image/webp'
  */
 export function QrBackgroundCard({ background }: { background: QrBackgroundInfo }) {
   const queryClient = useQueryClient()
-  const input = useRef<HTMLInputElement>(null)
   const uploadButton = useRef<HTMLButtonElement>(null)
 
   const apply = (result: QrBackgroundResponse) => queryClient.setQueryData<BotSettingsResponse>(queryKeys.botSettings, (current) => current && { ...current, qr_background: result.qr_background })
@@ -59,6 +59,15 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
     uploadButton.current?.focus()
   }, [confirming])
 
+  // A picture past the server's limit is refused as it is picked, in the server's words.
+  const [tooLarge, setTooLarge] = useState(false)
+  const choose = (file: File, fits: boolean) => {
+    reset.reset()
+    upload.reset()
+    setTooLarge(!fits)
+    if (fits) upload.mutate(file)
+  }
+
   const busy = upload.isPending || reset.isPending
   // The URL changes with the file, so the browser fetches the new picture instead of showing a cached one.
   const src = mediaUrl('/bot/qr-background', { v: String(background.updated_at) })
@@ -90,26 +99,20 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <input
-              ref={input}
-              type="file"
-              accept={ACCEPT}
-              className="sr-only"
-              // The button beside it opens it: no second stop for the keyboard.
-              tabIndex={-1}
-              aria-label="انتخاب تصویر پس‌زمینه"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                e.target.value = ''
-                if (!file) return
-                reset.reset()
-                upload.mutate(file)
-              }}
-            />
             {/* Held while either runs — held, not disabled, so the one pressed keeps the focus. */}
-            <Button ref={uploadButton} variant="secondary" size="sm" icon={ImageUp} busy={upload.isPending} aria-disabled={busy} onClick={() => input.current?.click()}>
+            <FilePick
+              ref={uploadButton}
+              inputLabel="انتخاب تصویر پس‌زمینه"
+              accept={ACCEPT}
+              maxBytes={background.max_bytes}
+              size="sm"
+              icon={ImageUp}
+              busy={upload.isPending}
+              aria-disabled={busy}
+              onPick={choose}
+            >
               آپلود تصویر جدید
-            </Button>
+            </FilePick>
             {background.custom && (
               <Button
                 variant="ghost"
@@ -130,7 +133,10 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
           <p className="text-footnote leading-relaxed text-muted-foreground">
             <bdi dir="ltr">JPG</bdi>، <bdi dir="ltr">PNG</bdi> یا <bdi dir="ltr">WebP</bdi>، حداکثر {formatBytes(background.max_bytes)}. تصویر همان لحظه جایگزین می‌شود.
           </p>
-          <FormError message={upload.error && messageOf(upload.error, 'file')} />
+          <FormError
+            message={tooLarge ? `حجم تصویر حداکثر ${formatBytes(background.max_bytes)} می‌تواند باشد.` : upload.error && messageOf(upload.error, 'file')}
+            failure={upload.error ?? undefined}
+          />
         </div>
       </CardContent>
 
@@ -142,9 +148,10 @@ export function QrBackgroundCard({ background }: { background: QrBackgroundInfo 
         confirmLabel="بازگشت به پیش‌فرض"
         destructive
         pending={reset.isPending}
-        error={reset.error && messageOf(reset.error)}
+        failure={reset.error}
         onConfirm={() => {
           upload.reset()
+          setTooLarge(false)
           reset.mutate()
         }}
       >

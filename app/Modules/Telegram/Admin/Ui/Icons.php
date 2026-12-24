@@ -34,9 +34,12 @@ final class Icons
     public const TESTS = '🧪';
     public const CUSTOM = '🛠';
     public const METHODS = '🏦';
+    /** «نرخ ارز»: the exchange rates prices in another currency come to Toman at. */
+    public const RATES = '📈';
     public const REWARDS = '🎉';
     public const DISCOUNTS = '🏷';
     public const SPECIAL_SALES = '🔥';
+    public const PURCHASE_GIFTS = '🎁';
     public const LOYALTY = '🏅';
     public const CASHBACK = '💸';
     public const GIFT_CODES = '🎟';

@@ -12,6 +12,8 @@ use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Update\CallbackData;
@@ -41,6 +43,7 @@ final class ServiceTransferHandler implements Handler
         private readonly CustomerServices $services,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly OwedMessages $owed,
     ) {}
 
     /** «انتقال سرویس» for the service: its recipient asked for. */
@@ -102,11 +105,8 @@ final class ServiceTransferHandler implements Handler
      */
     private function typed(Context $ctx): void
     {
-        $service = CustomerServices::of($ctx->user)->find((int) $ctx->session->get(self::SERVICE, 0));
+        $service = $this->services->find($ctx, (int) $ctx->session->get(self::SERVICE, 0));
         if ($service === null) {
-            $ctx->session->clear();
-            $ctx->reply($this->texts->get(BotText::ServiceNotFound), ['reply_markup' => $this->buttons->backOnly(MenuHandler::subscriptionsCallback(1))]);
-
             return;
         }
 
@@ -142,10 +142,10 @@ final class ServiceTransferHandler implements Handler
             // Named as the giver knew it: their own name for it goes with the handover.
             $shown = $service->shownAs();
             $this->transfers->transfer($service, $recipient, Actor::customer($ctx->user));
-            $ctx->edit(
-                $this->texts->render(BotText::TransferDone, ['client' => $shown, 'name' => $recipient->shownAs()]),
-                ['reply_markup' => $this->buttons->backOnly(MenuHandler::subscriptionsCallback(1))],
-            );
+            $ctx->done();
+            $words = $this->texts->render(BotText::TransferDone, ['client' => $shown, 'name' => $recipient->shownAs()]);
+            $back = ['reply_markup' => $this->buttons->backOnly(MenuHandler::subscriptionsCallback(1))];
+            $this->owed->tell($ctx, OwedMessage::words($words), static fn(): ?int => $ctx->edit($words, $back), $this->texts->get(BotText::DoneUnsent), $back);
         }, BotText::TransferExpired, BotText::TransferRefused, $this->backToService($serviceId));
     }
 

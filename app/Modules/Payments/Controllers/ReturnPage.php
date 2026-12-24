@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Controllers;
 
+use App\Modules\Orders\Exceptions\FirstPurchaseUsedException;
+use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Exceptions\PaymentHeldException;
 use App\Modules\Payments\Models\Payment;
@@ -12,22 +14,20 @@ use App\Support\Money;
 use Psr\Http\Message\ResponseInterface as Response;
 
 /**
- * The page a customer's browser lands on when an online gateway sends them back to the shop (Zarinpal, AqayePardakht,
- * Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar and PayPing do, once paid or not; Aban, NOWPayments and Rikhtam
- * from their pages on an https shop — Rialit sends nobody back): what the shop's own asking found — paid, its money to
- * the wallet, not yet, not paid, held for support (its money on its way back, for a gateway that hands it back) —, or
- * that the gateway could not be asked — or is not, its payment opened under a credential its method no longer has
- * (MOVED) — or the address names no payment; and, for a customer with a Telegram account, the way back to the bot (one
- * of the website alone is pointed to their account on the site, which Payments does not know the address of). Also the page that leads a customer on to a gateway's own page when the gateway takes them only
- * from the shop's address (go()), and the one that says a page opening once was replaced by a newer one (REPLACED). The
- * only pages PHP answers: plain HTML with their own policy — no script, nothing loaded, their styles inline.
+ * The page a customer's browser lands on when an online gateway sends them back to the shop: what the shop's own asking
+ * found of the payment (respond()), with the way back to the bot for a customer who has a Telegram account; and the page
+ * leading on to a gateway that takes customers only from the shop's address (go()). The only pages PHP answers: plain
+ * HTML under their own policy — no script, nothing loaded, their styles inline.
  */
 final class ReturnPage
 {
     /** Its own Content-Security-Policy: nothing but its inline styles. */
     public const POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-    /** Paid after its order had closed: the money went to the customer's wallet (Payment::wentToWallet()). */
+    /**
+     * Paid after its order had closed — or a renewal paid and not delivered (Payment::notRenewed()) —: the money went to
+     * the customer's wallet (Payment::wentToWallet()).
+     */
     public const WALLET = 'wallet';
 
     /** Held for support (Services\OnlinePayments::isHeld()): not to be paid again. */
@@ -43,8 +43,8 @@ final class ReturnPage
     public const UNNAMED = 'unnamed';
 
     /**
-     * Opened under another credential than its method has now (Contracts\CredentialBound: Zibal's merchant code, BitPay.ir's
-     * key changed since): its gateway is not asked about it, and it is held for support when the shop's asks of it end —
+     * Opened under another credential than its method has now (Contracts\CredentialBound: Zibal's or Zarinpal's merchant
+     * code, BitPay.ir's key changed since): its gateway is not asked about it, and it is held for support when the shop's asks of it end —
      * support checks it.
      */
     public const MOVED = 'moved';
@@ -72,14 +72,28 @@ final class ReturnPage
         'closed' => ['❌ پرداخت انجام نشد', "سفارش \u{200E}#%d پرداخت نشد. اگر مبلغی از حسابتان کم شده است، با شماره سفارش به پشتیبانی پیام بدهید."],
         self::HELD => ['🎧 پرداخت شما به بررسی پشتیبانی رسید', PaymentHeldException::MESSAGE],
         self::UNANSWERED => ['⏳ نتیجه پرداخت هنوز معلوم نیست', "درگاه پرداخت الان پاسخ نمی‌دهد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، تا چند دقیقه دیگر خودکار بررسی و تایید می‌شود."],
-        self::UNNAMED => ['⏳ پرداخت شما هنوز تایید نشده است', "این درگاه پرداخت را خودکار به فروشگاه خبر نمی‌دهد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، با شماره سفارش به پشتیبانی پیام بدهید تا آن را در درگاه بررسی و تایید کند."],
+        self::UNNAMED => ['⏳ پرداخت شما هنوز تایید نشده است', "این درگاه نتیجه پرداخت را خودکار به فروشگاه خبر نمی‌دهد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، با شماره سفارش به پشتیبانی پیام بدهید تا آن را در درگاه بررسی و تایید کند."],
         self::MOVED => ['⏳ پرداخت شما هنوز تایید نشده است', "فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد. اگر پرداخت سفارش \u{200E}#%d را کامل کرده‌اید، دوباره پرداخت نکنید؛ پشتیبانی آن را در درگاه بررسی می‌کند و برای پیگیری می‌توانید با شماره سفارش به پشتیبانی پیام بدهید."],
         self::REPLACED => ['🔄 صفحه تازه‌ای برای این سفارش باز شد', "این صفحه پرداخت دیگر باز نمی‌شود. برای پرداخت سفارش \u{200E}#%d از پیام تازه آن در ربات پرداخت کنید؛ اگر با این صفحه پرداخت کرده‌اید، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را به حساب شما برمی‌گرداند.", "این صفحه پرداخت دیگر باز نمی‌شود. برای پرداخت سفارش \u{200E}#%d از حساب خود در سایت فروشگاه دوباره پرداخت کنید؛ اگر با این صفحه پرداخت کرده‌اید، با تایید درگاه ثبت می‌شود و اگر تایید نشود، درگاه مبلغ را به حساب شما برمی‌گرداند."],
-        self::UNKNOWN => ['این آدرس پرداختی را نشان نمی‌دهد', 'نشانی را درست باز کنید، یا از همان جایی که خرید کردید دوباره پرداخت کنید.'],
+        self::UNKNOWN => ['پرداختی با این آدرس پیدا نشد', 'لینک را کامل باز کنید، یا از همان جایی که خرید کردید دوباره پرداخت کنید.'],
     ];
 
     /** HELD's heading and words for one held as its gateway hands the money back (Services\PaymentService::NOTE_HELD_MONEY_BACK). */
     private const MONEY_BACK = ['↩️ مبلغ پرداخت به حساب شما برمی‌گردد', PaymentHeldException::MONEY_BACK];
+
+    /**
+     * WALLET's heading and words (%d: the order, marked as in WORDS) for a renewal paid and not delivered
+     * (Payment::notRenewed()): money its gateway took, never in the wallet before — put in it, not back.
+     */
+    private const NOT_RENEWED = [
+        '💰 تمدید انجام نشد؛ مبلغ به کیف پول شما واریز شد',
+        "تمدید سفارش \u{200E}#%d انجام نشد: این سرویس زودتر با سفارش دیگری تمدید شد که در پیش‌فاکتور شما نیامده بود. مبلغ آن به کیف پول شما واریز شد؛ اگر هنوز می‌خواهید، از صفحه سرویس در ربات دوباره تمدید کنید.",
+        "تمدید سفارش \u{200E}#%d انجام نشد: این سرویس زودتر با سفارش دیگری تمدید شد که در پیش‌فاکتور شما نیامده بود. مبلغ آن به کیف پول شما واریز شد؛ اگر هنوز می‌خواهید، از صفحه سرویس در حساب خود در سایت فروشگاه دوباره تمدید کنید.",
+    ];
+
+    /** WALLET's heading and words for an order the shop's own rule refused at its delivery (Orders\Services\OrderService). */
+    private const NOT_FIRST = ['💰 سفارش انجام نشد؛ مبلغ به کیف پول شما واریز شد', "سفارش \u{200E}#%d انجام نشد: قیمت یا کد تخفیف آن مخصوص خرید اول بود و خرید دیگری از شما زودتر پرداخت شده بود. مبلغ آن به کیف پول شما واریز شد و می‌توانید با آن خرید کنید."];
+    private const NOT_THEIRS = ['💰 سفارش انجام نشد؛ مبلغ به کیف پول شما واریز شد', "سفارش \u{200E}#%d انجام نشد: سرویس آن پیش از تحویل به حساب دیگری منتقل شد. مبلغ آن به کیف پول شما واریز شد و می‌توانید با آن خرید کنید."];
 
     /** The page leading on to the gateway's: its heading (%d: the order, marked as in WORDS), its words (%s: the sum) and its button. */
     private const GO = ["💳 پرداخت سفارش \u{200E}#%d", 'مبلغ %s را در درگاه بانکی پرداخت کنید؛ پس از پرداخت به این فروشگاه برمی‌گردید و نتیجه را می‌بینید.', 'ورود به درگاه پرداخت'];
@@ -96,9 +110,13 @@ final class ReturnPage
     public static function respond(Response $response, string $found, ?Payment $payment, string $shop, ?string $bot, int $status = 200): Response
     {
         $telegram = $payment === null || $payment->order->user->telegram_id !== null;
-        $words = $found === self::HELD && $payment?->note === PaymentService::NOTE_HELD_MONEY_BACK
-            ? self::MONEY_BACK
-            : self::WORDS[$found] ?? self::WORDS[OnlineState::Waiting->value];
+        $words = match (true) {
+            $found === self::HELD && $payment?->note === PaymentService::NOTE_HELD_MONEY_BACK => self::MONEY_BACK,
+            $found === self::WALLET && $payment?->notRenewed() === true => self::NOT_RENEWED,
+            $found === self::WALLET && FirstPurchaseUsedException::says($payment?->note) => self::NOT_FIRST,
+            $found === self::WALLET && ServiceChangedHandsException::says($payment?->note) => self::NOT_THEIRS,
+            default => self::WORDS[$found] ?? self::WORDS[OnlineState::Waiting->value],
+        };
         $text = $telegram ? $words[1] : ($words[2] ?? $words[1]);
         $back = $payment !== null && $telegram ? $bot : null;
 
@@ -116,7 +134,8 @@ final class ReturnPage
     /**
      * The page that leads the customer on to `$gateway`'s own page, for a gateway that takes them only from the shop's
      * address (a bank's gateway holds the referrer to the domain it was issued for): one button, which tells the gateway
-     * the shop's origin and nothing more.
+     * the shop's origin and nothing more. Its amount in full Toman whatever the shop's price style: the exact sum the
+     * gateway's page asks.
      */
     public static function go(Response $response, Payment $payment, string $shop, string $gateway): Response
     {

@@ -89,6 +89,17 @@ final class PanelConnectionTest extends TestCase
         self::assertFalse($same('https://elsewhere.example.com/AbCdEf'), 'another host');
     }
 
+    public function testTheOriginLeavesThePanelsPathOut(): void
+    {
+        foreach ([
+            'https://panel.example.com:2053/S3cretPath' => 'https://panel.example.com:2053',
+            'http://panel.example.com' => 'http://panel.example.com',
+            'https://[2001:db8::1]:8443/a/b' => 'https://[2001:db8::1]:8443',
+        ] as $address => $origin) {
+            self::assertSame($origin, (new PanelConnection($address))->origin());
+        }
+    }
+
     public function testAProxyIsAHostAndAPortWithAnOptionalLogin(): void
     {
         $proxy = ['base_url' => 'https://panel.example.com', 'proxy_enabled' => true, 'proxy_host' => 'proxy.example.com', 'proxy_port' => '1080'] + self::OPTIONS;

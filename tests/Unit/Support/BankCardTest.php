@@ -21,6 +21,7 @@ final class BankCardTest extends TestCase
         self::assertTrue(BankCard::isValid('6037997700001119'));
         self::assertFalse(BankCard::isValid('6037997700001111'), 'wrong check digit');
         self::assertFalse(BankCard::isValid('603799770000111'), 'too short');
+        self::assertFalse(BankCard::isValid('0000000000000000'), 'no card, though its check digit is right');
         self::assertFalse(BankCard::isValid('6037-9977-0000-1119'), 'normalize first');
     }
 

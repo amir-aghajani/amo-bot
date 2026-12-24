@@ -12,10 +12,9 @@ shop up to sell.
 - **A domain with HTTPS.** Telegram sends webhooks only to `https://` addresses, and the panels' session cookie is
   marked secure over HTTPS.
 - **PHP 8.3.36, 8.4.27 or 8.5.12, or a later release of the same branch**, with the extensions `pdo_mysql`, `curl`,
-  `mbstring`, `openssl`, `bcmath`, `fileinfo` and `zlib`, and a `memory_limit` of 64M or more. These releases closed PHP's
-  latest known security holes, among them two critical ones that let anyone who can reach a site run their own code
-  there (CVE-2026-109618 and CVE-2026-109619, closed on 21 October 2026). The installer stops on an older release and
-  names the one to move to; below 8.3.36, AmoBot does not start at all. PHP 8.2 is not supported.
+  `mbstring`, `openssl`, `bcmath`, `fileinfo` and `zlib`, and a `memory_limit` of 64M or more. Older releases have
+  security holes that let anyone who can reach a site run their own code there (CVE-2026-109618 and CVE-2026-109619).
+  The installer stops on an older release and names the one to move to; below 8.3.36, AmoBot does not start at all.
 - **Three optional extensions.** The installer lists them as «اختیاری», and they hold nothing up:
   - `gd` — the QR card a delivered service comes with, and pictures written again without their metadata. Without it
     the bot sends a service's link as text, and uploaded pictures are kept as they came.
@@ -58,10 +57,12 @@ On cPanel (DirectAdmin and the others have the same parts under other names):
    where they belong.
    - Best: keep the files **outside** `public_html` and point the domain's document root (*Document Root*) at the
      release's `public/` folder (cPanel › *Domains*).
-   - If you cannot change the document root, move the release's contents **into** `public_html`. The root `.htaccess`
-     then forwards every request into `public/` and refuses the rest. Every other folder has a deny-all `.htaccess` of
-     its own — `app/`, the PHP code, sends the mini app's address (`/app/…`) on to `public/app/` and serves nothing of
-     its own —, and `config.php` (with any copy an editor left beside it) is refused even without mod_rewrite.
+   - If you cannot change the document root, move the release's contents **into** `public_html`, the hidden `.htaccess`
+     files among them (File Manager › *Settings* › *Show Hidden Files*). They send every request into `public/` and shut
+     every other folder and `config.php`. This needs a server that reads `.htaccess` — Apache or LiteSpeed, as cPanel
+     hosts have. Before you go on, open `https://your-domain/composer.json`: it must be refused (*403 Forbidden*). If you
+     see its text, the server passes the `.htaccess` files by and would show the shop's own files too: install there only
+     with the document root at `public/` ([the web server](Running-In-Production.md#the-web-server)).
 4. **Run the installer.** Open `https://your-domain/` and follow it ([the web installer](#the-web-installer)).
 5. **Point Telegram at the shop.** In the panel, open «تنظیمات پنل › ربات تلگرام» and press «ثبت Webhook» on the
    «دریافت پیام‌ها» card. It registers the main bot and every agent's bot. Telegram needs the site's address on
@@ -76,8 +77,9 @@ On cPanel (DirectAdmin and the others have the same parts under other names):
    ```
 
    A minute or two later, the dashboard's «وضعیت سیستم» card shows «کارهای زمان‌بندی‌شده» as «فعال», with its last
-   run. On a host without cron, press «کپی آدرس Cron» instead and give the address to an outside cron or uptime service
-   that calls it every minute.
+   run. It reads «تنظیم نشده» until the first run, and «متوقف شده» once the last run is an hour and a half old: then look
+   at the cron job in cPanel, its line and its schedule. On a host without cron, press «کپی آدرس Cron» instead and give the
+   address to an outside cron or uptime service that calls it every minute.
 
 ### The scheduler as a PHP command
 
@@ -113,7 +115,9 @@ answer `503`.
 3. **«دیتابیس»** — «نوع دیتابیس» (MySQL / MariaDB) and its settings: «هاست» (`localhost` on shared hosting), «پورت»,
    «نام دیتابیس», «نام کاربری» and «رمز عبور», and under «تنظیمات پیشرفته» «سوکت» and «پیشوند جدول‌ها». «اتصال و ساخت
    جدول‌ها» makes `config.php` beside the app, with an `APP_KEY` of its own; tries the database; writes the database's
-   settings into `config.php` only once it answers to them; and makes the tables.
+   settings into `config.php` only once it answers to them; and makes the tables. A database that holds a shop of an older
+   version already is kept as it is: the step says its version, and its upgrades run from the update screen after your
+   first sign-in ([Upgrading](Upgrading.md#when-something-went-wrong)).
 4. **«ورود پنل»** — the username and password you sign in to the panel with. The username is 2 to 64 characters (Latin
    letters, digits, `. _ @ -`); the password at least 8 characters and at most 72 bytes. `config.php` keeps only the
    password's bcrypt hash.
@@ -134,22 +138,17 @@ The page arrives but its scripts never run: the browser refuses a script its ser
 browser's console (F12) says so — *Expected a JavaScript-or-Wasm module script but the server responded with a MIME
 type of "application/octet-stream"*.
 
-- **0.1.0 on a LiteSpeed server** (most Iranian shared hosts; LiteSpeed's error pages read *Access to this resource on
-  the server is denied!*): that release's `public/assets/.htaccess` left the compressed scripts without a type LiteSpeed
-  reads. Take that file from 0.1.1 or later, or add inside its `<IfModule mod_mime.c>` block a `<FilesMatch>` each
-  with `ForceType text/javascript` for `"\.js\.br$"`, `ForceType text/css` for `"\.css\.br$"` and `ForceType
-  image/svg+xml` for `"\.svg\.br$"`. Then load the page with **Ctrl+Shift+R**: a browser keeps those files for a year,
-  and a plain reload would use the broken copies.
-- **After an upload or an upgrade by hand**: everything under `public/assets/` must be the release's own, whole — upload
-  that folder again.
+Everything under `public/assets/` must be the release's own, whole, its hidden `.htaccess` too — that file names the types.
+Upload the folder again from the release's zip (0.1.0's own file is at fault on LiteSpeed: take a newer release), then
+load the page with **Ctrl+Shift+R**: a browser keeps those files for a year, and a plain reload would use the broken
+copies.
 
 ## The mini app answers 403 Forbidden
 
-**0.8.0 with the release's contents in `public_html`** (the document root is the project folder): the mini app's
-address, `/app/{store key}/`, is also the name of the PHP code's folder, `app/`, and that release's `app/.htaccess`
-refused every request into it — the app, its preview in the panels and its files alike. Update to 0.8.1 or later from
-«تنظیمات پنل › به‌روزرسانی»: its `app/.htaccess` sends those requests on to `public/app/`. A shop whose document root
-is `public/` never had this.
+With the release's contents in `public_html`, the mini app's address, `/app/{store key}/`, is also the name of the PHP
+code's folder, `app/`, and that folder's hidden `.htaccess` sends the app's requests on. When the app, its preview in the
+panels and its files are all refused, that file is missing or an older release's (0.8.0's): upload `app/.htaccess` again
+from the release's zip, or update from «تنظیمات پنل › به‌روزرسانی».
 
 ## Next
 

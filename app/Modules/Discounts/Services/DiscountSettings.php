@@ -11,9 +11,9 @@ use App\Modules\Settings\DeclaresSettings;
 use App\Modules\Settings\Services\Settings;
 
 /**
- * The discounts' settings: how long an unpaid order made with a code holds the code's use before ExpireOrdersTask drops
- * it (`discounts`, «آزادسازی خودکار سهمیه کد») — 0 leaves it to the usual expiry of unpaid orders —, and whether those
- * who pay agent prices go without the customers' perks (`agent_perks`, «همکارها فقط با قیمت همکاری», Perks).
+ * The discounts' settings: how long an unpaid order made with a code holds the code's use — or, promised a gift of an
+ * offer for so many orders, that gift's — before ExpireOrdersTask drops it (`discounts`, «آزادسازی خودکار سهمیه کد»),
+ * and whether those who pay agent prices go without the customers' perks (`agent_perks`, Perks).
  */
 final class DiscountSettings implements DeclaresSettings
 {
@@ -33,7 +33,7 @@ final class DiscountSettings implements DeclaresSettings
         return [new Form('discounts', [$this->hold]), new Form('agent_perks', [$this->agentsWithoutPerks])];
     }
 
-    /** How many minutes an unpaid order made with a code holds its use; 0 — as long as any unpaid order waits. */
+    /** How many minutes an unpaid order holds a code's use, or a limited gift's; 0 — as long as any unpaid order waits. */
     public function holdMinutes(): int
     {
         return $this->settings->read($this->hold);

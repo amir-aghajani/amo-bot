@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Console\Commands\BotPollCommand;
+use App\Core\Application;
+use App\Core\Installation;
 use App\Core\Scheduling\BackgroundRun;
 use App\Core\Scheduling\Budget;
 use App\Core\Scheduling\Scheduler;
@@ -12,12 +14,14 @@ use App\Core\Support\FileLock;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\BotState;
 use App\Modules\Telegram\Polling\Poller;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Services\BotHealth;
 use App\Modules\Telegram\Services\BotLifecycle;
 use App\Modules\Users\Models\User;
+use Monolog\LogRecord;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -37,6 +41,48 @@ use Tests\Support\FakeTelegram;
 final class BotPollerTest extends BotTestCase
 {
     private const AGENT_CUSTOMER = 7373;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->service(Installation::class)->markInstalled();
+    }
+
+    /** The app's files replaced under a poller at work: it ends, rather than serve the bots with the old version's classes. */
+    public function testAPollerEndsOnceTheFilesAreAnotherVersions(): void
+    {
+        $folder = $this->scratchDir();
+        mkdir("{$folder}/app/Core", recursive: true);
+        file_put_contents("{$folder}/app/Core/Application.php", sprintf("<?php const VERSION = '%s';", Application::VERSION));
+        $this->answer(main: [], agent: []);
+        $poller = $this->app()->container()->make(Poller::class, ['files' => $folder, 'background' => null]);
+        $output = new BufferedOutput();
+        $rounds = 0;
+
+        self::assertTrue($poller->run($output, 1, once: false, dropPending: false, schedule: false, stop: static function () use ($folder, &$rounds): bool {
+            if (++$rounds === 3) {
+                file_put_contents("{$folder}/app/Core/Application.php", "<?php const VERSION = '99.0.0';");
+            }
+
+            return $rounds > 10;
+        }));
+
+        self::assertSame(3, $rounds);
+        self::assertStringContainsString('another version\'s now', $output->fetch());
+    }
+
+    public function testAShopNotInstalledIsNotPolled(): void
+    {
+        unlink((string) $this->app()->container()->get('installation.lock'));
+        $this->answer(main: [], agent: []);
+
+        [$ran, $output] = $this->poll();
+
+        self::assertTrue($ran);
+        self::assertStringContainsString('not installed', $output);
+        self::assertSame([], $this->telegram()->calls());
+    }
 
     public function testEveryBotIsPolledAndEachBatchServedInItsOwnShop(): void
     {
@@ -134,6 +180,57 @@ final class BotPollerTest extends BotTestCase
         $this->answer(main: [], agent: []);
         $this->poll();
         self::assertNull($agentBot->refresh()->problem, 'taken up again, it runs: the reason goes');
+    }
+
+    public function testARefusalThatLastsIsLoggedOnceAndABotThatAnswersAgainLosesItsReason(): void
+    {
+        $agentBot = $this->agentBot();
+        $conflict = 'Conflict: terminated by other getUpdates request';
+        $this->answer(main: [], agent: FakeTelegram::error(409, $conflict));
+        $logs = $this->logs();
+        $poller = $this->service(Poller::class);
+        $rounds = 0;
+        $between = null;
+
+        $poller->run(new BufferedOutput(), 1, once: false, dropPending: false, schedule: false, stop: function () use ($poller, $agentBot, $conflict, &$rounds, &$between): bool {
+            if ($rounds === 1) {
+                $between = $agentBot->refresh()->problem;
+                self::assertTrue($this->service(BotHealth::class)->refused($agentBot, new TelegramApiException($conflict, 409)), 'refused as before');
+                // The other program stopped, and the bot's wait is over.
+                $this->answer(main: [], agent: []);
+                foreach ((new \ReflectionProperty($poller, 'polled'))->getValue($poller) as $bot) {
+                    $bot->waitUntil = 0;
+                }
+            }
+
+            return ++$rounds > 2;
+        });
+
+        self::assertSame(BotHealth::TOKEN_IN_USE, $between);
+        self::assertNull($agentBot->refresh()->problem, 'it runs again: the reason goes without a restart');
+        self::assertCount(1, array_filter($logs->getRecords(), static fn(LogRecord $record): bool => str_contains($record->message, 'cannot run')), 'the reason stands on its row: not a line a minute');
+    }
+
+    public function testACommandThatLooksLikeConsoleMarkupIsShownAsWrittenAndServed(): void
+    {
+        $this->answer(main: [$this->message("/start <fg=nope>x</>\n<error>")->raw], agent: []);
+
+        [, $output] = $this->poll();
+
+        self::assertStringContainsString('(message /start <fg=nope>x</> <error>)', $output);
+        self::assertNotSame([], $this->telegram()->sentTo(self::CHAT), 'and answered');
+    }
+
+    public function testABotThatCannotBeTakenUpForNowIsSaidOnTheConsole(): void
+    {
+        $this->answer(main: [], agent: []);
+        $this->telegram()->on('deleteWebhook', static fn() => FakeTelegram::error(502, 'Bad Gateway'));
+
+        [$ran, $output] = $this->poll();
+
+        self::assertTrue($ran);
+        self::assertStringContainsString('Could not start polling the main bot: Bad Gateway', $output);
+        self::assertNotContains('getUpdates', $this->telegram()->calls());
     }
 
     public function testABotTelegramRefusesIsNotAskedAgainBeforeItsWaitIsOver(): void
@@ -235,8 +332,9 @@ final class BotPollerTest extends BotTestCase
     {
         $logs = $this->logs();
         $this->answer(main: [], agent: []);
-        // A run that takes a moment, says the task it ran — schedule:run's way — and ends badly.
-        $run = new BackgroundRun([PHP_BINARY, '-r', 'usleep(300000); echo "  ✔ App\\\\Tasks\\\\Ticked\n"; exit(3);']);
+        // A run that takes a moment, says the task it ran — schedule:run's way — and ends badly: a real process, so in real
+        // time — a second for the two polls, half a minute for it to start and end.
+        $run = new BackgroundRun([PHP_BINARY, '-r', 'sleep(1); echo "  ✔ App\\\\Tasks\\\\Ticked\n"; exit(3);']);
         $poller = $this->app()->container()->make(Poller::class, ['background' => $run]);
         $output = new BufferedOutput(OutputInterface::VERBOSITY_VERBOSE);
         $said = '';

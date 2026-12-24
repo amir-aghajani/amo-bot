@@ -4,9 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\Support\Amounts;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftOfferForm;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftOffersScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\Gifts;
+use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
@@ -17,8 +23,12 @@ use App\Support\Persian;
 
 /**
  * One plan (from the panel's plans list — it has no route for one): why the bot does not show it first, then its summary
- * card — category and place, quota, the three prices, state, sales, extras, its button and badge —, its description,
- * and the servers it is sold on with why one cannot sell now; then what the panel's row menu does:
+ * card — state and where it is sold (purchases, renewals or both), category and place, quota, the three prices (a plan
+ * priced in another currency: each as written, in Latin, and the Toman it sells at now; its fixed prices), sales,
+ * extras, its button and badge — a usage plan («پرداخت به ازای مصرف») its kind, its creation fee and price per GB in
+ * place of the quota, where it is sold and the extras —, its description,
+ * the servers it is sold on with why one cannot sell now, and the gifts that come with it («هدیه همراه خرید», gifts();
+ * never with a usage plan), a new one started for it or their list a tap away; then what the panel's row menu does:
  * «✏️ ویرایش» (PlanEditScreen, the main action), the switch (on or off as its button says), «📄 ساخت کپی» (opened in
  * its form at once, switched off — once a page: the button tapped again before the page shows anew opens the copy it
  * made, `copied` in the chat's state), a place up or down among its category's plans, and «🗑 حذف پلن» — asked first, or
@@ -30,6 +40,9 @@ use App\Support\Persian;
 final class PlanScreen extends BaseScreen
 {
     public const ID = 'plv';
+
+    /** The characters «هدیه‌های این پلن» may take of the message, beside the plan's own. */
+    private const GIFTS_ROOM = 1500;
 
     public function show(Admin $admin, array $args): View
     {
@@ -82,10 +95,10 @@ final class PlanScreen extends BaseScreen
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the plan shown where it now is.
                 $place = $plan === null ? null : CatalogFmt::placeOf($plans, $id, $same);
-                $ids = self::stillAt($args, 1, $place) ? CatalogFmt::moved($plans, $id, $action === 'up' ? -1 : 1, $same) : null;
+                $ids = self::stillAt($args, 1, $place) ? CatalogFmt::moved($plans, $id, $action, $same) : null;
                 if ($ids !== null) {
                     $admin->api->post('/plans/reorder', ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'del':
@@ -130,32 +143,40 @@ final class PlanScreen extends BaseScreen
             $admin->remember(self::ID, ['copied' => null]);
         }
         $active = (bool) ($plan['is_active'] ?? false);
-        $category = is_array($plan['category'] ?? null) ? $plan['category'] : null;
+        $category = Json::object($plan, 'category');
         $counts = Json::part($plan, 'counts');
-        $badge = CatalogFmt::BADGES[(string) ($plan['badge'] ?? '')] ?? null;
-        $view = View::make(Icons::PLANS . ' ' . CatalogFmt::name((string) $plan['name']), ...CatalogFmt::under(Fmt::bare(PlansScreen::TITLE)));
+        $badge = CatalogFmt::badges()[(string) ($plan['badge'] ?? '')] ?? null;
+        $view = View::make(Icons::PLANS . ' ' . Fmt::name((string) $plan['name']), ...CatalogFmt::under(Fmt::bare(PlansScreen::TITLE)));
         if ((bool) ($plan['hidden_by_owner'] ?? false)) {
             $view->line('🚫 پنهان‌شده توسط پشتیبانی: ' . Fmt::e(is_string($plan['unsellable_reason'] ?? null) ? $plan['unsellable_reason'] : 'پشتیبانی فروشگاه اصلی این پلن را پنهان کرده است.'));
         } elseif ($active && is_string($plan['unsellable_reason'] ?? null)) {
             $view->line('⚠️ در ربات دیده نمی‌شود: ' . Fmt::e($plan['unsellable_reason']));
         }
         if ($category !== null && !(bool) ($category['is_active'] ?? true)) {
-            $view->line('⚠️ این دسته غیرفعال است؛ پلن در ربات زیر «سایر پلن‌ها» فروخته می‌شود.');
+            $view->line('⚠️ دسته این پلن غیرفعال است؛ پلن در ربات زیر «سایر پلن‌ها» فروخته می‌شود.');
         }
         $siblings = array_values(array_filter($plans, static fn(array $row): bool => self::category($row) === self::category($plan)));
-        $at = array_search($id, array_map(static fn(array $row): int => (int) $row['id'], $siblings), true);
+        $place = CatalogFmt::placeOf($siblings, $id);
+        // A usage plan: its kind said, its price its creation fee and its price per GB beside it — no term, traffic,
+        // renewals nor extras.
+        $usage = CatalogFmt::usage($plan);
         $view->card([
             'وضعیت' => Fmt::active($active),
+            'نوع' => $usage ? 'پرداخت به ازای مصرف' : null,
+            'فروش در' => $usage ? null : Fmt::e(CatalogFmt::soldOnly($plan) ?? 'خرید و تمدید'),
             'دسته' => $category === null ? 'بدون دسته' : Fmt::e(CatalogFmt::category($category)),
-            'جایگاه در دسته' => $at === false ? null : CatalogFmt::place($at + 1, count($siblings)),
-            'حجم' => CatalogFmt::traffic($plan['traffic_gb'] ?? 0),
-            'مدت اعتبار' => Fmt::hours((int) ($plan['duration_hours'] ?? 0)),
+            'جایگاه در دسته' => $place === null ? null : CatalogFmt::place($place, count($siblings)),
+            'حجم' => $usage ? null : CatalogFmt::traffic($plan['traffic_gb'] ?? 0),
+            'مدت اعتبار' => $usage ? null : Fmt::hours((int) ($plan['duration_hours'] ?? 0)),
             'تعداد کاربر' => CatalogFmt::devices($plan['ip_limit'] ?? 0),
-            'قیمت' => CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null),
-            'قیمت خرید اول' => is_scalar($plan['first_purchase_price'] ?? null) ? CatalogFmt::price((string) $plan['first_purchase_price']) : null,
-            'قیمت نماینده' => is_scalar($plan['agent_price'] ?? null) ? CatalogFmt::price((string) $plan['agent_price']) : null,
+            'ارز قیمت' => Currencies::of($plan['price_currency'] ?? null)->isBase() ? null : Fmt::e(Currencies::of($plan['price_currency'] ?? null)->title()),
+            ($usage ? PlanDraft::FEE : 'قیمت') => self::price($plan, 'price'),
+            'قیمت هر گیگابایت' => $usage ? self::price($plan, 'gb_price') : null,
+            ($usage ? 'هزینه ساخت خرید اول' : 'قیمت خرید اول') => is_scalar($plan['first_purchase_price'] ?? null) ? self::price($plan, 'first_purchase_price') : null,
+            ($usage ? 'هزینه ساخت نماینده' : 'قیمت نماینده') => is_scalar($plan['agent_price'] ?? null) ? self::price($plan, 'agent_price') : null,
+            'قیمت ثابت ارزی' => self::fixed($plan),
             'فروش' => Fmt::number((int) ($counts['sales'] ?? 0)) . ' بار · ' . Fmt::number((int) ($counts['active_subscriptions'] ?? 0)) . ' اشتراک فعال',
-            'خرید اضافه' => CatalogFmt::extras(is_array($plan['extras'] ?? null)),
+            'خرید اضافه' => $usage ? null : CatalogFmt::extras(is_array($plan['extras'] ?? null)),
             'دکمه در ربات' => Fmt::e((CatalogFmt::STYLES[(string) ($plan['button_style'] ?? '')] ?? CatalogFmt::STYLES['']) . ' · ' . (CatalogFmt::ROWS[(int) ($plan['button_row'] ?? 1)] ?? CatalogFmt::ROWS[1])),
             'برچسب' => $badge === null ? null : Fmt::e($badge),
             'یادداشت پیش‌فاکتور' => is_string($plan['checkout_note'] ?? null) && $plan['checkout_note'] !== '' ? Fmt::e(Fmt::cut($plan['checkout_note'], 120)) : null,
@@ -173,7 +194,7 @@ final class PlanScreen extends BaseScreen
             if (!is_array($entry) || !is_array($entry['server'] ?? null)) {
                 continue;
             }
-            $name = Fmt::e(CatalogFmt::name((string) ($entry['server']['name'] ?? '')));
+            $name = Fmt::e(Fmt::name((string) ($entry['server']['name'] ?? '')));
             $inbounds = count(Json::part($entry, 'inbounds'));
             $view->line(is_string($entry['unsellable_reason'] ?? null)
                 ? '⚠️ ' . $name . ': ' . Fmt::e($entry['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی «' . $entry['server']['name'] . '» نمی‌بیند.')
@@ -186,19 +207,96 @@ final class PlanScreen extends BaseScreen
                 });
         }
 
-        // The main action first, the switch beside it; the copy and the places after; the delete last.
+        if (!$usage) {
+            self::gifts($view, $plan, Gifts::offers($admin));
+        }
+
+        // The main action first, the switch beside it; the gifts, the copy and the places after; the delete last.
         $view->row(
             Button::to(Words::EDIT, PlanEditScreen::ID, 'edit', $id)->primary(),
             $active ? Button::to(Words::DEACTIVATE, self::ID, 'tog', $id, 0)->danger() : Button::to(Words::ACTIVATE, self::ID, 'tog', $id, 1)->success(),
         )
+            ->row(...($usage ? [] : [GiftOfferForm::forPlan($id), Button::to('همه هدیه‌ها', GiftOffersScreen::ID)]))
             ->row(Button::to('📄 ساخت کپی', self::ID, 'dup', $id))
-            ->row(
-                $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-                $at !== false && $at < count($siblings) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-            )
+            ->row(...self::movers($place, count($siblings), self::ID, $id))
             ->row(Button::to(Words::DELETE . ' پلن', self::ID, 'del', $id)->danger());
 
         return $view->back(PlansScreen::ID);
+    }
+
+    /**
+     * «هدیه‌های این پلن», as the panel's form of the plan reads them: each offer that reaches it now or soon — when it
+     * holds, what of its gifts the plan is given, and what it has nothing for —, those switched off or over in a number, as
+     * are those the message has no room for.
+     *
+     * @param array<string, mixed> $plan
+     * @param list<array<string, mixed>> $offers
+     */
+    private static function gifts(View $view, array $plan, array $offers): void
+    {
+        $reaching = array_values(array_filter($offers, static fn(array $offer): bool => Gifts::reaches($offer, $plan)));
+        $standing = array_values(array_filter($reaching, static fn(array $offer): bool => in_array($offer['state'] ?? null, ['active', 'scheduled'], true)));
+        $view->section(Icons::PURCHASE_GIFTS . ' هدیه‌های این پلن');
+        if ($standing === []) {
+            $view->line('الان با خرید یا تمدید این پلن هدیه‌ای نمی‌آید.');
+        }
+        $paragraphs = array_map(static function (array $offer) use ($plan): string {
+            $items = Json::rows($offer, 'items');
+            $given = array_values(array_filter($items, static fn(array $gift): bool => Gifts::takes($plan, $gift)));
+            $withheld = array_values(array_filter($items, static fn(array $gift): bool => !Gifts::takes($plan, $gift)));
+
+            return implode("\n", array_filter([
+                '• <b>' . Fmt::e(Fmt::name((string) ($offer['name'] ?? ''))) . '</b> · ' . Fmt::e(($offer['state'] === 'active' ? '' : Marketing::state($offer['state']) . ' · ') . Gifts::when($offer)),
+                $given === [] ? null : Fmt::e(Gifts::giving($offer['mode'] ?? null, $given)),
+                $withheld === [] ? null : '⚠️ به این پلن داده نمی‌شود: ' . Fmt::e(Gifts::listed(Gifts::named($withheld))),
+            ]));
+        }, $standing);
+        $shown = Gifts::pages(array_map(mb_strlen(...), $paragraphs), self::GIFTS_ROOM)[0];
+        foreach ($shown as $place) {
+            $view->line($paragraphs[$place]);
+        }
+        if (count($shown) < count($standing)) {
+            $view->line('و ' . Persian::number(count($standing) - count($shown)) . ' هدیه دیگر؛ «همه هدیه‌ها» را ببینید.');
+        }
+        $over = count($reaching) - count($standing);
+        if ($over > 0) {
+            $view->line(Persian::number($over) . ' هدیه غیرفعال یا تمام‌شده هم برای این پلن هست.');
+        }
+    }
+
+    /**
+     * One of a plan's prices as its card says it: Toman as ever; a plan priced in another currency as written in it, in
+     * Latin, and the Toman it sells at now («5.00 USD · ۵۲۵٬۰۰۰ تومان»), «رایگان» for nothing to pay.
+     *
+     * @param array<string, mixed> $plan
+     */
+    private static function price(array $plan, string $field): string
+    {
+        $toman = is_scalar($plan[$field] ?? null) ? (string) $plan[$field] : null;
+        $currency = Currencies::of($plan['price_currency'] ?? null);
+        $written = Json::part($plan, 'base_prices')[$field] ?? null;
+        if ($currency->isBase() || !is_scalar($written) || $toman === null || Amounts::isNothing($toman)) {
+            return CatalogFmt::price($toman);
+        }
+
+        return Currencies::amount((string) $written, $currency) . ' · ' . Fmt::money($toman);
+    }
+
+    /**
+     * A plan's fixed prices in other currencies («قیمت ثابت ارزی»), each as written; null for none.
+     *
+     * @param array<string, mixed> $plan
+     */
+    private static function fixed(array $plan): ?string
+    {
+        $amounts = [];
+        foreach (Json::part($plan, 'fixed_prices') as $code => $amount) {
+            if (is_scalar($amount)) {
+                $amounts[] = Currencies::amount((string) $amount, Currencies::of((string) $code));
+            }
+        }
+
+        return $amounts === [] ? null : implode('، ', $amounts);
     }
 
     /** @param array<string, mixed> $plan */

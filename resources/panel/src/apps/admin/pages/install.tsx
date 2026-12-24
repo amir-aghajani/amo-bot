@@ -10,8 +10,7 @@ import { RequirementsStep } from '@/apps/admin/install/requirements-step'
 import { SiteStep } from '@/apps/admin/install/site-step'
 import { StepBar } from '@/apps/admin/install/step-bar'
 import { firstOpen, type Step } from '@/apps/admin/install/steps'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { PublicPanel, PublicScreen } from '@/components/public-screen'
 import type { InstallStatus } from '@/lib/api-types'
 import { useAppName } from '@/lib/app-info'
@@ -28,11 +27,16 @@ export function InstallPage() {
   const appName = useAppName()
   useDocumentTitle('نصب')
   const status = useQuery({ queryKey: queryKeys.installStatus, queryFn: readStatus })
-  // Kept while it is asked again: a key refused stays the key's step, a failure its panel, the retry spinning.
+  // Kept while it is asked again: a key refused stays the key's step, a failure its card, the retry spinning.
   const failure = useReadFailure(status)
   const [picked, setPicked] = useState<Step | null>(null)
   const step = picked ?? (status.data ? firstOpen(status.data) : null)
   const refusal = keyRefusal(failure.error)
+  const unread = failure.error ? (
+    <PublicPanel>
+      <ReadFailure what="وضعیت نصب" failure={failure} />
+    </PublicPanel>
+  ) : null
 
   const done = (fresh: InstallStatus, next: Step) => {
     queryClient.setQueryData(queryKeys.installStatus, fresh)
@@ -43,19 +47,19 @@ export function InstallPage() {
     <PublicScreen title={`نصب ${appName}`} description="چند قدم تا راه افتادن فروشگاه" wide>
       {refusal !== undefined ? (
         <KeyStep refusal={refusal} tried={hasKey()} checking={status.isFetching} recheck={() => void status.refetch()} />
-      ) : failure.error ? (
-        <PublicPanel>
-          <ErrorState what="وضعیت نصب" error={failure.error} onRetry={() => void status.refetch()} retrying={failure.retrying} />
-        </PublicPanel>
       ) : !status.data || step === null ? (
-        <PublicPanel>
-          <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden />
-            در حال بررسی سرور…
-          </p>
-        </PublicPanel>
+        (unread ?? (
+          <PublicPanel>
+            <p className="flex items-center gap-2 text-body text-muted-foreground" role="status">
+              <LoaderCircle className="size-4 animate-spin" aria-hidden />
+              در حال بررسی سرور…
+            </p>
+          </PublicPanel>
+        ))
       ) : (
         <>
+          {/* A later read that failed leaves the step as it was, with what is typed in it, under the failure. */}
+          {unread}
           <StepBar current={step} status={status.data} onPick={setPicked} />
           {step === 'requirements' && <RequirementsStep status={status.data} onDone={done} recheck={() => void status.refetch()} rechecking={status.isFetching} />}
           {step === 'database' && <DatabaseStep status={status.data} onDone={done} />}

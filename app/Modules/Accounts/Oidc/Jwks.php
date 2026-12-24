@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Accounts\Oidc;
 
+use App\Core\Http\AnswerCap;
 use App\Core\Support\Files;
 use Firebase\JWT\JWK;
 use Firebase\JWT\Key;
@@ -27,6 +28,9 @@ final class Jwks
 
     /** The least time between two asks of one provider's set, whatever came of the last. */
     public const REFRESH_SECONDS = 60;
+
+    /** The most of an answer read, bytes: a provider publishes a few keys, some kilobytes. */
+    private const ANSWER_MOST = 256 * 1024;
 
     /** The algorithms a signing key may use: asymmetric ones — a published key is public, never a shared secret. */
     private const ALGORITHMS = ['RS256', 'RS384', 'RS512', 'PS256', 'ES256', 'ES256K', 'ES384', 'EdDSA'];
@@ -86,9 +90,16 @@ final class Jwks
     private function fetch(OidcProvider $provider): array
     {
         try {
-            $response = $this->http->request('GET', $provider->jwksUri, ['headers' => ['Accept' => 'application/json']]);
+            $response = $this->http->request('GET', $provider->jwksUri, [
+                // The keys are the provider's own address's: another it sends on to signs nobody in.
+                'allow_redirects' => false,
+                'headers' => ['Accept' => 'application/json'],
+            ] + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
             throw new ProviderUnreachableException("{$provider->jwksUri}: {$e->getMessage()}", 0, $e);
+        }
+        if (AnswerCap::past($response, self::ANSWER_MOST)) {
+            throw new ProviderUnreachableException("{$provider->jwksUri} answered more than a set of keys.");
         }
 
         $set = json_decode((string) $response->getBody(), true);

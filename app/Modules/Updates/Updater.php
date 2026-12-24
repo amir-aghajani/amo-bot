@@ -5,18 +5,26 @@ declare(strict_types=1);
 namespace App\Modules\Updates;
 
 use App\Core\Application;
+use App\Core\Database\DatabaseVersion;
 use App\Core\Database\UpgradeFailedException;
+use App\Core\Database\UpgradePausedException;
 use App\Core\Database\Upgrades;
+use App\Core\Exceptions\ShopBusyException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\Json;
+use App\Core\Http\LongRunning;
 use App\Core\Installation;
 use App\Core\Logging\Redact;
 use App\Core\Scheduling\Budget;
+use App\Core\Scheduling\ShopHold;
+use App\Core\Scheduling\ShopWork;
+use App\Core\Scheduling\ShopWorks;
 use App\Core\Support\FileLock;
 use App\Core\Support\Files;
-use App\Core\Support\Sleeper;
 use App\Modules\Updates\Exceptions\UpdateRefusedException;
+use App\Support\Persian;
 use App\Support\PhpVersion;
+use App\Support\Text;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\BlueprintState;
@@ -31,11 +39,12 @@ use Slim\ResponseEmitter;
 /**
  * The owner's one-press update, one request per step, since a shared host gives a request half a minute and runs
  * nothing in between: Download (the signed manifest, then the zip), Extract (a slice per request), Preflight (PHP,
- * extensions, whether PHP may swap the app's folders), then Install in one request — the shop held (Maintenance), the
- * folders swapped (AppFolders), the database upgraded, compiled code forgotten, the version recorded. A failure after the
+ * extensions, whether PHP may swap the app's folders), then Install — the shop held (Maintenance), the folders swapped
+ * (AppFolders), the database upgraded (a share of it per request), the version recorded. A failure after the
  * swap takes it back; an install a crash cut short is finished by the next step. The replaced version stays aside for
  * rollback() while the database is unchanged and those files are still the ones in place. Files put in place by hand
- * make an upgrading run of their own.
+ * make an upgrading run of their own. From the swap until the database is at the files' version the shop is held whatever
+ * becomes of the work (Http\UpdatingMiddleware), this screen alone answering.
  */
 final class Updater
 {
@@ -53,18 +62,22 @@ final class Updater
 
     public const NO_RUN = 'به‌روزرسانی‌ای در جریان نیست.';
 
-    public const SCHEDULER_BUSY = 'کارهای زمان‌بندی‌شده هنوز در حال اجرا هستند؛ یک دقیقه دیگر دوباره امتحان کنید.';
-
     public const CANNOT_CANCEL = 'نصب شروع شده و دیگر لغو نمی‌شود؛ آن را ادامه دهید.';
 
-    public const NOT_DONE = 'به‌روزرسانی تمام‌شده‌ای نیست که برگردانده شود.';
+    public const NOT_DONE = 'به‌روزرسانی تمام‌شده‌ای برای برگرداندن نیست.';
 
     public const DATABASE_CHANGED = 'این به‌روزرسانی دیتابیس را هم تغییر داده است؛ برگشت به نسخه قبلی فقط با نسخه پشتیبان دیتابیس ممکن است (راهنمای Upgrading).';
 
-    public const NOTHING_KEPT = 'نسخه قبلی دیگر نگه داشته نشده است.';
+    public const NOTHING_KEPT = 'نسخه قبلی دیگر روی هاست نیست و نمی‌شود به آن برگشت.';
 
     /** The running version is not the one the last update installed (files put in place by hand since): sprintf'd with both. */
-    public const NOT_THIS_VERSION = 'نسخه‌ای که الان اجرا می‌شود (%s) همان نسخه‌ای نیست که این به‌روزرسانی نصب کرد (%s)؛ فایل‌های برنامه بعد از آن دستی عوض شده‌اند و برگشت به نسخه قبلی از این‌جا ممکن نیست.';
+    public const NOT_THIS_VERSION = 'نسخه‌ای که الان اجرا می‌شود (%s) همان نسخه‌ای نیست که این به‌روزرسانی نصب کرد (%s)؛ فایل‌های برنامه بعد از آن دستی عوض شده‌اند و برگشت به نسخه قبلی از اینجا ممکن نیست.';
+
+    /** The files are older than the database (an older version put in place by hand): sprintf'd with the files' version and the database's. */
+    public const OLDER_THAN_DATABASE = "فایل‌های برنامه از نسخه \u{2068}%1\$s\u{2069} است، ولی دیتابیس فروشگاه برای نسخه \u{2068}%2\$s\u{2069} به‌روز شده؛ احتمالا فایل‌های نسخه قدیمی‌تر روی هاست گذاشته شده است و ممکن است بعضی کارها خطا بدهد. فایل‌های نسخه \u{2068}%2\$s\u{2069} یا تازه‌تر را روی هاست بگذارید. اگر دیتابیس را هم به نسخه قبل برگردانده‌اید، فایل \u{2068}storage/installed.lock\u{2069} همان موقع را هم برگردانید (راهنمای \u{2068}Upgrading\u{2069}).";
+
+    /** The lock is there, but does not say the database's version: sprintf'd with the one its tables look to be at. */
+    public const UNREADABLE_LOCK = "فایل \u{2068}storage/installed.lock\u{2069} خوانده نمی‌شود یا نسخه دیتابیس در آن نوشته نشده است، و فروشگاه تا درست شدن آن بسته می‌ماند. فایل را در \u{2068}File Manager\u{2069} هاست باز کنید، هر چه در آن هست پاک کنید و فقط نسخه دیتابیس را بنویسید: \u{2068}%s\u{2069} (این نسخه از روی جدول‌های دیتابیس شما پیدا شده است). بعد این صفحه را تازه کنید (راهنمای \u{2068}Upgrading\u{2069}).";
 
     public const ZIP_MISMATCH = 'فایل دانلودشده با امضای نسخه جور نیست و نصب نمی‌شود؛ دوباره امتحان کنید.';
 
@@ -73,15 +86,18 @@ final class Updater
     /** Seconds the zip may take to come down. */
     private const DOWNLOAD_SECONDS = 240;
 
+    /**
+     * Seconds of an install's request after which its database upgrades are left for the next one: well within the half
+     * minute a web server may give a request, one statement more (an index on a large table) included.
+     */
+    private const INSTALL_SECONDS = 15;
+
     /** The most the manifest and its signature may weigh. */
     private const MANIFEST_BYTES = 65536;
     private const SIGNATURE_BYTES = 1024;
 
     /** Free disk a release needs, in times its zip: the zip, the release unpacked, and room. */
     private const ROOM = 4;
-
-    /** How long an install or a rollback waits for a scheduler run under way to end. */
-    private const SCHEDULER_WAIT_SECONDS = 60;
 
     /** Files every unpacked release must have: the autoloader, the boot, the front controller, the version. */
     private const RELEASE_FILES = ['vendor/autoload.php', 'bootstrap/app.php', 'public/index.php', 'app/Core/Application.php'];
@@ -93,9 +109,9 @@ final class Updater
     private const LOADED_BEFORE_THE_SWAP = [
         AppFolders::class, Disk::class, UpdateRun::class, UpdateStep::class, Release::class, Maintenance::class,
         UpdateRefusedException::class, ValidationException::class, Installation::class, Upgrades::class,
-        UpgradeFailedException::class, Redact::class, FileLock::class, Json::class, ResponseEmitter::class,
+        UpgradeFailedException::class, UpgradePausedException::class, LongRunning::class, Redact::class, ShopHold::class, FileLock::class, Json::class, ResponseEmitter::class,
         Blueprint::class, BlueprintState::class, ColumnDefinition::class, ForeignIdColumnDefinition::class,
-        ForeignKeyDefinition::class, IndexDefinition::class, Fluent::class,
+        ForeignKeyDefinition::class, IndexDefinition::class, Fluent::class, Text::class, Persian::class,
     ];
 
     public function __construct(
@@ -109,14 +125,17 @@ final class Updater
         private readonly Installation $installation,
         private readonly Connection $db,
         private readonly Budget $budget,
-        private readonly Sleeper $sleeper,
+        /** No restore or import runs while an install swaps the app's files, nor does the scheduler. */
+        private readonly ShopWorks $works,
         private readonly LoggerInterface $logger,
         /** The app's folder (Application::basePath()): its database/upgrades are the ones that run. */
         private readonly string $app,
-        /** The scheduler's lock (Core\Scheduling\Scheduler): held, no scheduled run starts. */
-        private readonly string $schedulerLock,
         /** The router's table (Core\Http\RouteCache's folder). */
         private readonly string $routes,
+        /** What the database holds, should the lock say otherwise or nothing. */
+        private readonly DatabaseVersion $tables,
+        /** The keys the last upgrades could not give a table back. */
+        private readonly MissingKeys $missing,
     ) {}
 
     /**
@@ -157,6 +176,7 @@ final class Updater
             if ($this->run()?->step->isUnderWay()) {
                 throw UpdateRefusedException::busy(self::UNDER_WAY);
             }
+            $this->requireReadableLock();
             $release = $this->releases->latest()['release'];
             if ($release === null || $release->version !== $version || !$release->isNewer()) {
                 throw ValidationException::on('version', self::NOT_LATEST);
@@ -175,15 +195,17 @@ final class Updater
     }
 
     /**
-     * Take the run's next step, or as much of it as this request has time for.
+     * Take the run's next step, or as much of it as this request has time for. With `$pauses` false an install's database
+     * upgrades are run to their end: for a caller nobody can reach again until they are (the bot, held with the shop).
      *
      * @return array<string, mixed>
      * @throws UpdateRefusedException when the step is refused: said, and kept with the run for the screen
      */
-    public function step(): array
+    public function step(bool $pauses = true): array
     {
         $lock = $this->workspace->lock();
         try {
+            $this->requireReadableLock();
             $run = $this->run();
             if ($run === null || !$run->step->isUnderWay()) {
                 throw UpdateRefusedException::refused(self::NO_RUN);
@@ -195,7 +217,7 @@ final class Updater
                     UpdateStep::Download => $this->download($run),
                     UpdateStep::Extract => $this->extract($run),
                     UpdateStep::Preflight => $this->preflight($run),
-                    default => $this->install($run),
+                    default => $this->install($run, $pauses),
                 };
             } catch (UpdateRefusedException $e) {
                 $this->logger->warning('Updating AmoBot to {version} was refused at {step}: {message}', ['version' => $run->version, 'step' => $run->step->value, 'message' => $e->getMessage()]);
@@ -265,7 +287,7 @@ final class Updater
             }
 
             $latest = $this->releases->latest();
-            $scheduler = $this->waitForScheduler();
+            $hold = $this->takeTheShop();
             try {
                 $this->loadWhatTheSwapNeeds();
                 $this->logger->info('Taking AmoBot {version} back to {from}.', ['version' => $run->version, 'from' => $run->from]);
@@ -289,7 +311,7 @@ final class Updater
                 $this->logger->info('The owner took AmoBot {version} back to {from}.', ['version' => $run->version, 'from' => $run->from]);
                 $this->discardDownloads();
             } finally {
-                $scheduler?->release();
+                $hold->release();
             }
         } finally {
             $lock->release();
@@ -327,10 +349,16 @@ final class Updater
 
     /**
      * Extract: the zip, checked again with every entry's path (Package::check()), unpacked a slice per request; then the
-     * whole release checked.
+     * whole release checked. Files that are gone — an earlier try found them changed and deleted them — are fetched again.
      */
     private function extract(UpdateRun $run): UpdateRun
     {
+        foreach ([Release::MANIFEST, "amobot-{$run->version}.zip"] as $name) {
+            if (!is_file($this->workspace->download($name))) {
+                return $run->at(UpdateStep::Download);
+            }
+        }
+
         $manifest = $this->manifest($run->version);
         $zip = $this->workspace->download($manifest->file);
         $package = new Package($zip, $manifest);
@@ -349,7 +377,7 @@ final class Updater
             return $run->unpacked($next, intdiv($next * 100, $package->count()));
         }
 
-        $version = self::versionIn($release);
+        $version = Application::versionIn($release);
         $missing = array_filter([...$manifest->paths, ...self::RELEASE_FILES], static fn(string $path): bool => !file_exists("{$release}/{$path}"));
         if ($missing !== [] || $version !== $manifest->version) {
             throw UpdateRefusedException::refused(self::NOT_COMPLETE);
@@ -393,12 +421,14 @@ final class Updater
     }
 
     /**
-     * Install, in one request: wait for and hold off the scheduler, hold the shop, swap the paths, run the upgrades,
-     * record the version, open the shop — or take the swap back if anything after it fails. An install a crash cut short
-     * is finished from where it stopped, skipping the checks it passed.
+     * Install: refuse while a restore or an import runs, wait for and hold off the scheduler, hold the shop, swap the
+     * paths, run the upgrades, record the version, open the shop — or take the swap back if anything after it fails. Upgrades
+     * longer than INSTALL_SECONDS are left for the next request between two of their batches (`$pauses`), the shop held
+     * meanwhile by its database's version; an install a crash cut short is finished the same way, skipping the checks it passed.
      */
-    private function install(UpdateRun $run): UpdateRun
+    private function install(UpdateRun $run, bool $pauses): UpdateRun
     {
+        $until = $pauses ? Budget::now() + LongRunning::share(self::INSTALL_SECONDS) : null;
         $paths = $run->paths;
         if (!$run->installing) {
             $paths = $this->manifest($run->version)->paths;
@@ -408,7 +438,7 @@ final class Updater
             }
         }
 
-        $scheduler = $this->waitForScheduler();
+        $hold = $this->takeTheShop();
         try {
             $this->loadWhatTheSwapNeeds();
             // Said before the swap: the log's own classes are loaded from the files in place too.
@@ -426,17 +456,28 @@ final class Updater
             try {
                 $this->folders->install($release, $paths);
                 $this->forgetCompiledCode();
-                $this->upgrades->run("{$this->app}/database/upgrades", $this->installation->version(), $run->version, function (string $version) use (&$run): void {
+                $from = $this->installation->version() ?? throw new \RuntimeException('storage/installed.lock does not say the version the database is at.');
+                $done = $this->upgrades->run("{$this->app}/database/upgrades", $from, $run->version, function (string $version) use (&$run): void {
                     $this->installation->moveTo($version);
                     $run = $run->upgraded($version);
                     $this->workspace->save($run);
-                    $this->maintenance->hold();
+                }, $this->maintenance->keep(...), $until === null ? null : static function (?int $percent) use (&$run, $until): bool {
+                    $run = $run->upgradedTo($percent ?? $run->progress);
+
+                    return Budget::now() >= $until;
                 });
-                $this->installation->moveTo($run->version);
+                if ($done) {
+                    $this->installation->moveTo($run->version);
+                }
             } catch (\Throwable $e) {
                 throw $this->takeBack($run, $release, $e);
             }
             $this->maintenance->release();
+            if (!$done) {
+                $this->logger->info('Upgrading the database to AmoBot {version} goes on in the next request.', ['version' => $run->version]);
+
+                return $run;
+            }
             $this->logger->info('AmoBot {version} is installed in place of {from}.', ['version' => $run->version, 'from' => $run->from]);
             $run = $run->over(UpdateStep::Done);
             $this->workspace->save($run);
@@ -444,7 +485,7 @@ final class Updater
 
             return $run;
         } finally {
-            $scheduler?->release();
+            $hold->release();
         }
     }
 
@@ -498,15 +539,51 @@ final class Updater
 
     /**
      * The current or last run — or, when the files are newer than the database (put in place by hand, or a lost run),
-     * an upgrading run for the upgrades they wait for.
+     * an upgrading run for the upgrades they wait for; none while nobody can say where the database is (UNREADABLE_LOCK).
      */
     private function run(): ?UpdateRun
     {
         $run = $this->workspace->run();
-        $database = $this->installation->version();
+        $database = $this->databaseVersion();
+        if ($database === null) {
+            return null;
+        }
         $finishing = $run !== null && $run->version === Application::VERSION && $run->step === UpdateStep::Install;
 
         return version_compare($database, Application::VERSION, '<') && !$finishing ? UpdateRun::upgrading(Application::VERSION, $database) : $run;
+    }
+
+    /**
+     * The version the lock says the database is at. One that says the code's is held to the tables: a database that lacks
+     * what an upgrade since adds (an older copy imported beside a newer lock, an update that ran no upgrade) is recorded at
+     * the version it is really at — so the shop is held, and its upgrades offered, as after any update cut short. Asked as
+     * the owner opens the screen (the dashboard asks it too), never by a customer's request.
+     */
+    private function databaseVersion(): ?string
+    {
+        $version = $this->installation->version();
+        $really = $version === Application::VERSION ? $this->tables->shortOf($version) : null;
+        if ($really === null) {
+            return $version;
+        }
+        $this->logger->error('storage/installed.lock says the database is at {version}, but it lacks what an upgrade since {really} adds: its upgrades run from there.', ['version' => $version, 'really' => $really]);
+        try {
+            $this->installation->moveTo($really);
+        } catch (\RuntimeException $e) {
+            $this->logger->critical('storage/installed.lock could not be set right: {message}', ['message' => $e->getMessage()]);
+
+            return $version;
+        }
+
+        return $really;
+    }
+
+    /** @throws UpdateRefusedException while the lock does not say the database's version: nothing runs on a guess */
+    private function requireReadableLock(): void
+    {
+        if ($this->installation->version() === null) {
+            throw UpdateRefusedException::refused(sprintf(self::UNREADABLE_LOCK, $this->tables->read()));
+        }
     }
 
     /**
@@ -525,6 +602,9 @@ final class Updater
             'checked_at' => $latest['checked_at'] === null ? null : gmdate(DATE_ATOM, $latest['checked_at']),
             'available' => $release !== null && $release->isNewer() && !$taken,
             'blocker' => $this->blocker($release),
+            // One taken back after some of its upgrades went leaves this too: its own card says what to press.
+            'mismatch' => $run?->step->isUnderWay() ? null : $this->mismatch(),
+            'missing_keys' => $run?->step->isUnderWay() ? null : $this->missing->said(),
             'run' => $run?->present($run->step === UpdateStep::Done && $run->version === $this->running() && $run->upgraded === [] && $run->paths !== [] && $this->folders->kept()),
         ];
     }
@@ -535,13 +615,23 @@ final class Updater
      */
     private function running(): string
     {
-        return self::versionIn($this->app) ?? Application::VERSION;
+        return Application::versionIn($this->app) ?? Application::VERSION;
     }
 
-    /** The version a folder of AmoBot's files is, as its app/Core/Application.php says it; null when it says none. */
-    private static function versionIn(string $folder): ?string
+    /**
+     * What is wrong when the lock does not say where the database is — the shop is held until it does —, or when the files
+     * in place are older than the database — the shop goes on, since nothing here can bring them together —; null when
+     * neither is so. Asked of the files, not of this request's code: one that has just installed
+     * an update still runs the version before.
+     */
+    private function mismatch(): ?string
     {
-        return preg_match("/const VERSION = '([^']+)'/", Files::read("{$folder}/app/Core/Application.php") ?? '', $code) === 1 ? $code[1] : null;
+        [$files, $database] = [$this->running(), $this->installation->version()];
+        if ($database === null) {
+            return sprintf(self::UNREADABLE_LOCK, $this->tables->read());
+        }
+
+        return version_compare($database, $files, '>') ? sprintf(self::OLDER_THAN_DATABASE, $files, $database) : null;
     }
 
     /** What blocks a self-update to `$release`: the host, or a release without its signed files. */
@@ -549,7 +639,7 @@ final class Updater
     {
         return $this->hostBlocker(Manifest::ESSENTIAL)
             ?? ($release !== null && $release->isNewer() && !$release->isInstallable()
-                ? sprintf('نسخه %s فایل‌های امضاشده‌ای را که به‌روزرسانی از داخل پنل لازم دارد ندارد؛ دستی به‌روز کنید (راهنمای Upgrading).', $release->version)
+                ? sprintf('نسخه %s فایل‌های امضاشده لازم برای به‌روزرسانی از پنل را ندارد؛ دستی به‌روز کنید (راهنمای Upgrading).', $release->version)
                 : null);
     }
 
@@ -625,25 +715,16 @@ final class Updater
     }
 
     /**
-     * Take the scheduler's lock, waiting for a run to end, so none starts during the swap; null when it keeps no lock.
+     * The shop held for the swap: no restore, no import and no scheduled run meanwhile.
      *
-     * @throws UpdateRefusedException when a run of it does not end in time
+     * @throws UpdateRefusedException while one of them runs
      */
-    private function waitForScheduler(): ?FileLock
+    private function takeTheShop(): ShopHold
     {
-        for ($waited = 0; ; $waited++) {
-            try {
-                $lock = FileLock::take($this->schedulerLock);
-            } catch (\RuntimeException) {
-                return null;
-            }
-            if ($lock !== null) {
-                return $lock;
-            }
-            if ($waited >= self::SCHEDULER_WAIT_SECONDS) {
-                throw UpdateRefusedException::busy(self::SCHEDULER_BUSY);
-            }
-            $this->sleeper->sleep(1);
+        try {
+            return $this->works->take(ShopWork::Install);
+        } catch (ShopBusyException $e) {
+            throw UpdateRefusedException::busy($e->getMessage());
         }
     }
 
@@ -675,7 +756,7 @@ final class Updater
     private function forgetCompiledCode(): void
     {
         clearstatcache(true);
-        foreach (glob($this->routes . '/routes-*.php') ?: [] as $table) {
+        foreach (Files::in($this->routes, '.php', 'routes-') as $table) {
             Files::delete($table);
         }
         if (function_exists('opcache_reset') && Files::mayUseOpcache()) {

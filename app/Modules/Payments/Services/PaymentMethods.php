@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Services;
 
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
+use App\Modules\Payments\DTO\MethodAmount;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Exceptions\BuiltinMethodException;
@@ -20,10 +23,16 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
+use App\Modules\Rates\Exceptions\CurrencyUnavailableException;
+use App\Modules\Rates\Services\ExchangeRates;
+use App\Modules\Rates\Support\Converter;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceStyle;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,7 +42,9 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
  * The payment-method rows: kept by the panels (a row's settings are its driver's form, a card method's cards a list of
  * their own — PaymentCards) and offered at checkout for the amounts within their bounds. A built-in method (the wallet,
  * the outside row) has one row per shop, never added or deleted; a row with payments is never deleted either. The outside
- * row is support's alone: never offered, nor listed.
+ * row is support's alone: never offered, nor listed. A method whose gateway is asked in another currency than Toman
+ * (GatewayDriver::currency(): NOWPayments' dollars) asks each order in it (asks()), and is offered only while it can:
+ * its currency's rate usable now («نرخ ارز»), or a rate of its own (Contracts\OwnRate).
  */
 final class PaymentMethods
 {
@@ -51,6 +62,7 @@ final class PaymentMethods
         private readonly MethodSettings $settings,
         private readonly MethodAccess $access,
         private readonly ConnectionInterface $db,
+        private readonly ExchangeRates $rates,
     ) {}
 
     /** @return list<array<string, mixed>> Every row in checkout order, for the admin screen — never the outside row, support's alone. */
@@ -72,8 +84,9 @@ final class PaymentMethods
     /**
      * The methods offered for this kind of order at `$amount`, in checkout order: those `$customer` may use now
      * (MethodAccess: switched on and their account old enough, or on its allow list — never on its block list; for a
-     * guest, on and asking no age), with an installed driver, able to pay it (pays()), the amount within their bounds
-     * (within()) and — a card method — with a card `$customer` may be shown (one limited to customer groups to their
+     * guest, on and asking no age), with an installed driver, able to pay it (pays()), able to ask in their gateway's
+     * currency now (pricesNow(): Toman, a usable rate, or one of their own), the amount within their bounds (within())
+     * and — a card method — with a card `$customer` may be shown (one limited to customer groups to their
      * members alone; a guest, the cards for everyone) that has room for it today — or one `$customer` holds a payment of
      * waiting on such an order, which asking again shows them; any while the shop takes card payments in support's
      * private chat (PaymentCards::offers()) —; never one whose gateway's payer is a Telegram account to a `$customer`
@@ -89,8 +102,7 @@ final class PaymentMethods
     {
         [$methods, $rules] = MethodAccess::withRules(PaymentMethod::query()->oldest('sort')->oldest('id'), $customer);
 
-        return array_values(array_filter($methods, fn(PaymentMethod $method): bool => $this->open($method, $amount, $customer, $rules)
-            && $this->offers($method, $type) && $this->takes($method, $type, self::free($amount) ? null : $amount, $customer)));
+        return array_values(array_filter($methods, fn(PaymentMethod $method): bool => $this->offeredNow($method, $type, $amount, $customer, $rules)));
     }
 
     /**
@@ -102,7 +114,7 @@ final class PaymentMethods
         [$found, $rules] = MethodAccess::withRules(PaymentMethod::query()->whereKey($id), $customer);
         $method = $found[0] ?? null;
 
-        return $method !== null && $this->open($method, $amount, $customer, $rules) && $this->offers($method, $type) && $this->takes($method, $type, self::free($amount) ? null : $amount, $customer) ? $method : null;
+        return $method !== null && $this->offeredNow($method, $type, $amount, $customer, $rules) ? $method : null;
     }
 
     /**
@@ -133,9 +145,9 @@ final class PaymentMethods
      * of every checkout (Checkout::pay()), the bot's and the website's.
      *
      * @throws MethodUnavailableException 422 on `method_id`: the customer on its block list, it switched off or asking an
-     *                                    older account (and they not on its allow list), outside its bounds, no card of it
-     *                                    with room today, or a gateway whose payer is a Telegram account and a customer
-     *                                    without one
+     *                                    older account (and they not on its allow list), asking in a currency whose rate
+     *                                    is not usable now, outside its bounds, no card of it with room today, or a
+     *                                    gateway whose payer is a Telegram account and a customer without one
      */
     public function allow(PaymentMethod $method, OrderType $type, string $amount, ?User $customer = null): void
     {
@@ -143,6 +155,70 @@ final class PaymentMethods
         if ($refusal !== null) {
             throw $refusal;
         }
+    }
+
+    /**
+     * What the method asks for `$order` in its gateway's currency (asksFor()): its exact price in it, or its Toman
+     * converted; null for a method asked in Toman.
+     *
+     * @throws CurrencyUnavailableException while it cannot ask in its currency (pricesNow())
+     */
+    public function asks(PaymentMethod $method, Order $order): ?MethodAmount
+    {
+        return $this->asksFor($method, $order->amount, $order->pricedIn());
+    }
+
+    /**
+     * What the method would ask for `$toman` in its gateway's currency — `$priced`'s amount in it, when the price was
+     * written exactly in it (the order's, or a quote's before it is ordered: Orders\DTO\Quote::priced()), else the Toman
+     * converted, rounded up to its scale —, with the rate beside it: the method's own (Contracts\OwnRate), else the
+     * currency's payment rate («نرخ ارز» without the owner's markup, ExchangeRates::paymentRate(): the markup raises
+     * prices written in a currency, never lowers what a payment in it asks). For an exact price that rate is what it was
+     * worth (Payment::worth()). Null for a method asked in Toman, whose amount is the Toman itself. A Tether price is no
+     * dollars: a dollar method converts it. What a checkout shows beside a method before anything is ordered.
+     *
+     * @param array<string, string> $priced By currency code
+     * @throws CurrencyUnavailableException while it cannot ask in its currency (pricesNow())
+     */
+    public function asksFor(PaymentMethod $method, string $toman, array $priced = []): ?MethodAmount
+    {
+        $currency = $this->gateways->currency($method);
+        if ($currency->isBase()) {
+            return null;
+        }
+        $rate = $this->gateways->ownRate($method) ?? $this->rates->paymentRate($currency) ?? throw new CurrencyUnavailableException($this->rates->state($currency));
+        $exact = $priced[$currency->value] ?? null;
+        if ($exact !== null && Money::isDecimal($exact)) {
+            return new MethodAmount($currency, $exact, $rate);
+        }
+
+        return new MethodAmount($currency, Converter::fromToman(Money::atLeastZero(Money::normalize($toman)), $currency, $rate), $rate);
+    }
+
+    /**
+     * asksFor() for a screen that shows the amount beside the method and has nothing to refuse: null too while the method
+     * cannot ask in its currency — its rate gone a moment after it was offered.
+     *
+     * @param array<string, string> $priced By currency code
+     */
+    public function wouldAsk(PaymentMethod $method, string $toman, array $priced = []): ?MethodAmount
+    {
+        try {
+            return $this->asksFor($method, $toman, $priced);
+        } catch (CurrencyUnavailableException) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the method can ask an order in its gateway's currency now: Toman always; another while its rate is usable
+     * («نرخ ارز») or the method has a rate of its own (Contracts\OwnRate).
+     */
+    private function pricesNow(PaymentMethod $method): bool
+    {
+        $currency = $this->gateways->currency($method);
+
+        return $currency->isBase() || $this->gateways->ownRate($method) !== null || $this->rates->usable($currency);
     }
 
     /**
@@ -156,29 +232,57 @@ final class PaymentMethods
                 && ($method->max_amount === null || Money::compare($amount, $method->max_amount) <= 0));
     }
 
-    /** The method's bounds in the customer's words: «برای مبلغ‌های بین ۱۰٬۰۰۰ تومان و ۵۰۰٬۰۰۰ تومان است». */
-    public static function boundsInWords(PaymentMethod $method): string
+    /**
+     * The method's bounds in the customer's words: «برای مبلغ‌های بین ۱۰٬۰۰۰ تومان و ۵۰۰٬۰۰۰ تومان است» — in `$style`, else
+     * in the style of the customer the work answers (CustomerPriceStyle), full Toman outside one.
+     */
+    public static function boundsInWords(PaymentMethod $method, ?PriceStyle $style = null): string
     {
+        $style ??= CustomerPriceStyle::orCanonical();
+
         return match (true) {
-            $method->min_amount !== null && $method->max_amount !== null => sprintf('برای مبلغ‌های بین %s و %s است', Money::format($method->min_amount), Money::format($method->max_amount)),
-            $method->min_amount !== null => sprintf('برای مبلغ‌های از %s به بالا است', Money::format($method->min_amount)),
-            $method->max_amount !== null => sprintf('برای مبلغ‌های تا %s است', Money::format($method->max_amount)),
+            $method->min_amount !== null && $method->max_amount !== null => sprintf('برای مبلغ‌های بین %s و %s است', $style->format($method->min_amount), $style->format($method->max_amount)),
+            $method->min_amount !== null => sprintf('برای مبلغ‌های از %s به بالا است', $style->format($method->min_amount)),
+            $method->max_amount !== null => sprintf('برای مبلغ‌های تا %s است', $style->format($method->max_amount)),
             default => 'برای هر مبلغی است',
         };
     }
 
     /**
-     * Whether the method takes a `$type` order of `$amount` (null: any): within its bounds, — a card method — a card of it
-     * `$customer` may be shown with room for it today (PaymentCards::offers()), and — a gateway whose payer is a Telegram account
-     * (GatewayRegistry::paidByTelegram(): Rialit) — a `$customer` who has one. Who may use it at all (MethodAccess) is
-     * forOrder()'s and payable()'s, and refusal()'s for an amount. Nothing to pay it takes whatever it is: the wallet
-     * settles a free order (Checkout::pay()).
+     * Whether `$customer` is offered the method for a `$type` order of `$amount` now — forOrder()'s whole rule for one row.
+     * A free order is asked of what it takes as any amount is: neither its bounds nor its caps.
+     *
+     * @param array<int, MethodRule> $rules
+     */
+    private function offeredNow(PaymentMethod $method, OrderType $type, ?string $amount, ?User $customer, array $rules): bool
+    {
+        return $this->open($method, $amount, $customer, $rules)
+            && $this->offers($method, $type)
+            && $this->asksNow($method, $amount)
+            && $this->takes($method, $type, self::free($amount) ? null : $amount, $customer);
+    }
+
+    /**
+     * Whether the method takes a `$type` order of `$amount` (null: any): within its bounds, — a card method — a card of
+     * it `$customer` may be shown with room for it today (PaymentCards::offers()), and — a gateway whose payer is a
+     * Telegram account (GatewayRegistry::lacksPayer(): Rialit) — a `$customer` who has one. Who may use it at all
+     * (MethodAccess) is forOrder()'s and payable()'s, and refusal()'s for an amount; so is whether it can ask in its
+     * currency now (asksNow()). Nothing to pay it takes whatever it is: the wallet settles a free order (Checkout::pay()).
      */
     private function takes(PaymentMethod $method, OrderType $type, ?string $amount, ?User $customer = null): bool
     {
         return $amount === null
-            ? !$this->noTelegram($method, $customer) && (!$this->gateways->isManual($method) || $this->cards->offers($method, $type, null, $customer))
+            ? !$this->gateways->lacksPayer($method, $customer) && (!$this->gateways->isManual($method) || $this->cards->offers($method, $type, null, $customer))
             : $this->limit($method, $type, $amount, $customer) === null;
+    }
+
+    /**
+     * Whether the method may be offered for `$amount` (null: any) as far as its currency goes: it can ask in it now
+     * (pricesNow()) — or there is nothing to pay, which the wallet settles whatever was picked (Checkout::pay()).
+     */
+    private function asksNow(PaymentMethod $method, ?string $amount): bool
+    {
+        return self::free($amount) || $this->pricesNow($method);
     }
 
     /**
@@ -219,17 +323,12 @@ final class PaymentMethods
     {
         return match (true) {
             !Money::isPositive($amount) => null,
-            $this->noTelegram($method, $customer) => MethodUnavailableException::noTelegram($method),
+            !$this->pricesNow($method) => MethodUnavailableException::currency($method, $this->gateways->currency($method)),
+            $this->gateways->lacksPayer($method, $customer) => MethodUnavailableException::noTelegram($method),
             !self::within($method, $amount) => MethodUnavailableException::outOfBounds($method),
             $this->gateways->isManual($method) && !$this->cards->offers($method, $type, $amount, $customer) => MethodUnavailableException::noCard($method),
             default => null,
         };
-    }
-
-    /** Whether `$customer` has no Telegram account to pay with a method whose gateway's payer is one (Rialit's). */
-    private function noTelegram(PaymentMethod $method, ?User $customer): bool
-    {
-        return $customer !== null && $customer->telegram_id === null && $this->gateways->paidByTelegram($method->driver);
     }
 
     /** Whether the method may pay that kind of order: any, except the wallet paying its own top-up. */
@@ -323,7 +422,9 @@ final class PaymentMethods
     /**
      * The whole form again: label, bounds, the driver's fields (a card method's cards too), the switch when sent. The
      * method's cards are locked before they are read: a payment shown one of them at this moment (PaymentCards::pick())
-     * is made before the form is judged — so its card keeps its number and stays — or after the edit, shown it as saved.
+     * is made before the form is judged — so its card keeps its number and stays — or after the edit, shown it as saved. The
+     * method's own row is locked after them, as a payment locks the two. Saved on the method as its form was opened
+     * (OpenedRow), and touched whatever changed: its cards alone are a save of it too.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
@@ -332,12 +433,17 @@ final class PaymentMethods
     {
         $driver = $this->gateways->find($method->driver) ?? throw ValidationException::on('driver', self::NOT_INSTALLED);
         $this->db->transaction(function () use ($method, $driver, $input): void {
-            $method->cards()->lockForUpdate()->get();
-            [$attributes, $cards] = $this->form($driver, $input, $method);
-            $method->fill($attributes)->save();
-            if ($cards !== null) {
-                $this->cards->keep($method, $cards);
+            // A gateway has no cards: the read would lock the gap where they would be, and another method's new card waits on it.
+            if ($this->gateways->isManual($method)) {
+                $method->cards()->lockForUpdate()->get();
             }
+            OpenedRow::save($method, $input, function () use ($method, $driver, $input): void {
+                [$attributes, $cards] = $this->form($driver, $input, $method);
+                $method->fill($attributes)->touch();
+                if ($cards !== null) {
+                    $this->cards->keep($method, $cards);
+                }
+            });
         });
 
         return $method;
@@ -408,10 +514,10 @@ final class PaymentMethods
 
     /**
      * The screen's rows of `$methods`, their payments and their lists counted with them (counted()), and the account age
-     * each asks (`min_account_days`). A row's settings are shown as its driver's form
-     * presents them — none for a driver no longer installed, since nothing then says which are secrets —; a card method's
-     * cards beside them (PaymentCards::present(), read for every method at once), with whether a card is shown at all now
-     * (`to_support`: not while the shop takes card payments in support's private chat, PaymentCards::toSupport()).
+     * each asks (`min_account_days`). A row's settings are shown as its driver's form presents them — none for a driver no
+     * longer installed, since nothing then says which are secrets —; a card method's cards beside them
+     * (PaymentCards::present(), read for every method at once), with whether a card is shown at all now (`to_support`: not
+     * while the shop takes card payments in support's private chat, PaymentCards::toSupport()).
      *
      * @param list<PaymentMethod> $methods
      * @return list<array<string, mixed>>
@@ -499,7 +605,7 @@ final class PaymentMethods
         $label = array_key_exists('label', $input) ? Input::text($input, 'label') : ($existing->label ?? '');
 
         $errors = [];
-        if ($label === '') {
+        if (Text::blank($label)) {
             $errors['label'][] = 'نامی بنویسید که مشتری هنگام پرداخت می‌بیند؛ مثلا «کارت به کارت (ملت)».';
         } elseif (mb_strlen($label) > self::LABEL_MAX) {
             $errors['label'][] = Validation::tooLong('نام', self::LABEL_MAX);
@@ -550,7 +656,7 @@ final class PaymentMethods
             return $kept;
         }
         if ($builtin && $days > 0) {
-            $errors['min_account_days'][] = 'کیف پول عمر حساب نمی‌پرسد؛ این شرط فقط برای روش‌های دیگر است.';
+            $errors['min_account_days'][] = 'کیف پول شرط عمر حساب ندارد؛ این شرط فقط برای روش‌های دیگر است.';
 
             return null;
         }

@@ -14,4 +14,18 @@ enum OrderStatus: string
     case Cancelled = 'cancelled';   // dropped unpaid — by support, or expired
     case Failed = 'failed';         // paid, but the delivery failed; waits for support's retry
     case Refunded = 'refunded';     // the payment was given back
+
+    /** Its name wherever support and customers read it; the panels' copy (lib/statuses.ts) is held to it. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Pending => 'در انتظار پرداخت',
+            self::Paid => 'پرداخت‌شده',
+            self::Processing => 'در حال ساخت',
+            self::Fulfilled => 'تکمیل‌شده',
+            self::Cancelled => 'لغوشده',
+            self::Failed => 'ناموفق',
+            self::Refunded => 'بازپرداخت‌شده',
+        };
+    }
 }

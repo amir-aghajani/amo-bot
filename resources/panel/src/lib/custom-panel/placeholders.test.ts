@@ -99,6 +99,7 @@ describe('where each placeholder may stand', () => {
   it('knows every placeholder the server has, and refuses one of another request', () => {
     for (const name of [...USER, 'password', 'token', 'package', 'second_id', 'add_days', 'secret', ...PAGING]) expect(isPlaceholder(name)).toBe(true)
     expect(isPlaceholder('plan')).toBe(false)
+    expect(isPlaceholder('constructor')).toBe(false)
     expect(allowedIn('create', 'package')).toBe(false)
     expect(allowedIn('create', 'package', true)).toBe(true)
     expect(allowedIn('update', 'traffic_gb', true)).toBe(false)

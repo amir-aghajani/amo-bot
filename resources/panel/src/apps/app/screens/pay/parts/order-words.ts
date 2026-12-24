@@ -1,4 +1,4 @@
-import { openAddress } from '@/apps/app/telegram/webapp'
+import { picksAgain, type GiftPicks } from '@/apps/app/lib/gifts'
 import type { OrderType, StoreOrder } from '@/lib/api-types'
 
 /* An order in the customer's words: its number, what it was for, and where its kind is bought again. */
@@ -20,6 +20,7 @@ const ORDER_KINDS: Record<OrderType, string> = {
   extra_traffic: 'حجم اضافه',
   extra_time: 'زمان اضافه',
   extra_devices: 'کاربر اضافه',
+  usage: 'پرداخت به ازای مصرف',
 }
 
 /** What an order is about: its package's words, else its kind's. */
@@ -32,19 +33,23 @@ const EXTRA_KINDS = { extra_traffic: 'traffic', extra_time: 'time', extra_device
 
 /**
  * Where the customer orders the same again — a new attempt, which finds this very order while its price stands (and,
- * for a card, the same card) —: the plan's checkout on its location, the builder, the service's renewal or the extra's
- * own tab, the top-up; with the order's discount code (parts/checkout/discount-code's useCarriedCode()), which the
- * checkout checks again, as the bot keeps it on «پرداخت دوباره». Null for a kind the app does not sell.
+ * for a card, the same card) —: the plan's checkout on its location, the builder, the service's renewal (on the order's
+ * plan, `planId`, which the renewal opens on while the service may pick it: one onto another plan is that again) or the
+ * extra's own tab, the top-up; with the order's discount code (parts/checkout/discount-code's useCarriedCode()), which
+ * the checkout checks again, and the gifts picked with it, as the bot keeps both on «پرداخت دوباره». Null for a kind the
+ * app does not sell.
  */
-export function orderAgain(order: StoreOrder): { to: string; state?: { serverId?: number; code?: string } } | null {
+export function orderAgain(order: StoreOrder): { to: string; state?: { serverId?: number; planId?: number; code?: string; picks?: GiftPicks } } | null {
   // A code deleted since (no id) is none: it would only be refused, at the cost of a try.
   const code = order.discount_code === null || order.discount_code.id === null ? {} : { code: order.discount_code.code }
   switch (order.type) {
     case 'purchase':
       if (order.plan === null) return { to: '/buy/custom', state: code }
-      return { to: `/buy/plans/${order.plan.id}`, state: { ...code, ...(order.server === null ? {} : { serverId: order.server.id }) } }
+      return { to: `/buy/plans/${order.plan.id}`, state: { ...code, picks: picksAgain(order), ...(order.server === null ? {} : { serverId: order.server.id }) } }
     case 'renewal':
-      return order.subscription === null ? null : { to: `/services/${order.subscription.id}/renew`, state: code }
+      return order.subscription === null
+        ? null
+        : { to: `/services/${order.subscription.id}/renew`, state: { ...code, picks: picksAgain(order), ...(order.plan === null ? {} : { planId: order.plan.id }) } }
     case 'extra_traffic':
     case 'extra_time':
     case 'extra_devices':
@@ -52,12 +57,7 @@ export function orderAgain(order: StoreOrder): { to: string; state?: { serverId?
     case 'wallet_topup':
       return { to: '/wallet/top-up' }
     case 'traffic':
+    case 'usage':
       return null
   }
 }
-
-/**
- * Open support's contact as the shop gave it — a Telegram chat inside Telegram, a web page in its browser, a phone's
- * dialler —, as every address the shop gives is opened (telegram/webapp's openAddress).
- */
-export const openContact = openAddress

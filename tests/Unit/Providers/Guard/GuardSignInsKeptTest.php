@@ -5,21 +5,26 @@ declare(strict_types=1);
 namespace Tests\Unit\Providers\Guard;
 
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Guard\GuardClient;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\Enums\AuthMode;
+use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelTokens;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
 use Tests\TestCase;
 
 /**
  * What an admin's sign-in on a Guard panel gives — its API key, or its token as the bearer — kept across requests in the
- * panels' token store (MarzbanTokens), encrypted: every PHP request does not sign in again. A key for a day, a token
+ * panels' token store (PanelTokens), encrypted: every PHP request does not sign in again. A key for a day, a token
  * until shortly before the end its JWT names; one the panel refuses dropped and renewed once; nothing kept for a server
  * not saved yet, and nothing reused once the password, the address or the server changes.
  */
@@ -34,7 +39,7 @@ final class GuardSignInsKeptTest extends TestCase
 
     private string $directory;
 
-    private MarzbanTokens $tokens;
+    private PanelTokens $tokens;
 
     protected function setUp(): void
     {
@@ -43,7 +48,7 @@ final class GuardSignInsKeptTest extends TestCase
         Carbon::setTestNow('2026-12-06 10:00:00');
         $this->panel = new FakePanel();
         $this->directory = $this->scratchDir() . '/panel-tokens';
-        $this->tokens = new MarzbanTokens($this->service(Encrypter::class), $this->directory);
+        $this->tokens = new PanelTokens($this->service(Encrypter::class), $this->directory);
     }
 
     public function testAClientOfAnotherRequestSendsTheKeptKeyWithoutSigningIn(): void
@@ -55,7 +60,7 @@ final class GuardSignInsKeptTest extends TestCase
 
         self::assertSame(['POST /api/admins/token', 'GET /api/admins/current', 'GET /api/admins/current'], $this->panel->calls(), 'the next request: a client of its own, no sign-in');
         self::assertSame(self::ADMIN_KEY, $this->panel->request(2)->getHeaderLine('X-API-Key'));
-        $kept = glob($this->directory . '/*') ?: [];
+        $kept = Files::in($this->directory);
         self::assertCount(1, $kept);
         self::assertStringNotContainsString(self::ADMIN_KEY, (string) file_get_contents($kept[0]), 'kept encrypted');
 
@@ -86,6 +91,31 @@ final class GuardSignInsKeptTest extends TestCase
         self::assertSame(self::NEW_KEY, $this->panel->request(0)->getHeaderLine('X-API-Key'), 'the renewed key kept');
     }
 
+    /** Signing in again is logged: by the panel and its host alone. */
+    public function testTheLogSaysASignInWasMadeAgainAndNoneOfWhatItHolds(): void
+    {
+        $refused = static fn(): Response => new Response(401, ['Content-Type' => 'text/plain'], 'Invalid or expired credentials');
+        $this->panel->raw(self::signedIn(self::ADMIN_KEY), $refused());
+        $log = new TestHandler();
+        $client = $this->client(logger: new Logger('panels', [$log]));
+        try {
+            $client->get(GuardClient::CURRENT);
+            self::fail('a fresh key refused is the end of it');
+        } catch (AuthenticationException $e) {
+            self::assertStringNotContainsString(self::ADMIN_KEY, $e->getMessage() . $e->panelMessage);
+        }
+        $this->panel->raw(self::signedIn(self::ADMIN_KEY), self::json(200, ['username' => 'admin']), $refused(), self::signedIn(self::NEW_KEY), self::json(200, ['username' => 'admin']));
+        $client->get(GuardClient::CURRENT);
+        $client->get(GuardClient::CURRENT);
+
+        self::assertCount(1, $log->getRecords());
+        $said = (string) json_encode($log->getRecords()[0]->toArray());
+        self::assertStringContainsString('guard.example', $said);
+        foreach ([self::ADMIN_KEY, self::NEW_KEY, 'Adm1n-Pass-0123', 'eyJ'] as $secret) {
+            self::assertStringNotContainsString($secret, $said);
+        }
+    }
+
     /** A bearer is kept as its header line, whole: the store still reads the end its JWT names. */
     public function testABearerIsKeptUntilShortlyBeforeTheEndItsTokenNames(): void
     {
@@ -111,7 +141,7 @@ final class GuardSignInsKeptTest extends TestCase
     {
         $this->panel->raw(self::signedIn(self::ADMIN_KEY), self::json(200, ['username' => 'admin']));
         $this->client(server: null)->get(GuardClient::CURRENT);
-        self::assertSame([], glob($this->directory . '/*') ?: [], 'a server being tried before it is saved keeps it for the client\'s life');
+        self::assertSame([], Files::in($this->directory), 'a server being tried before it is saved keeps it for the client\'s life');
 
         $this->panel->raw(self::signedIn(self::ADMIN_KEY), self::json(200, ['username' => 'admin']));
         $this->client()->get(GuardClient::CURRENT);
@@ -123,10 +153,10 @@ final class GuardSignInsKeptTest extends TestCase
         }
     }
 
-    private function client(string $password = 'Adm1n-Pass-0123', string $base = self::BASE, ?int $server = self::SERVER): GuardClient
+    private function client(string $password = 'Adm1n-Pass-0123', string $base = self::BASE, ?int $server = self::SERVER, LoggerInterface $logger = new NullLogger()): GuardClient
     {
         return new GuardClient(
-            new PanelHttp($this->panel->client(), new NullLogger()),
+            new PanelHttp($this->panel->client(), $logger),
             new PanelConnection($base),
             new PanelCredentials(AuthMode::Password, username: 'admin', password: $password),
             $this->tokens,

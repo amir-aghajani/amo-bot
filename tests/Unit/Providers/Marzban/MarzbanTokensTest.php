@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace Tests\Unit\Providers\Marzban;
 
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Marzban\MarzbanClient;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Enums\AuthMode;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelTokens;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
@@ -33,7 +34,7 @@ final class MarzbanTokensTest extends TestCase
 
     private string $directory;
 
-    private MarzbanTokens $tokens;
+    private PanelTokens $tokens;
 
     protected function setUp(): void
     {
@@ -41,7 +42,7 @@ final class MarzbanTokensTest extends TestCase
 
         $this->panel = new FakePanel();
         $this->directory = $this->scratchDir() . '/panel-tokens';
-        $this->tokens = new MarzbanTokens($this->service(Encrypter::class), $this->directory);
+        $this->tokens = new PanelTokens($this->service(Encrypter::class), $this->directory);
     }
 
     public function testAClientOfAnotherRequestUsesTheKeptTokenWithoutSigningIn(): void
@@ -105,7 +106,7 @@ final class MarzbanTokensTest extends TestCase
         } catch (AuthenticationException $e) {
             self::assertSame(AuthenticationFailure::Session, $e->failure);
         }
-        self::assertSame([], glob($this->directory . '/*') ?: [], 'nothing kept');
+        self::assertSame([], Files::in($this->directory), 'nothing kept');
     }
 
     public function testARefusedLoginLeavesNothingKept(): void
@@ -122,7 +123,7 @@ final class MarzbanTokensTest extends TestCase
             self::assertSame(AuthenticationFailure::Login, $e->failure);
         }
 
-        self::assertSame([], glob($this->directory . '/*') ?: []);
+        self::assertSame([], Files::in($this->directory));
     }
 
     public function testWhatIsWrittenGivesNothingAway(): void
@@ -132,7 +133,7 @@ final class MarzbanTokensTest extends TestCase
 
         $this->client()->get('/api/system');
 
-        $files = glob($this->directory . '/*') ?: [];
+        $files = Files::in($this->directory);
         self::assertCount(1, $files);
         $name = basename($files[0]);
         $content = (string) file_get_contents($files[0]);
@@ -160,7 +161,21 @@ final class MarzbanTokensTest extends TestCase
         Carbon::setTestNow(Carbon::createFromTimestamp($start + 86_400 - 600));
         self::assertNull($this->tokens->find('day'), 'ten minutes before the end its JWT names');
         self::assertNull($this->tokens->find('opaque'), 'one naming no end: ten minutes before Marzban\'s default day');
-        self::assertSame([], glob($this->directory . '/*') ?: [], 'a token past its time is deleted');
+        self::assertSame([], Files::in($this->directory), 'a token past its time is deleted');
+    }
+
+    /** A shop installed under a path holding [ ], which a pattern reads as one of the characters inside. */
+    public function testKeepingATokenDeletesThosePastTheirTimeFromAFolderWhosePathReadsAsAPattern(): void
+    {
+        Carbon::setTestNow('2026-11-13 12:00:00');
+        $directory = $this->directory . '/a[1]';
+        $tokens = new PanelTokens($this->service(Encrypter::class), $directory);
+        $tokens->keep('yesterday', 'an-opaque-token');
+        Carbon::setTestNow(now()->addDay());
+
+        $tokens->keep('today', 'another-token');
+
+        self::assertCount(1, Files::in($directory));
     }
 
     /** A panel set to tokens of a few minutes still has them kept: the margin is a tenth of a token's life when that is shorter. */
@@ -181,6 +196,17 @@ final class MarzbanTokensTest extends TestCase
         self::assertNotNull($this->tokens->find('an hour, no iat'));
         Carbon::setTestNow(Carbon::createFromTimestamp($start + 3240));
         self::assertNull($this->tokens->find('an hour, no iat'), 'its life counted from when it was kept');
+    }
+
+    /** RFC 7519 lets a JWT's moments carry a fraction of a second: such a token ends all the same. */
+    public function testAnEndNamedWithAFractionOfASecondIsAnEnd(): void
+    {
+        Carbon::setTestNow('2026-11-13 12:00:00');
+        $start = now()->getTimestamp();
+
+        self::assertSame($start + 3240, PanelTokens::endOf(self::jwt(['sub' => 'admin', 'iat' => $start + 0.25, 'exp' => $start + 3600.75])));
+        self::assertNull(PanelTokens::endOf(self::jwt(['sub' => 'admin', 'exp' => 1e30])), 'past any clock: no end');
+        self::assertNull(PanelTokens::endOf(self::jwt(['sub' => 'admin', 'exp' => 'tomorrow'])));
     }
 
     public function testOnlyTheTokenTheClientSentIsDropped(): void
@@ -239,12 +265,12 @@ final class MarzbanTokensTest extends TestCase
     {
         $this->panel->raw(self::token('jwt-1'), self::json(200, []));
         $this->client(server: null)->get('/api/system');
-        self::assertSame([], glob($this->directory . '/*') ?: [], 'a server being tried before it is saved keeps its token for the client\'s life');
+        self::assertSame([], Files::in($this->directory), 'a server being tried before it is saved keeps its token for the client\'s life');
 
         // No APP_KEY yet, or a folder that cannot be made (a file stands where it would be): the shop signs in as it would without.
         $blocked = $this->scratchDir();
         touch($blocked . '/file');
-        foreach ([new MarzbanTokens(new Encrypter(''), $this->directory), new MarzbanTokens($this->service(Encrypter::class), $blocked . '/file/tokens')] as $tokens) {
+        foreach ([new PanelTokens(new Encrypter(''), $this->directory), new PanelTokens($this->service(Encrypter::class), $blocked . '/file/tokens')] as $tokens) {
             $tokens->keep('x', 'jwt');
             self::assertNull($tokens->find('x'));
             $tokens->forget('x', 'jwt');

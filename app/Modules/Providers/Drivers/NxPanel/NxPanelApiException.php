@@ -17,7 +17,7 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 final class NxPanelApiException extends PanelApiException
 {
     /** HTTP 409: what the shop takes for a name taken (ProvisioningService). */
-    public const CONFLICT = 409;
+    private const CONFLICT = 409;
 
     /** How 0.1's database words a name taken: SQLite's and PostgreSQL's unique-constraint failures. */
     private const UNIQUE = '/unique constraint|duplicate key/i';
@@ -26,13 +26,9 @@ final class NxPanelApiException extends PanelApiException
     private const HINT_LICENCE = "سقف کاربرهای پنل پر است: نسخه رایگان \u{2068}NX-Panel\u{2069} فقط تعداد محدودی کاربر (50) را سرویس می‌دهد، و نقش نماینده‌ای که توکن به نام اوست هم ممکن است سقف کاربر داشته باشد؛ لایسنس پنل را فعال کنید یا کاربرهای قدیمی را از پنل حذف کنید.";
     private const HINT_ROLE = "پنل این کار را به این توکن نمی‌دهد: نقش توکن یا ادمینی که توکن به نام اوست اجازه آن را ندارد (مثلا نماینده‌ای فقط‌خواندنی، فقط با پلن، با سقف کاربر پر یا تاریخ گذشته)؛ در «\u{2068}Access ← API tokens\u{2069}» توکنی با نقش و دسترسی کافی بسازید.";
 
-    /** Whether the call was a write: anything but a GET. */
-    private readonly bool $write;
-
     public function __construct(string $method, string $path, int $httpStatus, string $panelMessage, string $hint = '', private readonly bool $outOfUse = false)
     {
-        parent::__construct(self::callFailed('NX-Panel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
-        $this->write = $method !== 'GET';
+        parent::__construct(self::callFailed('NX-Panel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /**
@@ -86,11 +82,5 @@ final class NxPanelApiException extends PanelApiException
     public function hidesAnothersClient(): bool
     {
         return false;
-    }
-
-    /** A 5xx on a write is NX-Panel's own error, which may have come after its database took the write. */
-    public function mayHaveBeenDone(): bool
-    {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
     }
 }

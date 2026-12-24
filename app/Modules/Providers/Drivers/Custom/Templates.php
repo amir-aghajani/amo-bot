@@ -182,12 +182,20 @@ final class Templates
 
             return rawurlencode($value);
         });
-        $segments = array_map(rawurldecode(...), explode('/', substr($path, 1)));
-        if (!str_starts_with($path, '/') || str_contains($path, '//') || array_intersect($segments, ['.', '..']) !== []) {
+        if (!str_starts_with($path, '/') || str_contains($path, '//') || self::climbs($path)) {
             throw new \UnexpectedValueException('The request\'s path would not stay a path of the panel\'s address.');
         }
 
         return $path;
+    }
+
+    /**
+     * Whether a path has a `.` or `..` segment as any server may read it: percent-encoded (`%2e`), or between slashes that
+     * are (`a%2F..%2Fb`) or are backslashes.
+     */
+    public static function climbs(string $path): bool
+    {
+        return array_intersect(explode('/', strtr(rawurldecode($path), '\\', '/')), ['.', '..']) !== [];
     }
 
     /**

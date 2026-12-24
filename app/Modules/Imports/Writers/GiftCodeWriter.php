@@ -34,17 +34,12 @@ final class GiftCodeWriter
     /** The batch the codes come under: «منتقل‌شده از Faoxima». */
     public const BATCH = 'منتقل‌شده از %s';
 
-    /** What a gift code of the shop may be: capital Latin letters and digits (GiftCodes). */
-    private const SHAPE = '/^[A-Z0-9]{1,32}$/';
-
-    private const NOT_A_CODE = 'کد هدیه اینجا فقط حرف انگلیسی و عدد است.';
+    private const NOT_A_CODE = 'کد هدیه اینجا فقط از حرف و عدد انگلیسی ساخته می‌شود و حداکثر ۳۲ کاراکتر است.';
     private const AMOUNT = 'مبلغ کد هدیه اینجا بین %s تا %s است.';
     private const UNLIMITED = 'بدون محدودیت';
     private const USES_LEFT = '%s بار مانده';
     private const FOR_TELEGRAM = 'برای مشتری با شناسه تلگرام %s';
     private const FOR_KEY = 'برای مشتری %s ربات قبلی';
-
-    private const BATCH_MAX = 64;
 
     public function __construct(
         private readonly Links $links,
@@ -60,14 +55,16 @@ final class GiftCodeWriter
         $amount = is_numeric($gift->amount) ? Money::normalize($gift->amount) : '0';
         [$reason, $detail] = match (true) {
             $text === '' => [ProblemReason::Unreadable, null],
-            $gift->usesLeft !== null && $gift->usesLeft <= 0 => [ProblemReason::UsedUp, null],
             $gift->expiresAt !== null && $gift->expiresAt <= now() => [ProblemReason::Expired, null],
             !$gift->enabled => [ProblemReason::Ended, null],
-            $gift->forCustomer !== null => [ProblemReason::OneCustomer, Run::isolate($text) . ' — ' . Money::format($amount) . ' — ' . $this->whose($run, $gift->forCustomer)],
-            $gift->usesLeft === null || $gift->usesLeft > 1 => [ProblemReason::MultiUseGift, Run::isolate($text) . ' — ' . ($gift->usesLeft === null ? self::UNLIMITED : sprintf(self::USES_LEFT, Persian::number($gift->usesLeft)))],
-            preg_match(self::SHAPE, $text) !== 1 => [ProblemReason::Refused, Run::isolate($text) . ': ' . self::NOT_A_CODE],
-            Money::compare($amount, Reward::WALLET_MIN) < 0 || Money::compare($amount, WalletSettings::TOPUP_MAX) > 0 => [ProblemReason::Refused, Run::isolate($text) . ': ' . sprintf(self::AMOUNT, Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX))],
-            GiftCode::query()->where('code', $text)->exists() => [ProblemReason::CodeTaken, Run::isolate($text)],
+            // Before its uses, which an unreadable limit leaves as none, or as no limit.
+            !$gift->readable => [ProblemReason::Unreadable, Text::isolated($text) . ' — ' . Money::format($amount)],
+            $gift->usesLeft !== null && $gift->usesLeft <= 0 => [ProblemReason::UsedUp, null],
+            $gift->forCustomer !== null => [ProblemReason::OneCustomer, Text::isolated($text) . ' — ' . Money::format($amount) . ' — ' . $this->whose($run, $gift->forCustomer)],
+            $gift->usesLeft === null || $gift->usesLeft > 1 => [ProblemReason::MultiUseGift, Text::isolated($text) . ' — ' . ($gift->usesLeft === null ? self::UNLIMITED : sprintf(self::USES_LEFT, Persian::number($gift->usesLeft)))],
+            preg_match(GiftCodes::SHAPE, $text) !== 1 => [ProblemReason::Refused, Text::isolated($text) . ': ' . self::NOT_A_CODE],
+            Money::compare($amount, Reward::WALLET_MIN) < 0 || Money::compare($amount, WalletSettings::TOPUP_MAX) > 0 => [ProblemReason::Refused, Text::isolated($text) . ': ' . sprintf(self::AMOUNT, Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX))],
+            GiftCode::query()->where('code', $text)->exists() => [ProblemReason::CodeTaken, Text::isolated($text)],
             default => [null, null],
         };
         if ($reason !== null) {
@@ -78,9 +75,9 @@ final class GiftCodeWriter
 
         $row = [
             'code' => $text,
-            'batch' => Text::fit(sprintf(self::BATCH, $run->label), self::BATCH_MAX),
+            'batch' => Text::fit(sprintf(self::BATCH, $run->label), GiftCodes::BATCH_MAX),
             'kind' => GiftCodeKind::Wallet,
-            'amount' => explode('.', $amount)[0],
+            'amount' => Run::whole($amount),
             'plan_id' => null,
             // A day past what the shop keeps is no end at all.
             'expires_at' => $gift->expiresAt === null || LocalTime::tooLate($gift->expiresAt) ? null : Carbon::instance($gift->expiresAt)->utc(),
@@ -91,7 +88,7 @@ final class GiftCodeWriter
                 $this->links->add($run->import, Links::GIFT_CODE, $gift->key, GiftCode::query()->create($row)->id);
             });
         } catch (UniqueConstraintViolationException) {
-            $run->skipped(self::KIND, $gift->key, ProblemReason::CodeTaken, Run::isolate($text));
+            $run->skipped(self::KIND, $gift->key, ProblemReason::CodeTaken, Text::isolated($text));
 
             return;
         }
@@ -107,6 +104,6 @@ final class GiftCodeWriter
         $user = $this->links->customer($run->import, $customer);
         $telegramId = $user === null ? null : User::query()->whereKey($user)->value('telegram_id');
 
-        return is_numeric($telegramId) ? sprintf(self::FOR_TELEGRAM, Run::isolate((string) $telegramId)) : sprintf(self::FOR_KEY, Run::isolate($customer));
+        return is_numeric($telegramId) ? sprintf(self::FOR_TELEGRAM, Text::isolated((string) $telegramId)) : sprintf(self::FOR_KEY, Text::isolated($customer));
     }
 }

@@ -6,6 +6,8 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
+use App\Modules\Metering\Models\UsageCharge;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -28,9 +30,10 @@ final class TestAccountDirectory
 
     /**
      * The page asked for, narrowed by `status` (a TestState), `user` and the search box (the customer; «#12» is test 12),
-     * newest first. Whether the customer bought after each test is read with the page, one subquery: a purchase counts
+     * newest first. Whether the customer bought after each test is read with the page, two subqueries: a purchase counts
      * from when it was delivered, else from when it was made — a card order opened just before the test and approved
-     * after it is a conversion.
+     * after it is a conversion —, and so does a GB of usage charged since the test. Its charges say when, not the order
+     * that gathers the month: made after the test, it may hold the usage before it.
      */
     public function search(PageRequest $list): Page
     {
@@ -42,10 +45,16 @@ final class TestAccountDirectory
         );
         $query = TestAccount::query()->select('test_accounts.*')->selectSub(
             Order::paidPurchases()->selectRaw('1')
+                ->where('orders.type', '!=', OrderType::Usage)
                 ->whereColumn('orders.user_id', 'test_accounts.user_id')
                 ->whereRaw("COALESCE({$delivered}, {$made}) > {$tested}")
                 ->limit(1),
             'bought_after',
+        )->selectSub(
+            UsageCharge::query()->where('amount', '>', 0)->selectRaw('SUM(bytes)')
+                ->whereColumn('usage_charges.user_id', 'test_accounts.user_id')
+                ->whereColumn('usage_charges.created_at', '>', 'test_accounts.created_at'),
+            'used_after',
         );
         $state = $list->enum('status', TestState::class);
         if ($state !== null) {
@@ -106,7 +115,7 @@ final class TestAccountDirectory
                 'starts_at' => $service->starts_at?->toIso8601String(),
                 'expires_at' => $service->expires_at?->toIso8601String(),
             ],
-            'bought_after' => (bool) $test->getAttribute('bought_after'),
+            'bought_after' => (bool) $test->getAttribute('bought_after') || (int) $test->getAttribute('used_after') >= Order::USAGE_BUYS_FROM,
             'created_at' => $test->created_at?->toIso8601String(),
             'issued_at' => $test->issued_at?->toIso8601String(),
             'ended_at' => $service?->ended_at?->toIso8601String(),

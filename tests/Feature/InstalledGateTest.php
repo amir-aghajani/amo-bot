@@ -22,7 +22,7 @@ final class InstalledGateTest extends HttpTestCase
         foreach ([false, true] as $installed) {
             $this->installed($installed);
 
-            self::assertSame(['name' => $this->service(Config::class)->get('app.name'), 'installed' => $installed, 'timezone' => 'UTC'], $this->decode($this->get('/api/app')), 'the panel opens its installer, or its login');
+            self::assertSame(['name' => $this->service(Config::class)->get('app.name'), 'installed' => $installed, 'updating' => false, 'timezone' => self::ZONE], $this->decode($this->get('/api/app')), 'the panel opens its installer, or its login');
             self::assertSame($installed, $this->decode($this->get('/health'))['installed']);
 
             $home = $this->get('/');
@@ -33,12 +33,9 @@ final class InstalledGateTest extends HttpTestCase
 
     public function testThePanelIsToldTheZoneTheShopsTimesReadIn(): void
     {
-        LocalTime::use('Asia/Tehran');
-        try {
-            self::assertSame('Asia/Tehran', $this->decode($this->get('/api/app'))['timezone'], 'every time the panel shows is in it, as the bot says them');
-        } finally {
-            LocalTime::use('UTC');
-        }
+        LocalTime::use('Europe/Berlin');
+
+        self::assertSame('Europe/Berlin', $this->decode($this->get('/api/app'))['timezone'], 'every time the panel shows is in it, as the bot says them');
     }
 
     public function testAnEncodedAddressIsTheSameRouteBehindTheSameGuard(): void

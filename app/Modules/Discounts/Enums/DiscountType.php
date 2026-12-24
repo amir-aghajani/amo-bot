@@ -10,4 +10,14 @@ enum DiscountType: string
     case Percent = 'percent';
     case Fixed = 'fixed';
     case Free = 'free';
+
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Percent => 'درصدی',
+            self::Fixed => 'مبلغ ثابت',
+            self::Free => 'رایگان',
+        };
+    }
 }

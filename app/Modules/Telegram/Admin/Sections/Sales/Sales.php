@@ -4,8 +4,19 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Auth\Services\Reviewers;
+use App\Modules\Orders\Enums\ManualPayment;
+use App\Modules\Orders\Enums\OrderPricing;
+use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Payments\Enums\DepositStatus;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Subscriptions\Enums\RenewalMethod;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Exceptions\RenewalAheadUnseenException;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -14,13 +25,13 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
+use App\Support\Money;
 
 /**
- * What the sales screens share: the section's name and its lists' (under()), the panel's words for each state of an
- * order, a payment, a service and a bank SMS (the panel's lib/statuses.ts), each led by its chip — the one a row's
- * button starts with —, the icons of the actions they take, how a customer and whoever decided something are said, a
- * bar of what is used, and the question before a decision with more than one way to make it (with a note or without),
- * facts quoted in it.
+ * What the sales screens share: the section's name and its lists' (under()), each state of an order, a payment, a
+ * service and a bank SMS in its enum's words, led by its chip — the one a row's button starts with —, the icons of the
+ * actions they take, how a customer and whoever decided something are said, a bar of what is used, and the question
+ * before a decision with more than one way to make it (with a note or without), facts quoted in it.
  */
 final class Sales
 {
@@ -32,9 +43,6 @@ final class Sales
     public const ORDERS = 'سفارش‌ها';
     public const SERVICES = 'اشتراک‌ها';
     public const DEPOSITS = 'واریزهای پیامکی';
-
-    /** The customer's own screen (the Customers section's): a row's customer opens it. */
-    public const CUSTOMER = 'usv';
 
     // The icons of what the sales screens do: one each, so no two buttons of a screen look alike.
 
@@ -55,53 +63,14 @@ final class Sales
     public const SYNC = '📥';
     public const CHAT = '💬';
     public const LINK = '🔗';
+    public const REPLACED = '♻️';
 
-    public const ORDER_STATUS = [
-        'pending' => '⏳ در انتظار پرداخت',
-        'paid' => '🟡 پرداخت‌شده',
-        'processing' => '🟡 در حال ساخت',
-        'fulfilled' => '✅ تکمیل‌شده',
-        'failed' => '🔴 ناموفق',
-        'cancelled' => '🚫 لغوشده',
-        'refunded' => '↩️ بازپرداخت‌شده',
-    ];
+    // The mark of each state, by its value; its name is its enum's (orderStatuses() and the others below).
 
-    /** What an order was for, in the order the panel's «نوع» filter offers them. */
-    public const ORDER_TYPE = [
-        'purchase' => 'خرید',
-        'renewal' => 'تمدید',
-        'extra_traffic' => 'حجم اضافه',
-        'extra_time' => 'زمان اضافه',
-        'extra_devices' => 'کاربر اضافه',
-        'wallet_topup' => 'شارژ کیف پول',
-        'traffic' => 'خرید حجم نمایندگی',
-    ];
-
-    public const PAYMENT_STATUS = [
-        'pending' => '⏳ در انتظار پرداخت',
-        'awaiting_review' => '🧾 در انتظار بررسی',
-        'paid' => '✅ پرداخت‌شده',
-        'failed' => '🔴 ناموفق',
-        'cancelled' => '🚫 لغوشده',
-        'refunded' => '↩️ بازپرداخت‌شده',
-    ];
-
-    public const SUBSCRIPTION_STATUS = [
-        'active' => Words::ACTIVE,
-        'expired' => '⌛️ منقضی‌شده',
-        'disabled' => Words::INACTIVE,
-        'deleted' => '🗑 حذف‌شده',
-    ];
-
-    /** What came of a bank SMS the phone app forwarded. */
-    public const DEPOSIT_STATUS = [
-        'received' => '🟡 در حال بررسی',
-        'matched' => '✅ تایید شده',
-        'unmatched' => '❓ بدون پرداخت',
-        'ambiguous' => '⚖️ چند پرداخت',
-        'ignored' => '🙈 نادیده',
-        'test' => '🧪 آزمایشی',
-    ];
+    private const ORDER_MARKS = ['pending' => '⏳', 'paid' => '🟡', 'processing' => '🟡', 'fulfilled' => '✅', 'failed' => '🔴', 'cancelled' => '🚫', 'refunded' => '↩️'];
+    private const PAYMENT_MARKS = ['pending' => '⏳', 'awaiting_review' => '🧾', 'paid' => '✅', 'failed' => '🔴', 'cancelled' => '🚫', 'refunded' => '↩️'];
+    private const SUBSCRIPTION_MARKS = ['active' => '🟢', 'expired' => '⌛️', 'disabled' => '⏸', 'deleted' => '🗑'];
+    private const DEPOSIT_MARKS = ['received' => '🟡', 'matched' => '✅', 'unmatched' => '❓', 'ambiguous' => '⚖️', 'ignored' => '🙈', 'test' => '🧪'];
 
     /** Under an online payment held for support. */
     public const HELD = 'نگه داشته شده برای پشتیبانی';
@@ -110,26 +79,22 @@ final class Sales
     public const HELD_MARK = '✋';
 
     /** The longest note the panel takes with a decision (Input::NOTE_MAX). */
-    public const NOTE_LIMIT = 'اختیاری؛ حداکثر ۳۰۰ نویسه';
+    public const NOTE_LIMIT = 'اختیاری؛ حداکثر ۳۰۰ کاراکتر';
 
     /** A decision with an optional note (choose()): with one — asked, then done —, or done at once. */
     public const WITH_NOTE = '✍️ بله، با توضیح';
     public const WITHOUT_NOTE = '✔️ بله، بدون توضیح';
 
-    /** The cells of a bar (bar()). */
-    private const BAR = 10;
+    /**
+     * A renewal a newer one replaced before its period began (`replaced_by`), and the renewals one replaced so: the
+     * labels of an order's and a payment's cards. The panel's dialogs say the first alike; the second they say
+     * «جایگزین» with «سفارش #۱۲» in each link (a bigger target), the card's numbers being no links.
+     */
+    public const REPLACED_BY = 'جایگزین‌شده با';
+    public const REPLACED_ORDERS = 'جایگزین سفارش';
 
-    /** The price an order was made at, when not its plan's own. */
-    private const PRICING = ['first_purchase' => 'قیمت خرید اول', 'agent' => 'قیمت نماینده', 'gift' => 'هدیه'];
-
-    /** How an order support made by hand was paid. */
-    private const MANUAL_PAYMENT = ['free' => 'رایگان', 'wallet' => 'از کیف پول مشتری', 'outside' => 'پرداخت خارج از فروشگاه'];
-
-    /** How a renewal added its package. */
-    private const RENEWAL_METHOD = ['extend' => 'تمدید پلن فعلی', 'reset_traffic' => 'ریست حجم + افزایش روز', 'reset_time' => 'ریست زمان + انتقال حجم'];
-
-    /** Who approved a card payment a bank SMS named, and how it is said. */
-    private const BANK_SMS_REVIEWER = 'پیامک بانک';
+    /** The order a free service came with as its gift, as the cards of its own order and payment say it. */
+    public const GIFT_OF = 'هدیه همراه';
 
     /**
      * The path of a screen in the section: «مدیریت › فروش» and the sections `$more` under it.
@@ -139,6 +104,38 @@ final class Sales
     public static function under(string ...$more): array
     {
         return [Words::ROOT, self::TITLE, ...array_values($more)];
+    }
+
+    /** @return array<string, string> An order's states as chips, by the API's value */
+    public static function orderStatuses(): array
+    {
+        return Words::chips(self::ORDER_MARKS, static fn(string $status): string => OrderStatus::from($status)->label());
+    }
+
+    /** @return array<string, string> A payment's states as chips, by the API's value */
+    public static function paymentStatuses(): array
+    {
+        return Words::chips(self::PAYMENT_MARKS, static fn(string $status): string => PaymentStatus::from($status)->label());
+    }
+
+    /** @return array<string, string> A service's states as chips, by the API's value */
+    public static function subscriptionStatuses(): array
+    {
+        return Words::chips(self::SUBSCRIPTION_MARKS, static fn(string $status): string => SubscriptionStatus::from($status)->label());
+    }
+
+    /** @return array<string, string> What came of a bank deposit, as chips, by the API's value */
+    public static function depositStatuses(): array
+    {
+        return Words::chips(self::DEPOSIT_MARKS, static fn(string $status): string => DepositStatus::from($status)->label());
+    }
+
+    /** What an order was for (its API `type`), in words; the value itself when it is none the shop knows. */
+    public static function orderType(mixed $type): string
+    {
+        $type = is_scalar($type) ? (string) $type : '';
+
+        return OrderType::tryFrom($type)?->label() ?? $type;
     }
 
     /**
@@ -170,7 +167,7 @@ final class Sales
      */
     public static function paymentMark(array $payment): string
     {
-        return Json::on($payment, 'held') ? self::HELD_MARK : self::mark(self::PAYMENT_STATUS, $payment['status'] ?? '');
+        return Json::on($payment, 'held') ? self::HELD_MARK : self::mark(self::paymentStatuses(), $payment['status'] ?? '');
     }
 
     /**
@@ -229,7 +226,7 @@ final class Sales
     public static function customerButtons(array $user): array
     {
         $handle = Json::text($user, 'username');
-        $buttons = [Button::to(Icons::CUSTOMER . ' ' . self::customer($user), self::CUSTOMER, 'show', (int) ($user['id'] ?? 0))];
+        $buttons = [Button::to(Icons::CUSTOMER . ' ' . self::customer($user), CustomerScreen::ID, 'show', (int) ($user['id'] ?? 0))];
         if ($handle !== null) {
             $buttons[] = Button::url(self::CHAT . ' گفتگو در تلگرام', 'https://t.me/' . rawurlencode($handle));
         }
@@ -244,7 +241,7 @@ final class Sales
      */
     public static function reviewer(string $name, ?string $person): string
     {
-        if ($name === self::BANK_SMS_REVIEWER) {
+        if ($name === Reviewers::BANK_SMS) {
             return 'تایید با پیامک بانک';
         }
         if ($person !== null && $person !== '') {
@@ -253,7 +250,7 @@ final class Sales
         if (preg_match('/\p{Arabic}/u', $name) === 1) {
             return 'توسط ' . Fmt::e($name);
         }
-        foreach (['/^user#(\d+)$/' => 'کاربر #', '/^agent#(\d+)$/' => 'نماینده #', '/^tg:(\d+)$/' => 'شناسه تلگرام '] as $pattern => $word) {
+        foreach (['/^user#(\d+)$/D' => 'کاربر #', '/^agent#(\d+)$/D' => 'نماینده #', '/^tg:(\d+)$/D' => 'شناسه تلگرام '] as $pattern => $word) {
             if (preg_match($pattern, $name, $match) === 1) {
                 return 'توسط ' . $word . Fmt::ltr($match[1]);
             }
@@ -263,8 +260,8 @@ final class Sales
     }
 
     /**
-     * What an order brings when it is an amount (extra traffic, time or devices, an agent's traffic): its label and the
-     * amount; null for any other order.
+     * What an order brings when it is an amount (extra traffic, time or devices, an agent's traffic — or what a month's
+     * usage order charged for): its label and the amount; null for any other order.
      *
      * @param array<string, mixed> $order
      * @return array{0: string, 1: string}|null
@@ -275,11 +272,12 @@ final class Sales
         $days = isset($order['days']) && is_numeric($order['days']) ? (int) $order['days'] : null;
         $devices = isset($order['devices']) && is_numeric($order['devices']) ? (int) $order['devices'] : null;
 
-        return match (Json::text($order, 'type')) {
-            'extra_traffic' => $bytes === null ? null : ['حجم اضافه', Fmt::bytes($bytes)],
-            'extra_time' => $days === null ? null : ['زمان اضافه', $days > 0 ? Fmt::number($days) . ' روز' : 'نامحدود'],
-            'extra_devices' => $devices === null ? null : ['کاربر اضافه', Messages::devices($devices)],
-            'traffic' => $bytes === null ? null : ['حجم', Fmt::bytes($bytes)],
+        return match ($type = OrderType::tryFrom((string) Json::text($order, 'type'))) {
+            OrderType::ExtraTraffic => $bytes === null ? null : [$type->label(), Fmt::bytes($bytes)],
+            OrderType::ExtraTime => $days === null ? null : [$type->label(), $days > 0 ? Fmt::number($days) . ' روز' : 'نامحدود'],
+            OrderType::ExtraDevices => $devices === null ? null : [$type->label(), Messages::devices($devices)],
+            OrderType::Traffic => $bytes === null ? null : ['حجم', Fmt::bytes($bytes)],
+            OrderType::Usage => $bytes === null ? null : ['مصرف', Fmt::bytes($bytes)],
             default => null,
         };
     }
@@ -293,10 +291,10 @@ final class Sales
     {
         $manual = Json::part($order, 'manual');
         if ($manual !== []) {
-            return 'سفارش دستی · ' . self::word(self::MANUAL_PAYMENT, $manual['payment'] ?? '');
+            return 'سفارش دستی · ' . (ManualPayment::tryFrom((string) Json::text($manual, 'payment'))?->label() ?? Fmt::NONE);
         }
 
-        return self::PRICING[(string) ($order['pricing'] ?? '')] ?? null;
+        return OrderPricing::tryFrom((string) Json::text($order, 'pricing'))?->label();
     }
 
     /**
@@ -306,9 +304,60 @@ final class Sales
      */
     public static function renewal(array $order): ?string
     {
-        $method = Json::text($order, 'renewal_method');
+        return RenewalMethod::tryFrom((string) Json::text($order, 'renewal_method'))?->label();
+    }
 
-        return $method === null ? null : self::word(self::RENEWAL_METHOD, $method);
+    /**
+     * Which renewal replaced a renewal before its period began (HTML), as the panel's order dialog says it: its days and
+     * traffic went, its money stayed with the shop — or, the replaced renewal refunded since (`$status`, its own), came
+     * back with the refund.
+     */
+    public static function replacedBy(int $order, string $status): string
+    {
+        return 'سفارش ' . Fmt::id($order) . ($status === 'refunded' ? ' — مبلغش با بازپرداخت برگشت' : ' — مبلغش برنگشت');
+    }
+
+    /**
+     * The renewals a renewal replaced (`replaced`, its order's), as the cards and a refund's confirmation name them:
+     * «#۱۲، #۱۳».
+     *
+     * @param array<string, mixed> $order
+     * @return list<int>
+     */
+    public static function replacedOrders(array $order): array
+    {
+        return array_values(array_filter((array) ($order['replaced'] ?? []), is_int(...)));
+    }
+
+    /**
+     * An order's plan (plain text, names set apart): a renewal onto another plan says the plan it left first («A ← B»).
+     */
+    public static function planMoved(?string $was, string $plan): string
+    {
+        return ($was !== null ? Fmt::name($was) . ' ← ' : '') . Fmt::name($plan);
+    }
+
+    /**
+     * Whether the payment, just settled (approved, retried, a deposit attached, its gateway asked), paid a renewal that
+     * was not delivered — another renewal of the service came ahead of it that its checkout had not shown —: its row
+     * says so (`not_renewed`); its money in the customer's wallet, its order cancelled.
+     *
+     * @param array<string, mixed> $payment
+     */
+    public static function landedInWallet(array $payment): bool
+    {
+        return Json::on($payment, 'not_renewed');
+    }
+
+    /**
+     * Why a renewal its payment paid went to the wallet (landedInWallet()): the payment's note, the core's own words —
+     * which an answer read before the delivery wrote it may not carry yet.
+     *
+     * @param array<string, mixed> $payment
+     */
+    public static function whyInWallet(array $payment): string
+    {
+        return Json::text($payment, 'description') ?? RenewalAheadUnseenException::REASON;
     }
 
     /**
@@ -318,7 +367,7 @@ final class Sales
      */
     public static function discounts(array $order): ?string
     {
-        if (!is_numeric($order['discount_amount'] ?? null) || (float) $order['discount_amount'] <= 0) {
+        if (!is_numeric($order['discount_amount'] ?? null) || !Money::isPositive($order['discount_amount'])) {
             return null;
         }
         $lines = [];
@@ -377,17 +426,6 @@ final class Sales
         }
 
         return '<blockquote>' . implode("\n", $lines) . '</blockquote>';
-    }
-
-    /** A bar of `$part` of `$whole` used: «▰▰▰▱▱▱▱▱▱▱»; empty for no whole. */
-    public static function bar(int $part, int $whole): string
-    {
-        if ($whole <= 0) {
-            return '';
-        }
-        $filled = max(0, min(self::BAR, intdiv(max(0, $part) * self::BAR, $whole)));
-
-        return str_repeat('▰', $filled) . str_repeat('▱', self::BAR - $filled);
     }
 
     /**
@@ -462,6 +500,22 @@ final class Sales
         return [$choices, $closed];
     }
 
+    /**
+     * What is said, after its number, of an order not delivered though its payment is settled — its delivery failed, with
+     * why, or is not over yet, another process having taken it —, as the panel says it; null once delivered (or closed).
+     * `$again`: a delivery tried again.
+     *
+     * @param array<string, mixed> $order
+     */
+    public static function undelivered(array $order, bool $again = false): ?string
+    {
+        return match ($order['status'] ?? '') {
+            'failed' => ($again ? 'باز هم تحویل نشد' : 'تایید شد ولی تحویل انجام نشد') . '. ' . (Json::text($order, 'notes') ?? ''),
+            'paid', 'processing' => ($again ? 'هنوز تحویل نشده است' : 'تایید شد ولی تحویلش هنوز تمام نشده است') . '. کمی بعد دوباره نگاه کنید.',
+            default => null,
+        };
+    }
+
     /** How long until a moment the panel wrote: «۳ روز مانده», «۵ ساعت مانده» within a day, «تمام شده» once past. */
     public static function left(string $iso): string
     {
@@ -473,6 +527,12 @@ final class Sales
             $seconds < 86_400 => Fmt::number((int) ceil($seconds / 3_600)) . ' ساعت مانده',
             default => Fmt::number((int) ceil($seconds / 86_400)) . ' روز مانده',
         };
+    }
+
+    /** When the shop removes a service by itself, as the panel wrote it (`removes_at`): the moment and how long until it. */
+    public static function removal(string $iso): string
+    {
+        return Fmt::date($iso, true) . ' (' . (Fmt::moment($iso)?->isFuture() === true ? self::left($iso) : 'در نوبت حذف') . ')';
     }
 
     /**

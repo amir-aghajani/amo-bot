@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Users\Models\User;
@@ -50,5 +51,22 @@ final class BotAgentPerksTest extends BotTestCase
 
         self::assertNotEmpty($this->callbacks(0), 'the checkout, its ways to pay');
         self::assertNotContains(DiscountCodeHandler::askCallback($this->checkoutOf($this->plan, $this->server)), $this->callbacks(0));
+    }
+
+    public function testACodeTypedFromACheckoutDrawnBeforeItWasOnTakesNothingOff(): void
+    {
+        $checkout = $this->checkoutOf($this->plan, $this->server);
+        $this->send($this->tap($checkout));
+        $this->botSettings('agent_perks', ['agents_without_perks' => true]);
+
+        $this->send($this->tap(DiscountCodeHandler::askCallback($checkout)));
+        $this->send($this->message('NOWRUZ'));
+        self::assertSame([$checkout], $this->callbacks(0), 'refused, the way back to the checkout under it');
+
+        $this->send($this->tap($checkout));
+        $this->send($this->tap($this->payButton($this->plan, $this->server, $this->walletMethod())));
+        $order = Order::query()->sole();
+        self::assertSame(['100000.00', null], [$order->amount, $order->discount_code_id], 'the agent price, nothing off it');
+        self::assertSame('400000.00', $this->colleague->balance());
     }
 }

@@ -16,8 +16,8 @@ use Illuminate\Support\Carbon;
 
 /**
  * Days and traffic the owner gives running services, with a reason the customers read (Services\Grants): for the
- * services that existed when it was issued (`upto_subscription_id`) in its `audience`. It runs as one part per server
- * (`parts`); its status and end are read off its parts.
+ * services that existed when it was issued (`upto_subscription_id`) in its `audience`, each named once (GrantShare). It
+ * runs as one part per server (`parts`); its status and end are read off its parts.
  *
  * @property int $id
  * @property int $days

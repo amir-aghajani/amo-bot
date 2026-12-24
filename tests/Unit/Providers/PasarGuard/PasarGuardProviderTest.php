@@ -19,12 +19,12 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -33,6 +33,8 @@ use Tests\TestCase;
  */
 final class PasarGuardProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const KEY = 'pg_key_6f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b';
     private const MONTH = 30 * 86400;
 
@@ -101,7 +103,7 @@ final class PasarGuardProviderTest extends TestCase
         $deadline = new \DateTimeImmutable('2030-01-01 00:00:00', new \DateTimeZone('UTC'));
         $provider = $this->provider([
             self::json(201, self::user(['status' => 'active', 'expire' => '2030-01-01T00:00:00Z', 'on_hold_expire_duration' => null])),
-            self::json(201, self::user(['status' => 'active', 'on_hold_expire_duration' => null])),
+            self::json(201, self::user(['username' => 'amir_2', 'status' => 'active', 'on_hold_expire_duration' => null])),
         ]);
 
         $fixed = $provider->createClient(['3'], new ClientSpec('amir_1', expiry: Expiry::at($deadline)));
@@ -118,7 +120,7 @@ final class PasarGuardProviderTest extends TestCase
 
     public function testANoteIsCutToWhatPasarGuardKeeps(): void
     {
-        $provider = $this->provider([self::json(201, self::user()), self::json(200, self::user())]);
+        $provider = $this->provider([self::json(201, self::user()), self::json(200, self::user(['status' => 'active']))]);
 
         $provider->createClient(['3'], new ClientSpec('amir_1', comment: str_repeat('ی', 600)));
         $provider->updateClient(new ClientSpec('amir_1', comment: str_repeat('a', 501)));
@@ -644,15 +646,88 @@ final class PasarGuardProviderTest extends TestCase
     {
         $address = 'https://pg.example:8000/sub/' . self::TOKEN . '/info';
         $provider = $this->provider([self::json(200, ['users' => [self::user()], 'total' => 1])]);
-        $this->panel->refuse(new ConnectException("cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}", new Request('GET', $address)));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT . " (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}"));
 
-        try {
-            $provider->findClientByLink(self::link('https://pg.example:8000/sub/' . self::TOKEN));
-            self::fail('nothing answered');
-        } catch (ProviderException $e) {
-            self::assertStringNotContainsString(self::TOKEN, $e->getMessage());
-            self::assertStringContainsString('timed out', $e->getMessage());
+        $failure = self::failure(static fn() => $provider->findClientByLink(self::link('https://pg.example:8000/sub/' . self::TOKEN)));
+        self::assertStringNotContainsString(self::TOKEN, $failure->getMessage());
+        self::assertStringContainsString('timed out', $failure->getMessage());
+    }
+
+    /** Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('amir_1'))],
+            'update' => [[], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'rotate' => [[], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch off' => [[], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'switch on' => [[self::user(['status' => 'disabled'])], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', true)],
+            'delete' => [[], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
         }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such user", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $denied = self::json(403, ['detail' => 'Permission denied: groups.read']);
+        $active = self::json(200, self::user(['status' => 'active']));
+        $reads = [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the status' => [[], static fn(ProviderInterface $p) => $p->status()],
+            'the groups' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'the groups\' simple list' => [[$denied], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'a user' => [[], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'every user' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'a link\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://pg.example:8000/sub/' . self::TOKEN))],
+            'a config\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('trojan://Tr0jan-Pass-1@pg.example:443'))],
+            'the configs\' user' => [[], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+            'the configs' => [[$active], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+        ];
+        foreach ($reads as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider($before);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** Bytes and seconds as they are, at the smallest and the largest a plan has: a byte left is never the 0 of no limit. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * 1024 ** 3), 1_000_000 * 1024 ** 3] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $user = self::json(200, self::user(['data_limit' => $bytes, 'on_hold_expire_duration' => $seconds]));
+                $provider = $this->provider([$user, $user]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds));
+
+                foreach ([$provider->createClient(['3'], $spec), $provider->updateClient($spec)] as $write => $client) {
+                    self::assertSame([$bytes, $seconds, 0], [$this->panel->params($write)['data_limit'], $this->panel->params($write)['on_hold_expire_duration'], $this->panel->params($write)['expire']]);
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
+        }
+    }
+
+    public function testOnlineIsTrafficSeenInTheLastTwoMinutes(): void
+    {
+        foreach ([[120, true], [121, false]] as [$ago, $online]) {
+            $provider = $this->provider([self::json(200, self::user(['online_at' => Carbon::now()->subSeconds($ago)->toIso8601ZuluString()]))]);
+
+            self::assertSame($online, $provider->findClient('amir_1', presence: true)?->online, "{$ago} seconds ago");
+        }
+        self::assertFalse($this->provider([self::json(200, self::user())])->findClient('amir_1', presence: true)?->online, 'never seen');
     }
 
     public function testSwitchingOffIsOnePutAndSwitchingOnKeepsATermThatNeverStarted(): void
@@ -702,12 +777,11 @@ final class PasarGuardProviderTest extends TestCase
 
     /**
      * Before 5.1 PasarGuard's reset makes every user but an expired or switched-off one active (crud.reset_user_data_usage:
-     * `status not in [expired, disabled]`), so one on hold would run with no end at all: it goes back on hold with its
-     * term. From 5.1 the reset makes only a limited user active, and nothing more is sent.
+     * `status not in [expired, disabled]`), so one on hold would run with no end at all: the update the shop sends right
+     * after (ProvisioningService::applyTerms()) puts its term back. The reset itself is one call, whatever it left.
      */
     public function testAResetIsOnePostTheTermIsSentAfter(): void
     {
-        // A panel before 5.1 makes an on-hold user active on a reset; the update that follows it puts the term back.
         $provider = $this->provider([self::json(200, self::user(['status' => 'active', 'used_traffic' => 0]))]);
 
         $provider->resetClientTraffic('amir_1');
@@ -924,6 +998,29 @@ final class PasarGuardProviderTest extends TestCase
 
         self::assertSame('/api/users', $this->panel->request(0)->getUri()->getPath());
         self::assertSame('limit=1', $this->panel->request(0)->getUri()->getQuery());
+    }
+
+    /**
+     * A success that names no user — an empty body, something in front of the panel — is no client: read as one, it would
+     * be without a name, a limit or an end, which the sync would write onto the service.
+     */
+    public function testAnAnswerWithoutTheUserIsNoClient(): void
+    {
+        $cases = [
+            'read' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'another user' => [[self::json(200, self::user(['username' => 'sara_2']))], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'configs' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->configsOf('amir_1'), false],
+            'created' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->createClient(['3'], new ClientSpec('amir_1')), true],
+            'revoked' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->rotateClientCredentials('amir_1'), true],
+        ];
+        foreach ($cases as $case => [$answers, $call, $done]) {
+            try {
+                $call($this->provider($answers));
+                self::fail("{$case}: no user was answered");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($done, $e->mayHaveBeenDone(), "{$case}: a write may have gone through; a read changed nothing");
+            }
+        }
     }
 
     /**

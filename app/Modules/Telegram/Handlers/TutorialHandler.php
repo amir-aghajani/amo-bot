@@ -17,13 +17,15 @@ use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Tutorials\Models\TutorialGuide;
 use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Tutorials\Services\TutorialSender;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * «📚 آموزش», each shop's own (BelongsToBot):
  *   menu:tutorial[:{page}]      → home(): the shop's intro (BotText::Tutorial) with a button per device customers see —
  *                                 switched on, with a guide switched on —, two a row in the shop's order; with none, the
  *                                 intro alone, as before devices were
+ *   tut:f                       → the same as a new message, under the one tapped: the service screen's «📚 آموزش اتصال»
+ *                                 (offered(): while the menu has «📚 آموزش» and a device customers see), the service
+ *                                 staying where it is; tapped once no device is left, the popup of a button gone
  *   tut:p:{device}[:{page}]     → the device: its name and note, a button per guide switched on (⭐ for a featured one)
  *                                 and «⬅️ بازگشت» to the devices
  *   tut:g:{device}:{guide}      → «⏳ در حال فرستادن آموزش…», then the guide as TutorialSender sends it — its media, then
@@ -37,6 +39,7 @@ final class TutorialHandler implements Handler
 {
     public const PREFIX = 'tut:';
 
+    private const FRESH = 'f';
     private const PLATFORM = 'p';
     private const GUIDE = 'g';
 
@@ -56,6 +59,22 @@ final class TutorialHandler implements Handler
         return $page > 1 ? CallbackData::build(MainMenu::TUTORIAL, $page) : MainMenu::TUTORIAL;
     }
 
+    /** The devices as a new message, under the one tapped (the service screen's «📚 آموزش اتصال»). */
+    public static function freshCallback(): string
+    {
+        return self::PREFIX . self::FRESH;
+    }
+
+    /**
+     * What the service screen's «📚 آموزش اتصال» waits on: the shop's menu laid out with «📚 آموزش» (a shop that took it
+     * off its menu keeps its devices off that screen too) and a device customers see (TutorialPlatform::visible()). The
+     * layout is the settings the update has read already; then one query and no rows, as that screen is drawn often.
+     */
+    public function offered(): bool
+    {
+        return in_array('tutorial', array_column($this->menu->layout()->buttons(), 'action'), true) && TutorialPlatform::visible()->exists();
+    }
+
     /** A device's guides, at that page. */
     public static function platformCallback(int $platformId, int $page = 1): string
     {
@@ -72,6 +91,7 @@ final class TutorialHandler implements Handler
     {
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
         match ($args[0] ?? '') {
+            self::FRESH => $this->home($ctx, fresh: true),
             self::PLATFORM => $this->platform($ctx, (int) ($args[1] ?? 0), (int) ($args[2] ?? 1)),
             self::GUIDE => $this->guide($ctx, (int) ($args[1] ?? 0), (int) ($args[2] ?? 0)),
             default => $this->home($ctx),
@@ -80,13 +100,15 @@ final class TutorialHandler implements Handler
 
     /**
      * The intro and a button per device customers see, paged past one keyboard's worth (Buttons::LIST_PAGE); a device's
-     * premium emoji is its button's icon (PremiumText, as a plan category's).
+     * premium emoji is its button's icon (PremiumText, as a plan category's). In place of the tapped message — or,
+     * `$fresh`, as a new message under it (MainMenu::screen()); its pages and «⬅️ بازگشت» then work in that message. No
+     * device left by then, the service screen's button finds the tutorial gone: the popup alone, nothing sent.
      */
-    public function home(Context $ctx, int $page = 1): void
+    public function home(Context $ctx, int $page = 1, bool $fresh = false): void
     {
-        $platforms = self::shown();
+        $platforms = array_values(TutorialPlatform::visible()->get()->all());
         if ($platforms === []) {
-            $this->menu->screen($ctx, $this->texts->get(BotText::Tutorial));
+            $fresh ? $this->gone($ctx) : $this->menu->screen($ctx, $this->texts->get(BotText::Tutorial));
 
             return;
         }
@@ -95,7 +117,7 @@ final class TutorialHandler implements Handler
         $buttons = array_map(static fn(TutorialPlatform $platform): array => InlineKeyboard::callback(PremiumText::name($platform->name, $platform->emoji_id)->text, self::platformCallback($platform->id)), $shown);
         $keyboard = InlineKeyboard::make()->grid($buttons, 2);
         $text = $this->buttons->paged($keyboard, $this->texts->get(BotText::Tutorial), $page, $pages, self::listCallback(...));
-        $this->menu->screen($ctx, $text, $keyboard);
+        $this->menu->screen($ctx, $text, $keyboard, fresh: $fresh);
     }
 
     /** `tut:p:{device}[:{page}]`: the device's screen, in place of the tapped message; one customers no longer see, the devices. */
@@ -151,16 +173,6 @@ final class TutorialHandler implements Handler
     private function gone(Context $ctx): void
     {
         $ctx->answer($this->texts->get(BotText::TutorialGone), alert: true);
-    }
-
-    /**
-     * The devices customers see: switched on, with a guide switched on, in the shop's order.
-     *
-     * @return list<TutorialPlatform>
-     */
-    private static function shown(): array
-    {
-        return array_values(TutorialPlatform::active()->whereHas('guides', static fn(Builder $guides): Builder => $guides->where('is_active', true))->get()->all());
     }
 
     /**

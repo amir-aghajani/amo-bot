@@ -23,8 +23,8 @@ final class Money
     public const AMOUNT_MAX = 1_000_000_000;
 
     /**
-     * "12.5" → "12.50", the form for storage and bcmath. Persian digits allowed; a third decimal rounds half up. Text
-     * that is no number is a programming error, not something to guess at.
+     * "12.5" → "12.50", the form for storage and bcmath. Persian digits and thousands set apart allowed; a third decimal
+     * rounds half up. Text that is no number («۱٬۵» too) is a programming error, not something to guess at.
      *
      * @return numeric-string
      */
@@ -35,8 +35,22 @@ final class Money
             is_float($amount) => number_format($amount, self::SCALE, '.', ''),
             default => (string) $amount,
         };
+        if (preg_match('/^-?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?\z/', $text) === 1) {
+            $text = str_replace(',', '', $text);
+        }
 
         return bcadd($text, str_starts_with($text, '-') ? '-0.005' : '0.005', self::SCALE);
+    }
+
+    /**
+     * Whether kept text is a decimal as a row keeps an amount in another currency — Latin digits, and a fraction maybe —:
+     * no sign, exponent, separator or space, so bcmath takes it as it is.
+     *
+     * @phpstan-assert-if-true numeric-string $text
+     */
+    public static function isDecimal(string $text): bool
+    {
+        return preg_match('/^[0-9]+(?:\.[0-9]+)?\z/', $text) === 1;
     }
 
     /** @return numeric-string */

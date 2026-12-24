@@ -24,11 +24,12 @@ use App\Modules\Telegram\Admin\Ui\Words;
 /**
  * One customer on a payment method's allow list or block list (PaymentMethodUsersScreen's row): who, which list and what
  * it does, why (`note`), and who put them there and when; their page (CustomerScreen), and «🗑 برداشتن از لیست» — asked
- * first: the method's own rules hold for them again (DELETE /payment-methods/{id}/users/{user}) —, never on the seat's own
- * row (nobody rules themselves) nor, but for the owner, on a Telegram account linked as the owner (ownersFor()). Read back by the list's search for their number, as the panel has no route for one row;
- * one no longer on either list goes back to the list. The way off names the list it was drawn on, and only takes them
- * off that one (`?rule=`): moved to the other meanwhile (another admin), or pressed on a window from before it named it,
- * nothing is taken off and their row shows as it now is (a block never lifted unseen).
+ * first: the method's own rules hold for them again (DELETE /payment-methods/{id}/users/{user}) —, never on the seat's
+ * own row (nobody rules themselves) nor, but for the owner, on a Telegram account linked as the owner (ownersFor()).
+ * Read back by the list's search for their number, as the panel has no route for one row; one no longer on either list
+ * goes back to the list. The way off names the list it was drawn on, and only takes them off that one (`?rule=`): moved
+ * to the other meanwhile (another admin), or pressed on a window from before it named it, nothing is taken off and their
+ * row shows as it now is (a block never lifted unseen).
  *
  * Opened with the method's id and the customer's. Actions: `del` (method, customer, list: asks), `gone` (method,
  * customer, list: taken off).
@@ -36,6 +37,9 @@ use App\Modules\Telegram\Admin\Ui\Words;
 final class PaymentMethodUserScreen extends BaseScreen
 {
     public const ID = 'pmr';
+
+    /** The method and the customer. */
+    protected const NAMED = 2;
 
     public function __construct(private readonly OwnerLinks $owners) {}
 
@@ -119,9 +123,9 @@ final class PaymentMethodUserScreen extends BaseScreen
                     'از ' . $list . ' برداشته شود؟',
                     Button::to(Words::yes('برداشته شود', '🗑'), self::ID, 'gone', $methodId, $userId, $rule),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $methodId, $userId),
-                    Fmt::e($name . ' از ' . $list . ' «' . (string) ($method['label'] ?? '') . '» برداشته می‌شود و از این پس مثل بقیه مشتری‌هاست: ')
+                    Fmt::e($name . ' از ' . $list . ' «' . (string) ($method['label'] ?? '') . '» برداشته می‌شود و از این به بعد مثل بقیه مشتری‌هاست: ')
                     . Fmt::e($rule === 'allow'
-                        ? 'این روش فقط وقتی روشن است و حسابش به اندازه حداقل عمر حساب قدیمی است به او نشان داده می‌شود.'
+                        ? 'این روش فقط وقتی به او نشان داده می‌شود که روشن باشد و حسابش به «حداقل عمر حساب» رسیده باشد.'
                         : 'دوباره می‌تواند با این روش پرداخت کند و رسیدش مثل بقیه بررسی می‌شود.'),
                     danger: true,
                 );
@@ -158,7 +162,7 @@ final class PaymentMethodUserScreen extends BaseScreen
         $user = Json::part($row, 'user');
         $userId = Customer::int($user, 'id');
         $rule = self::rule($row);
-        $handle = Customer::text($user, 'username');
+        $handle = Json::text($user, 'username');
         $telegram = is_int($user['telegram_id'] ?? null) ? $user['telegram_id'] : null;
         $by = Json::text($row, 'created_by');
 

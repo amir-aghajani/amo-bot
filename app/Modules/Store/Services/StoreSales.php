@@ -15,8 +15,10 @@ use Illuminate\Database\Eloquent\Builder;
  * the soonest to end first and those without an end last — none for a customer who goes without the customers' perks
  * (Perks), whom no sale reaches. What each takes off a plan for its reader is already in the plan's own price
  * (StoreCatalog). A sale's `plan_ids` are the plans on sale now (Plan::active(): switched on, not kept from sale by the
- * owner) it holds for — those it names and those filed under the categories it names (`category_ids`) —, null for
- * every plan and empty when none of them is on sale, so a website reading the plans alone reads them right.
+ * owner) it holds for — those it names and those filed under the categories it names (`category_ids`) —, null for every
+ * plan and empty when none of them is on sale, so a website reading the plans alone reads them right. A plan only
+ * renewed («در تمدید» alone) stays among them: a sale takes renewals too (DiscountScope::takesKind(), its
+ * `order_types`), and that plan's renewals are on sale.
  */
 final class StoreSales
 {

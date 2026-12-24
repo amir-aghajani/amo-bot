@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Database\ChangeFeed;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Models\GiftOffer;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
@@ -15,6 +17,7 @@ use App\Modules\Telegram\Update\Update;
 use Illuminate\Database\Events\QueryExecuted;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\GiftRows;
 
 /**
  * What an update costs the bot, in queries and in calls to Telegram — a budget for each screen a customer meets most.
@@ -28,6 +31,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class BotQueryBudgetTest extends BotTestCase
 {
+    use GiftRows;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -81,18 +86,22 @@ final class BotQueryBudgetTest extends BotTestCase
 
         $budgets = [
             // Each price less the customer's largest automatic discount: the shop's running sales and its loyalty tiers
-            // (what the customer spent too, once it has one), read once for the list.
-            MainMenu::PLANS => 12,
-            PurchaseHandler::planCallback($plan->id) => 12,
+            // (what the customer spent too, once it has one), read once for the list — and the gift offers that run, once too
+            // («هدیه همراه خرید»; while none does, nothing else of them is read).
+            MainMenu::PLANS => 13,
+            PurchaseHandler::planCallback($plan->id) => 13,
             MainMenu::SUBSCRIPTIONS => 6,
-            // The panel asked as the screen opens, the row synced.
-            SubscriptionHandler::serviceCallback($service->id) => 11,
-            // And the shop's loyalty tiers — what the customer spent too, once it has one.
-            MainMenu::WALLET => 7,
+            // The panel asked as the screen opens, the row synced — and whether the shop has a device customers see,
+            // for «📚 آموزش اتصال» (one exists query, no rows) —, and whether a gift for renewing early runs now
+            // (EarlyRenewalGifts: one query, and nothing else while none does).
+            SubscriptionHandler::serviceCallback($service->id) => 13,
+            // And the shop's loyalty tiers — what the customer spent too, once it has one —, and how many of their services
+            // the wallet pays as they are used («پرداخت به ازای مصرف»).
+            MainMenu::WALLET => 8,
             MainMenu::HOME => 4,
             // Last: the chat waits at the checkout from here, and leaving it is a write — and its price less the automatic
-            // discount (the sales, the tiers), «🏷 کد تخفیف دارم» offered while the shop has a code.
-            PurchaseHandler::serverCallback($plan->id, $germany->id) => 14,
+            // discount (the sales, the tiers), the gift offers that run, «🏷 کد تخفیف دارم» offered while the shop has a code.
+            PurchaseHandler::serverCallback($plan->id, $germany->id) => 15,
         ];
         $few = [];
         foreach ($budgets as $tap => $budget) {
@@ -116,6 +125,26 @@ final class BotQueryBudgetTest extends BotTestCase
         }
     }
 
+    public function testAPageOfPlansReadsItsGiftsOnceHoweverManyPlansAndOffers(): void
+    {
+        $germany = $this->sellingServer('آلمان');
+        $this->plan(on: [$germany]);
+        $this->customer();
+        $offer = fn(string $name): GiftOffer => $this->giftOfferRow($name, [['kind' => GiftKind::Days, 'amount' => '5'], ['kind' => GiftKind::Wallet, 'amount' => '20000']], ['first_purchase_only' => true, 'max_uses' => 9]);
+        $offer('یک');
+        [$few] = $this->cost($this->tap(MainMenu::PLANS));
+
+        $holland = $this->sellingServer('هلند');
+        foreach (range(2, 7) as $n) {
+            $this->plan(['name' => "پلن {$n}"], [$germany, $holland]);
+            $offer("پیشنهاد {$n}");
+        }
+        [$many] = $this->cost($this->tap(MainMenu::PLANS));
+
+        self::assertStringEndsWith('🎁', $this->inlineKeyboard(0)[6][0]['text']);
+        self::assertLessThanOrEqual(count($few), count($many), self::listed($many));
+    }
+
     public function testAPurchaseFromTheWalletStaysWithinItsBudget(): void
     {
         $this->withoutQr();
@@ -131,8 +160,18 @@ final class BotQueryBudgetTest extends BotTestCase
         // service written in another, each commit's areas counted in one statement, the outcome in place of the checkout —
         // and the shop's loyalty tiers, for one the delivery may have reached (cashback, switched off, reads nothing); the
         // price less the customer's automatic discount, judged again as it is paid (the running sales, the tiers); the
-        // order row locked first, against the deadlock with a cancel (PaymentService::createForOrder()).
-        self::assertLessThanOrEqual(55, count($queries), self::listed($queries));
+        // order row locked first, against the deadlock with a cancel (PaymentService::createForOrder()); and one read of
+        // what the customer's «پرداخت به ازای مصرف» services owe, charged before the wallet pays (UnpaidUsage); the gift
+        // offers that run as the order is made, and the gifts it was promised as it is delivered and as its message says
+        // them: one read each (none here); and the place the order takes among the customer's as it is paid, read and moved
+        // on under their lock, so of several paid at once one is their first purchase (OrderService::markPaid()); and the
+        // client written down on the order before the panel is asked for it (KeptClients), what an earlier try wrote there read
+        // first (ProvisioningService::keptNow()); and as its delivery is claimed,
+        // whose it is now (an account merged since: Order::belongsNow()) and the payment that paid it, for what a referral
+        // earns of it (OrderService::carryOutEarning()); and whose it is once more as its service is written, the panel asked
+        // in between; and the checkout's open order looked for before its transaction, to be locked ahead of the customer's row
+        // as every settlement takes the two (OrderService::openLocked()).
+        self::assertLessThanOrEqual(67, count($queries), self::listed($queries));
         self::assertSame(['deleteMessage', 'sendMessage', 'answerCallbackQuery'], $calls);
     }
 

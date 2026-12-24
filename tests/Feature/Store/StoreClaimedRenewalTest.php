@@ -9,6 +9,7 @@ use App\Modules\Orders\Exceptions\RequestKeyReusedException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\DTO\GiftPromise;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerCheckout;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -75,7 +76,13 @@ final class StoreClaimedRenewalTest extends HttpTestCase
             'duration_days' => 30,
             'duration_hours' => 720,
             'devices' => 1,
+            'billing' => 'term',
+            'gb_price' => null,
             'category_id' => null,
+            'current' => false,
+            'priced' => [],
+            'gifts' => [],
+            'gifts_key' => GiftPromise::none()->key(),
         ], $plans[0]);
 
         $this->sale('حراج', 10);
@@ -99,6 +106,8 @@ final class StoreClaimedRenewalTest extends HttpTestCase
 
     public function testAServiceWithItsPlanListsItAloneAndOneThatMayNotBeRenewedNone(): void
     {
+        // Plans may not change on renewal here («تغییر پلن در تمدید» off): a service with its plan renews on it alone.
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
         $own = $this->subscription($this->ali, $this->quarterly, $this->server, 'ali_1');
         $test = $this->subscription($this->ali, $this->monthly, $this->server, 'test_1', ['plan_id' => null, 'is_test' => true]);
         $off = $this->claimedSubscription($this->ali, $this->server, 'friend_8', ['status' => SubscriptionStatus::Disabled]);
@@ -126,6 +135,8 @@ final class StoreClaimedRenewalTest extends HttpTestCase
         $picked = $this->decode($this->preview($this->claimed, $this->quarterly->id))['renewal'];
         self::assertSame([$this->quarterly->id, '300000.00'], [$picked['plan']['id'], $picked['price']]);
 
+        // Plans may not change on renewal here («تغییر پلن در تمدید» off): a service with its plan renews on it alone.
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
         $own = $this->mirrored($this->subscription($this->ali, $this->monthly, $this->server, 'ali_1'));
         $another = $this->preview($own, $this->quarterly->id);
         $this->assertRefusedUnder('plan_id', CustomerCheckout::PLAN_NOT_OFFERED, $another, message: 'its own plan: another one named is refused, never quietly swapped for it');
@@ -151,7 +162,7 @@ final class StoreClaimedRenewalTest extends HttpTestCase
         self::assertSame('700000.00', $this->ali->balance());
 
         self::assertSame($this->quarterly->id, $this->decode($this->preview($this->claimed))['renewal']['plan']['id'], 'its next renewal is on it, nothing to pick');
-        self::assertSame([$this->quarterly->id], array_column($this->plans($this->claimed), 'id'));
+        self::assertSame([$this->quarterly->id, $this->monthly->id], array_column($this->plans($this->claimed), 'id'), 'its own plan first, then another of its server it may move to');
     }
 
     public function testARenewalMadeAgainIsAnsweredByItsOrderOnThePlanItPicked(): void
@@ -174,6 +185,8 @@ final class StoreClaimedRenewalTest extends HttpTestCase
 
     public function testATabDrawnBeforeItsFirstRenewalCannotRenewItAgainOnAnotherPlan(): void
     {
+        // Plans may not change on renewal here («تغییر پلن در تمدید» off): a service with its plan renews on it alone.
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
         // Two tabs list its choices. The first renews it from the wallet on the quarterly plan, which is its plan now.
         $first = $this->renewing($this->walletMethod(), $this->quarterly->id, 'tab-1');
         self::assertSame(200, $first->getStatusCode(), (string) $first->getBody());

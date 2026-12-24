@@ -78,7 +78,7 @@ final class GroupsScreen extends BaseScreen
     {
         $prompt = (new Prompt('نام گروه', $screen, $action, $args, self::NAME_HINT))
             ->example('VIP')
-            ->limits('تا ' . Persian::number(CustomerGroups::NAME_MAX) . ' نویسه');
+            ->limits('تا ' . Persian::number(CustomerGroups::NAME_MAX) . ' کاراکتر');
 
         return $now === null || $now === '' ? $prompt : $prompt->current($now);
     }
@@ -98,7 +98,7 @@ final class GroupsScreen extends BaseScreen
         $view->row(Button::to(Words::add('گروه'), self::ID, 'add', 'new')->success());
 
         return $view->pager($page, $pages, self::ID, 'page')
-            ->help('مشتری‌ها را برای خودتان دسته کنید — ' . Fmt::ltr('VIP') . '، همکاران، یک کمپین —؛ پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . self::partner($admin) . "\n" . Icons::REFERRALS . ' «' . self::REFERRALS . '»: ' . self::REFERRALS_HINT)
+            ->help('مشتری‌ها را برای خودتان دسته‌بندی کنید: ' . Fmt::ltr('VIP') . '، همکاران یا یک کمپین. پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری را از صفحه خودش، «' . Icons::GROUPS . ' گروه‌ها»، در گروه بگذارید.' . "\n" . Icons::AGENTS . ' گروه «همکار»: ' . self::partner($admin) . "\n" . Icons::REFERRALS . ' «' . self::REFERRALS . '»: ' . self::REFERRALS_HINT)
             ->back(CatalogFmt::HUB)
             ->refresh(self::ID);
     }
@@ -166,7 +166,7 @@ final class GroupsScreen extends BaseScreen
             throw ApiRefusal::typed('name', Validation::tooLong('نام گروه', CustomerGroups::NAME_MAX));
         }
         foreach (Customer::groups($admin) as $group) {
-            if (mb_strtolower(Customer::text($group, 'name') ?? '') === mb_strtolower($name)) {
+            if (mb_strtolower(Json::text($group, 'name') ?? '') === mb_strtolower($name)) {
                 throw ApiRefusal::typed('name', CustomerGroups::TAKEN);
             }
         }
@@ -181,12 +181,12 @@ final class GroupsScreen extends BaseScreen
      */
     public static function label(array $group, string $mark = ''): string
     {
-        $name = Customer::text($group, 'name') ?? '';
+        $name = Json::text($group, 'name') ?? '';
         $marks = array_filter([
             Json::on($group, 'agent_pricing') ? [Icons::AGENTS, 'همکار'] : null,
             Json::on($group, 'with_referrals') ? [Icons::REFERRALS, 'با زیرمجموعه‌ها'] : null,
         ]);
-        $members = ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر';
+        $members = ' · ' . Fmt::number(Customer::members($group)) . ' نفر';
         $tail = $members . implode('', array_map(static fn(array $flag): string => ' · ' . $flag[0] . ' ' . $flag[1], $marks));
         if (mb_strlen($mark . $name . $tail) > Button::LABEL_MOST) {
             $tail = $members . implode('', array_map(static fn(array $flag): string => ' · ' . $flag[0], $marks));

@@ -46,11 +46,11 @@ final class AqayePardakhtGateway implements OnlineGateway
     private const TRANSACTION = '/^[A-Za-z0-9]{3,64}$/D';
 
     /** verify's words: paid now, verified before, not paid. */
-    private const PAID = ['1', '2'];
-    private const NOT_PAID = '0';
+    private const PAID = [1, 2];
+    private const NOT_PAID = 0;
 
     /** verify's: the amount is not the transaction's. */
-    private const OTHER_AMOUNT = '-10';
+    private const OTHER_AMOUNT = -10;
 
     public function __construct(
         private readonly string $pin,
@@ -111,7 +111,9 @@ final class AqayePardakhtGateway implements OnlineGateway
         }
 
         [$status, $answer] = $this->call('/verify', ['amount' => $amount, 'transid' => $id]);
-        $code = self::code($answer);
+        // Its word comes under an error status too (422); a server's error is none, whatever its body says, nor is a code
+        // without the `status` each of its answers has beside it (another site's `{"code": 1}`).
+        $code = $status >= 500 || !in_array($answer['status'] ?? null, ['success', 'error'], true) ? null : GatewayHttp::code($answer['code'] ?? null);
 
         return match (true) {
             in_array($code, self::PAID, true) => OnlineVerdict::paid($id),
@@ -141,36 +143,24 @@ final class AqayePardakhtGateway implements OnlineGateway
     }
 
     /**
-     * Its answer's code ("1", "-6"…) as a string — it writes them as strings, a number read the same —; null for none.
-     *
-     * @param array<string, mixed> $answer
-     */
-    private static function code(array $answer): ?string
-    {
-        $code = $answer['code'] ?? null;
-
-        return is_string($code) || is_int($code) ? (string) $code : null;
-    }
-
-    /**
      * A log line of what AqayePardakht said: the HTTP status, its code, and what the code means for the merchant.
      *
      * @param array<string, mixed> $answer
      */
     private static function refusal(string $what, int $status, array $answer): string
     {
-        $code = self::code($answer);
+        $code = GatewayHttp::code($answer['code'] ?? null);
         $meaning = match ($code) {
-            '-5' => ' — an amount out of its bounds (1,000 to 400,000,000 Toman)',
-            '-6' => ' — the pin is wrong: set the one AqayePardakht\'s panel shows in the payment method',
-            '-8' => ' — AqayePardakht knows no such transaction',
-            '-9' => ' — the pin is not the transaction\'s gateway\'s: was it changed to another gateway\'s?',
-            '-10' => ' — another amount than the transaction was created for',
-            '-11' => ' — the gateway is not approved yet, or switched off, at AqayePardakht',
-            '-12' => ' — AqayePardakht takes no request for this merchant just now',
-            '-14' => ' — the gateway is in use on another site',
-            '-15' => ' — the shop\'s address (APP_URL) is not on the domain the gateway is verified for at AqayePardakht',
-            '-16' => ' — no referrer, or another one than the gateway\'s domain',
+            -5 => ' — an amount out of its bounds (1,000 to 400,000,000 Toman)',
+            -6 => ' — the pin is wrong: set the one AqayePardakht\'s panel shows in the payment method',
+            -8 => ' — AqayePardakht knows no such transaction',
+            -9 => ' — the pin is not the transaction\'s gateway\'s: was it changed to another gateway\'s?',
+            -10 => ' — another amount than the transaction was created for',
+            -11 => ' — the gateway is not approved yet, or switched off, at AqayePardakht',
+            -12 => ' — AqayePardakht takes no request for this merchant just now',
+            -14 => ' — the gateway is in use on another site',
+            -15 => ' — the shop\'s address (APP_URL) is not on the domain the gateway is verified for at AqayePardakht',
+            -16 => ' — no referrer, or another one than the gateway\'s domain',
             default => '',
         };
 

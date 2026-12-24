@@ -26,6 +26,7 @@ final class SalesScreens
         SubscriptionsScreen::ID => SubscriptionsScreen::class,
         SubscriptionScreen::ID => SubscriptionScreen::class,
         SubscriptionFilters::ID => SubscriptionFilters::class,
+        UsageChargesScreen::ID => UsageChargesScreen::class,
         ExtendScreen::ID => ExtendScreen::class,
         MoveScreen::ID => MoveScreen::class,
         AgentAccountScreen::ID => AgentAccountScreen::class,

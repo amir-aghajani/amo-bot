@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { toastFailure } from '@/lib/failure'
 import { saveFile } from '@/lib/save-file'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /**
  * How long a backup's request waits for its answer: a large file made and downloaded, uploaded to be checked, or
@@ -17,9 +18,11 @@ interface BackupFile {
 
 /**
  * Saves a backup file the API serves (one made now, a state kept from before a restore), fetched with the panel's
- * session, by the name the server gives it; a failure is a toast. `saving(path)` is whether that file is being fetched.
+ * session, by the name the server gives it; a failure is a toast. `saving(path)` is whether that file is being fetched;
+ * a second press meanwhile asks for nothing more — a double click makes one backup.
  */
 export function useSaveBackup() {
+  const { press } = usePressHold()
   const save = useMutation({
     mutationFn: async ({ path, fallback }: BackupFile) => {
       const file = await api.download(path, { timeoutMs: BACKUP_TIMEOUT_MS })
@@ -30,7 +33,7 @@ export function useSaveBackup() {
   })
 
   return {
-    save: (file: BackupFile) => save.mutate(file),
+    save: (file: BackupFile) => press(() => save.mutate(file)),
     busy: save.isPending,
     saving: (path: string) => save.isPending && save.variables?.path === path,
   }

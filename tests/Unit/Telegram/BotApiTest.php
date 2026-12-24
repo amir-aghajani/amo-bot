@@ -119,6 +119,26 @@ final class BotApiTest extends TestCase
         self::assertSame([], $sleeper->seconds, 'the caller decides what a long wait means');
     }
 
+    /** The longest wait slept through is MAX_FLOOD_WAIT, once a call: a second flood, or a second longer, is the caller's. */
+    public function testAFloodWaitIsSleptThroughUpToItsMostAndOnceACall(): void
+    {
+        $sleeper = new RecordingSleeper();
+        $this->telegram->raw(FakeTelegram::flood(BotApi::MAX_FLOOD_WAIT));
+        $this->telegram->raw(FakeTelegram::flood(1));
+        $this->telegram->raw(FakeTelegram::flood(BotApi::MAX_FLOOD_WAIT + 1));
+
+        foreach ([1 => 2, BotApi::MAX_FLOOD_WAIT + 1 => 3] as $wait => $calls) {
+            try {
+                $this->telegram->api($sleeper)->sendMessage(42, 'hi');
+                self::fail('expected exception');
+            } catch (TelegramApiException $e) {
+                self::assertSame([Refusal::FloodWait, $wait], [$e->refusal(), $e->retryAfter()]);
+            }
+            self::assertCount($calls, $this->telegram->calls());
+        }
+        self::assertSame([BotApi::MAX_FLOOD_WAIT], $sleeper->seconds);
+    }
+
     /** @param \Closure(BotApi): mixed $call */
     #[DataProvider('callsThatFailOnTheWay')]
     public function testATransportFailureIsTelegramOutOfReachAndNeverCarriesTheToken(string $failing, \Closure $call): void
@@ -228,6 +248,10 @@ final class BotApiTest extends TestCase
         $this->telegram->reply(['file_id' => 'f2', 'file_path' => 'documents/2.jpg', 'file_size' => 2048]);
         self::assertNull($this->telegram->api()->fileBytes('f2', 1024), 'past the caller\'s, by the size Telegram knows');
         self::assertSame(['getFile', 'getFile'], $this->telegram->calls(), 'neither downloaded');
+
+        $this->telegram->reply(['file_id' => 'f3', 'file_path' => 'documents/3.jpg']);
+        $this->telegram->raw(new Response(200, ['Content-Length' => '2048'], str_repeat('x', 2048)));
+        self::assertNull($this->telegram->api()->fileBytes('f3', 1024), 'its size unknown to Telegram: past it by the download\'s own headers');
     }
 
     /**

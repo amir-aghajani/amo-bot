@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Bot\Keyboards;
 
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
-use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -14,6 +13,8 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Texts\PremiumText;
+use App\Support\Text;
 
 /**
  * One button of a keyboard (the panel's button dialog), found by the bot's button it stands for — each is on a keyboard
@@ -25,10 +26,15 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * Opened with: the keyboard's name and the button's action. Actions (those two first): `mv` (r|l|u|d, its row and place
  * from 1 as drawn: moved only from there), `lb` (asks), `lbd` (its default text), `st` (pick), `sts` (style, `_` the
  * default), `ic` (asks), `icx`, `ac` (pick), `acs` (action), `del` (asks), `deld`.
+ *
+ * @phpstan-import-type KeyboardData from KeyboardScreen
  */
 final class KeyboardButtonScreen extends BaseScreen
 {
     public const ID = 'kbb';
+
+    /** The keyboard and the button. */
+    protected const NAMED = 2;
 
     /** Telegram's colours (the panel's styles): their name, the colour in words and its mark. */
     public const STYLES = ['primary' => ['اصلی', 'آبی', '🔵'], 'success' => ['موفقیت', 'سبز', '🟢'], 'danger' => ['خطر', 'قرمز', '🔴']];
@@ -37,21 +43,20 @@ final class KeyboardButtonScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        $data = KeyboardScreen::read($admin, $args[0] ?? '');
-        $at = $data === null ? null : self::find($data['keyboard']['rows'], $args[1] ?? '');
+        $found = self::located($admin, $args);
 
-        return $data === null || $at === null ? $admin->open(KeyboardScreen::ID, 'show', [$args[0] ?? '']) : $this->view($data, $at);
+        return $found === null ? $admin->open(KeyboardScreen::ID, 'show', [$args[0] ?? '']) : $this->view(...$found);
     }
 
     public function act(Admin $admin, string $action, array $args): View
     {
         $name = $args[0] ?? '';
         $key = $args[1] ?? '';
-        $data = KeyboardScreen::read($admin, $name);
-        $at = $data === null ? null : self::find($data['keyboard']['rows'], $key);
-        if ($data === null || $at === null) {
+        $found = self::located($admin, $args);
+        if ($found === null) {
             return $admin->open(KeyboardScreen::ID, 'show', [$name]);
         }
+        [$data, $at] = $found;
         [$r, $i] = $at;
         $rows = $data['keyboard']['rows'];
         $button = $rows[$r][$i];
@@ -68,7 +73,7 @@ final class KeyboardButtonScreen extends BaseScreen
             case 'lb':
                 $prompt = (new Prompt('متن دکمه', self::ID, 'lb', [$name, $key], "همان چیزی که مشتری روی دکمه می‌بیند؛ ایموجی هم می‌شود.\nایموجی پرمیوم در متن، آیکون دکمه می‌شود.", anyText: true))
                     ->current((string) ($button['label'] ?? ''))
-                    ->limits('حداکثر ' . Fmt::plain(Fmt::number($data['limits']['label'])) . ' کاراکتر');
+                    ->limits('حداکثر ' . Fmt::number($data['limits']['label']) . ' کاراکتر');
                 $own = (string) (KeyboardScreen::action($data, $key)['label'] ?? '');
                 if ($own !== '' && $own !== ($button['label'] ?? null)) {
                     // «↩️ پیش‌فرض» puts back the button's own words, shown as the example.
@@ -136,16 +141,16 @@ final class KeyboardButtonScreen extends BaseScreen
     {
         $name = $args[0] ?? '';
         $key = $args[1] ?? '';
-        $data = KeyboardScreen::read($admin, $name);
-        $at = $data === null ? null : self::find($data['keyboard']['rows'], $key);
-        if ($data === null || $at === null) {
+        $found = self::located($admin, $args);
+        if ($found === null) {
             return $admin->open(KeyboardScreen::ID, 'show', [$name]);
         }
+        [$data, $at] = $found;
         [$r, $i] = $at;
         $rows = $data['keyboard']['rows'];
         [$icon, $words] = self::lifted($answer->message());
         if ($action === 'lb') {
-            if ($words === '') {
+            if (Text::blank($words)) {
                 throw new ApiRefusal(422, 'متن دکمه خالی است.');
             }
             $rows[$r][$i]['label'] = $words;
@@ -156,7 +161,7 @@ final class KeyboardButtonScreen extends BaseScreen
             return $this->saved($admin, $data, $rows, $key, $icon !== null ? '✅ متن دکمه ذخیره شد و ایموجی پرمیوم آن آیکون دکمه شد' : '✅ متن دکمه ذخیره شد');
         }
         if ($action === 'ic') {
-            $icon ??= preg_match('/^\d{1,20}$/', $answer->latin()) === 1 ? $answer->latin() : null;
+            $icon ??= PremiumText::isId($answer->latin()) ? $answer->latin() : null;
             if ($icon === null) {
                 throw new ApiRefusal(422, 'این پیام ایموجی پرمیوم ندارد؛ یک ایموجی پرمیوم بفرستید.');
             }
@@ -169,7 +174,7 @@ final class KeyboardButtonScreen extends BaseScreen
     }
 
     /**
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param array{0: int, 1: int} $at
      */
     private function view(array $data, array $at): View
@@ -183,11 +188,11 @@ final class KeyboardButtonScreen extends BaseScreen
         $style = self::STYLES[(string) ($button['style'] ?? '')] ?? null;
         $moves = $this->moves($rows, $r, $i, $data['limits']);
 
-        $view = View::make('🔘 ' . (string) ($button['label'] ?? ''), ...[...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title']])
+        $view = View::make('🔘 ' . (string) ($button['label'] ?? ''), ...KeyboardScreen::path($data))
             ->card([
                 'کار دکمه' => Fmt::e((string) ($action['title'] ?? $key)) . ' ' . Fmt::ltr($key),
                 'متن دکمه' => Fmt::e((string) ($button['label'] ?? '')),
-                'آیکون دکمه' => ($button['icon'] ?? null) !== null ? '<tg-emoji emoji-id="' . Fmt::e((string) $button['icon']) . '">✨</tg-emoji> ایموجی پرمیوم' : 'بدون آیکون',
+                'آیکون دکمه' => ($button['icon'] ?? null) !== null ? PremiumText::tag(Fmt::e((string) $button['icon']), '✨') . ' ایموجی پرمیوم' : 'بدون آیکون',
                 'رنگ دکمه' => Fmt::e(self::chip($style)),
                 'جای دکمه' => 'ردیف ' . Fmt::number($r + 1) . '، دکمه ' . Fmt::number($i + 1) . ' از ' . Fmt::number(count($rows[$r])),
             ]);
@@ -222,7 +227,7 @@ final class KeyboardButtonScreen extends BaseScreen
     /**
      * Where a button's own pickers are: its keyboard's path, the keyboard, and the button.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param array<string, mixed> $button
      * @return list<string>
      */
@@ -230,11 +235,11 @@ final class KeyboardButtonScreen extends BaseScreen
     {
         $label = Fmt::bare((string) ($button['label'] ?? ''));
 
-        return [...BotScreens::PATH, Fmt::bare(KeyboardsScreen::TITLE), $data['keyboard']['title'], ...($label === '' ? [] : [$label])];
+        return [...KeyboardScreen::path($data), ...($label === '' ? [] : [$label])];
     }
 
     /**
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param array<string, mixed> $button
      */
     private function styles(array $data, array $button, string $key): View
@@ -257,7 +262,7 @@ final class KeyboardButtonScreen extends BaseScreen
     /**
      * The bot's buttons this one may become: those not on the keyboard, and itself.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param array<string, mixed> $button
      */
     private function actions(array $data, array $button, string $key): View
@@ -338,7 +343,7 @@ final class KeyboardButtonScreen extends BaseScreen
     /**
      * Save the layout, saying so, and show the button (by its action) where it now is.
      *
-     * @param array{keyboard: array{name: string, title: string, is_default: bool, type: string, rows: list<list<array<string, mixed>>>}, actions: list<array<string, mixed>>, styles: list<string>, limits: array{rows: int, per_row: int, label: int}} $data
+     * @param KeyboardData $data
      * @param list<list<array<string, mixed>>> $rows
      * @throws ApiRefusal
      */
@@ -349,6 +354,22 @@ final class KeyboardButtonScreen extends BaseScreen
         $at = self::find($data['keyboard']['rows'], $key);
 
         return $at === null ? $admin->open(KeyboardScreen::ID, 'show', [$data['keyboard']['name']]) : $this->view($data, $at);
+    }
+
+    /**
+     * The keyboard and the place on it of the button `$args` name (the keyboard's name, the button's action); null when
+     * either is gone.
+     *
+     * @param list<string> $args
+     * @return array{0: KeyboardData, 1: array{0: int, 1: int}}|null
+     * @throws ApiRefusal
+     */
+    private static function located(Admin $admin, array $args): ?array
+    {
+        $data = KeyboardScreen::read($admin, $args[0] ?? '');
+        $at = $data === null ? null : self::find($data['keyboard']['rows'], $args[1] ?? '');
+
+        return $data === null || $at === null ? null : [$data, $at];
     }
 
     /**
@@ -382,12 +403,12 @@ final class KeyboardButtonScreen extends BaseScreen
         $text = (string) ($message['text'] ?? $message['caption'] ?? '');
         $line = static fn(string $words, string $gaps): string => trim((string) preg_replace($gaps, ' ', $words));
         foreach ((array) ($message['entities'] ?? $message['caption_entities'] ?? []) as $entity) {
-            if (is_array($entity) && ($entity['type'] ?? null) === 'custom_emoji' && preg_match('/^\d{1,20}$/', (string) ($entity['custom_emoji_id'] ?? '')) === 1) {
+            if (is_array($entity) && ($entity['type'] ?? null) === 'custom_emoji' && PremiumText::isId($entity['custom_emoji_id'] ?? null)) {
                 $utf16 = (string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
                 $words = substr($utf16, 0, (int) ($entity['offset'] ?? 0) * 2) . substr($utf16, ((int) ($entity['offset'] ?? 0) + (int) ($entity['length'] ?? 0)) * 2);
 
                 // The gap the icon left closed too.
-                return [(string) $entity['custom_emoji_id'], $line((string) mb_convert_encoding($words, 'UTF-8', 'UTF-16LE'), '/\s*\R\s*|\s{2,}/u')];
+                return [$entity['custom_emoji_id'], $line((string) mb_convert_encoding($words, 'UTF-8', 'UTF-16LE'), '/\s*\R\s*|\s{2,}/u')];
             }
         }
 

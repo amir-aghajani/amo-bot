@@ -42,14 +42,51 @@ final class RefundRefusedException extends DomainRuleException
     }
 
     /**
-     * The order's service could not be changed on its panel (`$panel`: the panel's failure, worded for the reader). A
+     * The order's service could not be changed on its panel (`$panel`: the panel's failure, worded for the reader) — or
+     * nobody can say whether it was (`$maybe`: no answer came), and refunding again finds out and takes nothing twice. A
      * purchase's service may be deleted from the shop alone, then refunded; anything else waits for the panel.
      */
-    public static function servicePanel(string $panel, bool $purchase): self
+    public static function servicePanel(string $panel, bool $purchase, bool $maybe): self
     {
+        if ($maybe) {
+            return new self(sprintf('شاید سرویس این سفارش روی پنلش تغییر کرده باشد، ولی چیزی بازپرداخت نشد: %s سرویس را روی پنل نگاه کنید و بعد دوباره بازپرداخت کنید؛ چیزی دو بار کم نمی‌شود.%s', rtrim($panel), $purchase
+                ? ' اگر پنل در دسترس نیست، اول سرویس را در صفحه اشتراک‌ها با «حذف فقط از فروشگاه» حذف کنید.'
+                : ''));
+        }
+
         return new self(sprintf('سرویس این سفارش روی پنلش تغییر نکرد و چیزی بازپرداخت نشد: %s %s', rtrim($panel), $purchase
             ? 'اگر پنل در دسترس نیست، سرویس را در صفحه اشتراک‌ها با «حذف فقط از فروشگاه» حذف کنید و دوباره بازپرداخت کنید.'
             : 'وقتی پنل جواب داد، دوباره بازپرداخت کنید.'));
+    }
+
+    /**
+     * A free service the order came with («هدیه همراه خرید») is being delivered now: a moment later it is taken back with
+     * the refund.
+     */
+    public static function giftRunning(int $order): self
+    {
+        return new self(sprintf("سرویس رایگانی که هدیه این سفارش است همین حالا در حال تحویل است (سفارش \u{200E}#%d)؛ چیزی بازپرداخت نشد. چند لحظه دیگر دوباره بازپرداخت کنید.", $order));
+    }
+
+    /** The free service the order came with has an order still open: that one first. */
+    public static function giftInUse(Order $other): self
+    {
+        return new self(sprintf($other->status === OrderStatus::Pending
+            ? "سرویس رایگانی که هدیه این سفارش است سفارش پرداخت‌نشده‌ای دارد (سفارش \u{200E}#%d)؛ اول آن سفارش را لغو کنید، بعد دوباره بازپرداخت کنید."
+            : "سرویس رایگانی که هدیه این سفارش است سفارش ناتمامی دارد (سفارش \u{200E}#%d)؛ وقتی تمام شد، دوباره بازپرداخت کنید.", $other->id));
+    }
+
+    /**
+     * The free service the order came with could not be deleted from its panel (`$panel`: the failure, worded), or may
+     * have been (`$maybe`), as servicePanel() says it.
+     */
+    public static function giftPanel(string $service, string $panel, bool $maybe): self
+    {
+        if ($maybe) {
+            return new self(sprintf("شاید سرویس رایگان \u{2068}%s\u{2069} که هدیه این سفارش است از پنلش حذف شده باشد، ولی چیزی بازپرداخت نشد: %s آن را روی پنل نگاه کنید و بعد دوباره بازپرداخت کنید. اگر پنل در دسترس نیست، اول آن سرویس را در صفحه اشتراک‌ها با «حذف فقط از فروشگاه» حذف کنید.", $service, rtrim($panel)));
+        }
+
+        return new self(sprintf("سرویس رایگان \u{2068}%s\u{2069} که هدیه این سفارش است از پنلش حذف نشد و چیزی بازپرداخت نشد: %s اگر پنل در دسترس نیست، آن سرویس را در صفحه اشتراک‌ها با «حذف فقط از فروشگاه» حذف کنید و دوباره بازپرداخت کنید.", $service, rtrim($panel)));
     }
 
     /**

@@ -1,6 +1,6 @@
-import { nextKey } from '@/components/add-row'
 import type { NamedRef, PaymentCardInput, PaymentCardRow } from '@/lib/api-types'
 import { amountDraft } from '@/lib/format'
+import { nextKey } from '@/lib/next-key'
 import { asAmount, asSet } from '@/lib/use-form'
 import { sameData } from '@/lib/utils'
 

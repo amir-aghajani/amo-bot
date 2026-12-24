@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { serverQuery } from '@/components/servers/queries'
 import { api } from '@/lib/api'
 import type { Probe, ServerDetailResponse, ServerInboundRow, ServerRow } from '@/lib/api-types'
+import { putSaved } from '@/lib/query-client'
 import { queryKeys } from '@/lib/query-keys'
 
 /**
@@ -53,7 +54,7 @@ export function useServer(id: number, created: Probe | null) {
   })
 
   /** The connection saved from its card (ServerForm, whose save has the list read again). */
-  const saved = (server: ServerRow) => write((current) => ({ ...current, server }))
+  const saved = (server: ServerRow) => putSaved<ServerDetailResponse>(queryClient, query.queryKey, (current) => current && { ...current, server })
 
   return { detail, probe: lastProbe, check, sync, sell, remove, saved }
 }

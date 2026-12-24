@@ -19,8 +19,6 @@ use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Tutorials\Services\TutorialSender;
 use App\Modules\Tutorials\Support\Limits;
 use GuzzleHttp\Psr7\Response;
-use Slim\Psr7\Factory\StreamFactory;
-use Slim\Psr7\UploadedFile;
 use Tests\DatabaseTestCase;
 use Tests\Support\FakeTelegram;
 
@@ -35,6 +33,8 @@ use Tests\Support\FakeTelegram;
  */
 final class TutorialSenderTest extends DatabaseTestCase
 {
+    use TutorialFolder;
+
     private const CHAT = 5005;
 
     private const JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00first-picture";
@@ -115,11 +115,13 @@ final class TutorialSenderTest extends DatabaseTestCase
     {
         $photo = $this->upload('a.jpg', self::JPEG);
         $photo->forceFill(['telegram_file_id' => 'old-bot-photo', 'telegram_bot' => '999'])->save();
+        $saved = $photo->refresh()->updated_at;
 
         $this->sender()->sendGuide(self::CHAT, $this->guide->refresh());
         self::assertSame(['sendChatAction', 'sendPhoto', 'sendMessage'], $this->telegram->calls(), 'one photo is no album');
         self::assertSame(['photo' => self::JPEG], $this->telegram->files(1), 'a file id of another bot (its token changed) is never sent');
         self::assertSame(['one-photo-id', (string) FakeTelegram::BOT_ID], [$photo->refresh()->telegram_file_id, $photo->telegram_bot]);
+        self::assertEquals($saved, $photo->updated_at, 'no save of the item: an editor\'s form open on it is not refused');
 
         // Two by file ids Telegram no longer takes: the album goes again from the host.
         $second = $this->upload('b.jpg', self::JPEG_2);
@@ -157,6 +159,17 @@ final class TutorialSenderTest extends DatabaseTestCase
         self::assertNull($apk->refresh()->telegram_file_id);
         self::assertTrue($logs->hasInfoThatContains('neither its file nor a Telegram file id of this bot holds it'));
         self::assertTrue($logs->hasWarningThatContains('could not be sent'));
+    }
+
+    public function testAnItemOfAKindThisVersionDoesNotKnowIsLeftOutAndTheRestGo(): void
+    {
+        $odd = $this->upload('a.jpg', self::JPEG);
+        TutorialMedia::query()->whereKey($odd->id)->update(['kind' => 'hologram']);
+        $this->upload('b.jpg', self::JPEG_2);
+        $guide = $this->guide->refresh()->load('media');
+
+        self::assertSame(1, $this->sender()->sendGuide(self::CHAT, $guide, TutorialSender::linkButtons($guide)), 'the odd one did not go');
+        self::assertSame(['sendChatAction', 'sendPhoto', 'sendMessage'], $this->telegram->calls());
     }
 
     public function testTheChatsOwnTroubleGoesUp(): void
@@ -510,7 +523,7 @@ final class TutorialSenderTest extends DatabaseTestCase
 
     private function upload(string $name, string $bytes, ?string $caption = null): TutorialMedia
     {
-        return $this->media()->upload($this->guide, new UploadedFile((new StreamFactory())->createStream($bytes), $name, null, strlen($bytes)), ['caption' => $caption]);
+        return $this->media()->upload($this->guide, $this->sent($name, $bytes), ['caption' => $caption]);
     }
 
     private function media(): GuideMedia
@@ -521,19 +534,5 @@ final class TutorialSenderTest extends DatabaseTestCase
     private function sender(): TutorialSender
     {
         return $this->service(TutorialSender::class);
-    }
-
-    /** @return list<string> Every file in the tutorials' folder, its temporary ones too. */
-    private function keptFiles(): array
-    {
-        $folder = (string) $this->app()->container()->get('tutorials.path');
-        $files = [];
-        foreach (is_dir($folder) ? new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) : [] as $file) {
-            if ($file instanceof \SplFileInfo && $file->isFile()) {
-                $files[] = $file->getFilename();
-            }
-        }
-
-        return $files;
     }
 }

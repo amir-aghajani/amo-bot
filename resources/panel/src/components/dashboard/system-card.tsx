@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { Dash } from '@/components/list-view'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { StatusDot } from '@/components/status-badge'
 import { TextLink } from '@/components/text-link'
 import { Card, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
@@ -50,6 +50,8 @@ export function SystemCard() {
               <>
                 نسخه <span dir="ltr">{system.version}</span> · <bdi dir="ltr">PHP {system.php}</bdi>
               </>
+            ) : failure.error ? (
+              <Dash />
             ) : (
               'در حال بررسی…'
             )}
@@ -59,7 +61,7 @@ export function SystemCard() {
       <div className="px-4 pb-2">
         {!system ? (
           failure.error ? (
-            <ErrorState what="وضعیت سیستم" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} className="mb-2" />
+            <ReadFailure what="وضعیت سیستم" failure={failure} className="mb-2" />
           ) : (
             <div className="grid gap-2 pb-2" aria-busy="true" aria-label="در حال بارگذاری وضعیت سیستم">
               {Array.from({ length: 2 }).map((_, i) => (
@@ -76,7 +78,7 @@ export function SystemCard() {
                   system.bot.id === MAIN_SHOP ? (
                     'توکن ربات تنظیم نشده است'
                   ) : (
-                    'نماینده هنوز توکن رباتش را از ربات اصلی نفرستاده است'
+                    'نماینده هنوز توکن رباتش را در ربات اصلی نفرستاده است'
                   )
                 ) : system.bot.mode === 'offline' ? (
                   <>
@@ -96,8 +98,16 @@ export function SystemCard() {
             <Row
               label="کارهای زمان‌بندی‌شده"
               detail={
-                system.cron.last_run_at ? (
-                  `آخرین اجرا: ${timeAgo(system.cron.last_run_at)} · ${formatNumber(system.cron.tasks)} وظیفه`
+                system.cron.running ? (
+                  `آخرین اجرا: ${timeAgo(system.cron.last_run_at)} · ${formatNumber(system.cron.tasks)} کار`
+                ) : system.cron.last_run_at ? (
+                  <>
+                    آخرین اجرا: {timeAgo(system.cron.last_run_at)}. Cron را در هاست بررسی کنید؛ آدرس و خط آن در «
+                    <TextLink inline to="/settings/advanced">
+                      پیشرفته
+                    </TextLink>
+                    » است.
+                  </>
                 ) : (
                   <>
                     هنوز اجرا نشده‌اند ·{' '}
@@ -107,8 +117,8 @@ export function SystemCard() {
                   </>
                 )
               }
-              value={system.cron.last_run_at ? 'فعال' : 'تنظیم نشده'}
-              health={system.cron.last_run_at ? 'success' : 'warning'}
+              value={system.cron.running ? 'فعال' : system.cron.last_run_at ? 'متوقف شده' : 'تنظیم نشده'}
+              health={system.cron.running ? 'success' : system.cron.last_run_at ? 'danger' : 'warning'}
             />
             {newer && (
               <Row

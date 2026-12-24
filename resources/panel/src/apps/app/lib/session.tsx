@@ -1,11 +1,12 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { hashKey, useQuery } from '@tanstack/react-query'
+import { hashKey, onlineManager, useQuery } from '@tanstack/react-query'
 import { storeKey } from '@/apps/app/config'
 import { keys, onSessionEnded, queryClient } from '@/apps/app/lib/query'
-import { problemOf, setBearer, signedOut, store } from '@/apps/app/lib/store'
+import { readProblemOf, setBearer, setSignInRefusal, signedOut, store } from '@/apps/app/lib/store'
 import { previewToken, telegram } from '@/apps/app/telegram/webapp'
 import { ApiError } from '@/lib/api'
 import type { StoreAccountResponse, StoreResponse } from '@/lib/api-types'
+import { CANONICAL_PRICE_STYLE, priceUnit, type PriceStyleData } from '@/lib/prices'
 
 /*
  * Who the customer is. Inside Telegram the launch data Telegram handed the app signs them in (`POST /auth/mini-app`):
@@ -13,7 +14,7 @@ import type { StoreAccountResponse, StoreResponse } from '@/lib/api-types'
  * shop's key and the Telegram account's id — a phone signed in to two Telegram accounts keeps one token for each —, so
  * the next launch goes on with the same session (and its fingerprint secret, lib/recent) instead of opening another;
  * a kept token another account's, or ended since, is let go and the launch data signs in afresh. A request answered
- * "your session ended" later does the same. A panel's preview (telegram/webapp previewToken) is signed in already: its
+ * "your session ended" later does the same, beneath the screen, which stays though that sign-in fails. A panel's preview (telegram/webapp previewToken) is signed in already: its
  * token is the session, for this page alone — never kept, never traded for another —, and once it ended (its 30
  * minutes), only the panel opens another.
  */
@@ -110,9 +111,18 @@ async function signIn(): Promise<void> {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>(() => (telegram() === null ? { state: 'outside' } : { state: 'loading' }))
+  // The last sign-in — the first, or one beneath a screen — failed where trying again may help.
+  const [renewing, setRenewing] = useState(false)
   const running = useRef(false)
 
   const start = useCallback(() => {
+    // The first sign-in that failed is the app's whole view. One made beneath a screen leaves the screen, with the draft or
+    // the picture on it: the next request refused says why, and asks for the sign-in again (onSessionEnded).
+    const fail = (message: string, retry: boolean) => {
+      setSession((now) => (now.state === 'signed-in' ? now : { state: 'failed', message, retry }))
+      setRenewing(retry)
+      setSignInRefusal(retry ? null : message)
+    }
     if (telegram() === null || running.current) return
     running.current = true
     // Only the first sign-in is the app's loading view: signed in again under a screen, the screen stays as it is (a draft,
@@ -121,6 +131,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     signIn()
       .then(() => {
         setSession((now) => (now.state === 'signed-in' ? now : { state: 'signed-in' }))
+        setRenewing(false)
+        setSignInRefusal(null)
         // Every read again but the account, just read: its sessions too (`['me', 'sessions']`), which name this one.
         void queryClient.invalidateQueries({ predicate: (query) => query.queryHash !== hashKey(keys.me) })
       })
@@ -129,14 +141,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // launch to send anyone back to); trying again helps only where no answer came, or the shop failed.
         if (previewToken() !== null) {
           const status = error instanceof ApiError ? error.status : 0
-          setSession(status === 401 ? { state: 'failed', message: PREVIEW_ENDED, retry: false } : { state: 'failed', message: problemOf(error), retry: status === 0 || status >= 500 })
+          if (status === 401) setSession({ state: 'failed', message: PREVIEW_ENDED, retry: false })
+          else fail(readProblemOf(error), status === 0 || status >= 500)
           return
         }
         // A 401 here is the launch data refused (another bot's, or older than a day): only a new launch helps. A 404 is
         // the shop's key opening nothing now: its mini app switched off.
         const closed = error instanceof ApiError && error.status === 404
         const final = error instanceof ApiError && (error.status === 401 || error.status === 403)
-        setSession({ state: 'failed', message: closed ? CLOSED : problemOf(error), retry: !final && !closed })
+        fail(closed ? CLOSED : readProblemOf(error), !final && !closed)
       })
       .finally(() => {
         running.current = false
@@ -147,6 +160,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     start()
     return onSessionEnded(start)
   }, [start])
+
+  // One that failed where trying again may help is made again as the connection is back, as a read is (lib/query): an
+  // answer lost on the way at most left a session nobody uses, as a press of «تلاش دوباره» would.
+  const again = renewing && session.state !== 'loading'
+  useEffect(() => {
+    if (!again) return
+    return onlineManager.subscribe((online) => {
+      if (online) start()
+    })
+  }, [again, start])
 
   const value = useMemo(() => ({ session, retry: start }), [session, start])
 
@@ -168,4 +191,33 @@ export function useAccount() {
 /** The shop as the mini app introduces it (`GET /`): its name, bot, programs, look and announcement. Public. */
 export function useShop() {
   return useQuery({ queryKey: keys.shop, queryFn: () => store.get<StoreResponse>(''), staleTime: 5 * 60_000 })
+}
+
+/**
+ * How the shop shows its prices to its customers (`GET /`'s `price_display`) — null until the shop answered: what reads
+ * a typed amount waits for it, as a number typed is read in the unit it shows.
+ */
+function usePriceStyle(): PriceStyleData | null {
+  return useShop().data?.shop.price_display ?? null
+}
+
+/** The style to show a price in now: the shop's, full Toman until it answered — a price so shown is still right. */
+export function useShownPriceStyle(): PriceStyleData {
+  return usePriceStyle() ?? CANONICAL_PRICE_STYLE
+}
+
+/**
+ * An amount the customer types, read in the shop's style (usePriceStyle; null until it answered, when nothing is typed
+ * yet): what was typed is cleared once the shop's style reads otherwise — read again as the app comes back —, so it is
+ * never read in a unit other than the one it was typed in.
+ */
+export function useTypedPrice(): { style: PriceStyleData | null; typed: string; setTyped: (text: string) => void } {
+  const style = usePriceStyle()
+  const key = style === null ? null : JSON.stringify([style.currency, style.zeros, priceUnit(style)])
+  const [draft, setDraft] = useState({ text: '', key })
+  // Adjusted during render: what was typed in the style before is dropped, here and in what this render reads.
+  if (draft.key !== key) setDraft({ text: '', key })
+  const setTyped = useCallback((text: string) => setDraft({ text, key }), [key])
+
+  return { style, typed: draft.key === key ? draft.text : '', setTyped }
 }

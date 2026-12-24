@@ -59,14 +59,14 @@ final class PremiumTextsTest extends BotTestCase
         $texts = $this->service(BotTexts::class);
 
         self::assertSame('<tg-emoji emoji-id="333">⬅️</tg-emoji> بازگشت', $texts->get(BotText::Back));
-        self::assertSame('<tg-emoji emoji-id="444">🌍</tg-emoji> 🇩🇪 آلمان', $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 آلمان', null)]));
+        self::assertSame("<tg-emoji emoji-id=\"444\">🌍</tg-emoji> \u{200F}🇩🇪 آلمان", $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 آلمان', null)]), "a flag's letters are left to right: a right-to-left mark before it");
         self::assertSame(
-            '🌍 <tg-emoji emoji-id="555">🇩🇪</tg-emoji> آلمان',
+            "🌍 \u{200F}<tg-emoji emoji-id=\"555\">🇩🇪</tg-emoji> \u{200F}آلمان",
             $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 آلمان', '555')]),
             "the server's own premium emoji is the icon: the label's own emoji stays plain",
         );
         self::assertSame(
-            "🌍 \u{200F}<tg-emoji emoji-id=\"555\">🇩🇪</tg-emoji> \u{200F}\u{200E}Berlin\u{200E}\u{200F}",
+            "🌍 \u{200F}<tg-emoji emoji-id=\"555\">🇩🇪</tg-emoji> \u{200F}\u{2068}Berlin\u{2069}",
             $texts->render(BotText::ServerButton, ['server' => PremiumText::name('🇩🇪 Berlin', '555')]),
             "a Latin name's too, past its right-to-left mark",
         );

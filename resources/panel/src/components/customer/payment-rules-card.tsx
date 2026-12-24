@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { methodState, RULE_LISTS, RULE_NOTE_MAX } from '@/components/payments/access-rules'
 import { Reviewer } from '@/components/reviewer'
 import { StatusBadge } from '@/components/status-badge'
@@ -15,6 +14,7 @@ import type { MethodRule, UserPaymentMethod, UserPaymentMethodsResponse, UserRow
 import { messageOf } from '@/lib/failure'
 import { formatDate, formatNumber, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { usePressHold } from '@/lib/use-press-hold'
 import { cn } from '@/lib/utils'
 
 /** A customer's rule on a method as the buttons under it hold it: none («پیش‌فرض») or one of the two lists. */
@@ -83,8 +83,10 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
   })
 
   const data = read.data
+  const { held, press } = usePressHold()
+  const busy = change.isPending || held
   const choose = (method: UserPaymentMethod, choice: Choice) => {
-    if (change.isPending || choice === (method.rule ?? 'none')) return
+    if (choice === (method.rule ?? 'none')) return
     change.reset()
     if (choice === 'block' || method.rule === 'block') setAsked({ method, choice })
     else change.mutate({ method, rule: choice === 'none' ? null : choice })
@@ -106,11 +108,10 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
           </CardDescription>
         </CardHeading>
       </CardHeader>
-      <CardContent>
-        {failure.error ? (
-          <ErrorState variant="inline" what="روش‌های پرداخت" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
-        ) : data === undefined ? (
-          <Skeleton className="h-24 w-full rounded-lg" aria-busy="true" aria-label="در حال بارگذاری روش‌های پرداخت" />
+      <CardContent className="grid gap-3">
+        <ReadFailure what="روش‌های پرداخت" failure={failure} />
+        {data === undefined ? (
+          !failure.error && <Skeleton className="h-24 w-full rounded-lg" aria-busy="true" aria-label="در حال بارگذاری روش‌های پرداخت" />
         ) : data.methods.length === 0 ? (
           <p className="text-body text-muted-foreground">فروشگاه جز کیف پول روش پرداختی ندارد.</p>
         ) : (
@@ -126,7 +127,7 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
                     <StatusBadge status={methodState(method, data.account_days)} />
                   </div>
                   {method.rule !== null && <RuleLine method={method} />}
-                  <RuleButtons label={`قاعده ${method.label} برای این مشتری`} shown={shown} busy={change.isPending} onChoose={(choice) => choose(method, choice)} />
+                  <RuleButtons label={`قاعده ${method.label} برای این مشتری`} shown={shown} busy={busy} onChoose={(choice) => press(() => choose(method, choice))} />
                 </li>
               )
             })}
@@ -143,7 +144,7 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
         destructive
         pending={change.isPending}
         note={{ label: 'چرا', placeholder: RULE_LISTS.block.placeholder, max: RULE_NOTE_MAX }}
-        error={change.error === null ? null : messageOf(change.error, 'note')}
+        failure={change.error}
         onConfirm={(note) => blocking && change.mutate({ method: blocking, rule: 'block', note })}
       />
       <ConfirmModal
@@ -153,7 +154,7 @@ export function PaymentRulesCard({ customer }: { customer: UserRow }) {
         description={unblocking === null ? undefined : unblockWords(userLabel(customer), unblocking)}
         confirmLabel={unblocking?.choice === 'allow' ? 'مجاز کردن' : 'برداشتن از لیست سیاه'}
         pending={change.isPending}
-        error={change.error === null ? null : messageOf(change.error)}
+        failure={change.error}
         onConfirm={() => unblocking && change.mutate({ method: unblocking.method, rule: unblocking.choice === 'allow' ? 'allow' : null })}
       />
     </Card>
@@ -201,7 +202,7 @@ function RuleButtons({ label, shown, busy, onChoose }: RuleButtonsProps) {
             aria-disabled={busy || undefined}
             onClick={() => !busy && onChoose(value)}
             className={cn(
-              'h-7 rounded-full border px-3 text-footnote transition-colors duration-150 outline-none focus-visible:focus-ring aria-disabled:opacity-60 max-md:h-9',
+              'touch-target h-7 rounded-full border px-3 text-footnote transition-colors duration-150 outline-none focus-visible:focus-ring aria-disabled:opacity-60 max-md:h-9',
               pressed
                 ? value === 'block'
                   ? 'border-danger-line bg-danger-soft/60 font-medium text-danger'

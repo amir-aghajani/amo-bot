@@ -43,7 +43,7 @@ final class FakeAtlasPay
     /** @var list<array{method: string, url: string, key: string, body: array<string, mixed>}> */
     public array $calls = [];
 
-    /** @var array<int, array{base: int, total: int, ref: string, tracking: string, status: string, received: ?int, short: bool, request: array<string, mixed>}> By id */
+    /** @var array<int, array{base: int, total: int, ref: string, tracking: string, status: string, received: ?int, short: bool, opened: int, request: array<string, mixed>}> By id */
     public array $orders = [];
 
     private bool $down = false;
@@ -154,14 +154,14 @@ final class FakeAtlasPay
         $id = $this->next++;
         $tracking = bin2hex(random_bytes(8));
         $total = $base + self::MARKUP;
-        $this->orders[$id] = ['base' => $base, 'total' => $total, 'ref' => $ref, 'tracking' => $tracking, 'status' => 'awaiting_payment', 'received' => null, 'short' => false, 'request' => $body];
+        $this->orders[$id] = ['base' => $base, 'total' => $total, 'ref' => $ref, 'tracking' => $tracking, 'status' => 'awaiting_payment', 'received' => null, 'short' => false, 'opened' => now()->getTimestamp(), 'request' => $body];
 
         $answer = [
             'orderId' => $id,
             'trackingCode' => $tracking,
             'totalAmountToman' => $total,
             'cardNumberMasked' => '6037****5678',
-            'paymentDeadlineAt' => gmdate('Y-m-d\TH:i:s.000\Z', time() + 20 * 60),
+            'paymentDeadlineAt' => gmdate('Y-m-d\TH:i:s.000\Z', now()->getTimestamp() + 20 * 60),
             'customerStartLink' => "https://t.me/atlaspaybot/pay?startapp=order_{$id}_{$tracking}",
         ];
         if ($this->directInfo) {
@@ -188,11 +188,11 @@ final class FakeAtlasPay
             'totalAmountToman' => $order['total'],
             'actualReceivedAmountToman' => $order['received'],
             'requiresManualDelivery' => $order['short'],
-            'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z'),
+            'createdAt' => gmdate('Y-m-d\TH:i:s.000\Z', $order['opened']),
         ]);
     }
 
-    /** @return array{base: int, total: int, ref: string, tracking: string, status: string, received: ?int, short: bool, request: array<string, mixed>} */
+    /** @return array{base: int, total: int, ref: string, tracking: string, status: string, received: ?int, short: bool, opened: int, request: array<string, mixed>} */
     private function &order(int $id): array
     {
         if (!isset($this->orders[$id])) {

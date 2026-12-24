@@ -6,8 +6,8 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
 use App\Core\Http\LongRunning;
-use App\Core\Session\Session;
 use App\Modules\Auth\Principal;
+use App\Modules\Providers\Drivers\Custom\Detect\CustomDetect;
 use App\Modules\Providers\Drivers\Custom\Trial\CustomTrial;
 use App\Modules\Providers\Drivers\Custom\Trial\CustomTry;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -15,8 +15,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * «پنل سفارشی»'s tries on its panel before a server is saved (the owner's): the full test run whose pass lets the server
- * sell, and one read-only request the recipe editor maps fields from. Nothing is saved; secrets never come back. Each
- * waits on the panel, so it lets go of the session first: the owner's other requests do not wait behind it.
+ * sell, one read-only request the recipe editor maps fields from, and «ساخت خودکار» — a recipe built from the panel's API
+ * description, its reads tried. Nothing is saved; secrets never come back.
  */
 final class CustomPanelsController extends ApiController
 {
@@ -26,7 +26,7 @@ final class CustomPanelsController extends ApiController
     public function __construct(
         private readonly CustomTrial $trial,
         private readonly CustomTry $try,
-        private readonly Session $session,
+        private readonly CustomDetect $detect,
     ) {}
 
     /**
@@ -36,7 +36,6 @@ final class CustomPanelsController extends ApiController
      */
     public function trial(Request $request, Response $response): Response
     {
-        $this->session->release();
         LongRunning::keepGoing(CustomTrial::TIME_LIMIT);
 
         return $this->json($response, $this->trial->run($this->input($request), Principal::of($request)->name));
@@ -45,9 +44,19 @@ final class CustomPanelsController extends ApiController
     /** POST /servers/custom/try — one read-only request of the draft (a package panel's catalogue and credit too), answered as a step. */
     public function try(Request $request, Response $response): Response
     {
-        $this->session->release();
         LongRunning::keepGoing(self::TRY_LIMIT);
 
         return $this->json($response, $this->try->run($this->input($request), Principal::of($request)->name));
+    }
+
+    /**
+     * POST /servers/custom/detect — a recipe built from the panel's API description (uploaded, or found at its address),
+     * its reads tried on the panel when the form has the credentials.
+     */
+    public function detect(Request $request, Response $response): Response
+    {
+        LongRunning::keepGoing(CustomDetect::TIME_LIMIT);
+
+        return $this->json($response, $this->detect->run($this->input($request), Principal::of($request)->name));
     }
 }

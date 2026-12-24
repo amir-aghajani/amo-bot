@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tutorials\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Tutorials\Enums\PlatformKind;
 use Illuminate\Database\Eloquent\Builder;
@@ -32,6 +33,7 @@ use Illuminate\Support\Carbon;
 class TutorialPlatform extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'tutorial_platforms';
 
@@ -52,6 +54,39 @@ class TutorialPlatform extends Model
     public static function active(): Builder
     {
         return static::query()->where('is_active', true)->oldest('sort')->oldest('id');
+    }
+
+    /**
+     * The platforms customers see — switched on, with a guide switched on —, in the shop's order.
+     *
+     * @return Builder<static>
+     */
+    public static function visible(): Builder
+    {
+        return static::active()->whereHas('guides', static fn(Builder $guides): Builder => $guides->where('is_active', true));
+    }
+
+    /**
+     * The platforms customers see (visible()), each with its guides switched on and their media loaded.
+     *
+     * @return Collection<int, static>
+     */
+    public static function published(): Collection
+    {
+        return static::visible()
+            ->with(['guides' => static fn($guides) => $guides->where('is_active', true), 'guides.media'])
+            ->get();
+    }
+
+    /**
+     * Its kind, read as stored; null for one this version does not know (a row restored from a newer one), for which the
+     * cast throws.
+     */
+    public function storedKind(): ?PlatformKind
+    {
+        $kind = $this->getAttributes()['kind'] ?? null;
+
+        return is_string($kind) ? PlatformKind::tryFrom($kind) : null;
     }
 
     /** @return HasMany<TutorialGuide, $this> Its guides, in their order. */

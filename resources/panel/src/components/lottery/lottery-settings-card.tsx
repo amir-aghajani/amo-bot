@@ -88,7 +88,7 @@ export function LotterySettingsCard({ settings }: { settings: BotSettingsData })
   const main = useMainShop()
   const saved = draftOf(settings)
   // Compared as the request sends them: «۱٬۰۰۰» GB is the 1000 kept, an amount typed for a prize not chosen no change.
-  const group = useBotSettingsGroup<Draft>(saved, (values) => api.put('/bot/settings/lottery', requestOf(values)), { reads: (values) => asNumbers(requestOf(values)) })
+  const group = useBotSettingsGroup(saved, (body) => api.put('/bot/settings/lottery', body), { request: requestOf, reads: (values) => asNumbers(requestOf(values)) })
   const { values, set, error } = group
   const prize = values.lottery_prize
   // While the draw is off its rules wait as they are kept, held; one changed stays open, as the save still carries it.
@@ -113,7 +113,7 @@ export function LotterySettingsCard({ settings }: { settings: BotSettingsData })
           id="lottery_time"
           label="ساعت قرعه‌کشی"
           error={error('lottery_time')}
-          hint="به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود."
+          hint="به وقت فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ شانس‌ها خریدهای پرداخت‌شده از قرعه‌کشی قبلی تا همین زمان است، پس با عوض کردن آن هیچ خریدی جا نمی‌ماند یا دو بار حساب نمی‌شود."
         >
           {(control) => <TimePicker {...control} value={values.lottery_time} onChange={(time) => set('lottery_time', time)} disabled={held('lottery_time')} />}
         </Field>

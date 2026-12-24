@@ -42,7 +42,7 @@ final class Update
     /** @return array<string, mixed>|null The message — for a button press, the message the button is under. */
     public function message(): ?array
     {
-        return $this->raw['message'] ?? $this->raw['callback_query']['message'] ?? null;
+        return self::fields($this->raw['message'] ?? $this->raw['callback_query']['message'] ?? null);
     }
 
     /** What the message carries, by Telegram's field name ("text", "photo", "document", "voice"…); null for none of them. */
@@ -77,10 +77,10 @@ final class Update
     /** @return array<string, mixed>|null The sender (the Telegram User). */
     public function from(): ?array
     {
-        return $this->raw['callback_query']['from']
+        return self::fields($this->raw['callback_query']['from']
             ?? $this->raw['message']['from']
             ?? $this->raw['my_chat_member']['from']
-            ?? null;
+            ?? null);
     }
 
     public function fromId(): ?int
@@ -93,7 +93,7 @@ final class Update
     /** @return array<string, mixed>|null */
     public function chat(): ?array
     {
-        return $this->message()['chat'] ?? $this->raw['my_chat_member']['chat'] ?? null;
+        return self::fields($this->message()['chat'] ?? $this->raw['my_chat_member']['chat'] ?? null);
     }
 
     public function chatId(): ?int
@@ -141,7 +141,7 @@ final class Update
     {
         $text = $this->raw['message']['text'] ?? null;
 
-        return $text === null ? null : (string) $text;
+        return is_string($text) ? $text : null;
     }
 
     /** The words under a photo or a file the customer sent; null for none. */
@@ -216,7 +216,7 @@ final class Update
     {
         $data = $this->raw['callback_query']['data'] ?? null;
 
-        return $data === null ? null : (string) $data;
+        return is_string($data) ? $data : null;
     }
 
     /**
@@ -236,7 +236,7 @@ final class Update
     {
         $id = $this->raw['callback_query']['id'] ?? null;
 
-        return $id === null ? null : (string) $id;
+        return is_scalar($id) ? (string) $id : null;
     }
 
     /** @return array<string, mixed>|null The attached photo, its largest size. */
@@ -244,13 +244,13 @@ final class Update
     {
         $sizes = $this->raw['message']['photo'] ?? null;
 
-        return is_array($sizes) && $sizes !== [] ? end($sizes) : null;
+        return is_array($sizes) ? self::fields(end($sizes)) : null;
     }
 
     /** @return array<string, mixed>|null */
     public function document(): ?array
     {
-        return $this->raw['message']['document'] ?? null;
+        return self::fields($this->raw['message']['document'] ?? null);
     }
 
     /**
@@ -258,13 +258,15 @@ final class Update
      * sent as a file). Null for a message without one.
      *
      * @param \Closure(array<string, mixed>): bool $isPicture Judges a document
-     * @return array{file_id: string, name: string|null}|null The file's Telegram id, and its name as sent (a file's)
+     * @return array{file_id: string, unique_id: string|null, name: string|null}|null The file's Telegram id, the one that is
+     *                                                                                the same wherever the file is seen, and its
+     *                                                                                name as sent (a file's)
      */
     public function picture(\Closure $isPicture): ?array
     {
         $photo = $this->contentKind() === 'photo' ? $this->photo() : null;
         if ($photo !== null) {
-            return ['file_id' => (string) ($photo['file_id'] ?? ''), 'name' => null];
+            return ['file_id' => (string) ($photo['file_id'] ?? ''), 'unique_id' => self::uniqueId($photo), 'name' => null];
         }
 
         $document = $this->contentKind() === 'document' ? $this->document() : null;
@@ -272,15 +274,19 @@ final class Update
             return null;
         }
 
-        return ['file_id' => (string) ($document['file_id'] ?? ''), 'name' => isset($document['file_name']) ? (string) $document['file_name'] : null];
+        return ['file_id' => (string) ($document['file_id'] ?? ''), 'unique_id' => self::uniqueId($document), 'name' => isset($document['file_name']) ? (string) $document['file_name'] : null];
+    }
+
+    /** @param array<string, mixed> $file */
+    private static function uniqueId(array $file): ?string
+    {
+        return is_string($file['file_unique_id'] ?? null) ? $file['file_unique_id'] : null;
     }
 
     /** @return array<string, mixed>|null A shared contact card ({phone_number, user_id?, first_name, …}). */
     public function contact(): ?array
     {
-        $contact = $this->raw['message']['contact'] ?? null;
-
-        return is_array($contact) ? $contact : null;
+        return self::fields($this->raw['message']['contact'] ?? null);
     }
 
     /** Whether the shared contact is the sender's own number (the "request_contact" button), not one from their address book. */
@@ -292,13 +298,24 @@ final class Update
     }
 
     /**
+     * An object of the update, or null for a field that is missing or of another shape: an agent can post anything to
+     * its bot's webhook.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function fields(mixed $value): ?array
+    {
+        return is_array($value) ? $value : null;
+    }
+
+    /**
      * A command read the way Telegram marks one: "/name@target argument", the name ending at the first white space.
      *
      * @return array{name: string, target: string, argument: string}|null
      */
     private function commandParts(): ?array
     {
-        if (!$this->isCommand() || preg_match('/^\/([^\s@]*)(?:@(\S*))?(?:\s+(.*))?$/su', trim((string) $this->text()), $match) !== 1) {
+        if (!$this->isCommand() || preg_match('/^\/([^\s@]*)(?:@(\S*))?(?:\s+(.*))?\z/su', trim((string) $this->text()), $match) !== 1) {
             return null;
         }
 

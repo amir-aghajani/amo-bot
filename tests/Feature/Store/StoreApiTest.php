@@ -33,7 +33,7 @@ final class StoreApiTest extends HttpTestCase
         $website = $this->website();
 
         self::assertSame([
-            'shop' => ['name' => 'آب‌سردکن', 'bot' => ['username' => 'amo_shop_bot', 'url' => 'https://t.me/amo_shop_bot'], 'taking_orders' => true, 'phone_required' => false, 'phone_moments' => [], 'phone_iran_only' => false, 'card_auto_confirmed' => false, 'service_claims' => false, 'service_transfers' => false, 'custom_services' => false, 'name_modes' => ['sequential'], 'programs' => self::NO_PROGRAMS],
+            'shop' => ['name' => 'آب‌سردکن', 'bot' => ['username' => 'amo_shop_bot', 'url' => 'https://t.me/amo_shop_bot'], 'taking_orders' => true, 'phone_required' => false, 'phone_moments' => [], 'phone_iran_only' => false, 'card_auto_confirmed' => false, 'service_claims' => false, 'service_transfers' => false, 'custom_services' => false, 'name_modes' => ['sequential'], 'programs' => self::NO_PROGRAMS, 'price_display' => ['currency' => 'toman', 'zeros' => 0, 'unit' => 'تومان']],
             'support' => ['url' => 'https://t.me/amo_support'],
             'sign_in' => ['telegram' => ['client_id' => self::WEBSITE_CLIENT_ID, 'redirect' => false], 'google' => null, 'email' => false, 'phone' => false, 'mini_app' => false],
             'captcha' => null,
@@ -94,7 +94,7 @@ final class StoreApiTest extends HttpTestCase
 
         $shop = $this->decode($this->get($this->storeApi($website)));
 
-        self::assertSame(['name' => 'فروشگاه نماینده', 'bot' => ['username' => 'agent_shop_bot', 'url' => 'https://t.me/agent_shop_bot'], 'taking_orders' => true, 'phone_required' => false, 'phone_moments' => [], 'phone_iran_only' => false, 'card_auto_confirmed' => false, 'service_claims' => false, 'service_transfers' => false, 'custom_services' => false, 'name_modes' => ['sequential'], 'programs' => self::NO_PROGRAMS], $shop['shop']);
+        self::assertSame(['name' => 'فروشگاه نماینده', 'bot' => ['username' => 'agent_shop_bot', 'url' => 'https://t.me/agent_shop_bot'], 'taking_orders' => true, 'phone_required' => false, 'phone_moments' => [], 'phone_iran_only' => false, 'card_auto_confirmed' => false, 'service_claims' => false, 'service_transfers' => false, 'custom_services' => false, 'name_modes' => ['sequential'], 'programs' => self::NO_PROGRAMS, 'price_display' => ['currency' => 'toman', 'zeros' => 0, 'unit' => 'تومان']], $shop['shop']);
         self::assertNull($shop['support'], 'no contact set in their shop');
     }
 

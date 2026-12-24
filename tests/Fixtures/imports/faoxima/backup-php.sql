@@ -169,7 +169,7 @@ CREATE TABLE `help` (
   `app_title` varchar(255) DEFAULT NULL,
   `app_link` text DEFAULT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=3 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 
 INSERT INTO `help` (`id`, `name_os`, `Media_os`, `type_Media_os`, `category`, `Description_os`, `app_title`, `app_link`) VALUES ('1', 'اندروید', 'BAACAgQAAxkBAAIBR2dFakeVideoIdForFixturesOnly', 'video', '', 'برنامه را نصب کنید و لینک اشتراک را وارد کنید.', 'v2rayNG', 'https://play.google.com/store/apps/details?id=com.v2ray.ang');
@@ -470,7 +470,7 @@ CREATE TABLE `support_message` (
   `seen_by_admin` tinyint(1) NOT NULL DEFAULT 0,
   `reply_to_id` int(6) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=6DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('1', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'سلام\nسرویس من وصل نمی‌شود', 'لطفا برنامه را به‌روز کنید.', '2025/11/05 10:00:00', 'Answered', '1', '1', NULL);
 INSERT INTO `support_message` (`id`, `Tracking`, `idsupport`, `iduser`, `name_departman`, `text`, `result`, `time`, `status`, `seen_by_user`, `seen_by_admin`, `reply_to_id`) VALUES ('2', '483920', '1000000001', '5012345671', '☎️ بخش عمومی', 'درست شد، ممنون', '0', '2025/11/05 11:30:00', 'close', '1', '1', '1');

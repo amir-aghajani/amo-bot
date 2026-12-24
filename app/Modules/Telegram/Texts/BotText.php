@@ -16,6 +16,7 @@ enum BotText: string
     case MenuPrompt = 'menu_prompt';
     case Unknown = 'unknown';
     case Error = 'error';
+    case Crossed = 'crossed';
     case Banned = 'banned';
     case BotOff = 'bot_off';
     case Tutorial = 'tutorial';
@@ -78,6 +79,24 @@ enum BotText: string
     case PlanPersonalDiscount = 'plan_personal_discount';
     case PlanTierDiscount = 'plan_tier_discount';
     case PlanPickServer = 'plan_pick_server';
+    // «هدیه همراه خرید»: the mark on the button of a plan that brings gifts, and what they are under its details
+    case GiftMark = 'gift_mark';
+    case PlanGifts = 'plan_gifts';
+    case PlanGiftsSomeServers = 'plan_gifts_some_servers';
+    case GiftOffer = 'gift_offer';
+    case GiftChoice = 'gift_choice';
+    case GiftBox = 'gift_box';
+    case GiftFirstPurchase = 'gift_first_purchase';
+    case GiftUntil = 'gift_until';
+    case GiftsMore = 'gifts_more';
+    // «پرداخت به ازای مصرف»: a usage plan's button, its details, and what its creation fee reads as when it has none
+    case PlanUsageButton = 'plan_usage_button';
+    case PlanUsageDetails = 'plan_usage_details';
+    case PlanUsageNoFee = 'plan_usage_no_fee';
+    case PlanUsageFeeOnly = 'plan_usage_fee_only';
+    // … and why it is not bought now: the wallet in debt, or a usage service of the customer's off for the wallet
+    case PlanUsageInDebt = 'plan_usage_in_debt';
+    case PlanUsageServiceOff = 'plan_usage_service_off';
     case ServerButton = 'server_button';
     case PlanNoServer = 'plan_no_server';
     case PlanGone = 'plan_gone';
@@ -90,9 +109,21 @@ enum BotText: string
     // A payment method support blocked for this customer (its block list), picked from a checkout drawn before
     case CheckoutMethodBlocked = 'checkout_method_blocked';
     case CheckoutFree = 'checkout_free';
+    // «پرداخت به ازای مصرف»: a usage plan's checkout, and its button when it has no creation fee
+    case CheckoutUsage = 'checkout_usage';
+    case CheckoutUsageFree = 'checkout_usage_free';
     case CheckoutPlanNote = 'checkout_plan_note';
     case CheckoutDiscount = 'checkout_discount';
     case CheckoutBeforeDiscount = 'checkout_before_discount';
+    // «هدیه همراه خرید»: what the order brings, under its price; the gift picked where the customer picks one, each to
+    // pick and the one picked; and when they changed before paying
+    case CheckoutGifts = 'checkout_gifts';
+    case CheckoutGiftPicked = 'checkout_gift_picked';
+    case CheckoutGiftButton = 'checkout_gift_button';
+    case CheckoutGiftChosen = 'checkout_gift_chosen';
+    case CheckoutGiftsChanged = 'checkout_gifts_changed';
+    // A way to pay whose gateway is asked in another currency (NOWPayments' dollars): what it asks for this checkout
+    case CheckoutMethodCurrency = 'checkout_method_currency';
     case CheckoutName = 'checkout_name';
     case CheckoutNamePattern = 'checkout_name_pattern';
     case CheckoutNameSequential = 'checkout_name_sequential';
@@ -103,6 +134,9 @@ enum BotText: string
     case DiscountCodeButton = 'discount_code_button';
     case DiscountCodeRemove = 'discount_code_remove';
     case DiscountCodeAsk = 'discount_code_ask';
+    // … with the codes the customer was given with their purchases, one tap each
+    case DiscountCodeOwn = 'discount_code_own';
+    case DiscountCodeOwnButton = 'discount_code_own_button';
     case DiscountCodeRefused = 'discount_code_refused';
     case DiscountCodeDropped = 'discount_code_dropped';
     case DiscountCodeLost = 'discount_code_lost';
@@ -123,6 +157,8 @@ enum BotText: string
     case PayOnline = 'pay_online';
     case PayOnlineDeadline = 'pay_online_deadline';
     case PayOnlineFee = 'pay_online_fee';
+    // The sum the gateway's page asks in its own currency, when that is not Toman
+    case PayOnlineCurrency = 'pay_online_currency';
     case PayOnlineCard = 'pay_online_card';
     case PayOnlineCardHolder = 'pay_online_card_holder';
     case PayOnlineButton = 'pay_online_button';
@@ -160,6 +196,21 @@ enum BotText: string
 
     // delivery and what support decided about a payment
     case PaySuccess = 'pay_success';
+    // «هدیه همراه خرید»: what the order gave, under its delivery's message — of the time and traffic said there, on its
+    // way, for a friend, drawn from a lucky box, not given —, and a free service's own message
+    case OrderGifts = 'order_gifts';
+    case OrderGiftCounted = 'order_gift_counted';
+    case OrderGiftCountedLater = 'order_gift_counted_later';
+    case OrderGiftComing = 'order_gift_coming';
+    case OrderGiftDue = 'order_gift_due';
+    case OrderGiftForFriend = 'order_gift_for_friend';
+    case OrderGiftBox = 'order_gift_box';
+    case OrderGiftNotGiven = 'order_gift_not_given';
+    case GiftService = 'gift_service';
+    // «پرداخت به ازای مصرف»: after the delivery of a metered service made switched off — its buyer's wallet empty, or for
+    // a while (an agent's shop out of the agent's traffic)
+    case UsageStartedOff = 'usage_started_off';
+    case UsageStartedPaused = 'usage_started_paused';
     // A server delivering configs («تحویل سرویس»): the configs in place of the card, or after it when it delivers both
     case PaySuccessConfigs = 'pay_success_configs';
     case ConfigsFollowUp = 'configs_follow_up';
@@ -171,6 +222,10 @@ enum BotText: string
     case CredentialsPassword = 'credentials_password';
     case CredentialsUnavailable = 'credentials_unavailable';
     case CredentialsKeptElsewhere = 'credentials_kept_elsewhere';
+    // what was done, when the message of it could not be sent: OwedMessages
+    case DeliveryUnsent = 'delivery_unsent';
+    case DoneUnsent = 'done_unsent';
+    case MessageComing = 'message_coming';
     case PayProvisionFailed = 'pay_provision_failed';
     case PayFirstPurchaseUsed = 'pay_first_purchase_used';
     case PayServiceChangedHands = 'pay_service_changed_hands';
@@ -179,9 +234,12 @@ enum BotText: string
     case PaymentHeld = 'payment_held';
     case OrderCancelledByAdmin = 'order_cancelled_by_admin';
     case PaymentRefunded = 'payment_refunded';
+    case FreeOrderRefunded = 'free_order_refunded';
     case PaymentRefundedService = 'payment_refunded_service';
     case PaymentRefundedTakenBack = 'payment_refunded_taken_back';
     case PaymentRefundedDevicesTakenBack = 'payment_refunded_devices_taken_back';
+    case PaymentRefundedGiftMoney = 'payment_refunded_gift_money';
+    case PaymentRefundedGifts = 'payment_refunded_gifts';
     case TopupRefunded = 'topup_refunded';
     case TopupRefundedUndelivered = 'topup_refunded_undelivered';
     case AdminNote = 'admin_note';
@@ -196,6 +254,7 @@ enum BotText: string
     case SubscriptionsPage = 'subscriptions_page';
     case SubscriptionsEmpty = 'subscriptions_empty';
     case ServiceButton = 'service_button';
+    case ServiceUsageButton = 'service_usage_button';
     case PageNext = 'page_next';
     case PagePrev = 'page_prev';
 
@@ -210,6 +269,8 @@ enum BotText: string
     case ClaimYours = 'claim_yours';
     case ClaimNoLink = 'claim_no_link';
     case ClaimUnavailable = 'claim_unavailable';
+    case ClaimMetered = 'claim_metered';
+    case ClaimNameClash = 'claim_name_clash';
     case ClaimWait = 'claim_wait';
 
     // one service's screen
@@ -219,11 +280,29 @@ enum BotText: string
     case ServiceStale = 'service_stale';
     case ServiceRemoval = 'service_removal';
     case ServiceTestRemoval = 'service_test_removal';
+    // A renewal of the service delivered whose period has not begun (CustomerRenewal::replaces())
+    case ServiceRenewedAhead = 'service_renewed_ahead';
+    case ServiceRenewedAheadWaiting = 'service_renewed_ahead_waiting';
     case ServiceStatusActive = 'service_status_active';
     case ServiceStatusDisabled = 'service_status_disabled';
     case ServiceStatusExpired = 'service_status_expired';
     case ServiceStatusDepleted = 'service_status_depleted';
     case ServiceStatusDeleted = 'service_status_deleted';
+    // «پرداخت به ازای مصرف»: a metered service's screen, its states, its traffic in every text about it, its own delete
+    case ServiceUsageDetails = 'service_usage_details';
+    case ServiceUsageOffHint = 'service_usage_off_hint';
+    case ServiceUsageRemoval = 'service_usage_removal';
+    case ServiceStatusUsageOn = 'service_status_usage_on';
+    case ServiceStatusUsageOff = 'service_status_usage_off';
+    case ServiceStatusUsagePaused = 'service_status_usage_paused';
+    case ServiceUsageTraffic = 'service_usage_traffic';
+    case ServiceUsageTerm = 'service_usage_term';
+    case ServiceDelete = 'service_delete';
+    case ServiceDeleteConfirm = 'service_delete_confirm';
+    case ServiceDeleteYes = 'service_delete_yes';
+    case ServiceDeleteExpired = 'service_delete_expired';
+    case ServiceDeleteDone = 'service_delete_done';
+    case ServiceDeleteFailed = 'service_delete_failed';
     case ServiceUnused = 'service_unused';
     case ServiceNeverConnected = 'service_never_connected';
     case ServiceOnline = 'service_online';
@@ -247,6 +326,7 @@ enum BotText: string
     case ServiceReceived = 'service_received';
     case ServiceReceivedLinkChange = 'service_received_link_change';
     case ServiceReport = 'service_report';
+    case ServiceTutorial = 'service_tutorial';
     case ServiceRotate = 'service_rotate';
     case ServiceBack = 'service_back';
     case LinkRequested = 'link_requested';
@@ -256,6 +336,16 @@ enum BotText: string
     case ConfigsQrButton = 'configs_qr_button';
     case ConfigsUnavailable = 'configs_unavailable';
     case ConfigsNotHandedOver = 'configs_not_handed_over';
+    // … listed one button each — handed over, or inside the link —, and one config with its own link and QR code
+    case ConfigsList = 'configs_list';
+    case LinkConfigsList = 'link_configs_list';
+    case ConfigButton = 'config_button';
+    case ConfigUnnamed = 'config_unnamed';
+    case ConfigsLinksButton = 'configs_links_button';
+    case ConfigShown = 'config_shown';
+    case ConfigQrButton = 'config_qr_button';
+    case ConfigsBackButton = 'configs_back_button';
+    case ConfigChanged = 'config_changed';
 
     // «تغییر لینک»
     case ServiceRotateConfirm = 'service_rotate_confirm';
@@ -263,6 +353,7 @@ enum BotText: string
     case ServiceRotateExpired = 'service_rotate_expired';
     case ServiceRotated = 'service_rotated';
     case ServiceRotateFailed = 'service_rotate_failed';
+    case ServiceRotateUnsure = 'service_rotate_unsure';
     case ServiceRotatedUnsent = 'service_rotated_unsent';
     case LinkRotated = 'link_rotated';
     case ConfigsRotated = 'configs_rotated';
@@ -271,6 +362,7 @@ enum BotText: string
     // what support did to a service
     case ServiceDisabledBySupport = 'service_disabled_by_support';
     case ServiceEnabledBySupport = 'service_enabled_by_support';
+    case ServiceEnabledStillOff = 'service_enabled_still_off';
     case ServiceMoved = 'service_moved';
     case ServiceMovedConfigs = 'service_moved_configs';
     case ServiceMovedCredentials = 'service_moved_credentials';
@@ -288,11 +380,23 @@ enum BotText: string
     case RenewCategoryPlans = 'renew_category_plans';
     case RenewNoPlans = 'renew_no_plans';
     case RenewCheckout = 'renew_checkout';
+    // «تمدید زودهنگام»: what renewing by a day brings, on the service's screen and in its reminder
+    case RenewEarlyGifts = 'renew_early_gifts';
+    // What a renewal replaces (the renewals ahead), appended under its checkout; and when it changed before paying
+    case RenewalReplaces = 'renewal_replaces';
+    case RenewalChanged = 'renewal_changed';
+    // «🔁 تمدید با پلن دیگر», the own plan among the plans to pick, and «تغییر پلن: A ← B»
+    case RenewOtherPlan = 'renew_other_plan';
+    case RenewCurrentPlan = 'renew_current_plan';
+    case RenewPlanChange = 'renew_plan_change';
     case RenewMethodButton = 'renew_method_button';
     case RenewMethodChosen = 'renew_method_chosen';
     case RenewUnavailable = 'renew_unavailable';
     case RenewNotYet = 'renew_not_yet';
     case RenewUnderWay = 'renew_under_way';
+    // «پرداخت به ازای مصرف»: a metered service is never renewed, nor renews itself
+    case UsageRenewRefused = 'usage_renew_refused';
+    case UsageAutoRenewRefused = 'usage_auto_renew_refused';
     case ServiceAutoRenewOn = 'service_auto_renew_on';
     case ServiceAutoRenewOff = 'service_auto_renew_off';
     case AutoRenewEnabled = 'auto_renew_enabled';
@@ -305,6 +409,15 @@ enum BotText: string
     case RenewalLeftoverCarried = 'renewal_leftover_carried';
     case RenewalDevicesFrom = 'renewal_devices_from';
     case RenewFailed = 'renew_failed';
+    case RenewalNotDelivered = 'renewal_not_delivered';
+    case RenewalNotDeliveredCredited = 'renewal_not_delivered_credited';
+    case RenewalNotDeliveredFree = 'renewal_not_delivered_free';
+    // Said in place of the checkout when the renewal just paid went to the wallet instead
+    case RenewalToWallet = 'renewal_to_wallet';
+    case RenewalToWalletCredited = 'renewal_to_wallet_credited';
+    case RenewalToWalletFree = 'renewal_to_wallet_free';
+    // Under the renewal's confirmation: the renewals ahead it replaced
+    case RenewedReplaced = 'renewed_replaced';
 
     // «حجم، زمان و کاربر اضافه»
     case ServiceExtraTraffic = 'service_extra_traffic';
@@ -323,6 +436,7 @@ enum BotText: string
     case ExtraTimeCheckout = 'extra_time_checkout';
     case ExtraDevicesCheckout = 'extra_devices_checkout';
     case ExtraUnavailable = 'extra_unavailable';
+    case UsageExtrasRefused = 'usage_extras_refused';
     case ExtraTrafficAdded = 'extra_traffic_added';
     case ExtraTimeAdded = 'extra_time_added';
     case ExtraDevicesAdded = 'extra_devices_added';
@@ -333,6 +447,13 @@ enum BotText: string
     case TrafficReminder = 'traffic_reminder';
     case ReminderAutoRenewHint = 'reminder_auto_renew_hint';
     case ReminderOpenService = 'reminder_open_service';
+
+    // «پرداخت به ازای مصرف»: the wallet covering little more of a metered service, the service switched off for it, on again
+    case UsageLow = 'usage_low';
+    case UsageOff = 'usage_off';
+    case UsagePaused = 'usage_paused';
+    case UsageOn = 'usage_on';
+    case UsageDeleted = 'usage_deleted';
 
     // the wallet
     case WalletBalance = 'wallet_balance';
@@ -360,6 +481,7 @@ enum BotText: string
     case TopupInvalid = 'topup_invalid';
     case TopupFailed = 'topup_failed';
     case WalletCredit = 'wallet_credit';
+    case WalletUsageLine = 'wallet_usage_line';
 
     // «زیرمجموعه‌گیری»
     case ReferralScreen = 'referral_screen';
@@ -518,6 +640,7 @@ enum BotText: string
     case WheelBuyersOnly = 'wheel_buyers_only';
     case WheelEmpty = 'wheel_empty';
     case WheelTooSoon = 'wheel_too_soon';
+    case WheelChanged = 'wheel_changed';
     case WheelShort = 'wheel_short';
     case WheelSlice = 'wheel_slice';
     case WheelSliceCurrent = 'wheel_slice_current';
@@ -529,6 +652,10 @@ enum BotText: string
     case WheelNothing = 'wheel_nothing';
     case WheelFailed = 'wheel_failed';
     case WheelRefunded = 'wheel_refunded';
+    case WheelUnsure = 'wheel_unsure';
+    // what became of a prize of traffic or days whose server gave no answer: the wheel's or the nightly draw's
+    case PrizeAdded = 'prize_added';
+    case WheelNotAdded = 'wheel_not_added';
 
     // free test accounts («🧪 اکانت تست»)
     case TestScreen = 'test_screen';
@@ -558,7 +685,11 @@ enum BotText: string
     case LoyaltyPerkCashback = 'loyalty_perk_cashback';
     case CashbackEarned = 'cashback_earned';
     case CashbackTakenBack = 'cashback_taken_back';
+    // «هدیه همراه خرید»: gifts that came after their order's own message
+    case PurchaseGifts = 'purchase_gifts';
     case LotteryWon = 'lottery_won';
+    case LotteryUnsure = 'lottery_unsure';
+    case LotteryNotAdded = 'lottery_not_added';
 
     public function spec(): TextSpec
     {

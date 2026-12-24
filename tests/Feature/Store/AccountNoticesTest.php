@@ -85,7 +85,22 @@ final class AccountNoticesTest extends HttpTestCase
         self::assertSame([$words], $this->telegram()->sentTo(self::TELEGRAM_ID), 'the account told where it is reached now');
         [$email] = $this->mail->to(self::ALI_EMAIL);
         self::assertSame('ایمیل از حساب شما در AmoBot برداشته شد', $email->getSubject(), 'and the address it no longer has');
-        self::assertStringContainsString('دیگر راه ورود به آن حساب نیست', (string) $email->getTextBody());
+        self::assertStringContainsString('دیگر نمی‌توانید با آن وارد شوید', (string) $email->getTextBody());
+        $this->assertKept($ali, NoticeType::WayInRemoved, $words);
+    }
+
+    public function testATelegramAccountTakenOffTheAccountIsToldInItsOwnChat(): void
+    {
+        $ali = $this->bothDoors();
+        $this->bearer($this->customerSession($ali));
+
+        $removed = $this->deleteJson($this->storeApi($this->website, '/me/identities/telegram'));
+
+        self::assertSame(200, $removed->getStatusCode(), (string) $removed->getBody());
+        self::assertNull($ali->refresh()->telegram_id);
+        $words = self::text(BotText::WayInRemoved, ['way' => 'تلگرام']);
+        self::assertSame([$words], $this->telegram()->sentTo(self::TELEGRAM_ID), 'whoever took it off, its holder hears of it');
+        self::assertSame([NoticeType::WayInRemoved->subject()], $this->subjectsTo(self::ALI_EMAIL), 'and the address both');
         $this->assertKept($ali, NoticeType::WayInRemoved, $words);
     }
 

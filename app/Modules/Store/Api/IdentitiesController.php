@@ -33,6 +33,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  */
 final class IdentitiesController extends ApiController
 {
+    /** What taking the Telegram account off from inside the mini app answers. */
+    public const TELEGRAM_STAYS = 'حساب تلگرام از داخل مینی‌اپ جدا نمی‌شود؛ مینی‌اپ و ربات شما را با همین حساب می‌شناسند. این کار را از وب‌سایت فروشگاه انجام دهید.';
+
     public function __construct(
         private readonly Identities $identities,
         private readonly MergeOffers $offers,
@@ -88,7 +91,7 @@ final class IdentitiesController extends ApiController
      */
     public function verifyEmail(Request $request, Response $response): Response
     {
-        return $this->linked($response, $this->identities->verifyEmail($request, Customer::of($request)->user, $this->input($request)));
+        return $this->linked($response, $this->identities->verifyEmail($request, Customer::of($request), $this->input($request)));
     }
 
     /**
@@ -115,11 +118,8 @@ final class IdentitiesController extends ApiController
      */
     public function verifyPhone(Request $request, Response $response): Response
     {
-        return $this->linked($response, $this->identities->verifyPhone(StoreMiddleware::website($request), $request, Customer::of($request)->user, $this->input($request)));
+        return $this->linked($response, $this->identities->verifyPhone(StoreMiddleware::website($request), $request, Customer::of($request), $this->input($request)));
     }
-
-    /** What taking the Telegram account off from inside the mini app answers. */
-    public const TELEGRAM_STAYS = 'حساب تلگرام از داخل مینی‌اپ جدا نمی‌شود؛ مینی‌اپ و ربات شما را با همین حساب می‌شناسند. این کار را از وب‌سایت فروشگاه انجام دهید.';
 
     /**
      * DELETE /me/identities/{telegram|google|email|phone} — the Telegram account not through the mini app: the app and

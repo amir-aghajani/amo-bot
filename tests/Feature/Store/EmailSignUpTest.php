@@ -9,6 +9,7 @@ use App\Modules\Accounts\Models\AuthChallenge;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Accounts\Services\AuthChallenges;
 use App\Modules\Accounts\Services\EmailSignIn;
+use App\Modules\Accounts\Tasks\PruneAccountsTask;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Referrals\Services\ReferralService;
@@ -18,7 +19,9 @@ use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\Persian;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\RecordingMailTransport;
 use Tests\HttpTestCase;
@@ -106,7 +109,7 @@ final class EmailSignUpTest extends HttpTestCase
         [$email] = $this->mail->to(self::WEB_EMAIL);
         self::assertSame('حساب شما در AmoBot', $email->getSubject(), 'the address\'s owner learns it has an account');
         self::assertDoesNotMatchRegularExpression('/^\d{6}$/m', (string) $email->getTextBody(), 'no code');
-        self::assertSame(0, AuthChallenge::query()->count());
+        self::assertSame(1, AuthChallenge::query()->count(), 'one nobody was sent waits: guesses at it are counted as at a newcomer\'s');
         self::assertSame(1, User::query()->count());
     }
 
@@ -125,24 +128,124 @@ final class EmailSignUpTest extends HttpTestCase
         self::assertSame(0, User::query()->count());
     }
 
+    /** Six digits open what they were sent for — that address, in that shop, for a sign-up —, for fifteen minutes. */
+    public function testACodeOpensNoOtherAddressShopOrPurposeNorAnythingOnceExpired(): void
+    {
+        $agentsSite = CurrentBot::run($this->agentBot(), fn(): Website => $this->website(['email_signup' => true]));
+        $this->register(['email' => 'victim@example.com']);
+        $this->register();
+        $code = RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[0]);
+
+        if ($code !== RecordingMailTransport::codeIn($this->mail->to('victim@example.com')[0])) {
+            $this->assertWrongCode($this->verify($code, 'victim@example.com'), 'an address its holder never proved');
+        }
+        $this->assertWrongCode($this->postJson($this->storeApi($agentsSite, '/auth/register/verify'), ['email' => 'sara@example.com', 'code' => $code]), "in an agent's shop");
+        $this->assertWrongCode($this->postJson($this->storeApi($this->website, '/auth/password/reset'), ['email' => 'sara@example.com', 'code' => $code, 'password' => 'a-new-secret']), "a reset's code it is not");
+
+        Carbon::setTestNow(now()->addSeconds(AuthChallenges::CODE_SECONDS + 1));
+        $this->assertWrongCode($this->verify($code), 'expired');
+        self::assertSame(0, CurrentBot::everywhere(static fn(): int => User::query()->whereNotNull('email')->count()), 'no account made by any of them');
+    }
+
     public function testSigningUpAgainReplacesTheCodeOnceAMinute(): void
     {
         $this->register();
         $first = RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[0]);
 
-        $soon = $this->register(['password' => 'another-secret']);
+        $soon = $this->register(['first_name' => 'Sarah']);
         self::assertSame(429, $soon->getStatusCode(), 'the address had a code a moment ago');
         self::assertLessThanOrEqual(60, (int) $soon->getHeaderLine('Retry-After'));
         self::assertCount(1, $this->mail->sent(), 'no second email');
 
         Carbon::setTestNow(now()->addSeconds(61));
-        self::assertSame(202, $this->register(['password' => 'another-secret'])->getStatusCode());
+        self::assertSame(202, $this->register(['first_name' => 'Sarah'])->getStatusCode());
         $second = RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[1]);
         if ($first !== $second) {
             $this->assertWrongCode($this->verify($first), 'the first code is replaced');
         }
         self::assertSame(200, $this->verify($second)->getStatusCode());
-        self::assertTrue(password_verify('another-secret', (string) User::query()->sole()->password_hash), 'the account the last sign-up kept');
+        $sara = User::query()->sole();
+        self::assertSame('Sarah', $sara->first_name, 'the account the last sign-up kept: the same password, the same person');
+        self::assertTrue(password_verify(self::FORM['password'], (string) $sara->password_hash));
+    }
+
+    /**
+     * A stranger signs the same address up while its owner is at it: the newest code, typed by the owner, never opens an
+     * account whose password — or invite code, or name — the stranger chose. Their sign-ups agree on nothing but the
+     * address, so the account has no password until its owner sets one.
+     *
+     * @param list<array{int, bool}> $signUps Seconds after the last, and whether the stranger makes it
+     */
+    #[DataProvider('contests')]
+    public function testASignUpTwoPeopleMadeOpensAnAccountWithNobodysPassword(array $signUps): void
+    {
+        $this->referralProgram();
+        $invite = $this->service(ReferralService::class)->codeFor($this->customer(['telegram_id' => 7070]));
+        $stranger = ['first_name' => 'Mallory', 'password' => 'mallory-secret', 'referral_code' => $invite];
+
+        foreach ($signUps as [$after, $strangers]) {
+            Carbon::setTestNow(now()->addSeconds($after));
+            $answer = $this->register($strangers ? $stranger : []);
+            self::assertSame($after > 60 ? 202 : 429, $answer->getStatusCode(), 'the contest is told to nobody');
+        }
+        $emails = $this->mail->to('sara@example.com');
+        $verified = $this->verify(RecordingMailTransport::codeIn($emails[array_key_last($emails)]));
+
+        self::assertSame(200, $verified->getStatusCode(), (string) $verified->getBody());
+        $answer = $this->decode($verified);
+        self::assertFalse($answer['customer']['has_password'], 'which tells the website to ask for one');
+        $sara = User::query()->where('email', 'sara@example.com')->sole();
+        self::assertSame([null, null, null], [$sara->password_hash, $sara->first_name, $sara->referred_by], 'nothing the two did not agree on');
+        foreach (['mallory-secret', self::FORM['password']] as $password) {
+            self::assertSame(401, $this->postJson($this->storeApi($this->website, '/auth/login'), ['email' => 'sara@example.com', 'password' => $password])->getStatusCode());
+        }
+
+        $this->bearer($answer['token']);
+        $set = $this->putJson($this->storeApi($this->website, '/me/password'), ['password' => 'sara-secret-2']);
+        self::assertSame(200, $set->getStatusCode(), 'the owner, signed in by the code, sets one');
+        self::assertTrue(password_verify('sara-secret-2', (string) $sara->refresh()->password_hash));
+    }
+
+    /** @return iterable<string, array{list<array{int, bool}>}> */
+    public static function contests(): iterable
+    {
+        yield 'the stranger second' => [[[61, false], [61, true]]];
+        yield 'the stranger first' => [[[61, true], [61, false]]];
+        yield 'the stranger twice: agreeing with oneself settles nothing' => [[[61, false], [61, true], [61, true]]];
+        yield "the owner refused within the stranger's minute" => [[[61, true], [10, false]]];
+        yield 'once the first code expired' => [[[61, false], [AuthChallenges::CODE_SECONDS + 1, true]]];
+    }
+
+    public function testACodeTriedOutStillRemembersWhoseSignUpItWas(): void
+    {
+        $this->register();
+        $code = RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[0]);
+        for ($try = 1; $try <= AuthChallenges::CODE_ATTEMPTS; $try++) {
+            $this->assertWrongCode($this->verify($code === '000000' ? '111111' : '000000'));
+        }
+
+        Carbon::setTestNow(now()->addSeconds(61));
+        self::assertSame(202, $this->register(['password' => 'mallory-secret'])->getStatusCode());
+        self::assertSame(200, $this->verify(RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[1]))->getStatusCode());
+
+        self::assertNull(User::query()->sole()->password_hash, 'a stranger who used its tries up gains nothing by it');
+    }
+
+    /** The hourly prune takes no sign-up a stranger could then pass for: its owner may come back to the form hours later. */
+    public function testASignUpIsRememberedHoursPastItsCode(): void
+    {
+        $this->register();
+        Carbon::setTestNow(now()->addSeconds(AuthChallenges::CODE_SECONDS + 3600));
+        $this->service(PruneAccountsTask::class)->run();
+
+        self::assertSame(202, $this->register(['first_name' => 'Mallory', 'password' => 'mallory-secret'])->getStatusCode());
+        self::assertSame(200, $this->verify(RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[1]))->getStatusCode());
+        self::assertNull(User::query()->sole()->password_hash);
+
+        $this->register(['email' => 'reza@example.com']);
+        Carbon::setTestNow(now()->addSeconds(AuthChallenges::CODE_SECONDS + AuthChallenges::SIGN_UP_REMEMBERED));
+        $this->service(PruneAccountsTask::class)->run();
+        self::assertSame(0, AuthChallenge::query()->count(), 'forgotten in the end');
     }
 
     public function testASignUpThatComesWhileTheLastOnesEmailIsStillGoingSendsNone(): void
@@ -163,6 +266,37 @@ final class EmailSignUpTest extends HttpTestCase
         self::assertCount(1, $this->mail->sent(), 'one email');
     }
 
+    /**
+     * The owner refused in the moment a stranger's sign-up took the address's turn and kept no code yet: the code that
+     * then comes opens no account with the stranger's password. The same sign-up sent twice at once keeps its own.
+     */
+    #[DataProvider('secondsAtOnce')]
+    public function testASignUpRefusedWhileAnotherIsOnItsWayToItsCodeContestsIt(string $first, bool $kept): void
+    {
+        $owner = null;
+        $stranger = $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use (&$owner): void {
+            if ($owner === null && preg_match('/^select .*auth_challenges/', $query->sql) === 1) {
+                $owner = false;
+                $owner = $this->register();
+            }
+        }, fn(): ResponseInterface => $this->register(['password' => $first]));
+        self::assertInstanceOf(ResponseInterface::class, $owner);
+        self::assertSame([202, 429], [$stranger->getStatusCode(), $owner->getStatusCode()]);
+
+        self::assertSame(200, $this->verify(RecordingMailTransport::codeIn($this->mail->to('sara@example.com')[0]))->getStatusCode());
+
+        $sara = User::query()->sole();
+        self::assertSame($kept, $sara->password_hash !== null && password_verify($first, $sara->password_hash));
+        self::assertSame('Sara', $sara->first_name, 'what both typed alike');
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function secondsAtOnce(): iterable
+    {
+        yield "a stranger's" => ['mallory-secret', false];
+        yield 'their own, sent twice' => [self::FORM['password'], true];
+    }
+
     public function testEveryRefusalOfTheFormIsSaidAtOnce(): void
     {
         $response = $this->register(['first_name' => "\u{200C}", 'last_name' => str_repeat('ن', 65), 'email' => 'sara@', 'password' => 'short']);
@@ -172,7 +306,7 @@ final class EmailSignUpTest extends HttpTestCase
             'email' => ['ایمیل درست نیست؛ آن را مثل name@example.com بنویسید.'],
             'first_name' => ['نام را وارد کنید.'],
             'last_name' => ['نام خانوادگی حداکثر 64 کاراکتر است.'],
-            'password' => ['رمز عبور دست‌کم 8 کاراکتر است.'],
+            'password' => ['رمز عبور باید دست‌کم 8 کاراکتر باشد.'],
         ], $this->decode($response)['errors']);
         self::assertSame([], $this->mail->sent());
     }

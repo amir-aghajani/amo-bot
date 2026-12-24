@@ -6,6 +6,7 @@ import {
   Briefcase,
   CalendarClock,
   CircleCheck,
+  CirclePause,
   CircleX,
   Clock,
   Coins,
@@ -57,6 +58,12 @@ const LOOKS: Record<string, NoticeLook> = {
   auto_renew_short: { icon: Clock, tint: WAIT },
   expiry_reminder: { icon: CalendarClock, tint: WAIT },
   traffic_reminder: { icon: CalendarClock, tint: WAIT },
+  // «پرداخت به ازای مصرف»: the wallet covering little more of a metered service, the service off, on again, deleted.
+  usage_low: { icon: Coins, tint: WAIT },
+  // Off for the wallet, or for a while by itself: the notice's words say which, its type does not.
+  usage_off: { icon: CirclePause, tint: WAIT },
+  usage_on: { icon: Wifi, tint: GOOD },
+  usage_deleted: { icon: Trash2, tint: BAD },
   auto_renewed: { icon: RefreshCw, tint: GOOD },
   service_disabled: { icon: Ban, tint: BAD },
   service_deleted: { icon: Trash2, tint: BAD },
@@ -82,7 +89,12 @@ const LOOKS: Record<string, NoticeLook> = {
   ticket_closed: { icon: MessageCircle, tint: 'var(--app-hint)' },
   support_message: { icon: Headset, tint: CALM },
   loyalty_tier_up: { icon: Crown, tint: '#e6a100' },
+  purchase_gifts: { icon: Gift, tint: GOOD },
   lottery_won: { icon: PartyPopper, tint: '#ff2d55' },
+  // The wheel's wallet credit or free service, given after a spin the shop stopped half-way through.
+  wheel_won: { icon: Gift, tint: GOOD },
+  // A prize of the wheel or the draw that was being checked, found not to be on the service.
+  prize_not_added: { icon: Gift, tint: WAIT },
 }
 
 /** The icon and colour of a notice's type. */
@@ -95,6 +107,7 @@ const PLACES: Record<string, string> = {
   wallet_sent: '/wallet',
   wallet_received: '/wallet',
   service_deleted: '/services',
+  usage_deleted: '/services',
   service_transferred: '/services',
   referral_joined: '/club/referral',
   referral_commission: '/club/referral',
@@ -111,6 +124,9 @@ const PLACES: Record<string, string> = {
   email_codes_failed: '/account/security',
   loyalty_tier_up: '/club',
   lottery_won: '/club/lottery',
+  wheel_won: '/club/wheel',
+  // The wheel's or the draw's: the type does not say which.
+  prize_not_added: '/club',
 }
 
 /** Where a tap on the notice leads: what it is about, else its type's place; null for nowhere. */

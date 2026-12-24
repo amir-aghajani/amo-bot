@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Customers;
 
-use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Core\BotAdminsScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\Loyalty\LoyaltyTiersScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Agency\AgentScreen;
 use App\Modules\Telegram\Admin\Sections\Support\InviteesScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -16,10 +17,10 @@ use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
-use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
+use App\Support\Money;
 
 /**
  * One customer (the panel's customer page, `/users/{id}`): a summary card of who they are and what they hold — state,
@@ -84,7 +85,7 @@ final class CustomerScreen extends BaseScreen
                 break;
             case 'ban':
                 $user = Customer::row(Customer::read($admin, $id));
-                $self = $id === $admin->seat->user->id ? "\n\n⚠️ این حساب خود شماست: مسدود که شود، از ربات مدیریت نمی‌کنید تا مدیر دیگری از «⚙️ مدیریت» ربات یا از پنل رفع مسدودی کند." : '';
+                $self = $id === $admin->seat->user->id ? "\n\n⚠️ این حساب خود شماست: مسدود که شود، دیگر نمی‌توانید از ربات مدیریت کنید تا مدیر دیگری از «⚙️ مدیریت» ربات یا از پنل رفع مسدودی کند." : '';
 
                 return $admin->confirm(
                     'این کاربر مسدود شود؟',
@@ -122,12 +123,12 @@ final class CustomerScreen extends BaseScreen
     {
         $user = Customer::row($detail);
         $id = Customer::int($user, 'id');
-        $agency = is_array($detail['agency'] ?? null) ? $detail['agency'] : null;
+        $agency = Json::object($detail, 'agency');
         $isAdmin = ($user['role'] ?? null) === 'admin';
         $banned = ($user['status'] ?? null) === 'banned';
 
         $view = View::make(Icons::CUSTOMER . ' ' . Customer::name($user), ...Customer::under());
-        $warning = $this->phoneWarning($admin, $user);
+        $warning = $this->phoneWarning($user);
         if ($warning !== null) {
             $view->line('⚠️ ' . $warning);
         }
@@ -163,17 +164,17 @@ final class CustomerScreen extends BaseScreen
         }
         // The ways on.
         $referral = Json::part($detail, 'referral');
-        $referrer = is_array($referral['referrer'] ?? null) ? $referral['referrer'] : null;
+        $referrer = Json::object($referral, 'referrer');
         $loyalty = Json::part($detail, 'loyalty');
-        $handle = Customer::text($user, 'username');
+        $handle = Json::text($user, 'username');
         $view->tiles(
             // Who it is, the referral card says: the button says where it goes.
             $referrer === null ? null : Button::to(Icons::CUSTOMER . ' صفحه معرف', self::ID, Nav::SHOW, Customer::int($referrer, 'id')),
             // Their invitees, as the panel's card links them: the referrals' invitees narrowed to this referrer.
             Customer::int($referral, 'referrals') > 0 ? Button::to(Icons::REFERRALS . ' زیرمجموعه‌ها', InviteesScreen::ID, 'ref', $id) : null,
             // The tier's name links to the loyalty tiers, as on the panel's card.
-            (is_array($loyalty['tier'] ?? null) || is_array($loyalty['next'] ?? null)) ? Button::to(Icons::LOYALTY . ' سطوح وفاداری', 'ly') : null,
-            $agency !== null && $admin->seat->isOwner() ? Button::to(Icons::AGENTS . ' مدیریت نماینده', 'agv', Nav::SHOW, $id) : null,
+            (is_array($loyalty['tier'] ?? null) || is_array($loyalty['next'] ?? null)) ? Button::to(Icons::LOYALTY . ' سطوح وفاداری', LoyaltyTiersScreen::ID) : null,
+            $agency !== null && $admin->seat->isOwner() ? Button::to(Icons::AGENTS . ' مدیریت نماینده', AgentScreen::ID, Nav::SHOW, $id) : null,
             $handle !== null ? Button::url('💬 گفتگو در تلگرام', 'https://t.me/' . rawurlencode($handle)) : null,
         );
         // The admin's changes, what takes away last and red.
@@ -200,19 +201,19 @@ final class CustomerScreen extends BaseScreen
     {
         $counts = Json::part($user, 'counts');
         $telegram = is_int($user['telegram_id'] ?? null) ? $user['telegram_id'] : null;
-        $handle = Customer::text($user, 'username');
+        $handle = Json::text($user, 'username');
         $credit = $agency === null ? '0' : Customer::money($agency['credit_limit'] ?? null);
         $percent = Customer::int($user, 'discount_percent');
-        $groups = array_filter(array_map(static fn(array $group): ?string => Customer::text($group, 'name') === null ? null : Fmt::name(Customer::text($group, 'name')), Json::rows($user, 'groups')));
+        $groups = array_filter(array_map(static fn(array $group): ?string => Json::text($group, 'name') === null ? null : Fmt::name(Json::text($group, 'name')), Json::rows($user, 'groups')));
         $roles = array_filter([($user['role'] ?? null) === 'admin' ? Customer::BOT_ADMIN : null, $agency !== null ? Customer::AGENT : null]);
         $services = Customer::int($counts, 'subscriptions');
 
         $view->card([
-            'وضعیت' => ($user['status'] ?? null) === 'banned' ? Customer::BANNED : Words::ACTIVE,
+            'وضعیت' => ($user['status'] ?? null) === 'banned' ? Customer::banned() : Words::ACTIVE,
             'نقش' => $roles === [] ? 'مشتری' : Fmt::e(implode(' · ', $roles)),
             'نام کاربری' => $handle === null ? '' : Fmt::ltr('@' . $handle),
             'شناسه تلگرام' => $telegram === null ? 'بدون تلگرام' : Fmt::code((string) $telegram) . ($handle === null ? ' · <a href="tg://user?id=' . $telegram . '">گفتگو</a>' : ''),
-            'کیف پول' => Fmt::e(Messages::balance(Customer::money($user['balance'] ?? null))) . ((float) $credit > 0 ? ' · اعتبار نمایندگی ' . Fmt::money($credit) : ''),
+            'کیف پول' => Fmt::e(Messages::balance(Customer::money($user['balance'] ?? null))) . (Money::isPositive($credit) ? ' · اعتبار نمایندگی ' . Fmt::money($credit) : ''),
             'سرویس‌ها' => $services > 0 ? Fmt::number(Customer::int($counts, 'active_subscriptions')) . ' فعال از ' . Fmt::number($services) : Fmt::number(0),
             'سفارش‌ها' => Fmt::number(Customer::int($counts, 'orders')),
             'گروه‌ها' => Fmt::e(implode('، ', $groups)),
@@ -227,19 +228,19 @@ final class CustomerScreen extends BaseScreen
      */
     private function account(View $view, array $user): void
     {
-        $phone = Customer::text($user, 'phone');
+        $phone = Json::text($user, 'phone');
         $rule = match (true) {
-            ($user['role'] ?? null) === 'admin' => ' · مدیر ربات است و برای شماره نگه داشته نمی‌شود',
+            ($user['role'] ?? null) === 'admin' => ' · مدیر ربات است و شماره از او خواسته نمی‌شود',
             Json::on($user, 'phone_exempt') => ' · ' . self::EXEMPT,
             default => '',
         };
-        $email = Customer::text($user, 'email');
-        $seen = Customer::text($user, 'last_seen_at');
+        $email = Json::text($user, 'email');
+        $seen = Json::text($user, 'last_seen_at');
         $view->section('📇 حساب')->card([
             'شماره مشتری' => Fmt::code('#' . Customer::int($user, 'id')),
             'موبایل' => ($phone === null ? 'تایید نشده' : Fmt::ltr($phone)) . $rule,
             'ایمیل' => $email === null ? null : Fmt::ltr($email),
-            'عضویت' => Fmt::date(Customer::text($user, 'created_at')),
+            'عضویت' => Fmt::date(Json::text($user, 'created_at')),
             'آخرین بازدید' => $seen === null ? 'هنوز نه' : Fmt::date($seen, true),
         ]);
     }
@@ -253,65 +254,54 @@ final class CustomerScreen extends BaseScreen
     private function standing(View $view, array $detail): void
     {
         $referral = Json::part($detail, 'referral');
-        $referrer = is_array($referral['referrer'] ?? null) ? $referral['referrer'] : null;
+        $referrer = Json::object($referral, 'referrer');
         $invited = Customer::int($referral, 'referrals');
         $earned = Customer::money($referral['earned'] ?? null);
-        if ($referrer !== null || $invited > 0 || (float) $earned > 0) {
+        if ($referrer !== null || $invited > 0 || Money::isPositive($earned)) {
             $view->section(Icons::REFERRALS . ' زیرمجموعه‌گیری')->card([
                 'معرف' => $referrer === null ? '' : Fmt::e(Customer::name($referrer)) . ' ' . Fmt::id(Customer::int($referrer, 'id')),
                 'زیرمجموعه‌ها' => Fmt::number($invited) . ' نفر',
-                'پورسانت' => (float) $earned > 0 ? Fmt::money($earned) : null,
+                'پورسانت' => Money::isPositive($earned) ? Fmt::money($earned) : null,
             ]);
         }
 
         $loyalty = Json::part($detail, 'loyalty');
-        $tier = is_array($loyalty['tier'] ?? null) ? $loyalty['tier'] : null;
-        $next = is_array($loyalty['next'] ?? null) ? $loyalty['next'] : null;
+        $tier = Json::object($loyalty, 'tier');
+        $next = Json::object($loyalty, 'next');
         if ($tier !== null || $next !== null) {
             $perks = $tier === null ? [] : array_filter([
                 Customer::int($tier, 'discount_percent') > 0 ? Fmt::percent(Customer::int($tier, 'discount_percent')) . ' تخفیف' : null,
                 Customer::int($tier, 'cashback_percent') > 0 ? Fmt::percent(Customer::int($tier, 'cashback_percent')) . ' کش‌بک اضافه' : null,
             ]);
             $view->section(Icons::LOYALTY . ' وفاداری')->card([
-                'سطح' => $tier === null ? 'هنوز به اولین سطح نرسیده' : Fmt::e(Customer::text($tier, 'name')) . ($perks === [] ? '' : ' · ' . implode('، ', $perks)),
+                'سطح' => $tier === null ? 'هنوز به اولین سطح نرسیده' : Fmt::e(Json::text($tier, 'name')) . ($perks === [] ? '' : ' · ' . implode('، ', $perks)),
                 'جمع خریدها' => Fmt::money(Customer::money($loyalty['spent'] ?? null)),
-                'سطح بعدی' => $next === null ? 'بالاترین سطح' : Fmt::e(Customer::text($next, 'name')) . ' · ' . Fmt::money(Customer::money($next['missing'] ?? null)) . ' مانده',
+                'سطح بعدی' => $next === null ? 'بالاترین سطح' : Fmt::e(Json::text($next, 'name')) . ' · ' . Fmt::money(Customer::money($next['missing'] ?? null)) . ' مانده',
             ]);
         }
 
-        $agency = is_array($detail['agency'] ?? null) ? $detail['agency'] : null;
+        $agency = Json::object($detail, 'agency');
         if ($agency !== null) {
             $level = Json::part($agency, 'level');
-            $bot = is_array($agency['bot'] ?? null) ? $agency['bot'] : null;
+            $bot = Json::object($agency, 'bot');
             $counts = Json::part($agency, 'counts');
             $view->section(Icons::AGENTS . ' نمایندگی')->card([
-                'سطح' => Fmt::e(Fmt::name(Customer::text($level, 'name'))) . ' · هر گیگابایت ' . Fmt::money(Customer::money($level['price_per_gb'] ?? null)),
-                'ربات' => $bot === null ? '' : (Customer::text($bot, 'username') !== null ? Fmt::ltr('@' . Customer::text($bot, 'username')) : Fmt::e(Customer::text($bot, 'title'))),
-                'حجم ربات' => $bot === null ? null : Fmt::bytes(Customer::int($bot, 'traffic_balance')),
+                'سطح' => Fmt::e(Fmt::name(Json::text($level, 'name'))) . ' · هر گیگابایت ' . Fmt::money(Customer::money($level['price_per_gb'] ?? null)),
+                'ربات' => $bot === null ? '' : (Json::text($bot, 'username') !== null ? Fmt::ltr('@' . Json::text($bot, 'username')) : Fmt::e(Json::text($bot, 'title'))),
+                'حجم ربات' => $bot === null ? null : Fmt::trafficBalance(Customer::int($bot, 'traffic_balance')),
                 'فروش ربات' => Fmt::number(Customer::int($counts, 'sold')) . ' سرویس · ' . Fmt::number(Customer::int($counts, 'active')) . ' فعال · ' . Fmt::number(Customer::int($counts, 'customers')) . ' مشتری',
             ]);
         }
     }
 
     /**
-     * The panel's phone card's warning: another country's number while the bot takes Iranian ones alone — they are asked
-     * again, unless excused. Read from the bot's settings.
+     * The panel's phone card's warning: the shop does not take the number on file now, so they are asked for another.
      *
      * @param array<string, mixed> $user
      */
-    private function phoneWarning(Admin $admin, array $user): ?string
+    private function phoneWarning(array $user): ?string
     {
-        $phone = Customer::text($user, 'phone');
-        if ($phone === null || str_starts_with($phone, '+98') || ($user['role'] ?? null) === 'admin' || Json::on($user, 'phone_exempt')) {
-            return null;
-        }
-        try {
-            $settings = BotGroupSource::settings($admin);
-        } catch (ApiRefusal) {
-            return null;
-        }
-
-        return Json::on($settings, 'phone_required') && Json::on($settings, 'phone_iran_only')
+        return Json::on($user, 'phone_refused')
             ? 'شماره‌اش ایرانی نیست و ربات دوباره شماره ایرانی از او می‌خواهد؛ اگر ندارد، او را از ارسال شماره موبایل معاف کنید.'
             : null;
     }
@@ -325,7 +315,7 @@ final class CustomerScreen extends BaseScreen
     {
         $id = Customer::int($user, 'id');
         $percent = Customer::int($user, 'discount_percent');
-        $prompt = (new Prompt('تخفیف اختصاصی (درصد)', self::ID, 'disc', [$id], 'از هر خرید، تمدید و حجم، زمان و کاربر اضافه‌اش کم می‌شود؛ اگر فروش ویژه یا سطح وفاداری‌اش بیشتر باشد، همان بیشتر.'))
+        $prompt = (new Prompt('تخفیف اختصاصی (درصد)', self::ID, 'disc', [$id], 'از هر خرید، تمدید و حجم، زمان و کاربر اضافه‌اش کم می‌شود؛ اگر تخفیف فروش ویژه یا سطح وفاداری‌اش بیشتر باشد، همان حساب می‌شود.'))
             ->current($percent > 0 ? Fmt::plain(Fmt::percent($percent)) : null)
             ->example('۱۰')
             ->limits('از ۰ تا ۱۰۰؛ ۰ یعنی بدون تخفیف اختصاصی');
@@ -357,7 +347,7 @@ final class CustomerScreen extends BaseScreen
         $id = Customer::int($user, 'id');
         $name = Customer::name($user);
         if (($user['role'] ?? null) === $role) {
-            $admin->notice($name . ($role === 'admin' ? ' همین حالا مدیر ربات است' : ' همین حالا مدیر ربات نیست'));
+            $admin->notice($name . ($role === 'admin' ? ' از قبل مدیر ربات است' : ' مدیر ربات نیست'));
 
             return $this->show($admin, [(string) $id]);
         }
@@ -394,6 +384,6 @@ final class CustomerScreen extends BaseScreen
 
         return "\n\n⚠️ این حساب خود شماست: " . ($admin->seat->isAdmin()
             ? 'مدیر ربات که نباشید، مدیریت فروشگاه از ربات برای این حساب بسته می‌شود.'
-            : '«⚙️ مدیریت» برای شما می‌ماند، چون ' . ($admin->seat->isOwner() ? 'مالک فروشگاه' : 'نماینده این ربات') . ' هستید، و خاموش بودن ربات، شماره موبایل و کانال‌ها هم شما را نگه نمی‌دارند؛ فقط دکمه‌های زیر گزارش‌ها در گروه گزارش‌ها دیگر به شما جواب نمی‌دهند.');
+            : '«⚙️ مدیریت» برای شما می‌ماند، چون ' . ($admin->seat->isOwner() ? 'مالک فروشگاه' : 'نماینده این ربات') . ' هستید. ربات هم مثل قبل برایتان باز است: حتی وقتی خاموش باشد، و بدون شماره موبایل و عضویت در کانال‌ها. فقط دکمه‌های زیر گزارش‌ها در گروه گزارش‌ها دیگر به شما جواب نمی‌دهند.');
     }
 }

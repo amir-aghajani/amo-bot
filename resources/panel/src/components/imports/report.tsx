@@ -5,11 +5,10 @@ import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { FilterSelect } from '@/components/filter-select'
 import { SourceWords } from '@/components/imports/progress-card'
-import { COUNT_KINDS, COUNTED_REASONS, PHASE, thingOf } from '@/components/imports/words'
-import { useReadFailure } from '@/components/page'
+import { COUNT_KINDS, thingOf } from '@/components/imports/words'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Pagination } from '@/components/pagination'
 import { Reviewer } from '@/components/reviewer'
 import { StatusBadge } from '@/components/status-badge'
@@ -21,6 +20,7 @@ import { api } from '@/lib/api'
 import type { ImportProblemsResponse, ImportsResponse, ImportState } from '@/lib/api-types'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { IMPORT_PHASE } from '@/lib/statuses'
 
 /** How an ended import's report is headed. */
 const TITLES: Record<'done' | 'failed' | 'cancelled', string> = {
@@ -75,7 +75,7 @@ export function Outcome({ state, onAgain }: OutcomeProps) {
               )}
             </CardDescription>
           </CardHeading>
-          <StatusBadge status={PHASE[state.phase]} />
+          <StatusBadge status={IMPORT_PHASE[state.phase]} />
         </CardHeader>
         <CardContent className="grid gap-4">
           {state.phase === 'done' && (
@@ -166,7 +166,7 @@ function Counts({ counts }: { counts: NonNullable<ImportState['counts']> }) {
 function ProblemsCard({ state }: { state: ImportState }) {
   const [reason, setReason] = useState('')
   const [page, setPage] = useState(1)
-  const listed = state.problems.by_reason.filter((each) => !COUNTED_REASONS.has(each.reason))
+  const listed = state.problems.by_reason.filter((each) => !each.counted)
   const rows = listed.reduce((sum, each) => sum + each.count, 0)
   const view = { reason, page }
   const read = useQuery({
@@ -175,7 +175,7 @@ function ProblemsCard({ state }: { state: ImportState }) {
     enabled: rows > 0,
     placeholderData: keepPreviousData,
   })
-  const failure = useReadFailure(read, state.id)
+  const failure = useReadFailure(read, `${reason} ${page}`)
   const narrow = (to: string) => {
     setReason(to)
     setPage(1)
@@ -208,9 +208,9 @@ function ProblemsCard({ state }: { state: ImportState }) {
               options={[{ value: '', label: 'همه' }, ...listed.map((each) => ({ value: each.reason, label: `${each.label} (${formatNumber(each.count)})` }))]}
               className="w-full sm:w-auto"
             />
-            {failure.error ? (
-              <ErrorState what="موارد" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
-            ) : read.data ? (
+            <ReadFailure what="موارد" failure={failure} />
+            {/* A later read that fails is said over the rows on screen — never over those of the page or reason before. */}
+            {read.data && !(failure.error && read.isPlaceholderData) ? (
               read.data.problems.length === 0 ? (
                 <EmptyState compact framed title="موردی پیدا نشد" />
               ) : (
@@ -244,7 +244,7 @@ function ProblemsCard({ state }: { state: ImportState }) {
                 </>
               )
             ) : (
-              <Skeleton className="h-32 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری موارد" />
+              !failure.error && <Skeleton className="h-32 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری موارد" />
             )}
           </div>
         )}

@@ -9,10 +9,12 @@ use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 
 /**
- * Why a paid order failed, as its customer is told (Telegram\Notifications\ServiceCard::failedText(), the website's
- * `failure`): no longer their first purchase by the time it was paid, or its service handed to someone else since it
- * was ordered — never delivered, support settles its payment with them —, else its delivery failed and support finishes
- * it. Read off the order's notes, the refusal's own words (each exception's failedSo()).
+ * Why a paid order failed, as its customer is told (the website's `failure`): no longer their first purchase by the time
+ * it was paid, or its service handed to someone else since it was ordered — never delivered, support settles its payment
+ * with them —, else its delivery failed and support finishes it. Read off the order's notes, the refusal's own words
+ * (each exception's failedSo()). The first two are for what the shop could not settle itself: such an order is closed,
+ * its money in the customer's wallet (Services\OrderService), unless its panel may have it already — or it failed in an
+ * earlier version.
  */
 enum OrderFailure: string
 {

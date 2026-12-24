@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelDescription;
 
 /**
  * Every request the Rebecca connector sends — each ProviderInterface method's — is an operation of Rebecca's own
@@ -52,9 +53,6 @@ final class RebeccaContractTest extends TestCase
         'POST /api/user' => ['active', 'on_hold'],
         'PUT /api/user/{username}' => ['active', 'disabled', 'on_hold'],
     ];
-
-    /** @var array<string, mixed>|null */
-    private static ?array $spec = null;
 
     private FakePanel $panel;
 
@@ -120,9 +118,11 @@ final class RebeccaContractTest extends TestCase
     /** The fixture is the release's description, trimmed, and says so. */
     public function testTheDescriptionIsRebeccasOwnTrimmed(): void
     {
-        self::assertStringContainsString('v1.9.1', (string) (self::spec()['x-trimmed-from'] ?? ''));
-        self::assertSame('Rebecca API', self::spec()['info']['title']);
-        self::assertSame([['cookieAuth' => []], ['bearerAuth' => []]], self::spec()['security'], 'secured unless an operation says otherwise');
+        $spec = PanelDescription::of('rebecca')->spec;
+
+        self::assertStringContainsString('v1.9.1', (string) ($spec['x-trimmed-from'] ?? ''));
+        self::assertSame('Rebecca API', $spec['info']['title']);
+        self::assertSame([['cookieAuth' => []], ['bearerAuth' => []]], $spec['security'], 'secured unless an operation says otherwise');
     }
 
     /** The request is an operation of the description, with the query, credentials and body the panel takes. */
@@ -132,17 +132,17 @@ final class RebeccaContractTest extends TestCase
         self::assertStringStartsWith(self::BASE_PATH . '/', $request->getUri()->getPath(), 'every request goes under the panel\'s address');
         $path = substr($request->getUri()->getPath(), strlen(self::BASE_PATH));
 
-        [$template, $operation] = self::operation($method, $path);
+        $api = PanelDescription::of('rebecca');
+        [$template, $operation] = $api->operation($method, $path);
         self::assertNotNull($operation, "{$method} {$path} is not in the panel's description");
         $key = "{$method} {$template}";
 
-        // Names only: services.go reads `limit=null` as every service, though the description says an integer.
-        parse_str($request->getUri()->getQuery(), $query);
-        $described = array_column(array_filter(array_map(self::resolve(...), $operation['parameters'] ?? []), static fn(array $parameter): bool => $parameter['in'] === 'query'), 'name');
-        self::assertSame([], array_values(array_diff(array_keys($query), $described)), "{$key} is sent query parameters the panel does not describe");
+        // services.go reads `limit=null` as every service, though the description says an integer.
+        $query = $key === 'GET /api/v2/services' ? str_replace('limit=null', 'limit=1', $request->getUri()->getQuery()) : $request->getUri()->getQuery();
+        self::assertNull($misfit = $api->misaddressed($template, $operation, $path, $query), "{$key}: {$misfit}");
 
         // The key where the operation is secured (the description's own security, or its default), never on a public route.
-        $secured = ($operation['security'] ?? self::spec()['security']) !== [];
+        $secured = ($operation['security'] ?? $api->spec['security']) !== [];
         self::assertSame($secured, $request->hasHeader('Authorization'), "{$key}: the key exactly where it is asked for");
         if ($secured) {
             self::assertSame('Bearer ' . self::KEY, $request->getHeaderLine('Authorization'));
@@ -159,7 +159,7 @@ final class RebeccaContractTest extends TestCase
         $sent = json_decode($body, true);
         self::assertIsArray($sent, "{$key} is sent an object");
         self::assertSame([], array_values(array_diff(array_keys($sent), self::BODIES[$key] ?? [])), "{$key} is sent fields its handler does not read");
-        self::assertNull(self::misfit($key, $sent), "{$key}: " . self::misfit($key, $sent));
+        self::assertNull($refusal = self::refused($key, $sent), "{$key}: {$refusal}");
     }
 
     /**
@@ -167,10 +167,10 @@ final class RebeccaContractTest extends TestCase
      *
      * @param array<string, mixed> $sent
      */
-    private static function misfit(string $key, array $sent): ?string
+    private static function refused(string $key, array $sent): ?string
     {
         if ($key === 'POST /api/user') {
-            if (!is_string($sent['username'] ?? null) || preg_match('/^[a-zA-Z0-9._@-]{3,32}$/', $sent['username']) !== 1) {
+            if (!is_string($sent['username'] ?? null) || preg_match('/^[a-zA-Z0-9._@-]{3,32}\z/', $sent['username']) !== 1) {
                 return 'username is not a name Rebecca takes';
             }
             if (!is_int($sent['service_id'] ?? null) || $sent['service_id'] <= 0) {
@@ -198,44 +198,6 @@ final class RebeccaContractTest extends TestCase
         }
 
         return null;
-    }
-
-    /**
-     * A parameter with its reference followed.
-     *
-     * @param array<string, mixed> $parameter
-     * @return array<string, mixed>
-     */
-    private static function resolve(array $parameter): array
-    {
-        while (isset($parameter['$ref'])) {
-            $parameter = self::spec()['components']['parameters'][substr($parameter['$ref'], strlen('#/components/parameters/'))];
-        }
-
-        return $parameter;
-    }
-
-    /**
-     * The described operation `$method $path` is, with the template that matched.
-     *
-     * @return array{string, array<string, mixed>|null}
-     */
-    private static function operation(string $method, string $path): array
-    {
-        foreach (self::spec()['paths'] as $template => $operations) {
-            $pattern = '#^' . preg_replace('/\\\{[^}]+\\\}/', '[^/]+', preg_quote((string) $template, '#')) . '$#';
-            if (preg_match($pattern, $path) === 1 && isset($operations[strtolower($method)])) {
-                return [(string) $template, $operations[strtolower($method)]];
-            }
-        }
-
-        return [$path, null];
-    }
-
-    /** @return array<string, mixed> */
-    private static function spec(): array
-    {
-        return self::$spec ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/rebecca-openapi.json'), true, 512, JSON_THROW_ON_ERROR);
     }
 
     /** @return list<string> The requests sent, "METHOD /path" under the panel's address. */

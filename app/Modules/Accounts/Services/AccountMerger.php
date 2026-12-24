@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Accounts\Services;
 
+use App\Core\Database\Ledger;
 use App\Modules\Accounts\Enums\WayIn;
 use App\Modules\Accounts\Exceptions\AccountRefusedException;
 use App\Modules\Accounts\Models\AccountMerge;
-use App\Modules\Bots\Models\Bot;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Services\ClientNaming;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\StaffAccounts;
 use App\Modules\Users\Services\WalletService;
 use Illuminate\Database\ConnectionInterface;
 use Psr\Log\LoggerInterface;
@@ -24,8 +25,8 @@ use Psr\Log\LoggerInterface;
  *
  * Refused before anything changes (refusal()): an account with itself, either banned, a different way in of one kind on
  * each, two agents. One transaction, both rows locked in id order and judged again as they are then; recorded in
- * `account_merges` and logged. A «همکار» group never comes into an admin's or an agent's account by it
- * (leaveAgentGroups()). After it, each service whose client on its panel names its owner otherwise than the survivor now
+ * `account_merges` and logged. Neither a «همکار» group nor a session of the other account comes into an admin's or an
+ * agent's by it (leaveAgentGroups(), endSignIns()). After it, each service whose client on its panel names its owner otherwise than the survivor now
  * is relabelled (relabel()).
  */
 final class AccountMerger
@@ -38,7 +39,7 @@ final class AccountMerger
 
     /**
      * Every column that points at a customer (each foreign key on `users` in database/schema.php, plus `bots.user_id`,
-     * which has none because users are made after bots) and how a merge carries it: `move` the rows to the survivor;
+     * which has none because users are made after bots, and `keyed_requests.user_id`, whose 0 is no customer) and how a merge carries it: `move` the rows to the survivor;
      * `union` by `key` (a row the survivor already has for that key goes, the rest move); `unkey` by `key` (rows that
      * record what happened all move, a key the survivor already has taken off the merged account's); `drop` them;
      * `ledger` the wallet lines into one ledger (WalletService::takeOver()); `referrer` the customers it brought, never
@@ -63,6 +64,8 @@ final class AccountMerger
         'orders.user_id' => ['how' => 'move', 'as' => 'orders'],
         // A website request's key names one order a customer: a key both accounts used stays the survivor's.
         'request_keys.user_id' => ['how' => 'union', 'key' => 'key', 'as' => 'request_keys'],
+        // So does one kept apart from what it did (a ticket opened, a review): sent again after the merge, it is known.
+        'keyed_requests.user_id' => ['how' => 'union', 'key' => 'key', 'as' => 'keyed_requests'],
         'referral_commissions.referrer_id' => ['how' => 'move', 'as' => 'commissions'],
         'tickets.user_id' => ['how' => 'move', 'as' => 'tickets'],
         'reviews.user_id' => ['how' => 'move', 'as' => 'reviews'],
@@ -70,8 +73,13 @@ final class AccountMerger
         'broadcast_pins.user_id' => ['how' => 'union', 'key' => 'broadcast_id', 'as' => 'pins'],
         'bots.user_id' => ['how' => 'move', 'as' => 'bots'],
         'gift_codes.redeemed_by' => ['how' => 'move', 'as' => 'gift_codes'],
+        // The discount codes a purchase's gifts made: the customer's own stay theirs, and the ones they were given for a
+        // friend stay no use to them.
+        'discount_codes.user_id' => ['how' => 'move', 'as' => 'gifted_codes'],
+        'discount_codes.not_user_id' => ['how' => 'move', 'as' => 'friend_codes'],
         'wheel_spins.user_id' => ['how' => 'move', 'as' => 'wheel_spins'],
         'cashbacks.user_id' => ['how' => 'move', 'as' => 'cashbacks'],
+        'usage_charges.user_id' => ['how' => 'move', 'as' => 'usage_charges'],
         'lottery_winners.user_id' => ['how' => 'move', 'as' => 'lottery_wins'],
         // A newcomer's start gift is once a newcomer: one both accounts were given stays the survivor's (both rows are the
         // shop's, so the shop's id is the key every row shares).
@@ -89,6 +97,7 @@ final class AccountMerger
         private readonly WalletService $wallet,
         private readonly ProvisioningService $provisioning,
         private readonly ClientNaming $naming,
+        private readonly StaffAccounts $staff,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -115,15 +124,22 @@ final class AccountMerger
             return AccountRefusedException::bothHave($both);
         }
 
-        return self::isAgent($a) && self::isAgent($b) ? AccountRefusedException::bothAgents() : null;
+        return StaffAccounts::isAgent($a) && StaffAccounts::isAgent($b) ? AccountRefusedException::bothAgents() : null;
     }
 
     /**
      * Make the two accounts one; answers the older, which stays, as it stands after.
      *
+     * The wallet's ledger moves with them, so a deadlock's rollback is tried again (Ledger::ATTEMPTS): everything the
+     * callback moves it reads anew under the locks it takes again. `$with` is written with the merge, or not at all: what
+     * else becomes of the account that stays — database work alone, since it runs again with each try. `$judge` is given
+     * `$a` and `$b` as they stand once locked, before anything moves, and throws to refuse the merge.
+     *
+     * @param (\Closure(User): void)|null $with
+     * @param (\Closure(User, User): void)|null $judge
      * @throws AccountRefusedException 422 when they cannot be one (refusal()), now or as they are once locked
      */
-    public function merge(User $a, User $b, string $actor): User
+    public function merge(User $a, User $b, string $actor, ?\Closure $with = null, ?\Closure $judge = null): User
     {
         if ($a->bot_id !== $b->bot_id) {
             throw new \LogicException('The customers of two shops are never one.');
@@ -134,16 +150,23 @@ final class AccountMerger
         }
         [$keep, $go] = self::older($a, $b) === $a ? [$a->id, $b->id] : [$b->id, $a->id];
 
-        [$survivor, $merge, $labels, $left] = $this->db->transaction(function () use ($keep, $go, $actor): array {
+        [$survivor, $merge, $labels, $left] = $this->db->transaction(function () use ($keep, $go, $b, $actor, $with, $judge): array {
             $locked = User::query()->whereKey([$keep, $go])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $survivor = $locked->get($keep) ?? throw AccountRefusedException::offerGone();
             $merged = $locked->get($go) ?? throw AccountRefusedException::offerGone();
+            if ($judge !== null) {
+                $survivor->id === $b->id ? $judge($merged, $survivor) : $judge($survivor, $merged);
+            }
             $refusal = $this->refusal($survivor, $merged);
             if ($refusal !== null) {
                 throw $refusal;
             }
             $labels = $this->labels($survivor, $merged);
-            $left = $this->leaveAgentGroups($survivor, $merged);
+            $plain = $this->besideStaff($survivor, $merged);
+            $left = $plain === null ? 0 : $this->leaveAgentGroups($plain);
+            if ($plain !== null) {
+                $this->endSignIns($plain);
+            }
             $this->keepBlocks($survivor, $merged);
 
             $moved = [];
@@ -181,8 +204,13 @@ final class AccountMerger
                 'actor' => $actor,
             ]);
 
-            return [User::query()->findOrFail($survivor->id), $merge, $labels, $left];
-        });
+            $survivor = User::query()->findOrFail($survivor->id);
+            if ($with !== null) {
+                $with($survivor);
+            }
+
+            return [$survivor, $merge, $labels, $left];
+        }, Ledger::ATTEMPTS);
 
         $this->logger->info('Customer #{merged} was merged into customer #{survivor} by {actor}', ['merged' => $merge->merged_user_id, 'survivor' => $survivor->id, 'actor' => $actor, 'moved' => $merge->moved, 'agent_groups_left' => $left]);
         $this->relabel($survivor, $labels);
@@ -255,7 +283,7 @@ final class AccountMerger
         // gone, nor one they brought themselves down a chain of referrals (who would then be brought by whom they brought).
         $referrer = null;
         foreach ([$survivor->referred_by, $merged->referred_by] as $candidate) {
-            if ($candidate !== null && $candidate !== $survivor->id && $candidate !== $merged->id && !$this->broughtBy($candidate, $survivor->id)) {
+            if ($candidate !== null && $candidate !== $survivor->id && $candidate !== $merged->id && !User::upChain($candidate, $survivor->id)) {
                 $referrer = $candidate;
                 break;
             }
@@ -264,7 +292,7 @@ final class AccountMerger
             $fill['referred_by'] = $referrer;
         }
         if (!$survivor->isAgent() && $merged->isAgent()) {
-            $fill += $take('agency_level_id', 'credit_limit');
+            $fill += $take('agency_level_id', 'credit_limit', 'agency_saved_at');
         }
         if ($merged->isAdmin() && !$survivor->isAdmin()) {
             $fill['role'] = UserRole::Admin->value;
@@ -280,6 +308,10 @@ final class AccountMerger
         if ($merged->bought_elsewhere_at !== null && $survivor->bought_elsewhere_at === null) {
             $fill += $take('bought_elsewhere_at');
         }
+        // Their next purchase is paid after every one of both.
+        if ((int) $merged->last_paid_turn > (int) $survivor->last_paid_turn) {
+            $fill += $take('last_paid_turn');
+        }
         // Excused from the phone rule, as either account was.
         if ($merged->phone_exempt && !$survivor->phone_exempt) {
             $fill['phone_exempt'] = true;
@@ -292,46 +324,39 @@ final class AccountMerger
         $this->db->table('users')->where('id', $merged->id)->delete();
     }
 
-    /**
-     * Whether `$customer` is up `$referrer`'s chain of referrers (the merged account's customers already the survivor's):
-     * `$referrer` was brought, at some remove, by them.
-     */
-    private function broughtBy(int $referrer, int $customer): bool
+    /** The one of the two that holds no role in running a shop (StaffAccounts) while the other does; null otherwise. */
+    private function besideStaff(User $survivor, User $merged): ?User
     {
-        $seen = [];
-        for ($at = $referrer; !isset($seen[$at]); $at = (int) $next) {
-            if ($at === $customer) {
-                return true;
-            }
-            $seen[$at] = true;
-            $next = $this->db->table('users')->where('id', $at)->value('referred_by');
-            if ($next === null) {
-                return false;
+        return match ([$this->staff->holds($survivor), $this->staff->holds($merged)]) {
+            [true, false] => $merged,
+            [false, true] => $survivor,
+            default => null,
+        };
+    }
+
+    /**
+     * The sessions of the account that joins one with a role end, with any sign-in still waiting at its second step: each
+     * proved that other account, and moved along (REFERENCES) it would open the admin's or agent's. Deleted by the ids
+     * found, so nothing found locks nothing (docs/Conventions.md, "Only once").
+     */
+    private function endSignIns(User $plain): void
+    {
+        foreach (['customer_sessions', 'auth_challenges'] as $table) {
+            $ids = $this->db->table($table)->where('user_id', $plain->id)->pluck('id')->all();
+            if ($ids !== []) {
+                $this->db->table($table)->whereIn('id', $ids)->delete();
             }
         }
-
-        return false;
     }
 
     /**
      * A «همکار» group sets its customers' prices, so a merge never brings one into a shop admin's or an agent's account —
      * the way around the website's guard (UserActions::assignGroups()): an admin's other account put in one, then merged
-     * with theirs. While one side is an admin or an agent and the other neither, the other side's «همکار» memberships go
-     * before the groups are joined (the plain groups join as ever); the admin's or agent's own, the panel's to give, stay.
-     * Answers how many went.
+     * with theirs. The «همکار» memberships of the side without a role go before the groups are joined (the plain groups
+     * join as ever); the admin's or agent's own, the panel's to give, stay. Answers how many went.
      */
-    private function leaveAgentGroups(User $survivor, User $merged): int
+    private function leaveAgentGroups(User $plain): int
     {
-        $privileged = static fn(User $user): bool => $user->isAdmin() || self::isAgent($user);
-        $plain = match (true) {
-            $privileged($survivor) && !$privileged($merged) => $merged,
-            $privileged($merged) && !$privileged($survivor) => $survivor,
-            default => null,
-        };
-        if ($plain === null) {
-            return 0;
-        }
-
         return $this->db->table('customer_group_user')
             ->where('user_id', $plain->id)
             ->whereIn('customer_group_id', $this->db->table('customer_groups')->where('agent_pricing', true)->select('id'))
@@ -390,11 +415,5 @@ final class AccountMerger
         }
 
         return $a->created_at->lt($b->created_at) ? $a : $b;
-    }
-
-    /** An agent now or once: on a level, or owning a bot. */
-    private static function isAgent(User $user): bool
-    {
-        return $user->isAgent() || Bot::query()->where('user_id', $user->id)->exists();
     }
 }

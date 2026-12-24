@@ -111,7 +111,7 @@ final class HiddifyPaths
             return;
         }
 
-        foreach (glob($this->directory . '/*' . self::SUFFIX) ?: [] as $other) {
+        foreach (Files::in($this->directory, self::SUFFIX) as $other) {
             $kept = $this->read($other);
             if (($kept === null || $kept['until'] <= now()->getTimestamp()) && !self::lasts($kept)) {
                 Files::delete($other);
@@ -141,11 +141,11 @@ final class HiddifyPaths
     private function read(string $file): ?array
     {
         $kept = json_decode((string) Files::read($file), true);
-        if (!is_array($kept) || !is_string($kept['path'] ?? null) || !is_int($kept['until'] ?? null)) {
+        if (!is_array($kept) || !is_string($kept['path'] ?? null) || !is_int($kept['until'] ?? null) || !is_int($kept['told'] ?? null)) {
             return null;
         }
 
-        return ['path' => $kept['path'], 'until' => $kept['until'], 'told' => is_int($kept['told'] ?? null) ? $kept['told'] : $kept['until'] - self::KEEP_SECONDS];
+        return ['path' => $kept['path'], 'until' => $kept['until'], 'told' => $kept['told']];
     }
 
     /**

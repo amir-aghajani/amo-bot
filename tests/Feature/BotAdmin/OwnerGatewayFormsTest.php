@@ -17,7 +17,7 @@ use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
 
 /**
- * Today's three online gateways as the bot's generic payment-method form (PaymentMethodFormScreen) draws them from their
+ * Three online gateways as the bot's generic payment-method form (PaymentMethodFormScreen) draws them from their
  * drivers' descriptions: Rikhtam's crypto method — its key typed at a question that says it is taken away, a coin among
  * five choices laid one a row so no label is cut, changed on an edit while the key is kept —, Bluepal's merchant id and
  * key — a key the API refuses said under its field, the draft kept —, and Rialit's key with the address to give Rialit
@@ -30,8 +30,7 @@ final class OwnerGatewayFormsTest extends BotTestCase
         parent::setUp();
 
         $this->config(['app.url' => 'https://shop.example', 'telegram.username' => 'amo_shop_bot']);
-        $this->customer(['telegram_id' => self::OWNER, 'first_name' => 'Amir']);
-        $this->linkOwner(self::OWNER);
+        $this->owner();
     }
 
     public function testRikhtamsCryptoMethodIsAddedByItsKeyAndCoinAndItsCoinChangedWhileTheKeyIsKept(): void
@@ -40,11 +39,11 @@ final class OwnerGatewayFormsTest extends BotTestCase
         $asked = $this->said()[0];
         self::assertStringContainsString('کلید امنیتی درگاه', $asked);
         self::assertStringContainsString('پیامتان بعد از خواندن پاک می‌شود', $asked, 'a secret says it is taken away');
-        self::assertNotContains(Nav::to('pmf', 's', 3), $this->callbacks(0), 'required: no way past it');
+        self::assertNotContains(Nav::to('pmf', 's', 'secret'), $this->callbacks(0), 'required: no way past it');
 
         $this->send($this->message(FakeRikhtam::KEY, chat: self::OWNER));
         self::assertContains('deleteMessage', $this->calls(), 'the typed key taken away');
-        $rows = $this->inlineKeyboard($this->window());
+        $rows = $this->inlineKeyboard($this->windowCall());
         self::assertSame('✅ انتخاب مشتری در صفحه ریختم', $rows[0][0]['text'], 'the customer\'s pick by default, marked');
         foreach (array_slice($rows, 0, 5) as $row) {
             self::assertCount(1, $row, 'a coin a row: «تتر روی شبکه ترون (TRC20)» is too long for half a phone\'s row');
@@ -67,7 +66,7 @@ final class OwnerGatewayFormsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmf', 'edit', $method->id), chat: self::OWNER));
         self::assertStringContainsString('کلید امنیتی درگاه: <b>ذخیره شده', $this->said()[0]);
         $this->send($this->tap(Nav::to('pmf', 'e', 4), chat: self::OWNER));
-        self::assertContains('✅ تتر روی شبکه ترون (TRC20)', array_column(array_merge(...$this->inlineKeyboard($this->window())), 'text'), 'the coin in force marked');
+        self::assertContains('✅ تتر روی شبکه ترون (TRC20)', array_column(array_merge(...$this->inlineKeyboard($this->windowCall())), 'text'), 'the coin in force marked');
         self::assertContains(Nav::to('pmf', 'show'), $this->callbacks(0), 'back to the card, the draft kept');
         $this->send($this->tap(Nav::to('pmf', 'c', 4, 0), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmf', 'save'), chat: self::OWNER));
@@ -136,18 +135,5 @@ final class OwnerGatewayFormsTest extends BotTestCase
     private function settings(string $driver, PaymentMethod $method): array
     {
         return $this->service(MethodSettings::class)->read($this->service($driver), (array) $method->config);
-    }
-
-    /** The call that drew the window last. */
-    private function window(): int
-    {
-        $index = 0;
-        foreach ($this->calls() as $i => $method) {
-            if (in_array($method, ['sendMessage', 'editMessageText'], true)) {
-                $index = $i;
-            }
-        }
-
-        return $index;
     }
 }

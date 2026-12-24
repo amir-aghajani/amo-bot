@@ -22,13 +22,9 @@ final class HmPanelApiException extends PanelApiException
 
     private const HINT_ONE_PANEL = 'هر کاربر HMPanel فقط روی یک پنل ساخته می‌شود و اینباندهای این فروش از چند پنل زیرمجموعه آن هستند؛ در پلن، یا در اینباندهای «فروش» این سرور، فقط اینباندهای یک پنل را نگه دارید.';
 
-    /** Whether the call was a write: anything but a GET. */
-    private readonly bool $write;
-
     public function __construct(string $method, string $path, int $httpStatus, string $panelMessage, string $hint = '')
     {
-        parent::__construct(self::callFailed('HMPanel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
-        $this->write = $method !== 'GET';
+        parent::__construct(self::callFailed('HMPanel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /** The key's requests per minute used up (HTTP 429), with what to do about it. */
@@ -52,12 +48,9 @@ final class HmPanelApiException extends PanelApiException
         return $this->httpStatus === 429;
     }
 
-    /**
-     * A 5xx on a write is HMPanel's own error, which may have come after its database took the write (a client made, its
-     * answer failed): asked about before it is done again, never made a second time under the next name.
-     */
-    public function mayHaveBeenDone(): bool
+    /** HMPanel answers a key 404 for a client that is not its admin's, never 403: a 403 is no name taken. */
+    public function hidesAnothersClient(): bool
     {
-        return !$this->sentNoWrite() && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
+        return false;
     }
 }

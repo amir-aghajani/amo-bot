@@ -15,6 +15,7 @@ use App\Modules\Telegram\Admin\Ui\Settings\FieldDef;
 use App\Modules\Telegram\Admin\Ui\Settings\SettingsSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Text;
 
 /**
  * «نام کاربری سرویس» (`client_names`): the pattern a sold service's client is named by on its panel and a free test's —
@@ -28,7 +29,7 @@ final class ClientNamesCard extends BotCard
     public const TITLE = '🪪 نام کاربری سرویس';
 
     /** Where the panel's variables are kept among the card's values. */
-    private const VARIABLES = '_name_variables';
+    public const VARIABLES = '_name_variables';
 
     /** What a pattern left empty is kept as (the panel's own defaults). */
     private const DEFAULTS = ['name_pattern' => ClientNamePattern::DEFAULT, 'test_name_pattern' => ClientNamePattern::TEST_DEFAULT];
@@ -50,7 +51,7 @@ final class ClientNamesCard extends BotCard
 
     protected function intro(): string
     {
-        return 'نام کلاینت هر سرویس روی پنل سرور، که در لیست کلاینت‌های پنل هم همین را می‌بینید. نام کاربری سرویس‌های تازه با الگو ساخته می‌شود؛ سرویس‌هایی که از قبل ساخته شده‌اند نام کاربری‌شان عوض نمی‌شود.';
+        return 'نام کلاینت هر سرویس روی پنل سرور، که در لیست کلاینت‌های پنل هم همین را می‌بینید. نام کاربری سرویس‌های تازه با الگو ساخته می‌شود؛ نام کاربری سرویس‌هایی که از قبل ساخته شده‌اند عوض نمی‌شود.';
     }
 
     protected function fields(): array
@@ -82,12 +83,12 @@ final class ClientNamesCard extends BotCard
             {
                 $answer = $admin->api->get('/bot/settings');
 
-                return (Json::part($answer, 'settings')) + ['_name_variables' => Json::part($answer, 'name_variables')];
+                return Json::part($answer, 'settings') + [ClientNamesCard::VARIABLES => Json::part($answer, 'name_variables')];
             }
 
             public function save(Admin $admin, array $values, string $field, mixed $value): array
             {
-                return $this->group->save($admin, $values, $field, $value) + ['_name_variables' => $values['_name_variables'] ?? []];
+                return $this->group->save($admin, $values, $field, $value) + [ClientNamesCard::VARIABLES => $values[ClientNamesCard::VARIABLES] ?? []];
             }
         };
     }
@@ -104,10 +105,10 @@ final class ClientNamesCard extends BotCard
         }
         $pattern = trim((string) ($values[$field->name] ?? ''));
 
-        return "نمونه: \u{2068}" . self::example($pattern === '' ? self::DEFAULTS[$field->name] : $pattern, self::variables($values)) . "\u{2069}";
+        return 'نمونه: ' . Text::isolated(self::example($pattern === '' ? self::DEFAULTS[$field->name] : $pattern, self::variables($values)));
     }
 
-    protected function question(Admin $admin, int $index, FieldDef $field, array $values): ?View
+    protected function question(Admin $admin, FieldDef $field, array $values): ?View
     {
         if (!isset(self::DEFAULTS[$field->name])) {
             return null;
@@ -119,12 +120,12 @@ final class ClientNamesCard extends BotCard
         $lines[] = '';
         $lines[] = '<i>' . $field->hint . '</i>';
         $pattern = is_string($values[$field->name] ?? null) && $values[$field->name] !== '' ? $values[$field->name] : self::DEFAULTS[$field->name];
-        $prompt = (new Prompt($field->label, $this->screen(), 'e', [$index], implode("\n", $lines), Button::to(Words::CANCEL, $this->screen(), self::VIEW)))
+        $prompt = (new Prompt($field->label, $this->screen(), 'e', [$field->name], implode("\n", $lines), Button::to(Words::CANCEL, $this->screen(), self::VIEW)))
             ->current($pattern)
             ->example(self::DEFAULTS[$field->name]);
         // Emptied, a pattern is the shop's default again.
         if ($pattern !== self::DEFAULTS[$field->name]) {
-            $prompt->resettable($this->screen(), 'x', $index);
+            $prompt->resettable($this->screen(), 'x', $field->name);
         }
 
         return $admin->ask($prompt);
@@ -138,7 +139,7 @@ final class ClientNamesCard extends BotCard
      */
     private static function variables(array $values): array
     {
-        return array_values(array_filter((array) ($values[self::VARIABLES] ?? []), is_array(...)));
+        return Json::rows($values, self::VARIABLES);
     }
 
     /**

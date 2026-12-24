@@ -11,6 +11,7 @@ import type { BotExpiredServicesSettingsRequest, BotSettingsData } from '@/lib/a
 import { formatDuration, wholeNumberOf } from '@/lib/format'
 import { EXPIRED_SERVICES_SETTINGS } from '@/lib/limits'
 import { queryKeys } from '@/lib/query-keys'
+import { asNumbers } from '@/lib/use-form'
 
 /**
  * «سرویس‌های منقضی‌شده»: whether an ended service — its time or traffic ran out, or its panel no longer has it — is
@@ -21,8 +22,8 @@ export function ExpiredServicesSection({ settings }: { settings: BotSettingsData
   const group = useBotSettingsGroup(
     saved,
     (values) => api.put('/bot/settings/expired_services', values),
-    // A service's dialog says when it goes (`removes_at`), by this rule.
-    { invalidates: [queryKeys.subscriptions, queryKeys.everySubscription] },
+    // A service's dialog says when it goes (`removes_at`), by this rule. The hours are what the server reads: «۱٬۰۰۰» is 1000.
+    { reads: asNumbers, invalidates: [queryKeys.subscriptions, queryKeys.everySubscription] },
   )
   const { values, set, error } = group
   // Switched off, the hours wait as they are kept; changed, they stay open, as the save still carries them.

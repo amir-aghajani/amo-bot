@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom;
 
+use App\Modules\Providers\Support\PanelSecrets;
+
 /**
  * One request to the panel and its answer as a test run shows them to the owner (CustomClient::record()): the address,
  * the headers and the body as sent, the status and the body that came back — every secret masked (MASK): the token, the
@@ -14,13 +16,10 @@ namespace App\Modules\Providers\Drivers\Custom;
 final readonly class Exchange
 {
     /** What a secret is shown as. */
-    public const MASK = '••••';
+    public const MASK = PanelSecrets::MASK;
 
     /** The most of an answer, or of a body sent, that is shown, in bytes. */
     public const ANSWER_MOST = 16384;
-
-    /** A secret shorter than this is not looked for in an answer: it would mask half of it. */
-    private const SECRET_LEAST = 4;
 
     /** The longest answer masked whole before it is shortened, in bytes: a longer one is cut down first (shown()). */
     private const WHOLE_MOST = 1024 * 1024;
@@ -51,7 +50,7 @@ final readonly class Exchange
      */
     public function answered(Answer $answer, array $secrets): self
     {
-        [$shown, $cut] = self::shown($answer, self::worthMasking($secrets));
+        [$shown, $cut] = self::shown($answer, PanelSecrets::forms($secrets), max([0, ...array_map(strlen(...), $secrets)]));
 
         return new self($this->method, $this->url, $this->headers, $this->body, $answer->status, $shown, $cut);
     }
@@ -78,32 +77,21 @@ final readonly class Exchange
     }
 
     /**
-     * `$text` with each of `$secrets` long enough to look for written as MASK: the panel's words a failure quotes.
-     *
-     * @param list<string> $secrets
-     */
-    public static function mask(string $text, array $secrets): string
-    {
-        $secrets = self::worthMasking($secrets);
-
-        return $secrets === [] ? $text : str_replace($secrets, self::MASK, $text);
-    }
-
-    /**
      * An answer's body as shown: secrets masked, then shortened — a JSON one to JSON still. One past WHOLE_MOST is cut
-     * down first — a text to ANSWER_MOST and the longest secret, a JSON one's lists and objects to their first items and
-     * keys — so masking never copies megabytes; a JSON one's strings are cut only once masked, so no secret shows in
-     * part, and a text's last part that begins a secret the first cut went through is left out.
+     * down first — a text to ANSWER_MOST and the longest secret as given (`$longest`), a JSON one's lists and objects to
+     * their first items and keys — so masking never copies megabytes; a JSON one's strings are cut only once masked, so
+     * no secret shows in part, and a text's last part that begins a secret (in any of its forms) the first cut went
+     * through is left out.
      *
-     * @param list<string> $secrets
+     * @param list<string> $secrets Every secret in every form it may be written (PanelSecrets::forms())
      * @return array{string, bool}
      */
-    private static function shown(Answer $answer, array $secrets): array
+    private static function shown(Answer $answer, array $secrets, int $longest): array
     {
         $long = strlen($answer->body) > self::WHOLE_MOST;
         if (!$answer->isJson) {
-            $text = $long ? mb_strcut($answer->body, 0, self::ANSWER_MOST + strlen($secrets[0] ?? '')) : $answer->body;
-            $text = str_replace($secrets, self::MASK, $text);
+            $text = $long ? mb_strcut($answer->body, 0, self::ANSWER_MOST + $longest) : $answer->body;
+            $text = str_ireplace($secrets, self::MASK, $text);
             if (!$long && strlen($text) <= self::ANSWER_MOST) {
                 return [$text, false];
             }
@@ -134,31 +122,31 @@ final readonly class Exchange
     }
 
     /**
-     * The secrets worth looking for: the long enough ones, longest first (so one inside another goes with it).
-     *
-     * @param list<string> $secrets
-     * @return list<string>
-     */
-    private static function worthMasking(array $secrets): array
-    {
-        $secrets = array_values(array_unique(array_filter($secrets, static fn(string $secret): bool => mb_strlen($secret) >= self::SECRET_LEAST)));
-        usort($secrets, static fn(string $a, string $b): int => strlen($b) <=> strlen($a));
-
-        return $secrets;
-    }
-
-    /**
-     * A decoded JSON value with every string's secrets masked.
+     * A decoded JSON value with every string's secrets masked — an object's keys too (a panel that answers
+     * `{"<token>": "is not allowed"}`) — and a number that is one (a password of digits alone).
      *
      * @param list<string> $secrets
      */
     private static function masked(mixed $value, array $secrets): mixed
     {
+        if ($secrets === []) {
+            return $value;
+        }
         if (is_array($value)) {
-            return array_map(static fn(mixed $item): mixed => self::masked($item, $secrets), $value);
+            $list = array_is_list($value);
+            $masked = [];
+            foreach ($value as $key => $item) {
+                $masked[$list ? $key : self::masked($key, $secrets)] = self::masked($item, $secrets);
+            }
+
+            return $masked;
         }
 
-        return is_string($value) && $secrets !== [] ? str_replace($secrets, self::MASK, $value) : $value;
+        return match (true) {
+            is_string($value) => str_ireplace($secrets, self::MASK, $value),
+            is_int($value), is_float($value) => in_array(Vars::spelled($value), $secrets, true) ? self::MASK : $value,
+            default => $value,
+        };
     }
 
     /**
@@ -170,9 +158,10 @@ final readonly class Exchange
     private static function withoutSecretStart(string $text, array $secrets): string
     {
         $start = 0;
-        foreach ($secrets as $secret) {
+        $small = strtolower($text);
+        foreach (array_map(strtolower(...), $secrets) as $secret) {
             for ($length = min(strlen($secret), strlen($text)); $length > $start; $length--) {
-                if (str_ends_with($text, substr($secret, 0, $length))) {
+                if (str_ends_with($small, substr($secret, 0, $length))) {
                     $start = $length;
                 }
             }

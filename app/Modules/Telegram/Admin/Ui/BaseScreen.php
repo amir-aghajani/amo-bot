@@ -15,9 +15,20 @@ abstract class BaseScreen implements Screen
     /** The furthest page a button may name (page()). */
     protected const PAGE_MOST = 100_000;
 
+    /**
+     * How many of its buttons' first arguments name what show() opens (opensAt()): a row's id. None where they name a part
+     * of it instead (a list's own actions), more where it takes more to name it (a keyboard and its button).
+     */
+    protected const NAMED = 1;
+
     public function allows(AdminSeat $seat): bool
     {
         return true;
+    }
+
+    public function opensAt(array $args): array
+    {
+        return array_slice($args, 0, static::NAMED);
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -62,5 +73,25 @@ abstract class BaseScreen implements Screen
     protected static function stillAt(array $args, int $index, ?int $place): bool
     {
         return $place !== null && self::id($args, $index) === $place;
+    }
+
+    /**
+     * Row `$id`'s «🔼 بالاتر» and «🔽 پایین‌تر» — `$screen`'s `up` and `down` —, each only where there is one that way (its
+     * place from 1, null for a row not there, of `$of`), carrying the place it is drawn at (stillAt()).
+     *
+     * @return array{0: Button|null, 1: Button|null}
+     */
+    protected static function movers(?int $place, int $of, string $screen, int $id): array
+    {
+        return [
+            $place !== null && $place > 1 ? Button::to(Words::UP . ' بالاتر', $screen, 'up', $id, $place) : null,
+            $place !== null && $place < $of ? Button::to(Words::DOWN . ' پایین‌تر', $screen, 'down', $id, $place) : null,
+        ];
+    }
+
+    /** What is said of a row just moved (`up` or `down`). */
+    protected static function movedWords(string $action): string
+    {
+        return $action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت';
     }
 }

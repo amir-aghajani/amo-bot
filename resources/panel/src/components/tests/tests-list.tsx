@@ -54,7 +54,7 @@ export function TestsList() {
         noun="اکانت‌های تست"
         unit="اکانت تست"
         skeletonRows={6}
-        empty={<EmptyState framed icon={FlaskConical} title="هنوز کسی اکانت تست نگرفته است" description="هر بار که مشتری‌ای در ربات اکانت تست بگیرد، این‌جا می‌آید." />}
+        empty={<EmptyState framed icon={FlaskConical} title="هنوز کسی اکانت تست نگرفته است" description="هر بار که مشتری‌ای در ربات اکانت تست بگیرد، اینجا می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="اکانت تستی پیدا نشد" description="با این جستجو یا فیلتر اکانتی نیست." />}
       >
         <Table>

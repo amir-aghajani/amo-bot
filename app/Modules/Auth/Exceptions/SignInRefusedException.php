@@ -40,12 +40,14 @@ final class SignInRefusedException extends DomainRuleException
      * A Google account whose address belongs to an account that may not take it on by the address alone: one with
      * two-factor sign-in on (an address is no way past the second step), or one another Google account signs in to.
      */
-    public const GOOGLE_ACCOUNT_EXISTS = 'حسابی با این ایمیل هست؛ با همان روش وارد شوید و گوگل را از تنظیمات حساب وصل کنید.';
+    public const GOOGLE_ACCOUNT_EXISTS = 'این ایمیل از قبل حساب دارد؛ با روش همیشگی‌تان وارد شوید و گوگل را از تنظیمات حساب وصل کنید.';
     /** One answer whichever is wrong, so nobody learns which addresses have an account. */
     public const WRONG_EMAIL_OR_PASSWORD = 'ایمیل یا رمز عبور درست نیست.';
     public const EMAIL_OFF = 'ثبت‌نام با ایمیل برای این وب‌سایت فعال نیست.';
     public const MAIL_OFF = 'فعلا ایمیلی از این فروشگاه فرستاده نمی‌شود؛ کمی بعد دوباره امتحان کنید یا از راه دیگری وارد شوید.';
     public const EMAIL_TAKEN = 'با این ایمیل همین حالا حسابی ساخته شد؛ با ایمیل و رمز عبور وارد شوید.';
+    /** A forgotten password of an account that holds a role in running the shop, without two-factor sign-in: a mailbox alone sets none. */
+    public const STAFF_RESET = 'رمز این حساب با کد ایمیلی عوض نمی‌شود، چون در مدیریت فروشگاه نقش دارد؛ با تلگرام یا گوگل وارد شوید، ایمیل را از حساب جدا کنید و دوباره با رمز تازه اضافه کنید.';
     public const GOOGLE_OFF = 'ورود با Google برای این وب‌سایت فعال نیست.';
     /** A nonce asked while neither sign-in that brings one back (Telegram's, Google's) is on. */
     public const ID_TOKEN_OFF = 'ورود با تلگرام و Google برای این وب‌سایت فعال نیست.';
@@ -167,6 +169,11 @@ final class SignInRefusedException extends DomainRuleException
     public static function emailTaken(): self
     {
         return new self(self::EMAIL_TAKEN, 409);
+    }
+
+    public static function staffReset(): self
+    {
+        return new self(self::STAFF_RESET, 403);
     }
 
     public static function googleOff(): self

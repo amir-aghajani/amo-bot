@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Support\PhpVersion;
+
 /**
  * A release of AmoBot as the release workflow makes one, for the updater's tests: its zip (amobot-<version>/ and the
  * files under it), its manifest (scripts/release.php's) and the manifest's signature, with a key pair made here — the
@@ -12,12 +14,12 @@ namespace Tests\Support;
  */
 final class FakeRelease
 {
-    /** The release's top-level paths, as scripts/release.php ships them: all but storage/. */
-    public const PATHS = ['.htaccess', 'LICENSE', 'README.md', 'app', 'bin', 'bootstrap', 'composer.json', 'composer.lock', 'config', 'database', 'public', 'resources', 'routes', 'vendor'];
+    /** The release's top-level paths, as scripts/release.php ships them: all but storage/, in the order they are swapped. */
+    public const PATHS = ['public', 'LICENSE', 'README.md', 'app', 'bin', 'bootstrap', 'composer.json', 'composer.lock', 'config', 'database', 'resources', 'routes', 'vendor', '.htaccess'];
 
-    public readonly string $secretKey;
+    private readonly string $secretKey;
 
-    public readonly string $publicKey;
+    private readonly string $publicKey;
 
     public function __construct()
     {
@@ -79,22 +81,24 @@ final class FakeRelease
     }
 
     /**
-     * release.json of a release whose zip is `$zip`, as scripts/release.php writes it — `$overrides` over its fields.
+     * release.json of a release whose zip is `$zip`, as scripts/release.php writes it — `$overrides` over its fields (null
+     * leaves one out, as an older release's does).
      *
      * @param array<string, mixed> $overrides
      */
     public static function manifest(string $version, string $zip, array $overrides = []): string
     {
-        return json_encode([
+        return json_encode(array_filter([
             'version' => $version,
             'file' => "amobot-{$version}.zip",
             'size' => strlen($zip),
             'sha256' => hash('sha256', $zip),
-            'php' => '8.3',
+            'php' => PhpVersion::MINIMUMS['8.3'],
             'extensions' => ['json', 'pdo'],
+            'php_minimums' => PhpVersion::MINIMUMS,
             'paths' => self::PATHS,
             ...$overrides,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+        ], static fn(mixed $value): bool => $value !== null), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
     }
 
     /** The manifest's detached signature with this release's key, in base64 — release.json.sig. */

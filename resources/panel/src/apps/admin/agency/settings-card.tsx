@@ -2,10 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Info } from 'lucide-react'
 import { agencySettingsQuery } from '@/components/agency/queries'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
 import { MoneyField } from '@/components/money-field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
@@ -21,7 +20,7 @@ import { useSettingsGroup } from '@/lib/use-settings-group'
 export function AgencySettingsCard() {
   const read = useQuery(agencySettingsQuery)
   const failure = useReadFailure(read)
-  const failed = failure.error && <ErrorState what="تنظیمات نمایندگی" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  const failed = failure.error && <ReadFailure what="تنظیمات نمایندگی" failure={failure} />
 
   // A later read that fails is said over the form, which keeps its draft.
   if (!read.data) return failed || <Skeleton className="h-64 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری تنظیمات نمایندگی" />
@@ -54,17 +53,17 @@ function draft(settings: AgencySettings) {
  */
 function SettingsForm({ settings }: { settings: AgencySettings }) {
   const group = useSettingsGroup({
+    save: (body) => api.put('/agency/settings', body),
     // The amounts in the API's form (a decimal point stays one); the server reads the preset list as typed (Persian
     // digits, any separator).
-    save: (values) =>
-      api.put('/agency/settings', {
-        ...values,
-        default_credit: decimalInput(values.default_credit),
-        traffic_min: decimalInput(values.traffic_min),
-        term_days: decimalInput(values.term_days),
-        monthly_minimum: decimalInput(values.monthly_minimum),
-        warn_days: decimalInput(values.warn_days),
-      }),
+    request: (values) => ({
+      ...values,
+      default_credit: decimalInput(values.default_credit),
+      traffic_min: decimalInput(values.traffic_min),
+      term_days: decimalInput(values.term_days),
+      monthly_minimum: decimalInput(values.monthly_minimum),
+      warn_days: decimalInput(values.warn_days),
+    }),
     queryKey: queryKeys.agencySettings,
     apply: (_current: AgencySettingsResponse | undefined, result) => result,
     initial: draft(settings),

@@ -245,10 +245,16 @@ final class BotPhoneMomentsTest extends BotTestCase
         $this->phoneRule(BotSettings::PHONE_EVERYWHERE, iranOnly: true);
         $this->send($this->message('/start'));
 
-        $this->send($this->contact('+49 170 1234567', userId: self::CHAT));
-        self::assertSame([self::text(BotText::PhoneNotIranian)], $this->said());
-        self::assertArrayHasKey('request_contact', $this->markup(0)['keyboard'][0][0] ?? []);
-        self::assertNull($this->ali->refresh()->phone, 'kept nowhere');
+        // Germany's; Uzbekistan's, a digit from +98; one of +1 with 98 further in.
+        foreach (['+49 170 1234567', '+998 90 123 45 67', '19891234567'] as $foreign) {
+            $this->send($this->contact($foreign, userId: self::CHAT));
+            self::assertSame([self::text(BotText::PhoneNotIranian)], $this->said(), $foreign);
+            self::assertArrayHasKey('request_contact', $this->markup(0)['keyboard'][0][0] ?? []);
+            self::assertNull($this->ali->refresh()->phone, 'kept nowhere');
+        }
+        $this->send($this->contact('+989121234567', userId: 777));
+        self::assertSame([self::text(BotText::PhoneNotYours)], $this->said(), 'an Iranian number, but someone else\'s');
+        self::assertNull($this->ali->refresh()->phone);
 
         $this->send($this->contact('989121234567', userId: self::CHAT));
         self::assertSame(self::text(BotText::PhoneVerified), $this->said()[0]);

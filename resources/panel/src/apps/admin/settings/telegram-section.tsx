@@ -11,7 +11,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { BotMode, ConfigSettingsResponse, ConfigTelegramRequest, ConfigTelegramSettings } from '@/lib/api-types'
-import { toLatinDigits } from '@/lib/format'
+import { messageOf } from '@/lib/failure'
+import { latinText } from '@/lib/format'
 import { systemQuery } from '@/lib/queries'
 import { randomToken } from '@/lib/random'
 import { trimmed } from '@/lib/use-form'
@@ -32,11 +33,11 @@ const AFTER_SAVE: Record<BotMode, string> = {
 const TOKEN_MOVED = 'آدرس API تلگرام عوض شده است؛ توکن ربات اصلی را دوباره وارد کنید: توکن ذخیره‌شده به آدرس دیگری فرستاده نمی‌شود.'
 
 /** The group as its form holds it: the request whole, the timeout as typed, the secrets and the owner's password blank until one is typed. */
-type Draft = Required<ConfigTelegramRequest> & { poll_timeout: string }
+type Draft = Required<Omit<ConfigTelegramRequest, 'opened'>> & { poll_timeout: string }
 
-/** An address as the server saves it: Persian and Arabic digits Latin, «٫» a dot, «٬» dropped (Persian::latinDigits). */
+/** An address as the server saves it: Persian and Arabic digits Latin, «٫» a dot, «٬» a comma (Persian::latinDigits). */
 function asSaved(address: string): string {
-  return toLatinDigits(address).replace(/٫/g, '.').replace(/٬/g, '').trim()
+  return latinText(address).trim()
 }
 
 /**
@@ -66,7 +67,7 @@ function foldedOrigin(address: string): boolean {
  */
 export function TelegramSection({ settings, meta, disabled }: { settings: ConfigTelegramSettings; meta: ConfigSettingsResponse['meta']; disabled: boolean }) {
   const mode = useQuery(systemQuery).data?.system.main_bot.mode
-  const group = useConfigGroup<Draft>(
+  const group = useConfigGroup<Draft, ConfigTelegramRequest>(
     {
       token: '',
       clear_token: false,
@@ -78,14 +79,14 @@ export function TelegramSection({ settings, meta, disabled }: { settings: Config
       clear_webhook_secret: false,
     },
     {
+      save: (body) => api.put('/settings/config/telegram', body),
       // A secret goes only when typed: left blank, the stored one stays. The owner's password, only with a move.
-      save: (values) =>
-        api.put('/settings/config/telegram', {
-          ...values,
-          token: values.token || undefined,
-          webhook_secret: values.webhook_secret || undefined,
-          current_password: movesBotApi(values.api_url) ? values.current_password : undefined,
-        }),
+      request: (values) => ({
+        ...values,
+        token: values.token || undefined,
+        webhook_secret: values.webhook_secret || undefined,
+        current_password: movesBotApi(values.api_url) ? values.current_password : undefined,
+      }),
       saved: 'تنظیمات ربات ذخیره شد',
       // The owner's password only proves it is them — one a password manager filled in is nothing unsaved.
       reads: (values) => trimmed({ ...values, current_password: '' }),
@@ -142,7 +143,7 @@ export function TelegramSection({ settings, meta, disabled }: { settings: Config
           onClear={(clear) => set('clear_token', clear)}
           // Moved with the address, the kept one cannot stay: asked again as a moved server secret is (DriverFields).
           stays={!tokenLeftBehind}
-          error={test.failure ? (test.failure.field('token') ?? test.failure.message) : error('token')}
+          error={test.failure ? messageOf(test.failure, 'token') : error('token')}
           hint={
             tokenLeftBehind ? (
               TOKEN_MOVED

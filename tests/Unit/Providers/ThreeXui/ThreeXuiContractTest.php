@@ -39,7 +39,7 @@ final class ThreeXuiContractTest extends TestCase
 
     private FakePanel $panel;
 
-    /** @return iterable<string, array{\Closure(ThreeXuiApi): mixed, list<string>}> The call, and the requests it sends */
+    /** @return iterable<string, array{0: \Closure(ThreeXuiApi): mixed, 1: list<string>, 2?: list<array<string, mixed>>}> The call, the requests it sends, and what the panel answers where a plain success is not enough */
     public static function calls(): iterable
     {
         $client = new ClientPayload(email: 'amir_1', totalBytes: 1 << 30, expiryTime: -86_400_000, limitIp: 2, tgId: 42, comment: '42 | amir');
@@ -48,7 +48,7 @@ final class ThreeXuiContractTest extends TestCase
         yield 'inboundOptions' => [static fn(ThreeXuiApi $api) => $api->inboundOptions(), ['GET /panel/api/inbounds/options']];
         yield 'inbounds' => [static fn(ThreeXuiApi $api) => $api->inbounds(), ['GET /panel/api/inbounds/list/slim']];
         yield 'status' => [static fn(ThreeXuiApi $api) => $api->status(), ['GET /panel/api/server/status']];
-        yield 'settings' => [static fn(ThreeXuiApi $api) => $api->settings(), ['POST /panel/api/setting/all']];
+        yield 'settings' => [static fn(ThreeXuiApi $api) => $api->settings(), ['POST /panel/api/setting/all'], [['subEnable' => true]]];
         yield 'clients' => [static fn(ThreeXuiApi $api) => $api->clients(), ['GET /panel/api/clients/list']];
         yield 'client' => [static fn(ThreeXuiApi $api) => $api->client('amir_1'), ['GET /panel/api/clients/get/amir_1']];
         yield 'traffic' => [static fn(ThreeXuiApi $api) => $api->traffic('amir_1'), ['GET /panel/api/clients/traffic/amir_1']];
@@ -66,11 +66,12 @@ final class ThreeXuiContractTest extends TestCase
     /**
      * @param \Closure(ThreeXuiApi): mixed $call
      * @param list<string> $expected
+     * @param list<array<string, mixed>> $answers
      */
     #[DataProvider('calls')]
-    public function testEveryCallIsAnOperationThePanelDescribes(\Closure $call, array $expected): void
+    public function testEveryCallIsAnOperationThePanelDescribes(\Closure $call, array $expected, array $answers = []): void
     {
-        $call($this->api(AuthMode::Token));
+        $call($this->api(AuthMode::Token, array_map(FakePanel::success(...), $answers)));
 
         self::assertSame($expected, $this->sent());
         foreach ($this->panel->history as $entry) {
@@ -173,7 +174,7 @@ final class ThreeXuiContractTest extends TestCase
     private static function operation(string $method, string $path): array
     {
         foreach (self::spec()['paths'] as $template => $operations) {
-            $pattern = '#^' . preg_replace('/\\\{[^}]+\\\}/', '[^/]+', preg_quote((string) $template, '#')) . '$#';
+            $pattern = '#^' . preg_replace('/\\\{[^}]+\\\}/', '[^/]+', preg_quote((string) $template, '#')) . '\z#';
             if (preg_match($pattern, $path) === 1 && isset($operations[strtolower($method)])) {
                 return [(string) $template, $operations[strtolower($method)]];
             }
@@ -206,6 +207,7 @@ final class ThreeXuiContractTest extends TestCase
     private function api(AuthMode $mode, array $answers = [], ?string $totp = null): ThreeXuiApi
     {
         $this->panel = new FakePanel();
+        $this->panel->obliging = true;
         $this->panel->raw(...$answers);
 
         $credentials = $mode === AuthMode::Token ? new PanelCredentials(AuthMode::Token, token: 'tok') : new PanelCredentials(AuthMode::Password, username: 'admin', password: 'pw');

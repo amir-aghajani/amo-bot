@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use App\Core\Config\Repository as Config;
+use App\Core\Installation;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Agency\Services\AgentBots;
 use App\Modules\Auth\NamedShop;
@@ -18,12 +19,16 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rates\Services\ExchangeRates;
 use App\Modules\Store\Contracts\Door;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use cebe\openapi\spec\OpenApi;
+use cebe\openapi\spec\Parameter;
+use cebe\openapi\spec\Reference;
+use cebe\openapi\spec\RequestBody;
 use League\OpenAPIValidation\PSR7\Exception\ValidationFailed;
 use League\OpenAPIValidation\PSR7\OperationAddress;
 use League\OpenAPIValidation\PSR7\PathFinder;
@@ -68,7 +73,6 @@ abstract class HttpTestCase extends DatabaseTestCase
     {
         parent::setUp();
 
-        $_SESSION = [];
         $this->installed(true);
         $this->configureAdmin();
     }
@@ -86,12 +90,15 @@ abstract class HttpTestCase extends DatabaseTestCase
         return ApiDescription::openApi();
     }
 
-    /** Play an installed shop (the default) or a fresh one for the rest of the test: its lock written, or not there. */
+    /**
+     * Play an installed shop (the default) or a fresh one for the rest of the test: its lock written — its database at the
+     * code's version —, or not there.
+     */
     protected function installed(bool $installed): void
     {
         $lock = (string) $this->app()->container()->get('installation.lock');
         if ($installed) {
-            touch($lock);
+            $this->service(Installation::class)->markInstalled();
         } elseif (is_file($lock)) {
             unlink($lock);
         }
@@ -159,13 +166,14 @@ abstract class HttpTestCase extends DatabaseTestCase
 
     /**
      * The website's customer buys `$plan` on `$server` with `$method` (`POST /orders`), the request's other fields
-     * `$fields` beside them (a discount code, a service's name), under the Idempotency-Key `$key`.
+     * `$fields` beside them (a discount code, a service's name), under the Idempotency-Key `$key` — a usage plan's at its
+     * price per GB (`expected_gb_price`), as a website that shows it sends it.
      *
      * @param array<string, mixed> $fields
      */
     protected function placeOrder(Website $website, Plan $plan, Server $server, PaymentMethod $method, array $fields = [], string $key = 'key-1'): ResponseInterface
     {
-        return $this->send('POST', $this->storeApi($website, '/orders'), ['plan_id' => $plan->id, 'server_id' => $server->id, 'method_id' => $method->id] + $fields, ['Idempotency-Key' => $key]);
+        return $this->send('POST', $this->storeApi($website, '/orders'), ['plan_id' => $plan->id, 'server_id' => $server->id, 'method_id' => $method->id] + $fields + ($plan->isUsage() ? ['expected_gb_price' => $plan->gbPrice()] : []), ['Idempotency-Key' => $key]);
     }
 
     /**
@@ -253,7 +261,7 @@ abstract class HttpTestCase extends DatabaseTestCase
         if ($json !== null) {
             $request = $request
                 ->withHeader('Content-Type', 'application/json')
-                ->withBody((new StreamFactory())->createStream((string) json_encode($json)));
+                ->withBody((new StreamFactory())->createStream(json_encode($json, JSON_THROW_ON_ERROR)));
         }
 
         return $this->handle($request);
@@ -302,6 +310,9 @@ abstract class HttpTestCase extends DatabaseTestCase
     {
         $unchecked = $this->unchecked;
         $this->unchecked = false;
+        // Each request of a live shop reads the exchange rates itself: kept from the last one here for some real seconds
+        // (ExchangeRates), they would leave what a request reads to the machine's speed.
+        $this->service(ExchangeRates::class)->forget();
 
         $path = $request->getUri()->getPath();
         if (!str_starts_with($path, '/api/') && $path !== '/health') {
@@ -327,7 +338,7 @@ abstract class HttpTestCase extends DatabaseTestCase
             return $response;
         }
 
-        self::$responses ??= (new ValidatorBuilder())->fromSchema(self::apiDescription())->getResponseValidator();
+        self::$responses ??= (new ValidatorBuilder())->fromSchema(ApiDescription::toValidate())->getResponseValidator();
         try {
             self::$responses->validate($operation, $response);
         } catch (ValidationFailed $e) {
@@ -340,17 +351,23 @@ abstract class HttpTestCase extends DatabaseTestCase
     }
 
     /**
-     * Validate a request against its operation (no body where it describes none); with `$unchecked`, require that it
-     * does NOT match.
+     * Validate a request against its operation (no body where it describes none, no query parameter it does not name);
+     * with `$unchecked`, require that it does NOT match.
      */
     private function checkRequest(OperationAddress $operation, ServerRequestInterface $request, bool $unchecked): void
     {
-        self::$requests ??= (new ValidatorBuilder())->fromSchema(self::apiDescription())->getRoutedRequestValidator();
+        self::$requests ??= (new ValidatorBuilder())->fromSchema(ApiDescription::toValidate())->getRoutedRequestValidator();
         $problem = null;
         try {
-            self::$requests->validate($operation, $request);
+            // A body the operation may go without, left out: the validator asks for one all the same, so it is given an empty one.
+            $bodiless = self::mayGoWithoutBody($operation) && !self::carriesBody($request);
+            self::$requests->validate($operation, $bodiless ? $request->withHeader('Content-Type', 'application/json')->withBody((new StreamFactory())->createStream('{}')) : $request);
+            // What the validator lets by: a body where none is described, a query parameter none is described for.
+            $unknown = array_diff(array_map(strval(...), array_keys($request->getQueryParams())), self::queryOf($operation));
             if (!self::takesBody($operation) && self::carriesBody($request)) {
                 $problem = 'the operation takes no body';
+            } elseif ($unknown !== []) {
+                $problem = 'the operation takes no «' . implode('», «', $unknown) . '» in its query';
             }
         } catch (ValidationFailed $e) {
             $problem = self::reason($e);
@@ -370,9 +387,36 @@ abstract class HttpTestCase extends DatabaseTestCase
     /** Whether the operation describes a request body; one that does not (a GET, a DELETE, a POST marked x-no-body) takes none. */
     private static function takesBody(OperationAddress $operation): bool
     {
+        return self::bodyOf($operation) !== null;
+    }
+
+    /** Whether the operation describes a body its request may leave out (`required: false`). */
+    private static function mayGoWithoutBody(OperationAddress $operation): bool
+    {
+        $body = self::bodyOf($operation);
+
+        return $body instanceof RequestBody && $body->required !== true;
+    }
+
+    private static function bodyOf(OperationAddress $operation): RequestBody|Reference|null
+    {
         $operations = self::apiDescription()->paths->getPath($operation->path())?->getOperations() ?? [];
 
-        return ($operations[$operation->method()] ?? null)?->requestBody !== null;
+        return ($operations[$operation->method()] ?? null)?->requestBody;
+    }
+
+    /** @return list<string> The query parameters the operation names, its path's among them */
+    private static function queryOf(OperationAddress $operation): array
+    {
+        $path = self::apiDescription()->paths->getPath($operation->path());
+        $names = [];
+        foreach ([...$path->parameters ?? [], ...$path?->getOperations()[$operation->method()]->parameters ?? []] as $parameter) {
+            if ($parameter instanceof Parameter && $parameter->in === 'query') {
+                $names[] = $parameter->name;
+            }
+        }
+
+        return $names;
     }
 
     /** Whether the request carries anything: a file, or a body with something in it (`{}` and `[]` hold nothing). */

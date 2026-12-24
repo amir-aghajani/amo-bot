@@ -22,7 +22,7 @@ final class CaptchaScreen extends DraftScreen
     /** No captcha: the first choice, and what it means. */
     private const NONE = [
         'label' => 'خاموش',
-        'hint' => 'فرم‌های وب‌سایت تایید امنیتی نمی‌خواهند؛ ثبت‌نام، ورود با رمز عبور، بازیابی رمز و ثبت نظر فقط با محدودیت تعداد درخواست‌ها در برابر ربات‌ها نگه داشته می‌شوند.',
+        'hint' => 'فرم‌های وب‌سایت تایید امنیتی نمی‌خواهند؛ در ثبت‌نام، ورود با رمز عبور، بازیابی رمز و ثبت نظر، فقط محدودیت تعداد درخواست‌ها جلوی ربات‌ها را می‌گیرد.',
     ];
 
     /**
@@ -70,17 +70,16 @@ final class CaptchaScreen extends DraftScreen
 
     protected function form(Admin $admin): DraftForm
     {
-        $website = (array) ($admin->api->get('/website')['website'] ?? []);
-        $captcha = Json::part($website, 'captcha');
+        $captcha = Json::part(Json::part($admin->api->get('/website'), 'website'), 'captcha');
         $values = Json::part($captcha, 'values');
         $driver = is_string($captcha['driver'] ?? null) ? $captcha['driver'] : DraftForm::NONE;
 
         return new DraftForm('driver', DraftForm::drivers(Json::rows($captcha, 'drivers')), $driver, array_map(static fn(mixed $kept): array => is_array($kept) ? $kept : [], $values), self::NONE);
     }
 
-    protected function submit(Admin $admin, array $payload): void
+    protected function submit(Admin $admin, array $payload, ?array $opened): void
     {
-        $admin->api->patch('/website', ['captcha' => $payload]);
+        $admin->api->patch('/website', ['captcha' => $payload] + ($opened === null ? [] : ['opened' => ['values' => ['captcha' => $opened['values']]] + $opened]));
     }
 
     protected function errorField(string $key): string

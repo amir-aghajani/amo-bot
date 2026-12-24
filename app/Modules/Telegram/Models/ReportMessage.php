@@ -25,7 +25,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $ticket_id The support ticket it is about: what a bot admin's reply to it answers (Reports\TicketReplies), and kept while that ticket is not closed (ReportSender::pruneTickets())
  * @property string|null $reply_ref The ref of the report this one replies to
  * @property bool $clears_buttons Once sent, the report it replies to loses its buttons (a receipt's verdict)
- * @property int $attempts Senders that went quiet holding it (a crash mid-send)
+ * @property int $attempts Its sends that ended without Telegram's word: a crash mid-send, no answer to a call it may have carried out
  * @property string|null $lease_token The sender holding it (Core\Database\Lease)
  * @property Carbon|null $leased_until
  * @property int|null $chat_id The group it went to

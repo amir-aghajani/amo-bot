@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Database\Ledger;
 use App\Modules\Accounts\Enums\ChallengePurpose;
 use App\Modules\Accounts\Enums\WayIn;
 use App\Modules\Accounts\Exceptions\AccountRefusedException;
@@ -16,9 +19,12 @@ use App\Modules\Accounts\Services\Identities;
 use App\Modules\Agency\Models\AgencyRequest;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
@@ -37,9 +43,12 @@ use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 
 /**
  * Merging two accounts: the older stays, everything the other owned moves (one ledger, no duplicate rows), its ways in
@@ -47,6 +56,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class AccountMergerTest extends DatabaseTestCase
 {
+    use Deadlocks;
+
     private AccountMerger $merger;
 
     protected function setUp(): void
@@ -97,6 +108,8 @@ final class AccountMergerTest extends DatabaseTestCase
         $review = $this->review($ali);
         $gift = $this->giftCode('ALIGIFT2345', ['redeemed_by' => $ali->id, 'redeemed_at' => now()]);
         $spin = $this->wheelSpin($ali);
+        $codes = $this->service(DiscountCodes::class);
+        [$own, $forFriend] = [$codes->gift($ali, $order->id, true, '20', null, 30, forFriend: false), $codes->gift($ali, $order->id, true, '20', null, 30, forFriend: true)];
         $cashback = Cashback::query()->create(['order_id' => $order->id, 'user_id' => $ali->id, 'percent' => 10, 'amount' => '1000']);
         $draw = LotteryDraw::query()->create(['day' => '2026-09-12', 'entries' => 1, 'prize_kind' => RewardKind::Wallet, 'prize_amount' => '5000']);
         $win = LotteryWinner::query()->create(['lottery_draw_id' => $draw->id, 'user_id' => $ali->id, 'outcome' => 'جایزه']);
@@ -118,6 +131,7 @@ final class AccountMergerTest extends DatabaseTestCase
         self::assertSame([$sara->id, $service->id], [$ticket->refresh()->user_id, $ticket->subscription_id], 'its support tickets, with the service they are about');
         self::assertSame($sara->id, $review->refresh()->user_id, 'its reviews of the shop');
         self::assertSame([$sara->id, $sara->id], [$gift->refresh()->redeemed_by, $spin->refresh()->user_id], 'the gift code it took, its spins of the wheel');
+        self::assertSame([$sara->id, $sara->id], [$own->refresh()->user_id, $forFriend->refresh()->not_user_id], 'the discount codes its orders gave: its own, and the friend\'s no use to it still');
         self::assertSame([$sara->id, $sara->id], [$cashback->refresh()->user_id, $win->refresh()->user_id], 'the cashback its orders earned, the nightly draws it won');
         self::assertSame($sara->id, $test->refresh()->user_id, 'its free tests count against the one it became');
         self::assertSame($sara->id, AgencyRequest::query()->findOrFail($request->id)->user_id);
@@ -145,13 +159,13 @@ final class AccountMergerTest extends DatabaseTestCase
 
         $lines = WalletTransaction::query()->orderBy('id')->get();
         self::assertSame(array_fill(0, 4, $sara->id), $lines->pluck('user_id')->all(), 'one ledger');
-        self::assertSame(['50000.00', '80000.00', '60000.00', '50000.00'], $lines->pluck('balance_after')->map(static fn(mixed $balance): string => number_format((float) $balance, 2, '.', ''))->all(), 'every balance counted again, line by line');
+        self::assertSame(['50000.00', '80000.00', '60000.00', '50000.00'], $lines->pluck('balance_after')->all(), 'every balance counted again, line by line');
         self::assertSame('50000.00', $survivor->balance(), 'the two balances together');
 
         $merge = AccountMerge::query()->latest('id')->firstOrFail();
         self::assertSame([$ali->id, AccountMerger::BY_CUSTOMER], [$merge->merged_user_id, $merge->actor]);
         self::assertSame(['telegram_id' => 7003, 'username' => 'ali', 'email' => null, 'google' => true, 'phone' => '+989120000003', 'first_name' => 'Ali', 'last_name' => null, 'created_at' => '2026-09-10T10:00:00+00:00'], $merge->merged, 'its ways in, its mobile among them');
-        self::assertSame(['referrals' => 1, 'agency_requests' => 1, 'wallet_lines' => 2, 'wallet_transfers_sent' => 0, 'wallet_transfers_received' => 0, 'groups' => 1, 'sessions' => 1, 'merges' => 1, 'notifications' => 1, 'subscriptions' => 1, 'test_accounts' => 1, 'orders' => 1, 'request_keys' => 0, 'commissions' => 0, 'tickets' => 1, 'reviews' => 1, 'broadcasts' => 2, 'pins' => 1, 'bots' => 1, 'gift_codes' => 1, 'wheel_spins' => 1, 'cashbacks' => 1, 'lottery_wins' => 1, 'referral_bonuses' => 0, 'referral_bonuses_given' => 0, 'referral_rewards' => 0, 'referral_alerts' => 0, 'payment_method_rules' => 0], $merge->moved);
+        self::assertSame(['referrals' => 1, 'agency_requests' => 1, 'wallet_lines' => 2, 'wallet_transfers_sent' => 0, 'wallet_transfers_received' => 0, 'groups' => 1, 'sessions' => 1, 'merges' => 1, 'notifications' => 1, 'subscriptions' => 1, 'test_accounts' => 1, 'orders' => 1, 'request_keys' => 0, 'keyed_requests' => 0, 'commissions' => 0, 'tickets' => 1, 'reviews' => 1, 'broadcasts' => 2, 'pins' => 1, 'bots' => 1, 'gift_codes' => 1, 'gifted_codes' => 1, 'friend_codes' => 1, 'wheel_spins' => 1, 'cashbacks' => 1, 'usage_charges' => 0, 'lottery_wins' => 1, 'referral_bonuses' => 0, 'referral_bonuses_given' => 0, 'referral_rewards' => 0, 'referral_alerts' => 0, 'payment_method_rules' => 0], $merge->moved);
         self::assertTrue($logs->hasInfoThatContains('was merged into customer'));
     }
 
@@ -267,6 +281,35 @@ final class AccountMergerTest extends DatabaseTestCase
         self::assertSame('root', AccountMerge::query()->latest('id')->firstOrFail()->actor, "a panel's principal");
     }
 
+    /**
+     * A deadlock takes the whole merge back and it is made again: at the ledger's own lines, where two owners' money
+     * meets, and at its last write, with everything moved already. The second try reads the two accounts anew, so each
+     * line and each balance moves once.
+     */
+    #[TestWith(['update', 'wallet_transactions'])]
+    #[TestWith(['insert into', 'account_merges'])]
+    public function testAMergeADeadlockAbortedIsMadeAgainOnce(string $statement, string $table): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), Ledger::class, WalletService::class, AccountMerger::class);
+        $wallet = $this->service(WalletService::class);
+        Carbon::setTestNow('2026-09-01 10:00:00');
+        $older = $this->customer(['telegram_id' => 7101]);
+        $wallet->credit($older, '50000', 'شارژ');
+        Carbon::setTestNow('2026-09-02 10:00:00');
+        $newer = $this->webCustomer();
+        $wallet->credit($newer, '30000', 'شارژ');
+        $wallet->debit($newer, '10000', 'خرید');
+        $met = $this->deadlockOn("{$statement} " . self::sqlTable($table));
+
+        $kept = $this->service(AccountMerger::class)->merge($newer, $older, AccountMerger::BY_CUSTOMER);
+
+        self::assertSame(1, $met());
+        self::assertSame([$older->id, self::WEB_EMAIL, '70000.00'], [$kept->id, $kept->email, $kept->balance()]);
+        self::assertSame(['50000.00', '80000.00', '70000.00'], WalletTransaction::query()->where('user_id', $older->id)->oldest('id')->pluck('balance_after')->all());
+        self::assertSame(2, AccountMerge::query()->sole()->moved['wallet_lines'] ?? null, 'the lines of the account that went, counted once');
+        self::assertSame(1, User::query()->count());
+    }
+
     public function testAnExcuseFromThePhoneRuleOfEitherAccountStays(): void
     {
         Carbon::setTestNow('2026-09-01 10:00:00');
@@ -276,6 +319,66 @@ final class AccountMergerTest extends DatabaseTestCase
         $newer->forceFill(['phone_exempt' => true])->save();
 
         self::assertTrue($this->merger->merge($older, $newer, AccountMerger::BY_CUSTOMER)->refresh()->phone_exempt, 'support excused the account that went: the one that stays is');
+    }
+
+    public function testTheNextPurchaseComesAfterEveryOneOfBothAccounts(): void
+    {
+        Carbon::setTestNow('2026-09-01 10:00:00');
+        $older = $this->customer(['telegram_id' => 7101]);
+        Carbon::setTestNow('2026-09-02 10:00:00');
+        $newer = $this->webCustomer();
+        $newer->forceFill(['last_paid_turn' => 2_000_000_000_000_000])->save();
+
+        $kept = $this->merger->merge($older, $newer, AccountMerger::BY_CUSTOMER);
+
+        self::assertSame(2_000_000_000_000_001, User::takePaidTurn($kept->id), 'past the last place either took, though the clock is behind it');
+    }
+
+    /** The orders keep their places, so the first of both accounts' purchases is the first of the one they become. */
+    public function testThePurchasesOfBothKeepTheOrderTheyWerePaidIn(): void
+    {
+        Carbon::setTestNow('2026-09-01 10:00:00');
+        $older = $this->customer(['telegram_id' => 7101]);
+        Carbon::setTestNow('2026-09-02 10:00:00');
+        $newer = $this->webCustomer();
+        $server = $this->fakeServer();
+        $plan = $this->plan([], $server);
+        $paid = function (User $user) use ($plan, $server): Order {
+            Carbon::setTestNow(now()->addHour());
+
+            return $this->purchaseOrder($user, $plan, $server, ['status' => OrderStatus::Fulfilled, 'paid_turn' => User::takePaidTurn($user->id)]);
+        };
+        // The account that goes bought first and last, the one that stays between the two.
+        [$first, $second, $third] = [$paid($newer), $paid($older), $paid($newer)];
+        self::assertFalse(OrderService::boughtBefore($second), 'the first of its own account');
+
+        $kept = $this->merger->merge($older, $newer, AccountMerger::BY_CUSTOMER);
+
+        self::assertSame([false, true, true], array_map(OrderService::boughtBefore(...), [$first->refresh(), $second->refresh(), $third->refresh()]));
+        self::assertGreaterThan($third->paid_turn, User::takePaidTurn($kept->id));
+    }
+
+    /** A ticket or a review sent again under its key once the accounts are one is answered, never made twice. */
+    public function testTheRequestsBothSentUnderAKeyAreKnownToTheOneTheyBecome(): void
+    {
+        Carbon::setTestNow('2026-09-01 10:00:00');
+        $older = $this->customer(['telegram_id' => 7101]);
+        Carbon::setTestNow('2026-09-02 10:00:00');
+        $newer = $this->webCustomer();
+        $keyed = $this->service(KeyedRequests::class);
+        $request = static fn(string $key, User $of, string $what = 'ticket'): ?KeyedRequest => KeyedRequest::of($key, Bot::MAIN, $what, [], $of->id);
+        $keyed->record($request('sent-by-the-newer', $newer), static fn(): int => 12);
+        $keyed->record($request('sent-by-both', $older), static fn(): int => 13);
+        $keyed->record($request('sent-by-both', $newer), static fn(): int => 14);
+        $keyed->record(KeyedRequest::of('sent-by-support', Bot::MAIN, 'extend', []), static fn(): int => 15);
+
+        $kept = $this->merger->merge($older, $newer, AccountMerger::BY_CUSTOMER);
+
+        $again = static fn(): never => self::fail('done twice');
+        self::assertSame('12', $keyed->record($request('sent-by-the-newer', $kept), $again));
+        self::assertSame('13', $keyed->record($request('sent-by-both', $kept), $again), 'of a key both used, the one of the account that stays');
+        self::assertSame('15', $keyed->record(KeyedRequest::of('sent-by-support', Bot::MAIN, 'extend', []), $again), 'nobody\'s stays nobody\'s');
+        self::assertSame(1, AccountMerge::query()->sole()->moved['keyed_requests'] ?? null);
     }
 
     public function testAnAccountWithoutItsTimeGivesWayToTheOneNumberedFirst(): void
@@ -346,8 +449,8 @@ final class AccountMergerTest extends DatabaseTestCase
 
         self::assertSame(AccountRefusedException::SAME_ACCOUNT, $this->refusal($ali, $ali));
         self::assertSame(AccountRefusedException::BANNED, $this->refusal($ali, $banned));
-        self::assertSame('هر دو حساب به یک نوع روش ورود متفاوت وصل هستند (تلگرام)؛ اول یکی را جدا کنید.', $this->refusal($ali, $other));
-        self::assertSame('هر دو حساب به یک نوع روش ورود متفاوت وصل هستند (گوگل، ایمیل)؛ اول یکی را جدا کنید.', $this->refusal($sara, $leila));
+        self::assertSame('هر کدام از دو حساب تلگرام جداگانه دارد؛ اول آن را از یکی از حساب‌ها جدا کنید.', $this->refusal($ali, $other));
+        self::assertSame('هر کدام از دو حساب گوگل و ایمیل جداگانه دارد؛ اول آن را از یکی از حساب‌ها جدا کنید.', $this->refusal($sara, $leila));
 
         $agent = $this->agent(overrides: ['telegram_id' => 7203]);
         $levelled = $this->webCustomer(['email' => 'levelled@example.com', 'agency_level_id' => $agent->agency_level_id]);

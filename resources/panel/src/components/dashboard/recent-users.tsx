@@ -39,7 +39,7 @@ export function RecentUsers({ users, loading }: { users: RecentUser[] | undefine
             title="هنوز کسی ثبت‌نام نکرده است"
             description={
               <>
-                کاربرانی که به ربات <bdi dir="ltr">/start</bdi> بزنند یا در وب‌سایت ثبت‌نام کنند این‌جا ظاهر می‌شوند.
+                کاربرانی که به ربات <bdi dir="ltr">/start</bdi> بزنند یا در وب‌سایت ثبت‌نام کنند اینجا ظاهر می‌شوند.
               </>
             }
           />

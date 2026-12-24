@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Discounts\Models\Sale;
 use App\Modules\Discounts\Services\Sales;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -29,7 +30,7 @@ final class SalesController extends ApiController
      */
     public function store(Request $request, Response $response): Response
     {
-        return $this->json($response, ['sale' => $this->sales->present($this->sales->create($this->input($request)))], 201);
+        return $this->json($response, ['sale' => $this->sales->present($this->sales->create($this->input($request), IdempotencyKey::optional($request)))], 201);
     }
 
     /**

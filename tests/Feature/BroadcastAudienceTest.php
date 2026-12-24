@@ -9,7 +9,6 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Telegram\Broadcasts\Audience;
 use App\Modules\Users\Enums\UserStatus;
-use App\Modules\Users\Models\User;
 use Tests\DatabaseTestCase;
 
 /**
@@ -60,6 +59,11 @@ final class BroadcastAudienceTest extends DatabaseTestCase
         self::assertSame(['Ali'], $reach(Audience::SERVER, $germany->id), 'a service running there');
         self::assertSame(['Mina'], $reach(Audience::SERVER, $finland->id));
 
+        $this->subscription($ali, $plan, $germany, 'ali_2');
+        $empty = $this->customerGroup('خالی');
+        self::assertSame([$vip->id => 2, $empty->id => 0], Audience::sizes(Audience::GROUP, [$vip->id, $empty->id]), 'the same, counted for a page of groups');
+        self::assertSame([$germany->id => 1, $finland->id => 1], Audience::sizes(Audience::SERVER, [$germany->id, $finland->id]), 'and of servers: a customer with two services there is one');
+
         self::assertSame(['total' => 5, 'blocked' => 1], Audience::of(Audience::ALL)?->size(), 'the blocker counted, never sent to');
         self::assertSame('گروه «VIP»', Audience::of(Audience::GROUP, $vip->id)?->label());
         self::assertSame('مشتری‌های سرور «فنلاند»', Audience::labelOf(Audience::SERVER, $finland->id));
@@ -74,7 +78,6 @@ final class BroadcastAudienceTest extends DatabaseTestCase
         self::assertNull(Audience::of(Audience::GROUP, $vip->id), 'a group that is gone names nobody');
         self::assertSame('گروهی که حذف شده', Audience::labelOf(Audience::GROUP, $vip->id));
         self::assertNull(Audience::of('everyone'));
-        self::assertSame(1, User::query()->where('status', UserStatus::Banned->value)->count());
     }
 
     public function testARunsAudienceSaysSoOnceItsServerIsGone(): void

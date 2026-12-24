@@ -13,6 +13,7 @@ use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Subscriptions\Models\GrantPart;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\ServerMigration;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerWords;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
@@ -21,6 +22,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\Persian;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Unit\Providers\Custom\RecipeTest;
 
@@ -76,7 +78,7 @@ final class OwnerServersTest extends BotTestCase
     {
         $this->fakePanel();
         $server = $this->fakeServer('Germany 1');
-        $marked = "\u{200F}\u{200E}Germany 1\u{200E}\u{200F}";
+        $marked = "\u{200F}\u{2068}Germany 1\u{2069}";
         self::assertSame($marked, Fmt::name('Germany 1'), 'as the customers\' bot sets it (PremiumText::inLine())');
 
         $this->send($this->tap(Nav::to('sv'), chat: self::OWNER));
@@ -128,7 +130,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svm', 'show', $germany->id), chat: self::OWNER));
         self::assertContains(Nav::to('svm', 'forget', $germany->id), $this->callbacks(0));
         $this->send($this->tap(Nav::to('svm', 'forget', $germany->id), chat: self::OWNER));
-        self::assertContains(Nav::to('svm', 'forgot', $germany->id), $this->callbacks(0), 'the yes names the server it was asked about');
+        $forgot = $this->marked(Nav::to('svm', 'forgot', $germany->id));
 
         // …then Holland's inbounds opened: its card shows no test of Germany's.
         $this->send($this->tap(Nav::to('svi', 'show', $holland->id), chat: self::OWNER));
@@ -147,7 +149,7 @@ final class OwnerServersTest extends BotTestCase
         self::assertStringContainsString('<i>مدیریت › سرورها › آلمان</i>', $this->said()[0], 'POST /servers/{germany}/leftovers/clean: Germany\'s moves');
         self::assertNull(MigrationLeftover::query()->where('server_id', $holland->id)->value('removed_at'), 'Holland\'s leftover untouched');
         $this->send($this->tap(Nav::to('svv', 'show', $holland->id), chat: self::OWNER));
-        $this->send($this->tap(Nav::to('svm', 'forgot', $germany->id), chat: self::OWNER));
+        $this->send($this->tap($forgot, chat: self::OWNER));
         self::assertSame(['sara_1'], MigrationLeftover::pending()->pluck('remote_name')->all(), 'DELETE /servers/{germany}/leftovers: Holland\'s kept');
     }
 
@@ -247,7 +249,7 @@ final class OwnerServersTest extends BotTestCase
         self::assertSame([['📋 خلاصه'], [Words::CANCEL]], array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard(0)), 'a required field empty: no skip; the summary a way of its own');
         $this->send($this->message('DE-1', chat: self::OWNER));
         self::assertStringContainsString('ایموجی پرمیوم', $this->said()[1] ?? $this->said()[0]);
-        self::assertContains(Nav::to('svf', 's', 1), $this->callbacks($this->buttonsCall()), 'an optional field passed by');
+        self::assertContains(Nav::to('svf', 's', 'emoji_id'), $this->callbacks($this->buttonsCall()), 'an optional field passed by');
         self::assertContains([Words::SKIP, '📋 خلاصه'], array_map(static fn(array $row): array => array_reverse(array_column($row, 'text')), $this->inlineKeyboard($this->buttonsCall())), 'the walk\'s ways a row of their own, «⏭ رد شدن» first');
 
         $this->send($this->tap(Nav::to('svf', 's', 1), chat: self::OWNER));
@@ -256,6 +258,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svf', 'c', 3, 0), chat: self::OWNER));
         self::assertStringContainsString('✍️', $this->said()[0], 'the token asked once the way in is picked');
         $this->send($this->message('tok-1', chat: self::OWNER));
+        self::assertContains('deleteMessage', $this->calls(), 'taken out of the chat');
 
         $card = implode("\n", $this->said());
         self::assertStringContainsString('DE-1', $card, 'the walk ends on the card');
@@ -303,6 +306,8 @@ final class OwnerServersTest extends BotTestCase
     public function testEditingTheConnectionKeepsItsSecretAndARefusalIsSaidUnderItsField(): void
     {
         $server = $this->panelServer('DE-1');
+        $this->send($this->tap(Nav::to('svv', 'check', $server->id), chat: self::OWNER));
+        self::assertStringContainsString('نتیجه بررسی اتصال', $this->said()[0]);
 
         $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
         self::assertStringContainsString('تنظیمات اتصال', $this->said()[0]);
@@ -315,6 +320,7 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svf', 'save'), chat: self::OWNER));
         $server->refresh();
         self::assertSame(['DE-2', 'tok-1'], [$server->name, $server->api_token], 'renamed, its token kept');
+        self::assertStringNotContainsString('نتیجه بررسی اتصال', implode("\n", $this->said()), 'a check made with the settings before is not shown for the ones now');
 
         // A moved address without the token again: the API's words under the field, the draft kept.
         $this->send($this->tap(Nav::to('svf', 'edit', $server->id), chat: self::OWNER));
@@ -341,7 +347,7 @@ final class OwnerServersTest extends BotTestCase
         self::assertStringContainsString('اکانت تست «آلمان»', $this->said()[0]);
         self::assertStringContainsString('مدیریت › سرورها › آلمان', $this->said()[0], 'in the server\'s path');
         self::assertContains(Nav::to('svv'), $this->callbacks(0), 'back to the server it was opened from');
-        $switch = array_values(array_filter($this->callbacks(0), static fn(string $data): bool => preg_match('/^a:tsrv:[a-z]+:0(:|$)/', $data) === 1))[0] ?? self::fail('no switch');
+        $switch = array_values(array_filter($this->callbacks(0), static fn(string $data): bool => preg_match('/^a:tsrv:[a-z]+:test_enabled(:|\z)/', $data) === 1))[0] ?? self::fail('no switch');
         $this->send($this->tap($switch, chat: self::OWNER));
         self::assertTrue((bool) $server->refresh()->test_enabled, 'switched through PUT …/test-account');
 
@@ -357,6 +363,8 @@ final class OwnerServersTest extends BotTestCase
         self::assertStringContainsString('افزودن زمان و حجم شروع شد', (string) $this->popup());
         self::assertStringContainsString('۳ روز', $this->said()[0], 'the grant on its list');
         self::assertContains(Nav::to('svg', 'stop', GrantPart::query()->sole()->id), $this->callbacks($this->buttonsCall()), 'the one under way stopped from there');
+        $this->send($this->tap(Nav::to('svg', 'stop', 999), chat: self::OWNER));
+        self::assertStringNotContainsString('لغو شود؟', $this->said()[0], 'a grant not of this server: nothing to ask');
 
         $this->send($this->tap(Nav::to('svmn', 'new', $server->id), chat: self::OWNER));
         self::assertNotContains(Nav::to('svmn', 'start'), $this->callbacks(0), 'no target yet');
@@ -370,6 +378,19 @@ final class OwnerServersTest extends BotTestCase
         self::assertContains(Nav::to('svm', 'cancelled', $job), $this->callbacks(0), 'asked first');
         $this->send($this->tap(Nav::to('svm', 'cancelled', $job), chat: self::OWNER));
         self::assertSame('cancelled', ServerMigration::query()->sole()->status->value);
+    }
+
+    public function testAGrantsTrafficIsShownWithTheDecimalsTyped(): void
+    {
+        $this->fakePanel();
+        $server = $this->sellingServer('آلمان');
+        $this->subscription($this->customer(), $this->plan([], $server), $server, 'ali');
+
+        $this->send($this->tap(Nav::to('svgn', 'new', $server->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svgn', 's', 0), chat: self::OWNER));
+        $this->send($this->message('۱٫۵', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('svgn', 's', 2), chat: self::OWNER));
+        self::assertStringContainsString('حجم (گیگابایت): <b>۱٫۵ گیگابایت</b>', $this->said()[0], 'never rounded to 2: what is sent is 1.5');
     }
 
     public function testTheMoveFormPagesItsTargetsAndItsSwitchesCarryTheirValue(): void
@@ -409,11 +430,39 @@ final class OwnerServersTest extends BotTestCase
         $this->send($this->tap(Nav::to('svv', 'gone', $busy->id), chat: self::OWNER));
         self::assertStringContainsString('اشتراک روی این سرور است', (string) $this->popup(), 'the API\'s refusal in a popup');
         self::assertNotNull(Server::query()->find($busy->id));
+        self::assertSame($busy->id, Subscription::query()->sole()->server_id, 'its service on it still');
 
         $this->send($this->tap(Nav::to('svv', 'del', $idle->id), chat: self::OWNER));
+        self::assertStringContainsString('هلند', $this->said()[0], 'which one, in the question');
         self::assertContains(Nav::to('svv', 'gone', $idle->id), $this->callbacks(0));
+        self::assertNotNull(Server::query()->find($idle->id), 'asked, nothing done yet');
+        $this->send($this->tap(Nav::to('svv', 'gone', $idle->id), chat: self::OWNER, message: ['message_id' => 41]));
+        self::assertStringContainsString(Words::OLD_WINDOW, $this->lastSaid());
+        self::assertNotNull(Server::query()->find($idle->id), 'a yes left in an old message deletes nothing');
+
         $this->send($this->tap(Nav::to('svv', 'gone', $idle->id), chat: self::OWNER));
         self::assertNull(Server::query()->find($idle->id));
+        $this->send($this->tap(Nav::to('svv', 'gone', $idle->id), chat: self::OWNER));
+        self::assertNotNull($this->popup(), 'tapped twice: it is gone, said');
+        self::assertSame([$busy->id], Server::query()->pluck('id')->all(), 'and no other with it');
+    }
+
+    /** What is no panel's address is refused at the save, the draft kept, and the panel at the address kept is not moved. */
+    public function testAPanelsAddressThatIsNoneIsRefusedAndNothingIsSaved(): void
+    {
+        $server = $this->panelServer('DE-1');
+        $this->tapAs(Nav::to('svf', 'edit', $server->id));
+        foreach (['de-1.example:2053', 'ftp://de-1.example', 'javascript:alert(1)', 'https://root:s3cret@de-1.example:2053', "https://de-1.example\nhttps://evil.example", 'https://de-1.example/?a=1'] as $typed) {
+            Carbon::setTestNow(now()->addSeconds(10));
+            $this->tapAs(Nav::to('svf', 'e', 'base_url'));
+            $this->sayAs($typed);
+            $this->tapAs(Nav::to('svf', 'e', 'api_token'));
+            $this->sayAs('tok-2');
+            $this->tapAs(Nav::to('svf', 'save'));
+            self::assertStringContainsString('⚠️', implode("\n", [(string) $this->popup(), ...$this->said()]), $typed);
+            self::assertSame(['https://de-1.example:2053/base', 'tok-1'], [$server->refresh()->base_url, $server->api_token], $typed);
+        }
+        self::assertSame([], $this->panelHttp()->calls(), 'no panel asked at any of them');
     }
 
     public function testAServerWhosePanelHasNoInboundsIsSaidToBeSoldWholeWithNothingToReadOrPick(): void

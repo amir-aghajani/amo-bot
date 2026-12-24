@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Agency;
 
+use App\Modules\Agency\Enums\TrafficTransactionType;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
@@ -24,15 +25,15 @@ use App\Support\Unit;
  * «✖️ انصراف»; sent once (an Idempotency-Key made for the change) —, and their traffic ledger, the newest first, a page
  * at a time.
  *
- * Actions: `add`, `sub` (ask the gigabytes), `gp` (sign, preset), `nw` (asks the note), `nn` (no note: sends), `quit`
+ * Actions: `add`, `sub` (ask the gigabytes), `gp` (sign, preset), `nw` (asks the note), `nn` (the change's mark; no note: sends), `quit`
  * (the change dropped), `page` (n).
  */
 final class AgentTrafficScreen extends BaseScreen
 {
     public const ID = 'agt';
 
-    /** What a line of an agent's traffic was (the panel's ledger words). */
-    private const TYPES = ['purchase' => 'خرید حجم', 'sale' => 'فروش', 'renewal' => 'تمدید', 'extension' => 'افزایش حجم', 'refund' => 'بازگشت حجم', 'adjust' => 'اصلاح پشتیبانی'];
+    /** Its buttons name an amount, not the agent. */
+    protected const NAMED = 0;
 
     /** The gigabytes a tap types. */
     private const PRESETS = [10, 50, 100];
@@ -77,7 +78,8 @@ final class AgentTrafficScreen extends BaseScreen
 
                 return $admin->ask(new Prompt('توضیح', self::ID, 'note', [], 'نماینده این متن را در گردش حجمش می‌بیند؛ مثلا: ' . (str_starts_with((string) $admin->state(self::ID)['gb'], '-') ? 'اصلاح اشتباه' : 'هدیه شروع کار'), Button::to(UiWords::CANCEL, self::ID, 'quit')));
             case 'nn':
-                return $this->send($admin, '');
+                // Another change asked meanwhile (the agent, the gigabytes), or this one sent already: this yes is not its.
+                return $admin->stillAbout($args, (string) ($admin->state(self::ID)['key'] ?? '')) ? $this->send($admin, '') : $this->view($admin);
             case 'quit':
                 $admin->remember(self::ID, ['gb' => null, 'key' => null]);
                 break;
@@ -102,8 +104,8 @@ final class AgentTrafficScreen extends BaseScreen
     /** The gigabytes kept for the change, with its key; the change asked first, with a note or without. */
     private function note(Admin $admin, bool $add, string $gb): View
     {
-        $gb = ltrim($gb, '-');
-        $admin->remember(self::ID, ['gb' => ($add ? '' : '-') . $gb, 'key' => bin2hex(random_bytes(16))]);
+        $key = bin2hex(random_bytes(16));
+        $admin->remember(self::ID, ['gb' => ($add ? '' : '-') . $gb, 'key' => $key]);
         $name = Words::user((AgentScreen::row($admin, (int) ($admin->state(self::ID)['agent'] ?? 0)) ?? [])['user'] ?? null);
 
         return Words::withNote(
@@ -112,7 +114,7 @@ final class AgentTrafficScreen extends BaseScreen
             Fmt::digits(str_replace('.', '٫', $gb)) . ' گیگابایت ' . ($add ? 'به حجم ربات ' . $name . ' اضافه شود؟' : 'از حجم ربات ' . $name . ' کم شود؟'),
             'حجم باقی‌مانده ربات: ' . $this->balance($admin) . "\n" . 'نماینده تغییر و توضیحش را در گردش حجمش می‌بیند.',
             Button::to('✍️ با توضیح', self::ID, 'nw')->styled($add ? 'success' : 'danger'),
-            Button::to('⏭ بدون توضیح', self::ID, 'nn')->styled($add ? 'success' : 'danger'),
+            Button::to('⏭ بدون توضیح', self::ID, 'nn')->about($key)->styled($add ? 'success' : 'danger'),
             Button::to(UiWords::CANCEL, self::ID, 'quit'),
         );
     }
@@ -126,10 +128,10 @@ final class AgentTrafficScreen extends BaseScreen
         if ($id === 0 || $gb === '') {
             return $this->view($admin);
         }
-        $agent = (array) ($admin->api->post("/agency/agents/{$id}/traffic", ['gb' => $gb, 'note' => $note], ['Idempotency-Key' => (string) ($state['key'] ?? bin2hex(random_bytes(16)))])['agent'] ?? []);
+        $agent = (array) ($admin->api->post("/agency/agents/{$id}/traffic", ['gb' => $gb, 'note' => $note], ['Idempotency-Key' => (string) $state['key']])['agent'] ?? []);
         AgentScreen::keep($admin, $agent);
         $admin->remember(self::ID, ['gb' => null, 'key' => null, 'page' => 1]);
-        $admin->notice('✅ حجم ' . (str_starts_with($gb, '-') ? 'کم' : 'اضافه') . ' شد · باقی‌مانده: ' . Fmt::plain(Fmt::bytes((int) ($agent['bot']['traffic_balance'] ?? 0))));
+        $admin->notice('✅ حجم ' . (str_starts_with($gb, '-') ? 'کم' : 'اضافه') . ' شد · باقی‌مانده: ' . Fmt::plain(Fmt::trafficBalance((int) ($agent['bot']['traffic_balance'] ?? 0))));
 
         return $this->view($admin);
     }
@@ -138,7 +140,7 @@ final class AgentTrafficScreen extends BaseScreen
     {
         $row = AgentScreen::row($admin, (int) ($admin->state(self::ID)['agent'] ?? 0)) ?? [];
 
-        return Fmt::bytes((int) ($row['bot']['traffic_balance'] ?? 0));
+        return Fmt::trafficBalance((int) ($row['bot']['traffic_balance'] ?? 0));
     }
 
     private function view(Admin $admin): View
@@ -157,15 +159,19 @@ final class AgentTrafficScreen extends BaseScreen
             ->card(['حجم باقی‌مانده ربات' => $this->balance($admin)])
             ->section('📒 گردش حجم');
         if ($lines === []) {
-            $view->line('هنوز گردشی ندارد. خرید حجم، فروش، تمدید و افزایش حجم سرویس‌های ربات این‌جا ثبت می‌شوند.');
+            $view->line('هنوز گردشی ندارد. خرید حجم، فروش، تمدید و افزایش حجم سرویس‌های ربات اینجا ثبت می‌شوند.');
         }
         foreach ($lines as $line) {
             $bytes = (int) ($line['bytes'] ?? 0);
-            $view->line(($bytes > 0 ? '➕ ' : '➖ ') . Fmt::bytes(abs($bytes)) . ' · ' . Fmt::e(self::TYPES[(string) ($line['type'] ?? '')] ?? (string) ($line['type'] ?? ''))
-                . (is_string($line['description'] ?? null) && $line['description'] !== '' ? ' · ' . Fmt::e(Fmt::cut($line['description'], 50)) : '')
-                . ' · ' . Fmt::date(is_string($line['created_at'] ?? null) ? $line['created_at'] : null)
-                . ' · مانده ' . Fmt::bytes((int) ($line['balance_after'] ?? 0))
-                . (Words::reviewer($line) !== null ? ' · ' . Words::reviewer($line) : ''));
+            $type = (string) ($line['type'] ?? '');
+            $view->line(($bytes > 0 ? '➕ ' : '➖ ') . implode(' · ', array_filter([
+                Fmt::bytes(abs($bytes)),
+                Fmt::e(TrafficTransactionType::tryFrom($type)?->label() ?? $type),
+                Fmt::e(Fmt::cut(Json::text($line, 'description'), 50)),
+                Fmt::date(Json::text($line, 'created_at')),
+                'مانده ' . Fmt::trafficBalance((int) ($line['balance_after'] ?? 0)),
+                Words::reviewer($line),
+            ], static fn(?string $part): bool => $part !== null && $part !== '')));
         }
 
         return $view->row(Button::to('➕ افزایش حجم', self::ID, 'add')->success(), Button::to('➖ کاهش حجم', self::ID, 'sub'))

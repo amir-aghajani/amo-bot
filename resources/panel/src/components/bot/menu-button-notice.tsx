@@ -9,15 +9,15 @@ interface MenuButtonNoticeProps {
   action: string
   /** Its button, as the editor names it. */
   label: string
-  /** Where customers would have no way to: «صفحه لینک دعوتشان». */
-  screen: string
+  /** What customers cannot do without it: «لینک دعوتشان را ببینند». */
+  what: string
 }
 
 /**
  * A program runs but the bot's menu has no button for it, so customers have no way to its screen. A layout saved before
  * the button existed is the usual reason — the keyboards editor adds it.
  */
-export function MenuButtonNotice({ action, label, screen }: MenuButtonNoticeProps) {
+export function MenuButtonNotice({ action, label, what }: MenuButtonNoticeProps) {
   const { data } = useQuery(keyboardsQuery)
   const start = data?.keyboards.find((keyboard) => keyboard.name === 'start')
 
@@ -27,7 +27,7 @@ export function MenuButtonNotice({ action, label, screen }: MenuButtonNoticeProp
 
   return (
     <Callout tone="warning" icon={TriangleAlert}>
-      دکمه «{label}» در منوی ربات نیست، پس مشتری‌ها به {screen} راهی ندارند.{' '}
+      دکمه «{label}» در منوی ربات نیست، پس مشتری‌ها نمی‌توانند {what}.{' '}
       <TextLink to="/keyboards" inline className="font-medium">
         افزودن دکمه در صفحه کیبوردها
       </TextLink>

@@ -20,6 +20,7 @@ use App\Modules\Users\Enums\PictureFolder;
 use App\Modules\Users\Exceptions\StorageFullException;
 use App\Modules\Users\Models\User;
 use App\Support\Persian;
+use App\Support\Traffic;
 use App\Support\Validation;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
@@ -35,14 +36,14 @@ use Psr\Log\LoggerInterface;
 final class CustomerPictures
 {
     /** The largest picture the shop takes — in the bot, or uploaded: a picture is far smaller. */
-    public const MAX_BYTES = 10 * 1024 * 1024;
+    public const MAX_BYTES = 10 * Traffic::MEGABYTE;
 
     /** The pictures a customer uploads — receipts and tickets' together — in a window of UPLOAD_WINDOW seconds (budget()). */
     public const UPLOADS = 10;
     public const UPLOAD_WINDOW = 3600;
 
     /** The budget's refusal, worded for the customer: TooManyAttemptsException::wait() adds the wait. */
-    public const TOO_MANY = 'تصویر زیادی فرستاده‌اید';
+    public const TOO_MANY = 'تصویرهای زیادی فرستاده‌اید';
 
     /** The room the shop keeps free on the host's disk: an upload that would eat into it is refused (the container's). */
     public const ROOM = Uploads::ROOM;
@@ -174,7 +175,7 @@ final class CustomerPictures
     {
         [$bytes, $extension] = self::fitted($bytes, $extension);
         // Each megabyte begun one try of the day's window — all of them counted, or none (RateLimiter::attempt()).
-        $megabytes = array_fill(0, max(1, (int) ceil(strlen($bytes) / 1048576)), [self::dayOf(CurrentBot::id()), self::DAY_MEGABYTES, self::DAY]);
+        $megabytes = array_fill(0, max(1, (int) ceil(strlen($bytes) / Traffic::MEGABYTE)), [self::dayOf(CurrentBot::id()), self::DAY_MEGABYTES, self::DAY]);
         if ($this->limiter->attempt($megabytes) > 0) {
             $this->refuseToday();
         }
@@ -274,8 +275,8 @@ final class CustomerPictures
             if ($free !== null && $free < $this->room) {
                 $this->logger->warning('An upload was refused: the disk of {folder} has {free} MB free, under the {room} MB the shop keeps free', [
                     'folder' => $folder,
-                    'free' => (int) floor($free / 1048576),
-                    'room' => intdiv($this->room, 1048576),
+                    'free' => (int) floor($free / Traffic::MEGABYTE),
+                    'room' => intdiv($this->room, Traffic::MEGABYTE),
                 ]);
 
                 throw StorageFullException::disk();
@@ -350,6 +351,6 @@ final class CustomerPictures
 
     private static function tooLarge(string $what): string
     {
-        return 'حجم ' . $what . ' حداکثر ' . Persian::number(intdiv(self::MAX_BYTES, 1024 * 1024)) . ' مگابایت می‌تواند باشد.';
+        return 'حجم ' . $what . ' حداکثر ' . Persian::number(intdiv(self::MAX_BYTES, Traffic::MEGABYTE)) . ' مگابایت می‌تواند باشد.';
     }
 }

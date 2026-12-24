@@ -6,8 +6,9 @@ import { ConfirmActions, NoteField, type NoteSpec } from '@/components/confirm-m
 import { useSubjectGone } from '@/components/detail-modal'
 import { FormError, SHEET_FOOT } from '@/components/form-footer'
 import { Button } from '@/components/ui/button'
-import { stateChanged } from '@/lib/api'
-import { messageOf } from '@/lib/failure'
+import { stateChanged, unanswered } from '@/lib/api'
+import { KEYED_NO_ANSWER, messageOf } from '@/lib/failure'
+import { focusLost } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 /*
@@ -38,6 +39,8 @@ export interface OperationSpec {
   confirm?: string
   /** A note it takes (a reason the customer sees, a ledger line). */
   note?: NoteSpec
+  /** It goes under a request key (useRequestKey), as FormActions' `keyed`: with no answer, it says to send it again here. */
+  keyed?: true
   /** It needs more than a note: its strip holds the dialog's own form (OperationsSection's `form`), which runs it. */
   form?: true
 }
@@ -107,6 +110,8 @@ interface Operations<A extends string> {
   last: A | null
   /** The last run's refusal, as the API's message. */
   error: string | null
+  /** What that message came from: a 429's wait counts down under it. */
+  failure: unknown
   /** The refusal says the subject moved on: it was refetched, and the refusal is the dialog's only message about it. */
   movedOn: boolean
   /** Where the focus goes now, if the focused control is gone. */
@@ -129,7 +134,7 @@ export function useOperations<A extends string, R>({ specs, allowed, perform, in
   const [waiting, setWaiting] = useState<A | null>(null)
   const [note, setNote] = useState('')
   const [last, setLast] = useState<A | null>(null)
-  const [refusal, setRefusal] = useState<{ message: string; movedOn: boolean } | null>(null)
+  const [refusal, setRefusal] = useState<{ message: string; failure: unknown; movedOn: boolean } | null>(null)
   const [focus, setFocus] = useState<FocusRequest | null>(null)
   const moveFocus = (to: FocusRequest['to'], insist = false) => setFocus((current) => ({ to, insist, seq: (current?.seq ?? 0) + 1 }))
   // One run at a time, from the press on: React hears of a run only on a later tick, so the buttons show it held only
@@ -149,7 +154,7 @@ export function useOperations<A extends string, R>({ specs, allowed, perform, in
     onError: (failure, run) => {
       if (onFailure?.(failure, run)) return
       const movedOn = stateChanged(failure)
-      setRefusal({ message: messageOf(failure, 'note', 'status'), movedOn })
+      setRefusal({ message: specs[run.action].keyed && unanswered(failure) ? KEYED_NO_ANSWER : messageOf(failure, 'note', 'status'), failure, movedOn })
       moveFocus('word', movedOn)
       if (movedOn) onStale()
     },
@@ -177,6 +182,7 @@ export function useOperations<A extends string, R>({ specs, allowed, perform, in
     setNote,
     last,
     error: refusal?.message ?? null,
+    failure: refusal?.failure,
     movedOn: refusal?.movedOn ?? false,
     focus,
     running: mutation.isPending ? (mutation.variables?.action ?? null) : null,
@@ -247,13 +253,13 @@ export function OperationsSection<A extends string>({ ops, specs, subject, form,
   const onStrip = !override && ops.pending !== null
   const word =
     ops.error !== null && ops.movedOn ? (
-      <FormError message={ops.error} />
+      <FormError message={ops.error} failure={ops.failure} />
     ) : ops.withdrawn !== null ? (
       <Callout tone="info" icon={Info} role="status">
         {subject} همین الان تغییر کرد و «{specs[ops.withdrawn].label}» دیگر برایش ممکن نیست.
       </Callout>
     ) : ops.error !== null && !onStrip ? (
-      <FormError message={ops.error} />
+      <FormError message={ops.error} failure={ops.failure} />
     ) : null
   if (gone || (word === null && !override && ops.pending === null && ops.available.length === 0)) return null
 
@@ -306,7 +312,7 @@ function useOperationsFocus<A extends string>(root: RefObject<HTMLElement | null
     if (section === null || (request === null && !withdrawal)) return
 
     const active = document.activeElement
-    const lost = !(active instanceof HTMLElement) || active === document.body || !active.isConnected
+    const lost = focusLost()
     const word = section.querySelector<HTMLElement>(WORD)
     const chosen = ops.last !== null && ops.available.includes(ops.last) ? ops.last : ops.available[0]
     const operation = chosen === undefined ? null : section.querySelector<HTMLElement>(`[data-operation="${chosen}"]`)
@@ -377,7 +383,7 @@ function OperationStrip<A extends string>({ action, spec, ops, error, alternativ
       {children ?? (
         <>
           {spec.note && <NoteField note={spec.note} value={ops.note} onChange={ops.setNote} autoFocus />}
-          <FormError message={error} />
+          <FormError message={error} failure={ops.failure} />
           <ConfirmActions
             size="sm"
             cancelLabel="برگشت"

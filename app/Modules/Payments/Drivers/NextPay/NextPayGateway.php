@@ -102,7 +102,7 @@ final class NextPayGateway implements OnlineGateway
             'payer_desc' => mb_substr($request->description, 0, self::DESCRIPTION_MAX),
         ]);
         $id = $answer['trans_id'] ?? null;
-        if (self::code($answer) !== self::ISSUED || !is_string($id) || preg_match(self::TRANSACTION, $id) !== 1) {
+        if (GatewayHttp::code($answer['code'] ?? null) !== self::ISSUED || !is_string($id) || preg_match(self::TRANSACTION, $id) !== 1) {
             throw new GatewayUnavailableException(self::refusal('would not issue a token', $status, $answer));
         }
 
@@ -128,7 +128,7 @@ final class NextPayGateway implements OnlineGateway
         }
 
         [$status, $answer] = $this->call(self::VERIFY, ['trans_id' => $id, 'amount' => $amount, 'currency' => self::CURRENCY]);
-        $code = self::code($answer);
+        $code = GatewayHttp::code($answer['code'] ?? null);
         // Only an answer that is one says anything: a failed call's body is never paid, closed nor held.
         if ($status < 200 || $status >= 300) {
             throw new GatewayUnavailableException(self::refusal("did not say what came of transaction {$id}", $status, $answer));
@@ -150,8 +150,8 @@ final class NextPayGateway implements OnlineGateway
 
     /**
      * Money in: paid for the shop's own order and its amount, or up to FEE_MOST more — NextPay's fee its merchant has the
-     * payer pay —, with Shaparak's reference (the transaction's id when it gives none). Another order, less, or more than
-     * that fee could be, is held.
+     * payer pay —, with Shaparak's reference (the transaction's id when it gives none). Another order, less, more than
+     * that fee could be, or no amount named (its answer always has one: a bare code 0 is any site's), is held.
      *
      * @param array<string, mixed> $answer
      */
@@ -160,13 +160,12 @@ final class NextPayGateway implements OnlineGateway
         $order = $answer['order_id'] ?? null;
         $paid = GatewayHttp::whole($answer['amount'] ?? null);
         $otherOrder = array_key_exists('order_id', $answer) && (!(is_string($order) || is_int($order)) || (string) $order !== $orderId);
-        $otherAmount = array_key_exists('amount', $answer) && ($paid === null || $paid < $amount || $paid > $amount + self::FEE_MOST);
+        $otherAmount = $paid === null || $paid < $amount || $paid > $amount + self::FEE_MOST;
         if ($otherOrder || $otherAmount) {
             throw new GatewayUnavailableException(self::refusal(sprintf('said transaction %s was paid for order %s and %s Toman, not payment #%d\'s %s and %d (%d at most with NextPay\'s fee)', $id, json_encode($order), json_encode($answer['amount'] ?? null), $payment->id, $orderId, $amount, $amount + self::FEE_MOST), $status, $answer), held: true);
         }
-        $reference = $answer['Shaparak_Ref_Id'] ?? null;
 
-        return OnlineVerdict::paid((is_string($reference) && $reference !== '') || is_int($reference) ? (string) $reference : $id);
+        return OnlineVerdict::paid(GatewayHttp::id($answer['Shaparak_Ref_Id'] ?? null, GatewayHttp::REFERENCE) ?? $id);
     }
 
     /**
@@ -187,29 +186,13 @@ final class NextPayGateway implements OnlineGateway
     }
 
     /**
-     * Its answer's code (-1, 0, -33…) — a number, or its digits as a string —; null for none.
-     *
-     * @param array<string, mixed> $answer
-     */
-    private static function code(array $answer): ?int
-    {
-        $code = $answer['code'] ?? null;
-
-        return match (true) {
-            is_int($code) => $code,
-            is_string($code) && preg_match('/^-?\d{1,4}$/D', $code) === 1 => (int) $code,
-            default => null,
-        };
-    }
-
-    /**
      * A log line of what NextPay said: the HTTP status, its code, and what the code means for the merchant.
      *
      * @param array<string, mixed> $answer
      */
     private static function refusal(string $what, int $status, array $answer): string
     {
-        $code = self::code($answer);
+        $code = GatewayHttp::code($answer['code'] ?? null);
         $meaning = match ($code) {
             -20, -33, -35, -39, -47 => ' — the API key is wrong: set the one NextPay\'s panel shows for this gateway in the payment method',
             -40 => ' — the API key is blocked at NextPay: see its panel or its support',

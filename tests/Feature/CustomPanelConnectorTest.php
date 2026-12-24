@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Session\Session;
+use App\Modules\Catalog\Models\Plan;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Providers\Drivers\Custom\CustomApiException;
 use App\Modules\Providers\Drivers\Custom\CustomDriver;
 use App\Modules\Providers\Drivers\Custom\CustomPass;
@@ -27,14 +30,15 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\HttpTestCase;
-use Tests\Support\FakeConnectix;
 use Tests\Support\FakeCustomPanel;
+use Tests\Support\FakePackagePanel;
 use Tests\Unit\Providers\Custom\RecipeTest;
 
 /**
@@ -42,8 +46,8 @@ use Tests\Unit\Providers\Custom\RecipeTest;
  * recipe — kept and shown back as the object, its secrets never —, not sold until a full test run passed and its pass
  * was saved with it, unsellable again once its delivery changes without a new one, a pass of anything else refused, a
  * save that leaves the recipe out (the bot's) keeping it and its pass; then sold, its client made on the panel and its
- * link kept on the service. And a package panel — the fixture's Connectix recipe against a fake of Connectix's Seller
- * API, built from its spec —: its catalogue and balance read, a user made on a package with its username and password,
+ * link kept on the service. And a package panel — the fixture's package-panel recipe against a fake of a reseller's
+ * API, built from its description —: its catalogue and balance read, a user made on a package with its username and password,
  * renewed by buying again (queued), given days, switched, its details changed, listed page by page, read once ended,
  * deleted; a billing refusal said as no credit, and a purchase whose answer was lost never bought twice.
  */
@@ -163,11 +167,7 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testASaleMakesTheClientOnThePanelAndKeepsItsLink(): void
     {
-        $recipe = Recipe::parse(RecipeTest::marzban());
-        $server = $this->panelServer('CP', [
-            'driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => null, 'username' => FakeCustomPanel::USERNAME, 'password' => FakeCustomPanel::PASSWORD, 'serves_subscriptions' => true,
-            'meta' => ['recipe' => $recipe->toArray(), CustomPass::META => CustomPass::fingerprint($recipe, 'https://panel.example', Delivery::Subscription)],
-        ]);
+        $server = $this->termsServer(RecipeTest::marzban());
         $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server);
         $customer = $this->customer(['username' => 'amir', 'telegram_id' => 4242]);
 
@@ -178,6 +178,43 @@ final class CustomPanelConnectorTest extends HttpTestCase
         self::assertSame(30 * 1024 ** 3, $client['data_limit']);
         self::assertSame(['on_hold', 720 * 3600], [$client['status'], $client['on_hold_expire_duration']], 'its month from the first connection: the recipe\'s on-hold create');
         self::assertSame('https://panel.example' . $client['subscription_url'], $subscription->subscription_url);
+    }
+
+    /**
+     * A panel that takes gigabytes and whole days reads 0 as "no limit": the smallest plan sold, and what a refund leaves
+     * of a service that had nothing else, go out as something — and a plan without a limit as 0.
+     */
+    public function testAPanelThatTakesGigabytesAndDaysIsNeverSentNoLimitForASmallOne(): void
+    {
+        $raw = RecipeTest::marzban();
+        unset($raw['requests']['create_on_hold'], $raw['requests']['update_on_hold'], $raw['user']['on_hold']);
+        foreach (['create', 'update'] as $write) {
+            $raw['requests'][$write]['body']['json'] = str_replace(['{{traffic_bytes}}', '{{expire_unix}}'], ['{{traffic_gb}}', '{{expire_days}}'], $raw['requests'][$write]['body']['json']);
+        }
+        $raw['user']['limit']['unit'] = 'gb';
+        $raw['user']['expire']['unit'] = 'days_left';
+        $server = $this->termsServer($raw);
+        $customer = $this->customer(['username' => 'amir', 'telegram_id' => 4242]);
+        $sent = function (Plan $plan) use ($customer, $server): array {
+            $service = $this->buy($customer, $plan, $server)->subscription ?? self::fail('nothing delivered');
+
+            return [$this->panel->users[$service->remote_name]['data_limit'], $this->panel->users[$service->remote_name]['expire']];
+        };
+
+        self::assertEquals([0.01, 1], $sent($this->plan(['traffic_gb' => 0.01, 'duration_hours' => 1], $server)), 'a hundredth of a GB for an hour');
+        self::assertEquals([30, 2], $sent($this->plan(['traffic_gb' => 30, 'duration_hours' => 25], $server)), 'an hour past a day: two');
+        self::assertEquals([0, 0], $sent($this->plan(['traffic_gb' => 0, 'duration_hours' => 0], $server)), 'no limit and no end');
+
+        // All a service has is the 5 GB bought for it: refunded, next to nothing is left — no unlimited service.
+        $this->extrasOnSale();
+        $service = $this->buy($customer, $this->plan(['traffic_gb' => 1, 'duration_hours' => 720], $server), $server)->subscription ?? self::fail('nothing delivered');
+        $extra = $this->paidExtra($service, ExtraKind::Traffic, 5, '10000');
+        $this->panel->users[$service->remote_name]['data_limit'] = 5;
+        $service->forceFill(['traffic_limit_bytes' => 5 * self::GIB])->save();
+
+        self::assertSame(PaymentStatus::Refunded, $this->service(PaymentActions::class)->refund($extra->payments()->firstOrFail(), $this->panelActor(), null)->status);
+        self::assertSame(0.000001, $this->panel->users[$service->remote_name]['data_limit'], 'the least the recipe\'s unit can say, never 0');
+        self::assertSame(1074, $service->refresh()->traffic_limit_bytes, 'the shop keeps what the panel says');
     }
 
     /** @return array<string, array{array<string, mixed>}> */
@@ -196,11 +233,7 @@ final class CustomPanelConnectorTest extends HttpTestCase
     {
         $raw = RecipeTest::marzban();
         $raw['errors']['not_found'] = $notFound;
-        $recipe = Recipe::parse($raw);
-        $server = $this->panelServer('CP', [
-            'driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => null, 'username' => FakeCustomPanel::USERNAME, 'password' => FakeCustomPanel::PASSWORD, 'serves_subscriptions' => true,
-            'meta' => ['recipe' => $recipe->toArray(), CustomPass::META => CustomPass::fingerprint($recipe, 'https://panel.example', Delivery::Subscription)],
-        ]);
+        $server = $this->termsServer($raw);
         $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server);
         $subscription = Subscription::query()->findOrFail($order->refresh()->subscription_id);
         // Not in the list, so the sync asks for it on its own — and a web server in front answers with its own 404 page.
@@ -238,61 +271,61 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testAPackagePanelsFullTestRunNeedsItsPackageAndItsPassLetsTheServerBeSaved(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $form = self::connectixForm();
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $form = self::packagePanelForm();
 
         $refused = $this->postJson('/api/admin/servers/custom/trial', $form);
         self::assertSame(422, $refused->getStatusCode());
         self::assertSame([CustomTrial::COST], $this->decode($refused)['errors']['package']);
-        $refused = $this->postJson('/api/admin/servers/custom/trial', $form + ['package' => FakeConnectix::PLAN_15, 'confirm_cost' => false]);
+        $refused = $this->postJson('/api/admin/servers/custom/trial', $form + ['package' => FakePackagePanel::PLAN_15, 'confirm_cost' => false]);
         self::assertSame([CustomTrial::COST], $this->decode($refused)['errors']['confirm_cost']);
-        self::assertSame([], $connectix->calls, 'nothing bought, nothing sent');
+        self::assertSame([], $packagePanel->calls, 'nothing bought, nothing sent');
 
-        $run = $this->decode($this->postJson('/api/admin/servers/custom/trial', $form + ['package' => FakeConnectix::PLAN_45, 'confirm_cost' => true]));
+        $run = $this->decode($this->postJson('/api/admin/servers/custom/trial', $form + ['package' => FakePackagePanel::PLAN_45, 'confirm_cost' => true]));
         self::assertTrue($run['ok']);
-        self::assertSame([1, 1], [$connectix->purchases('store'), $connectix->purchases('add-plan')]);
-        self::assertSame([], $connectix->clients);
+        self::assertSame([1, 1], [$packagePanel->purchases('store'), $packagePanel->purchases('add-plan')]);
+        self::assertSame([], $packagePanel->clients);
         $packages = array_column($run['steps'], null, 'step')['packages']['read'];
-        self::assertSame(['key' => FakeConnectix::PLAN_45, 'title' => '(1x) 45GB-1M + 3D', 'total_bytes' => 45 * self::GIB, 'days' => 33, 'ip_limit' => 1, 'price' => '120000'], $packages['packages'][1]);
+        self::assertSame(['key' => FakePackagePanel::PLAN_45, 'title' => '(1x) 45GB-1M + 3D', 'total_bytes' => 45 * self::GIB, 'days' => 33, 'ip_limit' => 1, 'price' => '120000'], $packages['packages'][1]);
 
         $created = $this->decode($this->postJson('/api/admin/servers', $form + ['recipe_pass' => $run['pass']]));
-        $fingerprint = CustomPass::fingerprint(Recipe::parse(RecipeTest::connectix()), 'https://panel.example' . FakeConnectix::BASE, Delivery::SubscriptionCredentials);
+        $fingerprint = CustomPass::fingerprint(Recipe::parse(RecipeTest::packagePanel()), 'https://panel.example' . FakePackagePanel::BASE, Delivery::SubscriptionCredentials);
         self::assertSame($fingerprint, Server::query()->findOrFail($created['server']['id'])->meta[CustomPass::META] ?? null, 'the pass of the package run kept');
     }
 
     public function testATryFetchesAPackagePanelsCatalogueAndCredit(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $connectix->blocked = true;
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $packagePanel->blocked = true;
 
-        $packages = $this->decode($this->postJson('/api/admin/servers/custom/try', ['request' => 'packages'] + self::connectixForm()))['step'];
+        $packages = $this->decode($this->postJson('/api/admin/servers/custom/try', ['request' => 'packages'] + self::packagePanelForm()))['step'];
         self::assertTrue($packages['ok']);
         self::assertSame(3, $packages['read']['count']);
-        self::assertSame([FakeConnectix::PLAN_15, FakeConnectix::PLAN_45, FakeConnectix::PLAN_UNLIMITED], array_column($packages['read']['packages'], 'key'));
+        self::assertSame([FakePackagePanel::PLAN_15, FakePackagePanel::PLAN_45, FakePackagePanel::PLAN_UNLIMITED], array_column($packages['read']['packages'], 'key'));
 
-        $balance = $this->decode($this->postJson('/api/admin/servers/custom/try', ['request' => 'balance'] + self::connectixForm()))['step'];
+        $balance = $this->decode($this->postJson('/api/admin/servers/custom/try', ['request' => 'balance'] + self::packagePanelForm()))['step'];
         self::assertSame('balance', $balance['step']);
         self::assertSame(['available' => '1000000', 'blocked' => true], $balance['read']);
-        self::assertSame(['GET /clients/get-enabled-plans', 'GET /seller/balance'], $connectix->calls, 'reads alone');
+        self::assertSame(['GET /clients/get-enabled-plans', 'GET /seller/balance'], $packagePanel->calls, 'reads alone');
     }
 
     public function testAPackagePanelsCatalogueIsItsInboundsAndItsBalanceIsRead(): void
     {
-        [$connectix, $provider, $server] = $this->connectix();
+        [$packagePanel, $provider, $server] = $this->packagePanel();
 
         $capabilities = $this->service(ProviderRegistry::class)->capabilities($server);
         self::assertTrue($capabilities->packages && $capabilities->addDays && $capabilities->credentials && $capabilities->inbounds);
         self::assertFalse($capabilities->oneInbound, 'many of its packages on sale at once');
 
         $packages = $provider->listInbounds();
-        self::assertSame([FakeConnectix::PLAN_15, FakeConnectix::PLAN_45, FakeConnectix::PLAN_UNLIMITED], array_map(static fn(InboundInfo $inbound): string => $inbound->key, $packages), 'the enabled plans alone');
+        self::assertSame([FakePackagePanel::PLAN_15, FakePackagePanel::PLAN_45, FakePackagePanel::PLAN_UNLIMITED], array_map(static fn(InboundInfo $inbound): string => $inbound->key, $packages), 'the enabled plans alone');
         self::assertSame('(1x) 15GB-1M + 3D', $packages[0]->remark);
         self::assertEquals(new PackageTerms('(1x) 15GB-1M + 3D', 15 * self::GIB, 33, 1, '60000'), $packages[0]->package);
         self::assertEquals(new PackageTerms('(4x) Unlimited-12M + 30D', 0, 390, 4, '1200000'), $packages[2]->package, '"Unlimited" is no limit');
 
         self::assertSame(['available' => '1000000', 'blocked' => false], $provider->balance());
-        $connectix->blocked = true;
-        $connectix->creditLimit = null;
+        $packagePanel->blocked = true;
+        $packagePanel->creditLimit = null;
         self::assertSame(['available' => null, 'blocked' => true], $provider->balance(), 'no limit is no number');
 
         // Without its token: the panel's 401, the token refused.
@@ -304,42 +337,42 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testASaleOnAPackageMakesTheUserThereAndHandsOverItsUsernameAndPassword(): void
     {
-        [$connectix, $provider] = $this->connectix();
+        [$packagePanel, $provider] = $this->packagePanel();
 
-        $client = $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1', 99 * self::GIB, Expiry::at(new \DateTimeImmutable('@' . (Carbon::now()->getTimestamp() + 3 * 86400))), 7, telegramId: 4242, comment: 'tg:4242'));
+        $client = $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1', 99 * self::GIB, Expiry::at(new \DateTimeImmutable('@' . (Carbon::now()->getTimestamp() + 3 * 86400))), 7, telegramId: 4242, comment: 'tg:4242'));
 
-        $id = $connectix->idOf('ali_1') ?? self::fail('no user on the panel');
-        $user = $connectix->clients[$id];
-        self::assertSame(1, $connectix->purchases('store'));
-        self::assertMatchesRegularExpression('/^' . FakeConnectix::PREFIX . '[a-z]{5}$/', $user['username'], 'the panel made its username');
-        self::assertMatchesRegularExpression('/^[a-z0-9]{8}$/', $user['password'], 'the secret the shop made, sent as a multipart form');
+        $id = $packagePanel->idOf('ali_1') ?? self::fail('no user on the panel');
+        $user = $packagePanel->clients[$id];
+        self::assertSame(1, $packagePanel->purchases('store'));
+        self::assertMatchesRegularExpression('/^' . FakePackagePanel::PREFIX . '[a-z]{5}\z/', $user['username'], 'the panel made its username');
+        self::assertMatchesRegularExpression('/^[a-z0-9]{8}\z/', $user['password'], 'the secret the shop made, sent as a multipart form');
         self::assertSame('ali_1', $client->name);
         self::assertTrue($client->enabled);
         self::assertSame(15 * self::GIB, $client->totalBytes, 'the package\'s traffic, never the spec\'s');
         self::assertSame(Carbon::now()->getTimestamp() + 33 * 86400, $client->expiry->deadline()?->getTimestamp(), 'its days');
         self::assertSame($user['subscription_link'], $client->subscriptionUrl);
         self::assertEquals(new Credentials($user['username'], $user['password']), $client->credentials);
-        self::assertSame($connectix->shown($id)['active_plan']['id'], $provider->read('ali_1')?->secondId, 'its active plan: {{second_id}}');
+        self::assertSame($packagePanel->shown($id)['active_plan']['id'], $provider->read('ali_1')?->secondId, 'its active plan: {{second_id}}');
 
         // A package panel's client is made on one package, no more, no fewer: nothing sent otherwise.
-        $calls = count($connectix->calls);
-        $failure = self::failure(static fn() => $provider->createClient([FakeConnectix::PLAN_15, FakeConnectix::PLAN_45], new ClientSpec('ali_2')));
+        $calls = count($packagePanel->calls);
+        $failure = self::failure(static fn() => $provider->createClient([FakePackagePanel::PLAN_15, FakePackagePanel::PLAN_45], new ClientSpec('ali_2')));
         self::assertFalse($failure->mayHaveBeenDone());
-        self::assertCount($calls, $connectix->calls);
+        self::assertCount($calls, $packagePanel->calls);
     }
 
     public function testWhatATestRunSeesNeverShowsThePasswordTheShopMade(): void
     {
-        [$connectix, $provider] = $this->connectix();
+        [$packagePanel, $provider] = $this->packagePanel();
         $seen = [];
         $provider->client()->record(static function (Exchange $exchange) use (&$seen): void {
             $seen[] = $exchange->toArray();
         });
 
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
         $provider->findClient('ali_1');
 
-        $password = $connectix->clients[(string) $connectix->idOf('ali_1')]['password'];
+        $password = $packagePanel->clients[(string) $packagePanel->idOf('ali_1')]['password'];
         self::assertCount(3, $seen, 'the create, its read, a read later');
         foreach ($seen as $i => $step) {
             self::assertIsString($step['answer']);
@@ -352,23 +385,23 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testARenewalBuysThePackageAgainWhichThePanelQueuesAndDaysAreAdded(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
-        $id = (string) $connectix->idOf('ali_1');
-        $connectix->use($id, 3);
+        [$packagePanel, $provider] = $this->packagePanel();
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
+        $id = (string) $packagePanel->idOf('ali_1');
+        $packagePanel->use($id, 3);
         $end = Carbon::now()->getTimestamp() + 33 * 86400;
 
-        $renewed = $provider->renewClient('ali_1', FakeConnectix::PLAN_45);
+        $renewed = $provider->renewClient('ali_1', FakePackagePanel::PLAN_45);
 
-        self::assertSame(1, $connectix->purchases('add-plan'));
+        self::assertSame(1, $packagePanel->purchases('add-plan'));
         self::assertSame([15 * self::GIB, 3 * self::GIB, $end], [$renewed->totalBytes, $renewed->downloadBytes, $renewed->expiry->deadline()?->getTimestamp()], 'queued: what the panel shows is the plan in use, as it was');
 
         $extended = $provider->addDays('ali_1', 3);
         self::assertSame($end + 3 * 86400, $extended->expiry->deadline()?->getTimestamp(), 'days added to the plan in use');
-        self::assertSame(1, $connectix->purchases('add-plan'), 'days cost no package');
+        self::assertSame(1, $packagePanel->purchases('add-plan'), 'days cost no package');
 
         // The plan in use ends: the queued one runs from its end.
-        $connectix->endPlan($id);
+        $packagePanel->endPlan($id);
         $next = $provider->findClient('ali_1') ?? self::fail();
         self::assertSame([45 * self::GIB, 0], [$next->totalBytes, $next->downloadBytes]);
         self::assertSame(Carbon::now()->getTimestamp() + 33 * 86400, $next->expiry->deadline()?->getTimestamp());
@@ -382,15 +415,15 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testAUserWhosePlanEndedReadsEndedItsEndKept(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
-        $id = (string) $connectix->idOf('ali_1');
+        [$packagePanel, $provider] = $this->packagePanel();
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
+        $id = (string) $packagePanel->idOf('ali_1');
         $end = Carbon::now()->getTimestamp() + 33 * 86400;
 
         // Its days ran out: the end gone by, kept.
         Carbon::setTestNow(Carbon::now()->addDays(40));
         $ended = $provider->findClient('ali_1') ?? self::fail();
-        self::assertNull($connectix->shown($id)['active_plan']);
+        self::assertNull($packagePanel->shown($id)['active_plan']);
         self::assertSame($end, $ended->expiry->deadline()?->getTimestamp());
         self::assertSame(0, $ended->totalBytes, 'no plan in use: no limit read — its end says it is over');
         self::assertNull($provider->read('ali_1')?->secondId);
@@ -399,59 +432,59 @@ final class CustomPanelConnectorTest extends HttpTestCase
         $failure = self::failure(static fn() => $provider->addDays('ali_1', 3));
         self::assertStringContainsString('شناسه دوم', $failure->getMessage());
         self::assertFalse($failure->mayHaveBeenDone());
-        self::assertNotContains('POST /clients/extend-plan', $connectix->calls);
+        self::assertNotContains('POST /clients/extend-plan', $packagePanel->calls);
 
         // Its traffic used up while its end is still ahead: ended now.
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('sara_1'));
-        $connectix->use((string) $connectix->idOf('sara_1'), 15);
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('sara_1'));
+        $packagePanel->use((string) $packagePanel->idOf('sara_1'), 15);
         self::assertSame(Carbon::now()->getTimestamp(), $provider->findClient('sara_1')?->expiry->deadline()?->getTimestamp());
     }
 
     public function testASwitchUsesItsRequestsAndAnUpdateSendsTheDetailsAlone(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
-        $id = (string) $connectix->idOf('ali_1');
+        [$packagePanel, $provider] = $this->packagePanel();
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
+        $id = (string) $packagePanel->idOf('ali_1');
 
         $provider->setClientEnabled('ali_1', false);
-        self::assertFalse($connectix->clients[$id]['is_active']);
+        self::assertFalse($packagePanel->clients[$id]['is_active']);
         self::assertFalse($provider->findClient('ali_1')?->enabled);
         $provider->setClientEnabled('ali_1', true);
-        self::assertTrue($connectix->clients[$id]['is_active']);
+        self::assertTrue($packagePanel->clients[$id]['is_active']);
 
         $updated = $provider->updateClient(new ClientSpec('ali_1', 50 * self::GIB, comment: 'tg:7 @sara', enabled: false));
-        self::assertSame('tg:7 @sara', $connectix->clients[$id]['notes'], 'its details');
+        self::assertSame('tg:7 @sara', $packagePanel->clients[$id]['notes'], 'its details');
         self::assertSame(15 * self::GIB, $updated->totalBytes, 'its terms the package\'s still');
         self::assertFalse($updated->enabled, 'and switched as wanted');
-        self::assertSame(1, $connectix->purchases());
+        self::assertSame(1, $packagePanel->purchases());
     }
 
     public function testTheListIsReadPageByPageAndAUserByItsExactName(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $connectix->creditLimit = null;
+        [$packagePanel, $provider] = $this->packagePanel();
+        $packagePanel->creditLimit = null;
         for ($i = 1; $i <= 130; $i++) {
-            $provider->create(new ClientSpec("user_{$i}"), FakeConnectix::PLAN_15);
+            $provider->create(new ClientSpec("user_{$i}"), FakePackagePanel::PLAN_15);
         }
-        $connectix->calls = [];
+        $packagePanel->calls = [];
 
         $names = array_map(static fn(ClientInfo $client): string => $client->name, $provider->listClients());
 
         self::assertCount(130, $names);
         self::assertContains('user_1', $names);
         self::assertContains('user_130', $names);
-        self::assertSame(['GET /clients', 'GET /clients'], $connectix->calls, 'two pages of 100');
+        self::assertSame(['GET /clients', 'GET /clients'], $packagePanel->calls, 'two pages of 100');
 
         // Its name matches 42 users in part (user_1, user_10…, user_100…): the one of its own name is read.
-        $connectix->calls = [];
+        $packagePanel->calls = [];
         self::assertSame('user_1', $provider->findClient('user_1')?->name);
-        self::assertSame(['GET /clients'], $connectix->calls);
+        self::assertSame(['GET /clients'], $packagePanel->calls);
 
         // 111 match "user_1" in part, newest first, once 100 more are made: past the 100 a read gives, the oldest is not
         // among them — which says nothing of whether it is gone.
-        $provider->create(new ClientSpec('user'), FakeConnectix::PLAN_15);
+        $provider->create(new ClientSpec('user'), FakePackagePanel::PLAN_15);
         for ($i = 131; $i <= 230; $i++) {
-            $provider->create(new ClientSpec("user_{$i}"), FakeConnectix::PLAN_15);
+            $provider->create(new ClientSpec("user_{$i}"), FakePackagePanel::PLAN_15);
         }
         $cut = self::failure(static fn() => $provider->findClient('user_1'));
         self::assertNotInstanceOf(NotFoundException::class, $cut);
@@ -460,49 +493,49 @@ final class CustomPanelConnectorTest extends HttpTestCase
         $kept = self::failure(static fn() => $provider->deleteClient('user'));
         self::assertNotInstanceOf(NotFoundException::class, $kept, 'never taken for one gone');
         self::assertFalse($kept->mayHaveBeenDone());
-        self::assertNotContains('POST /clients/delete', $connectix->calls);
+        self::assertNotContains('POST /clients/delete', $packagePanel->calls);
         self::assertNull($provider->findClient('nobody_here'), 'none of its name, and none more: not there');
     }
 
     public function testADeleteRemovesTheUser(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
-        $provider->renewClient('ali_1', FakeConnectix::PLAN_15);
+        [$packagePanel, $provider] = $this->packagePanel();
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
+        $provider->renewClient('ali_1', FakePackagePanel::PLAN_15);
 
         $provider->deleteClient('ali_1');
 
-        self::assertSame([], $connectix->clients);
-        self::assertSame(['ali_1'], array_column($connectix->deleted, 'name'));
-        self::assertSame(45000.0, $connectix->invoice, 'its queued plan refunded');
+        self::assertSame([], $packagePanel->clients);
+        self::assertSame(['ali_1'], array_column($packagePanel->deleted, 'name'));
+        self::assertSame(45000.0, $packagePanel->invoice, 'its queued plan refunded');
         self::assertNull($provider->findClient('ali_1'));
         self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->deleteClient('ali_1')), 'gone already');
     }
 
     public function testABillingRefusalIsNoCreditAndNothingBought(): void
     {
-        [$connectix, $provider] = $this->connectix();
-        $connectix->creditLimit = 10000;
+        [$packagePanel, $provider] = $this->packagePanel();
+        $packagePanel->creditLimit = 10000;
 
-        $failure = self::failure(static fn() => $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1')));
+        $failure = self::failure(static fn() => $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1')));
 
         self::assertInstanceOf(CustomApiException::class, $failure);
         self::assertSame(CustomApiException::NO_CREDIT, $failure->hint);
         self::assertFalse($failure->mayHaveBeenDone());
         self::assertSame('Your credit is not enough for this plan.', $failure->panelMessage);
         self::assertSame('پنل درخواست را رد کرد. ' . CustomApiException::NO_CREDIT . ' (Your credit is not enough for this plan.)', ProviderErrorPresenter::describe($failure));
-        self::assertSame(0, $connectix->purchases());
+        self::assertSame(0, $packagePanel->purchases());
 
-        $connectix->creditLimit = 1_000_000;
-        $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1'));
-        $connectix->blocked = true;
-        $failure = self::failure(static fn() => $provider->renewClient('ali_1', FakeConnectix::PLAN_15));
+        $packagePanel->creditLimit = 1_000_000;
+        $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1'));
+        $packagePanel->blocked = true;
+        $failure = self::failure(static fn() => $provider->renewClient('ali_1', FakePackagePanel::PLAN_15));
         self::assertTrue($failure instanceof CustomApiException && $failure->hint === CustomApiException::NO_CREDIT);
-        self::assertSame(1, $connectix->purchases());
+        self::assertSame(1, $packagePanel->purchases());
 
         // Days cost nothing: the panel's 403 for an unlimited plan is its own refusal, in its words.
-        $connectix->blocked = false;
-        $provider->createClient([FakeConnectix::PLAN_UNLIMITED], new ClientSpec('sara_1'));
+        $packagePanel->blocked = false;
+        $provider->createClient([FakePackagePanel::PLAN_UNLIMITED], new ClientSpec('sara_1'));
         $refused = self::failure(static fn() => $provider->addDays('sara_1', 3));
         self::assertTrue($refused instanceof CustomApiException && $refused->hint !== CustomApiException::NO_CREDIT);
         self::assertSame([403, 'Unlimited plans cannot be extended.'], [$refused->httpStatus, $refused->panelMessage]);
@@ -512,44 +545,59 @@ final class CustomPanelConnectorTest extends HttpTestCase
 
     public function testAPurchaseWhoseAnswerWasLostIsNeverSentAgain(): void
     {
-        [$connectix, $provider] = $this->connectix();
+        [$packagePanel, $provider] = $this->packagePanel();
 
-        $connectix->loses = 'POST /clients/store';
-        $failure = self::failure(static fn() => $provider->createClient([FakeConnectix::PLAN_15], new ClientSpec('ali_1')));
+        $packagePanel->loses = 'POST /clients/store';
+        $failure = self::failure(static fn() => $provider->createClient([FakePackagePanel::PLAN_15], new ClientSpec('ali_1')));
         self::assertInstanceOf(ConnectionException::class, $failure);
         self::assertTrue($failure->mayHaveBeenDone());
-        self::assertSame(1, $connectix->purchases('store'));
-        self::assertSame(['POST /clients/store'], $connectix->calls, 'never sent again, nothing after it');
+        self::assertSame(1, $packagePanel->purchases('store'));
+        self::assertSame(['POST /clients/store'], $packagePanel->calls, 'never sent again, nothing after it');
 
         foreach (['loses' => ConnectionException::class, 'fails' => CustomApiException::class] as $how => $thrown) {
-            $connectix->calls = [];
-            $connectix->{$how} = 'POST /clients/add-plan';
-            $failure = self::failure(static fn() => $provider->renewClient('ali_1', FakeConnectix::PLAN_45));
+            $packagePanel->calls = [];
+            $packagePanel->{$how} = 'POST /clients/add-plan';
+            $failure = self::failure(static fn() => $provider->renewClient('ali_1', FakePackagePanel::PLAN_45));
             self::assertInstanceOf($thrown, $failure, $how);
             self::assertTrue($failure->mayHaveBeenDone(), $how);
-            self::assertSame(['GET /clients', 'POST /clients/add-plan'], $connectix->calls, "{$how}: read first, bought once");
+            self::assertSame(['GET /clients', 'POST /clients/add-plan'], $packagePanel->calls, "{$how}: read first, bought once");
         }
-        self::assertSame(2, $connectix->purchases('add-plan'));
+        self::assertSame(2, $packagePanel->purchases('add-plan'));
     }
 
     /**
-     * The fixture's Connectix recipe on a saved server of the fake Connectix panel, and its provider.
+     * A saved server of the fake terms panel, described by `$raw`, a full test run of it passed.
      *
-     * @return array{FakeConnectix, CustomProvider, Server}
+     * @param array<string, mixed> $raw
      */
-    private function connectix(): array
+    private function termsServer(array $raw): Server
+    {
+        $recipe = Recipe::parse($raw);
+
+        return $this->panelServer('CP', [
+            'driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => null, 'username' => FakeCustomPanel::USERNAME, 'password' => FakeCustomPanel::PASSWORD, 'serves_subscriptions' => true,
+            'meta' => ['recipe' => $recipe->toArray(), CustomPass::META => CustomPass::fingerprint($recipe, 'https://panel.example', Delivery::Subscription)],
+        ]);
+    }
+
+    /**
+     * The fixture's package-panel recipe on a saved server of the fake package panel, and its provider.
+     *
+     * @return array{FakePackagePanel, CustomProvider, Server}
+     */
+    private function packagePanel(): array
     {
         Carbon::setTestNow(new Carbon('2026-12-08 10:00:00', 'UTC'));
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $recipe = Recipe::parse(json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/custom-panel-connectix.json'), true));
-        $server = $this->panelServer('CX', [
-            'driver' => 'custom', 'base_url' => 'https://panel.example' . FakeConnectix::BASE, 'api_token' => FakeConnectix::TOKEN, 'username' => null, 'password' => null, 'serves_subscriptions' => true,
-            'meta' => ['recipe' => $recipe->toArray(), CustomPass::META => CustomPass::fingerprint($recipe, 'https://panel.example' . FakeConnectix::BASE, Delivery::Subscription)],
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $recipe = Recipe::parse(json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/custom-panel-package.json'), true));
+        $server = $this->panelServer('Reseller', [
+            'driver' => 'custom', 'base_url' => 'https://panel.example' . FakePackagePanel::BASE, 'api_token' => FakePackagePanel::TOKEN, 'username' => null, 'password' => null, 'serves_subscriptions' => true,
+            'meta' => ['recipe' => $recipe->toArray(), CustomPass::META => CustomPass::fingerprint($recipe, 'https://panel.example' . FakePackagePanel::BASE, Delivery::Subscription)],
         ]);
         $provider = $this->service(ProviderRegistry::class)->forServer($server);
         self::assertInstanceOf(CustomProvider::class, $provider);
 
-        return [$connectix, $provider, $server];
+        return [$packagePanel, $provider, $server];
     }
 
     /** @param \Closure(): mixed $call */
@@ -565,16 +613,16 @@ final class CustomPanelConnectorTest extends HttpTestCase
     }
 
     /**
-     * The server form of the fixture's Connectix recipe on the fake Connectix panel, delivering the link and the
+     * The server form of the fixture's package-panel recipe on the fake package panel, delivering the link and the
      * username and password.
      *
      * @return array<string, mixed>
      */
-    private static function connectixForm(): array
+    private static function packagePanelForm(): array
     {
         return [
-            'driver' => 'custom', 'name' => 'Connectix', 'base_url' => 'https://panel.example' . FakeConnectix::BASE, 'api_token' => FakeConnectix::TOKEN,
-            'recipe' => RecipeTest::connectix(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription_credentials',
+            'driver' => 'custom', 'name' => 'Reseller', 'base_url' => 'https://panel.example' . FakePackagePanel::BASE, 'api_token' => FakePackagePanel::TOKEN,
+            'recipe' => RecipeTest::packagePanel(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription_credentials',
         ];
     }
 

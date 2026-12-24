@@ -15,6 +15,7 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Persian;
 use App\Support\Unit;
 
 /**
@@ -38,11 +39,11 @@ use App\Support\Unit;
  * its choices, a switch shows the card — or its part — it is on, never flipped by a link; one another field hides now
  * shows the card, saying which field shows it.
  *
- * Actions: `e` (i: edit field i; a switch's i, value — 1 on, 0 off — and `y` once asked), `c` (i, n: field i's choice
- * n), `m` (i, n, 1|0: field i's choice n ticked or not among several), `mp` (i, page: those choices' page), `x` (i:
- * field i emptied), `d` (i: field i put back as it comes), `f` (name: the field of that API name opened), `p` (n: part n
- * opened; none: back to the card), `v` (the card again where it was left — its part and origin kept: a question's
- * «✖️ انصراف», a choice's way back), `help`.
+ * Actions, a field named by its API name (named(): never by its place, which an update may move): `e` (field: edited; a
+ * switch's field, value — 1 on, 0 off — and `y` once asked), `c` (field, n: its choice n), `m` (field, n, 1|0, the choice's
+ * mark: its choice n ticked or not among several), `mp` (field, page: those choices' page), `x` (field: emptied), `d` (field: put
+ * back as it comes), `f` (field: opened, from anywhere), `p` (n: part n opened; none: back to the card), `v` (the card
+ * again where it was left — its part and origin kept: a question's «✖️ انصراف», a choice's way back), `help`.
  */
 abstract class SettingsScreen extends BaseScreen
 {
@@ -210,9 +211,7 @@ abstract class SettingsScreen extends BaseScreen
         if (!in_array($action, self::FIELD_ACTIONS, true)) {
             return $this->action($admin, $action, $args, $values);
         }
-        $index = self::id($args);
-        // A field's button names its field (and a choice its choice): data that names none changes no field 0.
-        $field = isset($args[0]) && ctype_digit($args[0]) ? $this->fields()[$index] ?? null : null;
+        $field = $this->named($args);
         if ($field === null || !$field->shown($values)) {
             return $this->action($admin, $action, $args, $values);
         }
@@ -224,10 +223,10 @@ abstract class SettingsScreen extends BaseScreen
                     // An older window's button carries no value: it sets the opposite of what is kept.
                     $on = isset($args[1]) ? $args[1] === '1' : !(bool) ($values[$field->name] ?? false);
 
-                    return $this->turn($admin, $index, $field, $values, $on, ($args[2] ?? '') === self::ASKED);
+                    return $this->turn($admin, $field, $values, $on, ($args[2] ?? '') === self::ASKED);
                 }
 
-                return $this->edit($admin, $index, $field, $values);
+                return $this->edit($admin, $field, $values);
             case 'c':
                 $keys = array_keys($field->options);
                 $choice = isset($args[1]) && ctype_digit($args[1]) ? $keys[self::id($args, 1)] ?? null : null;
@@ -235,12 +234,13 @@ abstract class SettingsScreen extends BaseScreen
                     break;
                 }
 
-                return $this->store($admin, $field, $values, $this->cast($choice));
+                return $this->store($admin, $field, $values, $choice);
             case 'm':
                 $keys = array_map(strval(...), array_keys($field->options));
                 $n = self::id($args, 1);
                 $choice = isset($args[1]) && ctype_digit($args[1]) ? $keys[$n] ?? null : null;
-                if ($choice === null) {
+                // Its place alone would tick another once the choices moved (a server added or deleted since).
+                if ($choice === null || (isset($args[3]) && !Button::isAbout($args, $choice))) {
                     break;
                 }
                 $current = self::ticked($field, $values);
@@ -249,9 +249,9 @@ abstract class SettingsScreen extends BaseScreen
                 $next = $on ? [...$current, $choice] : array_values(array_diff($current, [$choice]));
                 $values = $this->source()->save($admin, $values, $field->name, array_values(array_intersect($keys, $next)));
 
-                return $this->multi($index, $field, $values, intdiv($n, View::CHOICES_MOST) + 1);
+                return $this->multi($field, $values, intdiv($n, View::CHOICES_MOST) + 1);
             case 'mp':
-                return $this->multi($index, $field, $values, self::page($args, 1));
+                return $this->multi($field, $values, self::page($args, 1));
             case 'x':
                 if ($field->nullable) {
                     return $this->store($admin, $field, $values, null);
@@ -271,7 +271,7 @@ abstract class SettingsScreen extends BaseScreen
     {
         $this->here = $admin;
         $values = $this->source()->load($admin);
-        $field = $this->fields()[self::id($args)] ?? null;
+        $field = $this->named($args);
         if ($action !== 'e' || $field === null) {
             return $this->typed($admin, $action, $args, $answer, $values);
         }
@@ -285,6 +285,25 @@ abstract class SettingsScreen extends BaseScreen
         };
 
         return $this->store($admin, $field, $values, $value);
+    }
+
+    /**
+     * The field a button's or a question's first argument names: its API name — or its place among the fields, as one
+     * drawn before 0.13.0 has it. Null for none: data that names none (a forged or mangled button) is no first field.
+     *
+     * @param list<string> $args
+     */
+    protected function named(array $args): ?FieldDef
+    {
+        $name = $args[0] ?? '';
+        $fields = $this->fields();
+        foreach ($fields as $field) {
+            if ($field->name === $name) {
+                return $field;
+            }
+        }
+
+        return ctype_digit($name) ? $fields[(int) $name] ?? null : null;
     }
 
     /**
@@ -318,17 +337,17 @@ abstract class SettingsScreen extends BaseScreen
      * @param array<string, mixed> $values
      * @throws ApiRefusal
      */
-    protected function turn(Admin $admin, int $index, FieldDef $field, array $values, bool $on, bool $asked): View
+    protected function turn(Admin $admin, FieldDef $field, array $values, bool $on, bool $asked): View
     {
         if ((bool) ($values[$field->name] ?? false) === $on) {
-            $admin->notice('«' . $field->label . '» همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+            $admin->notice('«' . $field->label . '» از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
 
             return $this->card($admin, $values);
         }
         $ask = $field->asks[(int) $on] ?? null;
         if ($ask !== null && !$asked) {
             // Turning on is green, turning off — customers held back — red.
-            return $admin->confirm($ask['question'], Button::to($ask['yes'], $this->screen(), 'e', $index, (int) $on, self::ASKED), Button::to(Words::CANCEL, $this->screen(), self::VIEW), $ask['detail'], danger: !$on);
+            return $admin->confirm($ask['question'], Button::to($ask['yes'], $this->screen(), 'e', $field->name, (int) $on, self::ASKED), Button::to(Words::CANCEL, $this->screen(), self::VIEW), $ask['detail'], danger: !$on);
         }
 
         return $this->toggled($admin, $field, $values, $on);
@@ -423,7 +442,7 @@ abstract class SettingsScreen extends BaseScreen
      *
      * @return list<string>
      */
-    private function within(): array
+    protected function within(): array
     {
         return [...$this->path(), Fmt::bare($this->title())];
     }
@@ -455,7 +474,7 @@ abstract class SettingsScreen extends BaseScreen
             } elseif ($explained !== null) {
                 $folded[] = '<b>' . Fmt::e($field->label) . '</b>: ' . Fmt::e($explained);
             }
-            $buttons[] = $this->fieldButton($index, $field, $values);
+            $buttons[] = $this->fieldButton($field, $values);
         }
 
         return [$facts, $said, $folded, $buttons];
@@ -485,7 +504,7 @@ abstract class SettingsScreen extends BaseScreen
      */
     private function byName(Admin $admin, string $name, array $values): View
     {
-        foreach ($this->fields() as $index => $field) {
+        foreach ($this->fields() as $field) {
             if ($field->name !== $name) {
                 continue;
             }
@@ -502,7 +521,7 @@ abstract class SettingsScreen extends BaseScreen
             }
             $this->focus($admin, $field);
 
-            return $field->type === FieldDef::TOGGLE ? $this->card($admin, $values) : $this->act($admin, 'e', [(string) $index]);
+            return $field->type === FieldDef::TOGGLE ? $this->card($admin, $values) : $this->act($admin, 'e', [$name]);
         }
 
         return $this->card($admin, $values);
@@ -524,9 +543,9 @@ abstract class SettingsScreen extends BaseScreen
         }
         if ($by?->type === FieldDef::CHOICE) {
             $options = $by->options;
-            $picks = array_map(static fn(int|string|bool $value): string => '«' . ($options[(string) (is_bool($value) ? (int) $value : $value)] ?? (string) $value) . '»', $allowed);
+            $picks = array_map(static fn(int|string|bool $value): string => '«' . ($options[(string) $value] ?? (string) $value) . '»', $allowed);
 
-            return 'این گزینه وقتی «' . $by->label . '» روی ' . implode(' یا ', $picks) . ' باشد دیده می‌شود.';
+            return 'این گزینه وقتی «' . $by->label . '» روی ' . Persian::either($picks) . ' باشد دیده می‌شود.';
         }
 
         return 'این گزینه با تنظیمات فعلی دیده نمی‌شود.';
@@ -590,16 +609,16 @@ abstract class SettingsScreen extends BaseScreen
      *
      * @param array<string, mixed> $values
      */
-    protected function fieldButton(int $index, FieldDef $field, array $values): Button
+    protected function fieldButton(FieldDef $field, array $values): Button
     {
         if ($field->type === FieldDef::TOGGLE) {
             $on = (bool) ($values[$field->name] ?? false);
             $label = $this->chips() ? ($on ? '🟢 ' : '⏸ ') . $field->label : Words::turn(!$on, $field->label);
 
-            return Button::to($label, $this->screen(), 'e', $index, $on ? 0 : 1);
+            return Button::to($label, $this->screen(), 'e', $field->name, $on ? 0 : 1);
         }
 
-        return Button::to(Words::edit($field->label), $this->screen(), 'e', $index);
+        return Button::to(Words::edit($field->label), $this->screen(), 'e', $field->name);
     }
 
     /** The card's way back: to where it was opened from (Origin), else its parent. */
@@ -625,74 +644,75 @@ abstract class SettingsScreen extends BaseScreen
     }
 
     /**
-     * Field `$index`'s question (prompt()), or its choices to pick among — the one in force marked ✅.
+     * A field's question (prompt()), or its choices to pick among — the one in force marked ✅.
      *
      * @param array<string, mixed> $values
      */
-    private function edit(Admin $admin, int $index, FieldDef $field, array $values): View
+    private function edit(Admin $admin, FieldDef $field, array $values): View
     {
         $current = $values[$field->name] ?? null;
         if ($field->type === FieldDef::CHOICE) {
             $view = $this->choices($field);
             $choices = [];
             foreach (array_keys($field->options) as $n => $value) {
-                $chosen = (string) (is_bool($current) ? (int) $current : $current) === (string) $value;
-                $choices[] = Button::to(($chosen ? Words::PICKED : '') . $field->options[$value], $this->screen(), 'c', $index, $n);
+                $chosen = (string) $current === (string) $value;
+                $choices[] = Button::to(($chosen ? Words::PICKED : '') . $field->options[$value], $this->screen(), 'c', $field->name, $n);
             }
 
             return $view->grid(count($choices) > 4 ? 2 : 1, ...$choices)->back($this->screen(), self::VIEW);
         }
         if ($field->type === FieldDef::MULTI) {
-            return $this->multi($index, $field, $values, 1);
+            return $this->multi($field, $values, 1);
         }
 
-        return $admin->ask($this->prompt($index, $field, $values));
+        return $admin->ask($this->prompt($field, $values));
     }
 
     /**
-     * Field `$index`'s question: its hint, the value now (to copy, in the form an answer takes; a secret only whether one
+     * A field's question: its hint, the value now (to copy, in the form an answer takes; a secret only whether one
      * is kept), an example and its limits; «🗑 خالی کردن» for one that may be empty and holds a value, «↩️ پیش‌فرض» for
      * one with a value it comes with and holds another. A card that asks a field its own way starts from it.
      *
      * @param array<string, mixed> $values
      */
-    protected function prompt(int $index, FieldDef $field, array $values): Prompt
+    protected function prompt(FieldDef $field, array $values): Prompt
     {
         $current = $values[$field->name] ?? null;
         $hint = $field->hint;
         if ($field->type === FieldDef::LIST) {
             $hint .= ($hint === '' ? '' : "\n") . 'عددها را با فاصله یا «،» جدا کنید.';
         }
-        $prompt = (new Prompt($field->label, $this->screen(), 'e', [$index], $hint, Button::to(Words::CANCEL, $this->screen(), self::VIEW)))
+        $prompt = (new Prompt($field->label, $this->screen(), 'e', [$field->name], $hint, Button::to(Words::CANCEL, $this->screen(), self::VIEW)))
+            ->secret($field->type === FieldDef::SECRET)
             ->current($field->current($current, $this->shows($field, $current)), $field->type !== FieldDef::SECRET)
             ->example($field->exampleOf())
             ->limits($field->limits);
         if ($field->nullable && $current !== null && $current !== '' && $current !== []) {
-            $prompt->clearable($this->screen(), 'x', $index);
+            $prompt->clearable($this->screen(), 'x', $field->name);
         }
         if ($field->defaulted && $current !== $field->default) {
-            $prompt->resettable($this->screen(), 'd', $index);
+            $prompt->resettable($this->screen(), 'd', $field->name);
         }
 
         return $prompt;
     }
 
     /**
-     * Field `$index`'s choices to tick, page `$page` of them past one keyboard's worth: each button the tick it sets.
+     * A field's choices to tick, page `$page` of them past one keyboard's worth: each button the tick it sets.
      *
      * @param array<string, mixed> $values
      */
-    private function multi(int $index, FieldDef $field, array $values, int $page): View
+    private function multi(FieldDef $field, array $values, int $page): View
     {
         $current = self::ticked($field, $values);
         $view = $this->choices($field);
         $choices = [];
         foreach (array_keys($field->options) as $n => $value) {
             $ticked = in_array((string) $value, $current, true);
-            $choices[] = Button::to(Words::tick($ticked) . $field->options[$value], $this->screen(), 'm', $index, $n, $ticked ? 0 : 1);
+            $choices[] = Button::to(Words::tick($ticked) . $field->options[$value], $this->screen(), 'm', $field->name, $n, $ticked ? 0 : 1)->about((string) $value);
         }
 
-        return $view->paged(count($choices) > 4 ? 2 : 1, $choices, $page, fn(int $at): array => [$this->screen(), 'mp', [$index, $at]])->back($this->screen(), self::VIEW);
+        return $view->paged(count($choices) > 4 ? 2 : 1, $choices, $page, fn(int $at): array => [$this->screen(), 'mp', [$field->name, $at]])->back($this->screen(), self::VIEW);
     }
 
     /**
@@ -756,15 +776,5 @@ abstract class SettingsScreen extends BaseScreen
         }
 
         return $view->back($this->screen(), self::VIEW);
-    }
-
-    /** A choice's value as the API takes it: "true" / "false" (a switch as two choices) a bool; any other as is. */
-    private function cast(int|string $choice): int|string|bool
-    {
-        return match (true) {
-            $choice === 'true' => true,
-            $choice === 'false' => false,
-            default => $choice,
-        };
     }
 }

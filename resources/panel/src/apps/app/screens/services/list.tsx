@@ -5,19 +5,22 @@ import { Link, useNavigate } from 'react-router'
 import { keys } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
 import { problemOf, store } from '@/apps/app/lib/store'
+import { USAGE_SHORT } from '@/apps/app/lib/usage'
 import { serviceTitle, statusOf } from '@/apps/app/parts/service'
 import { ServiceMiniRings } from '@/apps/app/screens/services/parts/rings'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Button } from '@/apps/app/ui/button'
 import { Segmented } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { Badge } from '@/apps/app/ui/visuals'
 import type { StoreSubscription, StoreSubscriptionsResponse } from '@/lib/api-types'
+import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
 
 /*
  * «سرویس‌ها», a tab: the customer's services, newest first (`GET /subscriptions`, a page at a time), each a card with
- * its name, where it stands and what is left of its traffic and term, opening its own page. Above them, adding a
+ * its name, where it stands and what is left of its traffic and term — one the wallet pays as it is used, what it used
+ * and cost, marked «مصرفی» —, opening its own page. Above them, adding a
  * service by its link while the shop takes them; with none yet, the way to buy one.
  */
 
@@ -25,8 +28,8 @@ type Filter = 'all' | 'active' | 'expired'
 
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: 'all', label: 'همه' },
-  { value: 'active', label: 'فعال' },
-  { value: 'expired', label: 'منقضی‌شده' },
+  { value: 'active', label: SUBSCRIPTION_STATUS.active.label },
+  { value: 'expired', label: SUBSCRIPTION_STATUS.expired.label },
 ]
 
 /** The services' pages, kept apart from a service's own read (keys.subscription) under the same prefix. */
@@ -58,18 +61,16 @@ export default function ServicesScreen() {
         )
       }
     >
-      {(filter !== 'all' || services.length > 0) && <Segmented value={filter} options={FILTERS} onChange={setFilter} />}
+      {(filter !== 'all' || services.length > 0) && <Segmented label="وضعیت سرویس‌ها" value={filter} options={FILTERS} onChange={setFilter} />}
 
       {list.data === undefined ? (
-        list.isError ? (
-          <ErrorView error={list.error} retry={() => void list.refetch()} />
-        ) : (
+        <FirstRead of={list}>
           <div className="flex flex-col gap-3" role="status" aria-label="در حال بارگذاری">
             {[0, 1, 2].map((index) => (
               <Skeleton key={index} className="h-58.5" />
             ))}
           </div>
-        )
+        </FirstRead>
       ) : none && filter !== 'all' ? (
         <Empty icon={Wifi} title={filter === 'active' ? 'سرویس فعالی ندارید' : 'سرویس منقضی‌شده‌ای ندارید'} />
       ) : none ? (
@@ -95,7 +96,7 @@ export default function ServicesScreen() {
           {services.map((service, index) => (
             <ServiceCard key={service.id} service={service} delay={index < 6 ? index * 40 : 0} />
           ))}
-          {list.isFetchNextPageError && <Notice tone="danger">{problemOf(list.error)}</Notice>}
+          {list.isFetchNextPageError && <Refusal>{problemOf(list.error)}</Refusal>}
           {list.hasNextPage && (
             <Button variant="secondary" block busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
               سرویس‌های بیشتر
@@ -119,7 +120,9 @@ function ServiceCard({ service, delay }: { service: StoreSubscription; delay: nu
     <Link to={`/services/${service.id}`} onClick={() => tap()} className="card press animate-rise flex flex-col gap-4 p-4" style={{ animationDelay: `${delay}ms`, animationFillMode: 'backwards' }}>
       <span className="flex items-center gap-3">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-heading font-bold">{serviceTitle(service)}</span>
+          <span dir="auto" className="truncate text-right text-heading font-bold">
+            {serviceTitle(service)}
+          </span>
           <span className="text-hint truncate text-footnote">{labelled ? <span className="ltr">{service.name}</span> : (service.plan?.name ?? (service.is_test ? 'اکانت تست' : 'بدون پلن'))}</span>
         </span>
         <Badge tone={status.tone}>{status.label}</Badge>
@@ -134,6 +137,11 @@ function ServiceCard({ service, delay }: { service: StoreSubscription; delay: nu
         {service.is_test && (
           <Badge tone="warning" className="ms-auto">
             تست
+          </Badge>
+        )}
+        {service.metered && (
+          <Badge tone="accent" className="ms-auto">
+            {USAGE_SHORT}
           </Badge>
         )}
       </span>

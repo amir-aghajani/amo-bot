@@ -11,6 +11,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Services\PlanCategoryService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\DTO\GiftPromise;
 use App\Modules\Store\Models\Website;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
@@ -59,13 +60,17 @@ final class StoreCatalogTest extends HttpTestCase
                 'agent_price' => null,
                 'offer_price' => '120000.00',
                 'discount' => null,
+                'priced' => [],
                 'traffic_gb' => 30,
                 'duration_days' => 30,
                 'duration_hours' => 720,
                 'devices' => 1,
+                'billing' => 'term',
+                'gb_price' => null,
                 'category_id' => $economy->id,
-                'locations' => [['id' => $this->berlin->id, 'name' => 'Berlin']],
+                'locations' => [['id' => $this->berlin->id, 'name' => 'Berlin', 'gifts_key' => GiftPromise::none()->key()]],
                 'badge' => 'bestseller',
+                'gifts' => [],
             ]]],
             ['category' => ['id' => $special->id, 'name' => 'ویژه'], 'plans' => []],
             ['category' => null, 'plans' => [
@@ -75,7 +80,7 @@ final class StoreCatalogTest extends HttpTestCase
         ], $groups, 'an empty category is offered as the bot offers it; one switched off files its plans with the rest');
 
         // The bot's own «خرید اشتراک», group by group.
-        $bot = array_map(static fn(array $group): array => [$group['category']?->name, $group['plans']->pluck('name')->all()], $this->service(PlanCategoryService::class)->groups());
+        $bot = array_map(static fn(array $group): array => [$group['category']?->name, $group['plans']->pluck('name')->all()], $this->service(PlanCategoryService::class)->catalogue()['groups']);
         self::assertSame($bot, array_map(static fn(array $group): array => [$group['category']['name'] ?? null, array_column($group['plans'], 'name')], $groups));
     }
 
@@ -99,7 +104,7 @@ final class StoreCatalogTest extends HttpTestCase
 
         $offered = $this->decode($this->get($this->storeApi($this->website, "/plans/{$plan->id}")))['plan'];
 
-        self::assertSame([['id' => $paris->id, 'name' => 'Paris'], ['id' => $this->berlin->id, 'name' => 'Berlin']], $offered['locations'], 'in the plan\'s order; a full server, one without links and one never checked are not offered');
+        self::assertSame([[$paris->id, 'Paris'], [$this->berlin->id, 'Berlin']], array_map(static fn(array $location): array => [$location['id'], $location['name']], $offered['locations']), 'in the plan\'s order; a full server, one without links and one never checked are not offered');
     }
 
     public function testOnePlanIsTheCatalogsOrA404(): void
@@ -203,13 +208,17 @@ final class StoreCatalogTest extends HttpTestCase
             'agent_price' => null,
             'offer_price' => '120000.00',
             'discount' => null,
+            'priced' => [],
             'traffic_gb' => 30,
             'duration_days' => 30,
             'duration_hours' => 720,
             'devices' => 1,
+            'billing' => 'term',
+            'gb_price' => null,
             'category_id' => $category?->id,
-            'locations' => [['id' => $this->berlin->id, 'name' => 'Berlin']],
+            'locations' => [['id' => $this->berlin->id, 'name' => 'Berlin', 'gifts_key' => GiftPromise::none()->key()]],
             'badge' => null,
+            'gifts' => [],
         ], $overrides);
         $offered['duration_hours'] = $overrides['duration_hours'] ?? $offered['duration_days'] * 24;
 

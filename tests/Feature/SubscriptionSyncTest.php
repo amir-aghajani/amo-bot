@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Scheduling\Budget;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\ClientInfo;
@@ -13,10 +14,12 @@ use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
+use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
 use App\Support\Traffic;
@@ -63,6 +66,41 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         self::assertSame('2026-10-19 12:00:00', $started->expires_at?->format('Y-m-d H:i:s'), 'the panel started the clock at the first connection');
         self::assertSame('2026-09-19 12:00:00', $started->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(5 * Traffic::GIGABYTE, $ended->refresh()->download_bytes, 'only running services are read');
+    }
+
+    /** «کانکتور این سرور در این نصب وجود ندارد»: its server was read longest ago in every run, and would go first in each. */
+    public function testAServerWhoseConnectorIsNotInstalledStopsNoOtherAndIsToldOfOnce(): void
+    {
+        $this->reportGroup();
+        $gone = $this->fakeServer('قدیمی', ['driver' => 'no-such-connector', 'last_checked_at' => now()->subDay()]);
+        $old = $this->subscription($this->ali, $this->plan, $gone, 'old_1');
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1');
+        $this->server->forceFill(['last_checked_at' => now()->subMinute()])->save();
+        $this->onThePanel('ali_1', usedGb: 12, expiry: Expiry::at(new \DateTimeImmutable('2026-10-20 12:00:00')));
+
+        for ($run = 0; $run < 3; $run++) {
+            Carbon::setTestNow(now()->addMinutes(15));
+            $this->sync();
+        }
+
+        self::assertSame(12 * Traffic::GIGABYTE, $service->refresh()->download_bytes);
+        self::assertSame(SubscriptionStatus::Active, $old->refresh()->status, 'its own services are left as they were');
+        self::assertSame(ServerReadiness::NO_CONNECTOR, $gone->refresh()->last_error);
+        self::assertSame(1, ReportMessage::query()->where('text', 'like', '%' . ServerReadiness::NO_CONNECTOR . '%')->count());
+    }
+
+    public function testAServerWhoseSyncBreaksStopsNoOther(): void
+    {
+        $broken = $this->fakeServer('خراب');
+        $this->subscription($this->ali, $this->plan, $broken, 'old_1');
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1');
+        $this->server->forceFill(['last_checked_at' => now()->subMinute()])->save();
+        $this->onThePanel('ali_1', usedGb: 12, expiry: Expiry::at(new \DateTimeImmutable('2026-10-20 12:00:00')));
+        FakeProvider::$onCall = static fn(int $server) => $server === $broken->id ? throw new \LogicException('a bug of the shop') : null;
+
+        $this->sync();
+
+        self::assertSame(12 * Traffic::GIGABYTE, $service->refresh()->download_bytes);
     }
 
     public function testTheSyncNeverReadsConfigs(): void
@@ -137,6 +175,31 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         $subscription->refresh();
         self::assertSame(SubscriptionStatus::Active, $subscription->status);
         self::assertSame(4 * Traffic::GIGABYTE, $subscription->download_bytes, 'the numbers its panel gave when asked');
+    }
+
+    public function testAnEmptyListAndNoWordOfTheClientsDeletesNone(): void
+    {
+        $services = array_map(fn(int $n): Subscription => $this->subscription($this->ali, $this->plan, $this->server, "ali_{$n}", ['download_bytes' => $n * Traffic::GIGABYTE]), [1, 2, 3]);
+        // The list comes back empty; asked for one by one, the panel answers what is no "there is none".
+        FakeProvider::$refusing = [$this->server->id => ['findClient']];
+
+        $this->sync();
+
+        foreach ($services as $service) {
+            self::assertSame(SubscriptionStatus::Active, $service->refresh()->status, $service->remote_name);
+        }
+        self::assertSame([1, 2, 3], $this->usedGb(...$services), 'nor any of their numbers');
+    }
+
+    public function testACountThePanelStartedAfreshIsTheServicesToo(): void
+    {
+        $subscription = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['upload_bytes' => 5 * Traffic::GIGABYTE, 'download_bytes' => 20 * Traffic::GIGABYTE]);
+        // Its traffic was reset on the panel by hand.
+        $this->onThePanel('ali_1', usedGb: 2);
+
+        $this->sync();
+
+        self::assertSame([0, 2 * Traffic::GIGABYTE, 28 * Traffic::GIGABYTE], [$subscription->refresh()->upload_bytes, $subscription->download_bytes, $subscription->remainingBytes()]);
     }
 
     public function testAPanelOutOfReachIsRecordedAndLeftAloneForAWhile(): void
@@ -227,6 +290,25 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         self::assertSame(12 * Traffic::GIGABYTE, $subscription->refresh()->usedBytes(), 'the next run reads it');
     }
 
+    public function testTheServersReadLongestAgoComeFirst(): void
+    {
+        $paris = $this->fakeServer('پاریس');
+        $vienna = $this->fakeServer('وین');
+        foreach ([$this->server, $paris, $vienna] as $n => $server) {
+            $this->subscription($this->ali, $this->plan, $server, "ali_{$n}");
+        }
+        $this->server->forceFill(['last_checked_at' => now()->subMinutes(5)])->save();
+        $paris->forceFill(['last_checked_at' => now()->subHour()])->save();
+        $order = [];
+        FakeProvider::$onCall = static function (int $server) use (&$order): void {
+            $order[] = $server;
+        };
+
+        $this->sync();
+
+        self::assertSame([$vienna->id, $paris->id, $this->server->id], array_values(array_unique($order)), 'never read, an hour ago, five minutes ago: a run cut short leaves none out for good');
+    }
+
     public function testAPanelThatCannotListIsAskedForEachService(): void
     {
         FakeProvider::$lists = false;
@@ -236,6 +318,36 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         $this->sync();
 
         self::assertSame(12 * Traffic::GIGABYTE, $subscription->refresh()->download_bytes);
+    }
+
+    public function testAServerTooLargeForOneTurnIsReadOverTheNextOnes(): void
+    {
+        FakeProvider::$lists = false;
+        // The last was looked at longest ago, then the first.
+        $services = [];
+        foreach ([1 => now()->subMinutes(30), 2 => now()->subMinutes(20), 3 => now()->subMinutes(40)] as $n => $read) {
+            $services[] = $service = $this->subscription($this->ali, $this->plan, $this->server, "ali_{$n}", ['last_synced_at' => $read]);
+            Subscription::query()->whereKey($service->id)->toBase()->update(['updated_at' => $read]);
+            $this->onThePanel("ali_{$n}", usedGb: $n);
+        }
+        // Each client the panel is asked for takes longer than the whole turn.
+        Budget::setTestNow(1000.0);
+        FakeProvider::$onCall = static function (int $server, string $call): void {
+            Budget::setTestNow(Budget::now() + ($call === 'findClient' ? 1.0 : 0.0));
+        };
+        $used = static fn(): array => array_map(static fn(Subscription $service): int => intdiv($service->refresh()->usedBytes(), Traffic::GIGABYTE), $services);
+        $budget = $this->service(Budget::class);
+
+        foreach ([[0, 0, 3], [1, 0, 3], [1, 2, 3]] as $run => $expected) {
+            Carbon::setTestNow(now()->addMinutes(15));
+            $budget->turn(0.5);
+            try {
+                $this->sync();
+            } finally {
+                $budget->turn(null);
+            }
+            self::assertSame($expected, $used(), 'run ' . ($run + 1) . ': it stops once its time is up, and the next goes on where it stopped');
+        }
     }
 
     public function testAServiceItsPanelFailsToAnswerAboutHoldsUpNoOther(): void
@@ -260,6 +372,57 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         self::assertTrue($logs->hasWarningThatContains('Could not read subscription ' . $first->id . ' (ali_1)'));
     }
 
+    public function testAServiceItsPanelNeverAnswersAboutHoldsUpNoOther(): void
+    {
+        [$stuck, $second, $third] = $this->askedOneByOne();
+        $this->neverAnswersAbout('ali_1');
+        $logs = $this->logs();
+
+        $this->sync();
+
+        self::assertSame([0, 2, 3], $this->usedGb($stuck, $second, $third), 'read longest ago, it comes first each time: the round goes on past it');
+        self::assertNull($this->server->refresh()->last_error, 'the panel answers: it is not left alone for it');
+        self::assertTrue($logs->hasWarningThatContains("Could not read subscription {$stuck->id} (ali_1)"));
+    }
+
+    public function testAPanelThatStopsAnsweringIsAskedOnceMoreThenLeftAlone(): void
+    {
+        $services = $this->askedOneByOne();
+        $asked = [];
+        FakeProvider::$onCall = static function (int $server, string $call, ?string $client) use (&$asked): void {
+            if ($call === 'findClient') {
+                $asked[] = $client;
+                throw new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out');
+            }
+        };
+
+        $this->sync();
+
+        self::assertSame(['ali_1', 'ali_3'], $asked, 'about the service it was last heard of, to tell a panel out of reach from a service it does not answer about');
+        self::assertSame([0, 0, 0], $this->usedGb(...$services));
+        self::assertTrue($this->server->refresh()->isBackingOff());
+    }
+
+    public function testAServiceItsPanelNeverAnswersAboutInTheTurnsTimeDoesNotComeFirstEachTime(): void
+    {
+        [$stuck, $second, $third] = $this->askedOneByOne();
+        // The wait for it takes the whole turn.
+        $this->neverAnswersAbout('ali_1', wait: 60_000);
+        $budget = $this->service(Budget::class);
+
+        for ($run = 0; $run < 40 && in_array(0, $this->usedGb($second, $third), true); $run++) {
+            Carbon::setTestNow(now()->addMinutes(15));
+            $budget->turn(0.05);
+            try {
+                $this->sync();
+            } finally {
+                $budget->turn(null);
+            }
+        }
+
+        self::assertSame([0, 2, 3], $this->usedGb($stuck, $second, $third), 'after a turn no answer came in, who goes first is drawn');
+    }
+
     public function testADeviceLimitChangedOnThePanelIsTheServicesFromThenOn(): void
     {
         $changed = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['ip_limit' => 1]);
@@ -276,6 +439,35 @@ final class SubscriptionSyncTest extends DatabaseTestCase
         self::assertSame([3, 2], [$changed->refresh()->ip_limit, $unsaid->refresh()->ip_limit], "the panel's limit, or the shop's where the panel keeps none");
         $this->service(ProvisioningService::class)->grant($changed, 5, 0);
         self::assertSame(3, FakeProvider::lastUpdate('ali_1')->ipLimit, 'the next change of it keeps the panel\'s limit, never the old one');
+    }
+
+    /** @return list<Subscription> Three services on a panel that cannot list its clients, the first read longest ago; each used as many GB there as its number. */
+    private function askedOneByOne(): array
+    {
+        FakeProvider::$lists = false;
+
+        return array_map(function (int $n): Subscription {
+            $this->onThePanel("ali_{$n}", usedGb: $n);
+
+            return $this->subscription($this->ali, $this->plan, $this->server, "ali_{$n}", ['last_synced_at' => now()->subMinutes(60 - $n)]);
+        }, [1, 2, 3]);
+    }
+
+    /** The panel answers about every client but `$name`: after `$wait` microseconds the request for it times out. */
+    private function neverAnswersAbout(string $name, int $wait = 0): void
+    {
+        FakeProvider::$onCall = static function (int $server, string $call, ?string $client) use ($name, $wait): void {
+            if ($client === $name) {
+                usleep($wait);
+                throw new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out');
+            }
+        };
+    }
+
+    /** @return list<int> The GB each service used, as its row has it now */
+    private function usedGb(Subscription ...$services): array
+    {
+        return array_map(static fn(Subscription $service): int => intdiv($service->refresh()->usedBytes(), Traffic::GIGABYTE), array_values($services));
     }
 
     private function onThePanel(string $name, int $usedGb, ?Expiry $expiry = null): void

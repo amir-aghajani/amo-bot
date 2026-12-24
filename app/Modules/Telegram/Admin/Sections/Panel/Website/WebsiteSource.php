@@ -50,21 +50,22 @@ final class WebsiteSource implements SettingsSource
     public static function flat(array $answer): array
     {
         $website = Json::part($answer, 'website');
-        $part = static fn(string $key): array => is_array($website[$key] ?? null) ? $website[$key] : [];
-        $staff = $part('staff');
+        $telegram = Json::part($website, 'telegram');
+        $google = Json::part($website, 'google');
+        $staff = Json::part($website, 'staff');
         $grants = Json::part($staff, 'grants');
         $values = [
             'website' => $website,
             'enabled' => Json::on($website, 'enabled'),
             'url' => is_string($website['url'] ?? null) ? $website['url'] : '',
             'origins' => implode("\n", array_filter(Json::part($website, 'origins'), is_string(...))),
-            'telegram_login' => ($part('telegram')['enabled'] ?? false) === true,
-            'telegram_client_id' => is_string($part('telegram')['client_id'] ?? null) ? $part('telegram')['client_id'] : '',
-            self::SECRET => ($part('telegram')['has_secret'] ?? false) === true,
-            'google_client_id' => is_string($part('google')['client_id'] ?? null) ? $part('google')['client_id'] : '',
-            'email_signup' => ($part('email')['enabled'] ?? false) === true,
-            'phone_login' => ($part('phone')['enabled'] ?? false) === true,
-            'reviews_enabled' => ($part('reviews')['enabled'] ?? false) === true,
+            'telegram_login' => Json::on($telegram, 'enabled'),
+            'telegram_client_id' => is_string($telegram['client_id'] ?? null) ? $telegram['client_id'] : '',
+            self::SECRET => Json::on($telegram, 'has_secret'),
+            'google_client_id' => is_string($google['client_id'] ?? null) ? $google['client_id'] : '',
+            'email_signup' => Json::on(Json::part($website, 'email'), 'enabled'),
+            'phone_login' => Json::on(Json::part($website, 'phone'), 'enabled'),
+            'reviews_enabled' => Json::on(Json::part($website, 'reviews'), 'enabled'),
             'staff_enabled' => Json::on($staff, 'enabled'),
             'staff_strong_sign_in' => Json::on($staff, 'strong_sign_in'),
         ];

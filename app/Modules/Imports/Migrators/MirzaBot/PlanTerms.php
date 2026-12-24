@@ -12,7 +12,32 @@ namespace App\Modules\Imports\Migrators\MirzaBot;
 final class PlanTerms
 {
     /** The connectors that hold a client to a plan's devices (Capabilities::$ipLimit): elsewhere the limit is never sent. */
-    public const DEVICE_LIMITED = ['3x-ui', 'rebecca', 'remnawave', 'nxpanel', 'hmpanel'];
+    private const DEVICE_LIMITED = ['3x-ui', 'rebecca', 'remnawave', 'nxpanel', 'hmpanel'];
+
+    /**
+     * A product's terms that read as free or without a limit when they are 0, each with the least above it a plan keeps: a
+     * Toman, 0.01 GB, a day, a device (`limit_ip` MirzaBot's, `ip_limit` and `hwid_limit` Faoxima's).
+     */
+    private const LEAST = ['price_product' => '1', 'Volume_constraint' => '0.01', 'Service_time' => '1', 'limit_ip' => '1', 'ip_limit' => '1', 'hwid_limit' => '1'];
+
+    /**
+     * Whether a product's price, traffic, days and device limits are each 0, or a number of at least the least a plan keeps
+     * (or left empty, as each bot does for none): any other would read as 0, free or unlimited, so it comes as no plan
+     * (ImportedPlan::$readable) and pairs with none.
+     *
+     * @param array<string, ?string> $product
+     */
+    public static function readable(array $product): bool
+    {
+        foreach (self::LEAST as $term => $least) {
+            $number = Cell::number($product[$term] ?? null) ?? '0';
+            if (!Cell::readable($product[$term] ?? null) || ($number !== '0' && bccomp($number, $least, 6) < 0)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /**
      * A plan's devices: the limit the bot held a client to on the panels it is sold on whose connector here enforces one

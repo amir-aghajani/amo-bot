@@ -41,7 +41,7 @@ final class WebsitePanelApiTest extends HttpTestCase
 
         $website = $this->decode($this->get(self::URL))['website'];
 
-        self::assertMatchesRegularExpression('/^[0-9a-f]{24}$/', $website['key']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{24}\z/', $website['key']);
         self::assertSame([
             'enabled' => false,
             'key' => $website['key'],
@@ -180,7 +180,7 @@ final class WebsitePanelApiTest extends HttpTestCase
         $errors = $this->decode($response)['errors'];
         ksort($errors);
         self::assertSame([
-            'origins' => ['«https://shop.example/app»، «localhost:3000» Origin نیستند؛ فقط scheme، دامنه و در صورت نیاز پورت را بنویسید، مثل https://example.com یا http://localhost:3000.'],
+            'origins' => ["«\u{2068}https://shop.example/app\u{2069}»، «\u{2068}localhost:3000\u{2069}» Origin نیستند؛ فقط پروتکل (http یا https)، دامنه و اگر لازم است پورت را بنویسید، مثل \u{2068}https://example.com\u{2069} یا \u{2068}http://localhost:3000\u{2069}."],
             'telegram_client_id' => ['برای ورود با تلگرام، Client ID را از BotFather وارد کنید.'],
             'telegram_client_secret' => ['Client Secret را همان‌طور که BotFather نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.'],
             'url' => ['آدرس وب‌سایت را وارد کنید؛ وب‌سایت بدون آدرس روشن نمی‌شود.'],
@@ -201,7 +201,7 @@ final class WebsitePanelApiTest extends HttpTestCase
         ], $this->decode($more)['errors']);
 
         $query = $this->patchJson(self::URL, ['url' => 'https://shop.example/?ref=1']);
-        self::assertSame(['url' => ['آدرس وب‌سایت نباید شامل پارامتر (?) یا قطعه (#) باشد.']], $this->decode($query)['errors']);
+        self::assertSame(['url' => ['آدرس وب‌سایت نباید علامت ? یا # داشته باشد.']], $this->decode($query)['errors']);
     }
 
     public function testTheSwitchesMustBeSwitches(): void

@@ -22,6 +22,7 @@ enum TicketChannel: string
     case Staff = 'staff';
 
     case Group = 'group';
+
     case Manage = 'manage';
 
     /**
@@ -45,16 +46,22 @@ enum TicketChannel: string
         };
     }
 
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Web => 'وب‌سایت',
+            self::Bot => 'ربات',
+            self::Panel => 'پنل',
+            self::Staff => 'مدیریت وب‌سایت',
+            self::Group => 'گروه گزارش‌ها',
+            self::Manage => 'مدیریت ربات',
+        };
+    }
+
     /** Where it came from, as the report group reads it («از وب‌سایت»). */
     public function source(): string
     {
-        return match ($this) {
-            self::Web => 'از وب‌سایت',
-            self::Bot => 'از ربات',
-            self::Panel => 'از پنل',
-            self::Staff => 'از مدیریت وب‌سایت',
-            self::Group => 'از گروه گزارش‌ها',
-            self::Manage => 'از مدیریت ربات',
-        };
+        return 'از ' . $this->label();
     }
 }

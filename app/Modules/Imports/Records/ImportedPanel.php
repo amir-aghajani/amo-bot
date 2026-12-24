@@ -17,7 +17,7 @@ final class ImportedPanel
         public readonly string $name,
         /** The other bot's word for its kind ('marzban', 'x-ui_single' …), shown as it is. */
         public readonly string $type,
-        /** The panel's address, for the owner to recognise it and the core to suggest a server on the same one. */
+        /** The panel's address as the other bot kept it: a screen shows shownAddress(). */
         public readonly ?string $url,
         /** The panel connector of this shop that speaks to it (PanelDriver::key()); null when none does. */
         public readonly ?string $driver,
@@ -43,6 +43,23 @@ final class ImportedPanel
          */
         public readonly ?array $test = null,
     ) {}
+
+    /**
+     * The address a screen shows, what the owner recognises the panel by: its scheme (when the other bot kept one), host,
+     * port and path. A login written in it, a query and a fragment are left out — any may be a key. Null for none, and for
+     * one that cannot be told apart from a login in it (a password with a «/», «?» or «#» of its own).
+     */
+    public function shownAddress(): ?string
+    {
+        $url = trim((string) $this->url);
+        $schemeless = !str_contains($url, '://');
+        $parts = parse_url($schemeless ? "https://{$url}" : $url);
+        if (!is_array($parts) || ($parts['host'] ?? '') === '' || str_contains(($parts['path'] ?? '') . ($parts['query'] ?? '') . ($parts['fragment'] ?? ''), '@')) {
+            return null;
+        }
+
+        return ($schemeless ? '' : ($parts['scheme'] ?? 'https') . '://') . $parts['host'] . (isset($parts['port']) ? ":{$parts['port']}" : '') . ($parts['path'] ?? '');
+    }
 
     /** Whether the core can add it as a server of this shop. */
     public function addable(): bool

@@ -31,7 +31,7 @@ final class LoginScreen extends BaseScreen
     public function show(Admin $admin, array $args): View
     {
         $view = View::make(self::TITLE, ...PanelSettingsScreen::under())
-            ->line("🧰 نام کاربری و رمز عبور پنل در \u{2068}config.php\u{2069} نگه داشته می‌شوند و فقط از خود پنل عوض می‌شوند: «تنظیمات پنل › ورود به پنل». با ذخیره آن‌جا، مرورگرها و دستگاه‌های دیگری که وارد پنل شده‌اند خارج می‌شوند.");
+            ->line("🧰 نام کاربری و رمز عبور پنل در \u{2068}config.php\u{2069} نگه داشته می‌شوند و فقط از خود پنل عوض می‌شوند: «تنظیمات پنل › ورود به پنل». با ذخیره آنجا، مرورگرها و دستگاه‌های دیگری که وارد پنل شده‌اند خارج می‌شوند.");
         // Which Telegram accounts are the owner is the owner's own (OwnerAccountsScreen): not offered to an admin.
         if ($admin->seat->principal->isTheOwner()) {
             $view->note('حساب‌های تلگرامی که در ربات اصلی مالک‌اند و از همین‌جا مدیریت می‌کنند: «' . Icons::OWNER . ' حساب تلگرام مالک».')

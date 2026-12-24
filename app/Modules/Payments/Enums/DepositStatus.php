@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Enums;
 
-/** What came of a bank SMS a phone app forwarded (Deposits). */
+/** What came of a bank deposit its source sent: a phone app's forwarded SMS, or Rikhtam's word (Deposits). */
 enum DepositStatus: string
 {
     /** Taken, its payment not looked for yet (a moment, or a crash midway). */
@@ -22,4 +22,17 @@ enum DepositStatus: string
     case Ignored = 'ignored';
     /** The app's own test: the connection works. */
     case Test = 'test';
+
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Received => 'در حال بررسی',
+            self::Matched => 'تاییدشده',
+            self::Unmatched => 'بدون پرداخت',
+            self::Ambiguous => 'چند پرداخت',
+            self::Ignored => 'نادیده',
+            self::Test => 'آزمایشی',
+        };
+    }
 }

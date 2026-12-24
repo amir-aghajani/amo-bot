@@ -32,8 +32,8 @@ final class Line
      */
     public static function reminded(?string $notifications): array
     {
-        $sent = json_decode((string) $notifications, true);
-        $said = static fn(string $which): bool => is_array($sent) && in_array($sent[$which] ?? null, [true, 1, '1', 'true'], true);
+        $sent = Cell::json($notifications);
+        $said = static fn(string $which): bool => in_array($sent[$which] ?? null, [true, 1, '1', 'true'], true);
 
         return ['time' => $said('time'), 'volume' => $said('volume')];
     }

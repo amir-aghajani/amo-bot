@@ -14,8 +14,8 @@ use Tests\BotTestCase;
 
 /**
  * "سرویس‌های من": the customer's running services, newest first, as buttons named like the panel names them — with the
- * customer's own name for one beside it —, five to a page with «بعدی» / «قبلی» under them (next on the left: forward is leftward for a right-to-left reader) and «صفحه x
- * از y» in the text, and a red «بازگشت» — no search button.
+ * customer's own name for one beside it —, five to a page with «بعدی» / «قبلی» under them (next on the left: forward is
+ * leftward for a right-to-left reader) and «صفحه x از y» in the text, and a red «بازگشت» — no search button.
  */
 final class BotSubscriptionsScreenTest extends BotTestCase
 {

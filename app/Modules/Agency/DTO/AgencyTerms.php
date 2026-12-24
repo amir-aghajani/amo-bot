@@ -17,6 +17,9 @@ use App\Support\Input;
  */
 final class AgencyTerms
 {
+    /** No level picked, or one that is gone. */
+    public const NO_LEVEL = 'سطح نمایندگی را انتخاب کنید.';
+
     public function __construct(
         public readonly AgencyLevel $level,
         public readonly string $credit,
@@ -37,7 +40,7 @@ final class AgencyTerms
         $levelId = Input::integer($input, 'level_id');
         $level = $levelId === null ? null : AgencyLevel::query()->find($levelId);
         if ($level === null) {
-            $errors['level_id'][] = 'سطح نمایندگی را انتخاب کنید.';
+            $errors['level_id'][] = self::NO_LEVEL;
         }
         try {
             $credit = AgencySettings::creditOf($input);

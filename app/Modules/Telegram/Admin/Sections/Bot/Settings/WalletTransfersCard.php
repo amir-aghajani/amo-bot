@@ -7,6 +7,7 @@ namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Settings\FieldDef;
+use App\Modules\Users\Services\WalletTransfers;
 
 /**
  * «انتقال موجودی» (`wallet_transfers`): whether a customer may send money from their wallet to another customer of the
@@ -54,7 +55,7 @@ final class WalletTransfersCard extends BotCard
         return [
             'فقط موجودی خود کیف پول منتقل می‌شود، نه اعتبار نمایندگی. گیرنده باید مشتری همین فروشگاه باشد و یک بار ربات را استارت کرده باشد.',
             'در تاریخچه کیف پول هر دو یک خط ثبت می‌شود که نام دیگری را دارد، و هر دو خبردار می‌شوند. انتقال برگشت ندارد؛ برای اصلاح، موجودی را از کیف پول مشتری دستی کم و زیاد کنید.',
-            'سقف روزانه جمع انتقال‌های هر مشتری از نیمه‌شب، به ساعت فروشگاه است. هر مشتری در ساعت حداکثر ۱۰ انتقال انجام می‌دهد.',
+            'سقف روزانه، جمع انتقال‌های هر مشتری از نیمه‌شب به وقت فروشگاه است. هر مشتری در یک ساعت حداکثر ' . Fmt::number(WalletTransfers::TRANSFERS) . ' بار می‌تواند موجودی منتقل کند.',
             'هر انتقال در گروه گزارش‌ها، تاپیک «شارژ کیف پول»، گزارش می‌شود.',
         ];
     }

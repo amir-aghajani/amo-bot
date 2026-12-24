@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Field } from '@/components/field'
-import { CodeInput, Hints, ParsedInput } from '@/components/servers/custom-recipe/parts'
+import { CodeInput, Hints, ParsedInput, WholeInput } from '@/components/servers/custom-recipe/parts'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -8,7 +8,6 @@ import { PAGE_SIZE, type Hint } from '@/lib/custom-panel/check'
 import { CREDENTIAL_LABELS, PACKAGE_FIELDS, TRAFFIC, VALUE_FIELD_ORDER, VALUE_FIELDS, type Unit, type ValueField } from '@/lib/custom-panel/fields'
 import { sends, type PackagesMap, type Recipe, type RecipeFlag, type RecipeRequest, type RecipeValue } from '@/lib/custom-panel/recipe'
 import { readScalars, scalarsText } from '@/lib/custom-panel/scalars'
-import { formatNumber } from '@/lib/format'
 
 interface MappingProps {
   recipe: Recipe
@@ -132,23 +131,11 @@ function PageSizeField({ id, label, value, onChange, hints }: { id: string; labe
         className="sm:max-w-xs"
         hint={
           <>
-            درخواست صفحه‌به‌صفحه می‌خواند؛ از {formatNumber(PAGE_SIZE.min)} تا {formatNumber(PAGE_SIZE.max)}، همان که <bdi dir="ltr">{'{{page_size}}'}</bdi> می‌شود.
+            درخواست صفحه‌به‌صفحه می‌خواند؛ از {PAGE_SIZE.min} تا {PAGE_SIZE.max}، همان که <bdi dir="ltr">{'{{page_size}}'}</bdi> می‌شود.
           </>
         }
       >
-        <ParsedInput<number | undefined>
-          inputMode="numeric"
-          value={value}
-          format={(size) => (size === undefined ? '' : String(size))}
-          parse={(text) => {
-            const latin = text.trim().replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-            return /^\d+$/.test(latin) ? Number(latin) : undefined
-          }}
-          onChange={(size) => {
-            if (size !== undefined) onChange(size)
-          }}
-          placeholder="100"
-        />
+        <WholeInput value={value} onChange={onChange} placeholder="100" />
       </Field>
       <Hints hints={hints} />
     </div>
@@ -167,20 +154,10 @@ export function UserMapping({ recipe, onChange, hints, id }: MappingProps) {
   const hintsOf = (at: string) => hints.filter((hint) => hint.at === at)
   const credentials = user.credentials
 
-  // A value field's unit is one of its own (the selects offer no other): the user's fields are written as one record.
-  const setValue = (field: ValueField, value: RecipeValue | undefined) => {
-    const next: Record<string, unknown> = { ...user }
-    if (value === undefined) delete next[field]
-    else next[field] = value
-    onChange({ ...recipe, user: next as unknown as Recipe['user'] })
-  }
-  // An optional path emptied is gone.
-  const setPath = (key: 'id' | 'second_id' | 'total', path: string) => {
-    const next: Recipe['user'] = { ...user }
-    if (path === '') delete next[key]
-    else next[key] = path
-    onChange({ ...recipe, user: next })
-  }
+  // A value field's unit is one of its own: the selects offer no other.
+  const setValue = (field: ValueField, value: RecipeValue | undefined) => setUser({ [field]: value })
+  // An optional path emptied is gone (the draft is JSON: an undefined part is left out of it).
+  const setPath = (key: 'id' | 'second_id' | 'total', path: string) => setUser({ [key]: path === '' ? undefined : path })
   const valueRow = (field: ValueField) => {
     const about = VALUE_FIELDS[field]
     const value: RecipeValue | undefined = user[field]
@@ -293,11 +270,7 @@ export function UserMapping({ recipe, onChange, hints, id }: MappingProps) {
         valuesLabel="مقدارهای تمام شده"
         about="وقتی این مقدار را دارد، کاربر همین حالا تمام‌شده خوانده می‌شود (پایانی که گذشته، همان می‌ماند)."
         flag={user.ended}
-        onChange={(ended) => {
-          const next = { ...user, ended }
-          if (ended === undefined) delete next.ended
-          onChange({ ...recipe, user: next })
-        }}
+        onChange={(ended) => setUser({ ended })}
         placeholder="is_expired"
         hints={hintsOf('user.ended')}
       />
@@ -334,12 +307,7 @@ export function UserMapping({ recipe, onChange, hints, id }: MappingProps) {
           <Checkbox
             id={`${id}-credentials`}
             checked={credentials !== undefined}
-            onCheckedChange={(checked) => {
-              const next: Recipe['user'] = { ...user }
-              if (checked === true) next.credentials = { username: '', password: '' }
-              else delete next.credentials
-              onChange({ ...recipe, user: next })
-            }}
+            onCheckedChange={(checked) => setUser({ credentials: checked === true ? { username: '', password: '' } : undefined })}
           />
           <Label htmlFor={`${id}-credentials`} className="font-normal">
             نام کاربری و رمز
@@ -401,11 +369,7 @@ export function ListMapping({ recipe, onChange, hints, id }: MappingProps) {
           label="تعداد کل کاربرها"
           about="اگر بیشتر از کاربرهای جواب باشد، کاربرها یکی‌یکی خوانده می‌شوند."
           path={list.total ?? ''}
-          onPath={(total) => {
-            const next: NonNullable<Recipe['list']> = { ...list, total }
-            if (total === '') delete next.total
-            onChange({ ...recipe, list: next })
-          }}
+          onPath={(total) => onChange({ ...recipe, list: { ...list, total: total === '' ? undefined : total } })}
           placeholder="data.total"
           hints={hintsOf('list.total')}
         />
@@ -476,12 +440,7 @@ export function PackagesMapping({ recipe, onChange, hints, id }: MappingProps) {
   if (!map) return null
   const set = (changes: Partial<PackagesMap>) => onChange({ ...recipe, packages: { ...map, ...changes } })
   // An optional place emptied is gone.
-  const setOptional = (key: 'devices' | 'price', path: string) => {
-    const next: PackagesMap = { ...map }
-    if (path === '') delete next[key]
-    else next[key] = path
-    onChange({ ...recipe, packages: next })
-  }
+  const setOptional = (key: 'devices' | 'price', path: string) => set({ [key]: path === '' ? undefined : path })
   const hintsOf = (at: string) => hints.filter((hint) => hint.at === at)
 
   return (
@@ -536,11 +495,7 @@ export function PackagesMapping({ recipe, onChange, hints, id }: MappingProps) {
             value={map.unlimited ?? []}
             format={(words) => words.join(', ')}
             parse={readWords}
-            onChange={(unlimited) => {
-              const next: PackagesMap = { ...map, unlimited }
-              if (unlimited.length === 0) delete next.unlimited
-              onChange({ ...recipe, packages: next })
-            }}
+            onChange={(unlimited) => set({ unlimited: unlimited.length === 0 ? undefined : unlimited })}
             placeholder="Unlimited"
           />
         </Field>
@@ -593,11 +548,7 @@ export function BalanceMapping({ recipe, onChange, hints, id }: MappingProps) {
         label="اعتبار مانده"
         about="عدد خود پنل، همان‌طور که می‌نویسد در صفحه سرور نشان داده می‌شود."
         path={balance.available ?? ''}
-        onPath={(available) => {
-          const next: NonNullable<Recipe['balance']> = { ...balance, available }
-          if (available === '') delete next.available
-          onChange({ ...recipe, balance: next })
-        }}
+        onPath={(available) => onChange({ ...recipe, balance: { ...balance, available: available === '' ? undefined : available } })}
         placeholder="available_credit"
         hints={hintsOf('balance.available')}
       />
@@ -607,11 +558,7 @@ export function BalanceMapping({ recipe, onChange, hints, id }: MappingProps) {
         valuesLabel="مقدارهای مسدود"
         about="وقتی این مقدار را دارد، حساب فروشگاه در پنل مسدود است و این سرور نمی‌فروشد."
         flag={balance.blocked}
-        onChange={(blocked) => {
-          const next = { ...balance, blocked }
-          if (blocked === undefined) delete next.blocked
-          onChange({ ...recipe, balance: next })
-        }}
+        onChange={(blocked) => onChange({ ...recipe, balance: { ...balance, blocked } })}
         placeholder="is_blocked"
         hints={hintsOf('balance.blocked')}
       />

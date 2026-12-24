@@ -46,7 +46,7 @@ export function scalarsText(values: readonly Scalar[]): string {
   return values.map(scalarText).join(', ')
 }
 
-/** A scalar spelled out, as the server compares them: true as "true", a number as its digits, null as nothing. */
+/** A scalar spelled out, as the server compares them: true as "true", a number as its digits. */
 function spelled(value: string | number | boolean): string {
   return typeof value === 'boolean' ? (value ? 'true' : 'false') : String(value)
 }

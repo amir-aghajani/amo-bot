@@ -30,6 +30,9 @@ final class Narrowing
         'last' => 'ماه قبل',
     ];
 
+    /** A date in what an admin typed: year, month and day (typed()). */
+    private const DATE = '/(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})/';
+
     /**
      * The list's narrowing as the query its route takes.
      *
@@ -87,8 +90,8 @@ final class Narrowing
         if ($from === '' && $to === '') {
             return null;
         }
-        $preset = is_string($state['days'] ?? null) ? $state['days'] : null;
-        if ($preset !== null && isset(self::DAYS[$preset]) && self::preset($preset) === [$from, $to]) {
+        $preset = self::presetOf($state);
+        if ($preset !== null) {
             return self::DAYS[$preset];
         }
         $word = static fn(string $day): string => Persian::date(new \DateTimeImmutable($day . ' 12:00', LocalTime::zone()));
@@ -174,17 +177,20 @@ final class Narrowing
 
     /**
      * The days an admin typed — one, or a range: Jalali («۱۴۰۵/۰۷/۰۱ تا ۱۴۰۵/۰۷/۱۵») or Gregorian (2026-10-01) — as
-     * [from, to], earlier first; null when a date is none.
+     * [from, to], earlier first; null when a date is none, or a number is left over (a third date, one half written:
+     * «۱۴۰۵/۰۷/۰۱ تا ۱۵» is no single day).
      *
      * @return array{0: string, 1: string}|null
      */
     public static function typed(string $text): ?array
     {
-        if (preg_match_all('/(\d{4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,2})/', Persian::latinDigits($text), $found, PREG_SET_ORDER) < 1) {
+        $text = Persian::latinDigits($text);
+        $count = preg_match_all(self::DATE, $text, $found, PREG_SET_ORDER);
+        if ($count < 1 || $count > 2 || preg_match('/\d/', (string) preg_replace(self::DATE, '', $text)) === 1) {
             return null;
         }
         $days = [];
-        foreach (array_slice($found, 0, 2) as $date) {
+        foreach ($found as $date) {
             $day = self::day((int) $date[1], (int) $date[2], (int) $date[3]);
             if ($day === null) {
                 return null;

@@ -10,13 +10,13 @@ import { cn } from '@/lib/utils'
  * buttons). Focus moves into it as it opens, Tab goes round inside it, and focus goes back to what opened it as it closes.
  */
 
-interface SheetProps {
+/** Every sheet has a name for a screen reader: its title, or — for one that draws a heading of its own — `label`, the same words. */
+type SheetProps = {
   open: boolean
   onClose: () => void
-  title?: ReactNode
   children: ReactNode
   className?: string
-}
+} & ({ title: ReactNode; label?: undefined } | { title?: undefined; label: string })
 
 /** What Tab stops at inside the sheet. */
 const STOPS = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -39,7 +39,7 @@ function keepTab(event: KeyboardEvent, panel: HTMLElement): void {
   }
 }
 
-export function Sheet({ open, onClose, title, children, className }: SheetProps) {
+export function Sheet({ open, onClose, title, label, children, className }: SheetProps) {
   const panel = useRef<HTMLDivElement>(null)
   const titleId = useId()
   // The latest onClose for Escape: a caller's inline one is new each render, and the sheet must not take focus again then.
@@ -79,6 +79,7 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
         role="dialog"
         aria-modal="true"
         aria-labelledby={title === undefined ? undefined : titleId}
+        aria-label={label}
         tabIndex={-1}
         className={cn(
           'bg-page animate-rise relative max-h-[calc(88vh_-_var(--app-top))] w-full max-w-xl overflow-y-auto rounded-t-[28px] px-4 pt-2 pb-[calc(var(--app-bottom)+1.5rem)] shadow-[0_-8px_32px_-12px_rgb(0_0_0/0.3)] outline-none',

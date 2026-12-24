@@ -8,26 +8,25 @@ use App\Modules\Accounts\DTO\MergeOffer;
 use App\Modules\Accounts\Enums\ChallengePurpose;
 use App\Modules\Accounts\Enums\WayIn;
 use App\Modules\Accounts\Exceptions\AccountRefusedException;
+use App\Modules\Accounts\Http\Customer;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\StaffAccounts;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 
 /**
- * A merge offered when the way in a customer adds is another account's (Identities) — or the number a sign-in by SMS
- * proved is another account's too (PhoneSignIn::mergeOffer()) —, and its acceptance. offer() refuses a merge the rules
- * refuse before any ticket exists, describes the other account for the customer to recognise, says which one stays, and
- * hands out a ticket (a challenge of theirs) that keeps what the survivor takes once they are one. accept() spends the
- * ticket once, checks the other account still holds that way in, merges, and gives the survivor what the offer carried
- * (a Google account or address for an empty slot, the password chosen with an email — which ends the account's other
- * sessions). The customer is notified.
+ * A merge offered when the way in a customer adds — or the number a sign-in by SMS proved — is another account's too:
+ * offer() describes that account and hands out a one-use ticket keeping what the survivor takes; accept() spends it,
+ * checks the other account still holds that way in — again once its row is locked, so one taken off or given a second
+ * step at that moment is not merged past —, and merges.
  *
- * An account reached by its email address alone (an emailed code, or Google vouching for it) — or by its mobile number
- * alone (a texted code) — is offered no merge while it has two-factor sign-in on: the address is all a password reset
- * needs and the number all a sign-in by SMS does, and both stop at the second step, so a merge must not get past it
- * either. Judged again when the ticket is spent.
+ * An account reached by its email address or mobile number alone is offered no merge while it has two-factor sign-in on:
+ * a password reset and a sign-in by SMS stop at its second step, so a merge must not get past it. An account that holds a
+ * role in running a shop (Users\Services\StaffAccounts) is merged from its own strong session alone, never from the
+ * other's: that one would bring its ways in, or its Telegram account, to the role. Both judged again on accept.
  */
 final class MergeOffers
 {
@@ -39,20 +38,24 @@ final class MergeOffers
         private readonly AccountMerger $merger,
         private readonly CustomerSessions $sessions,
         private readonly CustomerNotifier $notifier,
+        private readonly StaffAccounts $staff,
     ) {}
 
     /**
-     * Offer `$user` a merge with `$other`, which holds a way in they just proved (`$holds`: column => value). `$apply` is
-     * what the survivor takes once merged; `$byAddress` says the other account was reached by its email address — or its
-     * mobile number — alone.
+     * Offer `$customer` a merge with `$other`, which holds a way in they just proved (`$holds`: column => value). `$apply`
+     * is what the survivor takes once merged; `$byAddress` says the other account was reached by its email address — or
+     * its mobile number — alone.
      *
      * @param array<string, int|string> $holds
      * @param array<string, string|null> $apply
-     * @throws AccountRefusedException 422 the two cannot be one; the address alone would take the customer past the other's second step
+     * @throws AccountRefusedException 422 the two cannot be one; the address alone would take the customer past the
+     *                                 other's second step; either holds a role this session may not merge
      */
-    public function offer(User $user, User $other, array $holds, array $apply = [], bool $byAddress = false): MergeOffer
+    public function offer(Customer $customer, User $other, array $holds, array $apply = [], bool $byAddress = false): MergeOffer
     {
-        $refusal = self::pastSecondStep($other, $byAddress) ? AccountRefusedException::twoFactorAccount(self::byNumber($holds)) : $this->merger->refusal($user, $other);
+        $user = $customer->user;
+        $refusal = $this->staffRefusal($user, $other, $customer->session)
+            ?? (self::pastSecondStep($other, $byAddress) ? AccountRefusedException::twoFactorAccount(self::byNumber($holds)) : $this->merger->refusal($user, $other));
         if ($refusal !== null) {
             throw $refusal;
         }
@@ -79,25 +82,40 @@ final class MergeOffers
      * new password does. Answers the survivor, whose session this now is; the customer is notified of the merge and of a
      * password it set.
      *
-     * @throws AccountRefusedException 422 the ticket is not theirs, spent, expired, or the other account no longer holds the way in it was about; the other turned two-factor sign-in on since its address alone reached it; or the merge the rules refuse now
+     * @throws AccountRefusedException 422 the ticket is not theirs, spent, expired, or the other account no longer holds the way in it was about; the other turned two-factor sign-in on since its address alone reached it; either was given a role this session may not merge; or the merge the rules refuse now
      */
     public function accept(User $user, CustomerSession $current, string $token): User
     {
         $kept = $this->challenges->spend(ChallengePurpose::Merge, trim($token), $user) ?? throw AccountRefusedException::offerGone();
         $other = is_int($kept['other'] ?? null) ? User::query()->find($kept['other']) : null;
         $holds = is_array($kept['holds'] ?? null) ? $kept['holds'] : [];
-        if ($other === null || !self::stillHolds($other, $holds)) {
+        $byAddress = ($kept['by_address'] ?? false) === true;
+        $judge = function (User $user, User $other) use ($holds, $byAddress, $current): void {
+            if (!self::stillHolds($other, $holds)) {
+                throw AccountRefusedException::offerGone();
+            }
+            $staff = $this->staffRefusal($user, $other, $current);
+            if ($staff !== null) {
+                throw $staff;
+            }
+            if (self::pastSecondStep($other, $byAddress)) {
+                throw AccountRefusedException::twoFactorAccount(self::byNumber($holds));
+            }
+        };
+        if ($other === null) {
             throw AccountRefusedException::offerGone();
         }
-        if (self::pastSecondStep($other, ($kept['by_address'] ?? false) === true)) {
-            throw AccountRefusedException::twoFactorAccount(self::byNumber($holds));
-        }
+        $judge($user, $other);
 
-        $survivor = $this->merger->merge($user, $other, AccountMerger::BY_CUSTOMER);
-        $passwordSet = $this->give($survivor, is_array($kept['apply'] ?? null) ? $kept['apply'] : []);
-        if ($passwordSet) {
-            $this->sessions->endOthers($survivor, $current);
-        }
+        // Given within the merge: the ticket is spent, so what a failure after it lost could be asked for no more.
+        $apply = is_array($kept['apply'] ?? null) ? $kept['apply'] : [];
+        $passwordSet = false;
+        $survivor = $this->merger->merge($user, $other, AccountMerger::BY_CUSTOMER, function (User $survivor) use ($apply, $current, &$passwordSet): void {
+            $passwordSet = $this->give($survivor, $apply);
+            if ($passwordSet) {
+                $this->sessions->endOthers($survivor, $current);
+            }
+        }, $judge);
         $this->notifier->accountMerged($survivor);
         if ($passwordSet) {
             // Notified as every new password is: whoever made the merge may hold only one of the account's channels.
@@ -105,6 +123,16 @@ final class MergeOffers
         }
 
         return $survivor;
+    }
+
+    /** Why the role one of the two holds keeps `$user`'s session from merging them: the other's, or theirs on a weak sign-in. */
+    private function staffRefusal(User $user, User $other, CustomerSession $session): ?AccountRefusedException
+    {
+        return match (true) {
+            $this->staff->holds($other) => AccountRefusedException::staffAccount(),
+            !CustomerSessions::isStrong($session) && $this->staff->holds($user) => AccountRefusedException::staffWeakSignIn(),
+            default => null,
+        };
     }
 
     /** Whether the merge would get past the other account's second step: reached by its address (or number) alone, with two-factor on. */
@@ -165,7 +193,8 @@ final class MergeOffers
         }
 
         try {
-            $survivor->forceFill($fill)->save();
+            // A step of its own in the merge's transaction: refused, it takes nothing of the merge back.
+            $survivor->getConnection()->transaction(static fn() => $survivor->forceFill($fill)->save());
         } catch (UniqueConstraintViolationException) {
             // Taken by another account in the same moment: the account stays as the merge left it.
             $survivor->refresh();

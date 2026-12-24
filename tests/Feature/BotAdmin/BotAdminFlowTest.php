@@ -37,9 +37,7 @@ final class BotAdminFlowTest extends BotTestCase
     public function testTheOwnersLinkMakesTheAccountTheOwnerOnce(): void
     {
         $owner = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
-        $link = $this->service(OwnerLinks::class)->link();
-        self::assertNotNull($link);
-        $payload = substr($link['url'], (int) strpos($link['url'], '=') + 1);
+        $payload = $this->ownerLink();
 
         $this->send($this->message('/start ' . $payload, chat: 7001));
 
@@ -51,6 +49,26 @@ final class BotAdminFlowTest extends BotTestCase
         $this->send($this->message('/start ' . $payload, chat: 7002));
         self::assertContains(StartHandler::OWNER_LINK_DEAD, $this->said(), 'used once');
         self::assertFalse($this->service(OwnerLinks::class)->isOwner(7002));
+    }
+
+    /** The role goes to the Telegram account, not to the row the update found it on. */
+    public function testTheOwnersLinkGivesNoRoleToAnAccountItsTelegramWasTakenOffMeanwhile(): void
+    {
+        $amir = $this->customer(['telegram_id' => 7001, 'email' => 'amir@example.com']);
+        $payload = $this->ownerLink();
+        $spent = 'update ' . self::sqlTable('settings');
+        $this->db()->beforeExecuting(function (string $query) use ($amir, &$spent): void {
+            if ($spent !== null && str_starts_with($query, $spent)) {
+                $spent = null;
+                $this->db()->table('users')->where('id', $amir->id)->update(['telegram_id' => null]);
+            }
+        });
+
+        $this->send($this->message('/start ' . $payload, chat: 7001));
+
+        self::assertNull($spent);
+        self::assertSame([null, UserRole::Customer], [$amir->refresh()->telegram_id, $amir->role]);
+        self::assertTrue($this->service(OwnerLinks::class)->isOwner(7001), 'the Telegram account is the owner all the same');
     }
 
     public function testTheOwnerOpensEverySectionAndSavesASettingsCard(): void
@@ -67,7 +85,7 @@ final class BotAdminFlowTest extends BotTestCase
         self::assertContains(Nav::to('bs'), $this->callbacks(0));
         self::assertContains(Nav::to('ol'), $this->callbacks(0));
 
-        $this->send($this->tap(Nav::to('bsg', 'e', 0, 0, 'y'), chat: 7001));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'enabled', 0, 'y'), chat: 7001));
         self::assertFalse($this->service(BotSettings::class)->enabled(), 'saved through the panel\'s route');
         self::assertStringContainsString('ذخیره شد', (string) $this->popup());
     }
@@ -87,7 +105,7 @@ final class BotAdminFlowTest extends BotTestCase
         }
 
         // The bot turned off from the bot: a customer is held back, the admin is not.
-        $this->send($this->tap(Nav::to('bsg', 'e', 0, 0, 'y'), chat: 7100));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'enabled', 0, 'y'), chat: 7100));
         self::assertFalse($this->service(BotSettings::class)->enabled(), 'saved through the panel\'s route');
         self::assertStringContainsString('ذخیره شد', (string) $this->popup());
         $this->send($this->message('/admin', chat: 7100));
@@ -101,7 +119,10 @@ final class BotAdminFlowTest extends BotTestCase
     {
         $this->customer(['telegram_id' => 7200]);
         $this->send($this->message('/admin', chat: 7200));
-        self::assertNotContains(true, array_map(static fn(string $said): bool => str_contains($said, 'مدیریت فروشگاه'), $this->said()));
+        self::assertSame([self::text(BotText::Unknown)], $this->said(), 'an unknown command, as any other');
+        $this->send($this->message('/start', chat: 7200));
+        self::assertNotSame([], $this->replyKeyboard(0));
+        self::assertNotContains([AdminHandler::LABEL], $this->replyKeyboard(0), 'their menu has no «⚙️ مدیریت»');
 
         // Nor a banned admin.
         $this->customer(['telegram_id' => 7300, 'role' => UserRole::Admin, 'status' => UserStatus::Banned]);
@@ -197,6 +218,27 @@ final class BotAdminFlowTest extends BotTestCase
         }
     }
 
+    public function testAnAccountIsLetGoOnceAskedByItsName(): void
+    {
+        $this->owner();
+        $this->customer(['telegram_id' => 7002, 'first_name' => 'Sara']);
+        $this->linkOwner(7002);
+
+        $this->send($this->tap(Nav::to('ol', 'drop', 7002), chat: 7001));
+        self::assertStringContainsString('<b>Sara</b> · <code>7002</code>', $this->said()[0], 'whose, before a yes');
+        self::assertTrue($this->service(OwnerLinks::class)->isOwner(7002), 'asked, not done');
+
+        $this->send($this->tap(Nav::to('ol', 'dropped', 7002), chat: 7001));
+        self::assertSame([7001], $this->service(OwnerLinks::class)->ids());
+        self::assertSame('✅ برداشته شد.', $this->popup());
+        $this->send($this->tap(Nav::to('ol', 'dropped', 7002), chat: 7001));
+        self::assertSame('این حساب دیگر مالک نیست.', $this->popup(), 'a second yes lets nobody go');
+
+        $this->send($this->tap(Nav::to('ol', 'drop', 7002), chat: 7001));
+        self::assertSame('این حساب دیگر مالک نیست.', $this->popup(), 'an older window asks nothing of one let go');
+        self::assertNotContains(Nav::to('ol', 'dropped', 7002), $this->callbacks(0));
+    }
+
     public function testUnlinkingTakesBackTheRoleTheLinkGaveAndTheManagementWithIt(): void
     {
         $owner = $this->ownerViaStart();
@@ -273,8 +315,6 @@ final class BotAdminFlowTest extends BotTestCase
     /** A new link, opened in the bot by `$telegramId`'s account. */
     private function link(int $telegramId): void
     {
-        $link = $this->service(OwnerLinks::class)->link();
-        self::assertNotNull($link);
-        $this->send($this->message('/start ' . substr($link['url'], (int) strpos($link['url'], '=') + 1), chat: $telegramId));
+        $this->send($this->message('/start ' . $this->ownerLink(), chat: $telegramId));
     }
 }

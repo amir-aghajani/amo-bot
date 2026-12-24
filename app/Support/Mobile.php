@@ -15,11 +15,11 @@ final class Mobile
     /** The longest a typed number is read: more is no phone number however it is spaced. */
     private const TYPED_MAX = 32;
 
-    /** What people put between a number's groups: spaces of any kind, dashes, dots, brackets, direction marks. */
-    private const SEPARATORS = '/[\s\-.()\x{200C}\x{200E}\x{200F}\x{202A}-\x{202E}]+/u';
+    /** What people put between or around a number's groups: spaces, dashes of any kind, dots, brackets, marks that show nothing. */
+    private const SEPARATORS = '/[\s\p{Pd}\p{Cf}.()]+/u';
 
     /** An Iranian mobile's national part: «9» and nine more digits. */
-    private const NATIONAL = '/^9\d{9}$/';
+    private const NATIONAL = '/^9\d{9}\z/';
 
     public const MISSING = 'شماره موبایل را وارد کنید.';
 

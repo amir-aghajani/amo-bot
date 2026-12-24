@@ -36,10 +36,10 @@ use Psr\Log\LoggerInterface;
  * NOTE_MAX) and who set it or last changed it (`created_by`, as a decision keeps its admin: Reviewers). Whose accounts an
  * actor may rule is UserActions' rule for changing an account (mayRule()): nobody their own, a website's admin no admin's
  * or agent's, a report group's admin no agent's — nor either the agent's own account in their bot —, and an account
- * linked as the owner the owner alone. A change drawn from
- * a screen may say what that screen showed (`rule` of a removal, `expected_rule` of a change): one that no longer holds
- * changes nothing (RuleChangedException). A block marks the customer's receipts in review for the method «by hand only»
- * (ReceiptsInReview::byHand()). Each change is logged with who made it.
+ * linked as the owner the owner alone. A change drawn from a screen may say what that screen showed (`rule` of a removal,
+ * `expected_rule` of a change): one that no longer holds changes nothing (RuleChangedException). A block marks the
+ * customer's receipts in review for the method «by hand only» (ReceiptsInReview::byHand()). Each change is logged with
+ * who made it.
  */
 final class PaymentMethodRules
 {
@@ -272,15 +272,7 @@ final class PaymentMethodRules
         if ($kept !== null && $kept->rule === $rule && !$sendsNote) {
             $row = $kept;
         } else {
-            try {
-                $row = PaymentMethodUser::query()->updateOrCreate($keys, $values);
-            } catch (UniqueConstraintViolationException) {
-                // Put there by another request at the same moment: this one's word is the last — but a note it did not send.
-                $row = PaymentMethodUser::query()->where($keys)->firstOrFail();
-                if ($row->rule !== $rule || $sendsNote) {
-                    $row->fill($values)->save();
-                }
-            }
+            $row = $seen === false ? self::write($keys, $values, $sendsNote) : self::writeOver($kept, $keys, $values);
             $this->logger->info('Customer #{customer} put on the {rule} list of payment method #{method} by {reviewer}', ['customer' => $user->id, 'rule' => $rule?->value, 'method' => $method->id, 'reviewer' => $actor->reviewer]);
         }
         if ($rule === MethodRule::Block) {
@@ -288,6 +280,63 @@ final class PaymentMethodRules
         }
 
         return $row->setRelation('user', $user);
+    }
+
+    /**
+     * The customer's row (`$keys`) made or written whichever list they are on: this request's word is the last.
+     *
+     * @param array{payment_method_id: int, user_id: int} $keys
+     * @param array{rule: MethodRule, note: string|null, created_by: string} $values
+     */
+    private static function write(array $keys, array $values, bool $sendsNote): PaymentMethodUser
+    {
+        try {
+            return PaymentMethodUser::query()->updateOrCreate($keys, $values);
+        } catch (UniqueConstraintViolationException) {
+            // Put there by another request at the same moment: this one's word is the last — but a note it did not send.
+            $row = PaymentMethodUser::query()->where($keys)->firstOrFail();
+            if ($row->rule !== $values['rule'] || $sendsNote) {
+                $row->fill($values)->save();
+            }
+
+            return $row;
+        }
+    }
+
+    /**
+     * The customer's row (`$keys`) written while they still are where the screen showed them, compared as it is written:
+     * on `$kept`'s list, or — none — on neither. Moved, taken off or put on one by another admin at the same moment,
+     * nothing is written over their change.
+     *
+     * @param array{payment_method_id: int, user_id: int} $keys
+     * @param array{rule: MethodRule, note: string|null, created_by: string} $values
+     * @throws RuleChangedException 422 on `expected_rule`
+     */
+    private static function writeOver(?PaymentMethodUser $kept, array $keys, array $values): PaymentMethodUser
+    {
+        if ($kept === null) {
+            try {
+                return PaymentMethodUser::query()->create($keys + $values);
+            } catch (UniqueConstraintViolationException) {
+                throw new RuleChangedException(self::EXPECTED, self::ruleNow($keys));
+            }
+        }
+        $values['rule'] = $values['rule']->value;
+        if (PaymentMethodUser::query()->whereKey($kept->id)->where('rule', $kept->rule->value)->update($values) === 0) {
+            throw new RuleChangedException(self::EXPECTED, self::ruleNow($keys));
+        }
+
+        return $kept->refresh();
+    }
+
+    /**
+     * The list the customer is on now; null for neither.
+     *
+     * @param array{payment_method_id: int, user_id: int} $keys
+     */
+    private static function ruleNow(array $keys): ?MethodRule
+    {
+        return PaymentMethodUser::query()->where($keys)->first()?->rule;
     }
 
     /**
@@ -380,7 +429,7 @@ final class PaymentMethodRules
      */
     private function usable(PaymentMethod $method, User $user): bool
     {
-        return $this->gateways->find($method->driver) !== null && !($user->telegram_id === null && $this->gateways->paidByTelegram($method->driver));
+        return $this->gateways->find($method->driver) !== null && !$this->gateways->lacksPayer($method, $user);
     }
 
     /**

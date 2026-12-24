@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Enums\Delivery;
 use App\Modules\Providers\Services\ServerReadiness;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -32,9 +33,6 @@ final class ServerWords
 
     /** A server whose panel sells fixed packages (sellsPackages()), in a word: what its page lists for sale. */
     public const PACKAGES = '📦 پکیج‌ها';
-
-    /** The panel's core («هسته»), in a word. */
-    private const CORE_STATES = ['running' => 'در حال اجرا', 'stopped' => 'متوقف', 'error' => 'خطا', 'unknown' => 'نامشخص'];
 
     /** The inbounds a test lists at most; «و … اینباند دیگر» after them. */
     private const PROBE_INBOUNDS = 6;
@@ -80,8 +78,8 @@ final class ServerWords
     public static function drivers(Admin $admin): array
     {
         $drivers = [];
-        foreach ((array) ($admin->api->get('/servers/drivers')['drivers'] ?? []) as $driver) {
-            if (is_array($driver) && is_string($driver['key'] ?? null)) {
+        foreach (Json::rows($admin->api->get('/servers/drivers'), 'drivers') as $driver) {
+            if (is_string($driver['key'] ?? null)) {
                 $drivers[$driver['key']] = $driver;
             }
         }
@@ -97,18 +95,7 @@ final class ServerWords
      */
     public static function soldWhole(?array $driver): bool
     {
-        return is_array($driver['traits'] ?? null) && ($driver['traits']['inbounds'] ?? null) === false;
-    }
-
-    /**
-     * Whether connector `$driver` (driver()) reads a client's configs, so its servers may deliver them («تحویل سرویس»):
-     * its description's `configs` (Capabilities::$configs).
-     *
-     * @param array<string, mixed>|null $driver
-     */
-    public static function givesConfigs(?array $driver): bool
-    {
-        return is_array($driver['traits'] ?? null) && ($driver['traits']['configs'] ?? null) === true;
+        return (Json::part($driver ?? [], 'traits')['inbounds'] ?? null) === false;
     }
 
     /**
@@ -150,7 +137,13 @@ final class ServerWords
      */
     public static function linksUnneeded(Delivery $delivery): string
     {
-        return 'لازم نیست؛ «تحویل سرویس» این سرور «' . $delivery->label() . '» است و مشتری ' . ($delivery->credentials() ? 'نام کاربری و رمز را' : 'کانفیگ‌ها را جدا') . ' می‌گیرد';
+        return 'لازم نیست؛ «تحویل سرویس» این سرور «' . $delivery->label() . '» است و مشتری ' . self::linkless($delivery) . ' می‌گیرد';
+    }
+
+    /** What a customer gets of a server delivering no link. */
+    private static function linkless(Delivery $delivery): string
+    {
+        return $delivery->credentials() ? 'نام کاربری و رمز را' : 'کانفیگ‌ها را جدا';
     }
 
     /**
@@ -207,9 +200,7 @@ final class ServerWords
      */
     public static function noLinks(?array $driver): ?string
     {
-        $said = is_array($driver['traits'] ?? null) ? ($driver['traits']['no_links'] ?? null) : null;
-
-        return is_string($said) && $said !== '' ? $said : null;
+        return Json::text(Json::part($driver ?? [], 'traits'), 'no_links');
     }
 
     /**
@@ -259,10 +250,10 @@ final class ServerWords
      * served — what the customer gets then —, with what to do in the connector's words when they are not, and that a
      * server giving configs could deliver those instead; or, for a server delivering no link (`$delivery`, the form's
      * draft or the server's; null: the link's), that it needs none. Whether it gives configs is the probe's own word on
-     * the server it tested (its `capabilities`), else `$configs` (the server's own), else its connector's (givesConfigs();
-     * unknown while it is not described): a server delivering configs that gives none is said to be unsellable so — and
-     * one delivering the username and password whose panel gives none (the probe's word, else `$credentials`). HTML
-     * lines; the panel's ProbeResult says the same.
+     * the server it tested (its `capabilities`), else `$configs` (the server's own), else its connector's (its traits'
+     * `configs`; unknown while it is not described): a server delivering configs that gives none is said to be unsellable
+     * so — and one delivering the username and password whose panel gives none (the probe's word, else `$credentials`).
+     * HTML lines; the panel's ProbeResult says the same.
      *
      * @param array<string, mixed> $probe
      * @param array<string, mixed>|null $driver
@@ -287,14 +278,14 @@ final class ServerWords
             default => Fmt::number(count($inbounds)) . ' اینباند (' . Fmt::number($enabled) . ' فعال)',
         }];
 
-        $status = is_array($probe['status'] ?? null) ? $probe['status'] : null;
+        $status = Json::object($probe, 'status');
         if ($status !== null) {
             $core = is_string($status['core_name'] ?? null) && $status['core_name'] !== '' ? 'هسته ' . Fmt::ltr($status['core_name']) : 'هسته';
             $version = is_string($status['core_version'] ?? null) && $status['core_version'] !== '' ? ' ' . Fmt::ltr($status['core_version']) : '';
             $cpu = is_numeric($status['cpu_percent'] ?? null) ? Fmt::percent(round((float) $status['cpu_percent'])) : Fmt::NONE;
             $memory = Fmt::bytes((int) ($status['memory_used'] ?? 0)) . ((int) ($status['memory_total'] ?? 0) > 0 ? ' از ' . Fmt::bytes((int) $status['memory_total']) : '');
             $disk = (int) ($status['disk_total'] ?? 0) === 0 && (int) ($status['disk_used'] ?? 0) === 0 ? Fmt::NONE : Fmt::bytes((int) ($status['disk_used'] ?? 0)) . ((int) ($status['disk_total'] ?? 0) > 0 ? ' از ' . Fmt::bytes((int) $status['disk_total']) : '');
-            $lines[] = $core . ': ' . Fmt::e(self::CORE_STATES[(string) ($status['core_state'] ?? 'unknown')] ?? 'نامشخص') . $version;
+            $lines[] = $core . ': ' . Fmt::e((CoreState::tryFrom((string) ($status['core_state'] ?? '')) ?? CoreState::Unknown)->label()) . $version;
             $lines[] = Fmt::ltr('CPU') . ': ' . $cpu . ' · ' . Fmt::ltr('RAM') . ': ' . $memory . ' · دیسک: ' . $disk;
         }
         foreach (array_slice($inbounds ?? [], 0, self::PROBE_INBOUNDS) as $inbound) {
@@ -304,13 +295,13 @@ final class ServerWords
             $lines[] = 'و ' . Fmt::number(count($inbounds) - self::PROBE_INBOUNDS) . ' اینباند دیگر…';
         }
         $advice = self::noLinks($driver);
-        $probed = is_array($probe['capabilities'] ?? null) && is_bool($probe['capabilities']['configs'] ?? null) ? $probe['capabilities']['configs'] : null;
-        $givesConfigs = $probed ?? $configs ?? ($driver === null ? null : self::givesConfigs($driver));
+        $probed = Json::part($probe, 'capabilities')['configs'] ?? null;
+        $givesConfigs = is_bool($probed) ? $probed : $configs ?? ($driver === null ? null : Json::on(Json::part($driver, 'traits'), 'configs'));
         $givesCredentials = is_array($probe['capabilities'] ?? null) ? self::givesCredentials($probe) : $credentials;
         $lines[] = match (true) {
             $delivery !== null && $delivery->configs() && $givesConfigs === false => '⚠️ پنل این سرور کانفیگ نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
             $delivery !== null && $delivery->credentials() && $givesCredentials === false => '⚠️ پنل این سرور نام کاربری و رمز نمی‌دهد و با «تحویل سرویس» «' . Fmt::e($delivery->label()) . '» قابل فروش نیست.',
-            $delivery !== null && !$delivery->link() => ($delivery->credentials() ? '🔐 ' : '📄 ') . Fmt::e('«تحویل سرویس» این سرور «' . $delivery->label() . '» است: مشتری ' . ($delivery->credentials() ? 'نام کاربری و رمز را' : 'کانفیگ‌ها را جدا') . ' می‌گیرد و لینک اشتراک لازم نیست.'),
+            $delivery !== null && !$delivery->link() => ($delivery->credentials() ? '🔐 ' : '📄 ') . Fmt::e('«تحویل سرویس» این سرور «' . $delivery->label() . '» است: مشتری ' . self::linkless($delivery) . ' می‌گیرد و لینک اشتراک لازم نیست.'),
             ($probe['serves_subscriptions'] ?? null) === true => "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل فعال است؛ مشتری " . match ($delivery) {
                 Delivery::Both => 'لینک اشتراک و کانفیگ‌ها را',
                 Delivery::SubscriptionCredentials => 'لینک اشتراک و نام کاربری و رمز را',
@@ -327,15 +318,14 @@ final class ServerWords
     }
 
     /**
-     * An inbound as the admin knows it: its remark, else its tag.
+     * An inbound (or a package) as the admin knows it — its remark, else its tag —, a Latin name set apart so its line
+     * keeps the Persian order (Fmt::name(); plain text).
      *
      * @param array<string, mixed> $inbound
      */
     public static function inboundName(array $inbound): string
     {
-        $remark = is_string($inbound['remark'] ?? null) ? $inbound['remark'] : '';
-
-        return $remark !== '' ? $remark : (string) ($inbound['tag'] ?? '');
+        return Fmt::name(Json::text($inbound, 'remark') ?? Json::text($inbound, 'tag'));
     }
 
     /**

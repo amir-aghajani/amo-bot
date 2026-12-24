@@ -45,8 +45,8 @@ export function DiscountCard({ customer, invalidates, onSaved }: DiscountCardPro
         <p className="text-body text-muted-foreground">
           {percent > 0 ? (
             <>
-              <span className="font-medium text-foreground tabular">{formatPercent(percent)}</span> روی هر خرید، تمدید و حجم، زمان و کاربر اضافه — اگر فروش ویژه یا سطح وفاداری‌اش بیشتر باشد، همان
-              بیشتر.
+              <span className="font-medium text-foreground tabular">{formatPercent(percent)}</span> روی هر خرید، تمدید و حجم، زمان و کاربر اضافه؛ اگر تخفیف فروش ویژه یا سطح وفاداری‌اش بیشتر باشد، همان
+              حساب می‌شود.
             </>
           ) : (
             'ندارد.'
@@ -72,7 +72,7 @@ export function DiscountCard({ customer, invalidates, onSaved }: DiscountCardPro
 }
 
 function DiscountForm({ customer, invalidates, onCancel, onSaved }: DiscountCardProps & { onCancel: () => void }) {
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm({ percent: String(customer.discount_percent) })
+  const { values, set, revert, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm({ percent: String(customer.discount_percent) })
   const percent = wholeNumberOf(values.percent)
 
   const save = handleSubmit(async () => {
@@ -89,11 +89,11 @@ function DiscountForm({ customer, invalidates, onCancel, onSaved }: DiscountCard
         id="customer_discount"
         label="درصد تخفیف"
         error={error('percent')}
-        hint={percent !== null && percent > 0 ? `${formatPercent(percent)} از هر خریدش کم می‌شود، تا وقتی برش دارید.` : '0 یعنی بدون تخفیف اختصاصی؛ بین 0 تا 100.'}
+        hint={percent !== null && percent > 0 && percent <= 100 ? `${formatPercent(percent)} از هر خریدش کم می‌شود، تا وقتی برش دارید.` : '0 یعنی بدون تخفیف اختصاصی؛ بین 0 تا 100.'}
       >
         <Input dir="ltr" inputMode="numeric" autoComplete="off" value={values.percent} onChange={(e) => set('percent', e.target.value)} className="sm:max-w-28" autoFocus />
       </Field>
-      <FormActions error={formError} onCancel={onCancel} submitLabel="ذخیره" busy={busy} dirty={dirty} onRevert={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel="ذخیره" busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

@@ -7,7 +7,9 @@ namespace Tests\Feature;
 use App\Console\Kernel;
 use App\Modules\Telegram\Gates\Gate;
 use App\Modules\Telegram\Handler;
+use App\Modules\Telegram\Update\Dispatcher;
 use App\Modules\Telegram\Update\GroupHandler;
+use App\Modules\Telegram\Update\Route;
 use Slim\Interfaces\RouteInterface;
 use Symfony\Component\Console\Command\Command;
 use Tests\DatabaseTestCase;
@@ -25,11 +27,13 @@ final class ContainerWiringTest extends DatabaseTestCase
         $routes = $this->app()->http()->getRouteCollector()->getRoutes();
         self::assertNotEmpty($routes);
 
+        $closures = [];
         foreach ($routes as $route) {
             /** @var RouteInterface $route */
             $callable = $route->getCallable();
             if ($callable instanceof \Closure) {
-                continue; // routes/web.php's redirect: nothing to build
+                $closures[] = $route->getPattern();
+                continue; // nothing to build
             }
             [$class, $method] = is_array($callable) ? $callable : [$callable, '__invoke'];
             $where = implode('|', $route->getMethods()) . ' ' . $route->getPattern();
@@ -37,26 +41,43 @@ final class ContainerWiringTest extends DatabaseTestCase
 
             $controller = $this->built($class);
             self::assertIsObject($controller, $where);
-            self::assertTrue(method_exists($controller, $method), "{$where}: {$class}::{$method}()");
+            self::assertTrue(is_callable([$controller, $method]), "{$where}: {$class}::{$method}()");
         }
+        self::assertSame(['/', '/api/bot-admin/{path:.*}'], $closures, 'the root\'s redirect and the management door\'s 404 alone build nothing');
     }
 
     public function testEveryClassTheBotsRoutesWireIsBuilt(): void
     {
-        preg_match_all('/^use (App\\\\[\w\\\\]+);/m', (string) file_get_contents($this->app()->basePath('routes/bot.php')), $imports);
-        $built = 0;
-        foreach ($imports[1] as $class) {
-            $reflection = new \ReflectionClass($class);
-            // What the Dispatcher builds: the handlers, the gates, the group's handlers — not a class named for its constants.
-            $wired = $reflection->implementsInterface(Handler::class) || $reflection->implementsInterface(Gate::class) || $reflection->implementsInterface(GroupHandler::class);
-            if (!$reflection->isInstantiable() || !$wired) {
-                continue;
+        // What the Dispatcher was given, as it holds it: each is made only as an update reaches it.
+        $dispatcher = $this->service(Dispatcher::class);
+        $wired = [Gate::class => [], Handler::class => [], GroupHandler::class => []];
+        foreach ((new \ReflectionClass($dispatcher))->getProperties() as $property) {
+            $kind = match (true) {
+                $property->getName() === 'gates' => Gate::class,
+                str_starts_with($property->getName(), 'group') => GroupHandler::class,
+                in_array($property->getName(), ['commands', 'labels', 'callbacks', 'states', 'patterns', 'contact', 'fallback'], true) => Handler::class,
+                default => null,
+            };
+            if ($kind !== null) {
+                $held = [$property->getValue($dispatcher)];
+                array_walk_recursive($held, static function (mixed $one) use (&$wired, $kind): void {
+                    if ($one instanceof Route || is_string($one) && class_exists($one)) {
+                        $wired[$kind][] = $one instanceof Route ? $one->handler : $one;
+                    }
+                });
             }
-            self::assertInstanceOf($class, $this->built($class));
-            $built++;
         }
 
-        self::assertGreaterThan(15, $built, 'the handlers, the gates and the report group\'s handlers');
+        foreach ($wired as $kind => $classes) {
+            self::assertNotEmpty($classes, $kind);
+            foreach (array_unique($classes) as $class) {
+                self::assertInstanceOf($kind, $this->built($class), $class);
+            }
+        }
+        // None missed by the names above: every handler routes/bot.php names is among them.
+        preg_match_all('/, (\w+)::class/', (string) file_get_contents($this->app()->basePath('routes/bot.php')), $named);
+        $names = array_map(static fn(string $class): string => substr((string) strrchr($class, '\\'), 1), array_merge(...array_values($wired)));
+        self::assertSame([], array_values(array_diff($named[1], $names)));
     }
 
     public function testEveryConsoleCommandIsBuilt(): void

@@ -235,7 +235,7 @@ final class ExtraDevicesTest extends DatabaseTestCase
         $this->botSettings('renewal', ['carry_traffic' => true]);
         $twoDevices = $this->plan(['ip_limit' => 2], $this->server);
         $refunded = function (Subscription $service, Order $devices): int {
-            $this->service(PaymentActions::class)->refund($devices->payments()->firstOrFail(), $this->panelActor(), null);
+            $this->refund($devices);
 
             return $service->refresh()->ip_limit;
         };
@@ -274,10 +274,10 @@ final class ExtraDevicesTest extends DatabaseTestCase
         self::assertSame([4, null, 60 * 24], [$waiting->ip_limit, $waiting->next_period_ip_limit, $waiting->duration_hours], "the plan's two at once and the two bought for its term on top, for the whole of it");
         self::assertSame([4, 3, false], [$renewal->refresh()->given_ip_limit, $renewal->ip_limit_was, $renewal->ip_limit_queued]);
 
-        $this->service(PaymentActions::class)->refund($renewal->payments()->firstOrFail(), $this->panelActor(), null);
+        $this->refund($renewal);
         self::assertSame([3, 30 * 24], [$waiting->refresh()->ip_limit, $waiting->duration_hours], 'the renewal refunded: the three it had');
 
-        $this->service(PaymentActions::class)->refund($devices->payments()->firstOrFail(), $this->panelActor(), null);
+        $this->refund($devices);
         self::assertSame(1, $waiting->refresh()->ip_limit, 'and the devices: the plan\'s one');
 
         $other = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_2', ['starts_at' => null, 'expires_at' => null]));
@@ -311,11 +311,11 @@ final class ExtraDevicesTest extends DatabaseTestCase
 
         $queued = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_3', ['expires_at' => now()->addDays(10)]));
         $first = $this->renew($queued, $twoDevices);
-        $second = $this->renew($queued, $this->plan(['ip_limit' => 3], $this->server));
-        self::assertSame([2, 3], [$second->refresh()->ip_limit_was, $queued->next_period_ip_limit], 'the second replaced the limit the first queued');
-        $this->service(PaymentActions::class)->refund($first->payments()->firstOrFail(), $this->panelActor(), null);
-        self::assertSame([3, null], [$queued->refresh()->next_period_ip_limit, $second->refresh()->ip_limit_was], 'the first refunded while the second stands: the second\'s stays, and replaces what the first did');
-        $this->service(PaymentActions::class)->refund($second->payments()->firstOrFail(), $this->panelActor(), null);
+        $second = $this->renew($queued, $this->plan(['ip_limit' => 3], $this->server), replacing: true);
+        self::assertSame([$second->id, null, 3], [$first->refresh()->replaced_by, $second->refresh()->ip_limit_was, $queued->next_period_ip_limit], 'the second replaced the first, its queued limit taken back first');
+        $this->refund($first);
+        self::assertSame([3, null], [$queued->refresh()->next_period_ip_limit, $second->refresh()->ip_limit_was], 'the first refunded, replaced already: the second\'s stays');
+        $this->refund($second);
         self::assertSame([1, null, null], [$queued->refresh()->ip_limit, $queued->next_period_ip_limit, $queued->period_ends_at], 'both refunded: nothing queued');
     }
 

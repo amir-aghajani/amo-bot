@@ -13,6 +13,7 @@ use App\Modules\Settings\Models\Setting;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Emoji\EmojiMap;
 use App\Modules\Telegram\Models\CustomEmoji;
+use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -36,10 +37,18 @@ final class EmojiWriter
 
     public function write(Run $run, ImportedEmoji $emoji): void
     {
+        // Found before the transaction, whose first plain read fixes what its later ones see: the map is read after the lock.
+        $row = Setting::query()->where('bot_id', CurrentBot::id())->where('key', EmojiMap::KEY)->value('id');
         try {
-            $placed = $this->db->transaction(fn(): ProblemReason|bool => $this->place($run, $emoji));
+            $placed = $this->db->transaction(function () use ($run, $emoji, $row): ProblemReason|bool {
+                if ($row !== null) {
+                    Setting::query()->whereKey($row)->lockForUpdate()->first();
+                }
+
+                return $this->place($run, $emoji);
+            });
         } catch (ValidationException $e) {
-            $run->skipped(self::KIND, $emoji->key, ProblemReason::Refused, Run::isolate($emoji->emoji) . ': ' . Run::words($e));
+            $run->skipped(self::KIND, $emoji->key, ProblemReason::Refused, Text::isolated($emoji->emoji) . ': ' . Run::words($e));
 
             return;
         }
@@ -53,14 +62,13 @@ final class EmojiWriter
     }
 
     /**
-     * The emoji placed in the map as it is now (the settings read again): true when added — its picker's entry, its link
-     * and the map's entry together, the map's last —, false when the map has it so already, else why it is left out.
-     * Brought once: an entry is no row of its own, so it is known by its link alone, and the map says what became of it.
+     * The emoji placed in the map as it is now (the settings read again, the map's row held for the write, so an owner's
+     * change meanwhile is kept): true when added — its picker's entry, its link and the map's entry together, the map's
+     * last —, false when the map has it so already, else why it is left out. Brought once: an entry is no row of its own,
+     * so it is known by its link alone, and the map says what became of it.
      */
     private function place(Run $run, ImportedEmoji $emoji): ProblemReason|bool
     {
-        // The map's row held for the write, then read fresh: an owner's change meanwhile is kept.
-        Setting::query()->where('bot_id', CurrentBot::id())->where('key', EmojiMap::KEY)->lockForUpdate()->first();
         $this->settings->refresh();
         $items = $this->map->stored()['items'];
         $mapped = self::mapped($items, $emoji->key);

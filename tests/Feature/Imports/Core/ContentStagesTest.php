@@ -84,7 +84,7 @@ final class ContentStagesTest extends ImportTestCase
         }
         $problem = $this->write([new ImportedTutorial('help:1', 'list', '📚 آموزش‌ها', 'آیفون')])->problems()[0];
         self::assertSame(['tutorials', 'refused'], [$problem['kind'], $problem['reason']]);
-        self::assertStringContainsString('«آیفون»: این فروشگاه ۲۰ دستگاه دارد', (string) $problem['detail']);
+        self::assertStringContainsString('«آیفون»: این فروشگاه به سقف ۲۰ دستگاه رسیده است', (string) $problem['detail']);
 
         TutorialPlatform::query()->latest('id')->firstOrFail()->delete();
         $this->write([new ImportedTutorial('help:1', 'list', '📚 آموزش‌ها', 'آیفون')]);

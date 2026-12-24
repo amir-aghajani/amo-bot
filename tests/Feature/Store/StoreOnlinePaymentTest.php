@@ -22,6 +22,7 @@ use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Exceptions\CheckoutRefusedException;
 use App\Modules\Store\Models\Website;
+use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Store\Services\CustomerOnlinePayments;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
@@ -29,6 +30,7 @@ use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeCubePay;
+use Tests\Support\Pixel;
 
 /**
  * An online gateway (CubePay) on the website: the checkout answers its page (`link`) — the exact sum it asks, until when,
@@ -40,9 +42,6 @@ use Tests\Support\FakeCubePay;
  */
 final class StoreOnlinePaymentTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a receipt by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private FakeCubePay $cubePay;
     private Website $website;
     private User $customer;
@@ -79,12 +78,12 @@ final class StoreOnlinePaymentTest extends HttpTestCase
     public function testATopUpAndAPurchaseAnswerTheGatewaysPageAndTheExactSumItAsks(): void
     {
         $methods = $this->decode($this->get($this->storeApi($this->website, '/payment-methods?for=wallet_topup')))['methods'];
-        self::assertSame([['id' => $this->online->id, 'label' => 'پرداخت آنلاین', 'kind' => 'online', 'min_amount' => null, 'max_amount' => null]], $methods);
+        self::assertSame([['id' => $this->online->id, 'label' => 'پرداخت آنلاین', 'kind' => 'online', 'min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null]], $methods);
 
         $topUp = $this->checkout($this->placeTopUp($this->website, 50000, $this->online));
         $payment = Payment::query()->sole();
         self::assertSame(['link', null], [$topUp['outcome'], $topUp['transfer']]);
-        self::assertSame(['payment_id' => $payment->id, 'url' => $payment->link, 'amount' => '50037.00', 'amount_rial' => '500370', 'fee' => null, 'card' => null], array_diff_key($topUp['link'], ['expires_at' => true]));
+        self::assertSame(['payment_id' => $payment->id, 'url' => $payment->link, 'amount' => '50037.00', 'amount_rial' => '500370', 'fee' => null, 'card' => null, 'currency' => null, 'currency_amount' => null], array_diff_key($topUp['link'], ['expires_at' => true]), 'a gateway asked in Toman: no other currency');
         self::assertStringStartsWith('https://cubevps.ir/', $topUp['link']['url']);
         self::assertStringEndsWith('+00:00', (string) $topUp['link']['expires_at'], 'in UTC, as every moment of the API');
         self::assertTrue(Carbon::parse($topUp['link']['expires_at'])->between(now()->addMinutes(29), now()->addMinutes(31)), 'until the page closes');
@@ -197,10 +196,26 @@ final class StoreOnlinePaymentTest extends HttpTestCase
 
         $check = $this->decode($this->check($link['payment_id']))['check'];
 
-        self::assertSame(['paid', 'cancelled', 'paid', PaymentService::NOTE_TO_WALLET], [$check['state'], $check['order']['status'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['note']]);
+        self::assertSame(['paid', 'cancelled', 'paid', OrderPresenter::LATE_TO_WALLET], [$check['state'], $check['order']['status'], $check['order']['payments'][0]['status'], $check['order']['payments'][0]['note']]);
         self::assertSame('120000.00', $this->customer->refresh()->balance());
         $notices = $this->decode($this->get($this->storeApi($this->website, '/notifications')))['notifications'];
         self::assertSame(['payment_credited'], array_column($notices, 'type'));
+    }
+
+    /** The gateway's own word for less than was asked delivers nothing, however it comes: the payment is support's. */
+    public function testACallbackForLessThanWasAskedDeliversNothing(): void
+    {
+        $link = $this->checkout($this->placeOrder($this->website, $this->plan, $this->server, $this->online))['link'];
+        $order = $this->cubePay->onlyOrder();
+        $this->cubePay->orders[$order]['price'] -= 1000;
+        $this->cubePay->pay($order);
+        $payment = Payment::query()->findOrFail($link['payment_id']);
+
+        $callback = $this->send('POST', (string) parse_url($this->service(OnlineInvoices::class)->callbackUrl($payment), PHP_URL_PATH), ['success' => true, 'status' => 'paid']);
+
+        self::assertSame(['paid' => false], $this->decode($callback));
+        $this->assertHeldUnder(PaymentService::NOTE_HELD, $payment);
+        self::assertSame([OrderStatus::Pending, null, '0.00'], [$payment->order->status, $payment->order->subscription_id, $this->customer->balance()]);
     }
 
     public function testOnlyTheCustomersOwnOnlinePaymentIsChecked(): void
@@ -219,7 +234,7 @@ final class StoreOnlinePaymentTest extends HttpTestCase
     {
         $link = $this->checkout($this->placeOrder($this->website, $this->plan, $this->server, $this->online))['link'];
 
-        $upload = $this->upload($this->storeApi($this->website, "/payments/{$link['payment_id']}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
+        $upload = $this->upload($this->storeApi($this->website, "/payments/{$link['payment_id']}/receipt"), 'file', 'receipt.png', Pixel::PNG);
 
         $this->assertRefusedUnder('status', 'رسید فقط برای پرداخت کارت به کارت فرستاده می‌شود.', $upload);
         self::assertSame([PaymentStatus::Pending, null], [Payment::query()->sole()->status, Payment::query()->sole()->receipt_path]);
@@ -306,11 +321,15 @@ final class StoreOnlinePaymentTest extends HttpTestCase
         $link = $this->checkout($this->placeTopUp($this->website, 50000, $this->online))['link'];
         $this->cubePay->pay($this->cubePay->onlyOrder());
 
-        $url = $this->service(OnlineInvoices::class)->callbackUrl(Payment::query()->findOrFail($link['payment_id']));
-        $callback = $this->send('POST', (string) parse_url($url, PHP_URL_PATH));
+        $path = (string) parse_url($this->service(OnlineInvoices::class)->callbackUrl(Payment::query()->findOrFail($link['payment_id'])), PHP_URL_PATH);
+        $forged = $this->send('POST', substr($path, 0, -1) . (str_ends_with($path, '0') ? '1' : '0'), ['success' => true, 'status' => 'paid']);
+        self::assertSame([404, '0.00'], [$forged->getStatusCode(), $customer->balance()], 'an address with another secret is no callback, whatever it says');
 
-        self::assertSame([200, ['paid' => true]], [$callback->getStatusCode(), $this->decode($callback)]);
-        self::assertSame('50000.00', $customer->refresh()->balance(), 'the order the top-up was, not the few Toman the gateway added');
+        foreach (['called' => 'POST', 'called again' => 'POST', "and the customer's own return" => 'GET'] as $case => $method) {
+            $callback = $this->send($method, $path);
+            self::assertSame([200, ['paid' => true]], [$callback->getStatusCode(), $this->decode($callback)], $case);
+            self::assertSame('50000.00', $customer->refresh()->balance(), "{$case}: the order the top-up was, once, not the few Toman the gateway added");
+        }
         $notices = $this->decode($this->get($this->storeApi($this->website, '/notifications')))['notifications'];
         self::assertSame(['payment_settled'], array_column($notices, 'type'));
         self::assertSame(['type' => 'order', 'id' => Order::query()->sole()->id], $notices[0]['subject']);

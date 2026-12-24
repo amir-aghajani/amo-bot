@@ -35,10 +35,10 @@ final class RemnawaveDriver implements PanelDriver
      * An API token: a JWT signed with HS256 — its header and its claims base64url JSON (both start `eyJ`), then the
      * 32-byte signature in base64url (43 characters) —, shown once when it is made.
      */
-    private const TOKEN_PATTERN = '/^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/';
+    private const TOKEN_PATTERN = '/^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}\z/';
 
     /** A portal's key as it is sent: printable ASCII, words apart by one space (TinyAuth's «Basic …»), at most 512. */
-    private const GATE_PATTERN = '/^(?=.{1,512}$)[!-~]+(?: [!-~]+)*$/';
+    private const GATE_PATTERN = '/^(?=.{1,512}\z)[!-~]+(?: [!-~]+)*\z/';
 
     public function key(): string
     {
@@ -56,7 +56,7 @@ final class RemnawaveDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "آدرس دامنه پنل، همان که داشبورد \u{2068}Remnawave\u{2069} با آن باز می‌شود، بدون مسیر صفحه‌ها؛ بهتر است آدرس \u{2068}https\u{2069} ریورس‌پراکسی پنل باشد.",
                     placeholder: 'https://panel.example.com',
-                    pages: '#/(api|auth|dashboard)(/|$)#i',
+                    pages: '#/(api|auth|dashboard)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ مسیرهایی مثل \u{2068}/dashboard\u{2069}، \u{2068}/auth\u{2069} یا \u{2068}/api\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -88,9 +88,9 @@ final class RemnawaveDriver implements PanelDriver
                 ),
             ]),
             notes: [
-                'نسخه 2.1 و بالاتر پشتیبانی می‌شود، نسخه‌های 3 هم.',
+                'نسخه 2.1 و بالاتر پشتیبانی می‌شود، از جمله نسخه‌های 3.',
                 "توکن \u{2068}API\u{2069} را در «\u{2068}Remnawave Settings\u{2069} ← \u{2068}API Tokens\u{2069}» پنل بسازید، با دسترسی‌های \u{2068}users:*\u{2069}، \u{2068}internal-squads:read\u{2069}، \u{2068}subscriptions:read\u{2069} (برای تحویل کانفیگ) و \u{2068}system:read\u{2069} (دسترسی * هم کار می‌کند، ولی همه پنل را باز می‌کند)؛ ورود با نام کاربری و رمز ندارد. هر توکن تاریخ انقضا دارد: پیش از آن، توکن تازه‌ای بسازید و اینجا عوض کنید.",
-                "\u{2068}Remnawave\u{2069} فقط به درخواستی جواب می‌دهد که از ریورس‌پراکسی \u{2068}HTTPS\u{2069} گذشته باشد؛ آدرس \u{2068}https\u{2069} دامنه پنل را بدهید. آدرس \u{2068}http\u{2069} پورت خود پنل فقط وقتی کار می‌کند که پنل روی همین سرور یا شبکه خصوصی آن باشد (فروشگاه هدرهای پراکسی را آن وقت خودش می‌فرستد)؛ از اینترنت، توکن و اطلاعات مشتری‌ها بی‌رمز فرستاده می‌شد.",
+                "\u{2068}Remnawave\u{2069} فقط به درخواستی جواب می‌دهد که از ریورس‌پراکسی \u{2068}HTTPS\u{2069} گذشته باشد؛ آدرس \u{2068}https\u{2069} دامنه پنل را بدهید. آدرس \u{2068}http\u{2069} پورت خود پنل فقط وقتی کار می‌کند که پنل روی همین سرور یا شبکه خصوصی آن باشد (در این حالت فروشگاه هدرهای پراکسی را خودش می‌فرستد)؛ از راه اینترنت، توکن و اطلاعات مشتری‌ها رمزنگاری‌نشده می‌رفت.",
                 "اگر جلوی پنل دروازه ورود \u{2068}Caddy\u{2069} یا \u{2068}TinyAuth\u{2069} است، کلید \u{2068}API\u{2069} همان دروازه را در «کلید دروازه» بدهید و آدرس را بدون مسیر مخفی صفحه ورود وارد کنید.",
                 'اینباندهای این سرور اسکوادهای داخلی پنل هستند؛ اسکوادی که اینباند ندارد خاموش دیده می‌شود.',
                 "\u{2068}Remnawave\u{2069} زمان از اولین اتصال ندارد: زمان سرویس از لحظه فروش شروع می‌شود.",
@@ -108,7 +108,7 @@ final class RemnawaveDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 36, characters: 'A-Za-z0-9_-'), configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 36, characters: 'A-Za-z0-9_-'), configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

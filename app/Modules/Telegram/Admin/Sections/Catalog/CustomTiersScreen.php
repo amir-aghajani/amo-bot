@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\Forms\TierPrices;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
@@ -11,28 +13,28 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Input;
 use App\Support\Persian;
 
 /**
  * One quantity's price tiers of «سرویس دلخواه» (the settings card's «قیمت هر گیگابایت» / «قیمت هر روز» rows): each
  * tier from how many units up and its price a unit — every unit at the rate of the tier the quantity falls into. A tier
  * added (one with the same start replaced), every tier typed anew a line each, or one taken off, asked first; each change
- * saved through the bot settings' route at once, the panel's checks answering it.
+ * saved through the bot settings' route at once, the panel's checks answering it. The prices are in the builder's «ارز
+ * قیمت» (`custom_currency`): Toman whole, or another currency at its decimals — kept as decimal text, never rounded.
  *
  * Actions: `add` (quantity: asks), `all` (quantity: asks), `del` (quantity, from: asks), `gone` (quantity, from).
  */
 final class CustomTiersScreen extends BaseScreen
 {
     public const ID = 'cst';
-
-    /** The most tiers a list holds (TierPrices::MOST). */
-    private const MOST = 10;
 
     public function __construct(private readonly BotSettingsScreen $settings) {}
 
@@ -45,18 +47,21 @@ final class CustomTiersScreen extends BaseScreen
     {
         $quantity = self::quantity($args);
         $words = CustomPricing::QUANTITIES[$quantity];
-        $tiers = CustomPricing::tiers(BotGroupSource::settings($admin), $quantity);
+        $settings = BotGroupSource::settings($admin);
+        $currency = CustomPricing::currency($settings);
+        $tiers = CustomPricing::tiers($settings, $quantity);
         $view = View::make($words['title'] . ': ' . $words['unitPrice'], ...CatalogFmt::under(Fmt::bare(CustomServicesScreen::TITLE)))
             ->total(count($tiers), 'پله')
-            ->lines(...CustomPricing::tierLines($tiers, $quantity));
-        if (count($tiers) < self::MOST) {
+            ->lines(...CustomPricing::tierLines($tiers, $quantity, $currency));
+        if (count($tiers) < TierPrices::MOST) {
             $view->row(Button::to(Words::add('پله'), self::ID, 'add', $quantity)->success());
         }
         $view->row(Button::to(Words::edit('همه پله‌ها با هم'), self::ID, 'all', $quantity));
         foreach ($tiers as $tier) {
             $view->row(Button::to(Words::DELETE . ' پله از ' . Persian::number($tier['from']) . ' ' . $words['unit'], self::ID, 'del', $quantity, $tier['from'])->danger());
         }
-        $view->help(Fmt::e($words['about'] . " هر پله: از چند {$words['unit']} به بالا، هر {$words['unit']} چند تومان. همه {$words['unit']}‌ها با قیمت پله‌ای حساب می‌شوند که عدد مشتری در آن است؛ حداکثر " . Persian::number(self::MOST) . ' پله.'));
+        $view->help(Fmt::e($words['about'] . " هر پله: از چند {$words['unit']} به بالا، هر {$words['unit']} چند " . $currency->title() . ". همه {$words['unit']}‌ها با قیمت پله‌ای حساب می‌شوند که عدد مشتری در آن است؛ حداکثر " . Persian::number(TierPrices::MOST) . ' پله.'
+            . ($currency->isBase() ? '' : ' قیمت‌ها به ' . $currency->title() . '، ارز قیمت سرویس دلخواه، است و قیمت سرویس ساخته‌شده با «نرخ فعلی» آن به تومان حساب می‌شود.')));
 
         return CustomServicesScreen::backTo($view, CustomServicesScreen::opener($admin, self::ID, $args[1] ?? null));
     }
@@ -67,20 +72,23 @@ final class CustomTiersScreen extends BaseScreen
         $unit = CustomPricing::QUANTITIES[$quantity]['unit'];
         switch ($action) {
             case 'add':
-                return $admin->ask((new Prompt('پله تازه', self::ID, 'add', [$quantity], Fmt::e("دو عدد بنویسید: از چند {$unit} به بالا، و قیمت هر {$unit} به تومان. پله‌ای با همان شروع، جایگزین می‌شود."), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $quantity)))
-                    ->example('۵۰ ۲۵۰۰'));
+                $currency = CustomPricing::currency(BotGroupSource::settings($admin));
+
+                return $admin->ask((new Prompt('پله تازه', self::ID, 'add', [$quantity, $currency->value], Fmt::e("دو عدد بنویسید: از چند {$unit} به بالا، و قیمت هر {$unit} " . Currencies::howTyped($currency) . '. اگر پله‌ای با همین شروع باشد، پله تازه جای آن را می‌گیرد.'), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $quantity)))
+                    ->example($currency->isBase() ? '۵۰ ۲۵۰۰' : '50 ' . Currencies::example($currency)));
             case 'all':
                 $settings = BotGroupSource::settings($admin);
-                $current = implode("\n", array_map(static fn(array $tier): string => $tier['from'] . ' ' . $tier['price'], CustomPricing::tiers($settings, $quantity)));
+                $currency = CustomPricing::currency($settings);
+                $current = implode("\n", array_map(static fn(array $tier): string => $tier['from'] . ' ' . Currencies::typedBack($tier['price'], $currency), CustomPricing::tiers($settings, $quantity)));
 
                 return $admin->ask((new Prompt(
                     'همه پله‌ها',
                     self::ID,
                     'all',
-                    [$quantity],
-                    Fmt::e("هر پله در یک خط: از چند {$unit}، و قیمت هر {$unit} به تومان. همه پله‌های فعلی جای خود را به این‌ها می‌دهند."),
+                    [$quantity, $currency->value],
+                    Fmt::e("هر پله در یک خط: از چند {$unit}، و قیمت هر {$unit} " . Currencies::howTyped($currency) . '. همه پله‌های فعلی جای خود را به این‌ها می‌دهند.'),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $quantity),
-                ))->current($current === '' ? null : $current)->example("۱ ۳۰۰۰\n۵۰ ۲۵۰۰")->limits('حداکثر ' . Persian::number(self::MOST) . ' پله'));
+                ))->current($current === '' ? null : $current)->example($currency->isBase() ? "۱ ۳۰۰۰\n۵۰ ۲۵۰۰" : '1 ' . Currencies::example($currency) . "\n50 " . Currencies::example($currency))->limits('حداکثر ' . Persian::number(TierPrices::MOST) . ' پله'));
             case 'del':
                 $from = self::id($args, 1);
 
@@ -88,7 +96,7 @@ final class CustomTiersScreen extends BaseScreen
                     'این پله حذف شود؟',
                     Button::to(Words::yes('حذف شود', CatalogFmt::emoji(Words::DELETE)), self::ID, 'gone', $quantity, $from),
                     Button::to(Words::CANCEL, self::ID, Nav::SHOW, $quantity),
-                    Fmt::e('پله «از ' . Persian::number($from) . " {$unit}» از پله‌های قیمت برداشته می‌شود و قیمت سرویس‌های تازه بی آن حساب می‌شود."),
+                    Fmt::e('پله «از ' . Persian::number($from) . " {$unit}» از پله‌های قیمت برداشته می‌شود و قیمت سرویس‌های تازه بدون آن حساب می‌شود."),
                     danger: true,
                 );
             case 'gone':
@@ -113,20 +121,29 @@ final class CustomTiersScreen extends BaseScreen
     {
         $quantity = self::quantity($args);
         $settings = BotGroupSource::settings($admin);
+        $currency = CustomPricing::currency($settings);
+        // Asked in a currency (the question's second argument): an answer after the tiers' currency changed is read in
+        // no other — a number typed in Toman never kept as Tether.
+        $asked = isset($args[1]) ? Currency::tryFrom($args[1]) : null;
+        if ($asked !== null && $asked !== $currency) {
+            $admin->alert('ارز قیمت سرویس دلخواه همین حالا ' . $currency->title() . ' شد و پاسخ به ' . $asked->title() . ' ذخیره نشد؛ پله را دوباره، به ' . $currency->title() . '، بنویسید.');
+
+            return $this->show($admin, [$quantity]);
+        }
         if ($action === 'add') {
-            $tier = self::tier($answer->latin());
+            $tier = self::tier($answer->text(), $currency);
             $tiers = array_values(array_filter(CustomPricing::tiers($settings, $quantity), static fn(array $kept): bool => $kept['from'] !== $tier['from']));
             $this->save($admin, $settings, $quantity, [...$tiers, $tier]);
             $admin->notice('✅ پله ذخیره شد');
         } elseif ($action === 'all') {
             $tiers = [];
-            foreach (preg_split('/\R/u', $answer->latin()) ?: [] as $line) {
+            foreach (preg_split('/\R/u', $answer->text()) ?: [] as $line) {
                 if (trim($line) !== '') {
-                    $tiers[] = self::tier($line);
+                    $tiers[] = self::tier($line, $currency);
                 }
             }
             $this->save($admin, $settings, $quantity, $tiers);
-            $admin->notice('✅ پله‌ها ذخیره شد');
+            $admin->notice('✅ پله‌ها ذخیره شدند');
         }
 
         return $this->show($admin, [$quantity]);
@@ -144,32 +161,36 @@ final class CustomTiersScreen extends BaseScreen
     }
 
     /**
-     * The quantity's tiers saved, the group's other fields as they are.
+     * The quantity's tiers saved, the group's other fields as they are — every price as kept, never rounded.
      *
      * @param array<string, mixed> $settings
-     * @param list<array{from: int, price: int}> $tiers
+     * @param list<array{from: int, price: string}> $tiers
      */
     private function save(Admin $admin, array $settings, string $quantity, array $tiers): void
     {
         usort($tiers, static fn(array $a, array $b): int => $a['from'] <=> $b['from']);
-        $sent = array_map(static fn(array $tier): array => ['from' => $tier['from'], 'price' => (string) $tier['price']], $tiers);
+        $sent = array_map(static fn(array $tier): array => ['from' => $tier['from'], 'price' => $tier['price']], $tiers);
         (new BotGroupSource('custom_services', $this->settings))->save($admin, $settings, "custom_{$quantity}_tiers", $sent);
     }
 
     /**
-     * A tier typed: its start and its price, two whole numbers.
+     * A tier typed: its start, a whole number, then its price a unit in the tiers' currency (`$currency`) — whole Toman
+     * («۲۵ هزار تومان» too), or another currency at most its decimals —, whatever words stand between («از ۵۰: ۲٬۵۰۰»). A
+     * number that is not one («۱٬۵»), or a word after the price that is not its currency's, is refused.
      *
-     * @return array{from: int, price: int}
+     * @return array{from: int, price: string}
+     * @throws ApiRefusal
      */
-    private static function tier(string $line): array
+    private static function tier(string $line, Currency $currency): array
     {
-        preg_match_all('/\d{1,3}(?:[,٬]\d{3})+(?!\d)|\d+/u', $line, $numbers);
-        $numbers = array_map(static fn(string $number): int => (int) str_replace([',', '٬'], '', $number), $numbers[0]);
-        if (count($numbers) !== 2) {
-            throw new ApiRefusal(422, 'هر پله دو عدد است: شروعش و قیمت هر واحد؛ مثل «۵۰ ۲۵۰۰».');
+        $typed = preg_match('/^[^0-9]*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![.,]?[0-9])[^0-9]*(.*)$/uD', Input::numberOf($line), $match) === 1;
+        $from = $typed ? Input::wholeOf($match[1]) : null;
+        $price = $typed ? Currencies::price($match[2], $currency) : null;
+        if ($from === null || $price === null) {
+            throw new ApiRefusal(422, 'هر پله دو عدد است: شروعش و قیمت هر واحد ' . Currencies::howTyped($currency) . '؛ مثل «' . ($currency->isBase() ? '۵۰ ۲۵۰۰' : '50 ' . Currencies::example($currency)) . '».');
         }
 
-        return ['from' => $numbers[0], 'price' => $numbers[1]];
+        return ['from' => $from, 'price' => $price];
     }
 
     /** @param list<string> $args */

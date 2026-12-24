@@ -264,15 +264,6 @@ final class OwnerOnlyConfigTest extends HttpTestCase
         return $owner;
     }
 
-    /** `$telegramId` becomes the owner in the main bot, as opening the panel's one-time link makes it. */
-    private function linkOwner(int $telegramId): void
-    {
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link();
-        self::assertNotNull($link);
-        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), $telegramId));
-    }
-
     /** The panels' API as `$user`'s seat in the main bot's management asks it (AdminSeats::of(), PanelBridge). */
     private function bridgeOf(User $user): PanelBridge
     {

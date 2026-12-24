@@ -15,7 +15,7 @@ import { useAppActive } from '@/apps/app/telegram/active'
 import { result } from '@/apps/app/telegram/haptics'
 import { Button } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import { ApiError } from '@/lib/api'
 import type { OrderStatus, StoreCheckout, StoreOrder, StoreOrderResponse } from '@/lib/api-types'
 
@@ -37,10 +37,11 @@ const CLOSELY_FOR = 15 * 60_000
 /**
  * How often the order is read again: often while a gateway or a delivery is awaited — or, `closely`, a card transfer the
  * shop confirms by itself (the bank's SMS, usually within a minute) —, now and then while support has it (a receipt, a
- * payment held), never once it ended.
+ * payment held) or a gift of an order delivered is on its way, never once it ended.
  */
 function watchEvery(order: StoreOrder | undefined, closely: boolean): number | false {
-  if (order === undefined || ENDED.includes(order.status)) return false
+  if (order === undefined) return false
+  if (ENDED.includes(order.status)) return order.status === 'fulfilled' && order.gifts.some((gift) => gift.status === 'due') ? 20_000 : false
   if (order.status === 'paid' || order.status === 'processing') return 3_000
   const payment = order.payments[0]
   if (payment?.method.kind === 'online' && payment.status === 'pending' && !payment.held) return 5_000
@@ -66,8 +67,7 @@ export default function PayScreen() {
     initialDataUpdatedAt: 0,
     refetchInterval: (current) => (active ? watchEvery(current.state.data?.order, auto && Date.now() - opened < CLOSELY_FOR) : false),
   })
-  const order = query.data?.order
-  useEndNews(order?.status)
+  useEndNews(query.data?.order.status)
 
   if (!known || (query.error instanceof ApiError && query.error.status === 404)) {
     return (
@@ -76,14 +76,17 @@ export default function PayScreen() {
       </Screen>
     )
   }
-  if (order === undefined) {
+  if (query.data === undefined) {
     return (
       <Screen back="/" title="پرداخت">
-        {query.isError ? <ErrorView error={query.error} retry={() => void query.refetch()} /> : <LoadingBlocks count={3} />}
+        <FirstRead of={query}>
+          <LoadingBlocks count={3} />
+        </FirstRead>
       </Screen>
     )
   }
 
+  const { order } = query.data
   return (
     <Screen back={order.type === 'wallet_topup' ? '/wallet' : order.subscription !== null ? '/services' : '/'} title={`سفارش ${orderNumber(order.id)}`} subtitle={orderSubject(order)}>
       <Payment order={order} remembered={remembered} />
@@ -102,6 +105,9 @@ function useEndNews(status: OrderStatus | undefined): void {
     void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
     void queryClient.invalidateQueries({ queryKey: keys.wallet })
     void queryClient.invalidateQueries({ queryKey: keys.me })
+    void queryClient.invalidateQueries({ queryKey: keys.ownCodes })
+    // Bought once, neither a first purchase's price nor its gifts are theirs any more.
+    void queryClient.invalidateQueries({ queryKey: keys.plans })
   }, [status])
 }
 

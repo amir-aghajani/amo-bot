@@ -24,8 +24,8 @@ use App\Support\Persian;
  * The shop-wide settings of a bot of MirzaBot's line — MirzaBot's and Faoxima's keep them under the same names (Config) —
  * that the shop has a home for, each group of the shop's own at a place of its own (PLACES): the reminders, the removal
  * of ended services, the free tests' allowance, the renewal method and the clients' names (when every panel agrees: the
- * shop has one for all), the custom service, the extras' switch and prices, the referral program, the nightly draw, the support
- * contact, the phone rule and the newcomers' reports. What gives money or access comes switched off — a referral's
+ * shop has one for all), the custom service, the extras' switch and prices, the referral program, the nightly draw, the
+ * support contact, the phone rule and the newcomers' reports. What gives money or access comes switched off — a referral's
  * commission, a draw's prize, a free test, a built service, the phone rule, the removal of ended services, the traffic
  * reminder — its numbers brought for the owner to switch it on (warnings()); a feature the owner runs already is theirs
  * (ImportedSettings::$guard). A figure past the shop's bounds comes at the nearest one on the safe side (the fewer tests,
@@ -49,22 +49,19 @@ final class ShopSettings
     private const TESTS_MOST = 100;
     private const RATE_MOST = 100;
 
-    /** Configs sold by hand («فروش دستی»): no panel behind them. */
-    private const MANUAL = 'Manualsale';
-
     /** The audience a panel's custom service is read for: the bot's customers (`f`), not its agents' levels. */
     private const CUSTOMERS = 'f';
 
     /** The column of the wheel's prize, its name as the bots spell it: a tatweel (U+0640) between «wheel» and «luck». */
-    private const WHEEL_PRIZE = "wheel\u{0640}luck_price";
+    public const WHEEL_PRIZE = "wheel\u{0640}luck_price";
 
     /** The wheel's switch Faoxima and an older MirzaBot keep, «0» for off (MirzaBot dropped it for its keyboard's button). */
-    private const WHEEL_SWITCH = "wheel\u{0640}luck";
+    public const WHEEL_SWITCH = "wheel\u{0640}luck";
 
     /**
-     * How a panel's renewal (`Methodextend`) adds its package, as the shop's method and — for «تمدید پلن فعلی» — whether
+     * How a panel's renewal (`Methodextend`) adds its package, as the shop's method and — for «افزایش روز و حجم» — whether
      * the traffic left carries over: MirzaBot's keys since 0.9.x and the labels it and Faoxima kept before (Persian and
-     * English). Resetting both at once has no match here: it renews as «تمدید پلن فعلی», the new period starting when the
+     * English). Resetting both at once has no match here: it renews as «افزایش روز و حجم», the new period starting when the
      * current one ends (Faoxima's «رزرو اشتراک» too).
      */
     private const RENEWALS = [
@@ -173,35 +170,31 @@ final class ShopSettings
     /** @var list<string> What the records left out for being past the shop's bounds (OUTSIDE), as they were read */
     private array $outside = [];
 
-    private Panels|FaoximaPanels|null $linePanels = null;
+    /** @var array<string, array<string, ?string>> The panels with clients, by name, in the bot's order */
+    private readonly array $panels;
 
     /**
-     * @param array<string, array<string, ?string>> $panels The panels with clients, by name, in the order staged
      * @param array<string, ?string> $affiliates The referral program's one row
      * @param array<array-key, mixed> $cron Which of the bot's scheduled jobs ran (`cron_status`)
      */
     private function __construct(
         private readonly Staged $staged,
         private readonly Config $config,
-        private readonly array $panels,
+        private readonly Panels|FaoximaPanels $linePanels,
         private readonly array $affiliates,
         private readonly array $cron,
         private readonly bool $faoxima,
-    ) {}
+    ) {
+        $this->panels = $linePanels->rows();
+    }
 
     /** The staged copy's settings, as the bot `$bot` (MIRZABOT, FAOXIMA) reads them. */
     public static function of(Staged $staged, string $bot = self::MIRZABOT): self
     {
         $config = Config::of($staged);
-        $panels = [];
-        foreach ($staged->all('marzban_panel') as $row) {
-            $name = Cell::text($row['name_panel'] ?? null);
-            if ($name !== null && !isset($panels[$name]) && trim((string) ($row['type'] ?? '')) !== self::MANUAL) {
-                $panels[$name] = $row;
-            }
-        }
+        $faoxima = $bot === self::FAOXIMA;
 
-        return new self($staged, $config, $panels, $staged->all('affiliates')[0] ?? [], $config->json(Config::SETTING, 'cron_status') ?? [], $bot === self::FAOXIMA);
+        return new self($staged, $config, $faoxima ? FaoximaPanels::of($staged) : Panels::of($staged), $staged->all('affiliates')[0] ?? [], $config->json(Config::SETTING, 'cron_status'), $faoxima);
     }
 
     /**
@@ -237,9 +230,9 @@ final class ShopSettings
     {
         $none = array_values(array_filter([
             $this->config->is(Config::SETTING, 'roll_Status', 'rolleon') ? 'پذیرش قوانین پیش از استفاده' : null,
-            $this->config->is(Config::SETTING, 'verifystart', 'onverify') ? 'تایید حساب مشتری‌های تازه با مدیر' : null,
+            $this->config->is(Config::SETTING, 'verifystart', 'onverify') ? 'لزوم تایید حساب مشتری‌های تازه از طرف مدیر' : null,
             $this->config->is(Config::SETTING, 'bulkbuy', 'onbulk') ? 'خرید عمده' : null,
-            array_filter($this->panels, static fn(array $row): bool => trim((string) ($row['changeloc'] ?? '')) === 'onchangeloc') !== [] ? 'تغییر لوکیشن سرویس با مشتری' : null,
+            array_filter($this->panels, static fn(array $row): bool => trim((string) ($row['changeloc'] ?? '')) === 'onchangeloc') !== [] ? 'تغییر لوکیشن سرویس به دست خود مشتری' : null,
             $this->config->is(Config::SETTING, 'Debtsettlement', '1') ? 'تسویه بدهی' : null,
             $this->config->is(Config::SETTING, 'NotUser', 'onnotuser') ? 'جستجوی سرویس با نام کاربری (اینجا «افزودن سرویس با لینک» هست)' : null,
             self::flag($this->cron['on_hold'] ?? null) === true ? 'یادآوری سرویس وصل‌نشده' : null,
@@ -277,15 +270,15 @@ final class ShopSettings
             isset($records['referral']) ? $this->referralItem($records['referral']) : null,
             isset($records['lottery']) ? $this->lotteryItem($records['lottery']) : null,
         ]));
-        $closed = array_keys(array_filter($this->panels, static fn(array $row): bool => trim((string) ($row['status_extend'] ?? '')) === 'off_extend'));
+        $closed = $this->linePanels->closedToRenewals();
 
         return array_values(array_filter([
             $off !== [] ? sprintf(self::OFF, implode('؛ ', $off)) : null,
             $this->outside !== [] ? sprintf(self::OUTSIDE, implode('؛ ', $this->outside)) : null,
             isset($records['phone']) ? sprintf(self::PHONE, $records['phone']->values['bot.phone_iran_only'] === true ? self::IRAN_ONLY : '') : null,
-            isset($records['reminders']->values['reminders.traffic']) && $this->trafficReminded() ? sprintf(self::TRAFFIC_REMINDER, Persian::digits((string) $this->volumeWarn())) : null,
+            isset($records['reminders']->values['reminders.traffic']) && $this->trafficReminded() ? sprintf(self::TRAFFIC_REMINDER, Persian::digits($this->volumeWarn())) : null,
             $this->split(self::RENEWAL_SPLIT, $this->renewals(), self::renewalLabel(...)),
-            $closed !== [] ? sprintf(self::RENEWAL_CLOSED, Notes::names(array_map(strval(...), $closed))) : null,
+            $closed !== [] ? sprintf(self::RENEWAL_CLOSED, Notes::names($closed)) : null,
             $this->split(self::NAMES_SPLIT, $this->names(), self::nameLabel(...)),
             $this->customSplit(),
             ...$this->extraSplits(),
@@ -323,10 +316,10 @@ final class ShopSettings
 
     /**
      * The reminders: a service ending (`cron_status.day`, so many days before: `daywarn`, never at 0, at most the shop's
-     * most) — the bot kept whether it had reminded each service (`invoice.notifctions`), which the services' stage is to
-     * carry, or the first run reminds those again — and its traffic running low (`cron_status.volume`), which comes
-     * switched off: the bot reminded at so many GB left (`volumewarn`), and the shop's percent of it used would remind
-     * every imported service past it at once.
+     * most) — those the bot had reminded already (`invoice.notifctions`) come marked with their services, so none is
+     * reminded twice — and its traffic running low (`cron_status.volume`), which comes switched off: the bot
+     * reminded at so many GB left (`volumewarn`), and the shop's percent of it used would remind every imported service
+     * past it at once.
      */
     private function reminders(): ?ImportedSettings
     {
@@ -443,7 +436,9 @@ final class ShopSettings
 
             return null;
         }
+        // Its tiers are Toman: so is the builder's «ارز قیمت» they are written in.
         $values = [
+            'custom.currency' => 'IRT',
             'custom.traffic_tiers' => [['from' => 1, 'price' => $gb]],
             'custom.traffic_min' => $within($leastGb, Package::MAX_GB),
             'custom.traffic_max' => $within($mostGb, Package::MAX_GB),
@@ -452,6 +447,7 @@ final class ShopSettings
             'custom.days_max' => $within($mostDays, Package::MAX_DAYS),
         ];
         $sources = [
+            'custom.currency' => 'pricecustomvolume',
             'custom.traffic_tiers' => 'pricecustomvolume',
             'custom.traffic_min' => 'mainvolume',
             'custom.traffic_max' => 'maxvolume',
@@ -477,15 +473,16 @@ final class ShopSettings
         $traffic = $this->config->get(Config::SHOP, 'statusextra');
         $days = $this->config->get(Config::SHOP, 'statustimeextra');
         $known = $this->faoxima
-            ? $traffic !== null || $days !== null || array_filter($this->panels, static fn(array $row): bool => array_intersect(['extravolume', 'timeextra'], array_keys(self::json($row['shop_features'] ?? null))) !== []) !== []
+            ? $traffic !== null || $days !== null || array_filter($this->panels, static fn(array $row): bool => array_intersect(['extravolume', 'timeextra'], array_keys(Cell::json($row['shop_features'] ?? null))) !== []) !== []
             : $this->config->any();
         if (!$known) {
             return null;
         }
-        $values = ['extras.enabled' => $this->linePanels()->panels() === [] && ($this->faoxima ? $traffic === 'onextra' || $days === 'ontimeextraa' : ($traffic ?? 'offextra') !== 'offextra' || ($days ?? 'ontimeextraa') !== 'offtimeextraa')];
+        $values = ['extras.enabled' => $this->panels === [] && ($this->faoxima ? $traffic === 'onextra' || $days === 'ontimeextraa' : ($traffic ?? 'offextra') !== 'offextra' || ($days ?? 'ontimeextraa') !== 'offtimeextraa')];
         $sources = ['extras.enabled' => 'statusextra'];
+        $toman = null;
         foreach (self::EXTRAS as $kind => [$key, $column]) {
-            $prices = $this->extraPrices($kind);
+            $prices = $this->linePanels->extraWays($kind, $this->config);
             $values['extras.enabled'] = $values['extras.enabled'] || $prices !== [];
             $price = self::agreed($prices);
             if ($price !== null && Money::compare($price, (string) Package::PRICE_MAX) > 0) {
@@ -493,21 +490,16 @@ final class ShopSettings
             } elseif ($price !== null) {
                 $values[$key] = $price;
                 $sources[$key] = $column;
+                $toman ??= $column;
             }
+        }
+        // Its prices are Toman: so is the list's «ارز قیمت» they are written in.
+        if ($toman !== null) {
+            $values['extras.currency'] = 'IRT';
+            $sources['extras.currency'] = $toman;
         }
 
         return new ImportedSettings('extras', 'extras', $values, $sources);
-    }
-
-    /**
-     * What each panel charged customers for a unit of an extra of `$kind` (`traffic`, `time`), whole Toman — '' on one
-     * that did not sell it while others did (LinePanels::extraWays()); empty when none sold it.
-     *
-     * @return array<string, string> By panel
-     */
-    private function extraPrices(string $kind): array
-    {
-        return $this->linePanels()->extraWays($kind, $this->config);
     }
 
     /**
@@ -519,16 +511,10 @@ final class ShopSettings
     {
         $splits = [];
         foreach (array_keys(self::EXTRAS) as $kind) {
-            $splits[] = $this->split(sprintf(self::EXTRA_SPLIT, self::EXTRA_UNITS[$kind]), $this->extraPrices($kind), static fn(mixed $price): string => $price === '' ? self::EXTRA_UNSOLD : Money::format(is_scalar($price) ? (string) $price : '0'));
+            $splits[] = $this->split(sprintf(self::EXTRA_SPLIT, self::EXTRA_UNITS[$kind]), $this->linePanels->extraWays($kind, $this->config), static fn(mixed $price): string => $price === '' ? self::EXTRA_UNSOLD : Money::format(is_scalar($price) ? (string) $price : '0'));
         }
 
         return array_values(array_filter($splits));
-    }
-
-    /** The bot's panels as the import reads them (LinePanels), MirzaBot's or Faoxima's. */
-    private function linePanels(): Panels|FaoximaPanels
-    {
-        return $this->linePanels ??= $this->faoxima ? FaoximaPanels::of($this->staged) : Panels::of($this->staged);
     }
 
     /**
@@ -585,7 +571,7 @@ final class ShopSettings
     {
         $id = preg_replace('~^(?:https?://)?(?:www\.)?(?:t|telegram)\.me/~i', '', (string) $this->config->get(Config::SETTING, 'id_support'));
         $id = ltrim((string) $id, '@');
-        if (!$this->config->is(Config::SETTING, 'statussupportpv', 'onpvsupport') || preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/', $id) !== 1) {
+        if (!$this->config->is(Config::SETTING, 'statussupportpv', 'onpvsupport') || preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/D', $id) !== 1) {
             return null;
         }
 
@@ -651,7 +637,7 @@ final class ShopSettings
         $methods = self::plainKeys($this->faoxima ? self::FAOXIMA_NAMES + self::NAMES : self::NAMES);
         $separator = $this->faoxima ? '-' : '_';
         $names = [];
-        foreach ($this->open() as $name => $row) {
+        foreach ($this->linePanels->onSale() as $name => $row) {
             $method = self::plain((string) Cell::text($row['MethodUsername'] ?? null));
             $template = array_key_exists($method, $methods) ? $methods[$method] : self::NAME_FALLBACK;
             $text = Cell::text($row['namecustom'] ?? null);
@@ -672,30 +658,16 @@ final class ShopSettings
     private function customOffers(): array
     {
         $offers = [];
-        foreach ($this->open() as $name => $row) {
+        foreach ($this->linePanels->onSale() as $name => $row) {
             if (self::audience($row['customvolume'] ?? null) !== '1') {
                 continue;
             }
             $offer = array_map(static fn(string $column): ?string => Cell::number(self::audience($row[$column] ?? null)), ['pricecustomvolume', 'pricecustomtime', 'mainvolume', 'maxvolume', 'maintime', 'maxtime']);
-            $floating = $this->faoxima && (self::switchedOn(self::json($row['custom_duration_pricing'] ?? null)[self::CUSTOMERS]['enabled'] ?? null) || self::switchedOn(self::json($row['fx_pricing_config'] ?? null)['enabled'] ?? null));
+            $floating = $this->faoxima && (self::switchedOn(Cell::json($row['custom_duration_pricing'] ?? null)[self::CUSTOMERS]['enabled'] ?? null) || self::switchedOn(Cell::json($row['fx_pricing_config'] ?? null)['enabled'] ?? null));
             $offers[(string) $name] = in_array(null, $offer, true) || $floating ? null : [(string) $offer[0], (string) $offer[1], (string) $offer[2], (string) $offer[3], (string) $offer[4], (string) $offer[5]];
         }
 
         return $offers;
-    }
-
-    /**
-     * The panels open to new sales (MirzaBot's `status` «active» or blank; Faoxima's anything but «disable»).
-     *
-     * @return array<string, array<string, ?string>>
-     */
-    private function open(): array
-    {
-        return array_filter($this->panels, function (array $row): bool {
-            $status = strtolower(trim((string) ($row['status'] ?? '')));
-
-            return $this->faoxima ? $status !== 'disable' : ($status === '' || $status === 'active');
-        });
     }
 
     /**
@@ -706,7 +678,7 @@ final class ShopSettings
     private function prizes(): array
     {
         $prizes = [];
-        foreach ($this->config->json(Config::SETTING, 'Lottery_prize') ?? [] as $prize) {
+        foreach ($this->config->json(Config::SETTING, 'Lottery_prize') as $prize) {
             $amount = is_scalar($prize) ? Cell::number((string) $prize) : null;
             if ($amount !== null && Money::isPositive($amount)) {
                 $prizes[] = $amount;
@@ -716,16 +688,20 @@ final class ShopSettings
         return array_slice($prizes, 0, 3);
     }
 
-    /** The traffic left, GB, when the bot reminded (`volumewarn`); 0 for never. */
-    private function volumeWarn(): float
+    /**
+     * The traffic left, GB, when the bot reminded (`volumewarn`); 0 for never.
+     *
+     * @return numeric-string
+     */
+    private function volumeWarn(): string
     {
-        return (float) (Cell::number($this->config->get(Config::SETTING, 'volumewarn')) ?? 0);
+        return Cell::number($this->config->get(Config::SETTING, 'volumewarn')) ?? '0';
     }
 
     /** Whether the bot reminded of traffic running low (`cron_status.volume`, at so many GB left). */
     private function trafficReminded(): bool
     {
-        return self::flag($this->cron['volume'] ?? null) === true && $this->volumeWarn() > 0;
+        return self::switchedOn($this->cron['volume'] ?? null) && bccomp($this->volumeWarn(), '0', 6) > 0;
     }
 
     /**
@@ -735,7 +711,7 @@ final class ShopSettings
      */
     private function allowance(): ?int
     {
-        if ($this->faoxima && !FaoximaPanels::of($this->staged)->testsOnShopQuota()) {
+        if ($this->linePanels instanceof FaoximaPanels && !$this->linePanels->testsOnShopQuota()) {
             return null;
         }
 
@@ -943,21 +919,9 @@ final class ShopSettings
     /** The customers' value (`f`) of a panel's per-audience JSON, as text; null for none. */
     private static function audience(?string $value): ?string
     {
-        $value = self::json($value)[self::CUSTOMERS] ?? null;
+        $value = Cell::json($value)[self::CUSTOMERS] ?? null;
 
         return is_scalar($value) ? (string) $value : null;
-    }
-
-    /**
-     * A column kept as a JSON object, decoded; empty for anything else.
-     *
-     * @return array<array-key, mixed>
-     */
-    private static function json(?string $value): array
-    {
-        $decoded = json_decode((string) $value, true);
-
-        return is_array($decoded) ? $decoded : [];
     }
 
     /** A one-tier price list's price. */
@@ -971,7 +935,7 @@ final class ShopSettings
     /** A label as compared: the zero-width non-joiner and spaces dropped, Arabic yeh and kaf as Persian. */
     private static function plain(string $label): string
     {
-        return str_replace(["\u{200C}", ' ', 'ي', 'ك'], ['', '', 'ی', 'ک'], $label);
+        return str_replace(["\u{200C}", ' '], '', Persian::letters($label));
     }
 
     /**

@@ -4,7 +4,7 @@ import { queryKeys } from '@/lib/query-keys'
 /*
  * The panels' query keys (lib/query-keys) are flat: a screen invalidates exactly the keys it names, so no key may be a
  * prefix of another's — but for the families made to be (a row's key under its `every…` one, a range's under
- * `dashboards`), which the live updates reload whole.
+ * `dashboards`, an order's gifts under the offers), which the live updates reload whole.
  */
 
 type Key = readonly unknown[]
@@ -25,6 +25,7 @@ const FAMILIES: [family: Key, member: (id: number) => Key][] = [
   [queryKeys.everyAgentTraffic, queryKeys.agentTraffic],
   [queryKeys.everyTicket, queryKeys.ticket],
   [queryKeys.dashboards, queryKeys.dashboard],
+  [queryKeys.purchaseGifts, queryKeys.orderGifts],
 ]
 
 const startsWith = (key: Key, prefix: Key) => prefix.every((part, i) => key[i] === part)

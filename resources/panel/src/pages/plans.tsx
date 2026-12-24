@@ -8,8 +8,8 @@ import { Dash, ListView, PhoneFacts, RowTitleButton } from '@/components/list-vi
 import { Page } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { BulkPricesModal } from '@/components/plans/bulk-prices-modal'
-import { PLAN_BADGES } from '@/components/plans/plan-badge'
 import { PlanForm } from '@/components/plans/plan-form'
+import { priceWords } from '@/components/plans/price-words'
 import { EditorModal, useEditor } from '@/components/row-editor'
 import { ActionsHead, EditMenu, OrderCell, OrderHead, RemoveConfirm } from '@/components/sortable-list'
 import { Switch } from '@/components/switch'
@@ -18,20 +18,27 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import type { ActivationRequest, PlanRow } from '@/lib/api-types'
-import { formatDevices, formatDuration, formatGb, formatMoney, formatNumber } from '@/lib/format'
+import type { ActivationRequest, PlanBilling, PlanRow } from '@/lib/api-types'
+import { formatForeign, TOMAN } from '@/lib/currencies'
+import { formatDevices, formatDuration, formatGb, formatMoney, formatNumber, formatPricePerGb } from '@/lib/format'
 import { packageTerms } from '@/lib/packages'
+import { PLAN_KINDS, USAGE_SHORT } from '@/lib/plans'
 import { plansQuery } from '@/lib/queries'
+import { PLAN_BADGE } from '@/lib/statuses'
 import { useRows } from '@/lib/use-rows'
 import { cn } from '@/lib/utils'
 
 /**
- * «پلن‌ها»: the catalogue in the order customers see it, each with the badge its card wears, a plan the bot does not show
- * flagged with why, and the bulk price change. `addServers` is where servers are added (the owner's); an agent's panel
- * adds none.
+ * «پلن‌ها»: the catalogue in the order customers see it, each with the badge its card wears, a plan sold only in renewals
+ * or only in purchases marked so, a «پرداخت به ازای مصرف» plan marked «مصرفی» with its price per GB and creation fee, a
+ * plan the bot does not show flagged with why, and the bulk price change; a plan priced in another currency shows its
+ * price as written and the Toman it comes to. `addServers` is where servers are added and `ratesPage` where the rates
+ * are made (the owner's); an agent's panel has neither.
  */
-export function PlansPage({ addServers }: { addServers?: string }) {
+export function PlansPage({ addServers, ratesPage }: { addServers?: string; ratesPage?: string }) {
   const editor = useEditor<PlanRow>()
+  // The kind picked on a new plan's form, for the dialog's description.
+  const [kind, setKind] = useState<PlanBilling>('term')
   const [removing, setRemoving] = useState<PlanRow | null>(null)
   const [repricing, setRepricing] = useState(false)
   const list = useRows({
@@ -98,7 +105,7 @@ export function PlansPage({ addServers }: { addServers?: string }) {
               {/* With the widest screens: a tablet has a phone's room and a half. */}
               <TableHead className="hidden xl:table-cell">سرورها</TableHead>
               <TableHead className="hidden xl:table-cell">اشتراک</TableHead>
-              <TableHead className="hidden md:table-cell">قابل خرید</TableHead>
+              <TableHead className="hidden md:table-cell">فعال</TableHead>
               <ActionsHead />
             </TableRow>
           </TableHeader>
@@ -112,11 +119,17 @@ export function PlansPage({ addServers }: { addServers?: string }) {
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <RowTitleButton onClick={() => editor.edit(plan)}>{plan.name}</RowTitleButton>
                       {/* The label its card wears in the mini app and on the website. */}
-                      {plan.badge && <Badge variant="info">{PLAN_BADGES[plan.badge]}</Badge>}
+                      {plan.badge && <Badge variant="info">{PLAN_BADGE[plan.badge]}</Badge>}
+                      {plan.billing === 'usage' && (
+                        <Badge variant="outline" title={PLAN_KINDS.usage}>
+                          {USAGE_SHORT}
+                        </Badge>
+                      )}
+                      <SoldIn plan={plan} />
                     </span>
                     {plan.description && <span className="line-clamp-1 max-w-64 text-footnote text-muted-foreground">{plan.description}</span>}
                     <span className="text-footnote text-muted-foreground md:hidden">
-                      {formatGb(plan.traffic_gb)} · {formatDuration(plan.duration_hours)}
+                      {plan.billing === 'usage' ? PLAN_KINDS.usage : `${formatGb(plan.traffic_gb)} · ${formatDuration(plan.duration_hours)}`}
                     </span>
                     {/* Where their columns are not drawn, the category and what keeps the plan from a customer come here. */}
                     {plan.category && (
@@ -143,7 +156,7 @@ export function PlansPage({ addServers }: { addServers?: string }) {
                   <PhoneFacts>
                     <span className="inline-flex items-center gap-1.5">
                       <Sellable plan={plan} onChange={(is_active) => list.patch.mutate({ row: plan, changes: { is_active } })} />
-                      قابل خرید
+                      فعال
                     </span>
                   </PhoneFacts>
                 </TableCell>
@@ -161,16 +174,11 @@ export function PlansPage({ addServers }: { addServers?: string }) {
                     <Dash />
                   )}
                 </TableCell>
-                <TableCell className="hidden tabular md:table-cell">{formatGb(plan.traffic_gb)}</TableCell>
+                <TableCell className="hidden tabular md:table-cell">{plan.billing === 'usage' ? BY_USAGE : formatGb(plan.traffic_gb)}</TableCell>
                 <TableCell className="hidden tabular md:table-cell">{formatDuration(plan.duration_hours)}</TableCell>
                 <TableCell className="hidden tabular xl:table-cell">{formatDevices(plan.ip_limit)}</TableCell>
                 <TableCell className="tabular max-md:whitespace-normal">
-                  <div className="grid">
-                    {/* On a phone a long price may put its «تومان» under it, beside the order's arrows. */}
-                    <span className="font-medium md:whitespace-nowrap">{formatMoney(plan.price)}</span>
-                    {plan.first_purchase_price !== null && <span className="text-footnote text-muted-foreground">خرید اول: {priceWords(plan.first_purchase_price)}</span>}
-                    {plan.agent_price !== null && <span className="text-footnote text-muted-foreground">نماینده: {priceWords(plan.agent_price)}</span>}
-                  </div>
+                  <PlanPrice plan={plan} />
                 </TableCell>
                 <TableCell className="hidden xl:table-cell">
                   <Placement plan={plan} />
@@ -201,19 +209,29 @@ export function PlansPage({ addServers }: { addServers?: string }) {
 
       <EditorModal
         editor={editor}
+        rows={plans}
         size="lg"
         tall
         title={(plan) => (plan ? `ویرایش «${plan.name}»` : 'افزودن پلن')}
-        // A renewal is the plan as it is then: its price, term and traffic.
+        // A renewal is the plan as it is then: its price, term and traffic. A usage plan's price per GB is its services'
+        // tariff as they are used: a change counts from then on.
         description={(plan) =>
-          plan ? 'تغییرات روی خریدهای بعدی و تمدیدها اثر می‌گذارد؛ اشتراک‌های فعلی تا تمدید بعدی با شرایط قبلی ادامه می‌دهند.' : 'بسته‌ای که مشتری می‌خرد: حجم، مدت، تعداد کاربر و قیمت.'
+          plan === null
+            ? kind === 'usage'
+              ? 'سرویسی که مشتری می‌خرد و هر گیگابایت مصرفش را از کیف پول می‌پردازد: قیمت هر گیگابایت، هزینه ساخت و تعداد کاربر.'
+              : 'بسته‌ای که مشتری می‌خرد: حجم، مدت، تعداد کاربر و قیمت.'
+            : plan.billing === 'usage'
+              ? 'قیمت هر گیگابایت تازه از همان لحظه برای مصرف بعدی سرویس‌های فعلی این پلن هم حساب می‌شود؛ هزینه ساخت فقط روی خریدهای بعدی اثر دارد.'
+              : 'تغییرات روی خریدهای بعدی و تمدیدها اثر می‌گذارد؛ اشتراک‌های فعلی تا تمدید بعدی با شرایط قبلی ادامه می‌دهند.'
         }
       >
         {(plan) => (
           <PlanForm
             plan={plan}
             addServers={addServers}
+            ratesPage={ratesPage}
             onCancel={editor.close}
+            onKind={setKind}
             onSaved={(saved) => {
               list.upsert(saved)
               editor.close()
@@ -246,14 +264,85 @@ export function PlansPage({ addServers }: { addServers?: string }) {
   )
 }
 
-/** A plan's «قابل خرید» switch: its column's, or under its name on a phone. */
+/** A plan's «فعال» switch: its column's, or under its name on a phone. */
 function Sellable({ plan, onChange }: { plan: PlanRow; onChange: (sellable: boolean) => void }) {
-  return <Switch checked={plan.is_active} onCheckedChange={onChange} aria-label={`قابل خرید بودن ${plan.name}`} />
+  return <Switch checked={plan.is_active} onCheckedChange={onChange} aria-label={`فعال بودن ${plan.name}`} />
 }
 
-/** What a plan costs some customers — a first purchase, an agent —, in words: its amount, or «رایگان» for a free one. */
-function priceWords(price: string): string {
-  return Number(price) === 0 ? 'رایگان' : formatMoney(price)
+/** A plan sold in one of purchases and renewals only: which (its form's «فروش در» says what each means). Nothing for one sold in both. */
+function SoldIn({ plan }: { plan: PlanRow }) {
+  if (!plan.for_purchase) return <Badge variant="outline">فقط تمدید</Badge>
+  if (!plan.for_renewal) return <Badge variant="outline">فقط خرید</Badge>
+  return null
+}
+
+/** A usage plan's traffic: none set — each GB its service uses is paid from the wallet. */
+const BY_USAGE = 'به ازای مصرف'
+
+/**
+ * A plan's prices in its row. In Toman: the price, and the first-purchase and agent prices under it. In another
+ * currency: each as written («5.25 USDT», Latin, set apart), and the Toman it comes to now — what customers pay. A usage
+ * plan's price per GB leads («—» while it has none: not sold), its price (the creation fee) under it.
+ */
+function PlanPrice({ plan }: { plan: PlanRow }) {
+  const written = plan.price_currency === TOMAN ? null : plan.base_prices
+  const usage = plan.billing === 'usage'
+  if (written === null) {
+    return (
+      <div className="grid">
+        {/* On a phone a long price may put its «تومان» under it, beside the order's arrows. */}
+        {usage && (
+          <span className="font-medium md:whitespace-nowrap">
+            {plan.gb_price === null ? (
+              <>
+                هر گیگابایت <Dash />
+              </>
+            ) : (
+              formatPricePerGb(plan.gb_price)
+            )}
+          </span>
+        )}
+        {usage ? (
+          <span className="text-footnote text-muted-foreground">هزینه ساخت: {priceWords(plan.price)}</span>
+        ) : (
+          <span className="font-medium md:whitespace-nowrap">{formatMoney(plan.price)}</span>
+        )}
+        {plan.first_purchase_price !== null && <span className="text-footnote text-muted-foreground">خرید اول: {priceWords(plan.first_purchase_price)}</span>}
+        {plan.agent_price !== null && <span className="text-footnote text-muted-foreground">نماینده: {priceWords(plan.agent_price)}</span>}
+      </div>
+    )
+  }
+
+  const foreign = (amount: string, toman: string | null) =>
+    /[1-9]/.test(amount) ? (
+      <>
+        <bdi dir="ltr">{formatForeign(amount, plan.price_currency)}</bdi>
+        {toman !== null && ` (${formatMoney(toman)})`}
+      </>
+    ) : (
+      'رایگان'
+    )
+
+  return (
+    <div className="grid">
+      {usage ? (
+        <>
+          <span className="font-medium md:whitespace-nowrap">هر گیگابایت {written.gb_price === null ? <Dash /> : <bdi dir="ltr">{formatForeign(written.gb_price, plan.price_currency)}</bdi>}</span>
+          {plan.gb_price !== null && <span className="text-footnote text-muted-foreground md:whitespace-nowrap">{formatMoney(plan.gb_price)}</span>}
+          <span className="text-footnote text-muted-foreground">هزینه ساخت: {foreign(written.price, plan.price)}</span>
+        </>
+      ) : (
+        <>
+          <span className="font-medium md:whitespace-nowrap">
+            <bdi dir="ltr">{formatForeign(written.price, plan.price_currency)}</bdi>
+          </span>
+          <span className="text-footnote text-muted-foreground md:whitespace-nowrap">{formatMoney(plan.price)}</span>
+        </>
+      )}
+      {written.first_purchase_price !== null && <span className="text-footnote text-muted-foreground">خرید اول: {foreign(written.first_purchase_price, plan.first_purchase_price)}</span>}
+      {written.agent_price !== null && <span className="text-footnote text-muted-foreground">نماینده: {foreign(written.agent_price, plan.agent_price)}</span>}
+    </div>
+  )
 }
 
 /** Why a plan is not deleted — the server's rule: an order or a service points at it, and the history stays. Null when it may go. */
@@ -262,7 +351,7 @@ function inUse(plan: PlanRow): string | null {
   if (orders === 0 && subscriptions === 0) return null
 
   const history = [orders > 0 && `${formatNumber(orders)} سفارش`, subscriptions > 0 && `${formatNumber(subscriptions)} اشتراک`].filter((part) => typeof part === 'string').join(' و ')
-  return `با «${plan.name}» ${history} ثبت شده و برای حفظ تاریخچه حذف نمی‌شود؛ اگر نمی‌خواهید مشتری آن را بخرد، «قابل خرید» را خاموش کنید.`
+  return `با «${plan.name}» ${history} ثبت شده و برای حفظ تاریخچه حذف نمی‌شود؛ اگر نمی‌خواهید مشتری آن را بخرد، «فعال» را خاموش کنید.`
 }
 
 /** A category the plan is in but the bot does not show: the plan is sold under «سایر پلن‌ها» instead. */

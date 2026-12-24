@@ -16,7 +16,7 @@ use App\Modules\Payments\DTO\PaymentInitiation;
 use App\Modules\Payments\Enums\GatewayRefusal;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
-use App\Support\Money;
+use App\Support\Input;
 use GuzzleHttp\ClientInterface;
 
 /**
@@ -49,9 +49,6 @@ final class RialitGateway implements NamingWebhook, RegistersWebhook, TelegramPa
     /** Minutes a payment's page takes money: Rialit's link is open for 30. */
     private const PAGE_MINUTES = 30;
 
-    /** A Telegram account's id, as Rialit takes a payer's: a positive JSON number. */
-    private const TELEGRAM_ID = '/^[1-9]\d{0,18}$/D';
-
     /** status's words: paid, not yet, and over unpaid. */
     private const PAID = 'paid';
     private const PENDING = 'pending';
@@ -75,22 +72,21 @@ final class RialitGateway implements NamingWebhook, RegistersWebhook, TelegramPa
     public function initiate(Payment $payment): PaymentInitiation
     {
         $invoice = $payment->invoice ?? [];
-        $asked = is_int($invoice['payer_amount'] ?? null) && $invoice['payer_amount'] > 0 ? Money::normalize($invoice['payer_amount']) : null;
-        $fee = is_int($invoice['payer_fee'] ?? null) && $invoice['payer_fee'] > 0 ? Money::normalize($invoice['payer_fee']) : null;
 
-        return $this->page($payment, $asked, null, $fee);
+        return $this->page($payment, self::sum($invoice['payer_amount'] ?? null), fee: self::sum($invoice['payer_fee'] ?? null));
     }
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice
     {
-        if ($request->telegramId === null || preg_match(self::TELEGRAM_ID, $request->telegramId) !== 1) {
+        $payer = Input::telegramIdOf($request->telegramId);
+        if ($payer === null) {
             // Rialit's payer is a Telegram account: one signed in by SMS has none to give it, and no other id may stand in.
             throw new GatewayUnavailableException("Rialit takes only a payer with a Telegram account, and payment #{$payment->id}'s customer has none: they can pay another way");
         }
         [$status, $answer] = $this->call('POST', '/send', ['json' => [
             'amount' => $request->amount,
             'order_id' => $request->orderId,
-            'payer_id' => (int) $request->telegramId,
+            'payer_id' => $payer,
         ]]);
         if ($status !== 200 && $status !== 201) {
             throw new GatewayUnavailableException(self::refusal('would not make a payment', $status, $answer));

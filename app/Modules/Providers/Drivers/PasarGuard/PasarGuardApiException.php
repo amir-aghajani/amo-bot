@@ -9,7 +9,8 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 /**
  * PasarGuard answered and refused the call: `panelMessage` is its `detail` (a name taken, a group it does not have, a
  * role limit, a field it would not take); the message names the call, for the log. `hint`, when there is one, says what
- * to change on the panel, in its own terms (refused()).
+ * to change on the panel, in its own terms (refused()). A 5xx in JSON is no refusal of PasarGuard's: a write it answers
+ * may have been done (mayHaveBeenDone()), as Marzban's.
  */
 final class PasarGuardApiException extends PanelApiException
 {
@@ -17,10 +18,10 @@ final class PasarGuardApiException extends PanelApiException
     private const NOT_YOURS = "You're not allowed";
 
     /**
-     * The 403s of PasarGuard's roles (5.0 and later): an action the admin's role lacks, an admin whose traffic ran out,
-     * a role that makes users from templates only.
+     * The 403s of PasarGuard's roles (5.0 and later): an action the admin's role (or its key) lacks ("Permission denied:
+     * users.create"), an admin whose traffic ran out, a role that makes users from templates only.
      */
-    private const DENIED = 'Permission denied';
+    public const DENIED = 'Permission denied';
     private const LIMITED = 'Admin is limited';
 
     /** The words of a limited admin whose role blocks it altogether (app/operation/permissions.py). */
@@ -43,15 +44,29 @@ final class PasarGuardApiException extends PanelApiException
     private const HINT_NOT_SENT = 'نقش این ادمین در PasarGuard برای هر کاربر زمان انتظار (On-hold timeout) یا محدودیت دستگاه (HWID) می‌خواهد که فروشگاه نمی‌فرستد؛ آن حد را از نقشش بردارید (برای HWID، محدودیت پیش‌فرض در تنظیمات HWID پنل هم کافی است).';
     private const HINT_GROUP = 'این گروه در PasarGuard نیست یا نقش این ادمین به آن دسترسی ندارد (Allowed groups)؛ اینباندهای این سرور را دوباره بخوانید و در پلن، گروهی را انتخاب کنید که روی پنل هست.';
 
+    /** What a 403 says, read before its words are masked, as every rule on them is. */
+    private readonly bool $notYours;
+    private readonly bool $denied;
+    private readonly bool $allBlocked;
+
     public function __construct(string $method, string $path, int $httpStatus, string $panelMessage, string $hint = '')
     {
-        parent::__construct(self::callFailed('PasarGuard', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
+        $this->notYours = $httpStatus === 403 && $panelMessage === self::NOT_YOURS;
+        $this->denied = $httpStatus === 403 && str_starts_with($panelMessage, self::DENIED);
+        $this->allBlocked = $httpStatus === 403 && $panelMessage === self::ALL_BLOCKED;
+        parent::__construct(self::callFailed('PasarGuard', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /** Only 3.x–4.x's "You're not allowed" is another admin's user; a "Permission denied" or a limited admin is not. */
     public function hidesAnothersClient(): bool
     {
-        return $this->httpStatus === 403 && $this->panelMessage === self::NOT_YOURS;
+        return $this->notYours;
+    }
+
+    /** Whether the admin's role lacks the action. */
+    public function lacksPermission(): bool
+    {
+        return $this->denied;
     }
 
     /**
@@ -60,7 +75,7 @@ final class PasarGuardApiException extends PanelApiException
      */
     public function unavailable(): bool
     {
-        return $this->httpStatus === 403 && $this->panelMessage === self::ALL_BLOCKED;
+        return $this->allBlocked;
     }
 
     /**

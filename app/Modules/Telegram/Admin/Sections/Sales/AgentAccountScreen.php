@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Agency\Enums\AgencyRequestStatus;
+use App\Modules\Agency\Enums\TrafficTransactionType;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Support\Standing;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\ApiList;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -48,12 +51,6 @@ final class AgentAccountScreen extends BaseScreen
 
     /** Ledger lines a page, cut from the panel's pages. */
     private const LINES = 10;
-
-    /** The panel's own page size (Core\Database\Page::PER_PAGE). */
-    private const API_PAGE = 25;
-
-    /** What a line of the traffic was (the panel's ledger words). */
-    private const TYPES = ['purchase' => 'خرید حجم', 'sale' => 'فروش', 'renewal' => 'تمدید', 'extension' => 'افزایش حجم', 'refund' => 'بازگشت حجم', 'adjust' => 'اصلاح پشتیبانی'];
 
     /** How it works (the panel's header). */
     private const INTRO = 'ربات شما با همین فروشگاه کار می‌کند: پلن‌ها، قیمت‌ها و مشتری‌هایش مال شماست و سرویس‌ها روی سرورهای فروشگاه ساخته می‌شوند. هر سرویسی که ربات می‌فروشد یا تمدید می‌کند، حجم پلنش را از حجم شما برمی‌دارد؛ حجمی هم که از صفحه اشتراک‌ها به سرویسی اضافه می‌کنید از همین حجم کم می‌شود.';
@@ -105,12 +102,12 @@ final class AgentAccountScreen extends BaseScreen
         }
 
         $view->card([
-            'حجم باقی‌مانده' => $bot === [] ? Fmt::NONE : Fmt::bytes((int) ($bot['traffic_balance'] ?? 0)),
+            'حجم باقی‌مانده' => $bot === [] ? Fmt::NONE : Fmt::trafficBalance((int) ($bot['traffic_balance'] ?? 0)),
             'سطح نمایندگی' => $level === [] ? 'نمایندگی فعال نیست' : Fmt::e(Fmt::name(Json::text($level, 'name'))),
             'قیمت هر گیگابایت' => $level === [] ? null : Fmt::money(Json::text($level, 'price_per_gb')),
             'کیف پول شما در فروشگاه' => Messages::balance($balance),
             // In debt: within the credit, at its end (nothing left to spend), or past it (support's debit by hand).
-            'اعتبار خرید' => (float) $credit > 0 ? Fmt::money($credit) . match (Messages::isDebt($balance) ? Money::compare(Money::add($balance, $credit), 0) : null) {
+            'اعتبار خرید' => Money::isPositive($credit) ? Fmt::money($credit) . match (Messages::isDebt($balance) ? Money::compare(Money::add($balance, $credit), 0) : null) {
                 null => '',
                 -1 => ' (تمام شده؛ بدهی از اعتبار گذشته است)',
                 0 => ' (تمام شده)',
@@ -193,7 +190,7 @@ final class AgentAccountScreen extends BaseScreen
         $reason = Json::text($renewal, 'reason');
 
         return match ($renewal['status'] ?? null) {
-            'pending' => ['درخواست تمدید' => '🟡 در انتظار بررسی · از ' . Fmt::date(Json::text($renewal, 'created_at'))],
+            'pending' => ['درخواست تمدید' => '🟡 ' . AgencyRequestStatus::Pending->label() . ' · از ' . Fmt::date(Json::text($renewal, 'created_at'))],
             'approved' => ['درخواست تمدید' => '✅ تایید شد · ' . $decided, 'پایان تازه' => $end === null ? 'بدون پایان' : Fmt::date($end)],
             'rejected' => ['درخواست تمدید' => '🔴 رد شد · ' . $decided, 'دلیل رد' => $reason === null ? null : Fmt::e($reason)],
             default => [],
@@ -223,16 +220,7 @@ final class AgentAccountScreen extends BaseScreen
      */
     private function ledger(Admin $admin, int $page): View
     {
-        $start = ($page - 1) * self::LINES;
-        $apiPage = intdiv($start, self::API_PAGE) + 1;
-        $answer = $admin->api->get('/account/traffic', ['page' => $apiPage]);
-        $lines = Json::rows($answer, 'lines');
-        $meta = Json::part($answer, 'meta');
-        $offset = $start % self::API_PAGE;
-        if ($offset + self::LINES > self::API_PAGE && $apiPage < (int) ($meta['last_page'] ?? 1)) {
-            $lines = [...$lines, ...Json::rows($admin->api->get('/account/traffic', ['page' => $apiPage + 1]), 'lines')];
-        }
-        $lines = array_slice($lines, $offset, self::LINES);
+        [$lines, $meta] = ApiList::page($admin, '/account/traffic', 'lines', $page, self::LINES);
         $total = (int) ($meta['total'] ?? count($lines));
         $pages = max(1, (int) ceil($total / self::LINES));
         if ($page > $pages) {
@@ -241,17 +229,18 @@ final class AgentAccountScreen extends BaseScreen
 
         $view = View::make(self::LEDGER, Words::ROOT, Fmt::bare(self::TITLE))->total($total, 'تراکنش حجم');
         if ($lines === []) {
-            $view->line()->line('هنوز گردشی ندارد. خرید حجم، فروش، تمدید و افزایش حجم سرویس‌های ربات این‌جا ثبت می‌شوند.');
+            $view->line()->line('هنوز گردشی ندارد. خرید حجم، فروش، تمدید و افزایش حجم سرویس‌های ربات اینجا ثبت می‌شوند.');
         }
         foreach ($lines as $line) {
             $bytes = (int) ($line['bytes'] ?? 0);
+            $type = (string) ($line['type'] ?? '');
             $description = Json::text($line, 'description');
             $reviewer = Json::text($line, 'reviewer');
-            $view->line(($bytes > 0 ? '➕ ' : '➖ ') . Fmt::bytes(abs($bytes)) . ' · ' . Fmt::e(Sales::word(self::TYPES, $line['type'] ?? ''))
+            $view->line(($bytes > 0 ? '➕ ' : '➖ ') . Fmt::bytes(abs($bytes)) . ' · ' . Fmt::e(TrafficTransactionType::tryFrom($type)?->label() ?? $type)
                 // The shop's own notes name orders by number («فروش · سفارش #33»): each kept whole — set apart before the
                 // note is escaped, so an entity it is escaped into («&#039;» of an apostrophe) is never split.
                 . ($description !== null ? ' · ' . Fmt::e(preg_replace('/#\d+/', "\u{2068}\$0\u{2069}", Fmt::cut($description, 60)) ?? '') : ''))
-                ->line('<i>' . Fmt::date(Json::text($line, 'created_at')) . ' · مانده ' . Fmt::bytes((int) ($line['balance_after'] ?? 0))
+                ->line('<i>' . Fmt::date(Json::text($line, 'created_at')) . ' · مانده ' . Fmt::trafficBalance((int) ($line['balance_after'] ?? 0))
                 . ($reviewer !== null ? ' · ' . Sales::reviewer($reviewer, Json::text($line, 'reviewer_name')) : '') . '</i>');
         }
         $view->pager($page, $pages, self::ID, 'l');

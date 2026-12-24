@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Orders\Models\Order;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
@@ -108,6 +109,72 @@ final class BotGatesTest extends BotTestCase
         // Verified once, never asked again.
         $this->send($this->message('/start'));
         self::assertSame(self::text(BotText::Welcome, ['name' => 'Ali']), $this->params(0)['text']);
+    }
+
+    /** The number written, or a card that does not say whose it is (one of the address book, its owner not on Telegram). */
+    public function testANumberTelegramDoesNotSayIsTheirsIsNotTaken(): void
+    {
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true]);
+
+        foreach (['09120000000', '+989120000000', '۰۹۱۲۰۰۰۰۰۰۰'] as $written) {
+            $this->send($this->message($written));
+            self::assertSame([self::text(BotText::PhonePrompt)], $this->said(), $written);
+        }
+        $this->send($this->message(null, ['contact' => ['phone_number' => '+989120000000', 'first_name' => 'Ali']]));
+        self::assertSame([self::text(BotText::PhoneNotYours)], $this->said());
+
+        self::assertNull(User::query()->where('telegram_id', self::CHAT)->firstOrFail()->phone);
+    }
+
+    /** Telegram's own card always has a number; one forged to an agent's webhook may not: nobody is verified by it. */
+    public function testACardWithoutANumberVerifiesNobody(): void
+    {
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true]);
+
+        foreach (['', '+', ' - '] as $none) {
+            $this->send($this->contact($none, userId: self::CHAT));
+            self::assertSame([self::text(BotText::PhonePrompt)], $this->said(), "«{$none}»");
+        }
+        $ali = User::query()->where('telegram_id', self::CHAT)->firstOrFail();
+        self::assertNull($ali->phone);
+
+        // One kept so before is asked again.
+        $ali->forceFill(['phone' => '+'])->save();
+        $this->send($this->message('/start'));
+        self::assertSame([self::text(BotText::PhonePrompt)], $this->said());
+    }
+
+    /** One person with two Telegram accounts may share one number from both: each account is verified by its own card. */
+    public function testANumberAnotherAccountHasIsTakenFromItsOwnCard(): void
+    {
+        $sara = $this->customer(['telegram_id' => 7070, 'phone' => '+989120000000']);
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true]);
+
+        $this->send($this->contact('+989120000000', userId: self::CHAT));
+
+        self::assertSame([self::text(BotText::PhoneVerified), self::text(BotText::Welcome, ['name' => 'Ali'])], $this->said());
+        self::assertSame('+989120000000', User::query()->where('telegram_id', self::CHAT)->firstOrFail()->phone);
+        self::assertSame('+989120000000', $sara->refresh()->phone, 'the other account keeps it');
+    }
+
+    /** A checkout on screen as the bot is switched off, or starts asking the number: its pay button buys nothing. */
+    public function testAPayButtonDrawnBeforeAGateClosedBuysNothing(): void
+    {
+        $this->withoutQr();
+        $server = $this->sellingServer();
+        $plan = $this->plan(on: $server);
+        $ali = $this->wallet($this->customer(), '500000.00');
+        $this->send($this->tap($this->checkoutOf($plan, $server)));
+
+        foreach ([['enabled' => false, 'phone_required' => false], ['enabled' => true, 'phone_required' => true]] as $gate) {
+            $this->botSettings('general', $gate);
+            $this->send($this->tap($this->payButton($plan, $server, $this->walletMethod())));
+            self::assertSame([0, '500000.00'], [Order::query()->count(), $ali->balance()], (string) json_encode($gate));
+        }
+
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => false]);
+        $this->send($this->tap($this->payButton($plan, $server, $this->walletMethod())));
+        self::assertSame([1, '380000.00'], [Order::query()->count(), $ali->balance()], 'open again: the same button buys');
     }
 
     public function testTheNumbersButtonIsTakenAwayForAnInlineMenuOnceTheNumberIsIn(): void

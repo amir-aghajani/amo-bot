@@ -12,6 +12,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 
 /**
@@ -24,16 +25,6 @@ use App\Modules\Telegram\Admin\Ui\View;
 final class DepositsScreen extends ListScreen
 {
     public const ID = 'dp';
-
-    /** The panel's tabs: «همه», a deposit no payment asks, one several do, then the rest — each as its rows say it. */
-    private const TABS = [
-        self::ANY => 'همه',
-        'unmatched' => Sales::DEPOSIT_STATUS['unmatched'],
-        'ambiguous' => Sales::DEPOSIT_STATUS['ambiguous'],
-        'matched' => Sales::DEPOSIT_STATUS['matched'],
-        'ignored' => Sales::DEPOSIT_STATUS['ignored'],
-        'test' => Sales::DEPOSIT_STATUS['test'],
-    ];
 
     /** What a tab with nothing in it says. */
     private const NONE = [
@@ -87,7 +78,7 @@ final class DepositsScreen extends ListScreen
 
     protected function parent(): string
     {
-        return 'hl';
+        return Screens::SALES;
     }
 
     protected function endpoint(): string
@@ -100,9 +91,19 @@ final class DepositsScreen extends ListScreen
         return 'deposits';
     }
 
+    /** The panel's tabs: «همه», a deposit no payment asks, one several do, then the rest — each as its rows say it. */
     protected function filters(): array
     {
-        return ['status' => self::TABS];
+        $said = Sales::depositStatuses();
+
+        return ['status' => [
+            self::ANY => 'همه',
+            'unmatched' => $said['unmatched'],
+            'ambiguous' => $said['ambiguous'],
+            'matched' => $said['matched'],
+            'ignored' => $said['ignored'],
+            'test' => $said['test'],
+        ]];
     }
 
     protected function searchHint(): string
@@ -133,7 +134,7 @@ final class DepositsScreen extends ListScreen
         return match (true) {
             (string) ($this->state['search'] ?? '') !== '' => 'واریزی پیدا نشد؛ با این جستجو چیزی نیست.',
             isset(self::NONE[$tab]) => self::NONE[$tab],
-            default => 'هنوز پیامکی نرسیده است؛ وقتی تایید خودکار واریز روشن و فوراپ یا ریختم وصل باشد، هر پیامک واریز بانک این‌جا می‌آید.',
+            default => 'هنوز پیامکی نرسیده است؛ وقتی تایید خودکار واریز روشن و فوراپ یا ریختم وصل باشد، هر پیامک واریز بانک اینجا می‌آید.',
         };
     }
 
@@ -149,7 +150,7 @@ final class DepositsScreen extends ListScreen
         $amount = Json::text($row, 'amount');
 
         return Button::to(
-            Sales::mark(Sales::DEPOSIT_STATUS, $row['status'] ?? '') . ' ' . ($amount === null ? 'بدون مبلغ' : Fmt::money($amount)) . ' · ' . Fmt::cut(Json::text($row, 'bank') ?? Json::text($row, 'sender') ?? Fmt::NONE, 12)
+            Sales::mark(Sales::depositStatuses(), $row['status'] ?? '') . ' ' . ($amount === null ? 'بدون مبلغ' : Fmt::money($amount)) . ' · ' . Fmt::cut(Json::text($row, 'bank') ?? Json::text($row, 'sender') ?? Fmt::NONE, 12)
                 . ' · ' . Fmt::date(Json::text($row, 'received_at') ?? Json::text($row, 'created_at'), true),
             DepositScreen::ID,
             'show',

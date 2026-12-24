@@ -7,17 +7,14 @@ namespace Tests\Feature\CustomerCards;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Telegram\Api\Limits;
-use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Reports\UserManagement;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\TelegramHtml;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
-use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
 
 /**
@@ -26,25 +23,14 @@ use Tests\Support\FakeTelegram;
  * counts it and cut under a long heading —, the card's front comes back and what came of it is said under the reply.
  * Never to the admin's own account, through another admin's question neither.
  */
-final class CustomerMessageTest extends BotTestCase
+final class CustomerMessageTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
-    /** @var array<string, int> */
-    private array $threads;
-
-    private User $boss;
-
     private User $ali;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
-        $this->boss = $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
     }
 
@@ -118,7 +104,7 @@ final class CustomerMessageTest extends BotTestCase
 
         $this->send($this->reply($this->prompt(), 'سلام'));
 
-        self::assertSame('⚠️ تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در وب‌سایتش می‌ماند.', end($this->telegram()->history)['params']['text'], 'an email of theirs, the shop\'s email not set up');
+        self::assertSame('⚠️ تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در حساب او در وب‌سایت می‌ماند.', end($this->telegram()->history)['params']['text'], 'an email of theirs, the shop\'s email not set up');
     }
 
     public function testWithoutTheHeadingTheWordsGoAlone(): void
@@ -139,7 +125,7 @@ final class CustomerMessageTest extends BotTestCase
 
         $this->send($this->reply($prompt, 'سلام'));
 
-        self::assertSame('⚠️ ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در وب‌سایتش می‌ماند.', end($this->telegram()->history)['params']['text']);
+        self::assertSame('⚠️ ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در حساب او در وب‌سایت می‌ماند.', end($this->telegram()->history)['params']['text']);
         self::assertTrue($this->ali->refresh()->bot_blocked);
     }
 
@@ -151,24 +137,6 @@ final class CustomerMessageTest extends BotTestCase
 
         $this->send($this->press("ux:a:{$this->boss->id}"));
         self::assertSame('برای خودتان پیام نمی‌فرستید.', $this->popup());
-        self::assertSame(0, ReportMessage::query()->where('ref', 'like', 'ask:ux:%')->count(), 'nothing asked');
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
-    /** A reply to the bot's question `$prompt`, by the report group's bot admin unless told otherwise. */
-    private function reply(int $prompt, string $text, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupReply('…', $text, $this->threads['users'], $prompt, $from);
-    }
-
-    /** The message id of the section's latest question. */
-    private function prompt(): int
-    {
-        return (int) ReportMessage::query()->where('ref', 'like', 'ask:ux:%')->latest('id')->value('message_id');
+        self::assertNull($this->question(), 'nothing asked');
     }
 }

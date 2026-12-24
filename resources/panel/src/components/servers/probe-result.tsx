@@ -1,11 +1,12 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { inboundName } from '@/components/servers/inbounds-card'
+import { inboundName, Protocol } from '@/components/servers/inbounds-card'
 import { StatusDot } from '@/components/status-badge'
-import type { DriverDescription, PanelStatusInfo, Probe } from '@/lib/api-types'
+import type { DriverDescription, Probe } from '@/lib/api-types'
 import { DELIVERY_LABELS, HANDED_WORDS, handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
 import { formatBytes, formatNumber, formatPercent, formatSpan } from '@/lib/format'
 import { packageTerms } from '@/lib/packages'
+import { CORE_STATE } from '@/lib/statuses'
 
 /**
  * Why a panel on connector `driver` serves no subscription links and what to do, in its connector's words (its
@@ -17,13 +18,8 @@ export function noLinksAdvice(driver: DriverDescription | undefined): string | n
   return typeof said === 'string' && said !== '' ? said : null
 }
 
-/** The panel's core («هسته»), in a word. */
-const CORE_STATES: Record<PanelStatusInfo['core_state'], string> = {
-  running: 'در حال اجرا',
-  stopped: 'متوقف',
-  error: 'خطا',
-  unknown: 'نامشخص',
-}
+/** How many of the inbounds or packages found are listed: the rest are counted. */
+const SHOWN = 6
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -90,7 +86,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
 
         {status && (
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Stat label={status.core_name ? `هسته ${status.core_name}` : 'هسته'} value={CORE_STATES[status.core_state]} sub={status.core_version || undefined} />
+            <Stat label={status.core_name ? `هسته ${status.core_name}` : 'هسته'} value={CORE_STATE[status.core_state]} sub={status.core_version || undefined} />
             {/* A panel that reports no CPU load or no disk (Remnawave) shows a dash, not a zero it never said. */}
             <Stat
               label="CPU"
@@ -108,7 +104,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
 
         {inbounds.length > 0 && (
           <ul className="grid gap-1 text-footnote">
-            {inbounds.slice(0, 6).map((inbound) => (
+            {inbounds.slice(0, SHOWN).map((inbound) => (
               <li key={inbound.remote_key} className="flex items-center gap-2">
                 <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} className="size-1.5" />
                 {inbound.package ? (
@@ -123,9 +119,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
                       {inboundName(inbound)}
                     </span>
                     <span className="shrink-0 text-muted-foreground" dir="ltr">
-                      {inbound.protocol}
-                      {inbound.network && `/${inbound.network}`}
-                      {inbound.security && inbound.security !== 'none' && `+${inbound.security}`}
+                      <Protocol inbound={inbound} />
                       {inbound.port !== null && ` :${inbound.port}`}
                     </span>
                     <span className="ms-auto shrink-0 text-muted-foreground tabular">{formatNumber(inbound.client_count)} کلاینت</span>
@@ -133,7 +127,7 @@ export function ProbeResult({ probe, driver, delivery = 'subscription' }: { prob
                 )}
               </li>
             ))}
-            {inbounds.length > 6 && <li className="text-muted-foreground">{`و ${formatNumber(inbounds.length - 6)} ${noun} دیگر…`}</li>}
+            {inbounds.length > SHOWN && <li className="text-muted-foreground">{`و ${formatNumber(inbounds.length - SHOWN)} ${noun} دیگر…`}</li>}
           </ul>
         )}
 

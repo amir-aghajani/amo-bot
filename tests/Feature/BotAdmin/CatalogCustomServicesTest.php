@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use Tests\BotTestCase;
 
@@ -61,6 +63,12 @@ final class CatalogCustomServicesTest extends BotTestCase
         $this->tapAs(Nav::to('cst', 'add', 'traffic'));
         $this->sayAs('۵۰');
         self::assertStringContainsString('هر پله دو عدد است', $this->said()[0], 'asked again');
+        foreach (['۱٬۵ ۲۵۰۰' => 'a start of 15', '۵۰ ۲٬۵' => 'a price of 25', '50 2500 ریال' => 'another unit', '1.5' => 'a start and a price of one number'] as $typed => $never) {
+            $this->sayAs((string) $typed);
+            self::assertStringContainsString('هر پله دو عدد است', implode("\n", $this->said()), "{$typed}: never {$never}");
+        }
+        $this->sayAs('۱٬۰۰۰ ۲ هزار تومان');
+        self::assertSame([['from' => 1, 'price' => '3000.00'], ['from' => 1000, 'price' => '2000.00']], $this->setting('custom_traffic_tiers'), 'thousands grouped, and «هزار» counted');
     }
 
     public function testTheCardTicksItsServersAndTheCalculatorPricesABuild(): void
@@ -71,10 +79,21 @@ final class CatalogCustomServicesTest extends BotTestCase
 
         $this->tapAs(Nav::to('css'));
         self::assertStringContainsString('سرورها', $this->said()[0]);
-        $this->tapAs(Nav::to('css', 'e', 8));
-        self::assertContains(Nav::to('css', 'm', 8, 0, 1), $this->callbacks(0));
-        $this->tapAs(Nav::to('css', 'm', 8, 0, 1));
+        $this->tapAs(Nav::to('css', 'e', 'custom_servers'));
+        $tick = $this->marked(Nav::to('css', 'm', 'custom_servers', 0, 1));
+        $this->tapAs($tick);
         self::assertSame([$server->id], $this->setting('custom_servers'));
+
+        // The first of the list deleted while its picker was open: another holds its place, and is not ticked for it.
+        $second = $this->sellingServer('دوم');
+        $this->tapAs($this->marked(Nav::to('css', 'm', 'custom_servers', 0, 0)));
+        self::assertSame([], $this->setting('custom_servers'));
+        $server->delete();
+        $this->tapAs($tick);
+        self::assertSame([], $this->setting('custom_servers'));
+        $this->tapAs(Nav::to('css', 'e', 'custom_servers'));
+        $this->tapAs($this->marked(Nav::to('css', 'm', 'custom_servers', 0, 1)));
+        self::assertSame([$second->id], $this->setting('custom_servers'));
 
         $this->tapAs(Nav::to('csc'));
         self::assertStringContainsString('۱۵۵٬۰۰۰ تومان', $this->said()[0], '50 × 2,500 + 30 × 1,000');
@@ -108,6 +127,26 @@ final class CatalogCustomServicesTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('cs', 'tog', 1), chat: 7100));
         self::assertTrue($this->setting('custom_enabled'), 'switched on through the panel\'s route');
+    }
+
+    /** The main shop's alone: from an agent's shop — by the agent, or by the owner working it — nothing switches them. */
+    public function testAnAgentsShopSwitchesNoCustomServices(): void
+    {
+        $this->owner();
+        $bot = $this->agentBot();
+        $setting = fn(string $name): mixed => $this->setting($name);
+
+        $this->sendTo($bot, $this->tap(Nav::to('cs', 'tog', 1), chat: self::AGENT_TELEGRAM_ID));
+        self::assertStringContainsString(Words::OLD_BUTTON, $this->lastSaid());
+        $this->sendTo($bot, $this->tap(Nav::to('cst', 'add', 'traffic'), chat: self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->message('1 3000', chat: self::AGENT_TELEGRAM_ID));
+
+        $this->tapAs(Nav::to('shop', 'pick', $bot->id));
+        $this->tapAs(Nav::to('cs', 'tog', 1));
+        self::assertStringContainsString(Words::OLD_BUTTON, $this->lastSaid());
+
+        self::assertSame([false, []], [$setting('custom_enabled'), $setting('custom_traffic_tiers')], 'the main shop\'s as they were');
+        self::assertNotTrue(CurrentBot::run($bot, static fn(): mixed => $setting('custom_enabled')), 'nor any in the agent\'s');
     }
 
     private function setting(string $name): mixed

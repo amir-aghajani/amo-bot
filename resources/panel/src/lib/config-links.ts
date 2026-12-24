@@ -128,7 +128,8 @@ export function configName(link: string): string | null {
 export function configProtocol(link: string): string {
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(link.trim())?.[1]?.toLowerCase()
   if (scheme === undefined) return ''
-  return PROTOCOLS[scheme] ?? scheme.toUpperCase()
+  // Its own keys alone: a panel's link may start with any word, `constructor://` too.
+  return Object.hasOwn(PROTOCOLS, scheme) ? (PROTOCOLS[scheme] ?? '') : scheme.toUpperCase()
 }
 
 /** The config's title in a list: its own name, else its place («کانفیگ ۲», `index` counted from 0). */

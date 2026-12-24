@@ -8,19 +8,19 @@ import { TrafficLedger } from '@/components/agency/traffic-ledger'
 import { Balance } from '@/components/balance'
 import { BalanceAdjust } from '@/components/balance-adjust'
 import { Fact, FactList } from '@/components/fact-list'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { Modal } from '@/components/modal'
 import { userLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { AgentBot, AgentRow } from '@/lib/api-types'
-import { amountDraft, formatBytes, formatNumber } from '@/lib/format'
+import { amountDraft, formatGb, formatNumber, formatTrafficBalance } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { EMAILED, NOT_DELIVERED } from '@/lib/statuses'
-import { useForm } from '@/lib/use-form'
+import { useRowForm } from '@/lib/use-row-form'
 
 /**
  * An agent: their bot and what it sold, what they owe, their terms of selling, and their level, credit, end and monthly
- * minimum to change — the agent is notified.
+ * minimum to change — the agent is notified. `agent` is the row as the list has it now (useRowForm).
  */
 export function AgentModal({ agent, onClose, onSaved }: { agent: AgentRow | null; onClose: () => void; onSaved: (agent: AgentRow) => void }) {
   return (
@@ -33,26 +33,31 @@ export function AgentModal({ agent, onClose, onSaved }: { agent: AgentRow | null
 function AgentForm({ agent, onClose, onSaved }: { agent: AgentRow; onClose: () => void; onSaved: (agent: AgentRow) => void }) {
   const kept = sellingTermsDraft(agent.standing?.expires_at ?? null, agent.standing?.monthly_minimum ?? null)
   // A change is what the server would read otherwise: «۵۰۰٬۰۰۰» is no other credit than 500000.
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<AgencyTerms & SellingTermsDraft>(
+  const { values, set, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<AgencyTerms & SellingTermsDraft>(
+    agent,
     {
       level_id: String(agent.level.id),
       credit_limit: amountDraft(agent.credit_limit),
       ...kept,
     },
-    { reads: (draft) => ({ ...termsRead(draft), ...sellingTermsRead(draft) }) },
+    { list: queryKeys.agents, reads: (draft) => ({ ...termsRead(draft), ...sellingTermsRead(draft) }) },
   )
 
-  // Another level moves the agent between the levels' counts. The terms of selling go only as changed — a shop without
-  // its row yet (no standing) keeps its own.
+  // Another level moves the agent between the levels' counts. The terms of selling go only where they differ from the
+  // agent's now — a shop without its row yet (no standing) keeps its own.
   const save = handleSubmit(async () => {
     const body = agent.standing ? { ...termsBody(values), ...sellingTermsChanges(values, kept) } : termsBody(values)
-    const data = await submit(() => api.put(`/agency/agents/${agent.id}`, body), { invalidates: [queryKeys.agencyLevels] })
+    const data = await submit(() => api.put(`/agency/agents/${agent.id}`, { ...body, ...opened }), { invalidates: [queryKeys.agencyLevels] })
     if (data) {
       // Saved as they were: nothing changed, so nobody was told.
       if (data.delivery === null) toast.success('شرایط نماینده تغییری نکرد')
       else if (data.delivery === 'told') toast.success('نمایندگی به‌روز شد و به نماینده خبر داده شد')
       else if (data.delivery === 'emailed') toast.success(`نمایندگی به‌روز شد و خبرش به نماینده ${EMAILED}`)
-      else toast.warning('نمایندگی به‌روز شد، ولی به نماینده خبر داده نشد', { description: NOT_DELIVERED[data.delivery]('نماینده', agent.user.telegram_id !== null) })
+      else if (data.delivery === 'unsure') toast.warning('نمایندگی به‌روز شد، ولی تلگرام جواب نداد و معلوم نیست خبرش به نماینده رسیده باشد')
+      else
+        toast.warning('نمایندگی به‌روز شد، ولی به نماینده خبر داده نشد', {
+          description: NOT_DELIVERED[data.delivery]('نماینده', agent.user.telegram_id !== null),
+        })
       onSaved(data.agent)
     }
   })
@@ -61,7 +66,7 @@ function AgentForm({ agent, onClose, onSaved }: { agent: AgentRow; onClose: () =
     <form onSubmit={save} noValidate className="grid gap-5">
       <FactList>
         <Fact label="ربات">{agent.bot ? <AgentBotName bot={agent.bot} /> : 'هنوز ندارد'}</Fact>
-        {agent.bot && <Fact label="حجم باقی‌مانده">{formatBytes(agent.bot.traffic_balance)}</Fact>}
+        {agent.bot && <Fact label="حجم باقی‌مانده">{formatTrafficBalance(agent.bot.traffic_balance)}</Fact>}
         <Fact label="مشتری‌های ربات">{formatNumber(agent.counts.customers)}</Fact>
         <Fact label="سرویس‌های فروخته‌شده">
           {formatNumber(agent.counts.sold)} · {formatNumber(agent.counts.active)} فعال
@@ -73,7 +78,8 @@ function AgentForm({ agent, onClose, onSaved }: { agent: AgentRow; onClose: () =
       </FactList>
       <AgencyTermsFields values={values} set={set} error={error} />
       {agent.standing && <SellingTermsFields values={values} onExpires={(expires) => set('expires', expires)} onMinimum={(minimum) => set('monthly_minimum', minimum)} error={error} />}
-      <FormActions error={formError} onCancel={onClose} submitLabel="ذخیره تغییرات" busy={busy} dirty={dirty} onRevert={revert} icon={Check} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onClose} submitLabel="ذخیره تغییرات" busy={busy} dirty={dirty} onRevert={revert} icon={Check} />
     </form>
   )
 }
@@ -92,10 +98,11 @@ function TrafficBody({ agent, bot, onClose, onSaved }: { agent: AgentRow; bot: A
     <div className="grid gap-5">
       <BalanceAdjust
         balanceLabel="حجم باقی‌مانده ربات"
-        balance={formatBytes(bot.traffic_balance)}
+        balance={formatTrafficBalance(bot.traffic_balance)}
         fields={{ amount: 'gb', note: 'note' }}
         amountLabel="حجم (گیگابایت)"
         amountPlaceholder="50"
+        amountHint={(gb) => (Number(gb) > 0 ? `= ${formatGb(Number(gb))}` : undefined)}
         noteHint="نماینده این متن را در گردش حجمش می‌بیند."
         notePlaceholders={{ add: 'مثلا: هدیه شروع کار', remove: 'مثلا: اصلاح اشتباه' }}
         submitLabels={{ add: 'افزایش حجم', remove: 'کاهش حجم' }}
@@ -104,7 +111,7 @@ function TrafficBody({ agent, bot, onClose, onSaved }: { agent: AgentRow; bot: A
         invalidates={[queryKeys.agentTraffic(agent.id)]}
         onDone={(result, direction) => {
           onSaved(result.agent)
-          toast.success(`حجم ${direction === 'add' ? 'اضافه' : 'کم'} شد · باقی‌مانده: ${formatBytes(result.agent.bot?.traffic_balance ?? 0)}`)
+          toast.success(`حجم ${direction === 'add' ? 'اضافه' : 'کم'} شد · باقی‌مانده: ${formatTrafficBalance(result.agent.bot?.traffic_balance ?? 0)}`)
         }}
         onCancel={onClose}
       />

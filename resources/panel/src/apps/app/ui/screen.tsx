@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
+import { hasBehind } from '@/apps/app/lib/back'
 import { useBackButton } from '@/apps/app/telegram/buttons'
 import { cn } from '@/lib/utils'
 
@@ -13,7 +14,10 @@ interface ScreenProps {
   title?: ReactNode
   /** A line under the title. */
   subtitle?: ReactNode
-  /** Where the back button leads: true — back where they came from; an address — there; absent — a tab's own screen. */
+  /**
+   * Where the back button leads: true — back where they came from, home for an app opened right on this screen
+   * (lib/back's backTo() names another); an address — there; absent — a tab's own screen.
+   */
   back?: true | string
   /** Beside the title: a button or two. */
   actions?: ReactNode
@@ -28,12 +32,15 @@ interface ScreenProps {
 
 export function Screen({ title, subtitle, back, actions, bottom = 'none', className, children }: ScreenProps) {
   const navigate = useNavigate()
-  useBackButton(back === undefined ? null : () => (back === true ? navigate(-1) : navigate(back)))
+  // An address takes this screen's place: from there, back must not lead here again.
+  useBackButton(back === undefined ? null : () => (back === true && hasBehind() ? navigate(-1) : navigate(back === true ? '/' : back, { replace: true })))
 
   return (
+    // Where the focus goes when what held it leaves the screen (lib/focus).
     <main
+      tabIndex={-1}
       className={cn(
-        'animate-fade mx-auto flex min-h-[var(--tg-viewport-height,100vh)] w-full max-w-xl flex-col gap-5 px-4 pt-[calc(var(--app-top)+1rem)]',
+        'animate-fade mx-auto flex min-h-[var(--tg-viewport-height,100vh)] w-full max-w-xl flex-col gap-5 px-4 pt-[calc(var(--app-top)+1rem)] outline-none',
         bottom === 'tabs' ? 'pb-[calc(var(--app-bottom)+5.5rem)]' : 'pb-[calc(var(--app-bottom)+1.5rem)]',
         className,
       )}

@@ -28,6 +28,7 @@ use App\Support\Persian;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The wallet in the bot: the balance and ledger screen, charging it by a preset or a typed amount held to the bot
@@ -104,7 +105,7 @@ final class BotWalletTest extends BotTestCase
         self::assertSame([TopUpHandler::START], $this->callbacks(0), 'back to the amounts');
 
         $invalid = [self::text(BotText::TopupInvalid, ['min' => Money::format(10000)])];
-        foreach (['words' => 'پنج هزار', 'below the minimum' => '5000', 'above the most a top-up takes' => (string) (WalletSettings::TOPUP_MAX + 1), 'another unit' => '۵۰ هزار گیگ'] as $why => $typed) {
+        foreach (['words' => 'پنج هزار', 'below the minimum' => '5000', 'above the most a top-up takes' => (string) (WalletSettings::TOPUP_MAX + 1), 'another unit' => '۵۰ هزار گیگ', 'a negative' => '-50000', 'thousands set apart wrongly' => '۵۰،۰۰', 'an exponent' => '5e4', 'half a Toman' => '50000.5', 'endless digits' => str_repeat('9', 4000)] as $why => $typed) {
             $this->send($this->message($typed));
             self::assertSame($invalid, $this->said(), $why);
         }
@@ -156,7 +157,7 @@ final class BotWalletTest extends BotTestCase
 
         // A picture sent as a file counts as a photo too — once its bytes say it is one.
         $this->telegram()->reply(['file_path' => 'documents/IMG_0001.png']);
-        $this->telegram()->raw(new Response(200, [], (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true)));
+        $this->telegram()->raw(new Response(200, [], Pixel::PNG));
         $this->send($this->message(null, ['document' => ['file_id' => 'receipt-1', 'file_name' => 'IMG_0001.png', 'mime_type' => 'image/png']]));
         self::assertSame([self::text(BotText::ReceiptReceivedTimed, ['outcome' => self::text(BotText::ReceiptOutcomeTopup), 'wait' => Persian::minutes(30)])], $this->said(), 'the customer is told what the receipt brings, and the longest wait');
         self::assertSame([PaymentStatus::AwaitingReview, 'receipt-1', 'IMG_0001.png'], [$payment->refresh()->status, $payment->receipt_file_id, $payment->receipt_name], 'what was sent, for the review screen');

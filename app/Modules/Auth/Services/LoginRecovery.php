@@ -59,7 +59,7 @@ final class LoginRecovery
 
         return [
             'file' => RecoveryKey::FILE,
-            'expires_at' => Carbon::createFromTimestamp((int) $this->key->expiresAt())->toIso8601ZuluString(),
+            'expires_at' => Carbon::createFromTimestamp((int) $this->key->expiresAt())->toIso8601String(),
         ];
     }
 

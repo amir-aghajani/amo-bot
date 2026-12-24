@@ -28,7 +28,7 @@ final class Manifest
     private const KEPT = ['config.php', 'storage'];
 
     /** A top-level path: a plain name, or the root's .htaccess. */
-    private const PATH = '/^(?:\.htaccess|[A-Za-z0-9][A-Za-z0-9._-]*)$/';
+    private const PATH = '/^(?:\.htaccess|[A-Za-z0-9][A-Za-z0-9._-]*)$/D';
 
     /**
      * @param list<string> $extensions
@@ -56,6 +56,22 @@ final class Manifest
     ) {}
 
     /**
+     * `$paths` in the order every updater swaps them, 0.12.1's too, which take the manifest's: public/ first, so the
+     * release's own index.php answers from then on and finishes a swap that is cut short (CutInstall); the root's
+     * .htaccess last, since what the host wrote into it (the PHP version) is carried over once all are swapped.
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public static function inSwapOrder(array $paths): array
+    {
+        $place = static fn(string $path): int => ['public' => 0, '.htaccess' => 2][$path] ?? 1;
+        usort($paths, static fn(string $a, string $b): int => [$place($a), $a] <=> [$place($b), $b]);
+
+        return $paths;
+    }
+
+    /**
      * The manifest of release `$version`, once `$key`'s signature over its bytes verifies and it is that release's.
      *
      * @throws UpdateRefusedException when it is not signed by the key, or not that release's manifest
@@ -70,15 +86,15 @@ final class Manifest
         $data = is_array($data) ? $data : [];
         $text = static fn(string $field): string => is_string($data[$field] ?? null) ? $data[$field] : '';
         $size = is_int($data['size'] ?? null) ? $data['size'] : 0;
-        $extensions = self::names($data['extensions'] ?? null, '/^[a-z0-9_]+$/');
+        $extensions = self::names($data['extensions'] ?? null, '/^[a-z0-9_]+$/D');
         $paths = self::names($data['paths'] ?? null, self::PATH);
         $minimums = self::minimums($data['php_minimums'] ?? []);
 
         $isThisRelease = $text('version') === $version
             && $text('file') === "amobot-{$version}.zip"
             && $size > 0 && $size <= self::MAX_BYTES
-            && preg_match('/^[0-9a-f]{64}$/', $text('sha256')) === 1
-            && preg_match('/^\d+\.\d+(\.\d+)?$/', $text('php')) === 1
+            && preg_match('/^[0-9a-f]{64}$/D', $text('sha256')) === 1
+            && preg_match('/^\d+\.\d+(\.\d+)?$/D', $text('php')) === 1
             && $extensions !== null
             && $minimums !== null
             && $paths !== null && count(array_unique($paths)) === count($paths)
@@ -98,7 +114,7 @@ final class Manifest
         }
         $minimums = [];
         foreach ($value as $branch => $minimum) {
-            if (!is_string($minimum) || preg_match('/^(\d+\.\d+)\.\d+$/', $minimum, $match) !== 1 || $match[1] !== (string) $branch) {
+            if (!is_string($minimum) || preg_match('/^(\d+\.\d+)\.\d+$/D', $minimum, $match) !== 1 || $match[1] !== (string) $branch) {
                 return null;
             }
             $minimums[$match[1]] = $minimum;

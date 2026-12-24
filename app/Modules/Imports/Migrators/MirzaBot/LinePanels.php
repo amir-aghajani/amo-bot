@@ -35,9 +35,8 @@ trait LinePanels
     /** A panel the bot closed to renewals and extras (`status_extend`). */
     private const NO_EXTEND = 'off_extend';
 
-    /** The audiences a panel's prices are kept for: customers, then the agents' levels. */
+    /** The customers' audience, whom a panel's prices are kept for beside its agents' levels (Twins::TIERS). */
     private const CUSTOMERS = 'f';
-    private const AGENTS = ['n', 'n2'];
 
     /** Who a panel was shown to (`agent`): everyone; else one audience alone — customers, or an agents' level. */
     private const EVERYONE = 'all';
@@ -49,16 +48,16 @@ trait LinePanels
     private const NO_CONNECTOR = 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.';
     private const FOR_SOME = 'پنل %s در ربات قبلی فقط به بخشی از مشتری‌ها (کاربران عادی یا یکی از سطح‌های نمایندگی) نشان داده می‌شد؛ اینجا پلن‌های روی آن به همه فروخته می‌شوند، پس پیش از روشن کردنشان بررسی کنید.';
     private const HIDDEN_FROM = 'پنل %s در ربات قبلی از چند مشتری انتخاب‌شده پنهان بود؛ اینجا از کسی پنهان نمی‌ماند.';
-    private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان بدهید.';
+    private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان تعیین کنید.';
 
     /**
      * A UUID as one part of an address's path, and whatever follows it: a Hiddify admin link pasted whole, its admin's
      * UUID after the admin path (`…/AdminPath/UUID`, or a page under it: `…/AdminPath/UUID/admin/`).
      */
-    private const UUID_SEGMENT = '#/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?\#].*)?$#is';
+    private const UUID_SEGMENT = '#/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?\#].*)?\z#is';
 
     /** A UUID, as a Hiddify admin's key is. */
-    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/Di';
 
     /** Whether `$name` is a panel with clients on it (not a «فروش دستی» one, nor one the bot no longer has). */
     public function isPanel(?string $name): bool
@@ -113,6 +112,36 @@ trait LinePanels
     }
 
     /**
+     * The rows of the panels with clients, by name, in the bot's order.
+     *
+     * @return array<string, array<string, ?string>>
+     */
+    public function rows(): array
+    {
+        return array_filter($this->rows, fn(string|int $name): bool => $this->isPanel((string) $name), ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Of those rows, the panels' open to new sales (open()).
+     *
+     * @return array<string, array<string, ?string>>
+     */
+    public function onSale(): array
+    {
+        return array_filter($this->rows(), self::open(...));
+    }
+
+    /**
+     * The panels the bot had closed to renewals and extras (`status_extend`).
+     *
+     * @return list<string>
+     */
+    public function closedToRenewals(): array
+    {
+        return array_values(array_filter($this->panels(), fn(string $name): bool => self::noExtend($this->rows[$name])));
+    }
+
+    /**
      * The Hiddify panels whose customers' links in the bot carried the admin's key (carriesAdminKey()): anyone with one
      * could run the panel.
      *
@@ -147,7 +176,7 @@ trait LinePanels
         }
         $price = self::audiencePrices($row[self::EXTRAS[$kind]] ?? null)[self::CUSTOMERS] ?? '0';
 
-        return trim((string) ($row['status_extend'] ?? '')) === self::NO_EXTEND || !Money::isPositive($price) ? '' : explode('.', $price)[0];
+        return self::noExtend($row) || !Money::isPositive($price) ? '' : $price;
     }
 
     /** Whether the panel `$name`'s agents paid otherwise than its customers for an extra it sold (extraPrice()). */
@@ -159,7 +188,7 @@ trait LinePanels
         }
         $prices = self::audiencePrices($this->rows[$name][self::EXTRAS[$kind]] ?? null);
 
-        return array_filter(self::AGENTS, static fn(string $level): bool => isset($prices[$level]) && Money::compare($prices[$level], $price) !== 0) !== [];
+        return array_filter(Twins::TIERS, static fn(string $level): bool => isset($prices[$level]) && Money::compare($prices[$level], $price) !== 0) !== [];
     }
 
     /**
@@ -216,11 +245,7 @@ trait LinePanels
     public function hiding(): array
     {
         $forSome = array_values(array_filter($this->panels(), fn(string $name): bool => !in_array(strtolower(trim((string) ($this->rows[$name]['agent'] ?? ''))), ['', self::EVERYONE], true)));
-        $hidden = array_values(array_filter($this->panels(), function (string $name): bool {
-            $users = json_decode((string) ($this->rows[$name]['hide_user'] ?? ''), true);
-
-            return is_array($users) && $users !== [];
-        }));
+        $hidden = array_values(array_filter($this->panels(), fn(string $name): bool => Cell::json($this->rows[$name]['hide_user'] ?? null) !== []));
 
         return array_values(array_filter([
             $forSome !== [] ? sprintf(self::FOR_SOME, Notes::names($forSome)) : null,
@@ -271,7 +296,7 @@ trait LinePanels
                 connection: $driver === null ? [] : $this->connection($driver, $row),
                 services: $services[$name] ?? 0,
                 active: self::open($row),
-                capacity: preg_match('/^\d{1,9}$/', trim((string) ($row['limit_panel'] ?? ''))) === 1 ? (int) trim((string) $row['limit_panel']) : null,
+                capacity: preg_match('/^\d{1,9}$/D', trim((string) ($row['limit_panel'] ?? ''))) === 1 ? (int) trim((string) $row['limit_panel']) : null,
                 test: $driver === null ? null : self::fit(self::test($row)),
             );
         }
@@ -292,23 +317,32 @@ trait LinePanels
     }
 
     /**
-     * A panel's prices of an extra for each audience (`{"f":"4000","n":…}`), as Toman; an older bot's single number is
-     * every audience's.
+     * A panel's prices of an extra for each audience (`{"f":"4000","n":…}`), in whole Toman (a fraction is cut); an older
+     * bot's single number is every audience's.
      *
      * @return array<string, string>
      */
     private static function audiencePrices(?string $value): array
     {
-        $prices = json_decode((string) $value, true);
-        $prices = is_array($prices) ? $prices : array_fill_keys([self::CUSTOMERS, ...self::AGENTS], $value);
         $read = [];
-        foreach ($prices as $audience => $price) {
-            if (is_scalar($price) && Cell::number((string) $price) !== null) {
-                $read[(string) $audience] = Cell::amount((string) $price);
+        foreach (Cell::json($value) ?: array_fill_keys([self::CUSTOMERS, ...Twins::TIERS], $value) as $audience => $price) {
+            $price = is_scalar($price) ? Cell::number((string) $price) : null;
+            if ($price !== null) {
+                $read[(string) $audience] = bcadd($price, '0', 0);
             }
         }
 
         return $read;
+    }
+
+    /**
+     * Whether the bot had closed a panel to renewals and extras.
+     *
+     * @param array<string, ?string> $row
+     */
+    private static function noExtend(array $row): bool
+    {
+        return trim((string) ($row['status_extend'] ?? '')) === self::NO_EXTEND;
     }
 
     /**

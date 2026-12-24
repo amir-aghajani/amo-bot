@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Ui;
 
 use App\Modules\Telegram\Keyboard\KeyboardLayout;
+use App\Modules\Telegram\Update\CallbackData;
 
 /**
  * One inline button of a management screen: to a screen's action (Nav), a link, or a value copied at a tap (an address,
@@ -36,6 +37,30 @@ final class Button
     public static function to(string $label, string $screen, string $action = Nav::SHOW, int|string ...$args): self
     {
         return new self(Fmt::cut($label, self::LABEL_MOST), Nav::to($screen, $action, ...$args), null);
+    }
+
+    /**
+     * It about exactly `$subject` — what the question asked of, where its row's id does not say it whole (a file's token,
+     * the key in force, a draft's values) —: a short mark of it, last among its arguments, that isAbout() reads back.
+     *
+     *   $admin->confirm('…', Button::to(Words::yes('…'), self::ID, 'rekey')->about($key), $no)
+     *   if (!$admin->stillAbout($args, $key)) { return $this->show($admin, []); }
+     */
+    public function about(string|int ...$subject): self
+    {
+        ['screen' => $screen, 'action' => $action, 'args' => $args] = Nav::parse($this->data) ?? throw new \LogicException('Only a button to an action is about something.');
+
+        return new self($this->label, Nav::to($screen, $action, ...[...$args, CallbackData::mark(...$subject)]), null, null, $this->style);
+    }
+
+    /**
+     * Whether a button's `$args` say it is about `$subject` as it is now (about()); one that says nothing is not.
+     *
+     * @param list<string> $args
+     */
+    public static function isAbout(array $args, string|int ...$subject): bool
+    {
+        return CallbackData::isAbout($args, ...$subject);
     }
 
     /** A button that opens a link. */

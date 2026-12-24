@@ -23,5 +23,7 @@ final class ImportedGiftCode
         public readonly bool $enabled = true,
         /** The customer the other bot kept it for (ImportedCustomer::$key); null for anyone. */
         public readonly ?string $forCustomer = null,
+        /** The uses it has left and its end can be told: one whose cannot is named, never brought as one still good. */
+        public readonly bool $readable = true,
     ) {}
 }

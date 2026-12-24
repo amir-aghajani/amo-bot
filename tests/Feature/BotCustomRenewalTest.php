@@ -15,6 +15,7 @@ use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Telegram\Handlers\CustomServiceHandler;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
@@ -24,7 +25,6 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
-use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use App\Support\Persian;
@@ -160,6 +160,10 @@ final class BotCustomRenewalTest extends BotTestCase
         self::assertSame([Traffic::bytesOfGb(100), 2], [FakeProvider::lastUpdate('ali_1')->totalBytes, FakeProvider::lastUpdate('ali_1')->ipLimit], 'renewed on its panel');
         self::assertStringContainsString('🔖 سرویس: <code>ali_1</code> · سرویس دلخواه · ۵۰ گیگ · ۳۰ روز · آلمان', ReportMessage::query()->where('topic', Topic::Renewals->value)->sole()->text);
 
+        // The second tap of a double one.
+        $this->send($this->tap($this->pay($this->wallet)));
+        self::assertSame([1, '330000.00', Traffic::bytesOfGb(100)], [Order::query()->count(), $this->ali->balance(), $service->refresh()->traffic_limit_bytes], 'renewed and paid once');
+
         $this->send($this->tap(SubscriptionHandler::serviceCallback($this->built->id)));
         self::assertNotContains(SubscriptionHandler::autoRenewCallback($this->built->id, true), $this->callbacks(0), '«تمدید خودکار»: no plan to renew it on');
 
@@ -185,8 +189,13 @@ final class BotCustomRenewalTest extends BotTestCase
             'leftover' => $carried,
         ])], $this->said(), 'by an extension, as the shop carries it: its 32 GB left on top of the 50 the package gave');
 
+        // The package's renewal bought first is ahead now: the second's checkout says it replaces it, and its pay button
+        // carries what it showed, which its order keeps as seen.
         $this->send($this->tap($this->checkout(50, 30, RenewalMethod::ResetTime)));
-        $this->send($this->tap($this->pay($this->wallet, RenewalMethod::ResetTime)));
+        $seen = $this->service(CustomerRenewal::class)->fingerprint($this->built->refresh());
+        self::assertNotSame('', $seen);
+        self::assertContains($this->pay($this->wallet, RenewalMethod::ResetTime, seen: $seen), $this->callbacks(0));
+        $this->send($this->tap($this->pay($this->wallet, RenewalMethod::ResetTime, seen: $seen)));
         self::assertSame(RenewalMethod::ResetTime, Order::query()->latest('id')->firstOrFail()->renewal_method);
         self::assertStringContainsString($carried, $this->said()[0], 'by a reset of the time, which always carries it');
     }
@@ -286,7 +295,7 @@ final class BotCustomRenewalTest extends BotTestCase
         $this->customServicesOn([$this->germany]);
         $this->built->forceFill(['plan_id' => $this->plan([], $this->germany)->id])->save();
         $this->send($this->tap($this->pay($this->wallet)));
-        self::assertSame([CallbackData::build(RenewalHandler::checkoutCallback($this->built->id), $this->wallet->id), SubscriptionHandler::serviceCallback($this->built->id)], $this->callbacks(0), 'a plan since: its checkout on it, to be seen first');
+        self::assertSame([RenewalHandler::payCallback($this->built->id, 0, $this->wallet->id), SubscriptionHandler::serviceCallback($this->built->id)], $this->callbacks(0), 'a plan since: its checkout on it, to be seen first');
         self::assertSame(0, Order::query()->count());
     }
 
@@ -397,9 +406,10 @@ final class BotCustomRenewalTest extends BotTestCase
         return CustomServiceHandler::renewalCheckoutCallback($this->built->id, 0, $gb, $days, $method);
     }
 
-    private function pay(PaymentMethod $way, RenewalMethod $method = RenewalMethod::Extend, int $gb = 50, int $days = 30): string
+    /** That checkout's button paying with `$way`, its checkout having shown the renewals ahead of `$seen` replaced ('' none). */
+    private function pay(PaymentMethod $way, RenewalMethod $method = RenewalMethod::Extend, int $gb = 50, int $days = 30, string $seen = ''): string
     {
-        return CustomServiceHandler::renewalPayCallback($this->built->id, 0, $gb, $days, $method, $way->id);
+        return CustomServiceHandler::renewalPayCallback($this->built->id, 0, $gb, $days, $method, $way->id, $seen);
     }
 
     /** @return list<list<string>> The callback data of the first call's buttons, row by row. */

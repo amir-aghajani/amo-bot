@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Imports\Sources;
 
 use App\Core\Exceptions\ValidationException;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Sources\DumpReader;
 use App\Modules\Imports\Sources\DumpStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -232,7 +232,7 @@ final class DumpReaderTest extends TestCase
         try {
             self::read($sql);
         } catch (ValidationException $e) {
-            self::assertSame(['file' => [ImportRefusedException::BROKEN]], $e->errors());
+            self::assertSame(['file' => [ImportRefusals::BROKEN]], $e->errors());
 
             return;
         }
@@ -270,7 +270,7 @@ final class DumpReaderTest extends TestCase
         try {
             self::read($sql());
         } catch (ValidationException $e) {
-            self::assertSame(['file' => [ImportRefusedException::BROKEN]], $e->errors());
+            self::assertSame(['file' => [ImportRefusals::BROKEN]], $e->errors());
 
             return;
         }

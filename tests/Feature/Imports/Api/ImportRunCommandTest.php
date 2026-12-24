@@ -6,6 +6,7 @@ namespace Tests\Feature\Imports\Api;
 
 use App\Console\Commands\ImportRunCommand;
 use App\Core\Drivers\Registry;
+use App\Core\Installation;
 use App\Core\Support\FileLock;
 use App\Core\Support\Sleeper;
 use App\Modules\Imports\Budget;
@@ -38,6 +39,7 @@ final class ImportRunCommandTest extends DatabaseTestCase
     {
         parent::setUp();
 
+        $this->service(Installation::class)->markInstalled();
         $this->migrator = new FakeMigrator();
         $this->folder = $this->scratchDir();
         $container = $this->app()->container();
@@ -134,7 +136,7 @@ final class ImportRunCommandTest extends DatabaseTestCase
 
         self::assertSame(Command::SUCCESS, $run->getStatusCode(), $run->getDisplay());
         self::assertSame([ImportRunCommand::WAIT_SECONDS], $sleeper->seconds, 'waited once, until the other step let go');
-        self::assertStringContainsString("Another step of import #{$import->id} is running (the panel's, or another import:run): waiting for it", $run->getDisplay());
+        self::assertStringContainsString("Another step of import #{$import->id} (the panel's, or another import:run) is running: waiting for it", $run->getDisplay());
         self::assertSame(ImportPhase::Review, $import->refresh()->phase);
     }
 
@@ -153,7 +155,7 @@ final class ImportRunCommandTest extends DatabaseTestCase
         self::assertSame(Command::FAILURE, $run->getStatusCode());
         self::assertSame(array_fill(0, ImportRunCommand::WAITS, ImportRunCommand::WAIT_SECONDS), $sleeper->seconds, 'a while, not for ever');
         self::assertSame(1, substr_count($run->getDisplay(), 'waiting for it'), 'said once');
-        self::assertStringContainsString("Another step of import #{$import->id} is still running after 5 minutes.", $run->getDisplay());
+        self::assertStringContainsString("Another step of import #{$import->id} (the panel's, or another import:run) is still running after 5 minutes.", $run->getDisplay());
         self::assertSame(ImportPhase::Reading, $import->refresh()->phase, 'nothing read');
     }
 
@@ -171,7 +173,7 @@ final class ImportRunCommandTest extends DatabaseTestCase
      */
     private function runFor(int $id, ?Sleeper $sleeper = null, ?\Closure $budget = null): CommandTester
     {
-        $command = $sleeper === null ? $this->service(ImportRunCommand::class) : new ImportRunCommand($this->service(Imports::class), $sleeper, $budget);
+        $command = $sleeper === null ? $this->service(ImportRunCommand::class) : new ImportRunCommand($this->service(Imports::class), $sleeper, $this->service(Installation::class), $budget);
         $tester = new CommandTester($command);
         $tester->execute(['id' => (string) $id]);
 

@@ -1,59 +1,207 @@
-import { useEffect, useState } from 'react'
-import { Copy, Download, QrCode } from 'lucide-react'
-import { pictureUrl, problemOf } from '@/apps/app/lib/store'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Copy, Layers, LoaderCircle, QrCode } from 'lucide-react'
+import { keys, queryClient } from '@/apps/app/lib/query'
+import { pictureUrl, problemOf, store } from '@/apps/app/lib/store'
 import { credentialsUnavailable, CredentialValues } from '@/apps/app/screens/services/parts/credentials'
+import { QrPicture } from '@/apps/app/screens/services/parts/qr-picture'
 import { tap } from '@/apps/app/telegram/haptics'
-import { onPhone } from '@/apps/app/telegram/webapp'
+import { inPreview } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
 import { CopyValue } from '@/apps/app/ui/fields'
 import { Section } from '@/apps/app/ui/section'
 import { Skeleton } from '@/apps/app/ui/states'
 import { copyText } from '@/apps/app/ui/toaster'
-import type { StoreSubscription } from '@/lib/api-types'
-import { configProtocol, configsText, configTitle, handsConfigs } from '@/lib/config-links'
+import { ApiError } from '@/lib/api'
+import type { StoreServiceConfigsResponse, StoreSubscription } from '@/lib/api-types'
+import { configProtocol, configsText, configTitle } from '@/lib/config-links'
 import { cn } from '@/lib/utils'
 
 /*
- * A service's configs, for a server that hands its customers configs («تحویل سرویس»: کانفیگ, or the link and configs):
- * on its page each config to copy under its name, with the shop's QR card of it a tap away (`GET …/qr?config=N`, drawn
- * only when asked and kept while its row is on screen: the cards share the customer's 30 a minute with the link's); right
- * after a delivery, the link and the configs to copy. Configs not read yet — or not now — are said to be unavailable,
- * never shown as none.
+ * A service's configs on its page, each to copy under its name with the shop's QR card of it a tap away (`GET
+ * …/qr?config=N`, drawn only when asked and kept while its row is on screen: the cards share the customer's 30 a minute
+ * with the link's): those its server hands its customers («تحویل سرویس»: کانفیگ, or the link and configs), with the
+ * service — or the ones inside the link it hands («کانفیگ‌های داخل لینک»), read from its panel only when the customer
+ * asks (`GET …/configs`), closed again when they may have changed. Right after a delivery, the link and the configs
+ * handed over to copy. Configs not read yet — or not now — are said to be unavailable, never shown as none.
  */
 
 /** Said when configs are due but the shop holds none read: the bot's ConfigsUnavailable, in the app's place. */
 const UNAVAILABLE = 'کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد «به‌روزرسانی از سرور» را بزنید.'
 
-/** The configs section of a service's page; nothing for a service whose server hands no configs, or one gone from its panel. */
-export function ConfigsSection({ service }: { service: StoreSubscription }) {
-  const configs = service.configs
-  if (!handsConfigs(service.delivery) || service.status === 'deleted') return null
+const FOOTER = 'هر کانفیگ را جدا به برنامه اتصال اضافه کنید و به کسی ندهید.'
 
+/** Said once a card found its config gone from the list it was opened in: the list closed, to be opened anew. */
+const CHANGED = 'کانفیگ‌های داخل لینک عوض شده است؛ برای فهرست تازه دوباره «نمایش کانفیگ‌ها» را بزنید.'
+
+/** A panel's preview shows only the configs the customer opened (as last kept): none yet is no failure to try again. */
+const PREVIEW_UNREAD = 'در پیش‌نمایش فقط کانفیگ‌هایی دیده می‌شود که مشتری قبلا گرفته است؛ این مشتری هنوز کانفیگ‌های داخل لینک را نگرفته.'
+
+/** What the service's page tells the configs inside its link of what it does itself. */
+interface PageState {
+  /**
+   * Why they may not be opened now, said on the button: the page reads the service from its server or changes its link
+   * (a write that would leave a list read meanwhile unkept, or dead), or the server may not be asked again yet.
+   */
+  held: string | null
+  /** Each «تغییر لینک» the page settled, counted: one more closes the list read before it, whatever its link says. */
+  rotations: number
+  /** Hears a failed read: at a 429 the page waits (lib/hold) — its refresh and these configs share one window. */
+  onRest: (error: unknown) => void
+}
+
+/**
+ * The configs section of a service's page; nothing for a service that offers none (`configs_offered`: its server hands
+ * none and opens none inside its link, or it is gone from its panel).
+ */
+export function ConfigsSection({ service, held, rotations, onRest }: { service: StoreSubscription } & PageState) {
+  if (!service.configs_offered) return null
+  if (service.configs_inside_link) {
+    const link = service.link ?? ''
+    // Keyed by the link and the page's link changes: a new link — or a change that failed, and may have been made —
+    // closes the list read before it, its configs gone with it.
+    return <LinkConfigs key={`${rotations}:${link}`} id={service.id} link={link} rotations={rotations} held={held} onRest={onRest} />
+  }
+
+  return <HandedConfigs id={service.id} configs={service.configs} />
+}
+
+/** The read of the configs inside a service's link, under the link they are read in. */
+function linkConfigsKey(id: number, link: string) {
+  return [...keys.serviceConfigs(id), link] as const
+}
+
+/**
+ * The service read again on the customer's word («به‌روزرسانی از سرور»): the configs inside its link, when open, are read
+ * with it — only while it still opens them, and under the same link (a new one has closed them).
+ */
+export function readConfigsAgain(service: StoreSubscription): void {
+  if (service.configs_inside_link) void queryClient.invalidateQueries({ queryKey: linkConfigsKey(service.id, service.link ?? '') })
+}
+
+/** The configs its server hands over, as the service came with them: each to copy, or that none were read yet. */
+function HandedConfigs({ id, configs }: { id: number; configs: string[] | null }) {
   return (
-    <Section
-      title="کانفیگ‌ها"
-      action={
-        configs !== null && configs.length > 1 ? (
-          <Button variant="plain" size="sm" icon={<Copy />} className="-me-2" onClick={() => void copyText(configsText(configs), 'همه کانفیگ‌ها کپی شد')}>
-            کپی همه
-          </Button>
-        ) : undefined
-      }
-      footer={configs !== null && configs.length > 0 ? 'هر کانفیگ را جدا در برنامه اتصال اضافه کنید و به کسی ندهید.' : undefined}
-    >
+    <Section title="کانفیگ‌ها" action={copyAll(configs ?? undefined)} footer={configs !== null && configs.length > 0 ? FOOTER : undefined}>
       {configs === null ? (
         <p className="text-hint p-4 text-footnote">{UNAVAILABLE}</p>
       ) : configs.length === 0 ? (
-        <p className="text-hint p-4 text-footnote">سرور برای این سرویس کانفیگی نداد؛ اگر وصل نمی‌شوید با پشتیبانی در تماس باشید.</p>
+        <p className="text-hint p-4 text-footnote">سرور برای این سرویس کانفیگی نداد؛ اگر وصل نمی‌شوید به پشتیبانی پیام بدهید.</p>
+      ) : (
+        <ConfigList id={id} configs={configs} />
+      )}
+    </Section>
+  )
+}
+
+/**
+ * The configs inside the link the service's server hands, read from its panel only on the customer's word: a button
+ * opens them (`GET …/configs`, one of their 10 reads a minute — a 429 rests the page's button and this one alike), read
+ * again with the page's «به‌روزرسانی از سرور» under the same link (readConfigsAgain) — never by the app coming back to the
+ * screen or online, nor asked again by itself on a failure —, dropped with the page. Not opened while the page reads the
+ * service or changes its link (`held`): that write would leave a first opening's list unkept, or dead. Closed — its read
+ * forgotten — by a «تغییر لینک» (`rotations`) and by a card that finds its config gone from the shop's list. A service
+ * that offers them no more (or is theirs no more) is read again, for its page to say so.
+ */
+function LinkConfigs({ id, link, rotations, held, onRest }: { id: number; link: string } & PageState) {
+  const [open, setOpen] = useState(false)
+  // Each closing by a card whose config is gone: a key of its own, the list read before it forgotten.
+  const [closings, setClosings] = useState(0)
+  const [changed, setChanged] = useState(false)
+  const read = useQuery({
+    queryKey: [...linkConfigsKey(id, link), rotations, closings],
+    queryFn: () =>
+      store.get<StoreServiceConfigsResponse>(`/subscriptions/${id}/configs`).catch((error: unknown) => {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 422)) void queryClient.invalidateQueries({ queryKey: keys.subscription(id), exact: true })
+        onRest(error)
+        throw error
+      }),
+    enabled: open,
+    // Each read asks the panel: never by itself, a failure's retry among them.
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const closeChanged = useCallback(() => {
+    setOpen(false)
+    setChanged(true)
+    setClosings((count) => count + 1)
+  }, [])
+  const configs = read.data?.configs
+  // A panel's preview with none kept: it opens only what the customer opened, so asking again would never help.
+  const unreadInPreview = inPreview() && read.error instanceof ApiError && read.error.status === 503
+  const problem =
+    read.isError && !unreadInPreview ? (
+      <p role="alert" className="text-hint text-footnote">
+        {problemOf(read.error)}
+      </p>
+    ) : null
+
+  return (
+    <Section title="کانفیگ‌های داخل لینک" action={copyAll(configs)} footer={configs !== undefined ? FOOTER : undefined}>
+      {configs !== undefined ? (
+        <div aria-busy={read.isFetching}>
+          {read.isFetching && (
+            <p role="status" className="text-hint flex items-center gap-2 px-4 pt-4 text-footnote">
+              <LoaderCircle aria-hidden className="size-4 shrink-0 animate-spin" />
+              در حال خواندن دوباره کانفیگ‌ها…
+            </p>
+          )}
+          {/* Read again and failed (too many reads, no answer): the list shown is still the one its cards are drawn from. */}
+          {problem !== null && <div className="px-4 pt-4">{problem}</div>}
+          <ConfigList id={id} configs={configs} onMissing={closeChanged} />
+        </div>
+      ) : unreadInPreview ? (
+        <p className="text-hint p-4 text-footnote">{PREVIEW_UNREAD}</p>
       ) : (
         <div className="flex flex-col gap-3 p-4">
-          {configs.map((config, index) => (
-            // Keyed by its place and itself: a list read again redraws a config that changed, and its card.
-            <ConfigItem key={`${index}:${config}`} id={service.id} config={config} index={index} />
-          ))}
+          <p className="text-hint text-footnote">{changed ? CHANGED : 'هر کانفیگ داخل لینک اشتراک را جدا، با لینک و کد QR خودش بگیرید.'}</p>
+          {problem}
+          <Button
+            variant="secondary"
+            block
+            icon={<Layers />}
+            busy={read.isFetching}
+            disabled={held !== null}
+            onClick={() => {
+              setChanged(false)
+              if (open) void read.refetch()
+              else setOpen(true)
+            }}
+          >
+            {held ?? (read.isError ? 'دوباره امتحان کنید' : 'نمایش کانفیگ‌ها')}
+          </Button>
         </div>
       )}
     </Section>
+  )
+}
+
+/** «کپی همه» beside the section's title, for more than one config: every one at once, for an app that imports several. */
+function copyAll(configs: readonly string[] | undefined): ReactNode {
+  if (configs === undefined || configs.length < 2) return undefined
+
+  return (
+    <Button variant="plain" size="sm" icon={<Copy />} className="-me-2" onClick={() => void copyText(configsText(configs), 'همه کانفیگ‌ها کپی شد')}>
+      کپی همه
+    </Button>
+  )
+}
+
+/**
+ * Each config in its row, its QR card drawn from its place in the list (the one the shop last read). `onMissing`: what
+ * a card that finds no config at its place in the shop's list now does instead of saying so (the list closed).
+ */
+function ConfigList({ id, configs, onMissing }: { id: number; configs: readonly string[]; onMissing?: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 p-4">
+      {configs.map((config, index) => (
+        // Keyed by its place and itself: a list read again redraws a config that changed, and its card.
+        <ConfigItem key={`${index}:${config}`} id={id} config={config} index={index} onMissing={onMissing} />
+      ))}
+    </div>
   )
 }
 
@@ -63,9 +211,11 @@ type Card = { url: string } | { problem: string }
 /**
  * One config: its name and protocol over it, a tap copies it; beside it, its QR card shown and hidden. The card is asked
  * for as it is first shown and kept while the row is on screen, so hiding and showing it again asks nothing more of the
- * customer's 30 a minute; one the shop could not draw is asked for again the next time it is shown.
+ * customer's 30 a minute; one the shop could not draw is asked for again the next time it is shown. One the shop has no
+ * config for at its place now (a 503 under `config`: the list read again elsewhere, a new link) goes to `onMissing` when
+ * given — never a config that may no longer work offered to copy.
  */
-function ConfigItem({ id, config, index }: { id: number; config: string; index: number }) {
+function ConfigItem({ id, config, index, onMissing }: { id: number; config: string; index: number; onMissing?: () => void }) {
   const [qr, setQr] = useState(false)
   // Each ask of the card, counted: 0 before the first showing, one more each showing after a card that failed.
   const [asks, setAsks] = useState(0)
@@ -86,7 +236,9 @@ function ConfigItem({ id, config, index }: { id: number; config: string; index: 
         }
       },
       (error: unknown) => {
-        if (!gone) setCard({ problem: problemOf(error) })
+        if (gone) return
+        if (onMissing !== undefined && error instanceof ApiError && error.status === 503 && error.field('config') !== undefined) onMissing()
+        else setCard({ problem: problemOf(error) })
       },
     )
 
@@ -95,7 +247,7 @@ function ConfigItem({ id, config, index }: { id: number; config: string; index: 
       gone = true
       if (url !== null) URL.revokeObjectURL(url)
     }
-  }, [id, index, asks])
+  }, [id, index, asks, onMissing])
 
   const toggle = () => {
     tap()
@@ -137,30 +289,12 @@ function ConfigLabel({ title, protocol }: { title: string; protocol: string }) {
   )
 }
 
-/**
- * The shop's QR card of the config at `index` (its row's `card`: none while it is drawn); why not, when the shop could
- * not draw it. Kept as the link's card is: a long press on a phone, a download on a computer.
- */
+/** The shop's QR card of the config at `index` (its row's `card`: none while it is drawn); why not, when the shop could not draw it. */
 function ConfigQr({ card, index, title }: { card: Card | null; index: number; title: string }) {
   if (card === null) return <Skeleton className="rounded-card mx-auto aspect-square w-full max-w-64" />
   if ('problem' in card) return <p className="text-hint text-center text-footnote">{card.problem}</p>
 
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <img src={card.url} alt={`QR ${title}`} className="rounded-card w-full max-w-64 bg-white" />
-      <p className="text-hint text-center text-caption">{onPhone() ? 'برای ذخیره، انگشت را روی تصویر نگه دارید؛ یا آن را با دستگاه دیگری اسکن کنید.' : 'آن را با دستگاه دیگری اسکن کنید.'}</p>
-      {!onPhone() && (
-        <a
-          href={card.url}
-          download={`qr-${index + 1}.jpg`}
-          className="press rounded-control bg-accent text-on-accent flex h-12 w-full max-w-64 items-center justify-center gap-2 px-5 text-body leading-none font-semibold"
-        >
-          <Download aria-hidden className="size-5 shrink-0" />
-          دانلود تصویر
-        </a>
-      )}
-    </div>
-  )
+  return <QrPicture url={card.url} alt={`QR ${title}`} file={`qr-${index + 1}.jpg`} small />
 }
 
 /**
@@ -171,7 +305,8 @@ function ConfigQr({ card, index, title }: { card: Card | null; index: number; ti
 export function HandedOver({ service }: { service: StoreSubscription }) {
   const configs = service.configs
   const credentials = service.credentials
-  const unavailable = handsConfigs(service.delivery) && configs === null && service.status !== 'deleted'
+  // Configs handed over and none read: never the ones inside its link, which its page opens.
+  const unavailable = service.configs_offered && !service.configs_inside_link && configs === null
   const noCredentials = credentialsUnavailable(service)
   if (service.link === null && (configs === null || configs.length === 0) && credentials === null && !unavailable && !noCredentials) return null
 
@@ -182,8 +317,8 @@ export function HandedOver({ service }: { service: StoreSubscription }) {
       {configs?.map((config, index) => (
         <CopyValue key={`${index}:${config}`} label={<ConfigLabel title={configTitle(config, index)} protocol={configProtocol(config)} />} value={config} done="کانفیگ کپی شد" />
       ))}
-      {unavailable && <p className="text-hint text-footnote">کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.</p>}
-      {noCredentials && <p className="text-hint text-footnote">نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد از صفحه سرویس دوباره بگیرید.</p>}
+      {unavailable && <p className="text-hint text-footnote">کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد دوباره از صفحه سرویس بگیرید.</p>}
+      {noCredentials && <p className="text-hint text-footnote">نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد دوباره از صفحه سرویس بگیرید.</p>}
     </div>
   )
 }

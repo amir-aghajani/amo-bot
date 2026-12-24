@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { Rating } from '@/components/rating'
 import { SearchBox } from '@/components/search-box'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge, statusTabs } from '@/components/status-badge'
 import { ticketPage, TicketSubject } from '@/components/tickets/ticket-cells'
 import { Button } from '@/components/ui/button'
@@ -47,7 +48,7 @@ export function TicketsPage() {
     <Page>
       <PageHeader
         title="پشتیبانی"
-        description="تیکت‌هایی که مشتری‌ها برای پشتیبانی باز کرده‌اند؛ تیکتی که تازه‌ترین پیام را دارد بالاتر است. تیکت‌های «در انتظار پاسخ» منتظر شما هستند و مشتری از پاسخی که این‌جا می‌دهید خبردار می‌شود."
+        description="تیکت‌هایی که مشتری‌ها برای پشتیبانی باز کرده‌اند؛ تیکتی که تازه‌ترین پیام را دارد بالاتر است. تیکت‌های «در انتظار پاسخ» منتظر شما هستند و مشتری از پاسخی که اینجا می‌دهید خبردار می‌شود."
       />
 
       <PageTabs id={tabs} value={list.filter} tabs={statusTabs(TICKET_STATUS, QUEUE, { open: list.meta?.open })} onChange={list.setFilter} aria-label="وضعیت تیکت" />
@@ -63,7 +64,7 @@ export function TicketsPage() {
           noun="تیکت‌ها"
           unit="تیکت"
           skeletonRows={6}
-          empty={<EmptyState framed icon={Headset} title="هنوز تیکتی باز نشده است" description="تیکت‌هایی که مشتری‌ها برای پشتیبانی باز کنند این‌جا می‌آیند." />}
+          empty={<EmptyState framed icon={Headset} title="هنوز تیکتی باز نشده است" description="تیکت‌هایی که مشتری‌ها برای پشتیبانی باز کنند اینجا می‌آیند." />}
           noMatch={
             <EmptyState
               framed
@@ -94,9 +95,7 @@ function TicketsTable({ tickets }: { tickets: TicketRow[] }) {
           <TableHead className="hidden xl:table-cell">پیام‌ها</TableHead>
           <TableHead className="hidden xl:table-cell">امتیاز</TableHead>
           {/* Its button says «پاسخ» or «مشاهده», by the ticket: the column is named for both. */}
-          <TableHead className="md:w-24">
-            <span className="sr-only">عملیات</span>
-          </TableHead>
+          <ActionsHead className="md:w-24" />
         </TableRow>
       </TableHeader>
       <TableBody>

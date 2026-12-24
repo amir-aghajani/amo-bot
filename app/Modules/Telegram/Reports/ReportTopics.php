@@ -33,7 +33,7 @@ final class ReportTopics
     /** Whether the connected group has this topic. */
     public function has(Topic $topic): bool
     {
-        return ReportTopic::query()->where('topic', $topic->value)->whereNotNull('thread_id')->exists();
+        return $this->thread($topic) !== null;
     }
 
     /** The topic's thread in the connected group; null while it has none. */
@@ -88,7 +88,7 @@ final class ReportTopics
                 // The hold ran out mid-call and another process made it: theirs is kept, ours is left unused.
                 $this->logger->warning('Report topic {topic} was made twice in chat {chat}; thread {thread} is left unused', ['topic' => $topic->value, 'chat' => $chatId, 'thread' => $thread]);
 
-                return ReportTopic::query()->where('topic', $topic->value)->first()?->thread_id;
+                return $this->thread($topic);
             }
         } finally {
             $lease->release();

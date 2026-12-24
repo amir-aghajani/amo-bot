@@ -1,8 +1,7 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readRecipeFile, recipeFile, recipeFileName } from '@/lib/custom-panel/file'
 import { newRecipe } from '@/lib/custom-panel/recipe'
+import { fixture } from '@/test/php'
 
 describe('a recipe’s file', () => {
   it('is named after the server where its name allows', () => {
@@ -23,7 +22,7 @@ describe('a recipe’s file', () => {
   })
 
   it('reads a file with a byte order mark', () => {
-    expect('recipe' in readRecipeFile(`﻿${recipeFile(newRecipe())}`)).toBe(true)
+    expect('recipe' in readRecipeFile(`\uFEFF${recipeFile(newRecipe())}`)).toBe(true)
   })
 
   it('refuses what is no JSON, no recipe, or a version it does not read', () => {
@@ -35,10 +34,10 @@ describe('a recipe’s file', () => {
 })
 
 describe('a recipe file of the server’s own', () => {
-  it.each(['custom-panel-0.12-rig.json', 'custom-panel-connectix.json'])('%s saves again as it was', (name) => {
-    const text = fs.readFileSync(path.join(import.meta.dirname, '../../../../../tests/Fixtures', name), 'utf8')
+  it.each(['custom-panel-0.12-rig', 'custom-panel-package'])('%s saves again as it was', (name) => {
+    const text = `${JSON.stringify(fixture(name), null, 2)}\n`
     const read = readRecipeFile(text)
     if (!('recipe' in read)) throw new Error(read.problem)
-    expect(recipeFile(read.recipe)).toBe(`${JSON.stringify(JSON.parse(text), null, 2)}\n`)
+    expect(recipeFile(read.recipe)).toBe(text)
   })
 })

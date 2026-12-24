@@ -118,7 +118,8 @@ final class StaffApiTest extends HttpTestCase
         $this->assertRefused(SignInRefusedException::BANNED);
     }
 
-    public function testAPasswordAloneIsMadeStrongByItsSecondStepProvenAgain(): void
+    /** How an admin's session proved who it is is settled at its sign-in: a strong one is a new one (StaffAccountWaysInTest). */
+    public function testAPasswordAloneIsMadeStrongByNothingProvenOnItsSession(): void
     {
         $nima = $this->webCustomer(['role' => UserRole::Admin]);
         $secret = $this->twoFactorOn($this->website, $nima)['secret'];
@@ -129,9 +130,14 @@ final class StaffApiTest extends HttpTestCase
         Carbon::setTestNow(now()->addSeconds(30));
         $proven = $this->postJson($this->storeApi($this->website, '/me/reauthenticate'), ['method' => 'password', 'password' => self::WEB_PASSWORD, 'code' => Totp::code($secret)]);
         self::assertSame(200, $proven->getStatusCode(), (string) $proven->getBody());
+        $this->assertRefused(StaffMiddleware::SIGN_IN_STRONGLY);
+        self::assertFalse($this->me()['staff']['signed_in_strongly'], 'the site is told to sign them in anew');
 
+        Carbon::setTestNow(now()->addSeconds(30));
+        $challenge = $this->decode($this->postJson($this->storeApi($this->website, '/auth/login'), ['email' => self::WEB_EMAIL, 'password' => self::WEB_PASSWORD]))['two_factor']['challenge'];
+        $this->bearer($this->decode($this->postJson($this->storeApi($this->website, '/auth/login/2fa'), ['challenge' => $challenge, 'code' => Totp::code($secret)]))['token']);
         self::assertSame(200, $this->get($this->staffApi('/dashboard'))->getStatusCode());
-        self::assertSame(SignInMethod::PasswordAndCode, CustomerSession::query()->sole()->method);
+        self::assertSame(SignInMethod::PasswordAndCode, CustomerSession::query()->latest('id')->first()?->method);
     }
 
     /**

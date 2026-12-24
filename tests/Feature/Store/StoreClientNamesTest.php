@@ -61,7 +61,7 @@ final class StoreClientNamesTest extends HttpTestCase
 
         self::assertSame('ali_1', $this->bought($this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod())), "nothing asked: the shop's pattern");
         self::assertSame('my-vpn', $this->bought($this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod(), ['name_mode' => 'custom', 'client_name' => 'my-vpn'], 'key-2')));
-        self::assertMatchesRegularExpression('/^[23456789a-z]{6}$/', $this->bought($this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod(), ['name_mode' => 'random'], 'key-3')));
+        self::assertMatchesRegularExpression('/^[23456789a-z]{6}\z/', $this->bought($this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod(), ['name_mode' => 'random'], 'key-3')));
         self::assertSame('ali_2', $this->bought($this->placeOrder($this->website, $this->plan, $this->server, $this->walletMethod(), ['name_mode' => 'sequential', 'client_name' => 'ignored'], 'key-4')));
         self::assertSame([null, 'my-vpn'], Order::query()->orderBy('id')->limit(2)->pluck('client_name')->all());
     }

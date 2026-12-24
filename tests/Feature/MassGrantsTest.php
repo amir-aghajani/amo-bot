@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Scheduling\Budget;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
@@ -39,6 +40,8 @@ final class MassGrantsTest extends HttpTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-09-20 12:00:00');
+        // One request works the gift through, however slow the machine.
+        Budget::setTestNow(microtime(true));
         $this->fakePanel();
         $this->telegram();
         $this->loginAsAdmin();

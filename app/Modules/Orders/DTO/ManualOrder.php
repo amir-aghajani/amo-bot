@@ -8,6 +8,7 @@ use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\ManualPayment;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\DTO\GiftAsk;
 use App\Support\Traffic;
 
 /**
@@ -28,7 +29,17 @@ final readonly class ManualOrder
         public int $amount,
         public ?string $note,
         public string $by,
+        /** What support's screen said of gifts: those picked for the customer where an offer lets them choose, and what it showed. */
+        public GiftAsk $gifts = new GiftAsk(),
+        /** False: support leaves the shop's gifts out. */
+        public bool $withGifts = true,
     ) {}
+
+    /** Whether it is promised the shop's gifts for a purchase of its plan: a paid order of one, unless support leaves them out. */
+    public function takesGifts(): bool
+    {
+        return $this->withGifts && $this->plan !== null && $this->payment !== ManualPayment::Free;
+    }
 
     /** What it gives its service: the plan's package, or support's numbers. */
     public function package(): Package

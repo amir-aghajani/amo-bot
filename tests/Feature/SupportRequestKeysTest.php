@@ -4,20 +4,29 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Database\KeyedRequests;
 use App\Core\Exceptions\KeyReusedException;
+use App\Core\Http\IdempotencyKey;
+use App\Core\Support\Files;
 use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Agency\Models\TrafficTransaction;
 use App\Modules\Agency\Services\TrafficPool;
-use App\Modules\Store\Http\IdempotencyKey;
+use App\Modules\Support\DTO\Attachment;
+use App\Modules\Support\Enums\TicketChannel;
+use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Models\TicketMessage;
 use App\Modules\Support\Services\Tickets;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
+use App\Modules\Users\Services\WalletService;
 use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
+use Tests\Support\Deadlocks;
+use Tests\Support\Pixel;
 
 /**
  * Support's changes by hand under an Idempotency-Key (IdempotencyKey::optional()): a wallet's credit or debit
@@ -29,8 +38,7 @@ use Tests\HttpTestCase;
  */
 final class SupportRequestKeysTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    use Deadlocks;
 
     protected function setUp(): void
     {
@@ -58,6 +66,27 @@ final class SupportRequestKeysTest extends HttpTestCase
         $debitAgain = $this->adjustWallet($ali, ['type' => 'debit', 'amount' => 50000], 'debit-1');
         self::assertSame(200, $debitAgain->getStatusCode(), 'answered, never refused for the balance its own debit spent');
         self::assertSame(['0.00', 2], [$ali->balance(), $this->lines($ali)]);
+    }
+
+    /** A debit says the balance its page showed: a purchase since would leave a debt nobody was told of, so nothing is written. */
+    public function testADebitIsMadeAtTheBalanceItsPageShowedAlone(): void
+    {
+        $ali = $this->customer();
+        $this->adjustWallet($ali, ['type' => 'credit', 'amount' => '100000'], 'credit');
+        $shown = $this->decode($this->get("/api/admin/users/{$ali->id}/wallet"))['user']['balance'];
+        $this->service(WalletService::class)->debit($ali, '100000', 'a purchase');
+        $debit = ['type' => 'debit', 'amount' => '100000', 'expected_balance' => $shown];
+
+        $this->assertRefusedUnder('expected_balance', 'موجودی این کاربر از وقتی صفحه را دیدید عوض شده و الان ۰ تومان است؛ چیزی ثبت نشد. دوباره نگاه کنید و اگر هنوز می‌خواهید، ثبت کنید.', $this->adjustWallet($ali, $debit, 'debit'), 409);
+        self::assertSame(['0.00', 2], [$ali->balance(), $this->lines($ali)], 'no debt written');
+
+        // Seen now, the debt is what the admin asked for; its answer lost, the same request is answered by its line.
+        $seen = ['expected_balance' => '0.00'] + $debit;
+        self::assertSame([201, 200], [$this->adjustWallet($ali, $seen, 'debit')->getStatusCode(), $this->adjustWallet($ali, $seen, 'debit')->getStatusCode()]);
+        self::assertSame('-100000.00', $ali->balance());
+        self::assertSame(201, $this->adjustWallet($ali, ['type' => 'debit', 'amount' => '1000', 'expected_balance' => '-100000.00'], 'deeper')->getStatusCode(), 'a debt shown');
+        self::assertSame(201, $this->adjustWallet($ali, ['type' => 'debit', 'amount' => '1000'], 'older')->getStatusCode(), 'a client that says none is as before');
+        self::assertSame(422, $this->unchecked()->adjustWallet($ali, ['type' => 'debit', 'amount' => '1000', 'expected_balance' => 'x'], 'bad')->getStatusCode());
     }
 
     public function testAWalletsKeySentWithAnotherChangeIsRefusedAndNothingMoves(): void
@@ -156,9 +185,7 @@ final class SupportRequestKeysTest extends HttpTestCase
         self::assertCount(1, $this->telegram()->sentTo(self::TELEGRAM_ID), 'the customer told once');
         self::assertSame(1, ReportMessage::query()->count(), 'the report group too');
 
-        foreach (['other words' => ['body' => 'لطفا دوباره امتحان کنید.']] as $change => $body) {
-            $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $this->answer($ticket->id, $body, 'answer-1'), message: $change);
-        }
+        $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $this->answer($ticket->id, ['body' => 'لطفا دوباره امتحان کنید.'], 'answer-1'), message: 'other words');
         self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket->id)->count());
 
         $other = $this->ticket($ali, 'سوال درباره تمدید');
@@ -174,19 +201,35 @@ final class SupportRequestKeysTest extends HttpTestCase
     {
         $ticket = $this->ticket($this->customer());
         $folder = (string) $this->app()->container()->get('tickets.path');
-        $png = (string) base64_decode(self::PNG);
-        $send = fn(string $name): ResponseInterface => $this->upload("/api/admin/tickets/{$ticket->id}/messages", 'file', $name, $png, ['body' => 'این راهنما را ببینید.'], [IdempotencyKey::HEADER => 'picture-1']);
+        $send = fn(string $name): ResponseInterface => $this->upload("/api/admin/tickets/{$ticket->id}/messages", 'file', $name, Pixel::PNG, ['body' => 'این راهنما را ببینید.'], [IdempotencyKey::HEADER => 'picture-1']);
 
         self::assertSame(200, $send('guide.png')->getStatusCode());
         $again = $send('guide.png');
         self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
         self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket->id)->count());
-        self::assertCount(1, glob($folder . '/*') ?: [], 'the picture kept once');
+        self::assertCount(1, Files::in($folder), 'the picture kept once');
 
         $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $send('other.png'), message: 'another picture');
         $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $this->answer($ticket->id, ['body' => 'این راهنما را ببینید.'], 'picture-1'), message: 'none');
         self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket->id)->count());
-        self::assertCount(1, glob($folder . '/*') ?: [], 'a refused answer keeps no picture');
+        self::assertCount(1, Files::in($folder), 'a refused answer keeps no picture');
+    }
+
+    /** The key and the ticket are one transaction inside the picture's: the outermost is the one a deadlock tries again. */
+    public function testATicketADeadlockAbortedIsOpenedAgainWithOnePictureAndToldOnce(): void
+    {
+        $this->reportGroup();
+        $ali = $this->customer();
+        $this->swap(ConnectionInterface::class, $this->outermost(), KeyedRequests::class, Tickets::class);
+        $met = $this->deadlockOn('insert into ' . self::sqlTable('ticket_messages'));
+        $open = fn(): Ticket => $this->service(Tickets::class)->open($ali, ['subject' => 'قطعی اتصال', 'body' => 'سرویس وصل نمی‌شود.'], Attachment::upload(Pixel::PNG, 'png', 'screen.png'), TicketChannel::Web, 'ticket-1');
+
+        $ticket = $open();
+
+        self::assertSame([1, $ticket->id], [$met(), Ticket::query()->sole()->id]);
+        $kept = Files::in((string) $this->app()->container()->get('tickets.path'));
+        self::assertSame([TicketMessage::query()->sole()->attachment_path], array_map(basename(...), $kept), 'the first try\'s picture is gone, the second\'s kept');
+        self::assertSame([$ticket->id, 1, 1], [$open()->id, Ticket::query()->count(), ReportMessage::query()->count()], 'and its key answers it');
     }
 
     public function testAnAnswerAgainIsAnsweredThoughTheTicketFilledUpSince(): void

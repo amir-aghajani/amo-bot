@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Core;
 
 use App\Core\Support\FileCache;
+use App\Core\Support\Files;
 use Tests\TestCase;
 
 /**
@@ -26,6 +27,8 @@ final class FileCacheTest extends TestCase
 
         $kept = self::kept($dir);
         self::assertCount(1, $kept);
+        touch($kept[0], time() - FileCache::KEEP_SECONDS + 60);
+        self::assertSame('picture', $cache->remember('telegram|AgAD1', $this->fetch('another')), 'a minute before its time is up');
         touch($kept[0], time() - FileCache::KEEP_SECONDS - 1);
         self::assertSame('changed', $cache->remember('telegram|AgAD1', $this->fetch('changed')), 'its time up: fetched afresh');
         self::assertSame(2, $this->fetches);
@@ -52,6 +55,21 @@ final class FileCacheTest extends TestCase
         self::assertCount(1, self::kept($dir));
     }
 
+    /** A shop installed under a path holding [ ], which a pattern reads as one of the characters inside. */
+    public function testTheStaleOnesGoInAFolderWhosePathReadsAsAPattern(): void
+    {
+        $dir = $this->scratchDir() . '/a[1]';
+        $cache = new FileCache($dir);
+        $cache->remember('telegram|old', $this->fetch('old'));
+        $old = $dir . '/' . hash('sha256', 'telegram|old');
+        touch($old, time() - FileCache::KEEP_SECONDS - 1);
+
+        $cache->remember('telegram|new', $this->fetch('new'));
+
+        self::assertFileDoesNotExist($old);
+        self::assertFileExists($dir . '/' . hash('sha256', 'telegram|new'));
+    }
+
     public function testAFolderThatCannotBeWrittenKeepsNothingAndTheAnswerStillComes(): void
     {
         $blocked = $this->scratchDir() . '/in-the-way';
@@ -69,7 +87,7 @@ final class FileCacheTest extends TestCase
      */
     private static function kept(string $dir): array
     {
-        return glob($dir . '/*') ?: [];
+        return Files::in($dir);
     }
 
     /** @return \Closure(): ?string What a fetch hands over, each one counted. */

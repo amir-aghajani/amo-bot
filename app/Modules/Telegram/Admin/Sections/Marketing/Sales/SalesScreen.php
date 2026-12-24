@@ -77,7 +77,7 @@ final class SalesScreen extends ListScreen
     protected function item(array $row): Button
     {
         // A long name (up to 64) cut, so its percent stays on its button.
-        return Button::to(Marketing::mark($row['state'] ?? null) . ' ' . Fmt::cut((string) ($row['name'] ?? ''), 32) . ' · ' . Fmt::percent((int) ($row['percent'] ?? 0)), SaleScreen::ID, 'show', (int) ($row['id'] ?? 0));
+        return Button::to(Marketing::mark($row['state'] ?? null) . ' ' . Fmt::name((string) ($row['name'] ?? ''), 32) . ' · ' . Fmt::percent((int) ($row['percent'] ?? 0)), SaleScreen::ID, 'show', (int) ($row['id'] ?? 0));
     }
 
     protected function extra(View $view, Admin $admin): void

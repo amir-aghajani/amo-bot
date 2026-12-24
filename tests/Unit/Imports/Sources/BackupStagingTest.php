@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Tests\Unit\Imports\Sources;
 
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Imports\Budget;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Sources\MySqlDialect;
 use App\Modules\Imports\Sources\RowWriter;
@@ -129,7 +130,7 @@ final class BackupStagingTest extends StagingTestCase
 
             self::assertTrue($this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited()));
             self::assertSame(self::USERS, $this->staged($import)['user'] ?? null, $name);
-            self::assertSame(['dump.sql'], array_map(basename(...), glob($this->folder . '/' . $import->id . '/*') ?: []), 'The upload goes once unpacked.');
+            self::assertSame(['dump.sql'], array_map(basename(...), Files::in($this->folder . '/' . $import->id, folders: true)), 'The upload goes once unpacked.');
         }
     }
 
@@ -137,13 +138,13 @@ final class BackupStagingTest extends StagingTestCase
     public static function notDumps(): array
     {
         return [
-            'a picture' => [static fn(self $test): array => ["\x89PNG\r\n\x1A\n\0\0\0\rIHDR" . random_bytes(64), 'backup.sql'], ImportRefusedException::NOT_A_DUMP],
-            'words' => [static fn(self $test): array => ["Dear owner,\nhere is the backup.", 'backup.sql'], ImportRefusedException::NOT_A_DUMP],
-            "AmoBot's own backup" => [static fn(self $test): array => [(string) gzencode('{"format":"amobot-backup","format_version":1}'), 'amobot-backup.json.gz'], ImportRefusedException::NOT_A_DUMP],
-            'an empty file' => [static fn(self $test): array => ['', 'backup.sql'], ImportRefusedException::NOT_A_DUMP],
-            'a zip without a dump' => [static fn(self $test): array => [$test->zip(['vpnbot/config.php' => '<?php']), 'backup.zip'], ImportRefusedException::NO_SQL_IN_ZIP],
-            'a zip whose .sql is no dump' => [static fn(self $test): array => [$test->zip(['backup.sql' => 'hello there']), 'backup.zip'], ImportRefusedException::NOT_A_DUMP],
-            'a zip cut short' => [static fn(self $test): array => [substr($test->zip(['backup.sql' => self::fixture('mysqldump.sql')]), 0, 600), 'backup.zip'], ImportRefusedException::BROKEN],
+            'a picture' => [static fn(self $test): array => ["\x89PNG\r\n\x1A\n\0\0\0\rIHDR" . str_repeat("\x08\x06\0\xAB", 16),'backup.sql'], ImportRefusals::NOT_A_DUMP],
+            'words' => [static fn(self $test): array => ["Dear owner,\nhere is the backup.", 'backup.sql'], ImportRefusals::NOT_A_DUMP],
+            "AmoBot's own backup" => [static fn(self $test): array => [(string) gzencode('{"format":"amobot-backup","format_version":1}'), 'amobot-backup.json.gz'], ImportRefusals::NOT_A_DUMP],
+            'an empty file' => [static fn(self $test): array => ['', 'backup.sql'], ImportRefusals::NOT_A_DUMP],
+            'a zip without a dump' => [static fn(self $test): array => [$test->zip(['vpnbot/config.php' => '<?php']), 'backup.zip'], ImportRefusals::NO_SQL_IN_ZIP],
+            'a zip whose .sql is no dump' => [static fn(self $test): array => [$test->zip(['backup.sql' => 'hello there']), 'backup.zip'], ImportRefusals::NOT_A_DUMP],
+            'a zip cut short' => [static fn(self $test): array => [substr($test->zip(['backup.sql' => self::fixture('mysqldump.sql')]), 0, 600), 'backup.zip'], ImportRefusals::BROKEN],
         ];
     }
 
@@ -173,7 +174,7 @@ final class BackupStagingTest extends StagingTestCase
         $zip->close();
         $import = $this->import();
 
-        self::assertSame(['file' => [ImportRefusedException::ENCRYPTED_ZIP]], $this->refusedWith(fn() => $this->stager()->keepUpload($import, self::upload((string) file_get_contents($path), 'backup_2026-05-20.zip'))), 'the owner opens it: the shop never guesses');
+        self::assertSame(['file' => [ImportRefusals::ENCRYPTED_ZIP]], $this->refusedWith(fn() => $this->stager()->keepUpload($import, self::upload((string) file_get_contents($path), 'backup_2026-05-20.zip'))), 'the owner opens it: the shop never guesses');
         self::assertDirectoryDoesNotExist($this->folder . '/' . $import->id);
         self::assertNull($import->reading);
     }
@@ -182,10 +183,11 @@ final class BackupStagingTest extends StagingTestCase
     {
         $refused = fn(?int $error): array => $this->refusedWith(fn() => $this->stager()->keepUpload($this->import(), $error === null ? null : self::upload('x', 'backup.sql', $error)));
 
-        self::assertSame(['file' => [ImportRefusedException::NO_FILE]], $refused(null));
-        self::assertSame(['file' => [ImportRefusedException::NO_FILE]], $refused(UPLOAD_ERR_NO_FILE));
-        self::assertSame(['file' => [ImportRefusedException::BROKEN]], $refused(UPLOAD_ERR_PARTIAL));
+        self::assertSame(['file' => [ImportRefusals::NO_FILE]], $refused(null));
+        self::assertSame(['file' => [ImportRefusals::NO_FILE]], $refused(UPLOAD_ERR_NO_FILE));
+        self::assertSame(['file' => [ImportRefusals::BROKEN]], $refused(UPLOAD_ERR_PARTIAL));
         self::assertStringStartsWith('فایل بزرگ‌تر از چیزی است که هاست می‌پذیرد (', $refused(UPLOAD_ERR_INI_SIZE)['file'][0]);
+        self::assertSame(['file' => ['آپلود فایل ناتمام ماند؛ دوباره تلاش کنید.']], $refused(UPLOAD_ERR_NO_TMP_DIR), 'the host failed, not the file');
     }
 
     public function testRefusesADumpTheFileEndsInsideOf(): void
@@ -195,7 +197,19 @@ final class BackupStagingTest extends StagingTestCase
         $import = $this->import();
         $this->stager()->keepUpload($import, self::upload($cut));
 
-        self::assertSame(['file' => [ImportRefusedException::BROKEN]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['file' => [ImportRefusals::BROKEN]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+    }
+
+    public function testRefusesAGzipCutShortEvenBetweenTwoStatements(): void
+    {
+        $whole = "CREATE TABLE `user` (`id` varchar(64));\nINSERT INTO `user` VALUES ('1');\n";
+        // Stored, not deflated (level 0): the dump's bytes as they are, after a header of 15.
+        $gzip = substr((string) gzencode($whole . "INSERT INTO `user` VALUES ('2');\n", 0), 0, 15 + strlen($whole));
+        self::assertStringEndsWith($whole, $gzip);
+        $import = $this->import();
+        $this->stager()->keepUpload($import, self::upload($gzip, 'backup.sql.gz'));
+
+        self::assertSame(['file' => [ImportRefusals::BROKEN]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
     }
 
     public function testRefusesAFileOfCommentsAlone(): void
@@ -203,7 +217,7 @@ final class BackupStagingTest extends StagingTestCase
         $import = $this->import();
         $this->stager()->keepUpload($import, self::upload("-- MySQL dump 10.13\n--\n-- nothing else\n"));
 
-        self::assertSame(['file' => [ImportRefusedException::NOT_A_DUMP]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['file' => [ImportRefusals::NOT_A_DUMP]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
     }
 
     public function testRefusesToReadOnWhenTheFileIsGone(): void
@@ -212,7 +226,7 @@ final class BackupStagingTest extends StagingTestCase
         $this->stager()->keepUpload($import, self::upload((string) gzencode(self::fixture('mysqldump.sql')), 'backup.gz'));
         unlink($this->folder . '/' . $import->id . '/upload');
 
-        self::assertSame(['file' => [ImportRefusedException::GONE]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['file' => [ImportRefusals::GONE]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
     }
 
     public function testStagesEachRowOnceHoweverTheStepsFall(): void
@@ -459,7 +473,7 @@ final class BackupStagingTest extends StagingTestCase
     public function testRefusesABackupThatUnpacksTooLarge(): void
     {
         $dump = self::longRows();
-        $message = sprintf(ImportRefusedException::UNPACKS_TOO_LARGE, Messages::bytes(2_000_000));
+        $message = sprintf(ImportRefusals::UNPACKS_TOO_LARGE, Messages::bytes(2_000_000));
         foreach ([[(string) gzencode($dump), 'backup.sql.gz'], [$this->zip(['backup.sql' => $dump]), 'backup.zip']] as [$bytes, $name]) {
             $import = $this->import();
             $this->stager()->keepUpload($import, self::upload($bytes, $name));
@@ -476,10 +490,10 @@ final class BackupStagingTest extends StagingTestCase
         $this->stager()->keepUpload($import, self::upload((string) gzencode($dump), 'backup.sql.gz'));
         // A step that would leave less free on the disk than it must: refused, what it unpacked deleted.
         self::assertFalse($this->stager()->stage($import, TablesMigrator::bot(), Budget::checks(0)));
-        self::assertSame(['file' => [ImportRefusedException::NO_SPACE]], $this->refusedWith(fn() => $this->stager(keepFree: PHP_INT_MAX)->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['file' => [ImportRefusals::NO_SPACE]], $this->refusedWith(fn() => $this->stager(keepFree: PHP_INT_MAX)->stage($import, TablesMigrator::bot(), Budget::unlimited())));
         self::assertFileDoesNotExist($this->folder . '/' . $import->id . '/dump.sql.part');
         // An upload too large for the disk is refused before it is kept.
-        self::assertSame(['file' => [ImportRefusedException::NO_SPACE]], $this->refusedWith(fn() => $this->stager(keepFree: PHP_INT_MAX)->keepUpload($this->import(), self::upload($dump))));
+        self::assertSame(['file' => [ImportRefusals::NO_SPACE]], $this->refusedWith(fn() => $this->stager(keepFree: PHP_INT_MAX)->keepUpload($this->import(), self::upload($dump))));
     }
 
     public function testLetsGoOfTheFilesOnceTheReadingIsDoneNotTheRows(): void
@@ -512,6 +526,17 @@ final class BackupStagingTest extends StagingTestCase
         self::assertSame([], $this->staged($import));
         self::assertNotSame([], $this->staged($other));
         self::assertDirectoryExists($this->folder . '/' . $other->id);
+    }
+
+    public function testDiscardsTheFolderOfAShopWhosePathReadsAsAPattern(): void
+    {
+        $this->folder .= '/shop [1]';
+        $import = $this->stagedBackup(self::fixture('mysqldump.sql'));
+        self::assertFileExists($this->folder . '/' . $import->id . '/dump.sql');
+
+        $this->stager()->discard($import);
+
+        self::assertDirectoryDoesNotExist($this->folder . '/' . $import->id);
     }
 
     /**

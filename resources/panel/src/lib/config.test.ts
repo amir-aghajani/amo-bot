@@ -91,6 +91,8 @@ describe('the shop an owner’s tab shows', () => {
     expect(page.routerBasename).toBe('/shop/admin/s/7')
     expect(page.appConfig.shop).toBe(7)
     expect(page.routePath('/shop/admin/s/7/users/12')).toBe('/users/12')
+    // Another shop's address is none of this one's, though its number starts with it.
+    expect(page.routePath('/shop/admin/s/70/users')).toBe('/shop/admin/s/70/users')
   })
 
   it('is the main bot’s at its bare address — the main shop’s own place in it taken off, nothing else of the address', async () => {
@@ -151,5 +153,14 @@ describe('reading a router address', () => {
     expect(pageOf('/users/12')).toBe('/users/12')
     expect(pageOf('/servers/4')).toBe('/servers/4')
     expect(pageOf('/servers/4/grants')).toBe('/servers/4')
+  })
+
+  it('names a row of a row’s own page — and a new one — a page of its own, apart from its parent’s', () => {
+    expect(pageOf('/tutorials/3/guides/12')).toBe('/tutorials/3/guides/12')
+    expect(pageOf('/tutorials/3/guides/new')).toBe('/tutorials/3/guides/new')
+    expect(pageOf('/tutorials/3')).toBe('/tutorials/3')
+    expect(pageOf('/tutorials/3/guides')).toBe('/tutorials/3')
+    expect(pageOf('/tutorials/3/guides/media')).toBe('/tutorials/3')
+    expect(pageOf('/tutorials/new/guides/12')).toBe('/tutorials')
   })
 })

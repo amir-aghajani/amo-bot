@@ -40,7 +40,7 @@ final class MiniAppPanelApiTest extends HttpTestCase
         $answer = $this->decode($this->get(self::URL));
 
         $key = MiniApp::query()->sole()->key;
-        self::assertMatchesRegularExpression('/^[0-9a-f]{24}$/', $key);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{24}\z/', $key);
         self::assertSame([
             'mini_app' => [
                 'enabled' => false,
@@ -51,6 +51,7 @@ final class MiniAppPanelApiTest extends HttpTestCase
                 'shop_name' => 'فروشگاه امو',
                 'accent_color' => null,
                 'logo' => false,
+                'logo_mark' => null,
                 'announcement' => null,
                 'announcement_url' => null,
                 'fullscreen' => true,

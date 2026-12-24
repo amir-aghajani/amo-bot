@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
+use App\Modules\Telegram\Admin\Sections\Bot\Texts\Wording;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Emoji\CustomEmojis;
@@ -57,14 +60,13 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertStringContainsString('متن ذخیره شد', $this->said()[0]);
 
         $this->send($this->tap(Nav::to('tx', 'f', 'changed')));
-        self::assertContains(Nav::to('txg', 'show', 'general'), $this->callbacks(0), 'the group, under «تغییر یافته»');
+        self::assertContains(Nav::to('txg', 'show', 'general'), $this->callbacks(0), 'the group, under «تغییریافته»');
 
         $this->send($this->tap(Nav::to('txv', 'pv', 'welcome')));
         self::assertContains('<b>سلام</b> امیر عزیز', array_column(array_filter($this->telegram()->history, static fn(array $call): bool => $call['method'] === 'sendMessage'), 'params')[0] ?? [], 'the preview, its sample in');
 
         $this->send($this->tap(Nav::to('txv', 'rs', 'welcome')));
-        self::assertContains(Nav::to('txv', 'rsd', 'welcome'), $this->callbacks(0), 'asked first');
-        $this->send($this->tap(Nav::to('txv', 'rsd', 'welcome')));
+        $this->send($this->tap($this->marked(Nav::to('txv', 'rsd', 'welcome'))));
         self::assertFalse($this->service(BotTexts::class)->isCustomized(BotText::Welcome));
     }
 
@@ -141,15 +143,15 @@ final class BotAreaTextsTest extends BotTestCase
     {
         $this->asOwner();
 
-        $this->send($this->tap(Nav::to('txv', 'pv', 'cancel'), message: ['message_id' => 501]));
+        $this->send($this->tap(Nav::to('txv', 'pv', 'cancel')));
         $preview = array_search('sendMessage', $this->calls(), true);
         self::assertIsInt($preview);
-        self::assertSame([Nav::to('txv', 'pvd', 'cancel', 501)], $this->callbacks($preview), 'the button knows the window it was asked from');
+        self::assertSame([Nav::to('txv', 'show', 'cancel')], $this->callbacks($preview));
 
-        $this->send($this->tap(Nav::to('txv', 'pvd', 'cancel', 501), message: ['message_id' => 502]));
+        $this->send($this->tap(Nav::to('txv', 'show', 'cancel'), message: ['message_id' => 502]));
         $deleted = array_search('deleteMessage', $this->calls(), true);
         self::assertIsInt($deleted);
-        self::assertSame('501', (string) $this->params($deleted)['message_id'], 'that window goes; the preview\'s message is the window now');
+        self::assertSame((string) self::WINDOW, (string) $this->params($deleted)['message_id'], 'that window goes; the preview\'s message is the window now');
         self::assertContains(Nav::to('txv', 'e', 'cancel'), $this->callbacks((int) array_search('editMessageText', $this->calls(), true)));
     }
 
@@ -159,10 +161,10 @@ final class BotAreaTextsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('tx', 'search')));
         $this->send($this->message('خوش آمدگویی'));
-        self::assertNotContains(Nav::to('txv', 'show', 'welcome'), $this->buttons(), 'a space is no half-space');
+        self::assertNotContains(Nav::to('txv', 'show', 'welcome'), $this->callbacks($this->buttonsCall()), 'a space is no half-space');
         $this->send($this->tap(Nav::to('tx', 'search')));
         $this->send($this->message('خوشآمدگویی'));
-        self::assertContains(Nav::to('txv', 'show', 'welcome'), $this->buttons(), 'the half-space ignored');
+        self::assertContains(Nav::to('txv', 'show', 'welcome'), $this->callbacks($this->buttonsCall()), 'the half-space ignored');
     }
 
     public function testThePremiumEmojiListAndTheBotsOwnEmojiFlow(): void
@@ -183,7 +185,7 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertSame(0, CustomEmoji::query()->count(), 'taken off through the panel\'s route');
         $this->send($this->tap(Nav::to('txe', 'deld', '222', 1)));
         self::assertSame('این ایموجی دیگر در فهرست نیست', $this->popup(), 'a second «yes»: gone already, said as such, not a refusal');
-        self::assertContains(Nav::to('txe', 'add'), $this->buttons(), 'and the list');
+        self::assertContains(Nav::to('txe', 'add'), $this->callbacks($this->buttonsCall()), 'and the list');
 
         $this->send($this->tap(Nav::to('txe', 'add')));
         self::assertStringContainsString(Messages::EMOJI_ASK, $this->said()[0]);
@@ -210,13 +212,69 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertStringEndsWith(':2', $tile, 'a tile carries its page');
         $this->send($this->tap(str_replace(':del:', ':deld:', $tile)));
         self::assertSame(29, CustomEmoji::query()->count());
-        self::assertContains(Nav::to('txe', 'page', 1), $this->buttons(), 'still on page 2 after the delete');
+        self::assertContains(Nav::to('txe', 'page', 1), $this->callbacks($this->buttonsCall()), 'still on page 2 after the delete');
 
         $this->send($this->tap(Nav::to('shop', 'pick', $this->agentBot()->id)));
         $this->send($this->tap(Nav::to('txe')));
         self::assertNotContains(Nav::to('txe', 'add'), $this->callbacks(0), 'an emoji sent here is this bot\'s, not the agent shop\'s');
         $this->send($this->tap(Nav::to('txe', 'add')));
         self::assertNotSame(CustomEmojiHandler::STATE, $this->service(SessionStore::class)->load(self::ADMIN)->state());
+    }
+
+    public function testAPlainTextsLengthIsSaidAsTheSaveCountsIt(): void
+    {
+        $this->asOwner();
+        $this->service(BotTexts::class)->save(BotText::Banned, '🔥🔥 بس');
+
+        $this->send($this->tap(Nav::to('txv', 'show', 'banned')));
+        self::assertStringContainsString('طول: <b>۷ از ', $this->said()[0], 'an emoji is two, as Telegram counts it');
+    }
+
+    public function testTheDefaultOfAPlainTextNamesNoCodeButton(): void
+    {
+        $this->asOwner();
+
+        $this->send($this->tap(Nav::to('txv', 'df', 'banned')));
+        self::assertStringNotContainsString('ویرایش با کد', $this->said()[0], 'a popup is not edited as code');
+        $this->send($this->tap(Nav::to('txv', 'df', 'welcome')));
+        self::assertStringContainsString('ویرایش با کد', $this->said()[0]);
+    }
+
+    public function testAWordingIsShownInPagesNothingOfItLost(): void
+    {
+        self::assertSame([''], Wording::pages(''));
+        self::assertSame(["\n\nالف"], Wording::pages("\n\nالف"), 'the blank lines a part starts with');
+
+        $lines = [str_repeat('الف ', 300), '', str_repeat('<', 500), str_repeat('ب', 2000)];
+        $pages = Wording::pages(implode("\n", $lines));
+        self::assertGreaterThan(3, count($pages));
+        self::assertSame(str_replace("\n", '', implode('', $lines)), str_replace("\n", '', implode('', $pages)));
+        foreach ($pages as $page) {
+            self::assertLessThanOrEqual(1500, mb_strlen(Fmt::e($page)), 'escaped, it still fits the message');
+        }
+    }
+
+    public function testATextPastTheMostIsRefusedWholeNeverCut(): void
+    {
+        $this->asOwner();
+
+        $this->send($this->tap(Nav::to('txv', 'e', 'welcome')));
+        $this->send($this->message(str_repeat('سلام ', 1000)));
+        self::assertStringStartsWith('<b>⚠️ متن حداکثر', $this->said()[0]);
+        $this->send($this->message(null, ['sticker' => ['file_id' => 'x']]));
+        self::assertStringStartsWith('<b>⚠️ ', $this->said()[0], 'nor is a sticker a text');
+        self::assertSame(Admin::INPUT_ANY, $this->service(SessionStore::class)->load(self::ADMIN)->state(), 'the question still waits');
+        self::assertFalse($this->service(BotTexts::class)->isCustomized(BotText::Welcome));
+    }
+
+    public function testAnAgentRewordsTheirOwnShopsTextNotTheMainShops(): void
+    {
+        $bot = $this->agentBot();
+
+        $this->sendTo($bot, $this->tap(Nav::to('txv', 'e', 'welcome'), chat: self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->message('خوش آمدید %name%', chat: self::AGENT_TELEGRAM_ID));
+        self::assertSame('خوش آمدید %name%', CurrentBot::run($bot, fn(): string => $this->service(BotTexts::class)->present(BotText::Welcome)['value']));
+        self::assertFalse($this->service(BotTexts::class)->isCustomized(BotText::Welcome), 'the main shop\'s untouched');
     }
 
     public function testAShopsAdminRewordsATextAsTheOwnerDoes(): void
@@ -227,18 +285,6 @@ final class BotAreaTextsTest extends BotTestCase
         self::assertStringContainsString('%name%', $this->said()[0], 'the new wording asked, not the home');
         $this->send($this->message('سلام %name% عزیز', chat: 7100));
         self::assertSame('سلام %name% عزیز', $this->service(BotTexts::class)->present(BotText::Welcome)['value'], 'saved through the panel\'s route');
-    }
-
-    /** @return list<string> The buttons of the window as the bot last drew it. */
-    private function buttons(): array
-    {
-        for ($call = count($this->calls()) - 1; $call >= 0; $call--) {
-            if ($this->callbacks($call) !== []) {
-                return $this->callbacks($call);
-            }
-        }
-
-        return [];
     }
 
     /** The test's admin linked as the owner of the main bot. */

@@ -1,6 +1,7 @@
-import { memo, useDeferredValue, useId, useMemo, useState } from 'react'
+import { memo, useDeferredValue, useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MessageSquareText, Pencil, RotateCcw, Search } from 'lucide-react'
+import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { KIND_LABELS } from '@/components/bot-texts/kinds'
 import { PremiumTextsCard } from '@/components/bot-texts/premium-texts-card'
@@ -9,9 +10,8 @@ import { TextModal } from '@/components/bot-texts/text-modal'
 import { WithTokens } from '@/components/bot-texts/tokens'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { RowMenu, RowTitleButton } from '@/components/list-view'
-import { Page, PageSection, useReadFailure } from '@/components/page'
+import { Page, PageSection, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { PageTabs, tabPanel, type PageTab } from '@/components/page-tabs'
 import { SearchBox } from '@/components/search-box'
@@ -22,7 +22,6 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { BotTextRow } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { botTextsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
@@ -50,13 +49,15 @@ function normalize(text: string): string {
 export function BotTextsPage() {
   const queryClient = useQueryClient()
   const read = useQuery(botTextsQuery)
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [editing, setEditing] = useState<BotTextRow | null>(null)
   const [resetting, setResetting] = useState<BotTextRow | null>(null)
   const tabsId = useId()
+  const [params, setParams] = useSearchParams()
+  const asked = params.get('text')
   const term = normalize(useDeferredValue(search).trim())
   const listed = useDeferredValue(filter)
   // What a search finds each text by — its title, what it is for, its wording, its key —, read once an answer.
@@ -75,6 +76,22 @@ export function BotTextsPage() {
     // How many texts each premium emoji is in follows the wordings.
     void queryClient.invalidateQueries({ queryKey: queryKeys.premiumTexts })
   }
+
+  // A text a link names (`?text=<key>`, as «نمایش قیمت» links one): its editor opens once the texts are read (adjusted
+  // during render), and the address drops the key — one the shop has no text by is just dropped.
+  const linked = asked === null ? undefined : data?.groups.flatMap((group) => group.texts).find((text) => text.key === asked)
+  if (linked && editing?.key !== linked.key) setEditing(linked)
+  useEffect(() => {
+    if (asked === null || !data) return
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('text')
+        return next
+      },
+      { replace: true },
+    )
+  }, [asked, data, setParams])
 
   // Quiet: the dialog that asked says why it was refused.
   const reset = useMutation({
@@ -107,7 +124,7 @@ export function BotTextsPage() {
       value: 'customized',
       label: (
         <>
-          تغییر یافته
+          تغییریافته
           <CountBadge count={customized} tone={customized > 0 ? 'info' : 'neutral'} />
         </>
       ),
@@ -141,7 +158,7 @@ export function BotTextsPage() {
 
           {!data ? (
             failure.error ? (
-              <ErrorState what="متن‌های ربات" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+              <ReadFailure what="متن‌های ربات" failure={failure} />
             ) : (
               [0, 1].map((i) => <Skeleton key={i} className="h-64 w-full rounded-xl" />)
             )
@@ -162,7 +179,7 @@ export function BotTextsPage() {
                       <CardHeading>
                         <CardTitle className="text-heading">{group.title}</CardTitle>
                         <CardDescription>
-                          {formatNumber(shown.length)} متن{changed > 0 && ` · ${formatNumber(changed)} تغییر یافته`}
+                          {formatNumber(shown.length)} متن{changed > 0 && ` · ${formatNumber(changed)} تغییریافته`}
                         </CardDescription>
                       </CardHeading>
                     </CardHeader>
@@ -200,7 +217,7 @@ export function BotTextsPage() {
         confirmLabel="بازگشت به پیش‌فرض"
         destructive
         pending={reset.isPending}
-        error={reset.error ? messageOf(reset.error) : null}
+        failure={reset.error}
         onConfirm={() => resetting && reset.mutate(resetting)}
       >
         متن فعلی شما کنار گذاشته می‌شود و برنمی‌گردد.
@@ -229,7 +246,7 @@ const TextItem = memo(function TextItem({ text, hidden, onEdit, onReset }: TextI
           <Badge variant="outline" className="font-normal">
             {KIND_LABELS[text.kind]}
           </Badge>
-          {text.customized && <Badge variant="info">تغییر یافته</Badge>}
+          {text.customized && <Badge variant="info">تغییریافته</Badge>}
         </div>
         <p className="text-footnote text-muted-foreground">
           <WithTokens text={text.description} />

@@ -14,7 +14,7 @@ final class JalaliMonthTest extends TestCase
 {
     protected function tearDown(): void
     {
-        LocalTime::use('UTC');
+        LocalTime::use(\Tests\TestCase::ZONE);
 
         parent::tearDown();
     }
@@ -32,6 +32,18 @@ final class JalaliMonthTest extends TestCase
         self::assertSame('UTC', $mehr->start->getTimezone()->getName());
         self::assertSame(3, $mehr->daysLeft(new \DateTimeImmutable('2026-10-20 12:00:00', new \DateTimeZone('UTC'))), 'two days and a part');
         self::assertSame(0, $mehr->daysLeft($mehr->end));
+    }
+
+    public function testAMonthBeginsAtItsFirstMidnightOnADayTheClockSkipsMidnight(): void
+    {
+        LocalTime::use('America/Havana');
+
+        // 8 Mar 2026 in Havana (17 Esfand 1404): its clock jumped from 00:00 to 01:00 that night.
+        $esfand = JalaliMonth::of(new \DateTimeImmutable('2026-03-08 17:00:00', new \DateTimeZone('UTC')));
+
+        self::assertSame('1404-12', $esfand->key());
+        self::assertSame('2026-02-20 05:00:00', $esfand->start->format('Y-m-d H:i:s'), "1 Esfand's midnight (UTC−5), not that night's 01:00");
+        self::assertSame('2026-03-21 04:00:00', $esfand->end->format('Y-m-d H:i:s'), "1 Farvardin's midnight (UTC−4)");
     }
 
     public function testAMomentFallsInTheMonthOfTheShopsClock(): void

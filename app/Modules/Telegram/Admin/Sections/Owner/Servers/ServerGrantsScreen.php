@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Subscriptions\Enums\GrantStatus;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
@@ -19,8 +20,8 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
  * «🎁 افزودن زمان و حجم» on a server (the panel's grants card): days and traffic for the services running on it, the
  * latest grants with how far each got — what holds one up, the last service its panel refused —, a new one (not while
  * one runs: ServerGrantFormScreen; none on a package server whose panel adds no days, said why), and stopping the one
- * under way, asked first. The panel works the grant under way
- * while its page is open; here «⏩ پیشبرد» works a batch of it and shows where it is (the scheduler carries on anyway).
+ * under way, asked first. The panel works the grant under way while its page is open; here «⏩ پیشبرد» works a batch of
+ * it and shows where it is (the scheduler carries on anyway).
  *
  * Actions: `run` (grant id), `stop` (grant id: asks), `stopped` (grant id: cancels).
  */
@@ -28,10 +29,13 @@ final class ServerGrantsScreen extends BaseScreen
 {
     public const ID = 'svg';
 
+    /** Its buttons name a grant, not the server. */
+    protected const NAMED = 0;
+
     public const TITLE = '🎁 افزودن زمان و حجم';
 
-    /** The status words of a grant. */
-    private const STATUS = ['running' => '⏳ در حال انجام', 'done' => '✅ انجام‌شده', 'cancelled' => '🚫 لغوشده'];
+    /** A grant's status: each one's mark. */
+    private const MARKS = ['running' => '⏳', 'done' => '✅', 'cancelled' => '🚫'];
 
     /** The grants shown at most, the latest first. */
     private const SHOWN = 6;
@@ -52,7 +56,7 @@ final class ServerGrantsScreen extends BaseScreen
         $grants = Json::rows($admin->api->get("/servers/{$id}/grants"), 'grants');
 
         $view = View::make(self::TITLE, UiWords::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')))
-            ->line('روز و حجم اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.');
+            ->line((ServerWords::sellsPackages($server) ? 'روز' : 'روز و حجم') . ' اضافه برای سرویس‌های فعال این سرور، مثلا برای جبران قطعی.');
         if ($grants === []) {
             $view->line()->line('هنوز موردی نیست.');
         }
@@ -76,19 +80,27 @@ final class ServerGrantsScreen extends BaseScreen
 
     public function act(Admin $admin, string $action, array $args): View
     {
+        // A grant's actions name it alone, which the API finds on its own server only.
         $id = ServerWords::current($admin, []);
         $grant = self::id($args);
+        if ($id === 0) {
+            return $admin->open(ServersScreen::ID);
+        }
         switch ($action) {
             case 'run':
                 $row = (array) ($admin->api->post("/servers/{$id}/grants/{$grant}/run")['grant'] ?? []);
                 $admin->notice(match ($row['status'] ?? null) {
-                    'done' => (int) ($row['granted'] ?? 0) > 0 ? '✅ ' . self::gift($row) . ' به ' . Fmt::number((int) $row['granted']) . ' سرویس اضافه شد' : 'افزودن زمان و حجم تمام شد؛ سرویسی شامل نشد',
+                    'done' => (int) ($row['granted'] ?? 0) > 0 ? '✅ ' . self::gift($row) . ' به ' . Fmt::number((int) $row['granted']) . ' سرویس اضافه شد' : 'افزودن زمان و حجم تمام شد؛ به سرویسی اضافه نشد',
                     'running' => Fmt::plain(self::progress($row)),
                     default => 'به‌روز شد',
                 });
                 break;
             case 'stop':
                 $row = $this->grant($admin, $id, $grant);
+                if ($row === null) {
+                    // An older window's, of another server or long done: nothing to stop.
+                    break;
+                }
 
                 return $admin->confirm(
                     'افزودن زمان و حجم لغو شود؟',
@@ -128,14 +140,16 @@ final class ServerGrantsScreen extends BaseScreen
      */
     private static function lines(array $grant): array
     {
-        $running = ($grant['status'] ?? null) === 'running';
-        $lines = ['<b>' . Fmt::e(self::gift($grant)) . '</b> · ' . Fmt::e(self::STATUS[(string) ($grant['status'] ?? '')] ?? (string) ($grant['status'] ?? ''))];
+        $status = (string) ($grant['status'] ?? '');
+        $running = $status === 'running';
+        $chips = UiWords::chips(self::MARKS, static fn(string $each): string => GrantStatus::from($each)->label());
+        $lines = ['<b>' . Fmt::e(self::gift($grant)) . '</b> · ' . Fmt::e($chips[$status] ?? $status)];
         if (is_string($grant['reason'] ?? null) && $grant['reason'] !== '') {
             $lines[] = '«' . Fmt::e(Fmt::cut($grant['reason'], 120)) . '»';
         }
         $lines[] = $running ? self::progress($grant) : self::outcome($grant);
         if ($running && is_string($grant['waiting_reason'] ?? null)) {
-            $lines[] = '⚠️ کار روی این سرور تا رفع این مشکل پنل منتظر می‌ماند؛ خودکار دوباره تلاش می‌شود.';
+            $lines[] = '⚠️ تا این مشکل پنل رفع نشود، کار روی این سرور منتظر می‌ماند؛ خودکار دوباره امتحان می‌شود.';
             $lines[] = Fmt::e($grant['waiting_reason']);
         }
         if (is_string($grant['last_failure'] ?? null)) {
@@ -189,22 +203,35 @@ final class ServerGrantsScreen extends BaseScreen
         return array_values(array_filter([
             (int) ($grant['skipped'] ?? 0) > 0 ? Fmt::number((int) $grant['skipped']) . ' سرویس شامل نشد' : null,
             (int) ($grant['failed'] ?? 0) > 0 ? Fmt::number((int) $grant['failed']) . ' ناموفق' : null,
+            self::moved($grant),
         ]));
     }
 
     /**
-     * The grant among the server's latest; none when it is not there.
+     * How many of a grant's services had moved to another server by their turn, in the panel's words; null for none.
      *
-     * @return array<string, mixed>
+     * @param array<string, mixed> $grant
      */
-    private function grant(Admin $admin, int $server, int $id): array
+    public static function moved(array $grant): ?string
     {
-        foreach ((array) ($admin->api->get("/servers/{$server}/grants")['grants'] ?? []) as $grant) {
-            if (is_array($grant) && (int) ($grant['id'] ?? 0) === $id) {
+        $moved = (int) ($grant['moved'] ?? 0);
+
+        return $moved > 0 ? 'از این‌ها ' . Fmt::number($moved) . ' سرویس به سرور دیگری منتقل شده بود' : null;
+    }
+
+    /**
+     * The grant among the server's latest; null when it is not there.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function grant(Admin $admin, int $server, int $id): ?array
+    {
+        foreach (Json::rows($admin->api->get("/servers/{$server}/grants"), 'grants') as $grant) {
+            if ((int) ($grant['id'] ?? 0) === $id) {
                 return $grant;
             }
         }
 
-        return [];
+        return null;
     }
 }

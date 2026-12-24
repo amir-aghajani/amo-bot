@@ -19,8 +19,8 @@ final class PhpVersion
     /**
      * By branch, its first release without the holes: GHSA-w8hw-w9fx-j79w (CVE-2026-109618) and GHSA-6wmf-4rv5-p3rp
      * (CVE-2026-109619), remote code execution by anyone who can send the shop a request, both rated critical, closed on
-     * 21 October 2026 — and every hole closed before them. PHP 8.2, though PHP still patches it until the end of 2026, is
-     * no branch the shop runs on since 0.7.1. When PHP announces a security release, its versions go here.
+     * 21 October 2026 — and every hole closed before them. PHP 8.2, though PHP patches it until the end of 2026, is no
+     * branch the shop runs on. When PHP announces a security release, its versions go here.
      */
     public const MINIMUMS = ['8.3' => '8.3.36', '8.4' => '8.4.27', '8.5' => '8.5.12'];
 

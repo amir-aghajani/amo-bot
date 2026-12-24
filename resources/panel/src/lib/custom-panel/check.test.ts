@@ -1,11 +1,10 @@
-import fs from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { faultsOf, hintsAt, jsonProblem, pathProblem, recipeHints, type Hint } from '@/lib/custom-panel/check'
 import { newLogin, newRecipe, newRequest, newSecret, readRecipe, recipeToSend, withPackages, type Recipe, type RecipeRequest } from '@/lib/custom-panel/recipe'
+import { fixture } from '@/test/php'
 
 /** A recipe the server's own tests use (tests/Fixtures): one the server takes. */
-const fixture = (name: string): Recipe => readRecipe(JSON.parse(fs.readFileSync(join(import.meta.dirname, '../../../../../tests/Fixtures', name), 'utf8')))
+const taken = (name: string): Recipe => readRecipe(fixture(name))
 
 function recipeWith(change: (recipe: Recipe) => void): Recipe {
   const recipe = newRecipe()
@@ -30,14 +29,32 @@ describe('a new recipe', () => {
 describe('request paths', () => {
   it('takes a path from the panel’s address on', () => {
     expect(pathProblem('/api/user/{{username}}')).toBeNull()
+    expect(pathProblem('/api/v1.2/a%2Fb..c')).toBeNull()
   })
 
-  it.each(['api/user', 'https://evil.example/x', '//evil.example/x', '/a//b', '/a/../b', '/a/%2e%2E/b', '/a/.%2e', '/a b', '/a?b=1', '/a#b', `/${'a'.repeat(1000)}`, '/a/{{username'])(
-    'refuses %s',
-    (path) => {
-      expect(pathProblem(path)).not.toBeNull()
-    },
-  )
+  it('says an empty path is empty, as the server does', () => {
+    expect(pathProblem('')).toBe('مسیر خالی است.')
+  })
+
+  it.each([
+    'api/user',
+    'https://evil.example/x',
+    '//evil.example/x',
+    '/a//b',
+    '/a/../b',
+    '/a/%2e%2E/b',
+    '/a/.%2e',
+    '/a%2F..%2Fb',
+    '/a\\..\\b',
+    '/a%5c.%5cb',
+    '/a b',
+    '/a?b=1',
+    '/a#b',
+    `/${'a'.repeat(1000)}`,
+    '/a/{{username',
+  ])('refuses %s', (path) => {
+    expect(pathProblem(path)).not.toBeNull()
+  })
 })
 
 describe('JSON bodies', () => {
@@ -277,8 +294,10 @@ describe('what else the server refuses', () => {
   })
 
   it('refuses a JSON body too long, too deep, with a control character, or with {{ in a key', () => {
-    expect(jsonProblem(`{"a": "${'x'.repeat(20000)}"}`)).toContain('۲۰٬۰۰۰')
+    expect(jsonProblem(`{"a": "${'x'.repeat(20000)}"}`)).toContain('بلندتر از 20000 حرف')
     expect(jsonProblem(`${'['.repeat(64)}1${']'.repeat(64)}`)).not.toBeNull()
+    // Far past what a function calling itself can follow.
+    expect(jsonProblem(`${'['.repeat(9000)}1${']'.repeat(9000)}`)).not.toBeNull()
     expect(jsonProblem(`${'['.repeat(63)}1${']'.repeat(63)}`)).toBeNull()
     expect(jsonProblem('{"a": "\u0001"}')).not.toBeNull()
     expect(jsonProblem('{\n\t"a": 1\n}')).toBeNull()
@@ -377,12 +396,12 @@ function packageRecipe(change: (recipe: Recipe) => void = () => {}): Recipe {
 const messages = (hints: Hint[]) => hints.map((hint) => hint.message).join('\n')
 
 describe('the server’s own recipes', () => {
-  it.each(['custom-panel-0.12-rig.json', 'custom-panel-marzban.json', 'custom-panel-connectix.json'])('find no fault in %s, which the server takes', (name) => {
-    expect(faultsOf(recipeHints(fixture(name)))).toEqual([])
+  it.each(['custom-panel-0.12-rig', 'custom-panel-marzban', 'custom-panel-package'])('find no fault in %s, which the server takes', (name) => {
+    expect(faultsOf(recipeHints(taken(name)))).toEqual([])
   })
 
-  it('note nothing of the Connectix recipe for a server handing over the link and the username and password', () => {
-    expect(recipeHints(fixture('custom-panel-connectix.json'), 'subscription_credentials')).toEqual([])
+  it('note nothing of the package panel’s recipe for a server handing over the link and the username and password', () => {
+    expect(recipeHints(taken('custom-panel-package'), 'subscription_credentials')).toEqual([])
   })
 })
 
@@ -657,6 +676,25 @@ describe('notes, 0.12.1', () => {
     expect(at(recipeHints(recipe, 'subscription_credentials'))).toEqual(['user.credentials'])
     recipe.user.credentials = { username: '', password: 'password' }
     expect(recipeHints(recipe, 'subscription_credentials')).toEqual([])
+  })
+
+  it('notes a new link that sends a new password read back from nowhere: an answer that never comes loses it', () => {
+    const recipe = recipeWith((r) => {
+      r.secret = newSecret()
+      r.requests.create.body.json = '{"username": "{{username}}", "password": "{{secret}}"}'
+      r.requests.rotate = { method: 'POST', path: '/api/user/{{username}}/password', query: [['password', '{{secret}}']], headers: [], body: { type: 'none', json: '', form: [] } }
+    })
+    const lost = (delivery: Parameters<typeof recipeHints>[1]) => recipeHints(recipe, delivery).filter((hint) => hint.at === 'user.credentials')
+
+    expect(lost('credentials').map((hint) => hint.note)).toEqual([true])
+    expect(lost('subscription')).toEqual([])
+    recipe.user.credentials = { username: 'username', password: '' }
+    expect(lost('credentials')).toHaveLength(1)
+    recipe.user.credentials = { username: 'username', password: 'password' }
+    expect(lost('credentials')).toEqual([])
+    delete recipe.user.credentials
+    delete recipe.requests.rotate
+    expect(lost('credentials')).toEqual([])
   })
 
   it('notes nothing of terms on a package panel: its package sets them', () => {

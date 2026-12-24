@@ -72,7 +72,7 @@ final class TotpTest extends TestCase
     {
         $secret = Totp::secret();
 
-        self::assertMatchesRegularExpression('/^[A-Z2-7]{32}$/', $secret);
+        self::assertMatchesRegularExpression('/^[A-Z2-7]{32}\z/', $secret);
         self::assertNotSame($secret, Totp::secret());
         self::assertSame(intdiv(1_800_000_000, 30), Totp::verify($secret, Totp::code($secret, 1_800_000_000), null, 1_800_000_000), 'its codes read back');
     }

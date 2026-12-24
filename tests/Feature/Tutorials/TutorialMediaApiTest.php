@@ -28,6 +28,8 @@ use Tests\HttpTestCase;
  */
 final class TutorialMediaApiTest extends HttpTestCase
 {
+    use TutorialFolder;
+
     /** The first bytes of each kind, and some after them. */
     private const JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00jpeg-bytes";
     private const PNG = "\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDRpng-bytes";
@@ -88,6 +90,21 @@ final class TutorialMediaApiTest extends HttpTestCase
         $this->assertRefusedUnder('file', TutorialFiles::EMPTY, $this->upload($this->mediaPath(), 'file', 'empty.zip', ''));
         self::assertSame(0, TutorialMedia::query()->count());
         self::assertSame([], $this->keptFiles(), 'nothing was left in the folder');
+
+        // A name a server may read as a script's past its end, or one hidden before a harmless extension: whatever is taken,
+        // the shop keeps it under a name of its own that is no script's, and hands it over as a download.
+        foreach (['setup.php.', 'setup.php ', "setup.php\0.zip", 'setup.php.zip', 'setup.php;.zip', 'setup.php::$DATA', '../../public/setup.php/a.zip', 'setup'] as $name) {
+            $response = $this->upload($this->mediaPath(), 'file', $name, self::APK);
+            if ($response->getStatusCode() === 422) {
+                $this->assertRefusedUnder('file', TutorialFiles::REFUSED, $response, message: $name);
+
+                continue;
+            }
+            self::assertSame(201, $response->getStatusCode(), $name);
+            $kept = TutorialMedia::query()->findOrFail($this->decode($response)['media']['id']);
+            self::assertMatchesRegularExpression('~^1/[0-9a-f]{32}\.(?:zip|bin)\z~', (string) $kept->path, $name);
+            self::assertStringStartsWith('attachment;', $this->get("/api/admin/tutorials/media/{$kept->id}/file")->getHeaderLine('Content-Disposition'), $name);
+        }
     }
 
     public function testEachKindHasItsMostAndPhpsOwnLimitIsSaidClearly(): void
@@ -122,9 +139,7 @@ final class TutorialMediaApiTest extends HttpTestCase
             $platform = TutorialPlatform::query()->create(['name' => '🤖 اندروید', 'kind' => 'android']);
             $guide = TutorialGuide::query()->create(['platform_id' => $platform->id, 'title' => 'v2rayNG']);
             // Its other files take all but 10 bytes of it (as its row says; a file is there).
-            TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Video, 'path' => CurrentBot::id() . '/' . str_repeat('a', 32) . '.mp4', 'size' => Limits::AGENT_QUOTA - 10]);
-            @mkdir($this->tutorialsFolder() . '/' . CurrentBot::id(), 0o777, true);
-            file_put_contents($this->tutorialsFolder() . '/' . CurrentBot::id() . '/' . str_repeat('a', 32) . '.mp4', self::MP4);
+            TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Video, 'path' => $this->standIn('mp4'), 'size' => Limits::AGENT_QUOTA - 10]);
 
             return $guide;
         });
@@ -165,8 +180,8 @@ final class TutorialMediaApiTest extends HttpTestCase
         foreach (range(1, Limits::MEDIA) as $n) {
             $ids[] = $this->decode($this->postJson($this->mediaPath(), ['kind' => 'link', 'url' => "https://a.example/{$n}"]))['media']['id'];
         }
-        $this->assertRefusedUnder('status', 'هر آموزش حداکثر ۱۰ رسانه دارد؛ یکی را پاک کنید تا جا باز شود.', $this->postJson($this->mediaPath(), ['kind' => 'link', 'url' => 'https://a.example/11']));
-        $this->assertRefusedUnder('status', 'هر آموزش حداکثر ۱۰ رسانه دارد؛ یکی را پاک کنید تا جا باز شود.', $this->upload($this->mediaPath(), 'file', 'a.jpg', self::JPEG));
+        $this->assertRefusedUnder('status', 'هر آموزش حداکثر ۱۰ رسانه دارد؛ یکی را حذف کنید تا جا باز شود.', $this->postJson($this->mediaPath(), ['kind' => 'link', 'url' => 'https://a.example/11']));
+        $this->assertRefusedUnder('status', 'هر آموزش حداکثر ۱۰ رسانه دارد؛ یکی را حذف کنید تا جا باز شود.', $this->upload($this->mediaPath(), 'file', 'a.jpg', self::JPEG));
         self::assertSame([], $this->keptFiles(), 'refused before a byte was kept');
 
         $other = $this->guide('🤖 اندروید', 'Happ');
@@ -255,19 +270,72 @@ final class TutorialMediaApiTest extends HttpTestCase
         $files = $this->service(TutorialFiles::class);
         $photo = TutorialMedia::query()->findOrFail($this->uploaded('a.jpg', self::JPEG)['id']);
         unlink((string) $files->pathOf($photo));
-        // Rows a restore brought back: a file gone, another shop's file, a path that is no file the folder wrote.
+        // Rows a restore brought back: a file gone, another shop's file.
         $theirs = TutorialMedia::query()->create(['guide_id' => $this->guide->id, 'kind' => MediaKind::Photo, 'path' => '7/' . str_repeat('b', 32) . '.jpg', 'mime' => 'image/jpeg', 'size' => 5]);
-        $outside = TutorialMedia::query()->create(['guide_id' => $this->guide->id, 'kind' => MediaKind::Document, 'path' => '1/../../config.php', 'size' => 5]);
         @mkdir($this->tutorialsFolder() . '/7', 0o777, true);
         file_put_contents($this->tutorialsFolder() . '/7/' . str_repeat('b', 32) . '.jpg', self::JPEG);
 
         $media = $this->decode($this->get('/api/admin/tutorials'))['platforms'][0]['guides'][0]['media'];
-        self::assertSame([false, false, false], array_column($media, 'has_file'));
-        foreach ([$photo->id, $theirs->id, $outside->id] as $id) {
+        self::assertSame([false, false], array_column($media, 'has_file'));
+        foreach ([$photo->id, $theirs->id] as $id) {
             self::assertSame(404, $this->get("/api/admin/tutorials/media/{$id}/file")->getStatusCode());
         }
         self::assertSame(204, $this->deleteJson("/api/admin/tutorials/media/{$theirs->id}")->getStatusCode());
         self::assertFileExists($this->tutorialsFolder() . '/7/' . str_repeat('b', 32) . '.jpg', 'another shop\'s file is never deleted through a row of this one');
+    }
+
+    /**
+     * A row whose path leads out of its shop's folder — the file it leads to being there — names no file: not shown, not
+     * served to the panel nor to a customer, and never deleted with its row.
+     */
+    public function testAPathThatLeadsOutOfTheShopsFolderNamesNoFile(): void
+    {
+        $this->telegram();
+        $website = $this->website();
+        // The folder of the shop's own is there, so every «..» of a path has somewhere to climb from.
+        $this->uploaded('a.jpg', self::JPEG);
+        $name = str_repeat('c', 32) . '.jpg';
+        $secrets = [dirname($this->tutorialsFolder()) . "/{$name}", $this->tutorialsFolder() . "/{$name}", $this->tutorialsFolder() . '/1/notes.jpg'];
+        foreach ($secrets as $secret) {
+            file_put_contents($secret, 'not the guides\'');
+        }
+        try {
+            foreach ([
+                "1/../../{$name}", "1/../{$name}", "../{$name}", "/{$name}", $name, "1/..\\..\\{$name}", "1\\..\\{$name}", "1/./{$name}",
+                $secrets[0], 'file://' . $secrets[0], '1/notes.jpg', "1/%2e%2e/{$name}",
+            ] as $path) {
+                $row = TutorialMedia::query()->create(['guide_id' => $this->guide->id, 'kind' => MediaKind::Photo, 'path' => $path, 'mime' => 'image/jpeg', 'size' => 5]);
+
+                self::assertNull($this->service(TutorialFiles::class)->pathOf($row), $path);
+                self::assertSame(404, $this->get("/api/admin/tutorials/media/{$row->id}/file")->getStatusCode(), $path);
+                self::assertSame(404, $this->get($this->storeApi($website, "/tutorial/media/{$row->id}"))->getStatusCode(), $path);
+                self::assertSame(204, $this->deleteJson("/api/admin/tutorials/media/{$row->id}")->getStatusCode(), $path);
+                foreach ($secrets as $secret) {
+                    self::assertFileExists($secret, "{$path}: never deleted with its row");
+                }
+            }
+        } finally {
+            array_map(unlink(...), array_filter($secrets, is_file(...)));
+        }
+    }
+
+    /** What a row says of its file's type is held to its kind: anything else is a download, never a page of the shop's address. */
+    public function testATypeItsKindHasNotIsServedAsADownload(): void
+    {
+        $this->telegram();
+        $website = $this->website();
+        foreach (['text/html', 'image/svg+xml', 'application/javascript', 'video/mp4', 'image/jpeg; charset=utf-7', 'IMAGE/HTML', ''] as $mime) {
+            $photo = $this->uploaded('a.jpg', self::JPEG);
+            TutorialMedia::query()->whereKey($photo['id'])->update(['mime' => $mime]);
+
+            foreach (["/api/admin/tutorials/media/{$photo['id']}/file", $this->storeApi($website, "/tutorial/media/{$photo['id']}")] as $address) {
+                $served = $this->get($address);
+                self::assertSame([200, 'application/octet-stream', 'nosniff'], [$served->getStatusCode(), $served->getHeaderLine('Content-Type'), $served->getHeaderLine('X-Content-Type-Options')], "«{$mime}» at {$address}");
+                self::assertStringStartsWith('attachment;', $served->getHeaderLine('Content-Disposition'), $mime);
+                self::assertStringContainsString('sandbox', $served->getHeaderLine('Content-Security-Policy'), $mime);
+            }
+            $this->deleteJson("/api/admin/tutorials/media/{$photo['id']}");
+        }
     }
 
     /**
@@ -297,28 +365,6 @@ final class TutorialMediaApiTest extends HttpTestCase
     private function file(string $name, string $bytes, int $size, int $error = UPLOAD_ERR_OK): UploadedFileInterface
     {
         return new UploadedFile((new StreamFactory())->createStream($bytes), $name, null, $size, $error);
-    }
-
-    private function tutorialsFolder(): string
-    {
-        return (string) $this->app()->container()->get('tutorials.path');
-    }
-
-    /** @return list<string> Every file in the tutorials' folder, its temporary ones too. */
-    private function keptFiles(): array
-    {
-        $folder = $this->tutorialsFolder();
-        if (!is_dir($folder)) {
-            return [];
-        }
-        $files = [];
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
-            if ($file instanceof \SplFileInfo && $file->isFile()) {
-                $files[] = $file->getFilename();
-            }
-        }
-
-        return $files;
     }
 
     private function guide(string $platform, string $title): TutorialGuide

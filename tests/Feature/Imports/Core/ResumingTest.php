@@ -19,6 +19,8 @@ use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Tests\Fakes\FakeProvider;
 
 /**
@@ -84,6 +86,51 @@ final class ResumingTest extends ImportTestCase
         self::assertSame(ImportPhase::Cancelled, $import->phase);
         self::assertSame(3, User::query()->count(), 'the thing under way is written; nothing after it');
         self::assertSame(2, $import->cursor, 'the cursor of the last thing saved while importing');
+    }
+
+    /** «لغو انتقال» half-way, then the import run again: what came stays, the rest comes, and nothing — no balance above all — comes twice. */
+    public function testAnImportCancelledHalfWayAndRunAgainBringsTheRestAndNothingTwice(): void
+    {
+        $choices = $this->data();
+        $import = $this->started($choices);
+        for ($steps = 0; User::query()->count() < 3; $steps++) {
+            self::assertLessThan(10, $steps, 'some of the customers come');
+            $this->step($import, Budget::checks(1));
+        }
+        $this->imports()->cancel($import);
+        self::assertSame([3, 3], [User::query()->count(), WalletTransaction::query()->count()], 'what was written stays');
+
+        $again = $this->importAll($choices);
+
+        $this->assertBroughtOnce();
+        self::assertSame(['created' => 2, 'linked' => 3, 'skipped' => 1], self::counts($again)['customers']);
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($again)['balances'], 'only the balance that had not come');
+    }
+
+    /** A step that lost its database after writing a customer, before noting it had: the next meets them again, and credits nobody twice. */
+    public function testAThingWrittenByAStepThatStoppedBeforeNotingItIsNotWrittenAgain(): void
+    {
+        $import = $this->started($this->data());
+        $lost = new QueryException('mysql', 'update `imports`', [], new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away'));
+        try {
+            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use ($lost): void {
+                if (str_starts_with($query->sql, 'update ' . self::sqlTable('imports')) && WalletTransaction::query()->count() === 2) {
+                    throw $lost;
+                }
+            }, fn() => $this->step($import, Budget::unlimited()));
+            self::fail('the step went through');
+        } catch (QueryException $e) {
+            self::assertSame($lost, $e);
+        }
+        self::assertSame(2, WalletTransaction::query()->count(), 'the second customer written');
+        $import = Import::query()->findOrFail($import->id);
+        self::assertSame([ImportPhase::Importing, 1], [$import->phase, $import->cursor], 'noted: the first alone');
+
+        $import = $this->step($import, Budget::unlimited());
+
+        self::assertSame(ImportPhase::Done, $import->phase);
+        $this->assertBroughtOnce();
+        self::assertSame(['not_telegram'], array_column(self::problemRows($import), 'reason'), 'known again, never a thing that failed');
     }
 
     /** A step whose time went on reading before its first thing still writes that one: the import never stands still. */

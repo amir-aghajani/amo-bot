@@ -43,7 +43,7 @@ final class DatabaseManagerTest extends TestCase
     public function testADriverNoOneHasStopsTheBootBeforeAnythingIsConnected(): void
     {
         $capsule = new Capsule();
-        $manager = new DatabaseManager(new Config(['database' => ['driver' => 'pgsql', 'connection' => []]]), $capsule, $this->app()->container()->get('database.drivers'), new NullLogger());
+        $manager = new DatabaseManager(new Config(['database' => ['driver' => 'pgsql', 'connection' => []]]), $capsule, $this->app()->container()->get('database.drivers'), new NullLogger(), $this->scratchDir() . '/installed.lock');
 
         try {
             $manager->boot();

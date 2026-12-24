@@ -8,6 +8,7 @@ use App\Core\Http\ApiController;
 use App\Core\Http\Json;
 use App\Core\Http\LongRunning;
 use App\Core\Security\RateLimiter;
+use App\Core\Security\ThrottleUnavailableException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Payments\Contracts\NamingReturn;
@@ -26,26 +27,11 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Log\LoggerInterface;
 
 /**
- * GET or POST /payments/callback/{payment}/{secret} — an online gateway's word that something happened to a payment:
- * CubePay, AtlasPay and Aban call it from their servers (each only given an https address); Zarinpal, AqayePardakht,
- * Variza, Bluepal, Zibal, NextPay, BitPay.ir, Vandar and PayPing — and Aban, NOWPayments and Rikhtam (crypto), from
- * their pages, on an https shop — send the customer's browser back to it, paid or not (BitPay.ir's return names the
- * transaction the shop then asks about, Contracts\NamingReturn; Variza's word itself is its signed webhook, and
- * NOWPayments' signed notice says which of its payments to ask about, GatewayWebhookController's; Rikhtam's server
- * tells the shop at its own address, RikhtamWebhookController's). Rialit takes no address of the payment's and sends
- * nobody back: its webhook only names a payment for the shop to ask about (GatewayWebhookController), and the shop asks
- * by itself meanwhile (Tasks\OnlinePaymentsTask). What it says is never believed: with the payment's own secret in the
- * address (OnlineInvoices), it only makes the shop ask the gateway itself (OnlinePayments::check()), in the payment's
- * shop — CALLBACK_ASKS times a minute a payment at most, any call past that answered from the payment as it stands
- * (what a return names kept all the same: OnlinePayments::keepReturn()). A gateway is answered whether the payment is
- * paid now — a 503 while the gateway cannot be asked, so it calls again, but never for one held for support (it is not
- * asked again); a 404 for an address that names no payment —, a browser the same as a page (ReturnPage), with the way
- * back to the bot for a customer with a Telegram account — told to write to support whenever its gateway had nothing to
- * ask with, or what the return named was not kept (ReturnPage::UNNAMED), and that support checks one opened under a
- * credential its method no longer has (ReturnPage::MOVED: its gateway is not asked). A browser sent to it with `?go=1`
- * (OnlineRequest::viaShop()) while the payment's page takes money is shown the page that leads on to the gateway's own
- * (ReturnPage::go()), for a gateway that takes customers only from the shop's address — or, the page opening once and
- * replaced by the order's next checkout, a page saying so (ReturnPage::REPLACED).
+ * GET or POST /payments/callback/{payment}/{secret} — an online gateway calling about a payment, or sending its customer's
+ * browser back. Nothing it says is believed: with the payment's own secret in the address (OnlineInvoices) it only makes
+ * the shop ask the gateway (OnlinePayments), CALLBACK_ASKS times a minute at most, and past that answers from the payment
+ * as it stands — what a return names is kept all the same (Contracts\NamingReturn). A gateway hears whether it is paid (a
+ * 503 to call again), a browser gets a ReturnPage — or, with `?go=1`, the page leading on to the gateway's own.
  */
 final class CallbackController extends ApiController
 {
@@ -57,7 +43,7 @@ final class CallbackController extends ApiController
     private const TIME_LIMIT = 120;
 
     /** What an address that names no payment gets. */
-    public const UNKNOWN = 'این آدرس پرداختی را نشان نمی‌دهد.';
+    public const UNKNOWN = 'پرداختی با این آدرس پیدا نشد.';
 
     public function __construct(
         private readonly OnlineInvoices $invoices,
@@ -95,7 +81,7 @@ final class CallbackController extends ApiController
                 return $this->page($response, $payment, ReturnPage::REPLACED);
             }
             $word = $this->named($payment, $request);
-            if ($this->limiter->attempt([['online-callback|' . $payment->id, self::CALLBACK_ASKS, self::ASK_WINDOW]]) > 0) {
+            if (!$this->mayAsk($payment)) {
                 // The asking throttled, never what the return names: it is its only copy (BitPay.ir's transaction id).
                 $kept = $word === null || $this->payments->keepReturn($payment, $word);
                 if (!$browser) {
@@ -132,13 +118,31 @@ final class CallbackController extends ApiController
             }
 
             return $this->page($response, $payment, match (true) {
-                $state === OnlineState::Paid && $payment->wentToWallet() => ReturnPage::WALLET,
+                // Read again: the delivery may have landed the order's money in the wallet through another instance
+                // (a renewal whose renewals ahead its customer was not shown, OrderService::notRenewed()).
+                $state === OnlineState::Paid && $payment->refresh()->wentToWallet() => ReturnPage::WALLET,
                 // Its gateway had nothing to ask with — no return named anything on it (OnlineVerdict::$unasked) —, its
                 // page open or closed: nothing will tell the shop of a payment made, support checks.
                 $state !== OnlineState::Paid && !$asked => ReturnPage::UNNAMED,
                 default => $state->value,
             });
         });
+    }
+
+    /**
+     * Whether this call may ask the payment's gateway: CALLBACK_ASKS a minute. Never while the throttle cannot count —
+     * logged; the call is then answered as one past them, so what its return names is still kept, and the shop asks by
+     * itself (Tasks\OnlinePaymentsTask).
+     */
+    private function mayAsk(Payment $payment): bool
+    {
+        try {
+            return $this->limiter->attempt([['online-callback|' . $payment->id, self::CALLBACK_ASKS, self::ASK_WINDOW]]) === 0;
+        } catch (ThrottleUnavailableException $e) {
+            $this->logger->error('Payment {id}\'s callback came, but its gateway was not asked: {message}', ['id' => $payment->id, 'message' => $e->getMessage()]);
+
+            return false;
+        }
     }
 
     /**

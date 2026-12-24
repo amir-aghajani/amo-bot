@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Forms;
 
-use App\Core\Security\Encrypter;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
-use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\DescribedScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -22,25 +21,22 @@ use App\Support\Persian;
  * chat keeps — a switch set as its button says, a choice picked, the rest typed through a question that says the value
  * now (a secret is taken away once read, kept encrypted and never shown back) — then «💾 ذخیره» sends it in one
  * request, as the panel's card does. What the API refuses is said under the summary, field by field, the draft kept to
- * fix; «↩️ دور انداختن تغییرها» goes back to what is saved; the driver's and the fields' hints are folded away. A field
+ * fix; a setting it changes that was changed elsewhere since it was begun is told so first, with its value now, and a
+ * second save replaces it; «↩️ دور انداختن تغییرها» goes back to what is saved; the driver's and the fields' hints are folded away. A field
  * only the owner themselves changes (ownersOnly()) is shown to one of the main shop's admins with «🔒», never edited.
  *
- * Actions: `e` (i: edit field i; a switch's i and 1|0, the state it is set to), `c` (i, n: choice n), `pk` (i, n: a
- * found choice n), `x` (i: emptied / cleared), `k` (i: a secret kept as it is), `g` (i: a secret made up), `df` (i:
- * back to its default), `d` (the drivers), `dv` (n: driver n), `save`, `drop`.
+ * Actions, a field named by its API name (DescribedFields::place()): `e` (field: edited; a switch's with 1|0, the state it
+ * is set to), `c` (field, n: choice n), `pk` (field, n: a found choice n), `x` (field: emptied / cleared), `k` (field: a
+ * secret kept as it is), `g` (field: a secret made up), `df` (field: back to its default), `d` (the drivers), `dv`
+ * (driver: picked, by its key), `save`, `drop`.
  */
-abstract class DraftScreen extends BaseScreen
+abstract class DraftScreen extends DescribedScreen
 {
     /** The most choices shown as buttons; a longer list (the time zones) is searched by typing. */
     private const BUTTONS_MOST = 12;
 
     /** The most found choices offered after a search. */
     private const FOUND_MOST = 10;
-
-    public function __construct(protected readonly Encrypter $crypt) {}
-
-    /** The screen's id, as PanelScreens registers it. */
-    abstract protected function screen(): string;
 
     /** The card's title (plain text, with its emoji). */
     abstract protected function title(): string;
@@ -61,12 +57,14 @@ abstract class DraftScreen extends BaseScreen
     abstract protected function form(Admin $admin): DraftForm;
 
     /**
-     * Send the draft (`$payload`, the request whole).
+     * Send the draft (`$payload`, the request whole), a setting's with what it was begun on (`$opened`, as
+     * Core\Forms\OpenedSettings reads it; null for a draft begun before it was kept).
      *
      * @param array<string, mixed> $payload
-     * @throws ApiRefusal 422 under each field refused
+     * @param array{values: array<string, mixed>, save_over: bool}|null $opened
+     * @throws ApiRefusal 422 under each field refused; on `opened`, one the draft changes was changed elsewhere since
      */
-    abstract protected function submit(Admin $admin, array $payload): void;
+    abstract protected function submit(Admin $admin, array $payload, ?array $opened): void;
 
     /** What is said once it is saved. */
     protected function done(): string
@@ -182,9 +180,7 @@ abstract class DraftScreen extends BaseScreen
     {
         $form = $this->form($admin);
         [$driver, $values] = $this->draft($admin, $form);
-        $fields = $form->fields($driver);
-        $index = self::id($args);
-        $field = $fields[$index] ?? null;
+        $field = self::fieldOf($form, $driver, $args);
 
         switch ($action) {
             case 'save':
@@ -196,9 +192,11 @@ abstract class DraftScreen extends BaseScreen
             case 'd':
                 return $this->drivers($form, $driver);
             case 'dv':
-                $key = array_keys($form->choices())[self::id($args)] ?? null;
-                if ($key !== null) {
-                    $this->keep($admin, $key, $form->start($key), []);
+                // Its key — or its place, as a button drawn before 0.13.0 has it.
+                $key = $args[0] ?? '';
+                $key = ctype_digit($key) ? array_keys($form->choices())[(int) $key] ?? '' : $key;
+                if ($form->has($key)) {
+                    $this->keep($admin, $form, $key, $form->start($key), []);
                 }
 
                 return $this->card($admin, $form);
@@ -216,7 +214,7 @@ abstract class DraftScreen extends BaseScreen
         $name = DraftForm::name($field);
         switch ($action) {
             case 'e':
-                return $this->edit($admin, $form, $driver, $values, $index, $field, $args[1] ?? null);
+                return $this->edit($admin, $form, $driver, $values, $field, $args[1] ?? null);
             case 'c':
             case 'pk':
                 $options = array_keys(DraftForm::options($field));
@@ -238,10 +236,7 @@ abstract class DraftScreen extends BaseScreen
                 $values['clear_' . $name] = false;
                 break;
             case 'df':
-                $default = $field['default'] ?? null;
-                if (is_scalar($default) && !is_bool($default)) {
-                    $values[$name] = (string) $default;
-                }
+                $values[$name] = self::defaultOf($field) ?? $values[$name] ?? '';
                 break;
             case 'g':
                 $length = (int) ($field['generate'] ?? 0);
@@ -251,7 +246,7 @@ abstract class DraftScreen extends BaseScreen
                 }
                 break;
         }
-        $this->keep($admin, $driver, $values, $this->without($admin, $name));
+        $this->keep($admin, $form, $driver, $values, $this->without($admin, $name));
 
         return $this->card($admin, $form);
     }
@@ -263,8 +258,7 @@ abstract class DraftScreen extends BaseScreen
             return $this->typed($admin, $action, $args, $answer, $form);
         }
         [$driver, $values] = $this->draft($admin, $form);
-        $index = self::id($args);
-        $field = $form->fields($driver)[$index] ?? null;
+        $field = self::fieldOf($form, $driver, $args);
         if ($field === null) {
             return $this->card($admin, $form);
         }
@@ -277,7 +271,7 @@ abstract class DraftScreen extends BaseScreen
         $name = DraftForm::name($field);
         $type = (string) ($field['type'] ?? 'text');
         if ($type === 'choice') {
-            return $this->found($admin, $form, $driver, $values, $index, $field, $answer->text());
+            return $this->found($admin, $form, $driver, $values, $field, $answer->text());
         }
         if (DraftForm::isSecret($field)) {
             $values[$name] = DraftForm::seal($answer->text(), $this->crypt);
@@ -287,7 +281,7 @@ abstract class DraftScreen extends BaseScreen
         } else {
             $values[$name] = DraftForm::isLatin($field) ? $answer->latin() : $answer->text();
         }
-        $this->keep($admin, $driver, $values, $this->without($admin, $name));
+        $this->keep($admin, $form, $driver, $values, $this->without($admin, $name));
 
         return $this->card($admin, $form);
     }
@@ -323,25 +317,26 @@ abstract class DraftScreen extends BaseScreen
                 $hints[] = '<b>' . Fmt::e($form->choices()[$driver] ?? $driver) . '</b>: ' . Fmt::e($about);
             }
             if (isset($errors[$form->choose])) {
-                $refused[] = '⚠️ ' . Fmt::e($this->chooseLabel()) . ': ' . Fmt::e((string) $errors[$form->choose]);
+                $refused[] = Fmt::refused($this->chooseLabel(), (string) $errors[$form->choose]);
             }
             $buttons[] = Button::to('🔀 ' . $this->chooseLabel(), $this->screen(), 'd');
         }
-        foreach ($form->shown($driver, $values) as $index => $field) {
+        foreach ($form->shown($driver, $values) as $field) {
             if (!$this->visible($field, $form, $driver, $values)) {
                 continue;
             }
             $name = DraftForm::name($field);
             $label = DraftForm::label($field);
             $facts[$label] = $form->display($field, $driver, $values);
-            if (is_string($field['hint'] ?? null) && $field['hint'] !== '') {
-                $hints[] = '<b>' . Fmt::e($label) . '</b>: ' . Fmt::e($field['hint']);
+            $help = self::helpOf($label, $field);
+            if ($help !== null) {
+                $hints[] = $help;
             }
             if ($form->leftBehind($field, $driver, $values)) {
-                $refused[] = '⚠️ ' . Fmt::e($label) . ': ' . Fmt::e(is_string($field['moved'] ?? null) ? $field['moved'] : 'دوباره بنویسید.');
+                $refused[] = Fmt::refused($label, is_string($field['moved'] ?? null) ? $field['moved'] : 'دوباره بنویسید.');
             }
             if (isset($errors[$name])) {
-                $refused[] = '⚠️ ' . Fmt::e($label) . ': ' . Fmt::e((string) $errors[$name]);
+                $refused[] = Fmt::refused($label, (string) $errors[$name]);
             }
             if ($this->locked($admin, $field) !== null) {
                 $locked[] = '«' . Fmt::e($label) . '»';
@@ -349,8 +344,8 @@ abstract class DraftScreen extends BaseScreen
                 continue;
             }
             $buttons[] = ($field['type'] ?? '') === 'toggle'
-                ? Button::to(Words::turn(($values[$name] ?? false) !== true, $label), $this->screen(), 'e', $index, ($values[$name] ?? false) === true ? 0 : 1)
-                : Button::to(Words::edit($label), $this->screen(), 'e', $index);
+                ? Button::to(Words::turn(($values[$name] ?? false) !== true, $label), $this->screen(), 'e', $name, ($values[$name] ?? false) === true ? 0 : 1)
+                : Button::to(Words::edit($label), $this->screen(), 'e', $name);
         }
         $view->card($facts)->lines(...$refused);
         if ($locked !== []) {
@@ -358,7 +353,7 @@ abstract class DraftScreen extends BaseScreen
         }
         $dirty = $form->dirty($driver, $values, $this->crypt);
         if ($dirty && !$this->alwaysSubmits()) {
-            $view->line()->line('✏️ <b>تغییرها هنوز ذخیره نشده‌اند.</b>');
+            $view->line()->line('<b>' . Words::UNSAVED . '</b>');
         }
         $view->tiles(...$buttons);
         $this->extra($view, $admin, $form, $driver, $values);
@@ -392,33 +387,57 @@ abstract class DraftScreen extends BaseScreen
     }
 
     /**
-     * Keep the draft, and the refusals still standing.
+     * Keep the draft — what it changes of the form alone (DraftForm::changed()), and the form as it was begun on —, and
+     * the refusals still standing.
      *
      * @param array<string, string|bool> $values
      * @param array<string, string> $errors
      */
-    protected function keep(Admin $admin, string $driver, array $values, array $errors): void
+    protected function keep(Admin $admin, DraftForm $form, string $driver, array $values, array $errors): void
     {
-        $admin->remember($this->screen(), ['draft' => ['d' => $driver, 'v' => $values], 'err' => $errors, 'top' => []]);
+        $began = ($admin->state($this->screen())['draft'] ?? null) === null ? ['opened' => $this->untouched($form), 'told' => false] : [];
+        $admin->remember($this->screen(), $began + ['draft' => ['d' => $driver, 'v' => $form->changed($driver, $values)], 'err' => $errors, 'top' => []]);
     }
 
     /** The draft gone: the form as saved again. */
     protected function forgetDraft(Admin $admin): void
     {
-        $admin->remember($this->screen(), ['draft' => null, 'err' => [], 'top' => []]);
+        $admin->remember($this->screen(), ['draft' => null, 'opened' => null, 'told' => false, 'err' => [], 'top' => []]);
     }
 
     /**
-     * Send the draft; refused, each refusal is kept under its field (the rest over the card) and the draft stays.
+     * What the form sends with nothing changed.
+     *
+     * @return array<string, mixed>
+     */
+    private function untouched(DraftForm $form): array
+    {
+        return $form->payload($form->saved, $form->start($form->saved), $this->crypt);
+    }
+
+    /**
+     * Send the draft; refused, each refusal is kept under its field (the rest over the card) and the draft stays. Refused
+     * because what it changes was changed elsewhere since it was begun, the card says what that is now, and the next save
+     * is made over it.
      *
      * @param array<string, string|bool> $values
      */
     private function save(Admin $admin, DraftForm $form, string $driver, array $values): View
     {
         $visible = fn(array $field): bool => $this->visible($field, $form, $driver, $values);
+        $state = $admin->state($this->screen());
+        $opened = is_array($state['opened'] ?? null) ? $state['opened'] : null;
         try {
-            $this->submit($admin, $form->payload($driver, $values, $this->crypt, $visible));
+            $this->submit($admin, $form->payload($driver, $values, $this->crypt, $visible), $opened === null ? null : ['values' => $opened, 'save_over' => ($state['told'] ?? false) === true]);
         } catch (ApiRefusal $refusal) {
+            if ($opened !== null && isset($refusal->errors['opened'])) {
+                $form = $this->form($admin);
+                $top = [$refusal->getMessage(), ...$this->nowOf($form, $form->changed($driver, $values), $opened)];
+                $admin->remember($this->screen(), ['err' => [], 'top' => $top, 'told' => true]);
+                $admin->alert($refusal->getMessage());
+
+                return $this->card($admin, $form);
+            }
             $names = array_map(DraftForm::name(...), $form->fields($driver));
             if ($form->choose !== null) {
                 $names[] = $form->choose;
@@ -436,7 +455,7 @@ abstract class DraftScreen extends BaseScreen
             if ($errors === [] && $top === []) {
                 $top[] = $refusal->getMessage();
             }
-            $admin->remember($this->screen(), ['draft' => ['d' => $driver, 'v' => $values], 'err' => $errors, 'top' => array_values(array_unique($top))]);
+            $admin->remember($this->screen(), ['draft' => ['d' => $driver, 'v' => $form->changed($driver, $values)], 'err' => $errors, 'top' => array_values(array_unique($top))]);
             $admin->alert($errors !== [] ? 'ذخیره نشد؛ دلیلش زیر هر مورد آمده است.' : (string) ($top[0] ?? $refusal->getMessage()));
 
             return $this->card($admin, $form);
@@ -445,6 +464,32 @@ abstract class DraftScreen extends BaseScreen
         $admin->notice($this->done());
 
         return $this->saved($admin);
+    }
+
+    /**
+     * What each field the draft changes (`$changes`) holds now, changed elsewhere since the draft was begun on `$opened`;
+     * the driver too, picked elsewhere meanwhile.
+     *
+     * @param array<string, string|bool> $changes
+     * @param array<string, mixed> $opened
+     * @return list<string> Plain text
+     */
+    private function nowOf(DraftForm $form, array $changes, array $opened): array
+    {
+        $now = $this->untouched($form);
+        $start = $form->start($form->saved);
+        $lines = [];
+        if ($form->choose !== null && ($opened[$form->choose] ?? null) !== $form->saved) {
+            $lines[] = "{$this->chooseLabel()} الان: " . ($form->choices()[$form->saved] ?? $form->saved);
+        }
+        foreach ($form->fields($form->saved) as $field) {
+            $name = DraftForm::name($field);
+            if (array_key_exists($name, $changes) && array_key_exists($name, $now) && $now[$name] !== ($opened[$name] ?? null) && !DraftForm::isSecret($field)) {
+                $lines[] = DraftForm::label($field) . ' الان: ' . Fmt::plain($form->display($field, $form->saved, $start));
+            }
+        }
+
+        return $lines;
     }
 
     /**
@@ -466,14 +511,14 @@ abstract class DraftScreen extends BaseScreen
      * @param array<string, string|bool> $values
      * @param array<string, mixed> $field
      */
-    private function edit(Admin $admin, DraftForm $form, string $driver, array $values, int $index, array $field, ?string $set): View
+    private function edit(Admin $admin, DraftForm $form, string $driver, array $values, array $field, ?string $set): View
     {
         $name = DraftForm::name($field);
         $type = (string) ($field['type'] ?? 'text');
         $label = DraftForm::label($field);
         if ($type === 'toggle') {
             $values[$name] = $set !== null ? $set === '1' : ($values[$name] ?? false) !== true;
-            $this->keep($admin, $driver, $values, $this->without($admin, $name));
+            $this->keep($admin, $form, $driver, $values, $this->without($admin, $name));
 
             return $this->card($admin, $form);
         }
@@ -482,7 +527,7 @@ abstract class DraftScreen extends BaseScreen
         if ($type === 'choice' && count($options) <= self::BUTTONS_MOST) {
             $choices = [];
             foreach (array_keys($options) as $n => $value) {
-                $choices[] = Button::to(((string) ($values[$name] ?? '') === (string) $value ? Words::PICKED : '') . $options[$value], $this->screen(), 'c', $index, $n);
+                $choices[] = Button::to(((string) ($values[$name] ?? '') === (string) $value ? Words::PICKED : '') . $options[$value], $this->screen(), 'c', $name, $n);
             }
 
             return View::make($label, ...$this->within())
@@ -497,35 +542,34 @@ abstract class DraftScreen extends BaseScreen
             $lines[] = 'چند حرف از نامش را بنویسید تا پیدایش کنم.';
         }
         if ($secret) {
-            $lines[] = 'پیامتان بعد از خواندن پاک می‌شود و دیگر نشان داده نمی‌شود.';
+            $lines[] = Words::SECRET_READ;
         }
         $current = $values[$name] ?? '';
-        $prompt = (new Prompt($label, $this->screen(), 'e', [$index], implode("\n", $lines), Button::to(Words::CANCEL, $this->screen())))
+        $prompt = (new Prompt($label, $this->screen(), 'e', [$name], implode("\n", $lines), Button::to(Words::CANCEL, $this->screen())))
+            ->secret($secret)
             ->current($secret || $type === 'choice' ? Fmt::plain($form->display($field, $driver, $values)) : (string) $current, !$secret)
-            ->example(is_string($field['placeholder'] ?? null) ? $field['placeholder'] : '');
-        if ($type === 'number' && is_int($field['min'] ?? null) && is_int($field['max'] ?? null)) {
-            $prompt->limits('از ' . Fmt::number($field['min']) . ' تا ' . Fmt::number($field['max']) . (is_string($field['unit'] ?? null) ? ' ' . $field['unit'] : ''));
-        }
+            ->example(self::exampleOf($field))
+            ->limits(self::limitsOf($field));
         $quick = [];
         if ($secret) {
             $kept = $form->stored[$driver][$name] ?? null;
+            $transient = ($field['transient'] ?? false) === true;
+            $cleared = ($values['clear_' . $name] ?? false) === true;
             if ((int) ($field['generate'] ?? 0) > 0) {
-                $quick[] = Button::to('🎲 ساختن رمز تازه', $this->screen(), 'g', $index);
+                $quick[] = Button::to('🎲 ساختن رمز تازه', $this->screen(), 'g', $name);
             }
-            if ($current !== '' || ($values['clear_' . $name] ?? false) === true) {
-                $quick[] = Button::to('↩️ همان قبلی بماند', $this->screen(), 'k', $index);
+            if (!$transient && ($current !== '' || $cleared)) {
+                $quick[] = Button::to('↩️ همان قبلی بماند', $this->screen(), 'k', $name);
             }
-            if (($field['required'] ?? false) !== true && ($field['transient'] ?? false) !== true && is_array($kept) && ($kept['set'] ?? false) === true && ($values['clear_' . $name] ?? false) !== true) {
-                $prompt->clearable($this->screen(), 'x', $index);
+            // A secret never kept is only taken out of the draft; a kept one is cleared by the save.
+            if ($transient ? $current !== '' : ($field['required'] ?? false) !== true && is_array($kept) && ($kept['set'] ?? false) === true && !$cleared) {
+                $prompt->clearable($this->screen(), 'x', $name);
             }
         } else {
             if (($field['required'] ?? false) !== true && $current !== '') {
-                $prompt->clearable($this->screen(), 'x', $index);
+                $prompt->clearable($this->screen(), 'x', $name);
             }
-            $default = $field['default'] ?? null;
-            if (is_scalar($default) && !is_bool($default) && (string) $default !== '' && (string) $default !== (string) $current) {
-                $prompt->resettable($this->screen(), 'df', $index);
-            }
+            $this->resettable($prompt, $field, $name, (string) $current);
         }
 
         return $admin->ask($prompt->choices(...$quick));
@@ -538,7 +582,7 @@ abstract class DraftScreen extends BaseScreen
      * @param array<string, string|bool> $values
      * @param array<string, mixed> $field
      */
-    private function found(Admin $admin, DraftForm $form, string $driver, array $values, int $index, array $field, string $typed): View
+    private function found(Admin $admin, DraftForm $form, string $driver, array $values, array $field, string $typed): View
     {
         $name = DraftForm::name($field);
         $needle = mb_strtolower(trim(Persian::latinDigits($typed)));
@@ -559,7 +603,7 @@ abstract class DraftScreen extends BaseScreen
         }
         if (count($found) === 1) {
             $values[$name] = (string) reset($found);
-            $this->keep($admin, $driver, $values, $this->without($admin, $name));
+            $this->keep($admin, $form, $driver, $values, $this->without($admin, $name));
 
             return $this->card($admin, $form);
         }
@@ -568,7 +612,7 @@ abstract class DraftScreen extends BaseScreen
         }
         $buttons = [];
         foreach ($found as $n => $value) {
-            $buttons[] = Button::to(((string) ($values[$name] ?? '') === $value ? Words::PICKED : '') . $options[$value], $this->screen(), 'pk', $index, $n);
+            $buttons[] = Button::to(((string) ($values[$name] ?? '') === $value ? Words::PICKED : '') . $options[$value], $this->screen(), 'pk', $name, $n);
         }
 
         return View::make(DraftForm::label($field), ...$this->within())
@@ -582,10 +626,10 @@ abstract class DraftScreen extends BaseScreen
     {
         $view = View::make($this->chooseLabel(), ...$this->within());
         $buttons = [];
-        foreach (array_keys($form->choices()) as $n => $key) {
+        foreach (array_keys($form->choices()) as $key) {
             $about = $key === DraftForm::NONE ? ($form->none['hint'] ?? '') : ($form->drivers[$key]['description'] ?? '');
             $view->line("\u{200F}• <b>" . Fmt::e($form->choices()[$key]) . '</b>' . ($about !== '' ? ': ' . Fmt::e($about) : ''));
-            $buttons[] = Button::to(($key === $driver ? Words::PICKED : '') . $form->choices()[$key], $this->screen(), 'dv', $n);
+            $buttons[] = Button::to(($key === $driver ? Words::PICKED : '') . $form->choices()[$key], $this->screen(), 'dv', $key);
         }
 
         return $view->tiles(...$buttons)->back($this->screen());
@@ -599,6 +643,19 @@ abstract class DraftScreen extends BaseScreen
     private function within(): array
     {
         return [...$this->path(), Fmt::bare($this->title())];
+    }
+
+    /**
+     * The field of `$driver`'s form a button or a question names; null for none.
+     *
+     * @param list<string> $args
+     * @return array<string, mixed>|null
+     */
+    private static function fieldOf(DraftForm $form, string $driver, array $args): ?array
+    {
+        $fields = $form->fields($driver);
+
+        return $fields[DraftForm::place($fields, $args) ?? -1] ?? null;
     }
 
     /**

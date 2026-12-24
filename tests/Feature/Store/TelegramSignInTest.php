@@ -55,7 +55,7 @@ final class TelegramSignInTest extends HttpTestCase
 
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $answer = $this->decode($response);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $answer['token']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $answer['token']);
         self::assertSame([
             'id' => $customer->id,
             'first_name' => 'Ali',

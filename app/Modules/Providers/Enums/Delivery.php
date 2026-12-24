@@ -18,7 +18,7 @@ enum Delivery: string
     case Credentials = 'credentials';
     case SubscriptionCredentials = 'subscription_credentials';
 
-    /** What a server keeps when it says nothing, or something no case is: the subscription link, as before. */
+    /** What a server keeps when it says nothing, or something no case is: the subscription link. */
     public static function of(mixed $value): self
     {
         return is_string($value) ? self::tryFrom($value) ?? self::Subscription : self::Subscription;
@@ -60,5 +60,11 @@ enum Delivery: string
             self::Credentials => 'نام کاربری و رمز',
             self::SubscriptionCredentials => 'لینک اشتراک و نام کاربری و رمز',
         };
+    }
+
+    /** @return array<string, string> Every case's label by its value: the server form's choice. */
+    public static function options(): array
+    {
+        return array_combine(array_column(self::cases(), 'value'), array_map(static fn(self $delivery): string => $delivery->label(), self::cases()));
     }
 }

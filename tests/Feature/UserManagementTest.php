@@ -162,7 +162,7 @@ final class UserManagementTest extends BotTestCase
 
     public function testManageFindsTheCustomerByTelegramIdUsernameOrNumberInAnyDigits(): void
     {
-        foreach (['/manage 7070', '/manage @ALI', '/manage ali', "/manage #{$this->ali->id}", '/manage ۷۰۷۰', '/manage@' . self::BOT . ' 7070'] as $command) {
+        foreach (['/manage 7070', '/manage @ALI', '/manage ali', "/manage #{$this->ali->id}", "/manage \u{200E}#{$this->ali->id}", "/manage \u{200E}@ali", '/manage ۷۰۷۰', '/manage@' . self::BOT . ' 7070'] as $command) {
             $this->send($this->groupText($command));
 
             self::assertSame(['sendMessage'], $this->calls(), $command);
@@ -174,11 +174,11 @@ final class UserManagementTest extends BotTestCase
     public function testManageSaysHowWhenNothingIsNamedAndWhenNobodyAnswers(): void
     {
         $this->send($this->groupText('/manage'));
-        self::assertStringStartsWith('برای مدیریت یک کاربر بنویسید /manage', $this->params(0)['text']);
+        self::assertStringStartsWith("برای مدیریت یک کاربر بنویسید \u{200E}/manage", $this->params(0)['text']);
         self::assertArrayNotHasKey('parse_mode', $this->params(0), 'plain words');
 
         $this->send($this->groupText('/manage @nobody_here'));
-        self::assertSame('کاربری با «@nobody_here» در این فروشگاه پیدا نشد.', $this->params(0)['text']);
+        self::assertSame("کاربری با «\u{2068}@nobody_here\u{2069}» در این فروشگاه پیدا نشد.", $this->params(0)['text']);
     }
 
     public function testOnlyTheReportGroupsBotAdminsManageAndOnlyThere(): void
@@ -226,7 +226,7 @@ final class UserManagementTest extends BotTestCase
     public function testTheBanIsAskedThenMadeAndLiftedAndNoAdminIsBanned(): void
     {
         $this->send($this->press("um:b:{$this->ali->id}"));
-        self::assertStringEndsWith('❓ <b>مسدود شود؟</b> ربات و وب‌سایت دیگر جوابش را نمی‌دهند.', $this->params(0)['text']);
+        self::assertStringEndsWith('❓ <b>مسدود شود؟</b> ربات به هر پیامش فقط می‌گوید حسابش مسدود شده و کاری برایش انجام نمی‌دهد؛ به وب‌سایت هم نمی‌تواند وارد شود. سرویس‌های فعلی‌اش دست نمی‌خورد.', $this->params(0)['text']);
 
         $this->send($this->press("um:bs:{$this->ali->id}:banned"));
         self::assertSame(UserStatus::Banned, $this->ali->refresh()->status);
@@ -332,7 +332,7 @@ final class UserManagementTest extends BotTestCase
         $this->send($this->groupText("/manage #{$this->ali->id}"));
 
         $text = $this->params(0)['text'];
-        self::assertSame(1, preg_match('/\n👥 گروه‌ها: (گروه شماره 001 با نامی بلند، گروه شماره 002 [^\n]*) و ([۰-۹]+) گروه دیگر$/u', $text, $line), 'a few, then how many more');
+        self::assertSame(1, preg_match('/\n👥 گروه‌ها: (گروه شماره 001 با نامی بلند، گروه شماره 002 [^\n]*) و ([۰-۹]+) گروه دیگر\z/u', $text, $line), 'a few, then how many more');
         self::assertLessThanOrEqual(300, mb_strlen($line[1]));
         self::assertSame(150, substr_count($line[1], 'گروه شماره') + (int) Persian::latinDigits($line[2]), 'every group counted');
         self::assertLessThan(1000, mb_strlen($text));

@@ -5,7 +5,7 @@ import { WithBotSettings } from '@/components/bot/settings/with-bot-settings'
 import { CashbackSettingsCard } from '@/components/cashback/cashback-settings-card'
 import { RuleForm } from '@/components/cashback/rule-form'
 import { EmptyState } from '@/components/empty-state'
-import { ListView, RowTitleButton } from '@/components/list-view'
+import { ListView, PhoneFacts, RowTitleButton } from '@/components/list-view'
 import { Page, PageSection } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { EditorModal, useEditor } from '@/components/row-editor'
@@ -53,7 +53,7 @@ export function CashbackPage() {
       <PageHeader
         title="کش‌بک"
         description="درصدی از مبلغ هر سفارش تحویل‌شده که به کیف پول مشتری برمی‌گردد — برای نوع سفارش، گروه مشتری و روش پرداختی که قانون می‌گوید."
-        info="از میان قانون‌های فعالی که با یک سفارش جور هستند بالاترین درصد حساب می‌شود و درصد کش‌بک سطح وفاداری مشتری به آن اضافه می‌شود. هر سفارش یک بار کش‌بک می‌گیرد؛ سفارش رایگان هیچ. اگر سفارش برگشت داده شود، کش‌بکش از مبلغ برگشتی کم می‌شود."
+        info="از میان قانون‌های فعالی که با یک سفارش جور هستند بالاترین درصد حساب می‌شود و درصد کش‌بک سطح وفاداری مشتری به آن اضافه می‌شود. هر سفارش یک بار کش‌بک می‌گیرد و سفارش رایگان کش‌بک ندارد. اگر سفارش برگشت داده شود، کش‌بکش از مبلغ برگشتی کم می‌شود."
         actions={add('default')}
       />
 
@@ -68,7 +68,7 @@ export function CashbackPage() {
               framed
               icon={HandCoins}
               title="هنوز قانونی ندارید"
-              description="مثلا ۵٪ برای همه خریدها و تمدیدها، یا ۱۰٪ برای گروه VIP که با کارت به کارت پرداخت می‌کند. بدون قانون، فقط کش‌بک سطح‌های وفاداری داده می‌شود."
+              description="مثلا ۵٪ برای همه خریدها و تمدیدها، یا ۱۰٪ برای گروه VIP که با کارت به کارت پرداخت می‌کند. بدون قانون، فقط کش‌بک سطوح وفاداری داده می‌شود."
               action={add('secondary')}
             />
           }
@@ -90,7 +90,16 @@ export function CashbackPage() {
                   <TableCell>
                     <RowTitleButton onClick={() => editor.edit(rule)}>{formatPercent(rule.percent)}</RowTitleButton>
                   </TableCell>
-                  <TableCell>{rule.order_types.map((type) => ORDER_TYPE[type]).join('، ')}</TableCell>
+                  <TableCell className="max-md:whitespace-normal">
+                    {rule.order_types.map((type) => ORDER_TYPE[type]).join('، ')}
+                    {/* What narrows the rule, or two of one percent look the same on a phone. */}
+                    {(rule.customer_group || rule.payment_method) && (
+                      <PhoneFacts>
+                        {rule.customer_group && <span>گروه: {rule.customer_group.name}</span>}
+                        {rule.payment_method && <span>پرداخت: {rule.payment_method.label}</span>}
+                      </PhoneFacts>
+                    )}
+                  </TableCell>
                   <TableCell className="hidden md:table-cell">{rule.customer_group?.name ?? 'همه مشتری‌ها'}</TableCell>
                   <TableCell className="hidden md:table-cell">{rule.payment_method?.label ?? 'همه روش‌ها'}</TableCell>
                   <TableCell>
@@ -106,7 +115,7 @@ export function CashbackPage() {
         </ListView>
       </PageSection>
 
-      <EditorModal editor={editor} title={(rule) => (rule ? `ویرایش کش‌بک ${ruleName(rule)}` : 'افزودن قانون کش‌بک')}>
+      <EditorModal editor={editor} rows={rules} title={(rule) => (rule ? `ویرایش کش‌بک ${ruleName(rule)}` : 'افزودن قانون کش‌بک')}>
         {(rule) => (
           <RuleForm
             rule={rule}

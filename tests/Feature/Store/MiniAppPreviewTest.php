@@ -6,7 +6,7 @@ namespace Tests\Feature\Store;
 
 use App\Core\Http\ErrorHandler;
 use App\Core\Http\HttpKernel;
-use App\Core\Http\Urls;
+use App\Core\Security\RateLimiter;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Accounts\Http\CustomerAuthMiddleware;
 use App\Modules\Accounts\Models\CustomerSession;
@@ -15,9 +15,12 @@ use App\Modules\Accounts\Tasks\PruneAccountsTask;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
+use App\Modules\Store\Exceptions\ConfigsUnavailableException;
+use App\Modules\Store\Exceptions\QrCardUnavailableException;
 use App\Modules\Store\Http\StoreMiddleware;
 use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Models\Website;
+use App\Modules\Store\Services\CustomerSubscriptions;
 use App\Modules\Store\Services\MiniAppPreviews;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Support\Models\Ticket;
@@ -26,9 +29,9 @@ use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
-use Slim\Interfaces\RouteInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
+use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 use Tests\Support\ApiDescription;
 
@@ -40,6 +43,8 @@ use Tests\Support\ApiDescription;
  */
 final class MiniAppPreviewTest extends HttpTestCase
 {
+    use StoreRoutes;
+
     private const URL = '/api/admin/mini-app/preview';
 
     /** What the route walk sends: a field no operation takes — the guard answers before anything reads a body. */
@@ -73,7 +78,7 @@ final class MiniAppPreviewTest extends HttpTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $preview = $this->decode($response)['preview'];
         self::assertSame(['token', 'expires_at', 'path'], array_keys($preview));
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $preview['token']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $preview['token']);
         self::assertSame(['2026-11-11T12:30:00+00:00', "/app/{$this->miniApp->key}/"], [$preview['expires_at'], $preview['path']]);
 
         $session = CustomerSession::query()->sole();
@@ -221,6 +226,43 @@ final class MiniAppPreviewTest extends HttpTestCase
         self::assertEquals(now()->subHour(), $this->customer->refresh()->last_seen_at, 'no visit of theirs');
         self::assertFalse(Subscription::query()->whereKey($subscription->id)->sole()->auto_renew);
         self::assertSame(200, $this->get($api('/me'))->getStatusCode(), 'signing out refused, the preview goes on');
+    }
+
+    /** The configs inside a service's link, read: as the customer last opened them — its panel never asked, nothing kept. */
+    public function testItOpensTheConfigsInsideALinkAsKeptAndAsksNoPanel(): void
+    {
+        $server = $this->sellingServer();
+        $plan = $this->plan([], $server);
+        $kept = $this->mirrored($this->subscription($this->customer, $plan, $server, 'ali_1', ['configs' => ['trojan://secret@de.example.com:8443#Old']]));
+        $never = $this->mirrored($this->subscription($this->customer, $plan, $server, 'ali_2'));
+        FakeProvider::$configs[$server->id] = ['ali_1' => ['vless://0d1f-uuid@de.example.com:443#New'], 'ali_2' => ['vless://0d1f-uuid@de.example.com:443#New']];
+        $this->bearer($this->preview($this->customer));
+        $rows = $this->everyRow();
+
+        self::assertSame(['configs' => ['trojan://secret@de.example.com:8443#Old'], 'inside_link' => true], $this->decode($this->get($this->storeApi($this->miniApp, "/subscriptions/{$kept->id}/configs"))));
+        self::assertSame([503, ConfigsUnavailableException::MESSAGE], self::answer($this->get($this->storeApi($this->miniApp, "/subscriptions/{$never->id}/configs"))), 'none ever opened: none to show');
+
+        self::assertSame([], FakeProvider::$configsAsked, 'its panel never asked');
+        self::assertSame($rows, $this->everyRow(), 'nothing written: no configs kept, no contact with the panel');
+    }
+
+    /** Configs opened and their cards asked for in a preview spend none of the customer's own reads or cards. */
+    public function testItSpendsNoneOfTheCustomersReadsOrCards(): void
+    {
+        $server = $this->sellingServer();
+        $kept = $this->mirrored($this->subscription($this->customer, $this->plan([], $server), $server, 'ali_1', ['configs' => ['trojan://secret@de.example.com:8443#Old']]));
+        $this->bearer($this->preview($this->customer));
+        $limiter = $this->service(RateLimiter::class);
+
+        foreach (range(1, CustomerSubscriptions::REFRESHES + 1) as $n) {
+            self::assertSame(200, $this->get($this->storeApi($this->miniApp, "/subscriptions/{$kept->id}/configs"))->getStatusCode(), "opening {$n}: no panel asked, nothing to bound");
+        }
+        // A place it has no config at: refused once counted, with no picture to draw.
+        self::assertSame([503, QrCardUnavailableException::CONFIG_GONE], self::answer($this->get($this->storeApi($this->miniApp, "/subscriptions/{$kept->id}/qr?config=5"))));
+
+        self::assertSame(0, $limiter->availableIn('subscriptions|refresh|' . $this->customer->id, 1), 'none of their reads counted');
+        self::assertSame(0, $limiter->availableIn('subscriptions|qr|' . $this->customer->id, 1), 'none of their cards counted');
+        self::assertGreaterThan(0, $limiter->availableIn('subscriptions|qr-preview|' . $this->customer->id, 1), "the preview's cards bounded in a window of their own");
     }
 
     /**
@@ -395,36 +437,6 @@ final class MiniAppPreviewTest extends HttpTestCase
         }
 
         return $rows;
-    }
-
-    /**
-     * The Store API's routes as requests under a door's base address: [method, the route's path as the description has
-     * it, a path to ask], each placeholder filled with a value its pattern takes.
-     *
-     * @return list<array{string, string, string}>
-     */
-    private function storeRoutes(): array
-    {
-        $routes = [];
-        foreach ($this->app()->http()->getRouteCollector()->getRoutes() as $route) {
-            /** @var RouteInterface $route */
-            $pattern = $route->getPattern();
-            if (!str_starts_with($pattern, Urls::STORE)) {
-                continue;
-            }
-            $relative = substr($pattern, strlen(Urls::STORE));
-            $template = (string) preg_replace(Urls::PLACEHOLDER, '{$1}', $relative);
-            $path = (string) preg_replace_callback(Urls::PLACEHOLDER, static fn(array $placeholder): string => match (true) {
-                str_contains($placeholder[2] ?? '', '|') => explode('|', $placeholder[2])[0],
-                str_starts_with($placeholder[2] ?? '', '[0-9]') => '1',
-                default => 'x',
-            }, $relative);
-            foreach ($route->getMethods() as $method) {
-                $routes[] = [$method, $template, $path];
-            }
-        }
-
-        return $routes;
     }
 
     /** @return list<string> The writes resources/api/openapi.yaml marks `x-door: website`: `METHOD /path` under the store's base address. */

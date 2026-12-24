@@ -94,7 +94,7 @@ final class Panels
      * @param array<string, ?string> $row
      * @return array{mode: 'panel'|'legacy'|'invalid', limited: bool, hours: int, mb: int, generation: int}
      */
-    public static function testSettings(array $row): array
+    private static function testSettings(array $row): array
     {
         $raw = $row['test_settings'] ?? null;
         if ($raw === null || trim($raw) === '') {
@@ -152,7 +152,7 @@ final class Panels
         foreach ($panels as $panel) {
             $service = trim((string) ($this->rows[$panel->key]['rebecca_service_id'] ?? ''));
             if ($panel->driver === 'rebecca' && ($panel->services > 0 || $panel->addable())) {
-                $numbered = preg_match('/^0*[1-9]\d{0,9}$/', $service) === 1;
+                $numbered = preg_match('/^0*[1-9]\d{0,9}$/D', $service) === 1;
                 $notes[] = sprintf(self::REBECCA_SERVICE, Notes::names([$panel->key]), $numbered ? sprintf(self::REBECCA_NUMBERED, (int) $service) : self::REBECCA_FIRST);
             }
         }
@@ -167,10 +167,10 @@ final class Panels
     public function dollarPrices(): ?string
     {
         $priced = array_values(array_filter($this->panels(), function (string $name): bool {
-            $config = json_decode((string) ($this->rows[$name]['fx_pricing_config'] ?? ''), true);
-            $base = is_array($config) ? Cell::number(is_scalar($config['base_rate'] ?? null) ? (string) $config['base_rate'] : null) : null;
+            $config = Cell::json($this->rows[$name]['fx_pricing_config'] ?? null);
+            $base = is_scalar($config['base_rate'] ?? null) ? Cell::number((string) $config['base_rate']) : null;
 
-            return is_array($config) && in_array($config['enabled'] ?? null, [true, 1, '1', 'on'], true) && $base !== null && Money::isPositive($base);
+            return in_array($config['enabled'] ?? null, [true, 1, '1', 'on'], true) && $base !== null && Money::isPositive($base);
         }));
 
         return $priced === [] ? null : sprintf(self::DOLLAR_PRICES, Notes::names($priced));
@@ -226,7 +226,7 @@ final class Panels
      */
     private function sells(array $row, string $kind, Config $config): bool
     {
-        return isset(self::FEATURES[$kind]) && $kind !== 'category' && self::feature($row, $kind, $config);
+        return self::feature($row, $kind, $config);
     }
 
     /**
@@ -238,12 +238,9 @@ final class Panels
     private static function feature(array $row, string $kind, Config $config): bool
     {
         [$feature, $scope, $setting, $on] = self::FEATURES[$kind];
-        $own = json_decode((string) ($row['shop_features'] ?? ''), true);
-        if (is_array($own) && array_key_exists($feature, $own) && is_scalar($own[$feature])) {
-            return (string) $own[$feature] === '1';
-        }
+        $own = Cell::json($row['shop_features'] ?? null)[$feature] ?? null;
 
-        return $config->get($scope, $setting) === $on;
+        return is_scalar($own) ? (string) $own === '1' : $config->get($scope, $setting) === $on;
     }
 
     /**

@@ -28,7 +28,7 @@ final class TotpSecret extends Field
             $name,
             $key,
             '',
-            pattern: '/^[A-Z2-7]+=*$/',
+            pattern: '/^[A-Z2-7]+=*$/D',
             mismatch: 'کلید TOTP باید به فرمت Base32 باشد (حروف A تا Z و ارقام 2 تا 7).',
             // A secret's characters are no token's: the hint gives none of them away.
             hint: Secret::hidden(),
@@ -68,6 +68,11 @@ final class TotpSecret extends Field
     public function present(mixed $value): array
     {
         return $this->secret->present($value);
+    }
+
+    public function boundTo(): array
+    {
+        return $this->secret->boundTo();
     }
 
     public function leftBehind(array $input, array $values, array $before): ?string

@@ -57,11 +57,15 @@ final class FakeProvider implements ProviderInterface
     /** @var array<int, array<string, ConnectionFailure>> Per server, the calls whose connection fails, and how */
     public static array $failing = [];
 
-    /** @var array<int, list<string>> Per server, the calls its panel carries out though their answer never comes (a timeout once sent) */
+    /** @var array<int, list<string>> Per server, the writes its panel carries out though their answer never comes (a timeout once sent) */
     public static array $unanswered = [];
 
+    /** What the shop meets in place of such an answer: a timeout, unless a test says (a 5xx page of what is in front of the panel). */
+    public static ?\Throwable $silence = null;
+
     /**
-     * @var array<int, list<string>> Per server, the writes its panel carries out whose read of the client after them is
+     * @var array<int, list<string>> Per server, the writes answering with the client (createClient, updateClient,
+     *                               rotateClientCredentials) its panel carries out whose read of the client after them is
      *                               refused: a failure after the write, as a connector marks one (ProviderException::afterWrite())
      */
     public static array $unread = [];
@@ -79,10 +83,11 @@ final class FakeProvider implements ProviderInterface
     public static ?\Closure $whileListing = null;
 
     /**
-     * Runs as a call reaches a panel, before it is answered, given the server's id and the call (`deleteClient`…): a change
-     * made elsewhere between two calls of the shop — a client removed on the panel by hand, its link moved.
+     * Runs as a call reaches a panel, before it is answered, given the server's id, the call (`deleteClient`…) and, for
+     * `findClient`, the client asked for: a change made elsewhere between two calls of the shop — a client removed on the
+     * panel by hand, its link moved —, or a panel that never answers about one client.
      *
-     * @var (\Closure(int, string): void)|null
+     * @var (\Closure(int, string, string|null): void)|(\Closure(int, string): void)|null
      */
     public static ?\Closure $onCall = null;
 
@@ -126,7 +131,7 @@ final class FakeProvider implements ProviderInterface
 
     public static function reset(): void
     {
-        self::$capabilities = new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, configs: true);
+        self::$capabilities = new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, configs: true, switches: true);
         self::$subscriptionBase = 'https://fake.test/sub/';
         self::$mintsSubId = true;
         self::$defersClock = true;
@@ -136,6 +141,7 @@ final class FakeProvider implements ProviderInterface
         self::$refusing = [];
         self::$failing = [];
         self::$unanswered = [];
+        self::$silence = null;
         self::$unread = [];
         self::$clients = [];
         self::$credentials = [];
@@ -250,6 +256,7 @@ final class FakeProvider implements ProviderInterface
             subscriptionUrl: $this->linkOf($spec->name),
             ipLimit: self::ipLimitOf($spec),
         );
+        $this->unanswered(__FUNCTION__);
         $this->unread(__FUNCTION__);
 
         return $made;
@@ -278,7 +285,11 @@ final class FakeProvider implements ProviderInterface
         self::$rotated[] = $name;
         self::$subIds[$this->server->id][$name] = 'sub-rotated-' . count(self::$rotated);
 
-        return self::$clients[$this->server->id][$name] = self::changed($client, ['subscriptionUrl' => $this->linkOf($name)]);
+        $rotated = self::$clients[$this->server->id][$name] = self::changed($client, ['subscriptionUrl' => $this->linkOf($name)]);
+        $this->unanswered(__FUNCTION__);
+        $this->unread(__FUNCTION__);
+
+        return $rotated;
     }
 
     public function setClientEnabled(string $name, bool $enabled): void
@@ -288,6 +299,7 @@ final class FakeProvider implements ProviderInterface
         self::$enabled[] = ['name' => $name, 'enabled' => $enabled];
 
         self::$clients[$this->server->id][$name] = self::changed($client, ['enabled' => $enabled]);
+        $this->unanswered(__FUNCTION__);
     }
 
     public function deleteClient(string $name): void
@@ -296,11 +308,12 @@ final class FakeProvider implements ProviderInterface
         $this->existing($name);
         self::$deleted[] = ['server' => $this->server->id, 'name' => $name];
         unset(self::$clients[$this->server->id][$name], self::$subIds[$this->server->id][$name]);
+        $this->unanswered(__FUNCTION__);
     }
 
     public function findClient(string $name, bool $presence = false): ?ClientInfo
     {
-        $this->answer(__FUNCTION__);
+        $this->answer(__FUNCTION__, $name);
         $client = self::$clients[$this->server->id][$name] ?? null;
 
         return $client === null ? null : self::changed($client, ['online' => $presence ? in_array($name, self::$online, true) : null]);
@@ -342,6 +355,7 @@ final class FakeProvider implements ProviderInterface
         self::$trafficReset[] = $name;
 
         self::$clients[$this->server->id][$name] = self::changed($client, ['uploadBytes' => 0, 'downloadBytes' => 0]);
+        $this->unanswered(__FUNCTION__);
     }
 
     /**
@@ -424,7 +438,7 @@ final class FakeProvider implements ProviderInterface
     private function unanswered(string $call): void
     {
         if (in_array($call, self::$unanswered[$this->server->id] ?? [], true)) {
-            throw new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out after the request was sent');
+            throw self::$silence ?? new ConnectionException(ConnectionFailure::Timeout, 'Operation timed out after the request was sent');
         }
     }
 
@@ -437,10 +451,10 @@ final class FakeProvider implements ProviderInterface
     }
 
     /** What every call meets first: a panel that cannot be reached, a call whose connection fails, or one the panel refuses. */
-    private function answer(string $call): void
+    private function answer(string $call, ?string $client = null): void
     {
         if (self::$onCall !== null) {
-            (self::$onCall)($this->server->id, $call);
+            (self::$onCall)($this->server->id, $call, $client);
         }
         if (self::$unreachable || in_array($this->server->id, self::$down, true)) {
             throw new ConnectionException(ConnectionFailure::Timeout, 'Connection timed out');

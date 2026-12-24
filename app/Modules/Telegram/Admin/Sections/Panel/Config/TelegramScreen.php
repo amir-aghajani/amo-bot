@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Panel\Config;
 
 use App\Modules\Auth\Exceptions\ActorRefusedException;
+use App\Modules\Settings\Services\ConfigSettings;
 use App\Modules\Telegram\Admin\Sections\Panel\Forms\DraftForm;
 use App\Modules\Telegram\Admin\Sections\Panel\SystemScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -72,7 +73,7 @@ final class TelegramScreen extends ConfigScreen
         $webhook = is_string(self::meta($config)['webhook_url'] ?? null) ? self::meta($config)['webhook_url'] : '';
         $token = DraftForm::field('token', 'secret', 'توکن ربات اصلی', "از \u{2068}BotFather\u{2069} با دستور \u{2068}/newbot\u{2069} یا \u{2068}/token\u{2069} بگیرید. فقط خود مالک آن را عوض می‌کند.", required: true);
         $token['bound_to'] = ['api_url'];
-        $token['moved'] = 'آدرس API تلگرام عوض شده است؛ توکن ربات اصلی را دوباره وارد کنید: توکن ذخیره‌شده به آدرس دیگری فرستاده نمی‌شود.';
+        $token['moved'] = ConfigSettings::TOKEN_MOVED;
 
         return DraftForm::fixed([
             $token,
@@ -91,9 +92,8 @@ final class TelegramScreen extends ConfigScreen
 
     protected function intro(Admin $admin, DraftForm $form, string $driver): array
     {
-        $system = $admin->api->get('/system')['system'] ?? null;
-        $mode = is_array($system) ? (Json::part($system, 'main_bot')['mode'] ?? null) : null;
-        $lines = ["توکن \u{2068}BotFather\u{2069} و نام کاربری ربات اصلی فروشگاه." . (is_string($mode) && isset(self::AFTER_SAVE[$mode]) ? ' ' . self::AFTER_SAVE[$mode] : '')];
+        $mode = Json::text(Json::part(Json::part($admin->api->get('/system'), 'system'), 'main_bot'), 'mode');
+        $lines = ["توکن \u{2068}BotFather\u{2069} و نام کاربری ربات اصلی فروشگاه." . (isset(self::AFTER_SAVE[$mode ?? '']) ? ' ' . self::AFTER_SAVE[$mode] : '')];
         $test = $admin->state(self::ID)['test'] ?? null;
         if (is_array($test)) {
             $lines[] = '';
@@ -115,21 +115,21 @@ final class TelegramScreen extends ConfigScreen
         }
         $token = (string) ($values['token'] ?? '');
         $typed = DraftForm::unseal($token, $this->crypt);
-        $bot = (array) ($admin->api->post('/settings/config/telegram/test', $typed === '' ? [] : ['token' => $typed])['bot'] ?? []);
+        $bot = Json::part($admin->api->post('/settings/config/telegram/test', $typed === '' ? [] : ['token' => $typed]), 'bot');
         $admin->remember(self::ID, ['test' => ['name' => $bot['name'] ?? '', 'username' => $bot['username'] ?? '', 'id' => $bot['id'] ?? ''], 'tested' => $token]);
         // The @username is the owner's to change: an admin's check fills in nothing their save would be refused.
         if ($admin->seat->principal->isTheOwner() && is_string($bot['username'] ?? null) && $bot['username'] !== ($values['username'] ?? '')) {
             $values['username'] = $bot['username'];
-            $this->keep($admin, $driver, $values, []);
+            $this->keep($admin, $form, $driver, $values, []);
         }
         $admin->notice('✅ توکن درست است.');
 
         return $this->card($admin, $form);
     }
 
-    protected function keep(Admin $admin, string $driver, array $values, array $errors): void
+    protected function keep(Admin $admin, DraftForm $form, string $driver, array $values, array $errors): void
     {
-        parent::keep($admin, $driver, $values, $errors);
+        parent::keep($admin, $form, $driver, $values, $errors);
         // What the check said was about the token it checked: another one typed, it goes.
         if (($values['token'] ?? '') !== ($admin->state(self::ID)['tested'] ?? null)) {
             $admin->remember(self::ID, ['test' => null, 'tested' => null]);

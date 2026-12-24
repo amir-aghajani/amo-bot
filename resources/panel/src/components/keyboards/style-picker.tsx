@@ -1,8 +1,8 @@
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { useId } from 'react'
 import { Check } from 'lucide-react'
 import type { StyleOption } from '@/components/keyboards/styles'
+import { useRadioGroup } from '@/components/use-radio-group'
 import type { ButtonStyle } from '@/lib/api-types'
-import { isRtl } from '@/lib/direction'
 import { cn } from '@/lib/utils'
 
 interface StylePickerProps {
@@ -18,42 +18,20 @@ interface StylePickerProps {
 /** A radio group of Telegram's button colours (a keyboard button, a plan's button): arrows move the pick, Tab leaves. */
 export function StylePicker({ options, value, onChange, label = 'رنگ دکمه', className }: StylePickerProps) {
   const id = useId()
-  const radios = useRef(new Map<ButtonStyle | null, HTMLButtonElement>())
-  const picked = options.some((option) => option.value === value)
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const [forward, backward] = isRtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft']
-    const step = event.key === 'ArrowDown' || event.key === forward ? 1 : event.key === 'ArrowUp' || event.key === backward ? -1 : 0
-    if (step === 0) return
-    event.preventDefault()
-    const index = options.findIndex((option) => option.value === value)
-    const next = options[(index + step + options.length) % options.length]
-    if (!next) return
-    onChange(next.value)
-    radios.current.get(next.value)?.focus()
-  }
+  const choice = useRadioGroup({ values: options.map((option) => option.value), value, onChange })
 
   return (
     <div className="grid gap-2">
       <p id={id} className="mb-1 text-body font-medium">
         {label}
       </p>
-      <div role="radiogroup" aria-labelledby={id} onKeyDown={onKeyDown} className={cn('grid gap-2', className)}>
-        {options.map((option, i) => {
+      <div {...choice.group} aria-labelledby={id} className={cn('grid gap-2', className)}>
+        {options.map((option) => {
           const selected = option.value === value
           return (
             <button
               key={option.value ?? 'default'}
-              ref={(element) => {
-                if (element) radios.current.set(option.value, element)
-                else radios.current.delete(option.value)
-              }}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              // One stop for Tab: the picked colour (the first, when none of these is).
-              tabIndex={selected || (!picked && i === 0) ? 0 : -1}
-              onClick={() => onChange(option.value)}
+              {...choice.radio(option.value)}
               className={cn(
                 'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-start transition-colors duration-150 outline-none focus-visible:focus-ring',
                 selected ? 'border-selected bg-info-soft/40' : 'border-border hover:bg-fill',

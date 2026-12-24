@@ -35,6 +35,11 @@ final class ClientNameRuleTest extends TestCase
         self::assertNull((new ClientNameRule(min: 3, max: 3))->problem('علی'), 'its length counted in characters, not bytes');
     }
 
+    public function testALineBreakAfterANameIsNoCharacterOfIt(): void
+    {
+        self::assertSame(NameProblem::Characters, (new ClientNameRule(characters: 'a-z0-9'))->problem("ali\n"));
+    }
+
     public function testFittingDropsCutsAndPads(): void
     {
         $rule = new ClientNameRule(min: 3, max: 8, characters: 'a-z0-9_-', separatorRuns: false);

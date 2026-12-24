@@ -12,7 +12,7 @@ use App\Core\Exceptions\DomainRuleException;
  */
 final class ReviewsOffException extends DomainRuleException
 {
-    public const MESSAGE = 'نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.';
+    public const MESSAGE = 'بخش نظرات مشتریان فعلا خاموش است و نظر تازه‌ای نمی‌گیرد.';
 
     public function __construct()
     {

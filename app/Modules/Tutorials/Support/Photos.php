@@ -23,12 +23,6 @@ final class Photos
     /** The quality a picture is written again with (JPEG, lossy WebP), as CustomerPictures writes one. */
     private const QUALITY = 85;
 
-    /** Telegram's photo: width and height together at most this, in pixels. */
-    private const TELEGRAM_SIDES = 10_000;
-
-    /** Telegram's photo: its long side at most this many times its short one. */
-    private const TELEGRAM_RATIO = 20;
-
     /** The PNG chunks that carry words, EXIF or a time, never pixels. */
     private const PNG_METADATA = ['tEXt', 'zTXt', 'iTXt', 'eXIf', 'tIME'];
 
@@ -46,12 +40,6 @@ final class Photos
             'image/webp' => self::webpWithout($bytes, $orientation),
             default => $bytes,
         };
-    }
-
-    /** Whether Telegram takes a `$width` × `$height` picture as a photo; past it, the bot sends it as a file. */
-    public static function fitsTelegram(int $width, int $height): bool
-    {
-        return $width + $height <= self::TELEGRAM_SIDES && max($width, $height) <= self::TELEGRAM_RATIO * max(1, min($width, $height));
     }
 
     /**

@@ -9,14 +9,16 @@ use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Discounts\Services\DiscountForm;
 use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Orders\Enums\OrderStatus;
-use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
-use App\Modules\Telegram\Admin\Sections\Marketing\Form\Moment;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Moment;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Models\TelegramSession;
+use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Enums\UserRole;
 use App\Support\LocalTime;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
 /**
@@ -31,6 +33,8 @@ final class MarketingDiscountsTest extends BotTestCase
     {
         parent::setUp();
 
+        // The days typed below are ahead of this one, whenever the suite runs.
+        Carbon::setTestNow('2026-12-01 09:00:00');
         $this->config(['telegram.username' => 'amo_shop_bot']);
     }
 
@@ -39,31 +43,31 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->owner();
         $this->send($this->message('/admin', chat: self::OWNER));
         $this->send($this->tap(Nav::to('hm'), chat: self::OWNER));
-        self::assertContains(Nav::to('dc'), $this->buttons(), 'the marketing menu leads to the codes');
+        self::assertContains(Nav::to('dc'), $this->windowButtons(), 'the marketing menu leads to the codes');
 
         $this->send($this->tap(Nav::to('dc'), chat: self::OWNER));
         self::assertStringContainsString('کدهای تخفیف', $this->said()[0]);
-        self::assertContains(Nav::to('dcf', 'new'), $this->buttons());
+        self::assertContains(Nav::to('dcf', 'new'), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('dcf', 'new'), chat: self::OWNER));
         self::assertStringContainsString('✍️ مشتری چه کدی بنویسد؟', $this->said()[0], 'each step a question');
         self::assertStringContainsString('گام ۱ از ۹', $this->said()[0], 'where the walk is');
         self::assertStringContainsString('کدهای تخفیف › افزودن کد تخفیف', $this->said()[0], 'asked from inside the form');
-        self::assertContains(Nav::to('dcf', 'q', 0, 0), $this->buttons(), 'a random code at a tap');
-        self::assertNotContains(Nav::to('dcf', 'prev', 0), $this->buttons(), 'no step before the first');
-        self::assertNotContains(Nav::to('dcf', 'skip', 0), $this->buttons(), 'the code may not be left empty');
+        self::assertContains(Nav::to('dcf', 'q', 'code', 0), $this->windowButtons(), 'a random code at a tap');
+        self::assertNotContains(Nav::to('dcf', 'prev', 'code'), $this->windowButtons(), 'no step before the first');
+        self::assertNotContains(Nav::to('dcf', 'skip', 'code'), $this->windowButtons(), 'the code may not be left empty');
 
         $this->send($this->message('nowruz', chat: self::OWNER));
         self::assertStringContainsString('تخفیف از چه نوعی باشد؟', $this->lastSaid());
         self::assertStringContainsString('گام ۲ از ۹', $this->lastSaid());
-        self::assertContains(Nav::to('dcf', 'prev', 1), $this->buttons(), 'back a step');
+        self::assertContains(Nav::to('dcf', 'prev', 'type'), $this->windowButtons(), 'back a step');
         self::assertStringContainsString('✅ درصدی', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '', 'the choice in force marked');
 
         // Back a step: the code asked again, its value now said; a second tap of the same button lands there too.
         $this->send($this->tap(Nav::to('dcf', 'prev', 1), chat: self::OWNER));
         self::assertStringContainsString('مشتری چه کدی بنویسد؟', $this->said()[0]);
         self::assertStringContainsString('مقدار فعلی: <code>NOWRUZ</code>', $this->said()[0]);
-        self::assertContains(Nav::to('dcf', 'skip', 0), $this->buttons(), 'a value kept: «⏭ همین بماند»');
+        self::assertContains(Nav::to('dcf', 'skip', 'code'), $this->windowButtons(), 'a value kept: «⏭ همین بماند»');
         $this->send($this->tap(Nav::to('dcf', 'prev', 1), chat: self::OWNER));
         self::assertStringContainsString('مشتری چه کدی بنویسد؟', $this->said()[0], 'tapped twice: one step back');
         $this->send($this->tap(Nav::to('dcf', 'skip', 0), chat: self::OWNER));
@@ -73,10 +77,10 @@ final class MarketingDiscountsTest extends BotTestCase
 
         $this->send($this->message('۲۰۰', chat: self::OWNER));
         self::assertStringContainsString('عددی بین ۱ تا ۱۰۰', $this->lastSaid(), 'out of range: asked again');
-        self::assertContains(Nav::to('dcf', 'prev', 2), $this->buttons(), 'the way back kept on the question asked again');
+        self::assertContains(Nav::to('dcf', 'prev', 'percent'), $this->windowButtons(), 'the way back kept on the question asked again');
         $this->send($this->message('۲۰', chat: self::OWNER));
         self::assertStringContainsString('تخفیف تا چه مبلغی باشد؟', $this->lastSaid());
-        self::assertContains(Nav::to('dcf', 'skip', 4), $this->buttons(), 'an optional step: «⏭ رد شدن»');
+        self::assertContains(Nav::to('dcf', 'skip', 'max_discount'), $this->windowButtons(), 'an optional step: «⏭ رد شدن»');
         $this->send($this->message('۵۰ هزار تومان', chat: self::OWNER));
         self::assertStringContainsString('برای چه سفارش‌هایی کار کند؟', $this->lastSaid());
 
@@ -85,6 +89,7 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertStringContainsString('✅ تمدید', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '');
         $this->send($this->tap(Nav::to('dcf', 'done', 5), chat: self::OWNER));
         self::assertStringContainsString('از کی کار کند؟', $this->said()[0]);
+        self::assertStringContainsString('بدون ساعت، ۰۰:۰۰ همان روز', $this->said()[0], 'what a day typed alone means');
         $this->send($this->tap(Nav::to('dcf', 'skip', 6), chat: self::OWNER));
         $this->send($this->message('1406/01/15 18', chat: self::OWNER));
         self::assertStringContainsString('روی هم چند بار استفاده شود؟', $this->lastSaid());
@@ -98,7 +103,7 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertStringContainsString('یک‌بار مصرف', $summary);
         self::assertStringContainsString('<blockquote>', $summary, 'the review card');
         self::assertStringContainsString('محدودیت‌های بیشتر', $summary, 'the fields not walked, a section of their own');
-        self::assertContains(Nav::to('dcf', 'ask', 10), $this->buttons(), 'the plans, from the review alone');
+        self::assertContains(Nav::to('dcf', 'ask', 'plans'), $this->windowButtons(), 'the plans, from the review alone');
         self::assertStringContainsString('"text":"✔️ ساختن","callback_data":"a:dcf:save","style":"success"', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '');
         self::assertSame(0, DiscountCode::query()->count(), 'nothing saved before «ساختن»');
 
@@ -107,7 +112,7 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertSame(['NOWRUZ', 'percent', '20.00', '50000.00', ['purchase', 'renewal'], 1], [$code->code, $code->type->value, $code->value, $code->max_discount, $code->order_types, $code->per_user]);
         self::assertSame('2027-04-04 18:00', LocalTime::of($code->ends_at ?? self::fail('no end'))->format('Y-m-d H:i'));
         self::assertStringContainsString('ساخته شد', (string) $this->popup());
-        self::assertContains(Nav::to('dcv', 'off', $code->id), $this->buttons(), 'the new code\'s own screen');
+        self::assertContains(Nav::to('dcv', 'off', $code->id), $this->windowButtons(), 'the new code\'s own screen');
     }
 
     public function testARefusedSaveIsMarkedBesideItsField(): void
@@ -120,7 +125,7 @@ final class MarketingDiscountsTest extends BotTestCase
 
         self::assertStringContainsString('کد را بنویسید', (string) $this->popup());
         self::assertStringContainsString('⚠️', $this->said()[0], 'the summary, the refusal under the field');
-        self::assertContains(Nav::to('dcf', 'save'), $this->buttons());
+        self::assertContains(Nav::to('dcf', 'save'), $this->windowButtons());
         self::assertSame(0, DiscountCode::query()->count());
     }
 
@@ -133,12 +138,12 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->send($this->tap(Nav::to('dcf', 'pick', 1, 0), chat: self::OWNER));
         $this->send($this->message('۲۰', chat: self::OWNER));
         $this->send($this->tap(Nav::to('dcf', 'skip', 4), chat: self::OWNER));
-        $purchase = FormScreen::mark('purchase');
-        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), $this->buttons(), 'a tick\'s button carries the tick it sets, and a mark of its choice');
+        $purchase = self::mark('purchase');
+        self::assertContains(Nav::to('dcf', 'mt', 'order_types', 0, 1, $purchase), $this->windowButtons(), 'a tick\'s button carries the tick it sets, and a mark of its choice');
 
         $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), chat: self::OWNER));
         $this->send($this->tap(Nav::to('dcf', 'mt', 5, 0, 1, $purchase), chat: self::OWNER));
-        self::assertContains(Nav::to('dcf', 'mt', 5, 0, 0, $purchase), $this->buttons(), 'tapped twice: still ticked');
+        self::assertContains(Nav::to('dcf', 'mt', 'order_types', 0, 0, $purchase), $this->windowButtons(), 'tapped twice: still ticked');
         self::assertStringContainsString('✅ خرید', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '');
 
         // A fixed code saved without its amount: the API's `value` is the amount's here, not the percent's.
@@ -281,7 +286,7 @@ final class MarketingDiscountsTest extends BotTestCase
         $code = $this->code('YALDA');
         $this->send($this->message('/admin', chat: self::OWNER));
         $this->send($this->tap(Nav::to('dc'), chat: self::OWNER));
-        self::assertContains(Nav::to('dcv', 'show', $code->id), $this->buttons());
+        self::assertContains(Nav::to('dcv', 'show', $code->id), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('dcv', 'show', $code->id), chat: self::OWNER));
         self::assertStringContainsString('YALDA', $this->said()[0]);
@@ -297,7 +302,7 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertFalse($code->enabled, 'the rest of the form as it was');
 
         $this->send($this->tap(Nav::to('dcv', 'del', $code->id), chat: self::OWNER));
-        self::assertContains(Nav::to('dcv', 'gone', $code->id), $this->buttons(), 'asked first');
+        self::assertContains(Nav::to('dcv', 'gone', $code->id), $this->windowButtons(), 'asked first');
         $this->send($this->tap(Nav::to('dcv', 'gone', $code->id), chat: self::OWNER));
         self::assertNull(DiscountCode::query()->find($code->id));
     }
@@ -315,12 +320,12 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertStringContainsString('SUMMER', $this->said()[0], 'the code read afresh, not the list\'s kept row');
         self::assertStringContainsString('از پنل', $this->said()[0]);
         self::assertStringContainsString('هنوز چیزی را عوض نکرده‌اید', $this->said()[0]);
-        self::assertNotContains(Nav::to('dcf', 'save'), $this->buttons(), 'nothing changed: nothing to save');
-        self::assertContains(Nav::to('dcv', 'show', $code->id), $this->buttons(), 'the way back instead');
-        self::assertContains(Nav::to('dcf', 'pick', 15, 1), $this->buttons(), 'the switch sets "off", the value its tap gives');
+        self::assertNotContains(Nav::to('dcf', 'save'), $this->windowButtons(), 'nothing changed: nothing to save');
+        self::assertContains(Nav::to('dcv', 'show', $code->id), $this->windowButtons(), 'the way back instead');
+        self::assertContains(Nav::to('dcf', 'pick', 'enabled', 1), $this->windowButtons(), 'the switch sets "off", the value its tap gives');
         $this->send($this->tap(Nav::to('dcf', 'pick', 15, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('dcf', 'pick', 15, 1), chat: self::OWNER));
-        self::assertContains(Nav::to('dcf', 'pick', 15, 0), $this->buttons(), 'tapped twice: still off');
+        self::assertContains(Nav::to('dcf', 'pick', 'enabled', 0), $this->windowButtons(), 'tapped twice: still off');
         self::assertStringContainsString('💾 ذخیره', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '', 'changed: the save offered');
         $this->send($this->tap(Nav::to('dcf', 'ask', 2), chat: self::OWNER));
         $this->send($this->message('15', chat: self::OWNER));
@@ -328,6 +333,43 @@ final class MarketingDiscountsTest extends BotTestCase
 
         $code->refresh();
         self::assertSame(['SUMMER', '15.00', 50, 'از پنل', false], [$code->code, $code->value, $code->max_uses, $code->note, $code->enabled], 'the panel\'s changes kept');
+    }
+
+    public function testACodeOfDigitsAndAZeroAmountAreChangesToSave(): void
+    {
+        $this->owner();
+        $code = $this->code('0100');
+        $this->send($this->message('/admin', chat: self::OWNER));
+
+        // Two codes of digits are one number («0100», «100»), yet not one code.
+        $this->send($this->tap(Nav::to('dcf', 'edit', $code->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dcf', 'ask', 0), chat: self::OWNER));
+        $this->send($this->message('100', chat: self::OWNER));
+        self::assertContains(Nav::to('dcf', 'save'), $this->windowButtons());
+        $this->send($this->tap(Nav::to('dcf', 'save'), chat: self::OWNER));
+        self::assertSame('100', $code->refresh()->code);
+
+        // Zero typed where there was no amount: not the same as none.
+        $this->send($this->tap(Nav::to('dcf', 'edit', $code->id), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dcf', 'ask', 12), chat: self::OWNER));
+        $this->send($this->message('0', chat: self::OWNER));
+        self::assertContains(Nav::to('dcf', 'save'), $this->windowButtons());
+
+        // Emptied again: as it was, nothing to save.
+        $this->send($this->tap(Nav::to('dcf', 'clr', 12), chat: self::OWNER));
+        self::assertNotContains(Nav::to('dcf', 'save'), $this->windowButtons());
+    }
+
+    public function testALongSearchIsCutOnAListNarrowedByState(): void
+    {
+        $this->owner();
+        $this->send($this->message('/admin', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dc', 'f', 'state', 'off'), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('dc', 'search'), chat: self::OWNER));
+        $this->send($this->message(str_repeat('الف', 100), chat: self::OWNER));
+
+        self::assertStringContainsString('🔎 «الف', $this->lastSaid());
+        self::assertStringNotContainsString(str_repeat('الف', 20), $this->lastSaid(), 'as every other list cuts it');
     }
 
     public function testTheCodesAreNarrowedByTheirStateAndACodeIsCopiedAtATap(): void
@@ -339,17 +381,17 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->send($this->message('/admin', chat: self::OWNER));
         $this->send($this->tap(Nav::to('dc'), chat: self::OWNER));
         self::assertStringContainsString('۲ کد', $this->said()[0]);
-        self::assertContains(Nav::to('dc', 'f', 'state', 'off'), $this->buttons(), 'the state chips');
+        self::assertContains(Nav::to('dc', 'f', 'state', 'off'), $this->windowButtons(), 'the state chips');
 
         $this->send($this->tap(Nav::to('dc', 'f', 'state', 'off'), chat: self::OWNER));
         self::assertStringContainsString('۱ کد · ⏸ غیرفعال', $this->said()[0]);
-        self::assertContains(Nav::to('dcv', 'show', $off->id), $this->buttons());
-        self::assertNotContains(Nav::to('dcv', 'show', $on->id), $this->buttons(), 'narrowed here: the panel\'s list has no state filter');
+        self::assertContains(Nav::to('dcv', 'show', $off->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('dcv', 'show', $on->id), $this->windowButtons(), 'narrowed here: the panel\'s list has no state filter');
         self::assertStringContainsString('● ⏸ غیرفعال', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '', 'the chip in force marked');
 
         $this->send($this->tap(Nav::to('dc', 'f', 'state', 'active'), chat: self::OWNER));
-        self::assertContains(Nav::to('dcv', 'show', $on->id), $this->buttons());
-        self::assertNotContains(Nav::to('dcv', 'show', $off->id), $this->buttons());
+        self::assertContains(Nav::to('dcv', 'show', $on->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('dcv', 'show', $off->id), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('dcv', 'show', $on->id), chat: self::OWNER));
         self::assertStringContainsString('"copy_text":{"text":"SPRING"}', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '', 'the code copied at a tap');
@@ -358,7 +400,7 @@ final class MarketingDiscountsTest extends BotTestCase
     public function testANarrowedListPastItsPagesSaysTheOldestCodesWereNotRead(): void
     {
         $this->owner();
-        $now = date('Y-m-d H:i:s');
+        $now = now()->toDateTimeString();
         $rows = [];
         for ($i = 1; $i <= 1001; $i++) {
             // The oldest one off: on the 41st of the panel's pages, past the 40 a narrowed list reads.
@@ -377,6 +419,38 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertStringNotContainsString('تازه‌تر بررسی شد', $this->said()[0], 'every code: the panel\'s own pages');
     }
 
+    /** The codes orders' gifts made («هدیه همراه خرید») are left out of the shop's own unless asked for, each with whose it is. */
+    public function testAGiftedCodeIsListedApartWithWhoseItIs(): void
+    {
+        $this->owner();
+        $ali = $this->customer(['first_name' => 'علی', 'username' => 'ali_r']);
+        $own = $this->code('SPRING');
+        $this->send($this->tap(Nav::to('dc', 'f', 'gifted', '1'), chat: self::OWNER));
+        self::assertStringContainsString('هنوز کدی هدیه داده نشده است.', $this->said()[0]);
+
+        $bound = $this->discountCode('GIFT-ABC234', 20, ['gifted' => true, 'user_id' => $ali->id, 'max_uses' => 1]);
+        $friend = $this->discountCode('GIFT-XYZ789', 10, ['gifted' => true, 'not_user_id' => $ali->id, 'max_uses' => 1, 'enabled' => false]);
+        $this->send($this->tap(Nav::to('dc', 'f', 'gifted', '_'), chat: self::OWNER));
+        self::assertContains(Nav::to('dcv', 'show', $own->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('dcv', 'show', $bound->id), $this->windowButtons(), 'the shop\'s own alone');
+
+        $this->send($this->tap(Nav::to('dc', 'f', 'gifted', '1'), chat: self::OWNER));
+        self::assertStringContainsString('۲ کد · 🎁 هدیه همراه خرید', Fmt::plain($this->said()[0]));
+        self::assertNotContains(Nav::to('dcv', 'show', $own->id), $this->windowButtons());
+        self::assertStringContainsString('GIFT-ABC234', $label = $this->buttonLabels($this->buttonsCall())[1]);
+        self::assertStringEndsWith('· ۲۰٪ · علی', $label);
+        $this->send($this->tap(Nav::to('dc', 'f', 'state', 'off'), chat: self::OWNER));
+        self::assertStringContainsString('۱ کد · 🎁 هدیه همراه خرید · ⏸ غیرفعال', Fmt::plain($this->said()[0]), 'narrowed by its state, still the gifted');
+
+        $this->send($this->tap(Nav::to('dcv', 'show', $friend->id), chat: self::OWNER));
+        self::assertStringContainsString('صاحب کد: برای یک دوست، از طرف علی', Fmt::plain($this->said()[0]));
+        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->windowButtons(), 'to the customer');
+        $this->send($this->tap(Nav::to('dcv', 'show', $bound->id), chat: self::OWNER));
+        self::assertStringContainsString('صاحب کد: فقط برای علی', Fmt::plain($this->said()[0]));
+        $this->send($this->tap(Nav::to('dcv', 'show', $own->id), chat: self::OWNER));
+        self::assertStringNotContainsString('صاحب کد', $this->said()[0]);
+    }
+
     public function testACodeAnOrderKeepsIsNotDeleted(): void
     {
         $this->owner();
@@ -390,7 +464,7 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->send($this->tap(Nav::to('dcv', 'del', $code->id), chat: self::OWNER));
 
         self::assertStringContainsString('برای سابقه می‌ماند', (string) $this->popup());
-        self::assertNotContains(Nav::to('dcv', 'gone', $code->id), $this->buttons());
+        self::assertNotContains(Nav::to('dcv', 'gone', $code->id), $this->windowButtons());
         self::assertNotNull(DiscountCode::query()->find($code->id));
     }
 
@@ -417,23 +491,69 @@ final class MarketingDiscountsTest extends BotTestCase
         $this->code('STAFF');
 
         $this->send($this->message('/admin', chat: 7100));
-        self::assertContains(Nav::to('hm'), $this->buttons(), 'on the home');
+        self::assertContains(Nav::to('hm'), $this->windowButtons(), 'on the home');
 
         $this->send($this->tap(Nav::to('dc'), chat: 7100));
         self::assertStringNotContainsString('مدیریت فروشگاه', $this->said()[0], 'the codes, not the home');
-        self::assertContains(Nav::to('dcf', 'new'), $this->buttons());
-        $this->send($this->tap(Nav::to('dcf', 'new'), chat: 7100));
-        self::assertStringContainsString('✍️ مشتری چه کدی بنویسد؟', $this->said()[0], 'the form');
+        self::assertContains(Nav::to('dcf', 'new'), $this->windowButtons());
+        $this->makeCode('yalda', fn(Update $update) => $this->send($update), 7100);
+        $made = DiscountCode::query()->where('code', 'YALDA')->sole();
+        self::assertSame(['20.00', true], [$made->value, $made->enabled]);
+        $this->send($this->tap(Nav::to('dcv', 'gone', $made->id), chat: 7100));
+        self::assertFalse(DiscountCode::query()->whereKey($made->id)->exists());
     }
 
     public function testAnAgentManagesTheirOwnShopsCodes(): void
     {
+        $ours = $this->code('SPRING');
         $bot = $this->agentBot();
-        $this->sendTo($bot, $this->message('/admin', chat: self::AGENT_TELEGRAM_ID));
-        $this->sendTo($bot, $this->tap(Nav::to('dcs'), chat: self::AGENT_TELEGRAM_ID));
+        $send = fn(Update $update) => $this->sendTo($bot, $update);
+        $send($this->message('/admin', chat: self::AGENT_TELEGRAM_ID));
+        $this->makeCode('spring', $send, self::AGENT_TELEGRAM_ID);
+        $theirs = DiscountCode::query()->withoutGlobalScopes()->where('bot_id', $bot->id)->sole();
+        self::assertSame(['SPRING', '20.00'], [$theirs->code, $theirs->value], 'the main shop\'s code of the same name is no obstacle');
 
+        $send($this->tap(Nav::to('dc'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertContains(Nav::to('dcv', 'show', $theirs->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('dcv', 'show', $ours->id), $this->windowButtons(), 'the main shop\'s is not theirs to see');
+        $send($this->tap(Nav::to('dcf', 'edit', $ours->id), chat: self::AGENT_TELEGRAM_ID));
+        self::assertStringNotContainsString('SPRING', $this->lastSaid(), 'nor to edit');
+
+        $send($this->tap(Nav::to('dcs'), chat: self::AGENT_TELEGRAM_ID));
         self::assertStringContainsString('تنظیمات تخفیف‌ها', $this->said()[0]);
         self::assertStringNotContainsString('سرویس دلخواه', $this->said()[0], 'an agent\'s shop has no custom builder');
+    }
+
+    /** What is typed for a percent, an amount or a day is what it says, or is asked again: nothing kept of a refused one. */
+    public function testAnAnswerThatIsNoPercentAmountOrDayIsAskedAgain(): void
+    {
+        $this->owner();
+        $code = $this->code('SPRING');
+        foreach ([
+            'percent' => ['چند درصد کم شود؟', ['0', '۱۰۱', '-5', '۱٬۵', '۱۲٫۵', '1e1']],
+            'max_discount' => ['تخفیف تا چه مبلغی باشد؟', ['۱٬۵', '۵۰،۰۰', '-5000', '1e3', '۵۰ دلار']],
+            // Esfand's 30th in a common year, a 31st the month has not, an hour past the day's, a Gregorian day, words.
+            'ends_at' => ['تا کی کار کند؟', ['۱۴۰۵/۱۲/۳۰', '1406/07/31', '1406/01/15 24', '2027/03/20', 'فردا', '۱۵']],
+        ] as $field => [$question, $answers]) {
+            Carbon::setTestNow(now()->addMinute());
+            $this->tapAs(Nav::to('dcf', 'edit', $code->id));
+            $this->tapAs(Nav::to('dcf', 'ask', $field));
+            foreach ($answers as $typed) {
+                $this->sayAs($typed);
+                self::assertStringContainsString($question, $this->lastSaid(), "{$field} «{$typed}»: asked again");
+                self::assertStringContainsString('⚠️', $this->lastSaid(), "{$field} «{$typed}»");
+            }
+        }
+
+        // A day copied with its direction marks is that day; an end before the start is the panel's refusal.
+        $this->sayAs("\u{200F}۱۴۰۶/۰۱/۱۵ ۱۸\u{200E}");
+        self::assertStringContainsString('۱۵ فروردین ۱۴۰۶، ۱۸:۰۰', $this->lastSaid());
+        $this->tapAs(Nav::to('dcf', 'ask', 'starts_at'));
+        $this->sayAs('1406/01/16');
+        $this->tapAs(Nav::to('dcf', 'save'));
+        self::assertStringContainsString('زمان پایان باید بعد از زمان شروع باشد', (string) $this->popup());
+        $code->refresh();
+        self::assertSame(['10.00', null, null, null], [$code->value, $code->max_discount, $code->starts_at, $code->ends_at], 'nothing saved');
     }
 
     public function testAJalaliDayIsReadAsTheShopsMoment(): void
@@ -444,6 +564,19 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertNull(Moment::parse('1404/12/30', 0), 'not in a common year');
         self::assertNull(Moment::parse('1405/13/01', 0));
         self::assertNull(Moment::parse('فردا', 0));
+        self::assertNull(Moment::parse('2027/03/20', 0), 'a Gregorian day, never the Jalali year 2027');
+        self::assertSame('2026-10-12T18:00', Moment::parse("\u{2068}۱۴۰۵/۰۷/۲۰\u{2069} ۱۸", 0), 'the direction marks a day is copied with are no part of it');
+    }
+
+    public function testAQuickEndAndAnExampleAreCountedOnTheShopsClock(): void
+    {
+        // 00:50 on 2 June in Tehran, where UTC is still on the 1st: a day more, and an hour whole at half past UTC's.
+        Carbon::setTestNow('2030-06-01 21:20:00');
+        self::assertSame('2030-06-09T01:00', Moment::inDays(7), 'the next whole hour');
+        self::assertSame('۱۴۰۹/۰۳/۱۹ ۱۸', Moment::example(), 'a week from now');
+
+        Carbon::setTestNow('2030-06-01 21:30:00');
+        self::assertSame('2030-06-03T01:00', Moment::inDays(1), 'an hour whole already');
     }
 
     public function testAFieldsButtonForAWayTheFieldDoesNotTakeChangesNothing(): void
@@ -490,10 +623,18 @@ final class MarketingDiscountsTest extends BotTestCase
         self::assertSame($list, $forged, 'no code is looked for page after page: the list\'s own reads alone');
     }
 
-    /** @return list<string> The window's buttons' data. */
-    private function buttons(): array
+    /**
+     * A code of 20% made in the form by whoever's chat it is: its name, its kind and its percent, then saved.
+     *
+     * @param \Closure(Update): mixed $send
+     */
+    private function makeCode(string $text, \Closure $send, int $chat): void
     {
-        return $this->callbacks($this->buttonsCall());
+        $send($this->tap(Nav::to('dcf', 'new'), chat: $chat));
+        $send($this->message($text, chat: $chat));
+        $send($this->tap(Nav::to('dcf', 'pick', 'type', 0), chat: $chat));
+        $send($this->message('۲۰', chat: $chat));
+        $send($this->tap(Nav::to('dcf', 'save'), chat: $chat));
     }
 
     private function code(string $text): DiscountCode

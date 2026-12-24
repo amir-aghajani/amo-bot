@@ -82,7 +82,7 @@ final class BotClientNamesTest extends BotTestCase
 
         $this->send($this->tap($this->mode(ClientNameMode::Random)));
         $name = $this->shownName();
-        self::assertMatchesRegularExpression('/^[23456789a-z]{6}$/', $name);
+        self::assertMatchesRegularExpression('/^[23456789a-z]{6}\z/', $name);
 
         $this->send($this->tap($this->payButton($this->plan, $this->berlin, $this->wallet)));
 

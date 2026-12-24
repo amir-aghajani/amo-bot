@@ -9,13 +9,15 @@ use App\Modules\Discounts\Exceptions\DiscountCodeRefusedException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Keyboard\Buttons;
+use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Telegram\Texts\Html;
 use App\Modules\Telegram\Update\CallbackData;
 
 /**
- * The checkouts a step under them draws again — a discount code (DiscountCodeHandler) or a client name
- * (ClientNameHandler) chosen there —, each named by its own callback data (`plan:…`, `renew:…`, `extra:…`, `custom:…`),
+ * The checkouts a step under them draws again — a discount code (DiscountCodeHandler), a client name (ClientNameHandler)
+ * or a gift (GiftChoiceHandler) chosen there —, each named by its own callback data (`plan:…`, `renew:…`, `extra:…`, `custom:…`),
  * whose handler draws it (RedrawableCheckout). A step that awaits something typed for one (ask()) keeps that
  * checkout, and typed() answers it the same way for both: the checkout drawn again, or the refusal with the way back.
  */
@@ -52,31 +54,37 @@ final class Checkouts
     }
 
     /**
-     * Draw the checkout `$checkout` again — with `$code` just typed, else with the code kept for it; a checkout no
-     * handler draws is any button the bot does not understand.
+     * Draw the checkout `$checkout` again — with `$code` just typed, else with the code kept for it, and with `$gift` just
+     * picked —; a checkout no handler draws is any button the bot does not understand.
      *
      * @throws DiscountCodeRefusedException when `$code` does not hold
      */
-    public function draw(Context $ctx, string $checkout, ?string $code = null): void
+    public function draw(Context $ctx, string $checkout, ?string $code = null, ?int $gift = null): void
     {
         $target = $this->target($checkout);
         if ($target === null) {
-            $ctx->edit($this->texts->get(BotText::Unknown));
+            $ctx->notUnderstood($this->texts->get(BotText::Unknown));
 
             return;
         }
         [$handler, $args] = $target;
-        $handler->drawCheckout($ctx, $args, $code);
+        $handler->drawCheckout($ctx, $args, $code, $gift);
     }
 
     /**
      * A step under the checkout `$checkout` awaiting what the customer types (state `$state`): `$prompt` in the
-     * checkout's place, «بازگشت» to it.
+     * checkout's place, «بازگشت» to it — with `$choices`, a row each, to tap instead of typing, and `$offer` over them.
+     *
+     * @param list<array<string, mixed>> $choices
      */
-    public function ask(Context $ctx, string $state, string $checkout, BotText $prompt): void
+    public function ask(Context $ctx, string $state, string $checkout, BotText $prompt, Html|string $offer = '', array $choices = []): void
     {
         $ctx->session->enter($state, [self::AT => $checkout]);
-        $ctx->edit($this->texts->get($prompt), ['reply_markup' => $this->buttons->backOnly($checkout)]);
+        $keyboard = InlineKeyboard::make();
+        foreach ($choices as $choice) {
+            $keyboard->row($choice);
+        }
+        $ctx->edit(BotTexts::paragraphs($this->texts->get($prompt), $offer), ['reply_markup' => $keyboard->row($this->buttons->back($checkout))->build()]);
     }
 
     /**

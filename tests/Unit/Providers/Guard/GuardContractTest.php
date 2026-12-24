@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelDescription;
 
 /**
  * Every request the Guard connector sends — each ProviderInterface method's, and an admin's sign-in — is an operation of
@@ -44,9 +45,6 @@ final class GuardContractTest extends TestCase
     private const MONTH = 30 * 86400;
     private const ACCESS_KEY = '0123456789abcdef0123456789abcdef';
     private const SERVER_KEY = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
-
-    /** @var array<string, mixed>|null */
-    private static ?array $spec = null;
 
     private FakePanel $panel;
 
@@ -86,7 +84,7 @@ final class GuardContractTest extends TestCase
         yield 'listInbounds' => [static fn(ProviderInterface $p) => $p->listInbounds(), [self::json(200, self::page([self::serviceRow(3, 'Germany'), self::serviceRow(4, 'Netherlands')]))], ['GET /api/services'], false];
         yield 'servesSubscriptions' => [static fn(ProviderInterface $p) => $p->servesSubscriptions(), [], [], false];
         yield 'createClient (a deadline, two services)' => [static fn(ProviderInterface $p) => $p->createClient(['3', '4'], $dated), [self::json(201, [self::subscription(['services' => [3, 4], 'limit_expire' => $deadline->getTimestamp()])])], ['POST /api/subscriptions'], false];
-        yield 'createClient (a term from the first use, switched off)' => [static fn(ProviderInterface $p) => $p->createClient(['3'], $waiting), [self::json(201, [self::subscription()]), self::json(200, [self::subscription(['enabled' => false])])], ['POST /api/subscriptions', 'POST /api/subscriptions/disable'], false];
+        yield 'createClient (a term from the first use, switched off)' => [static fn(ProviderInterface $p) => $p->createClient(['3'], $waiting), [self::json(201, [self::subscription(['limit_usage' => self::GIB])]), self::json(200, [self::subscription(['limit_usage' => self::GIB, 'enabled' => false])])], ['POST /api/subscriptions', 'POST /api/subscriptions/disable'], false];
         yield 'createClient (no end, unlimited)' => [static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('amir_1')), [self::json(201, [self::subscription(['limit_usage' => 0, 'limit_expire' => 0])])], ['POST /api/subscriptions'], false];
         yield 'updateClient (a deadline, another customer)' => [static fn(ProviderInterface $p) => $p->updateClient($dated), [self::json(200, self::lookup([self::subscription(['telegram_id' => '41'])])), self::json(200, [self::subscription(['limit_expire' => $deadline->getTimestamp()])])], ['GET /api/subscriptions', 'PUT /api/subscriptions'], false];
         yield 'updateClient (none, its Telegram id cleared)' => [static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1')), [$one, self::json(200, [self::subscription(['limit_usage' => 0, 'limit_expire' => 0])])], ['GET /api/subscriptions', 'PUT /api/subscriptions'], false];
@@ -135,27 +133,23 @@ final class GuardContractTest extends TestCase
         foreach (self::calls() as [$call, $answers, , $signIn]) {
             $call($this->provider($answers, $signIn));
             foreach ($this->panel->history as $entry) {
-                [$template] = self::operation($entry['method'], $entry['path']);
+                [$template] = PanelDescription::of('guard')->operation($entry['method'], $entry['path']);
                 $called[] = "{$entry['method']} {$template}";
             }
         }
 
-        $kept = [];
-        foreach (self::spec()['paths'] as $template => $operations) {
-            foreach (array_keys($operations) as $method) {
-                $kept[] = strtoupper($method) . " {$template}";
-            }
-        }
-        self::assertEqualsCanonicalizing($kept, array_values(array_unique($called)));
+        self::assertEqualsCanonicalizing(PanelDescription::of('guard')->operations(), array_values(array_unique($called)));
     }
 
     /** The fixture is Guard's own description, trimmed and converted, and says so. */
     public function testTheDescriptionIsGuardsOwnTrimmedAndConverted(): void
     {
-        self::assertStringContainsString("Guard's own description", (string) (self::spec()['x-trimmed-from'] ?? ''));
-        self::assertStringContainsString('converted to OpenAPI 3.0', (string) (self::spec()['x-trimmed-from'] ?? ''));
-        self::assertSame('Management API', self::spec()['info']['title']);
-        self::assertSame(['type' => 'apiKey', 'name' => 'X-API-Key', 'in' => 'header'], array_intersect_key(self::spec()['components']['securitySchemes']['BearerAuth'], ['type' => true, 'name' => true, 'in' => true]));
+        $spec = PanelDescription::of('guard')->spec;
+
+        self::assertStringContainsString("Guard's own description", (string) ($spec['x-trimmed-from'] ?? ''));
+        self::assertStringContainsString('converted to OpenAPI 3.0', (string) ($spec['x-trimmed-from'] ?? ''));
+        self::assertSame('Management API', $spec['info']['title']);
+        self::assertSame(['type' => 'apiKey', 'name' => 'X-API-Key', 'in' => 'header'], array_intersect_key($spec['components']['securitySchemes']['BearerAuth'], ['type' => true, 'name' => true, 'in' => true]));
     }
 
     /**
@@ -169,19 +163,11 @@ final class GuardContractTest extends TestCase
         $path = $request->getUri()->getPath();
         self::assertStringStartsWith('/api/', $path, 'every request goes under /api at the panel\'s root');
 
-        [$template, $operation] = self::operation($method, $path);
+        $api = PanelDescription::of('guard');
+        [$template, $operation] = $api->operation($method, $path);
         self::assertNotNull($operation, "{$method} {$path} is not in the panel's description");
         $call = "{$method} {$template}";
-        /** @var list<array<string, mixed>> $parameters */
-        $parameters = $operation['parameters'] ?? [];
-
-        parse_str($request->getUri()->getQuery(), $query);
-        $described = array_column(array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'query'), null, 'name');
-        self::assertSame([], array_values(array_diff(array_keys($query), array_keys($described))), "{$call} is sent query parameters the panel does not describe");
-        foreach ($query as $name => $value) {
-            $schema = $described[$name]['schema'];
-            self::assertNull(self::misfit(self::typed((string) $value, $schema), $schema, (string) $name), "{$call}: ?{$name}={$value}");
-        }
+        self::assertNull($misfit = $api->misaddressed($template, $operation, $path, $request->getUri()->getQuery()), "{$call}: {$misfit}");
 
         // The admin's key where the description secures the operation (its BearerAuth is an API key in X-API-Key); none
         // on the sign-in, which it leaves open.
@@ -204,7 +190,7 @@ final class GuardContractTest extends TestCase
         $sent = json_decode($body, true);
         self::assertIsArray($sent, "{$call} is sent JSON");
         $schema = $operation['requestBody']['content']['application/json']['schema'];
-        self::assertNull(self::misfit($sent, $schema, 'body', request: true), "{$call}: " . self::misfit($sent, $schema, 'body', request: true));
+        self::assertNull($misfit = $api->misfit($sent, $schema, 'body', request: true), "{$call}: {$misfit}");
 
         return $call;
     }
@@ -214,7 +200,8 @@ final class GuardContractTest extends TestCase
     {
         [$method, $template] = explode(' ', $call, 2);
         $status = (string) $answer->getStatusCode();
-        $described = self::spec()['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
+        $api = PanelDescription::of('guard');
+        $described = $api->spec['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
         self::assertNotNull($described, "{$call} answers no {$status}");
 
         $schema = $described['content']['application/json']['schema'] ?? null;
@@ -224,135 +211,7 @@ final class GuardContractTest extends TestCase
             return;
         }
         $body = json_decode((string) $answer->getBody(), true);
-        self::assertNull(self::misfit($body, $schema, 'answer'), "{$call} {$status}: " . self::misfit($body, $schema, 'answer'));
-    }
-
-    /**
-     * Why `$value` is not what `$schema` describes — the part of OpenAPI 3.0 this description uses: $ref, allOf, oneOf,
-     * type, nullable, enum, pattern, lengths, bounds, maxItems, properties (none it does not describe; in a request, none
-     * it marks read-only), required, items —; null when it is.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function misfit(mixed $value, array $schema, string $at, bool $request = false): ?string
-    {
-        if (isset($schema['$ref'])) {
-            return self::misfit($value, self::spec()['components']['schemas'][substr($schema['$ref'], strlen('#/components/schemas/'))], $at, $request);
-        }
-        if (isset($schema['oneOf'])) {
-            $fits = array_filter($schema['oneOf'], static fn(array $branch): bool => self::misfit($value, $branch, $at, $request) === null);
-
-            return count($fits) === 1 ? null : "{$at} fits " . count($fits) . ' of the shapes it may take';
-        }
-        if ($value === null) {
-            return ($schema['nullable'] ?? false) === true || (!isset($schema['type']) && !isset($schema['allOf'])) ? null : "{$at} is null";
-        }
-        foreach ($schema['allOf'] ?? [] as $branch) {
-            $misfit = self::misfit($value, $branch, $at, $request);
-            if ($misfit !== null) {
-                return $misfit;
-            }
-        }
-
-        $type = $schema['type'] ?? null;
-        $fits = match ($type) {
-            null => true,
-            'object' => is_array($value) && ($value === [] || !array_is_list($value)),
-            'array' => is_array($value) && array_is_list($value),
-            'string' => is_string($value),
-            'number' => is_int($value) || is_float($value),
-            'integer' => is_int($value),
-            'boolean' => is_bool($value),
-            default => false,
-        };
-        if (!$fits) {
-            return "{$at} is no {$type}: " . json_encode($value);
-        }
-        if (isset($schema['enum']) && !in_array($value, $schema['enum'], true)) {
-            return "{$at} " . json_encode($value) . ' is none of ' . json_encode($schema['enum'], JSON_UNESCAPED_SLASHES);
-        }
-        if (is_string($value)) {
-            if (isset($schema['pattern']) && preg_match('~' . str_replace('~', '\~', (string) $schema['pattern']) . '~u', $value) !== 1) {
-                return "{$at} " . json_encode($value) . " does not match {$schema['pattern']}";
-            }
-            if (mb_strlen($value) < ($schema['minLength'] ?? 0) || mb_strlen($value) > ($schema['maxLength'] ?? PHP_INT_MAX)) {
-                return "{$at} " . json_encode($value) . ' is not of the length described';
-            }
-        }
-        if ((is_int($value) || is_float($value)) && (($schema['minimum'] ?? null) !== null && $value < $schema['minimum'] || isset($schema['maximum']) && $value > $schema['maximum'])) {
-            return "{$at} {$value} is out of its bounds";
-        }
-        if ($type === 'array') {
-            if (count($value) > ($schema['maxItems'] ?? PHP_INT_MAX)) {
-                return "{$at} has more than {$schema['maxItems']} items";
-            }
-            foreach ($value as $i => $item) {
-                $misfit = self::misfit($item, $schema['items'] ?? [], "{$at}[{$i}]", $request);
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-        if ($type === 'object') {
-            foreach ($schema['required'] ?? [] as $field) {
-                if (!array_key_exists($field, $value)) {
-                    return "{$at}.{$field} is required";
-                }
-            }
-            $others = $schema['additionalProperties'] ?? null;
-            foreach ($value as $field => $item) {
-                $property = $schema['properties'][$field] ?? (is_array($others) ? $others : ($others === true ? [] : null));
-                if ($property === null) {
-                    return "{$at}.{$field} is not described";
-                }
-                if ($request && ($property['readOnly'] ?? false) === true) {
-                    return "{$at}.{$field} is read-only";
-                }
-                $misfit = self::misfit($item, $property, "{$at}.{$field}", $request);
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * A query's text as the value its schema types it: a number for a number, a switch for a switch, the text otherwise.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function typed(string $text, array $schema): mixed
-    {
-        return match ($schema['type'] ?? null) {
-            'integer', 'number' => preg_match('/^-?\d+$/', $text) === 1 ? (int) $text : (is_numeric($text) ? (float) $text : $text),
-            'boolean' => in_array($text, ['true', 'false'], true) ? $text === 'true' : $text,
-            default => $text,
-        };
-    }
-
-    /**
-     * The described operation `$method $path` is, with the template that matched.
-     *
-     * @return array{string, array<string, mixed>|null}
-     */
-    private static function operation(string $method, string $path): array
-    {
-        foreach (self::spec()['paths'] as $template => $operations) {
-            $pattern = '#^' . preg_replace('/\\\{([^}]+)\\\}/', '(?<$1>[^/]+)', preg_quote((string) $template, '#')) . '$#';
-            if (preg_match($pattern, $path) === 1 && isset($operations[strtolower($method)])) {
-                return [(string) $template, $operations[strtolower($method)]];
-            }
-        }
-
-        return [$path, null];
-    }
-
-    /** @return array<string, mixed> */
-    private static function spec(): array
-    {
-        return self::$spec ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/guard-openapi.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertNull($misfit = $api->misfit($body, $schema, 'answer'), "{$call} {$status}: {$misfit}");
     }
 
     /**

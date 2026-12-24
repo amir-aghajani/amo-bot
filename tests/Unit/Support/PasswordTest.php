@@ -19,8 +19,8 @@ final class PasswordTest extends TestCase
         self::assertNull(Password::problem('12345678'));
         self::assertNull(Password::problem(str_repeat('a', Password::MAX_BYTES)));
         self::assertNull(Password::problem('رمز عبور'), 'eight characters, Persian ones too');
-        self::assertSame('رمز عبور دست‌کم 8 کاراکتر است.', Password::problem('1234567'));
-        self::assertSame('رمز عبور حداکثر 72 بایت است: 72 حرف انگلیسی، یا نصف آن حرف فارسی.', Password::problem(str_repeat('ر', 37)));
+        self::assertSame('رمز عبور باید دست‌کم 8 کاراکتر باشد.', Password::problem('1234567'));
+        self::assertSame('رمز عبور خیلی بلند است؛ حداکثر 72 حرف انگلیسی یا 36 حرف فارسی بنویسید.', Password::problem(str_repeat('ر', 37)));
     }
 
     public function testAPasswordWithANulByteIsNone(): void

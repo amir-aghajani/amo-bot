@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Principal;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\GrantPart;
@@ -34,13 +35,14 @@ final class ServerGrantsController extends ApiController
     }
 
     /**
-     * POST /servers/{id}/grants — {days, traffic_gb, reason?, notify?, include_unstarted?}; the screen then works it through
+     * POST /servers/{id}/grants — {days, traffic_gb, reason?, notify?, include_unstarted?}; the screen then works it through. With an
+     * Idempotency-Key if the caller sends one: the same grant again is answered by the one the key made, as it is now.
      *
      * @param array<string, string> $args
      */
     public function store(Request $request, Response $response, array $args): Response
     {
-        $part = $this->grants->startOn($this->load(Server::class, $args), $this->input($request), Principal::of($request)->actor());
+        $part = $this->grants->startOn($this->load(Server::class, $args), $this->input($request), Principal::of($request)->actor(), IdempotencyKey::optional($request));
 
         return $this->json($response, ['grant' => $this->grants->presentPart($part)], 201);
     }
@@ -79,9 +81,6 @@ final class ServerGrantsController extends ApiController
      */
     private function part(array $args): GrantPart
     {
-        $part = GrantPart::query()->where('server_id', $this->load(Server::class, $args)->id)->with('grant')->findOrFail($this->routeId($args, 'grant'));
-        \assert($part instanceof GrantPart);
-
-        return $part;
+        return GrantPart::query()->where('server_id', $this->load(Server::class, $args)->id)->with('grant')->findOrFail($this->routeId($args, 'grant'));
     }
 }

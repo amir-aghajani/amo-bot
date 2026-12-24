@@ -85,9 +85,21 @@ final class AdminAccount
     }
 
     /**
+     * Refuse a change of the login that save() could not write, before anything else of it is done.
+     *
+     * @throws ValidationException when config.php may not be written: what to fix, under `file`
+     */
+    public function mustBeWritable(): void
+    {
+        if (!$this->file->isWritable()) {
+            throw $this->unwritable("{$this->file->path()} is not writable.");
+        }
+    }
+
+    /**
      * Write the login to config.php (the password hashed, or the hash kept when it stays) and use it from now on.
      *
-     * @throws ValidationException when the file cannot be written: what to fix, under `file`; nothing changed then
+     * @throws ValidationException when the file cannot be written: what to fix, under `file`; the login is then as it was
      */
     public function save(Credentials $credentials): void
     {
@@ -96,13 +108,19 @@ final class AdminAccount
         try {
             $this->file->setMany(['ADMIN_USERNAME' => $credentials->username, 'ADMIN_PASSWORD_HASH' => $hash]);
         } catch (\RuntimeException $e) {
-            $this->logger->error('The panel\'s login could not be written: {message}', ['message' => $e->getMessage()]);
-
-            throw ValidationException::on('file', ConfigFile::UNWRITABLE);
+            throw $this->unwritable($e->getMessage());
         }
 
         $this->config->set('admin.username', $credentials->username);
         $this->config->set('admin.password', $hash);
+    }
+
+    /** The refusal of a login config.php could not take; why is logged. */
+    private function unwritable(string $why): ValidationException
+    {
+        $this->logger->error('The panel\'s login could not be written: {message}', ['message' => $why]);
+
+        return ValidationException::on('file', ConfigFile::UNWRITABLE);
     }
 
     /** Whether the kept password is a hash password_verify() knows; plain text is refused and logged once. */

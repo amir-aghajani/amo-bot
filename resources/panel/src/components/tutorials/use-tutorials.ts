@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { TutorialGuide, TutorialGuidePatchRequest, TutorialMedia, TutorialPlatform, TutorialsResponse } from '@/lib/api-types'
+import { putSaved } from '@/lib/query-client'
 import { queryKeys } from '@/lib/query-keys'
 
 /*
@@ -43,6 +44,11 @@ function withPlatform(tree: Tree, platform: TutorialPlatform): Tree {
   return { ...tree, platforms: known ? tree.platforms.map((row) => (row.id === platform.id ? platform : row)) : [...tree.platforms, platform] }
 }
 
+/** The tree with a platform switched on or off, the rest of it as it is now. */
+function switchPlatform(tree: Tree, id: number, is_active: boolean): Tree {
+  return { ...tree, platforms: tree.platforms.map((row) => (row.id === id ? { ...row, is_active } : row)) }
+}
+
 /**
  * The tree with a guide in its place — moved to the end of its platform's guides when it changed platform, after them
  * when it is new.
@@ -71,6 +77,15 @@ function withMedia(tree: Tree, guideId: number, media: TutorialMedia): Tree {
   }))
 }
 
+/**
+ * Media with the item that has `oldId` swapped for `media` in its place; added after them when it is gone meanwhile. A
+ * read that already brought the new item leaves them as they are: it holds the server's order.
+ */
+function replaced(rows: TutorialMedia[], oldId: number, media: TutorialMedia): TutorialMedia[] {
+  if (rows.some((row) => row.id === media.id)) return rows
+  return rows.some((row) => row.id === oldId) ? rows.map((row) => (row.id === oldId ? media : row)) : [...rows, media]
+}
+
 /** A platform of the tree by its id. */
 export function platformOf(tree: Tree | undefined, id: number): TutorialPlatform | undefined {
   return tree?.platforms.find((platform) => platform.id === id)
@@ -93,17 +108,19 @@ export function useTutorials() {
   const refetch = () => void queryClient.invalidateQueries({ queryKey })
   // A read in flight would land over the change about to be shown.
   const settle = () => queryClient.cancelQueries({ queryKey })
+  /** A piece its form saved, put in the tree. */
+  const put = (change: (tree: Tree) => Tree) => putSaved<Tree>(queryClient, queryKey, (current) => current && change(current))
 
   const patchPlatform = useMutation({
     scope,
     mutationFn: ({ platform, is_active }: { platform: TutorialPlatform; is_active: boolean }) => api.patch(`/tutorials/platforms/${platform.id}`, { is_active }),
     onMutate: async ({ platform, is_active }) => {
       await settle()
-      write((tree) => withPlatform(tree, { ...platform, is_active }))
+      write((tree) => switchPlatform(tree, platform.id, is_active))
     },
     onSuccess: (answer) => write((tree) => withPlatform(tree, answer.platform)),
     onError: (_error, { platform }) => {
-      write((tree) => withPlatform(tree, platform))
+      write((tree) => switchPlatform(tree, platform.id, platform.is_active))
       refetch()
     },
   })
@@ -136,11 +153,11 @@ export function useTutorials() {
     mutationFn: ({ guide, changes }: { guide: TutorialGuide; changes: TutorialGuidePatchRequest }) => api.patch(`/tutorials/guides/${guide.id}`, changes),
     onMutate: async ({ guide, changes }) => {
       await settle()
-      write((tree) => withGuide(tree, { ...guide, ...changes }))
+      write((tree) => mapGuide(tree, guide.id, (row) => ({ ...row, ...changes })))
     },
     onSuccess: (answer) => write((tree) => withGuide(tree, answer.guide)),
     onError: (_error, { guide }) => {
-      write((tree) => withGuide(tree, guide))
+      write((tree) => mapGuide(tree, guide.id, (row) => ({ ...row, is_active: guide.is_active, featured: guide.featured })))
       refetch()
     },
   })
@@ -188,18 +205,50 @@ export function useTutorials() {
     },
   })
 
+  // Quiet: the dialog that asked says why a copy was refused, and stays open.
+  const copyGuide = useMutation({
+    scope,
+    mutationFn: ({ guide, platform_id, title }: { guide: TutorialGuide; platform_id: number; title?: string }) =>
+      api.post(`/tutorials/guides/${guide.id}/copy`, title === undefined ? { platform_id } : { platform_id, title }),
+    meta: { quiet: true },
+    // Its files take space: the tree is read again for it.
+    onSuccess: (answer) => {
+      write((tree) => withGuide(tree, answer.guide))
+      refetch()
+    },
+  })
+
+  // Quiet: the question that asked says why it was refused. A run stopped part way (the disk full) keeps what it added,
+  // so the tree is read again either way.
+  const copyMain = useMutation({
+    scope,
+    mutationFn: () => api.post('/tutorials/copy-main'),
+    meta: { quiet: true },
+    onSettled: refetch,
+  })
+
   return {
     read,
     tree: read.data,
     refetch,
     /** A platform its form saved. */
-    putPlatform: (platform: TutorialPlatform) => write((tree) => withPlatform(tree, platform)),
+    putPlatform: (platform: TutorialPlatform) => put((tree) => withPlatform(tree, platform)),
     /** A guide its form saved — moved, when it went to another platform. */
-    putGuide: (guide: TutorialGuide) => write((tree) => withGuide(tree, guide)),
+    putGuide: (guide: TutorialGuide) => put((tree) => withGuide(tree, guide)),
     /** A media item added or changed: a file added takes space, so the tree is read again for it. */
     putMedia: (guide: TutorialGuide, media: TutorialMedia, { added = false } = {}) => {
-      write((tree) => withMedia(tree, guide.id, media))
-      if (added) refetch()
+      const change = (tree: Tree) => withMedia(tree, guide.id, media)
+      if (!added) {
+        put(change)
+        return
+      }
+      write(change)
+      refetch()
+    },
+    /** A file replaced: the new item in the old one's place (another id), then the tree read again for the space. */
+    putReplaced: (guide: TutorialGuide, oldId: number, media: TutorialMedia) => {
+      write((tree) => mapGuide(tree, guide.id, (row) => ({ ...row, media: replaced(row.media, oldId, media) })))
+      refetch()
     },
     patchPlatform,
     reorderPlatforms,
@@ -209,6 +258,8 @@ export function useTutorials() {
     removeGuide,
     reorderMedia,
     removeMedia,
+    copyGuide,
+    copyMain,
   }
 }
 

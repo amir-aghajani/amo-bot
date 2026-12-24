@@ -4,39 +4,44 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Services;
 
+use App\Core\Database\Ledger;
 use App\Core\Scheduling\Intervals;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Rewards\DTO\Reward;
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Rewards\Support\WeightedDraw;
 use App\Modules\Rewards\Tasks\NightlyDrawTask;
+use App\Modules\Subscriptions\DTO\GiftFor;
+use App\Modules\Subscriptions\Exceptions\GiftUnsureException;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
- * The nightly draw («قرعه‌کشی شبانه») of the current shop, once per day of the shop's clock, from the time set to the
- * end of that day — a time late in it a while past midnight too (due()) —, never for a day before one drawn. The day's
- * row is inserted first (unique per shop and day), so two runs never draw twice. Entries are orders bought for
- * themselves at a price — not all given back by a prorated refund — and paid since the draw before it (window()): one
- * draw's window ends where the next one's begins, so a late run, or the hour moved earlier or later, enters no order
- * twice and skips none. Bot admins, banned customers and (optionally) agents never enter — nor, while they go without
- * the customers' perks (Perks), any who pays agent prices. Winners are drawn by weight, each customer once; one who
- * cannot be given the prize is passed over, and a plan no server can deliver ends the draw. A winner is told once kept:
- * a message that fails neither passes them over nor stops the draw.
+ * The nightly draw («قرعه‌کشی شبانه») of the current shop, once per day of the shop's clock (due()). The day's row is
+ * inserted first (unique per shop and day), so two runs never draw twice; one draw's window ends where the next one's
+ * begins (window()), so a late run or a moved hour enters no order twice and skips none. Winners are drawn by weight
+ * among those entries() lets in, each customer once; one who cannot be given the prize is passed over, and a plan no
+ * server can deliver ends the draw. One nobody can say was given it (PrizeState::Unsure) stays a winner, for HeldPrizes to
+ * settle.
  */
 final class Lottery
 {
@@ -62,9 +67,11 @@ final class Lottery
         private readonly LotterySettings $settings,
         private readonly DiscountSettings $discounts,
         private readonly Rewards $rewards,
+        private readonly HeldPrizes $held,
         private readonly CustomerNotifier $notifier,
         private readonly ShopReports $reports,
         private readonly Intervals $intervals,
+        private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -104,7 +111,8 @@ final class Lottery
 
     /**
      * The entries of a draw whose window is `$since` (inclusive) to `$until` (exclusive), UTC, by customer: their orders
-     * paid in it, or one per buyer — `$only` that customer's alone.
+     * paid in it (months of usage one entry at most), or one per buyer — `$only` that customer's alone. Bot admins and
+     * banned customers never enter, nor agents where the settings leave them out or they go without the customers' perks.
      *
      * @return array<int, int>
      */
@@ -122,9 +130,14 @@ final class Lottery
         $spending = Order::spending()
             ->when($only !== null, static fn(Builder $query) => $query->where('user_id', $only?->id))
             ->toBase();
+        // Months of usage are one entry at most: each delete of a customer's last metered service closes one, so deleting
+        // and buying again would buy entries.
+        $type = $spending->getGrammar()->wrap('type');
         $orders = $spending
-            ->selectRaw('user_id, COUNT(*) AS entries')
+            ->selectRaw("user_id, SUM(CASE WHEN {$type} = ? THEN 0 ELSE 1 END) + MAX(CASE WHEN {$type} = ? THEN 1 ELSE 0 END) AS entries", [OrderType::Usage->value, OrderType::Usage->value])
             ->whereIn('id', $paid)
+            // A few MB of usage buy no entry (Order::USAGE_BUYS_FROM).
+            ->where(static fn(QueryBuilder $kind) => $kind->where('type', '!=', OrderType::Usage->value)->orWhere('traffic_bytes', '>=', Order::USAGE_BUYS_FROM))
             // What it kept (Order::keptAmount()): one a prorated refund gave all back is no entry.
             ->whereRaw(Order::keptAmount($spending->getGrammar()) . ' > 0')
             ->whereIn('user_id', $users)
@@ -220,6 +233,12 @@ final class Lottery
      */
     private function winners(LotteryDraw $draw, Reward $prize, array $entries): array
     {
+        if ($prize->kind->onService()) {
+            // Days and traffic go on a service: those with none running that may take them (Rewards::serviceFor()) are left
+            // out at once, as each would be passed over once drawn — the others' chances are the same.
+            $running = Subscription::active()->where('is_test', false)->where('metered', false)->whereIn('user_id', array_keys($entries))->distinct()->pluck('user_id')->all();
+            $entries = array_intersect_key($entries, array_flip($running));
+        }
         $customers = User::query()->whereIn('id', array_keys($entries))->get()->keyBy('id');
         $winners = [];
         while (count($winners) < $this->settings->winners() && $entries !== []) {
@@ -230,43 +249,85 @@ final class Lottery
                 continue;
             }
 
+            $words = self::kept($prize);
+            // Kept, and owed the prize, before it is given, unsure until it is: a process that dies at any moment after
+            // leaves the winner standing, and the prize to HeldPrizes.
+            [$winner, $for, $service] = $this->db->transaction(function () use ($draw, $customer, $prize, $words): array {
+                $winner = LotteryWinner::query()->create([
+                    'lottery_draw_id' => $draw->id,
+                    'user_id' => $customer->id,
+                    'outcome' => PrizeState::Unsure->value,
+                ]);
+                $for = new GiftFor(GiftFor::WINNER, $winner->id, static function (?Subscription $service, ?Order $order) use ($winner, $words): void {
+                    $winner->settle($words, $service?->id, $order?->id);
+                });
+
+                return [$winner, $for, $this->rewards->owe($customer, $prize, $for)];
+            }, Ledger::ATTEMPTS);
+            $winner->setRelation('user', $customer);
+
             try {
                 // A plan's service is sent once the winner is kept (below): a message that fails draws nobody else.
-                $given = $this->rewards->give($customer, $prize, self::REASON, tell: false);
-            } catch (RewardUnavailableException $e) {
-                if ($prize->kind === RewardKind::Plan) {
-                    // No server delivers the plan today: nobody drawn next can be given it either.
-                    $this->logger->warning('The nightly draw of {day} stopped: {reason}', ['day' => $draw->day, 'reason' => $e->getMessage()]);
-
-                    break;
-                }
+                $given = $this->rewards->give($customer, $prize, self::REASON, $service, tell: false, for: $for);
+            } catch (GiftUnsureException $e) {
+                // The panel may have it: a winner still, held until HeldPrizes finds it there or not, nobody drawn instead.
+                $this->held->hold($winner, $customer, $words, $e->subscription);
+                $this->logger->warning('Whether a winner of the nightly draw of {day} was given the prize is not known: {reason}', ['day' => $draw->day, 'user' => $id, 'reason' => $e->getMessage(), 'exception' => $e]);
+                $winners[] = $winner;
+                $this->told($draw, $customer, fn() => $this->notifier->lotteryUnsure($customer, $prize));
 
                 continue;
             } catch (\Throwable $e) {
-                // The draw goes on with the next one drawn.
+                // Not given for certain: the draw goes on with the next one drawn.
+                if (!$this->held->notGiven($customer, $for, $service, static fn(): bool => LotteryWinner::query()->whereKey($winner->id)->delete() === 1)) {
+                    // Settled by HeldPrizes, which took this process for dead: a winner still, as it was settled.
+                    $winners[] = $winner->refresh();
+
+                    continue;
+                }
+                if ($e instanceof RewardUnavailableException) {
+                    if ($prize->kind === RewardKind::Plan) {
+                        // No server delivers the plan today: nobody drawn next can be given it either.
+                        $this->logger->warning('The nightly draw of {day} stopped: {reason}', ['day' => $draw->day, 'reason' => $e->getMessage()]);
+
+                        break;
+                    }
+
+                    continue;
+                }
                 $this->logger->log(Rewards::failureLevel($e), 'A winner of the nightly draw of {day} was passed over: {reason}', ['day' => $draw->day, 'user' => $id, 'reason' => $e->getMessage(), 'exception' => $e]);
 
                 continue;
             }
 
-            $winner = LotteryWinner::query()->create([
-                'lottery_draw_id' => $draw->id,
-                'user_id' => $customer->id,
-                'outcome' => mb_substr($prize->words(), 0, 191),
-                'order_id' => $given->order?->id,
-                'subscription_id' => $given->subscription?->id,
-            ]);
-            $winner->setRelation('user', $customer);
             $winners[] = $winner;
             $this->rewards->sendQuietly($given, "the nightly draw of {$draw->day}");
-            try {
-                $this->notifier->lotteryWon($customer, $prize->words());
-            } catch (\Throwable $e) {
-                // Given and kept: the draw goes on.
-                $this->logger->error('A winner of the nightly draw of {day} was not told: {message}', ['day' => $draw->day, 'user' => $customer->id, 'message' => $e->getMessage(), 'exception' => $e]);
-            }
+            $this->told($draw, $customer, fn() => $this->notifier->lotteryWon($customer, $prize));
         }
 
         return $winners;
+    }
+
+    /**
+     * The prize as a winner's row keeps it: in full Toman, as the panels and the board show it; the winner's notice words it
+     * in their style.
+     */
+    public static function kept(Reward $prize): string
+    {
+        return mb_substr($prize->words(), 0, 191);
+    }
+
+    /**
+     * Tell a winner; one who cannot be told is kept all the same, and the draw goes on.
+     *
+     * @param \Closure(): void $tell
+     */
+    private function told(LotteryDraw $draw, User $customer, \Closure $tell): void
+    {
+        try {
+            $tell();
+        } catch (\Throwable $e) {
+            $this->logger->error('A winner of the nightly draw of {day} was not told: {message}', ['day' => $draw->day, 'user' => $customer->id, 'message' => $e->getMessage(), 'exception' => $e]);
+        }
     }
 }

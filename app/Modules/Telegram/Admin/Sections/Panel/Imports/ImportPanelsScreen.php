@@ -30,6 +30,12 @@ final class ImportPanelsScreen extends BaseScreen
 {
     public const ID = 'ppip';
 
+    /** Its buttons name a panel, not the page. */
+    protected const NAMED = 0;
+
+    /** Said of a panel no connector speaks to, when the survey says nothing of its own. */
+    private const UNSUPPORTED = "\u{2068}AmoBot\u{2069} به این نوع پنل وصل نمی‌شود.";
+
     /** The panels a page shows, each with its lines and its button. */
     private const PER_PAGE = 10;
 
@@ -111,7 +117,7 @@ final class ImportPanelsScreen extends BaseScreen
                 'سرویس‌ها' => Fmt::number((int) ($panel['services'] ?? 0)),
             ]);
         if (($panel['driver'] ?? null) === null) {
-            return $view->line()->line('⚠️ ' . Fmt::e(is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : 'AmoBot به این نوع پنل وصل نمی‌شود.') . ' سرویس‌های این پنل منتقل نمی‌شوند.')
+            return $view->line()->line('⚠️ ' . Fmt::e(self::where($panel, $choice, $servers)))
                 ->back(self::ID);
         }
         $view->line()->line('<b>سرویس‌های «' . Fmt::e(Fmt::name((string) ($panel['name'] ?? ''))) . '» کجا بروند؟</b>')
@@ -177,7 +183,7 @@ final class ImportPanelsScreen extends BaseScreen
     private static function where(array $panel, ?array $choice, array $servers): string
     {
         if (($panel['driver'] ?? null) === null) {
-            return (is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : 'AmoBot به این نوع پنل وصل نمی‌شود.') . ' سرویس‌های این پنل منتقل نمی‌شوند.';
+            return (is_string($panel['unsupported'] ?? null) ? $panel['unsupported'] : self::UNSUPPORTED) . ' سرویس‌های این پنل منتقل نمی‌شوند.';
         }
 
         return match ($choice['action'] ?? 'skip') {
@@ -247,9 +253,7 @@ final class ImportPanelsScreen extends BaseScreen
      */
     private static function panels(array $import): array
     {
-        $survey = Json::part($import, 'survey');
-
-        return array_values(array_filter(Json::part($survey, 'panels'), is_array(...)));
+        return Json::rows(Json::part($import, 'survey'), 'panels');
     }
 
     /**

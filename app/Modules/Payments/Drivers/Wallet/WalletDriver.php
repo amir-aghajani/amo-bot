@@ -8,6 +8,7 @@ use App\Core\Drivers\Descriptor;
 use App\Core\Forms\Form;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Users\Services\WalletService;
 
@@ -17,6 +18,8 @@ use App\Modules\Users\Services\WalletService;
  */
 final class WalletDriver implements GatewayDriver
 {
+    use InToman;
+
     public function __construct(private readonly WalletService $wallet) {}
 
     public function key(): string

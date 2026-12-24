@@ -11,6 +11,7 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use GuzzleHttp\ClientInterface;
 
@@ -22,6 +23,8 @@ use GuzzleHttp\ClientInterface;
  */
 final class RikhtamDriver implements GatewayDriver
 {
+    use InToman;
+
     /** The coin setting's value that leaves the coin to the customer, on Rikhtam's page (a choice's value is never blank). */
     public const ANY_COIN = 'any';
 

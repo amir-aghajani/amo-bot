@@ -106,7 +106,8 @@ heading below); it reaches them:
 - **on their website and mini app** either way, among their notices.
 
 You are told what came of it: delivered, emailed, or that it could not reach them (they blocked the bot, Telegram was
-out of reach — send it again a little later). The same from the report group's card («✉️ ارسال پیام»: reply to the
+out of reach — send it again a little later) — or that Telegram never answered, so it may have arrived: ask them before
+you send it again. The same from the report group's card («✉️ ارسال پیام»: reply to the
 bot's question with the message — [The report group](Telegram-Group.md#a-customers-card)) and from the shop's website
 by its admins — never there to an admin's account, their own included, nor an agent's, as no other change from the
 website is. Who wrote it is logged, never shown to the customer. They cannot answer it there: to write back, they
@@ -129,14 +130,19 @@ open a ticket.
 
 The role is given and taken here, or in the bot's management — a customer's page («🛡 مدیر ربات کردن») or «⚙️ تنظیمات ›
 🛡 مدیران ربات» —, by you, the agent or one of the bot's admins, or by another bot admin from a customer's card in the
-report group ([A customer's card](Telegram-Group.md#a-customers-card)) — never from the website. Your own Telegram
-account is made one when you link it from «تنظیمات پنل › ورود به پنل › مدیریت از ربات», and is one no more when you let
-it go there — unless it was an admin before —, or when the panel's login changes, a role set by hand too. Nobody but you
-changes a linked account's role: «نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.» The card never makes an
-admin of a customer with their own discount or in a «همکار» group: an admin's prices are set here or in the bot's
-management, so that is done there. To make yourself one, start the bot from your own Telegram account first, then find
-yourself in the list; «نقش › مدیران ربات» lists the admins. An agent is made the admin of their own bot by itself, the
-first time they write to it. The customer is not told.
+report group ([A customer's card](Telegram-Group.md#a-customers-card)) — never from the website. The customer is not told.
+«نقش › مدیران ربات» above the list shows the admins.
+
+- **Your own account** is made one when you link it from «تنظیمات پنل › ورود به پنل › مدیریت از ربات», and is one no more
+  when you let it go there — unless it was an admin before —, or when the panel's login changes, a role set by hand too.
+  Nobody but you changes a linked account's role: «نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.» To make
+  yourself one by hand, start the bot from your own Telegram account first, then find yourself in the list.
+- **The role stays with the Telegram account you gave it to.** An admin, or an agent, cannot take that account off or
+  change it on the website. One who moved to another Telegram account tells you: give the role to the new one and take
+  it from the old ([Security](Security.md#accounts-that-hold-a-role)).
+- **An agent** is made the admin of their own bot by itself, the first time they write to it.
+- **The report group's card** never makes an admin of a customer with their own discount or in a «همکار» group: an
+  admin's prices are set here or in the bot's management, so that is done there.
 
 An admin is still a customer: **another admin decides what is theirs** — their own payment approved or refunded, their
 wallet, their service changed, their review decided, their own prices (an own discount, a «همکار» group) —, in the
@@ -146,16 +152,19 @@ admin's own account: two admins can do those things for each other, so make admi
 ## The wallet
 
 «کیف پول» shows the balance («موجودی فعلی»; a debt as «… تومان بدهی»), the form to add to it or take from it, and the
-ledger's latest 50 lines («تراکنش‌ها»: top-ups, purchases, refunds — money back with a service's delete reads «بازگشت
-وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)», [Services](Services.md#money-back-with-a-delete) —,
-commissions, and support's own lines, each with who
-wrote it — a bot admin by their account's first and last name where it has one, as on the payments screen). A wallet transfer's line («انتقال
-موجودی», [Bot settings](Bot-Settings.md#wallet-transfers)) links the other customer — «به …» whom the money went to,
-«از …» whom it came from.
+ledger's latest 50 lines («تراکنش‌ها»): top-ups, purchases, refunds, commissions, and support's own lines, each with who
+wrote it — a bot admin by their account's first and last name where it has one, as on the payments screen.
+
+- Money back with a service's delete reads «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)»
+  ([Services](Services.md#money-back-with-a-delete)).
+- A wallet transfer's line («انتقال موجودی», [Bot settings](Bot-Settings.md#wallet-transfers)) links the other customer —
+  «به …» whom the money went to, «از …» whom it came from.
+
+To change the balance:
 
 - **«افزایش» / «کاهش»** — an amount in whole Toman, and an optional note of 190 characters at most, which the customer
   reads in their wallet's history — in the bot's «کیف پول» and on the website; without one the line reads «افزایش
-  موجودی توسط پشتیبانی» / «کاهش موجودی توسط پشتیبانی».
+  موجودی از طرف پشتیبانی» / «کاهش موجودی از طرف پشتیبانی».
 - A decrease may take anyone's balance below zero — an ordinary customer's too, an agent's past their credit: a debt
   («… تومان بدهی», in red), which their next top-ups pay off first. It is no credit: the wallet pays nothing until what
   it can spend covers the price. Before it goes, a decrease past the balance says what it leaves («موجودی پس از کاهش:
@@ -176,10 +185,9 @@ their page.
 
 **A group is made where one is picked, too** — «گروه تازه» at the top of a customer's «گروه‌ها», of a card's «نمایش به»
 ([Payment methods](Payment-Methods.md#cards-for-some-customer-groups)) and under a cashback rule's «گروه مشتری» asks a
-name and adds the group at once, ticked or picked there; its two switches start off, for «گروه‌ها» to turn on. While a
-name typed there is not added, the form around it does not save (unless it is on a tab not shown): «افزودن» or «انصراف» comes first. Beside the users
-list's «گروه» filter, «گروه تازه» opens the whole group form; the new group joins the filter's choices without
-narrowing the list to it.
+name and adds the group at once, ticked or picked there; its two switches start off, for «گروه‌ها» to turn on. A name typed
+there and not added yet holds up the form's save: press «افزودن» or «انصراف» first. Beside the users list's «گروه» filter,
+«گروه تازه» opens the whole group form; the new group joins the filter's choices without narrowing the list to it.
 
 **«همکار»** — the group's customers pay the plans' agent prices, as your agents do: resellers who are no agents of the
 shop, a partner's staff ([Plans](Plans.md#agent-price)). The list marks such a group «همکار». A customer who leaves it
@@ -250,7 +258,8 @@ plain groups join as ever).
 panel leads here.
 
 **The header**: their name and status, «مدیر», «نماینده» for an agent; «مشتری #12»; their handle and Telegram id (or
-«بدون تلگرام»), their email, their verified phone; when they joined and were last seen. «گفتگو در تلگرام», and the ⋮ with
+«بدون تلگرام»), their email, their verified phone; when they joined and were last seen. «گفتگو در تلگرام»,
+[«ارسال پیام»](#writing-to-a-customer), and the ⋮ with
 «افزودن سفارش» — a service made for them by hand, free, from their wallet (whatever the wallet's least and most amount)
 or paid outside the shop, delivered at once ([Orders and payments](Orders-And-Payments.md#orders-support-makes)) —, the
 role and the ban.
@@ -270,6 +279,10 @@ role and the ban.
 - **«کیف پول»** — the wallet, as above.
 - **«زیرمجموعه‌گیری»** — who brought them, whom they brought (a link to that list) and what it earned them
   ([Referrals](Referrals.md)).
+- **«سطح وفاداری»**, while the shop has loyalty tiers — the tier they stand on with what it gives, «جمع خریدها», and how
+  much is left to the next ([Loyalty tiers](Loyalty-Cashback-And-Draws.md#loyalty-tiers)).
+- **«تخفیف اختصاصی»** — a percent of their own off everything they buy, with «تعیین» or «تغییر»
+  ([Discounts](Discounts.md#a-customers-own-discount)).
 - **«روش‌های پرداخت»** — how old their account is, and each payment method but the wallet with whether it is offered
   to them now and why — «روشن», «خاموش», «حساب جوان‌تر از ۳۰ روز», «مسدود», «مجاز» — and their rule on it, with its note
   and who set it: «پیش‌فرض», «مجاز» (the method's allow list, at once) or «مسدود» (its block list, a note asked — why: a

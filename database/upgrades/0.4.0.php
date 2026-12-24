@@ -48,8 +48,8 @@ return static function (Builder $schema, Connection $db): void {
     $addColumn('orders', 'ip_limit_reset_was', static fn(Blueprint $table) => $table->timestamp('ip_limit_reset_was')->nullable()->after('ip_limit_queued'));
     // The term and the traffic left a renewal onto a package without them replaced: its refund puts them back.
     $addColumn('orders', 'term_was', static fn(Blueprint $table) => $table->unsignedInteger('term_was')->nullable()->after('gave_quota'));
+    // (`quota_was`, the traffic's, is added last of all: below.)
     $addColumn('orders', 'expires_was', static fn(Blueprint $table) => $table->timestamp('expires_was')->nullable()->after('term_was'));
-    $addColumn('orders', 'quota_was', static fn(Blueprint $table) => $table->unsignedBigInteger('quota_was')->nullable()->after('expires_was'));
 
     // What a renewal gave is signed now: a reset that replaced more than it gives gave less than nothing, which its refund
     // gives back. MySQL and MariaDB change the column once — while it is still unsigned, so a second run changes nothing;
@@ -65,12 +65,16 @@ return static function (Builder $schema, Connection $db): void {
     $signed('orders', 'given_bytes', static fn(Blueprint $table) => $table->bigInteger('given_bytes')->nullable()->change());
 
     // A cashback rule saved for every kind of order 0.3.0 sold is for every kind still: extra devices are one now. A rule
-    // already for them, or for fewer kinds, stays as it is.
-    $before = ['purchase', 'renewal', 'extra_traffic', 'extra_time'];
-    foreach ($db->table('cashback_rules')->whereNotNull('order_types')->get(['id', 'order_types']) as $rule) {
-        $kinds = json_decode((string) $rule->order_types, true);
-        if (is_array($kinds) && count($kinds) === count($before) && array_diff($before, $kinds) === []) {
-            $db->table('cashback_rules')->where('id', $rule->id)->update(['order_types' => json_encode([...$before, 'extra_devices'])]);
+    // already for them, or for fewer kinds, stays as it is. Only until the last column is there, added once this is done: on
+    // a shop past 0.4.0 a rule for those four leaves extra devices out because its owner chose so.
+    if (!$schema->hasColumn('orders', 'quota_was')) {
+        $before = ['purchase', 'renewal', 'extra_traffic', 'extra_time'];
+        foreach ($db->table('cashback_rules')->whereNotNull('order_types')->get(['id', 'order_types']) as $rule) {
+            $kinds = json_decode((string) $rule->order_types, true);
+            if (is_array($kinds) && count($kinds) === count($before) && array_diff($before, $kinds) === []) {
+                $db->table('cashback_rules')->where('id', $rule->id)->update(['order_types' => json_encode([...$before, 'extra_devices'])]);
+            }
         }
+        $schema->table('orders', static fn(Blueprint $table) => $table->unsignedBigInteger('quota_was')->nullable()->after('expires_was'));
     }
 };

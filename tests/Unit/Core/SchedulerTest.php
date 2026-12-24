@@ -61,14 +61,6 @@ final class SchedulerTest extends TestCase
         Carbon::setTestNow('2026-11-26 12:14:30');
     }
 
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        LocalTime::use('UTC');
-
-        parent::tearDown();
-    }
-
     public function testEverythingIsDueOnTheFirstRunAndNothingRightAfter(): void
     {
         self::assertNull($this->scheduler()->lastRunAt(), 'never ran');
@@ -76,7 +68,7 @@ final class SchedulerTest extends TestCase
         $scheduler = $this->scheduler()->everyMinutes(5, CountingTask::class);
         self::assertSame([CountingTask::class], $scheduler->run());
         self::assertSame(1, $this->task->runs);
-        self::assertEqualsWithDelta(Carbon::now()->getTimestamp(), $scheduler->lastRunAt()?->getTimestamp(), 2);
+        self::assertSame(Carbon::now()->getTimestamp(), $scheduler->lastRunAt()?->getTimestamp());
         self::assertFileExists($this->stateFile, 'the last runs are kept for the next tick, the folder made when missing');
 
         self::assertSame([], $scheduler->run(), 'inside the interval');
@@ -156,7 +148,7 @@ final class SchedulerTest extends TestCase
         $this->scheduler()->everyMinutes(5, CountingTask::class)->run();
 
         self::assertNotNull($task->stampedAt, 'its time was in the state file while it ran');
-        self::assertEqualsWithDelta(Carbon::now()->getTimestamp(), $task->stampedAt, 2);
+        self::assertSame(Carbon::now()->getTimestamp(), $task->stampedAt);
     }
 
     public function testATaskThatCannotBeMadeIsLoggedAndTheOthersStillRun(): void
@@ -193,7 +185,7 @@ final class SchedulerTest extends TestCase
         self::assertSame(1, $this->task->runs);
 
         $state = json_decode((string) file_get_contents($this->stateFile), true);
-        self::assertEqualsWithDelta(Carbon::now()->getTimestamp(), $state[FailingTask::class], 2, 'its interval counts from the attempt, so it is not retried every tick');
+        self::assertSame(Carbon::now()->getTimestamp(), $state[FailingTask::class], 'its interval counts from the attempt, so it is not retried every tick');
     }
 
     public function testAShopsTaskRunsInEveryShopAndTheServersTaskAcrossThemOnce(): void
@@ -254,10 +246,10 @@ final class SchedulerTest extends TestCase
         $scheduler->run();
 
         // Four turns — the timed task in each of three shops, then the counting one — and a turn that is over at once
-        // leaves its time to those after it: 45/4, then 45/3, then 45/2.
+        // leaves its time to those after it: 45/4, then 45/3, then 45/2 — in real seconds, a slow machine's own taken off.
         self::assertCount(3, $timed->given);
         foreach ([11.25, 15.0, 22.5] as $turn => $seconds) {
-            self::assertEqualsWithDelta($seconds, $timed->given[$turn], 0.5, 'each gets what is left over the turns still to come');
+            self::assertEqualsWithDelta($seconds, $timed->given[$turn], 1.5, 'each gets what is left over the turns still to come');
         }
         self::assertEqualsWithDelta(Budget::OUTSIDE_A_RUN, $this->budget->seconds(), 0.5, 'outside a run, work gets a turn\'s time of its own');
     }
@@ -314,14 +306,17 @@ final class SchedulerTest extends TestCase
 
         $intervals->broken = true;
         self::assertSame(5 * 60, $scheduler->interval(CountingTask::class), 'unreadable: the work goes on at its default');
-        self::assertTrue($this->log->hasWarningThatContains('runs at its default'));
+        self::assertTrue($this->log->hasWarningThatContains('run at their defaults'));
         self::assertSame(0, $scheduler->start(CountingTask::class), 'and from its default start');
-        self::assertTrue($this->log->hasWarningThatContains('runs from its default'));
+        self::assertCount(1, $this->log->getRecords(), 'said once: a database that is down is not asked again for every task');
+
+        $intervals->broken = false;
+        $scheduler->run();
+        self::assertSame(30 * 60, $scheduler->interval(CountingTask::class), 'asked again from the next run on');
     }
 
     public function testATaskRunsOnItsGridFromItsStartAndALateRunMovesNothing(): void
     {
-        LocalTime::use('Asia/Tehran');
         $scheduler = $this->scheduler()->everyMinutes(10, CountingTask::class, at: '00:03');
         $this->tehran('2026-11-26 23:55');
         $scheduler->run();
@@ -340,7 +335,6 @@ final class SchedulerTest extends TestCase
 
     public function testADailyTaskRunsAtItsStartOnceADay(): void
     {
-        LocalTime::use('Asia/Tehran');
         $scheduler = $this->scheduler()->everyMinutes(24 * 60, CountingTask::class);
         $this->tehran('2026-11-26 00:00:20');
         $scheduler->run();
@@ -389,7 +383,6 @@ final class SchedulerTest extends TestCase
 
     public function testTheNextRunCrossesMidnightOnItsGridAndAWeeklyOneWaitsForSaturday(): void
     {
-        LocalTime::use('Asia/Tehran');
         $scheduler = $this->scheduler()->everyMinutes(25, CountingTask::class, at: '00:03');
         $this->tehran('2026-11-26 23:48');
         self::assertSame([CountingTask::class], $scheduler->run());
@@ -494,7 +487,7 @@ final class SchedulerTest extends TestCase
         self::assertCount(0, $scheduler->lastRuns(), 'nothing ran yet');
         $scheduler->run();
         self::assertSame([CountingTask::class, FailingTask::class], array_keys($scheduler->lastRuns()), 'a task that failed ran too: its time was written first');
-        self::assertEqualsWithDelta(Carbon::now()->getTimestamp(), $scheduler->lastRuns()[CountingTask::class]->getTimestamp(), 2);
+        self::assertSame(Carbon::now()->getTimestamp(), $scheduler->lastRuns()[CountingTask::class]->getTimestamp());
     }
 
     private function scheduler(): Scheduler

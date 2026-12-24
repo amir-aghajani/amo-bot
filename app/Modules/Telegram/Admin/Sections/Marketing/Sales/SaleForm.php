@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Sales;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
-use App\Modules\Telegram\Admin\Sections\Marketing\Form\Moment;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\Step;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Moment;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Validation;
 
 /**
  * «➕ افزودن فروش ویژه» / «✏️ ویرایش» (the panel's SaleForm): the name customers see, its percent off, the kinds of order
@@ -42,12 +44,12 @@ final class SaleForm extends FormScreen
     {
         return [
             Step::text('name', 'نام', 'همان چیزی که مشتری کنار قیمت می‌بیند.')->asks('اسم این فروش ویژه چه باشد؟')->example('فروش ویژه نوروز'),
-            Step::percent('percent', 'درصد تخفیف')->asks('چند درصد از قیمت کم شود؟')->range(1, 100)->quick('۱۰٪', 10)->quick('۲۰٪', 20)->quick('۳۰٪', 30)->quick('۵۰٪', 50),
-            Step::multi('order_types', 'برای چه سفارش‌هایی', Marketing::KINDS, 'شارژ کیف پول و خرید حجم نمایندگی هیچ‌وقت تخفیف نمی‌گیرند.')->asks('برای چه سفارش‌هایی باشد؟')->all(Marketing::EVERY_KIND),
+            Step::percent('percent', 'درصد تخفیف')->asks('چند درصد از قیمت کم شود؟')->range(Validation::PERCENT_MIN, Validation::PERCENT_MAX)->quick('۱۰٪', 10)->quick('۲۰٪', 20)->quick('۳۰٪', 30)->quick('۵۰٪', 50),
+            Step::multi('order_types', 'برای چه سفارش‌هایی', Marketing::orderKinds(), 'شارژ کیف پول و خرید حجم نمایندگی هیچ‌وقت تخفیف نمی‌گیرند.')->asks('برای چه سفارش‌هایی باشد؟')->all(Marketing::EVERY_KIND),
             Step::multi('plans', 'پلن‌ها', static fn(): array => Marketing::planReach($admin), 'هر ' . Icons::CATEGORIES . ' دسته یعنی همه پلن‌های آن، حتی پلنی که بعدا به آن اضافه شود. برای تمدید و حجم، زمان و کاربر اضافه، پلن سرویس حساب می‌شود.')
                 ->asks('روی کدام دسته‌ها و پلن‌ها باشد؟')->all('همه پلن‌ها')->refusesNone(Marketing::REACH_NONE)->as('plan_ids', 'category_ids'),
-            Step::moment('starts_at', 'شروع', 0, Moment::HINT)->asks('از کی شروع شود؟')->optional('از همین حالا'),
-            Step::moment('ends_at', 'پایان', 23, Moment::HINT)->asks('تا کی بماند؟')->optional('بدون پایان')
+            Step::moment('starts_at', 'شروع', 0, Moment::hint(0))->asks('از کی شروع شود؟')->optional('از همین حالا'),
+            Step::moment('ends_at', 'پایان', 23, Moment::hint(23))->asks('تا کی بماند؟')->optional('بدون پایان')
                 ->quick('۲۴ ساعت دیگر', Moment::inDays(1))->quick('۷ روز دیگر', Moment::inDays(7))->quick('۳۰ روز دیگر', Moment::inDays(30)),
             Step::active('enabled', 'فروش ویژه غیرفعال روی قیمتی اثر ندارد.')->later(),
         ];
@@ -55,7 +57,7 @@ final class SaleForm extends FormScreen
 
     protected function blank(Admin $admin): array
     {
-        return ['name' => '', 'percent' => null, 'order_types' => null, 'plans' => null, 'starts_at' => null, 'ends_at' => null, 'enabled' => true];
+        return ['name' => '', 'percent' => null, 'order_types' => null, 'plans' => null, 'starts_at' => null, 'ends_at' => null, 'enabled' => true, 'nonce' => bin2hex(random_bytes(8))];
     }
 
     protected function row(Admin $admin, int $id): ?array
@@ -105,9 +107,10 @@ final class SaleForm extends FormScreen
         return Marketing::reachDraft($draft);
     }
 
+    /** A new one is made once, under the key its draft keeps for these very values. */
     protected function store(Admin $admin, int $id, array $body): array
     {
-        $answer = $id === 0 ? $admin->api->post('/sales', $body) : $admin->api->put("/sales/{$id}", $body);
+        $answer = $id === 0 ? $admin->api->post('/sales', $body, Customer::onceKey($this->draft($admin), $body)) : $admin->api->put("/sales/{$id}", $body);
 
         return Json::part($answer, 'sale');
     }

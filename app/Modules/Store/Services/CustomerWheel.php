@@ -13,18 +13,25 @@ use App\Modules\Rewards\Exceptions\WheelRefusedException;
 use App\Modules\Rewards\Models\WheelPrize;
 use App\Modules\Rewards\Services\LuckyWheel;
 use App\Modules\Rewards\Services\WheelSettings;
+use App\Modules\Settings\Services\PriceDisplay;
+use App\Modules\Store\Exceptions\SpinRepricedException;
 use App\Modules\Telegram\Messages;
 use App\Modules\Users\Models\User;
+use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\PriceSurface;
+use App\Support\Unit;
+use App\Support\Validation;
 
 /**
  * The lucky wheel («گردونه شانس») on the website and in the mini app, as the bot's «🎡 گردونه شانس» spins it
  * (Rewards\Services\LuckyWheel): the wheel as the customer finds it, and a spin — where it landed, for the screen's
- * animation, and what came of it in the bot's words. The screen shows the prize, so nothing is sent in Telegram (a plan's
- * service is among their services once delivered). A spin refused before anything was spent is a 422 on `status` — and
- * so is one the bot would hold back first (CustomerGates: a Telegram account, their number while the shop asks it
- * before everything — a spin is none of the moments it may ask it at instead —, the shop's channels).
+ * animation, and what came of it in the bot's words, its amounts in the shop's web price style (PriceDisplay). The
+ * screen shows the prize, so nothing is sent in Telegram (a plan's service is among their services once delivered). A
+ * spin refused before anything was spent is a 422 on `status` — and so is one the bot would hold back first
+ * (CustomerGates: a Telegram account, their number while the shop asks it before everything — a spin is none of the
+ * moments it may ask it at instead —, the shop's channels).
  */
 final class CustomerWheel
 {
@@ -32,6 +39,7 @@ final class CustomerWheel
         private readonly LuckyWheel $wheel,
         private readonly WheelSettings $settings,
         private readonly CustomerGates $gates,
+        private readonly PriceDisplay $prices,
     ) {}
 
     /**
@@ -62,20 +70,29 @@ final class CustomerWheel
      * found among them by its id; should support change them in that very moment, they are answered as the spin drew
      * them, each kind by its label.
      *
-     * @return array{slices: list<array{label: string, kind: string}>, landed: int, given: bool, words: string, failure: string|null, refunded: bool, next_spin_at: string|null, balance: string}
+     * @param array<string, mixed> $input `expected_cost`: the cost the page showed, held to when sent
+     * @return array{slices: list<array{label: string, kind: string}>, landed: int, given: bool, unsure: bool, words: string, failure: string|null, refunded: bool, next_spin_at: string|null, balance: string}
      * @throws ValidationException 422 on `status`: nothing spent — the bot's gates, switched off, buyers only, too soon, no
-     *                             slice can reach them, a wallet short of its cost
+     *                             slice can reach them, a wallet short of its cost; on `expected_cost`: no whole Toman
+     * @throws SpinRepricedException 409 on `expected_cost`: another cost now
      */
-    public function spin(User $customer): array
+    public function spin(User $customer, array $input = []): array
     {
+        $shown = self::shownCost($input);
         $held = $this->gates->refusal($customer);
         if ($held !== null) {
             throw ValidationException::on('status', $held);
         }
         try {
             $prizes = $this->wheel->state($customer)->prizes;
-            $spun = $this->wheel->spin($customer, tell: false);
+            $spun = $this->wheel->spin($customer, tell: false, shown: $shown);
         } catch (WheelRefusedException $e) {
+            if ($e->reason === WheelRefusal::Repriced) {
+                $cost = $this->settings->cost();
+
+                throw new SpinRepricedException($cost > 0 ? $this->prices->style(PriceSurface::Web)->format($cost) : null);
+            }
+
             throw $this->refused($e);
         }
 
@@ -95,6 +112,7 @@ final class CustomerWheel
             'slices' => $slices,
             'landed' => $landed,
             'given' => $spun->given !== null && $spun->given->reward->kind !== RewardKind::Nothing,
+            'unsure' => $spun->unsure(),
             'words' => $this->words($customer, $spun),
             'failure' => $spun->failure,
             'refunded' => $spun->refunded,
@@ -116,6 +134,9 @@ final class CustomerWheel
     private function words(User $customer, Spun $spun): string
     {
         $label = $spun->spin->label;
+        if ($spun->unsure()) {
+            return "گردونه روی «{$label}» ایستاد، ولی {$spun->failure}";
+        }
         if ($spun->given === null) {
             return "گردونه روی «{$label}» ایستاد، ولی جایزه الان داده نشد: {$spun->failure}"
                 . ($spun->refunded ? ' هزینه چرخش به کیف پول شما برگشت.' : '')
@@ -124,16 +145,33 @@ final class CustomerWheel
 
         $reward = $spun->given->reward;
         $plan = (string) $reward->plan?->name;
+        $style = $this->prices->style(PriceSurface::Web);
         $given = match ($reward->kind) {
             RewardKind::Nothing => null,
-            RewardKind::Wallet => Money::format($reward->amount ?? '0') . ' به کیف پول شما اضافه شد؛ موجودی: ' . Messages::balance($customer->balance()) . '.',
-            RewardKind::Traffic, RewardKind::Days => $reward->words() . ' به سرویس ' . (string) $spun->given->subscription?->shownAs() . ' اضافه شد.',
+            RewardKind::Wallet => $style->format($reward->amount ?? '0') . ' به کیف پول شما اضافه شد؛ موجودی: ' . Messages::balance($customer->balance(), $style) . '.',
+            RewardKind::Traffic, RewardKind::Days => $reward->words($style) . ' به سرویس ' . (string) $spun->given->subscription?->shownAs() . ' اضافه شد.',
             RewardKind::Plan => $spun->given->order?->status === OrderStatus::Fulfilled
                 ? "سرویس «{$plan}» برای شما ساخته شد و در سرویس‌های شماست."
                 : "سرویس «{$plan}» (سفارش \u{200E}#{$spun->given->order?->id}) برای شما ثبت شد و به‌زودی تحویل داده می‌شود.",
         };
 
-        return $given === null ? 'پوچ! این بار جایزه‌ای نبود؛ دفعه بعد شانس با شماست.' : "بردی: {$label}. {$given}";
+        return $given === null ? 'پوچ! این بار جایزه‌ای نبود؛ دفعه بعد شانس با شماست.' : "بردید: {$label}. {$given}";
+    }
+
+    /**
+     * The cost the page showed (`expected_cost`, read as the API's amounts are); null when it says none.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException 422 on `expected_cost`: no whole Toman
+     */
+    private static function shownCost(array $input): ?int
+    {
+        $sent = $input['expected_cost'] ?? null;
+        if ($sent === null || (is_string($sent) && trim($sent) === '')) {
+            return null;
+        }
+
+        return Input::amountOf($sent, Unit::Toman) ?? throw ValidationException::on('expected_cost', Validation::notWholeToman('هزینه نمایش‌داده‌شده (expected_cost)'));
     }
 
     /** A spin refused before anything was spent, in the bot's words: a 422 on `status`. */
@@ -152,7 +190,8 @@ final class CustomerWheel
     private function short(string $balance): string
     {
         $cost = $this->settings->cost();
+        $style = $this->prices->style(PriceSurface::Web);
 
-        return 'موجودی کیف پول برای چرخش کافی نیست: هزینه هر چرخش ' . Money::format($cost) . ' است و ' . Money::format(Money::subtract($cost, $balance)) . ' کم دارید.';
+        return 'موجودی کیف پول برای چرخش کافی نیست: هزینه هر چرخش ' . $style->format($cost) . ' است و ' . $style->format(Money::subtract($cost, $balance)) . ' کم دارید.';
     }
 }

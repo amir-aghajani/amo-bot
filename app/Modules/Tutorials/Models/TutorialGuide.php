@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tutorials\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -36,6 +37,7 @@ use Illuminate\Support\Carbon;
 class TutorialGuide extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'tutorial_guides';
 
@@ -58,6 +60,12 @@ class TutorialGuide extends Model
     public static function active(): Builder
     {
         return static::query()->where('is_active', true)->oldest('sort')->oldest('id');
+    }
+
+    /** The place a new guide of the platform takes: after its others. */
+    public static function nextSort(int $platformId): int
+    {
+        return (int) static::query()->where('platform_id', $platformId)->max('sort') + 1;
     }
 
     /** @return BelongsTo<TutorialPlatform, $this> */

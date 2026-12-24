@@ -7,10 +7,12 @@ namespace App\Core\Forms\Fields;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\FieldType;
 use App\Support\Input;
+use App\Support\Text as Characters;
 use App\Support\Validation;
 
 /**
- * A line of text, trimmed — or a file's path, or a few lines (`type`): at most `max` characters, required or not, never
+ * A line of text, trimmed — or a file's path, or a few lines (`type`): at most `max` characters, required (it must then
+ * show something: Support\Text::blank()) or not, never
  * a control character (a line or a path: no line break either; a few lines keep their breaks and tabs), and — when it
  * has a `pattern` — of that shape (`mismatch` says which). `normalize` tidies what was typed before it is checked (a
  * leading "@" off a username).
@@ -63,7 +65,7 @@ final class Text extends Field
             $value = ($this->normalize)($value);
         }
 
-        if ($value === '' && $this->required) {
+        if ($this->required && Characters::blank($value)) {
             throw new FieldRefused("{$this->label} را وارد کنید.");
         }
         if ($value === '') {

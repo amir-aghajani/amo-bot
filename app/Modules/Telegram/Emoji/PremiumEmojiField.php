@@ -39,7 +39,7 @@ final class PremiumEmojiField extends Field
     public function read(array $input, mixed $kept): string
     {
         $id = Input::text($input, $this->name);
-        if ($id !== '' && preg_match('/^\d{1,20}$/D', $id) !== 1) {
+        if ($id !== '' && !PremiumText::isId($id)) {
             throw new FieldRefused(PremiumText::ID_REFUSED);
         }
 
@@ -48,7 +48,7 @@ final class PremiumEmojiField extends Field
 
     public function cast(mixed $kept): string
     {
-        return is_string($kept) && preg_match('/^\d{1,20}$/D', $kept) === 1 ? $kept : $this->default;
+        return PremiumText::isId($kept) ? $kept : $this->default;
     }
 
     public function conflict(array $values): ?string

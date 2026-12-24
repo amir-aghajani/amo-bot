@@ -45,6 +45,10 @@ final class SendBackupsTask implements Task
     /** The main shop's setting of when each shop's backup was last begun, by shop id (a unix time; 0: never). */
     public const BEGUN = 'backups.begun';
 
+    /** What the panel says of a backup that could not be made: the owner's to mend — an agent has no way to the host. */
+    private const NOT_MADE = 'فایل پشتیبان ساخته نشد. فضای خالی هاست و اجازه نوشتن در پوشه storage را بررسی کنید؛ علت دقیق در لاگ نوشته شده است.';
+    private const NOT_MADE_SHOP = 'فایل پشتیبان روی هاست ساخته نشد؛ به مالک فروشگاه خبر دهید.';
+
     public function __construct(
         private readonly Backups $backups,
         private readonly ReportSettings $reports,
@@ -60,9 +64,14 @@ final class SendBackupsTask implements Task
 
     public function run(): void
     {
-        $this->backups->prune();
-        if (CurrentBot::isMain()) {
-            $this->backups->tidyTutorials();
+        try {
+            $this->backups->prune();
+            if (CurrentBot::isMain()) {
+                $this->backups->tidyTutorials();
+            }
+        } catch (\Throwable $e) {
+            // A folder that cannot be made or read keeps the backup from being made too, and is said there.
+            $this->logger->warning('The backups\' folder could not be tidied: {message}', ['message' => $e->getMessage()]);
         }
         $shop = CurrentBot::id();
         $chatId = $this->group->sendingTo();
@@ -80,7 +89,14 @@ final class SendBackupsTask implements Task
         $this->begin($shop, time());
 
         $scope = CurrentBot::isMain() ? BackupScope::installation() : BackupScope::shop($shop);
-        $made = $this->backups->make($scope);
+        try {
+            $made = $this->backups->make($scope);
+        } catch (\Throwable $e) {
+            $this->logger->error('The backup could not be made: {message}', ['message' => $e->getMessage(), 'exception' => $e]);
+            $this->settings->set(Backups::LAST_SENT, ['at' => now()->toIso8601String(), 'problem' => $scope->isShop() ? self::NOT_MADE_SHOP : self::NOT_MADE]);
+
+            return;
+        }
         $file = null;
         try {
             $thread = $this->topics->threadFor(Topic::Backups);

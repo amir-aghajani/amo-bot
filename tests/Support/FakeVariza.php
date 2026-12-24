@@ -71,7 +71,7 @@ final class FakeVariza
             'amount' => $amount,
             'title' => $body['title'] ?? null,
             'return_url' => $body['return_url'],
-            'expires_at' => gmdate('Y-m-d\TH:i:sP', time() + 30 * 60),
+            'expires_at' => gmdate('Y-m-d\TH:i:sP', now()->getTimestamp() + 30 * 60),
         ]);
     }
 
@@ -108,7 +108,7 @@ final class FakeVariza
             'amount' => $base + self::ABOVE,
             'base_amount' => $base,
             'status' => 'paid',
-            'sent_at' => gmdate('Y-m-d\TH:i:sP'),
+            'sent_at' => gmdate('Y-m-d\TH:i:sP', now()->getTimestamp()),
             'member_phone' => null,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 

@@ -115,7 +115,7 @@ final class Files
     public static function rewrite(string $path, \Closure $change): string
     {
         $made = !is_file($path);
-        $handle = @fopen($path, 'c+');
+        $handle = self::openToRewrite($path);
         if ($handle === false) {
             throw new \RuntimeException("Cannot open {$path}.");
         }
@@ -135,6 +135,22 @@ final class Files
             flock($handle, LOCK_UN);
             fclose($handle);
         }
+    }
+
+    /**
+     * The file open to be rewritten, made when it is missing. Windows refuses one another process has just deleted until
+     * all who have it open close it: tried again there for a moment.
+     *
+     * @return resource|false
+     */
+    private static function openToRewrite(string $path): mixed
+    {
+        $tries = PHP_OS_FAMILY === 'Windows' ? 20 : 1;
+        while (($handle = @fopen($path, 'c+')) === false && --$tries > 0) {
+            usleep(2000);
+        }
+
+        return $handle;
     }
 
     /** What the file holds; null when it is not there (or may not be read). */
@@ -177,6 +193,31 @@ final class Files
         }
 
         return $value === false ? null : $value;
+    }
+
+    /**
+     * The files in the folder whose names start with `$prefix` and end in `$suffix`, as paths, by name; with `$folders`
+     * its sub-folders too. None for a folder that is not there or may not be read. The folder is read, never matched:
+     * glob() takes a `[1]` in the path a shop is installed under for a pattern, and finds nothing without a word. Hidden
+     * names (.htaccess) are left out, and so is a link to a folder: a caller that deletes would reach what is kept
+     * elsewhere.
+     *
+     * @return list<string>
+     */
+    public static function in(string $folder, string $suffix = '', string $prefix = '', bool $folders = false): array
+    {
+        $found = [];
+        foreach (is_dir($folder) ? @scandir($folder) ?: [] : [] as $name) {
+            if (str_starts_with($name, '.') || !str_starts_with($name, $prefix) || !str_ends_with($name, $suffix)) {
+                continue;
+            }
+            $path = $folder . '/' . $name;
+            if (is_file($path) || ($folders && is_dir($path) && !is_link($path))) {
+                $found[] = $path;
+            }
+        }
+
+        return $found;
     }
 
     /** When the file was last written (unix seconds); null when it is not there. */

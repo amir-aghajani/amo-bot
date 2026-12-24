@@ -26,6 +26,10 @@ use App\Modules\Users\Services\WalletService;
 use App\Modules\Users\Services\WalletTransfers;
 use App\Modules\Users\Services\WalletTransferSettings;
 use App\Support\LocalTime;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceCurrency;
+use App\Support\Prices\PriceStyle;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 
@@ -179,6 +183,24 @@ final class WalletTransfersTest extends DatabaseTestCase
         self::assertSame(0, WalletTransfer::query()->count());
     }
 
+    public function testARefusalSaysItsAmountsInThePriceStyleOfTheCustomerItAnswers(): void
+    {
+        $this->walletTransfersOn(['wallet_transfer_max' => 80_000, 'wallet_transfer_daily' => 50_000]);
+        $refused = fn(\Closure $work): array => CustomerPriceStyle::run(new PriceStyle(PriceCurrency::Toman, 3, 'ت'), fn(): array => $this->refusedWith($work));
+
+        self::assertSame(['amount' => ['کمترین مبلغ انتقال ۱۰ ت است.']], $refused(fn() => $this->transfers()->transfer($this->ali, $this->sara, 9_999)));
+        self::assertSame(['amount' => ['بیشترین مبلغ هر انتقال ۸۰ ت است.']], $refused(fn() => $this->transfers()->transfer($this->ali, $this->sara, 80_001)));
+        self::assertSame(['amount' => ['سقف انتقال روزانه ۵۰ ت است و امروز تا ۵۰ ت دیگر می‌توانید منتقل کنید.']], $refused(fn() => $this->transfers()->transfer($this->ali, $this->sara, 60_000)));
+        $this->wallet($this->ali, '20000');
+        self::assertSame(['amount' => ['موجودی کیف پول شما (۲۰ ت) برای این انتقال کافی نیست.']], $refused(fn() => $this->transfers()->transfer($this->ali, $this->sara, 30_000)));
+        $this->wallet($this->ali, '5000');
+        self::assertSame(['amount' => ['برای انتقال، دست‌کم ۱۰ ت موجودی در کیف پول لازم است.']], $refused(fn() => $this->transfers()->check($this->ali)));
+        $this->wallet($this->ali, '-20000');
+        self::assertSame(['amount' => ['کیف پول شما ۲۰ ت بدهی دارد؛ تا بدهی صاف نشود، چیزی منتقل نمی‌شود.']], $refused(fn() => $this->transfers()->recipient($this->ali, (string) self::SARA)));
+
+        self::assertSame(['amount' => ['کیف پول شما ۲۰٬۰۰۰ تومان بدهی دارد؛ تا بدهی صاف نشود، چیزی منتقل نمی‌شود.']], $this->refusedWith(fn() => $this->transfers()->check($this->ali)), 'answering no customer: full Toman');
+    }
+
     public function testEachRecipientRefusalIsUnderTelegramId(): void
     {
         $this->walletTransfersOn();
@@ -238,31 +260,27 @@ final class WalletTransfersTest extends DatabaseTestCase
     public function testTheDailyCapCountsTheShopsDayAndOpensAgainAtItsMidnight(): void
     {
         LocalTime::use('Asia/Tehran');
-        try {
-            $this->walletTransfersOn(['wallet_transfer_daily' => 100_000]);
-            $this->wallet($this->ali, '500000');
-            Carbon::setTestNow('2026-10-13 21:00:00'); // 00:30 on the 14th in Tehran
-            $this->transfers()->transfer($this->ali, $this->sara, 20_000);
-            Carbon::setTestNow('2026-10-14 20:00:00'); // 23:30 on the 14th in Tehran: the same day
-            $this->transfers()->transfer($this->ali, $this->sara, 40_000);
+        $this->walletTransfersOn(['wallet_transfer_daily' => 100_000]);
+        $this->wallet($this->ali, '500000');
+        Carbon::setTestNow('2026-10-13 21:00:00'); // 00:30 on the 14th in Tehran
+        $this->transfers()->transfer($this->ali, $this->sara, 20_000);
+        Carbon::setTestNow('2026-10-14 20:00:00'); // 23:30 on the 14th in Tehran: the same day
+        $this->transfers()->transfer($this->ali, $this->sara, 40_000);
 
-            self::assertSame('40000.00', $this->transfers()->leftToday($this->ali));
-            $over = 'سقف انتقال روزانه ۱۰۰٬۰۰۰ تومان است و امروز تا ۴۰٬۰۰۰ تومان دیگر می‌توانید منتقل کنید.';
-            self::assertSame(['amount' => [$over]], $this->refusedWith(fn() => $this->transfers()->transfer($this->ali, $this->sara, 50_000)));
-            $this->transfers()->transfer($this->ali, $this->sara, 40_000);
+        self::assertSame('40000.00', $this->transfers()->leftToday($this->ali));
+        $over = 'سقف انتقال روزانه ۱۰۰٬۰۰۰ تومان است و امروز تا ۴۰٬۰۰۰ تومان دیگر می‌توانید منتقل کنید.';
+        self::assertSame(['amount' => [$over]], $this->refusedWith(fn() => $this->transfers()->transfer($this->ali, $this->sara, 50_000)));
+        $this->transfers()->transfer($this->ali, $this->sara, 40_000);
 
-            $spent = 'سقف انتقال روزانه شما (۱۰۰٬۰۰۰ تومان) امروز پر شده است؛ فردا دوباره امتحان کنید.';
-            self::assertSame(['amount' => [$spent]], $this->refusedWith(fn() => $this->transfers()->transfer($this->ali, $this->sara, 10_000)));
-            self::assertSame(['amount' => [$spent]], $this->refusedWith(fn() => $this->transfers()->check($this->ali)), 'the bot says so at its first step');
-            self::assertSame('0.00', $this->transfers()->most($this->ali));
+        $spent = 'سقف انتقال روزانه شما (۱۰۰٬۰۰۰ تومان) امروز پر شده است؛ فردا دوباره امتحان کنید.';
+        self::assertSame(['amount' => [$spent]], $this->refusedWith(fn() => $this->transfers()->transfer($this->ali, $this->sara, 10_000)));
+        self::assertSame(['amount' => [$spent]], $this->refusedWith(fn() => $this->transfers()->check($this->ali)), 'the bot says so at its first step');
+        self::assertSame('0.00', $this->transfers()->most($this->ali));
 
-            Carbon::setTestNow('2026-10-14 20:31:00'); // 00:01 on the 15th in Tehran, still the 14th in UTC
-            self::assertSame('100000.00', $this->transfers()->leftToday($this->ali));
-            $this->transfers()->transfer($this->ali, $this->sara, 100_000);
-            self::assertSame('200000.00', $this->sara->balance());
-        } finally {
-            LocalTime::use('UTC');
-        }
+        Carbon::setTestNow('2026-10-14 20:31:00'); // 00:01 on the 15th in Tehran, still the 14th in UTC
+        self::assertSame('100000.00', $this->transfers()->leftToday($this->ali));
+        $this->transfers()->transfer($this->ali, $this->sara, 100_000);
+        self::assertSame('200000.00', $this->sara->balance());
     }
 
     public function testWithoutACapOnlyTheBalanceAndTheShopsMostLimitADay(): void
@@ -364,6 +382,26 @@ final class WalletTransfersTest extends DatabaseTestCase
         self::assertSame($made?->id, $answer->id);
         self::assertSame(['70000.00', '30000.00'], [$this->ali->balance(), $this->sara->balance()], 'moved once, by the request that got there first');
         self::assertSame([], $this->telegram()->sentTo(self::SARA), 'told by that one, not this');
+    }
+
+    /** Its answer lost, the request is sent again as the first one is still being made: what that one took must not refuse it. */
+    public function testAKeyCommittedAsItsRepeatIsJudgedIsAnsweredByItsTransfer(): void
+    {
+        $this->walletTransfersOn();
+        $first = null;
+
+        // The key's own lookup finds nothing; the first request then commits, with all the sender had.
+        $again = $this->whileListening(QueryExecuted::class, function (QueryExecuted $query) use (&$first): void {
+            if ($first === null && str_contains($query->sql, 'request_key') && str_starts_with($query->sql, 'select')) {
+                $first = false;
+                $first = $this->transfers()->transfer($this->ali, $this->sara, '100000', 'key-1');
+            }
+        }, fn() => $this->transfers()->transferById($this->ali, (string) self::SARA, '100000', 'key-1'));
+
+        self::assertInstanceOf(WalletTransfer::class, $first);
+        self::assertSame($first->id, $again->id);
+        self::assertSame(1, WalletTransfer::query()->count());
+        self::assertSame(['0.00', '100000.00'], [$this->ali->balance(), $this->sara->balance()]);
     }
 
     public function testACustomerLooksUpTenIdsInTenMinutesServicesAndMoneyTogether(): void

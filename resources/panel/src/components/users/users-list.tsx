@@ -10,6 +10,7 @@ import { Dash, ListView, PhoneFacts, RowMenu, SortableHead } from '@/components/
 import { EditorModal, useEditor } from '@/components/row-editor'
 import { SearchBox } from '@/components/search-box'
 import { useSectionShown } from '@/components/sectioned-page'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -23,7 +24,8 @@ import { GROUP_WRITES, useGroupAdded } from '@/components/users/new-group'
 import { WalletModal } from '@/components/users/wallet-modal'
 import { api } from '@/lib/api'
 import type { CustomerGroupRow, LoyaltyTiersResponse, UserRole, UserRow, UserSort, UsersResponse, UserStatus } from '@/lib/api-types'
-import { appConfig, MAIN_SHOP } from '@/lib/config'
+import { useMainShop } from '@/lib/auth'
+import { idLabel } from '@/lib/direction'
 import { formatNumber, timeAgo } from '@/lib/format'
 import { customerGroupsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
@@ -97,15 +99,16 @@ export function UsersList() {
   // A group deleted while the list was narrowed to it (in the groups' section, or since the address was kept) still
   // narrows it: its pill stays, under a name that says so, rather than reading «همه» — or going — over a narrowed list.
   const groupOptions = (groups.data?.groups ?? []).map((row) => ({ value: String(row.id), label: row.name }))
-  if (inGroup !== '' && !groupOptions.some((option) => option.value === inGroup)) groupOptions.push({ value: inGroup, label: 'گروه حذف‌شده' })
+  // The same while the groups are unread, or could not be: the filter is there to clear, under its number.
+  if (inGroup !== '' && !groupOptions.some((option) => option.value === inGroup)) groupOptions.push({ value: inGroup, label: groups.data ? 'گروه حذف‌شده' : idLabel(Number(inGroup)) })
   // The tiers lowest threshold first, then those on none; a tier deleted while picked stays as its group's pill does. A
   // shop with no tier has no pill, unless its list is narrowed by one.
   const tierOptions = (tiers.data?.tiers ?? []).map((tier) => ({ value: String(tier.id), label: tier.name }))
-  if (onTier !== '' && onTier !== NO_TIER && !tierOptions.some((option) => option.value === onTier)) tierOptions.push({ value: onTier, label: 'سطح حذف‌شده' })
+  if (onTier !== '' && onTier !== NO_TIER && !tierOptions.some((option) => option.value === onTier)) tierOptions.push({ value: onTier, label: tiers.data ? 'سطح حذف‌شده' : idLabel(Number(onTier)) })
   // The tiers' column: in a shop with tiers, or a list narrowed by one — the tiers not read, while a row is on one.
   const tierColumn = onTier !== '' || (tiers.data ? tiers.data.tiers.length > 0 : list.rows.some((user) => user.loyalty !== null))
   // Who goes without the perks, a tier among them, while «همکارها فقط با قیمت همکاری بخرند» is on: an agent's shop has no agents.
-  const withheld = appConfig.shop === MAIN_SHOP ? 'نماینده‌ها و کاربرهای گروه‌های «همکار»' : 'کاربرهای گروه‌های «همکار»'
+  const withheld = useMainShop() ? 'نماینده‌ها و کاربرهای گروه‌های «همکار»' : 'کاربرهای گروه‌های «همکار»'
 
   return (
     <>
@@ -120,14 +123,12 @@ export function UsersList() {
         />
         {/* The pill and «گروه تازه» wrap as one; the button shows with no group yet too, the pill coming with the first. */}
         <span className="flex items-center gap-1">
-          {groups.data && groupOptions.length > 0 && (
-            <FilterSelect label="گروه" value={inGroup} options={[{ value: '', label: 'همه' }, ...groupOptions]} onChange={(value) => list.setParam('group', value)} />
-          )}
+          {groupOptions.length > 0 && <FilterSelect label="گروه" value={inGroup} options={[{ value: '', label: 'همه' }, ...groupOptions]} onChange={(value) => list.setParam('group', value)} />}
           <Button variant="ghost" size="sm" icon={Plus} onClick={adding.create}>
             گروه تازه
           </Button>
         </span>
-        {tiers.data && (tierOptions.length > 0 || onTier !== '') && (
+        {(tierOptions.length > 0 || onTier !== '') && (
           <FilterSelect
             label="سطح وفاداری"
             value={onTier}
@@ -149,7 +150,7 @@ export function UsersList() {
             title="هنوز کاربری ثبت نشده است"
             description={
               <>
-                اولین کسی که به ربات <bdi dir="ltr">/start</bdi> بزند یا در وب‌سایت ثبت‌نام کند این‌جا ظاهر می‌شود.
+                اولین کسی که به ربات <bdi dir="ltr">/start</bdi> بزند یا در وب‌سایت ثبت‌نام کند اینجا ظاهر می‌شود.
               </>
             }
           />
@@ -201,9 +202,7 @@ export function UsersList() {
               <SortableHead list={list} by="joined" className="hidden xl:table-cell">
                 عضویت
               </SortableHead>
-              <TableHead className="w-10">
-                <span className="sr-only">عملیات</span>
-              </TableHead>
+              <ActionsHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -211,7 +210,7 @@ export function UsersList() {
               <TableRow key={user.id} className={cn(user.status === 'banned' && 'text-muted-foreground')}>
                 <TableCell>
                   <UserIdentity user={user} avatar badge={user.role === 'admin' && <AdminMark />} to={userPage(user.id)} />
-                  <PhoneFacts className="ps-[2.625rem]">
+                  <PhoneFacts className="ps-10.5">
                     <StatusBadge status={USER_STATUS[user.status]} />
                   </PhoneFacts>
                 </TableCell>

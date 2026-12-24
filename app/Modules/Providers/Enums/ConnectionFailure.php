@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Enums;
 
 /**
- * Why a panel could not be reached, grouped by what the admin has to fix: its name, the port or firewall, the network
+ * Why a panel could not be reached, grouped by what the admin has to fix: an address that is none, its name, the port or firewall, the network
  * (or a timeout too short), its TLS certificate, or the SOCKS5 proxy it is reached through.
  */
 enum ConnectionFailure: string
 {
+    case Address = 'address';
     case Dns = 'dns';
     case Refused = 'refused';
     case Timeout = 'timeout';
@@ -45,10 +46,7 @@ enum ConnectionFailure: string
     public static function of(string $message, bool $proxied = false): self
     {
         if (preg_match('/cURL error (\d+)/', $message, $match) === 1) {
-            $code = (int) $match[1];
-            $connecting = in_array($code, [6, 7], true) || ($code === 28 && preg_match('/cURL error 28: (?:Connection timed out|Resolving timed out|Failed to connect)/', $message) === 1);
-
-            return $proxied && $connecting ? self::Proxy : (self::CURL[$code] ?? self::Other);
+            return $proxied && self::connecting($message) ? self::Proxy : (self::CURL[(int) $match[1]] ?? self::Other);
         }
 
         $lower = strtolower($message);
@@ -63,12 +61,18 @@ enum ConnectionFailure: string
         };
     }
 
+    /** Whether cURL gave up while still connecting — no name found, no connection, or a timeout before there was one —: nothing was sent. */
+    public static function connecting(string $message): bool
+    {
+        return preg_match('/cURL error (?:[67]:|28: (?:Connection timed out|Resolving timed out|Failed to connect))/', $message) === 1;
+    }
+
     /**
-     * Whether the request cannot have reached the panel: no address for its name, no connection, no TLS handshake, no
+     * Whether the request cannot have reached the panel: an address that is none, no address for its name, no connection, no TLS handshake, no
      * way through its proxy. A write that failed this way did not happen; one that timed out or was cut off may have.
      */
     public function beforeRequest(): bool
     {
-        return in_array($this, [self::Dns, self::Refused, self::Tls, self::Proxy], true);
+        return in_array($this, [self::Address, self::Dns, self::Refused, self::Tls, self::Proxy], true);
     }
 }

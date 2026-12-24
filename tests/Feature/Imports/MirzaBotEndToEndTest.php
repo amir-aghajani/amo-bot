@@ -4,23 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports;
 
-use App\Core\Security\Encrypter;
 use App\Modules\Catalog\Models\Plan;
-use App\Modules\Catalog\Models\PlanCategory;
-use App\Modules\Discounts\Models\DiscountCode;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\MethodSettings;
-use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
-use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Referrals\Services\ReferralSettings;
-use App\Modules\Rewards\Models\CashbackRule;
-use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Rewards\Services\LotterySettings;
 use App\Modules\Settings\Models\Setting;
 use App\Modules\Settings\Services\Settings;
@@ -40,6 +33,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\UploadedFile;
@@ -59,6 +53,7 @@ use Tests\Support\FakeTelegram;
  */
 final class MirzaBotEndToEndTest extends HttpTestCase
 {
+    use BroughtShop;
     use ImportSteps;
 
     private const FIXTURES = __DIR__ . '/../../Fixtures/imports/mirzabot';
@@ -116,11 +111,11 @@ final class MirzaBotEndToEndTest extends HttpTestCase
         'کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)' => 1,
         'کانفیگ‌های فروش دستی' => 1,
         'سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند' => 1,
-        'قیمت‌های حجم و زمان اضافه پنل‌ها که به قیمت فروشگاه نرسید (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)' => 4,
+        'قیمت‌های حجم و زمان اضافه پنل‌ها که قیمت فروشگاه نشد (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)' => 4,
         'تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)' => 2,
         'تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)' => 2,
         'تایید خودکار رسیدهای کارت به کارت بعد از ۴ دقیقه؛ اینجا خاموش می‌آید' => 1,
-        "درگاه \u{2068}NOWPayments\u{2069}؛ کلید \u{2068}IPN\u{2069} و نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش" => 1,
+        "درگاه \u{2068}NOWPayments\u{2069}؛ کلید \u{2068}IPN\u{2069} آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش" => 1,
         'کش‌بک تمدید مشتری‌های عادی (اینجا به نماینده‌هایی که کش‌بک کمتری داشتند هم می‌رسید)' => 1,
         'کش‌بک شارژ کیف پول (کش‌بک اینجا فقط برای خرید، تمدید و حجم و زمان اضافه است)' => 2,
         'تنظیمات روشن ربات قبلی که اینجا معادلی ندارند: پذیرش قوانین پیش از استفاده، خرید عمده، تسویه بدهی' => 3,
@@ -210,6 +205,8 @@ final class MirzaBotEndToEndTest extends HttpTestCase
     {
         parent::setUp();
 
+        // The day after the backup was made: what it holds that ends (a code on 2027-01-01) still runs.
+        Carbon::setTestNow('2026-11-15 10:00:00');
         $this->loginAsAdmin();
         // The shop's servers on MirzaBot's panels: Marzban with its admin's login, two 3x-ui, a PasarGuard and a Rebecca with a token.
         $this->germany = Server::query()->create(['name' => 'آلمان', 'driver' => 'marzban', 'base_url' => 'https://de.mirzashop.example.com:8000', 'username' => 'admin', 'password' => 'secret', 'is_active' => true, 'serves_subscriptions' => true]);
@@ -268,7 +265,7 @@ final class MirzaBotEndToEndTest extends HttpTestCase
     public function testAnOldMirzaBotsMysqldumpIsReadToTheSameShopWithItsOldLoginNamed(): void
     {
         $new = $this->read('backup_2026-11-14.sql', $this->backup('backup-php.sql'));
-        self::assertSame(204, $this->deleteJson("/api/admin/imports/{$new['id']}")->getStatusCode());
+        self::assertSame(200, $this->postJson("/api/admin/imports/{$new['id']}/cancel")->getStatusCode());
 
         $import = $this->read('mirzabot_2025-04-18.sql', $this->backup('backup-mysqldump.sql'));
 
@@ -348,6 +345,26 @@ final class MirzaBotEndToEndTest extends HttpTestCase
         self::assertSame([], $this->panelCalls, 'every service recognised by what it became; the one MirzaBot had found gone from its panel (disabledn), not found there the first time, remembered gone: no panel read again');
         self::assertSame(['created' => 0, 'linked' => 7, 'skipped' => 3], $again['counts']['services'], 'the reseller bot\'s two and the one still gone left');
         self::assertSame(1, array_column($again['problems']['by_reason'], 'count', 'reason')['ended'] ?? null, 'still gone, as MirzaBot still believes');
+    }
+
+    public function testWhatTheBackupSaysWrongOfAServiceGivesItNothingMore(): void
+    {
+        $done = $this->importAll(self::altered($this->backup('backup-php.sql'), [
+            // rz1: sold on a day of another calendar, at a price, a traffic and a term below zero.
+            "'آلمان-مرزبان','1730500000','یک ماهه ۵۰ گیگ','180000','50','30'" => "'آلمان-مرزبان','1405/08/10','یک ماهه ۵۰ گیگ','-180000','-50','-30'",
+            // sara_x1: under a name MirzaBot no longer sells, for a term that is no number — beside a product of its traffic without an end.
+            "'یک ماهه ۵۰ گیگ همکار','140000','50','30'" => "'یک ماهه ۵۰ گیگ همکار','140000','50','سی روز'",
+            "'450000','150','آلمان-مرزبان','90'" => "'450000','50','هلند-ثنایی','0'",
+            // rz_custom: a live service of no client name.
+            "'rz_custom','آلمان-مرزبان'" => "'','آلمان-مرزبان'",
+        ]));
+
+        $services = $this->shop()['services'];
+        self::assertSame([5012345671, 'آلمان', 'یک ماهه ۵۰ گیگ', false, 'گوشی خودم', 'https://de.mirzashop.example.com:8000/sub/cnoxMQ', 53687091200, '2030-01-01 00:00:00', false], $services['5012345671_rz1'], 'its traffic and end are its panel\'s, whatever MirzaBot kept');
+        self::assertSame([5012345672, 'هلند', null, false, null, 'https://nl.mirzashop.example.com:2096/sub/sarax1sub', 53687091200, '2030-02-01 00:00:00', true], $services['sara_x1'], 'no plan told by a term nobody can read, never the one without an end');
+        self::assertSame(['5012345671_rz1', 'sara_x1', 'mina_test', 'agent2_9', 'uk_sara', 'rz_tr'], array_keys($services));
+        self::assertSame([['l6s2a9', 'unreadable', null]], $this->servicesLeft($done['id']), 'the one nothing finds is named');
+        self::assertSame(['created' => 6, 'linked' => 0, 'skipped' => 4], $done['counts']['services'], 'with the reseller bot\'s two and the one gone from its panel: ten, as many as with every name there');
     }
 
     public function testEveryStepStoppingAFewRowsInGivesTheSameShop(): void
@@ -492,7 +509,7 @@ final class MirzaBotEndToEndTest extends HttpTestCase
         self::assertSame(0, Ticket::query()->where('status', TicketStatus::Open->value)->count(), 'and the callers hold Telegram to the channels\' look-ups: nobody told');
         $settings = $this->service(Settings::class);
         self::assertSame(
-            [10, true, '5000.00', false, 50000.0, 2, false, '@mirza_support'],
+            [10, true, '5000.00', false, 50000.0, 2, false, '@mirzashop_help'],
             [$settings->get('referral.rate'), $settings->get('referral.first_only'), $settings->get('referral.start_referrer'), $this->service(ReferralSettings::class)->enabled(), (float) $settings->get('lottery.wallet'), $settings->get('lottery.winners'), $this->service(LotterySettings::class)->enabled(), $settings->get('bot.support_contact')],
             'the referrals\' and the draw\'s terms written, the money they pay out switched off (never written: the shop\'s default) for the owner to check first',
         );
@@ -527,63 +544,6 @@ final class MirzaBotEndToEndTest extends HttpTestCase
             'multi_use_gift' => 1,
             'card_invalid' => 1,
         ], array_column($import['problems']['by_reason'], 'count', 'reason'), "the reseller bot's own customer, the two services bought there, the block on the card method and the conversation of its customer; Hiddify's service; a discount and a gift code of a limit of 0; the service MirzaBot had found gone from its panel (disabledn), not there still");
-    }
-
-    /**
-     * The shop as an import leaves it, read back: customers, wallet lines, groups, plans, services, codes, cards, channels,
-     * payment methods, their rules and cashback, settings, devices and guides, and tickets — each as the owner reads it,
-     * without ids or times of the run.
-     *
-     * @return array<string, array<array-key, mixed>>
-     */
-    private function shop(): array
-    {
-        $servers = Server::query()->pluck('name', 'id')->all();
-        $plans = Plan::query()->pluck('name', 'id')->all();
-        $telegram = User::query()->pluck('telegram_id', 'id')->all();
-
-        $customers = [];
-        foreach (User::query()->with('groups')->orderBy('telegram_id')->get() as $user) {
-            $customers[$user->telegram_id] = [$user->username, $user->phone, $user->status->value, $user->role->value, $user->discount_percent, $user->referred_by === null ? null : $telegram[$user->referred_by], $user->groups->pluck('name')->all(), $user->balance(), (bool) $user->phone_exempt, $user->bought_elsewhere_at !== null];
-        }
-        $wallet = WalletTransaction::query()->orderBy('id')->get()->map(static fn(WalletTransaction $line): array => [$telegram[$line->user_id], $line->type->value, $line->amount, $line->balance_after])->all();
-        $methods = PaymentMethod::query()->pluck('label', 'id')->all();
-        $groups = $this->db()->table('customer_groups')->pluck('name', 'id')->all();
-        $planServers = [];
-        foreach ($this->db()->table('plan_servers')->orderBy('sort')->get() as $row) {
-            $planServers[$row->plan_id][] = $servers[$row->server_id];
-        }
-
-        return [
-            'customers' => $customers,
-            'wallet' => $wallet,
-            'groups' => array_map(boolval(...), $this->db()->table('customer_groups')->orderBy('sort')->pluck('agent_pricing', 'name')->all()),
-            'categories' => array_map(boolval(...), PlanCategory::query()->orderBy('sort')->pluck('is_active', 'name')->all()),
-            'plans' => Plan::query()->with('category')->orderBy('sort')->get()->mapWithKeys(static fn(Plan $plan): array => [$plan->name => [$plan->category?->name, $plan->price, $plan->agent_price, $plan->duration_hours, $plan->traffic_gb, $plan->ip_limit, $plan->checkout_note, $plan->is_active, $planServers[$plan->id] ?? []]])->all(),
-            'services' => Subscription::query()->orderBy('id')->get()->mapWithKeys(static fn(Subscription $service): array => [$service->remote_name => [$telegram[$service->user_id], $servers[$service->server_id], $service->plan_id === null ? null : $plans[$service->plan_id], $service->is_test, $service->label, $service->subscription_url, $service->traffic_limit_bytes, $service->expires_at?->format('Y-m-d H:i:s'), $service->claimed_at !== null]])->all(),
-            'discount_codes' => DiscountCode::query()->orderBy('id')->get()->mapWithKeys(static fn(DiscountCode $code): array => [$code->code => [
-                $code->type->value,
-                $code->value,
-                $code->max_uses,
-                $code->per_user,
-                $code->order_types,
-                $code->plan_ids === null ? null : array_map(static fn(int $id): string => $plans[$id], $code->plan_ids),
-                $code->server_ids === null ? null : array_map(static fn(int $id): string => $servers[$id], $code->server_ids),
-                $code->first_purchase_only,
-                $code->ends_at?->format('Y-m-d H:i:s'),
-                $code->enabled,
-                $code->note,
-            ]])->all(),
-            'gift_codes' => GiftCode::query()->orderBy('id')->pluck('amount', 'code')->all(),
-            'cards' => PaymentCard::query()->with('method')->orderBy('id')->get()->map(static fn(PaymentCard $card): array => [$card->method?->label, $card->method?->enabled, $card->number, $card->holder, $card->enabled])->all(),
-            'channels' => BotChannel::query()->orderBy('id')->get()->map(static fn(BotChannel $channel): array => [$channel->chat_id, $channel->title, $channel->username, $channel->invite_link])->all(),
-            'payment_methods' => PaymentMethod::query()->orderBy('sort')->orderBy('id')->get()->map(static fn(PaymentMethod $method): array => [$method->label, $method->driver, $method->enabled, $method->min_amount, $method->max_amount])->all(),
-            'method_rules' => PaymentMethodUser::query()->orderBy('id')->get()->map(static fn(PaymentMethodUser $rule): array => [$methods[$rule->payment_method_id], $telegram[$rule->user_id], $rule->rule->value, $rule->note])->all(),
-            'cashback' => CashbackRule::query()->orderBy('id')->get()->map(static fn(CashbackRule $rule): array => [$rule->payment_method_id === null ? null : $methods[$rule->payment_method_id], $rule->percent, $rule->order_types, $rule->customer_group_id === null ? null : $groups[$rule->customer_group_id], $rule->enabled])->all(),
-            'settings' => Setting::query()->orderBy('bot_id')->orderBy('key')->get()->map(static fn(Setting $setting): array => [$setting->bot_id, $setting->key, $setting->value])->all(),
-            'tutorials' => TutorialPlatform::query()->with('guides.media')->orderBy('sort')->orderBy('id')->get()->mapWithKeys(static fn(TutorialPlatform $platform): array => [$platform->name => [$platform->is_active, $platform->guides->map(static fn(TutorialGuide $guide): array => [$guide->title, $guide->is_active, $guide->media->count()])->all()]])->all(),
-            'tickets' => Ticket::query()->with('messages')->orderBy('id')->get()->map(static fn(Ticket $ticket): array => [$telegram[$ticket->user_id], $ticket->subject, $ticket->status->value, $ticket->messages->count(), $ticket->created_at?->format('Y-m-d H:i:s'), $ticket->closed_at?->format('Y-m-d H:i:s')])->all(),
-        ];
     }
 
     /**
@@ -625,32 +585,6 @@ final class MirzaBotEndToEndTest extends HttpTestCase
     }
 
     /**
-     * The survey's panels, each as [key, type, driver, addable, services, suggested server, why unsupported].
-     *
-     * @param array<string, mixed> $survey
-     * @return list<list<mixed>>
-     */
-    private static function panelRows(array $survey): array
-    {
-        return array_map(static fn(array $panel): array => [$panel['key'], $panel['type'], $panel['driver'], $panel['addable'], $panel['services'], $panel['suggested_server_id'], $panel['unsupported']], $survey['panels']);
-    }
-
-    /**
-     * What the import keeps of a panel's connection (encrypted apart from the survey), as `$fields`.
-     *
-     * @param list<string> $fields
-     * @return list<mixed>
-     */
-    private function kept(int $id, string $panel, array $fields): array
-    {
-        $kept = json_decode($this->service(Encrypter::class)->decrypt((string) Import::query()->findOrFail($id)->panels), true);
-        self::assertIsArray($kept);
-        self::assertIsArray($kept[$panel] ?? null, $panel);
-
-        return array_map(static fn(string $field): mixed => $kept[$panel][$field] ?? null, $fields);
-    }
-
-    /**
      * A backup uploaded and read through to its review, the page calling continue as it does.
      *
      * @return array<string, mixed> The import in review
@@ -664,13 +598,13 @@ final class MirzaBotEndToEndTest extends HttpTestCase
     }
 
     /**
-     * MirzaBot's backup brought in whole on the review's proposed choices.
+     * MirzaBot's backup — its own, or `$bytes` — brought in whole on the review's proposed choices.
      *
      * @return array<string, mixed> The import, done
      */
-    private function importAll(): array
+    private function importAll(?string $bytes = null): array
     {
-        $import = $this->read('backup_2026-11-14.sql', $this->backup('backup-php.sql'));
+        $import = $this->read('backup_2026-11-14.sql', $bytes ?? $this->backup('backup-php.sql'));
         self::assertSame('importing', $this->decode($this->postJson("/api/admin/imports/{$import['id']}/start"))['import']['phase']);
         $done = $this->continueWhile($import['id'], 'importing');
         self::assertSame(['done', null], [$done['phase'], $done['error']]);

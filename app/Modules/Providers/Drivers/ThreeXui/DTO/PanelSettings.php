@@ -8,7 +8,8 @@ use App\Modules\Providers\Support\Raw;
 
 /**
  * The panel's settings (POST /panel/api/setting/all, ~120 keys) — the part the shop reads: its subscription server,
- * whether it is on and where it serves a client's link.
+ * whether it is on and where it serves a client's link. S-UI names those settings the same way and builds its links as
+ * 3x-ui does, so its connector reads them here too (SuiProvider).
  */
 final class PanelSettings
 {

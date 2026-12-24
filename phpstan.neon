@@ -10,6 +10,7 @@ parameters:
         - bootstrap
         - config
         - database
+        - phpstan/src
         - public/index.php
         - routes
         - scripts
@@ -28,13 +29,19 @@ parameters:
                 enabled: true
 
     ignoreErrors:
+        # PHPStan's own pieces its extensions here are made of, which a minor version of it may change: it offers no other
+        # way to add a method to a class or to tell the nodes apart, and composer.lock holds its version — an update that
+        # changes one fails this analysis, never the shop.
+        -
+            identifiers:
+                - phpstanApi.constructor
+                - phpstanApi.instanceofAssumption
+                - phpstanApi.interface
+            path: phpstan/src/*
         # A process's own state put back between two tests (the suite is one process): nothing of the app's calls them.
         -
             identifier: shipmonk.deadMethod
             message: '#^Unused App\\Core\\Database\\ChangeFeed::countAsCommitted #'
-        -
-            identifier: shipmonk.deadMethod
-            message: '#^Unused App\\Core\\Http\\RequestId::reset #'
         -
             identifier: shipmonk.deadMethod
             message: '#^Unused App\\Modules\\Bots\\CurrentBot::reset #'
@@ -43,12 +50,25 @@ parameters:
             message: '#^Unused App\\Modules\\Providers\\ProviderRegistry::(unregister|flush) #'
         -
             identifier: shipmonk.deadMethod
-            message: '#^Unused App\\Support\\PhpVersion::setTestHost #'
+            message: '#^Unused App\\(Support\\PhpVersion::setTestHost|Core\\Scheduling\\Budget::setTestNow) #'
+        # Whose price style the current work answers, read raw: the tests' seam onto CustomerPriceStyle — the app reads
+        # orCanonical() alone.
+        -
+            identifier: shipmonk.deadMethod
+            message: '#^Unused App\\Support\\Prices\\CustomerPriceStyle::current #'
         # An import's step budget counted in rows or without end, and the schema a reading recorded read back whole: the
         # tests' seams onto an import's steps and what its reading found — the app steps by seconds alone.
         -
             identifier: shipmonk.deadMethod
             message: '#^Unused App\\Modules\\Imports\\(Budget::(checks|unlimited)|Staging\\Schema::(columns|tables)) #'
+        # The tests' patterns pick apart what the app wrote; the app's are what judges a text.
+        -
+            identifier: amobot.wholeTextPattern
+            path: tests/*
+
+rules:
+    # A pattern that judges a whole text ends with \z, never `$` (docs/Conventions.md).
+    - AmoBot\PHPStan\WholeTextPatternRule
 
 services:
     # Keeps model types through Eloquent's forwarded query-builder methods (see phpstan/src).

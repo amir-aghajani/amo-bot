@@ -1,21 +1,22 @@
 import { useState, type ComponentType } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, Crown, Gift, History, Plus, ReceiptText, Send, Sparkles } from 'lucide-react'
+import { ChevronLeft, Crown, Gift, History, Plus, Send, Sparkles } from 'lucide-react'
 import { Link } from 'react-router'
+import { customerName } from '@/apps/app/lib/customer'
+import { formatPrice } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
-import { useAccount, useShop } from '@/apps/app/lib/session'
+import { useAccount, useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
 import { perksReach } from '@/apps/app/screens/home/parts/programs'
 import { BalanceCard } from '@/apps/app/screens/wallet/parts/balance-card'
 import { GiftCodeSheet } from '@/apps/app/screens/wallet/parts/gift-code'
-import { LedgerLine } from '@/apps/app/screens/wallet/parts/ledger'
+import { LedgerLine, NoLines } from '@/apps/app/screens/wallet/parts/ledger'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, Skeleton } from '@/apps/app/ui/states'
+import { FirstRead, Skeleton } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreWalletResponse, StoreWalletTransactionsResponse } from '@/lib/api-types'
-import { formatMoney } from '@/lib/format'
 
 /*
  * «کیف پول», a tab of its own: the balance on its card, what the customer does with it — a top-up, a transfer to another
@@ -64,6 +65,7 @@ function ActionTile({ label, icon, to, onClick }: Action) {
 export default function WalletScreen() {
   const [gift, setGift] = useState(false)
   const { data: shop } = useShop()
+  const style = useShownPriceStyle()
   const { data: account } = useAccount()
   const wallet = useQuery({ queryKey: keys.wallet, queryFn: () => store.get<StoreWalletResponse>('/wallet') })
   const recent = useQuery({ queryKey: [...keys.transactions, 'recent'], queryFn: () => store.get<StoreWalletTransactionsResponse>('/wallet/transactions') })
@@ -71,7 +73,7 @@ export default function WalletScreen() {
   const programs = shop?.shop.programs
   const club = perksReach(account) && (programs?.loyalty === true || programs?.cashback === true)
   const balance = wallet.data?.balance ?? account?.customer.balance
-  const holder = account === undefined ? null : [account.customer.first_name, account.customer.last_name].filter(Boolean).join(' ') || null
+  const holder = account === undefined ? null : customerName(account.customer)
   const tier = programs?.loyalty ? (account?.loyalty.tier ?? null) : null
   const next = programs?.loyalty ? (account?.loyalty.next ?? null) : null
   const actions: Action[] = [
@@ -84,11 +86,9 @@ export default function WalletScreen() {
   return (
     <Screen title="کیف پول" bottom="tabs">
       {balance === undefined ? (
-        wallet.isError ? (
-          <ErrorView error={wallet.error} retry={() => void wallet.refetch()} />
-        ) : (
+        <FirstRead of={[wallet]}>
           <Skeleton className="h-52" />
-        )
+        </FirstRead>
       ) : (
         <BalanceCard shop={shop?.app?.title ?? shop?.shop.name ?? ''} holder={holder} balance={balance} credit={wallet.data?.credit} spendable={wallet.data?.spendable} tier={tier?.name ?? null} />
       )}
@@ -106,7 +106,7 @@ export default function WalletScreen() {
             <span className="text-body font-semibold">{tier !== null ? `سطح ${tier.name}` : 'باشگاه مشتریان'}</span>
             <span className="text-hint text-footnote">
               {next !== null
-                ? `${formatMoney(next.missing)} خرید دیگر تا سطح ${next.name}`
+                ? `${formatPrice(next.missing, style)} خرید دیگر تا سطح ${next.name}`
                 : programs?.cashback
                   ? 'با هر خرید، بخشی از مبلغ به کیف پول شما برمی‌گردد'
                   : 'سطح و مزایای شما در باشگاه مشتریان'}
@@ -125,18 +125,15 @@ export default function WalletScreen() {
         }
       >
         {recent.data === undefined ? (
-          recent.isError ? (
-            <ErrorView error={recent.error} retry={() => void recent.refetch()} />
-          ) : (
+          <FirstRead of={recent}>
             <div className="flex flex-col gap-px" role="status" aria-label="در حال بارگذاری">
               {Array.from({ length: 3 }, (_, index) => (
                 <Skeleton key={index} className="h-17.5 rounded-none" />
               ))}
             </div>
-          )
+          </FirstRead>
         ) : recent.data.transactions.length === 0 ? (
-          // As the history says it.
-          <Empty icon={ReceiptText} title="هنوز تراکنشی نیست" text="شارژ کیف پول، پرداخت‌ها و برگشت پول اینجا ثبت می‌شود." />
+          <NoLines />
         ) : (
           recent.data.transactions.slice(0, RECENT).map((line) => <LedgerLine key={line.id} line={line} />)
         )}

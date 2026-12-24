@@ -55,7 +55,7 @@ final class Stager
         $folder = $this->folder($import);
         try {
             $this->dumps()->keep($import, $folder, $file);
-        } catch (ValidationException $e) {
+        } catch (\Throwable $e) {
             self::remove($folder);
 
             throw $e;
@@ -167,11 +167,10 @@ final class Stager
     /** A folder and the files in it (an import's folder holds no other folder), gone. */
     private static function remove(string $folder): void
     {
-        foreach (glob($folder . '/*') ?: [] as $file) {
-            Files::delete($file);
+        if (!is_dir($folder)) {
+            return;
         }
-        if (is_dir($folder)) {
-            @rmdir($folder);
-        }
+        array_map(Files::delete(...), Files::in($folder));
+        @rmdir($folder);
     }
 }

@@ -3,8 +3,8 @@ import { useMutation } from '@tanstack/react-query'
 import { Copy, Plus, Search, TicketPercent } from 'lucide-react'
 import { CodeForm } from '@/components/discounts/code-form'
 import { kindsWords, namedWords, planReachWords } from '@/components/discounts/targets'
-import { windowWords } from '@/components/discounts/window'
 import { EmptyState } from '@/components/empty-state'
+import { FilterSelect } from '@/components/filter-select'
 import { ListView, PhoneFacts, RowTitleButton } from '@/components/list-view'
 import { EditorModal, useEditor } from '@/components/row-editor'
 import { SearchBox } from '@/components/search-box'
@@ -12,14 +12,17 @@ import { SectionActions } from '@/components/sectioned-page'
 import { ActionsHead, EditMenu, RemoveConfirm } from '@/components/sortable-list'
 import { StatusBadge } from '@/components/status-badge'
 import { Switch } from '@/components/switch'
+import { TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { UserLabel, userPage } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { DiscountCodeRow, DiscountCodesResponse } from '@/lib/api-types'
 import { copyText } from '@/lib/clipboard'
 import { isolate } from '@/lib/direction'
-import { formatMoney, formatNumber } from '@/lib/format'
+import { windowWords } from '@/lib/discount-window'
+import { formatMoney, formatNumber, formatPercent } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { DISCOUNT_STATE } from '@/lib/statuses'
 import { usePagedList } from '@/lib/use-paged-list'
@@ -28,7 +31,7 @@ import { usePagedList } from '@/lib/use-paged-list'
 function codeWorth(code: Pick<DiscountCodeRow, 'type' | 'value' | 'max_discount'>): string {
   switch (code.type) {
     case 'percent':
-      return `${formatNumber(Number(code.value ?? 0))}٪${code.max_discount ? ` تا ${formatMoney(code.max_discount)}` : ''}`
+      return `${formatPercent(Number(code.value ?? 0))}${code.max_discount ? ` تا ${formatMoney(code.max_discount)}` : ''}`
     case 'fixed':
       return formatMoney(code.value ?? 0)
     case 'free':
@@ -63,9 +66,31 @@ function keptFor(code: Pick<DiscountCodeRow, 'deletable' | 'uses'>): string | nu
     : 'این کد فقط در سفارش‌هایی آمده که بازپرداخت شده‌اند؛ استفاده‌ای از آن حساب نمی‌شود، ولی برای سابقه آن سفارش‌ها می‌ماند. به جای حذف، آن را غیرفعال کنید.'
 }
 
+/** Whose codes the list holds: the shop's own, or those the gifts of orders made («هدیه همراه خرید»). */
+const MADE_BY = [
+  { value: '', label: 'خود فروشگاه' },
+  { value: '1', label: 'هدیه همراه خرید' },
+]
+
+/** Whose a gifted code is: the customer it was given to for their own next order, or the one who hands it to a friend. */
+function CodeOwner({ code }: { code: Pick<DiscountCodeRow, 'user' | 'giver'> }) {
+  const customer = code.user ?? code.giver
+  if (customer === null) return null
+
+  return (
+    <span className="text-footnote text-muted-foreground">
+      {code.user ? 'فقط برای ' : 'برای یک دوست، از طرف '}
+      <TextLink to={userPage(customer.id)} inline>
+        <UserLabel user={customer} />
+      </TextLink>
+    </span>
+  )
+}
+
 /**
- * The discount codes, newest first, searched by code or note, edited in a dialog. A code an order names is kept for the
- * orders' history: it can only be switched off, not deleted — and its delete says so before anything is asked.
+ * The discount codes, newest first, searched by code or note, edited in a dialog: the shop's own, or — by the filter —
+ * those its orders' gifts made, each with whose it is. A code an order names is kept for the orders' history: it can only
+ * be switched off, not deleted — and its delete says so before anything is asked.
  */
 export function CodesList() {
   const editor = useEditor<DiscountCodeRow>()
@@ -74,6 +99,8 @@ export function CodesList() {
     queryKey: queryKeys.discountCodes,
     read: (query) => api.get<DiscountCodesResponse>('/discount-codes', query),
     list: 'codes',
+    params: ['gifted'],
+    choices: { gifted: ['1'] },
     address: '/discounts',
   })
   const toggle = useMutation({
@@ -99,6 +126,7 @@ export function CodesList() {
 
       <div className="flex flex-wrap items-center gap-2">
         <SearchBox value={list.typed} onChange={list.setTyped} placeholder="کد یا یادداشت آن" aria-label="جستجوی کد تخفیف" />
+        <FilterSelect label="منبع" value={list.params.gifted ?? ''} options={MADE_BY} onChange={(gifted) => list.setParam('gifted', gifted)} />
       </div>
 
       <ListView
@@ -114,7 +142,13 @@ export function CodesList() {
             action={add('secondary')}
           />
         }
-        noMatch={<EmptyState framed icon={Search} title="کدی پیدا نشد" description="با این جستجو کدی نیست." />}
+        noMatch={
+          list.params.gifted === '1' && list.typed.trim() === '' ? (
+            <EmptyState framed icon={TicketPercent} title="هنوز کدی هدیه داده نشده است" description="کدهایی که همراه یک سفارش به مشتری هدیه داده شوند، با نام صاحبشان اینجا می‌آیند." />
+          ) : (
+            <EmptyState framed icon={Search} title="کدی پیدا نشد" description="با این جستجو کدی نیست." />
+          )
+        }
       >
         <Table>
           <TableHeader>
@@ -139,6 +173,7 @@ export function CodesList() {
                       </bdi>
                     </RowTitleButton>
                     {code.note && <span className="text-footnote text-muted-foreground">{code.note}</span>}
+                    <CodeOwner code={code} />
                   </div>
                   <PhoneFacts>
                     <StatusBadge status={DISCOUNT_STATE[code.state]} />
@@ -173,8 +208,19 @@ export function CodesList() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} size="md" title={(code) => (code ? `ویرایش کد ${isolate(code.code)}` : 'ساخت کد تخفیف')}>
-        {(code) => <CodeForm code={code} invalidates={[queryKeys.discountCodes]} onCancel={editor.close} onSaved={editor.close} />}
+      <EditorModal editor={editor} rows={list.rows} size="md" title={(code) => (code ? `ویرایش کد ${isolate(code.code)}` : 'ساخت کد تخفیف')}>
+        {(code) => (
+          <CodeForm
+            code={code}
+            // Read again for a new code's place in it.
+            invalidates={[queryKeys.discountCodes]}
+            onCancel={editor.close}
+            onSaved={(saved) => {
+              list.replace(saved)
+              editor.close()
+            }}
+          />
+        )}
       </EditorModal>
 
       <RemoveConfirm

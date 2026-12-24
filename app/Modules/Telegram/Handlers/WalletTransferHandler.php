@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Handlers;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Update\CallbackData;
@@ -18,7 +21,6 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\CustomerLookup;
 use App\Modules\Users\Services\WalletTransfers;
 use App\Support\Money;
-use App\Support\Unit;
 
 /**
  * «💸 انتقال موجودی» on the wallet's screen, while the shop lets its customers send money (WalletTransfers):
@@ -26,7 +28,8 @@ use App\Support\Unit;
  *                         «بازگشت» to the wallet — or, when they may send nothing now, why not
  *   state `wsend`       → the id typed: the amount asked for, from the least to the most they may send now (state
  *                         `wsend.{recipient}`); a recipient refused says why and another id is awaited
- *   state `wsend.{r}`   → the amount typed (TypedAmounts; «۵۰٬۰۰۰ تومان» is fine): whom, how much and the balance left,
+ *   state `wsend.{r}`   → the amount typed, in the unit the bot's messages show (TypedAmounts): whom, how much — in full
+ *                         Toman too where the style does not show it (Messages::moved()) — and the balance left,
  *                         «✅ تایید انتقال» | «❌ انصراف» under it — the chat then waits on that one confirmation
  *                         (`wsend.{r}.{amount}`) and still takes another amount; one out of range says so and waits,
  *                         and once nothing may go now, why, the step over
@@ -44,6 +47,8 @@ final class WalletTransferHandler implements Handler
         private readonly TypedAmounts $amounts,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
+        private readonly OwedMessages $owed,
     ) {}
 
     /**
@@ -104,7 +109,7 @@ final class WalletTransferHandler implements Handler
         }
 
         $ctx->session->enter(self::STATE . '.' . $recipient->id);
-        $ctx->reply($this->texts->render(BotText::WalletSendAmount, ['name' => $recipient->shownAs(), 'balance' => Messages::balance($ctx->user->balance())] + $this->range($ctx->user)), $this->backToWallet());
+        $ctx->reply($this->texts->render(BotText::WalletSendAmount, ['name' => $recipient->shownAs(), 'balance' => Messages::balance($ctx->user->balance(), $this->prices->messages())] + $this->range($ctx->user)), $this->backToWallet());
     }
 
     /**
@@ -128,17 +133,18 @@ final class WalletTransferHandler implements Handler
             return;
         }
 
+        $style = $this->prices->messages();
         $refusal = $this->texts->render(BotText::WalletSendAmountInvalid, $this->range($ctx->user));
-        $amount = $this->amounts->read($ctx, Unit::Toman, fn(int $amount): bool => $this->transfers->allows($ctx->user, $amount), $refusal, MainMenu::WALLET);
+        $amount = $this->amounts->read($ctx, $style, fn(int $amount): bool => $this->transfers->allows($ctx->user, $amount), $refusal, MainMenu::WALLET);
         if ($amount === null) {
             return;
         }
 
         $ctx->session->enter(self::confirmation($recipient->id, $amount));
         $ctx->reply($this->texts->render(BotText::WalletSendConfirm, [
-            'amount' => Money::format($amount),
+            'amount' => Messages::moved($amount, $style),
             'name' => $recipient->shownAs(),
-            'balance' => Messages::balance(Money::subtract($ctx->user->balance(), $amount)),
+            'balance' => Messages::balance(Money::subtract($ctx->user->balance(), $amount), $style),
         ]), ['reply_markup' => $this->buttons->confirm(MainMenu::WALLET, BotText::WalletSendYes, CallbackData::build(self::PREFIX, $recipient->id, $amount))]);
     }
 
@@ -150,11 +156,15 @@ final class WalletTransferHandler implements Handler
     {
         $this->recipients->confirm($ctx, self::confirmation($recipientId, $amount), $recipientId, function (User $recipient) use ($ctx, $amount): void {
             $transfer = $this->transfers->transfer($ctx->user, $recipient, $amount);
-            $ctx->edit($this->texts->render(BotText::WalletSendDone, [
-                'amount' => Money::format($transfer->amount),
+            $ctx->done();
+            $style = $this->prices->messages();
+            $words = $this->texts->render(BotText::WalletSendDone, [
+                'amount' => $style->format($transfer->amount),
                 'name' => $recipient->shownAs(),
-                'balance' => Messages::balance($ctx->user->balance()),
-            ]), $this->backToWallet());
+                'balance' => Messages::balance($ctx->user->balance(), $style),
+            ]);
+            // Sent by now: a message Telegram does not take never reads as «try again», which would send it twice.
+            $this->owed->tell($ctx, OwedMessage::words($words), fn(): ?int => $ctx->edit($words, $this->backToWallet()), $this->texts->get(BotText::DoneUnsent), $this->backToWallet());
         }, BotText::WalletSendExpired, BotText::WalletSendRefused, $this->backToWallet());
     }
 
@@ -162,8 +172,9 @@ final class WalletTransferHandler implements Handler
     private function range(User $user): array
     {
         [$min] = $this->transfers->bounds();
+        $style = $this->prices->messages();
 
-        return ['min' => Money::format($min), 'sendable' => Money::format($this->transfers->most($user))];
+        return ['min' => $style->format($min), 'sendable' => $style->format($this->transfers->most($user))];
     }
 
     /** @return array{reply_markup: array<string, mixed>} «بازگشت» to the wallet. */

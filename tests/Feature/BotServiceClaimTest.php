@@ -21,6 +21,7 @@ use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
@@ -31,8 +32,9 @@ use Tests\Fakes\FakeProvider;
  * it. The service added comes with the way to its screen; every refusal is worded (one already the customer's with that
  * way too), and only a message holding no link keeps the link awaited. Sent at no step, only configs and links on a host
  * the shop's subscription links are on are looked for — a forwarded post's address asks no panel and costs no try —,
- * and one no panel has is any message. A link written at another step (a ticket) is that step's. A shop without the feature — switched off, or an agent's — answers a link as any message it does not
- * understand, and its «سرویس‌های من» has no button; too many tries are made to wait.
+ * and one no panel has is any message. A link written at another step (a ticket) is that step's. A shop without the
+ * feature — switched off, or an agent's — answers a link as any message it does not understand, and its «سرویس‌های من»
+ * has no button; too many tries are made to wait.
  */
 final class BotServiceClaimTest extends BotTestCase
 {
@@ -51,7 +53,8 @@ final class BotServiceClaimTest extends BotTestCase
 
         Carbon::setTestNow('2026-10-12 12:00:00');
         $this->ali = $this->customer();
-        $this->server = $this->sellingServer();
+        // At its links' own host.
+        $this->server = $this->sellingServer(overrides: ['base_url' => 'https://fake.test']);
         FakeProvider::put($this->server, new ClientInfo(
             name: 'manual_7',
             enabled: true,
@@ -262,6 +265,25 @@ final class BotServiceClaimTest extends BotTestCase
         $this->send($this->message(self::LINK));
 
         self::assertSame([self::text(BotText::ClaimAdded, ['client' => 'manual_7', 'server' => 'آلمان'])], $this->said(), 'the host of reza_1\'s link');
+    }
+
+    public function testTheShopsLinkHostsAreFoundWithoutReadingEveryService(): void
+    {
+        $this->claimsOn();
+        $asked = [];
+        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$asked): void {
+            if (str_contains($query->sql, '"subscription_url"') && str_starts_with($query->sql, 'select')) {
+                $asked[$query->sql] = $query->connection->prepareBindings($query->bindings);
+            }
+        }, fn() => $this->send($this->message('https://elsewhere.example/sub/abcd1234efgh5678')));
+
+        self::assertSame([self::text(BotText::Unknown)], $this->said());
+        self::assertNotSame([], $asked);
+        foreach ($asked as $sql => $bindings) {
+            $plan = implode("\n", array_column($this->db()->select('EXPLAIN QUERY PLAN ' . $sql, $bindings), 'detail'));
+            self::assertDoesNotMatchRegularExpression('/SCAN \S*subscriptions/', $plan, "{$sql}\n{$plan}");
+            self::assertStringContainsString('(server_id=? AND status=?)', $plan, 'each server\'s newest, from its own index');
+        }
     }
 
     public function testAServiceAnotherCustomerHasIsTheirs(): void

@@ -45,13 +45,13 @@ final class ThreeXuiDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "با مسیر پایه وب (web base path)؛ بدون \u{2068}/panel\u{2069} یا \u{2068}/login\u{2069} بعد از آن.",
                     placeholder: 'https://host:2053/AbCdEf',
-                    pages: '#/panel/|/[^/]+/panel$|/login$#',
+                    pages: '#/panel/|/[^/]+/panel\z|/login\z#',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/panel\u{2069} یا \u{2068}/login\u{2069} بعد از مسیر پایه را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
                     token: 'توکن API',
                     tokenHint: 'توکن را از Settings → Security → API Token در پنل بسازید. پیشنهاد می‌شود.',
-                    tokenPattern: '/^[^\s\x00-\x1f\x7f]{1,1024}$/u',
+                    tokenPattern: '/^[^\s\x00-\x1f\x7f]{1,1024}\z/u',
                     tokenMismatch: 'توکن API را همان‌طور که پنل نشان می‌دهد کپی کنید؛ بدون فاصله.',
                     loginHint: 'همان نام کاربری و رمزی که با آن وارد پنل می‌شوید.',
                 ),
@@ -82,11 +82,14 @@ final class ThreeXuiDriver implements PanelDriver
         );
     }
 
+    /**
+     * Its links are served only while the panel's subscription service is on (`subEnable`, so noLinks): «آدرس اشتراک»
+     * changes where they point, not whether there are any. Its config links are read with that service off too
+     * (ThreeXuiProvider::configsOf()).
+     */
     public function capabilities(): Capabilities
     {
-        // Its links are served only while the panel's subscription service is on (`subEnable`): «آدرس اشتراک» changes where they point, not whether there are any.
-        // Its config links are read with that service off too (ThreeXuiProvider::configsOf()).
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, noLinks: "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل خاموش است: آن را در تنظیمات پنل روشن کنید و سرور را دوباره بررسی کنید.", configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, noLinks: "سرور اشتراک (\u{2068}Subscription\u{2069}) پنل خاموش است: آن را در تنظیمات پنل روشن کنید و سرور را دوباره بررسی کنید.", configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

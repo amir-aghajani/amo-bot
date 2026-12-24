@@ -31,7 +31,7 @@ final class KeyboardsScreen extends BaseScreen
         foreach ($keyboards as $keyboard) {
             $buttons = array_sum(array_map(static fn(mixed $row): int => is_array($row) ? count($row) : 0, (array) ($keyboard['rows'] ?? [])));
             $view->row(Button::to(
-                Icons::KEYBOARDS . ' ' . (string) ($keyboard['title'] ?? $keyboard['name']) . ' · ' . KeyboardScreen::layout(Json::on($keyboard, 'is_default')) . ' · ' . Fmt::plain(Fmt::number($buttons)) . ' دکمه',
+                Icons::KEYBOARDS . ' ' . (string) ($keyboard['title'] ?? $keyboard['name']) . ' · ' . KeyboardScreen::layout(Json::on($keyboard, 'is_default')) . ' · ' . Fmt::number($buttons) . ' دکمه',
                 KeyboardScreen::ID,
                 'show',
                 (string) $keyboard['name'],

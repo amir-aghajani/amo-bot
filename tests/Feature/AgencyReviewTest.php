@@ -72,7 +72,7 @@ final class AgencyReviewTest extends BotTestCase
 
         $this->send($this->press("ag:ok:{$request->id}"));
         self::assertSame(['editMessageReplyMarkup', 'answerCallbackQuery'], $this->calls());
-        self::assertSame(["ag:lv:{$request->id}:{$other->id}", "ag:lv:{$request->id}:{$this->level->id}", "ag:bk:{$request->id}"], $this->callbacks(0), 'a level a button, in their order — the first on the right —, then back');
+        self::assertSame([self::picking($request, $other), self::picking($request, $this->level), "ag:bk:{$request->id}"], $this->callbacks(0), 'a level a button, in their order — the first on the right —, then back');
         $labels = array_column(array_merge(...$this->inlineKeyboard(0)), 'text');
         foreach ([[$this->level, $labels[1]], [$other, $labels[0]]] as [$level, $label]) {
             self::assertStringContainsString($level->name, $label);
@@ -80,7 +80,15 @@ final class AgencyReviewTest extends BotTestCase
         }
         self::assertSame(AgencyRequestStatus::Pending, $request->refresh()->status, 'a level is still to pick');
 
-        $this->send($this->press("ag:lv:{$request->id}:{$other->id}"));
+        // Its price changed while the levels stood there: not the price the button said, so they are shown again.
+        $other->forceFill(['price_per_gb' => '9000'])->save();
+        $this->send($this->press($this->callbacks(0)[0]));
+        self::assertSame(AgencyRequestStatus::Pending, $request->refresh()->status);
+        self::assertSame('نام یا قیمت این سطح عوض شده است؛ سطح‌ها را دوباره ببینید و انتخاب کنید.', $this->popup());
+        self::assertContains(self::picking($request, $other), $this->callbacks(0), 'at its price now');
+        $other->forceFill(['price_per_gb' => '4000'])->save();
+
+        $this->send($this->press(self::picking($request, $other)));
         $request->refresh();
         self::assertSame([AgencyRequestStatus::Approved, $other->id, '@boss'], [$request->status, $request->level_id, $request->reviewer]);
         $agent = $this->customer->refresh();
@@ -113,7 +121,7 @@ final class AgencyReviewTest extends BotTestCase
         $boss = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
         $request = $this->agencyRequest($boss);
 
-        $this->send($this->press("ag:lv:{$request->id}:{$this->level->id}"));
+        $this->send($this->press(self::picking($request, $this->level)));
 
         self::assertSame(['answerCallbackQuery'], $this->calls(), 'its buttons stay');
         self::assertSame(ActorRefusedException::OWN_REQUEST, $this->popup());
@@ -121,7 +129,7 @@ final class AgencyReviewTest extends BotTestCase
         self::assertFalse($boss->refresh()->isAgent());
 
         $this->admin(['telegram_id' => 7070, 'username' => 'reza']);
-        $this->send($this->press("ag:lv:{$request->id}:{$this->level->id}", 7070));
+        $this->send($this->press(self::picking($request, $this->level), 7070));
         self::assertSame([AgencyRequestStatus::Approved, '@reza'], [$request->refresh()->status, $request->reviewer]);
     }
 
@@ -158,7 +166,7 @@ final class AgencyReviewTest extends BotTestCase
         $settings = $this->service(AgencySettings::class);
         $settings->save(['term_days' => AgencySettings::TERM_MAX_DAYS] + $settings->present());
 
-        $this->send($this->press("ag:lv:{$request->id}:{$this->level->id}"));
+        $this->send($this->press(self::picking($request, $this->level)));
 
         self::assertSame(['editMessageReplyMarkup', 'answerCallbackQuery'], $this->calls());
         self::assertSame(AgencyReview::buttons($request->id), $this->buttonsUnder(self::REQUEST_POST), "the request's buttons back, never taken off");
@@ -230,6 +238,12 @@ final class AgencyReviewTest extends BotTestCase
     }
 
     /** A press on a button under the request's report in the agency topic — by a bot admin unless told otherwise. */
+    /** A level's button under the request, holding the name and price it says. */
+    private static function picking(AgencyRequest $request, AgencyLevel $level): string
+    {
+        return "ag:lv:{$request->id}:{$level->id}:" . self::mark($level->name, Money::format($level->price_per_gb));
+    }
+
     private function press(string $data, int $from = self::GROUP_ADMIN): Update
     {
         return $this->groupTap($data, self::REQUEST_POST, $this->threads['agency'], $from);

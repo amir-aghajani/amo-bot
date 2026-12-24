@@ -31,7 +31,15 @@ final class ChannelScreen extends BaseScreen
         $channels = ChannelsScreen::channels($admin);
         $at = self::at($channels, self::id($args));
 
-        return $at === null ? $admin->open(ChannelsScreen::ID, ChannelsScreen::VIEW) : $this->view($channels, $at);
+        return $at === null ? self::gone($admin) : $this->view($channels, $at);
+    }
+
+    /** Deleted since its button was drawn: said so over the list. */
+    private static function gone(Admin $admin): View
+    {
+        $admin->notice('این کانال دیگر نیست.');
+
+        return $admin->open(ChannelsScreen::ID, ChannelsScreen::VIEW);
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -40,12 +48,12 @@ final class ChannelScreen extends BaseScreen
         $channels = ChannelsScreen::channels($admin);
         $at = self::at($channels, $id);
         if ($at === null) {
-            return $admin->open(ChannelsScreen::ID, ChannelsScreen::VIEW);
+            return self::gone($admin);
         }
         $title = (string) ($channels[$at]['title'] ?? '');
         switch ($action) {
             case 'check':
-                $channel = (array) ($admin->api->post("/bot/channels/{$id}/check")['channel'] ?? []);
+                $channel = Json::part($admin->api->post("/bot/channels/{$id}/check"), 'channel');
                 if (Json::on($channel, 'bot_is_admin')) {
                     $admin->notice('✅ ربات در «' . $title . '» مدیر است');
                 } else {
@@ -65,7 +73,7 @@ final class ChannelScreen extends BaseScreen
                 $admin->notice('✅ ترتیب کانال‌ها ذخیره شد');
                 $at = self::at($channels, $id);
 
-                return $at === null ? $admin->open(ChannelsScreen::ID, ChannelsScreen::VIEW) : $this->view($channels, $at);
+                return $at === null ? self::gone($admin) : $this->view($channels, $at);
             case 'del':
                 return $admin->confirm(
                     'این کانال حذف شود؟',
@@ -105,9 +113,7 @@ final class ChannelScreen extends BaseScreen
         ]);
         $view->row(Button::to('🔍 بررسی دوباره', self::ID, 'check', $id)->styled($admin ? null : 'primary'), $link !== null && str_starts_with($link, 'https://') ? Button::url('🔗 باز کردن', $link) : null)
             ->row(
-                $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-                $at < count($channels) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-                $link !== null ? Button::copy(Words::copy('لینک'), $link) : null,
+                ...[...self::movers($at + 1, count($channels), self::ID, $id), $link !== null ? Button::copy(Words::copy('لینک'), $link) : null],
             )
             ->row(Button::to(Words::DELETE . ' کانال', self::ID, 'del', $id)->danger());
 

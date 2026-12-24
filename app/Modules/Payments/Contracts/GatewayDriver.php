@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Contracts;
 
 use App\Core\Drivers\Driver;
+use App\Modules\Rates\Enums\Currency;
 
 /**
  * A way the shop takes money: a stateless driver registered in `payment.drivers`. Its descriptor gives the panels its
@@ -30,6 +31,15 @@ interface GatewayDriver extends Driver
      * @param array<string, mixed> $settings Its form's values by field name, as the row keeps them (Form::values())
      */
     public function summary(array $settings): ?string;
+
+    /**
+     * The currency its gateway is asked in (Rates' catalog): Toman for nearly every one (Drivers\InToman); a foreign one
+     * — NOWPayments' dollars — has each order's exact price in it asked, or its Toman at a rate (Services\PaymentMethods::
+     * asks()). Never one of its secrets picks it: they are not read for it.
+     *
+     * @param array<string, mixed> $settings Its form's values by field name, its secrets left out
+     */
+    public function currency(array $settings): Currency;
 
     /**
      * The gateway of one method row: what the customer does next once they picked it, and its part of a payment's

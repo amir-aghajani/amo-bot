@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Backups;
 
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
+
 /**
  * What a backup holds, table by table — every table of database/schema.php is one of four kinds, so a table a later
  * version adds cannot be left out unnoticed (BackupTablesTest):
@@ -31,8 +34,10 @@ final class BackupTables
     public const SHOP = [
         'settings', 'users', 'wallet_transactions', 'wallet_transfers', 'customer_groups', 'websites', 'mini_apps',
         'account_merges', 'notifications', 'plan_categories', 'plans', 'subscriptions', 'test_accounts', 'payment_methods',
-        'payment_cards', 'payment_method_users', 'discount_codes', 'sales', 'loyalty_tiers', 'cashback_rules', 'wheel_prizes', 'orders', 'gift_codes',
-        'wheel_spins', 'cashbacks', 'lottery_draws', 'payments', 'deposits', 'referral_commissions', 'referral_bonuses', 'referral_rewards',
+        'payment_cards', 'payment_method_users', 'discount_codes', 'sales', 'loyalty_tiers', 'cashback_rules', 'wheel_prizes',
+        // «هدیه همراه خرید»: the offers (their gifts are CHILDREN), and what each order was promised and given.
+        'gift_offers', 'orders', 'order_gifts', 'gift_codes',
+        'wheel_spins', 'cashbacks', 'lottery_draws', 'payments', 'usage_charges', 'deposits', 'referral_commissions', 'referral_bonuses', 'referral_rewards',
         'referral_alerts', 'tickets', 'reviews',
         // «آموزش»: its rows alone — a media item's file (storage/uploads/tutorials) is not in a backup, as receipts and
         // ticket pictures are not; restored without it, the item is skipped where it is shown until it is sent again.
@@ -54,6 +59,7 @@ final class BackupTables
         'payment_card_groups' => ['payment_card_id', 'payment_cards'],
         'plan_servers' => ['plan_id', 'plans'],
         'plan_server_inbounds' => ['plan_server_id', 'plan_servers'],
+        'gift_items' => ['gift_offer_id', 'gift_offers'],
         'lottery_winners' => ['lottery_draw_id', 'lottery_draws'],
         'ticket_messages' => ['ticket_id', 'tickets'],
         'broadcast_pins' => ['broadcast_id', 'broadcasts'],
@@ -67,17 +73,21 @@ final class BackupTables
      */
     public const OWNER = [
         'bots', 'sequences', 'agency_levels', 'agency_requests', 'servers', 'server_inbounds', 'bot_hidden_servers', 'grants',
-        'grant_parts', 'server_migrations', 'migration_failures', 'migration_leftovers', 'traffic_transactions', 'imports',
+        'grant_parts', 'grant_shares', 'server_migrations', 'migration_failures', 'migration_leftovers', 'traffic_transactions', 'imports',
         'import_problems',
+        // «نرخ ارز»: the installation's rates, which the plans' Toman prices were computed at — restored with them.
+        'exchange_rates',
     ];
 
     /**
      * Never in a backup; a restore empties them — every row for the whole installation, the shop's (by its `bot_id`) for
-     * a shop: a sign-in, a chat half-way, a queued report.
+     * a shop: a sign-in, a chat half-way, a queued report, a gift on its way.
      */
     public const TRANSIENT = [
-        'change_versions', 'customer_sessions', 'auth_challenges', 'request_keys', 'telegram_updates', 'telegram_sessions',
-        'report_messages', 'import_rows',
+        'change_versions', 'customer_sessions', 'auth_challenges', 'keyed_requests', 'request_keys', 'telegram_updates', 'telegram_sessions',
+        'report_messages', 'import_rows', 'exchange_rate_history',
+        // A gift on its way to a panel: restored days later, it would be looked for on a panel that has moved on since.
+        'kept_gifts',
     ];
 
     /** Of the transient ones, what a restore keeps as it is: the panels' feed counts on, Telegram's updates stay answered once. */
@@ -85,13 +95,14 @@ final class BackupTables
 
     /**
      * Of the transient ones, those of no shop, which only the whole installation's restore empties: an import's staged
-     * copy of another bot's data (its panels' passwords among it), whose import is the owner's.
+     * copy of another bot's data (its panels' passwords among it), whose import is the owner's; the rates' history.
      */
-    public const OWNERS_TRANSIENT = ['import_rows'];
+    public const OWNERS_TRANSIENT = ['import_rows', 'exchange_rate_history'];
 
     /**
      * Columns of a shop's rows that are the owner's to set, kept as they are now by a shop's restore (a plan the owner
-     * keeps from sale stays kept).
+     * keeps from sale stays kept). Not the count a metered service's panel was last read at: a shop's restore works it out
+     * with what the agent's traffic gave (ShopMeters).
      *
      * @var array<string, list<string>>
      */
@@ -145,6 +156,7 @@ final class BackupTables
         ['subscriptions', 'server_id', 'servers', 'refuse'],
         ['test_accounts', 'server_id', 'servers', 'null'],
         ['orders', 'server_id', 'servers', 'null'],
+        ['usage_charges', 'server_id', 'servers', 'null'],
         ['import_links', 'import_id', 'imports', 'null'],
     ];
 
@@ -159,5 +171,20 @@ final class BackupTables
         $held = $scope->isShop() ? [...self::SHOP, ...array_keys(self::CHILDREN)] : [...self::SHOP, ...array_keys(self::CHILDREN), ...self::OWNER];
 
         return array_values(array_filter($schema, static fn(string $table): bool => in_array($table, $held, true)));
+    }
+
+    /** A table's rows of `$scope`: all of them for the installation; a shop's by its `bot_id`, or its parent's (CHILDREN). */
+    public static function rows(Connection $db, string $table, BackupScope $scope): Builder
+    {
+        $query = $db->table($table);
+        if ($scope->shop === null) {
+            return $query;
+        }
+        if (in_array($table, self::SHOP, true)) {
+            return $query->where('bot_id', $scope->shop);
+        }
+        [$column, $parent] = self::CHILDREN[$table] ?? throw new \LogicException("{$table} is no table of a shop's.");
+
+        return $query->whereIn($column, self::rows($db, $parent, $scope)->select('id'));
     }
 }

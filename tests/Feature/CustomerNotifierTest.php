@@ -10,10 +10,12 @@ use App\Modules\Notifications\Models\Notification;
 use App\Modules\Notifications\Services\CustomerChats;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Payments\Services\PaymentActions;
+use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
@@ -125,8 +127,62 @@ final class CustomerNotifierTest extends BotTestCase
         self::assertSame([$this->subscription->user_id], Notification::query()->pluck('user_id')->all(), "the main shop keeps only its own customer's");
     }
 
+    public function testANoticeSaysItsAmountsInTheBotsMessageStyleButAPaymentsSumToPayStaysExact(): void
+    {
+        $this->messageStyle();
+        $customer = $this->wallet($this->subscription->user, '120000');
+
+        $this->notifier()->referralStartGift($customer, '50000', null);
+        $this->notifier()->lotteryWon($customer, Reward::wallet(30_000));
+
+        $told = [
+            self::text(BotText::ReferralStartGiftInvitee, ['amount' => '۵۰ ت', 'balance' => '۱۲۰ ت']),
+            self::text(BotText::LotteryWon, ['draw_prize' => '۳۰ ت شارژ کیف پول']),
+        ];
+        self::assertSame($told, $this->said(), "the bot's message style, buttons and website styles aside");
+        self::assertSame($told, Notification::query()->orderBy('id')->pluck('text')->all(), 'the website keeps the words the bot sent');
+
+        $this->telegram()->reset();
+        $payment = $this->cardPayment($this->purchaseOrder($customer, $this->subscription->plan, $this->subscription->server), $this->cardMethod());
+        $this->notifier()->paymentReminder($payment);
+        self::assertSame([self::text(BotText::PaymentReminder, ['order' => $payment->order_id, 'amount' => Money::format($payment->amount)])], $this->said(), 'the sum its card invoice asked, exactly');
+    }
+
+    public function testEachNoticeTakesTheStyleOfTheShopItIsToldIn(): void
+    {
+        $this->messageStyle();
+        $agent = $this->agent($this->agencyLevel(['price_per_gb' => '3000']), '500000', ['telegram_id' => self::AGENT_TELEGRAM_ID]);
+        $bot = $this->agentBot($agent);
+        $this->sellingTerms($bot, null, '2000000');
+        $theirs = CurrentBot::run($bot, function (): User {
+            $this->botSettings('prices', ['price_main_currency' => 'rial', 'price_main_unit' => 'ریال']);
+
+            return $this->customer(['telegram_id' => 3001]);
+        });
+        $this->telegram()->reset();
+
+        // An agent is the main shop's customer: their terms in its style, the minimum under them too.
+        $this->notifier()->agencyChanged($agent->refresh());
+        $terms = $this->said()[0];
+        self::assertStringStartsWith(self::text(BotText::AgencyChanged, ['level' => 'طلایی', 'price' => '۳ ت', 'credit' => '۵۰۰ ت']), $terms);
+        self::assertStringContainsString('۲٬۰۰۰ ت', $terms, 'the monthly minimum');
+        self::assertStringNotContainsString('تومان', $terms);
+
+        // Told by the main shop's support, the agent's customer hears the agent's shop in its style.
+        $this->telegram()->reset();
+        $this->notifier()->referralStartGift($theirs, '50000', null);
+        self::assertSame(FakeTelegram::AGENT_TOKEN, $this->telegram()->tokenOf(0));
+        self::assertSame([self::text(BotText::ReferralStartGiftInvitee, ['amount' => '۵۰۰٬۰۰۰ ریال', 'balance' => '۰ ریال'])], $this->said());
+    }
+
     private function notifier(): CustomerNotifier
     {
         return $this->service(CustomerNotifier::class);
+    }
+
+    /** The main shop's bot messages in the custom style: three zeros dropped, «ت». */
+    private function messageStyle(): void
+    {
+        $this->botSettings('prices', ['price_custom_currency' => 'toman', 'price_custom_zeros' => 3, 'price_custom_unit' => 'ت', 'price_bot_messages' => 'custom']);
     }
 }

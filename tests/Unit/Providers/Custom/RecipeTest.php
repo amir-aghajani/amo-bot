@@ -19,8 +19,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * «پنل سفارشی»'s recipe read strictly into its typed parts: a whole one (a Marzban-like API's) kept as one canonical form,
- * and a package panel's (a Connectix-like reseller's), every kind of mistake refused at once, in the owner's words naming
- * the request and field as the editor does, and how an answer says what an error match names.
+ * and a package panel's (a reseller's that sells fixed packages), every kind of mistake refused at once, in the owner's
+ * words naming the request and field as the editor does, and how an answer says what an error match names.
  */
 final class RecipeTest extends TestCase
 {
@@ -90,7 +90,7 @@ final class RecipeTest extends TestCase
 
     public function testAPathMayNotLeaveThePanelsAddress(): void
     {
-        foreach (['https://evil.example/api' => 'باید با / شروع شود', '/api//user' => '//', '/api/../admin' => '..', '/api/%2e%2E/admin' => '..', '/api/.%2e' => '..', '/api/user?x=1' => '?', 'api/user' => 'باید با / شروع شود', '/api/a b' => 'فاصله'] as $path => $said) {
+        foreach (['https://evil.example/api' => 'باید با / شروع شود', '/api//user' => '//', '/api/../admin' => '..', '/api/%2e%2E/admin' => '..', '/api/.%2e' => '..', '/api/a%2F..%2Fadmin' => '..', '/api/..\\admin' => '..', '/api/user?x=1' => '?', 'api/user' => 'باید با / شروع شود', '/api/a b' => 'فاصله'] as $path => $said) {
             $raw = self::marzban();
             $raw['requests']['get']['path'] = $path;
             $problems = self::refused($raw);
@@ -201,8 +201,8 @@ final class RecipeTest extends TestCase
         $problems = self::refused($raw);
         self::assertContains('درخواست خواندن کاربر › هدرها: هدر ' . "\u{2068}Host\u{2069}" . ' را فروشگاه خودش می‌فرستد.', $problems);
         self::assertContains('درخواست خواندن کاربر › هدرها، ردیف 2، نام: نام هدر فقط حروف انگلیسی، رقم و - است.', $problems);
-        self::assertContains('خواندن جواب › حجم › واحد: باید یکی از این‌ها باشد: bytes، kb، mb، gb.', $problems);
-        self::assertContains('خواندن جواب › روشن بودن › مقدارهای روشن: فهرست مقدارهایی که یعنی کاربر روشن است را بدهید (مثل ["active"])، حداکثر 20 تا.', $problems);
+        self::assertContains('خواندن جواب › حجم › واحد: ' . self::oneOf('bytes', 'kb', 'mb', 'gb'), $problems);
+        self::assertContains('خواندن جواب › روشن بودن › مقدارهای روشن: مقدارهایی را که یعنی کاربر روشن است فهرست کنید (مثل ["active"])، حداکثر 20 تا.', $problems);
         self::assertContains('نام کاربرها: «بلندترین نام» نباید از «کوتاه‌ترین نام» کمتر باشد.', $problems);
     }
 
@@ -247,11 +247,11 @@ final class RecipeTest extends TestCase
         $raw['requests']['get']['query'] = [['x{{username}}', '1']];
 
         self::assertSame([
-            'ورود به پنل › راه ورود: باید یکی از این‌ها باشد: none، token، login، basic.',
-            'نام کاربرها › حرف‌های مجاز: باید یکی از این‌ها باشد: a-z0-9_، a-zA-Z0-9_، a-zA-Z0-9_-، a-zA-Z0-9_.-.',
-            'مقدارها › حجم نامحدود فرستاده شود به شکل: باید یکی از این‌ها باشد: zero، null، omit.',
-            'مقدارها › بدون تاریخ پایان فرستاده شود به شکل: باید یکی از این‌ها باشد: zero، null، omit.',
-            'درخواست خواندن کاربر › متد: باید یکی از این‌ها باشد: GET، POST، PUT، PATCH، DELETE.',
+            'ورود به پنل › راه ورود: ' . self::oneOf('none', 'token', 'login', 'basic'),
+            'نام کاربرها › حرف‌های مجاز: ' . self::oneOf('a-z0-9_', 'a-zA-Z0-9_', 'a-zA-Z0-9_-', 'a-zA-Z0-9_.-'),
+            'مقدارها › حجم نامحدود فرستاده شود به شکل: ' . self::oneOf('zero', 'null', 'omit'),
+            'مقدارها › بدون تاریخ پایان فرستاده شود به شکل: ' . self::oneOf('zero', 'null', 'omit'),
+            'درخواست خواندن کاربر › متد: ' . self::oneOf('GET', 'POST', 'PUT', 'PATCH', 'DELETE'),
             'درخواست خواندن کاربر › پارامترهای query › ' . "\u{2068}x{{username}}\u{2069}" . ': نام جای‌نما ندارد؛ جای‌نما فقط در مقدار به کار می‌رود.',
         ], self::refused($raw));
 
@@ -369,7 +369,7 @@ final class RecipeTest extends TestCase
 
     public function testAPackagePanelsRecipeIsReadIntoItsParts(): void
     {
-        $recipe = Recipe::parse(self::connectix());
+        $recipe = Recipe::parse(self::packagePanel());
 
         self::assertTrue($recipe->sellsPackages());
         self::assertSame(Auth::TOKEN, $recipe->auth->mode);
@@ -408,7 +408,7 @@ final class RecipeTest extends TestCase
 
     public function testAPackagePanelsRecipeHasItsCatalogueRenewalAndSwitchButNeedNotUpdate(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['requests']['packages'], $raw['requests']['renew'], $raw['requests']['enable'], $raw['requests']['disable'], $raw['requests']['update']);
 
         self::assertSame([
@@ -418,14 +418,14 @@ final class RecipeTest extends TestCase
             'درخواست‌ها: درخواست «تمدید با پکیج» داده نشده است؛ دستورهای پنل پکیجی آن را لازم دارند.',
         ], self::refused($raw), 'its update is not among them');
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['requests']['update'], $raw['requests']['add_days'], $raw['requests']['balance']);
         self::assertNull(Recipe::parse($raw)->request('update'));
     }
 
     public function testAPackagePanelsCreateAndUpdateSayNothingOfTerms(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['create']['body']['form'][] = ['traffic', '{{traffic_gb}}'];
         $raw['requests']['update']['body']['json'] = '{"id": "{{id}}", "expire": "{{expire_unix}}", "on": "{{enabled}}", "status": "{{status}}", "plan": "{{second_id}}"}';
 
@@ -437,7 +437,7 @@ final class RecipeTest extends TestCase
 
     public function testAPackagePanelsRecipeHasNoResetNorTermFromTheFirstConnection(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['reset'] = $raw['requests']['delete'];
         $raw['requests']['create_on_hold'] = $raw['requests']['create'];
         $raw['requests']['update_on_hold'] = $raw['requests']['update'];
@@ -453,7 +453,7 @@ final class RecipeTest extends TestCase
     {
         $raw = self::marzban();
         foreach (['packages', 'renew', 'add_days'] as $key) {
-            $raw['requests'][$key] = self::connectix()['requests'][$key];
+            $raw['requests'][$key] = self::packagePanel()['requests'][$key];
         }
 
         self::assertSame([
@@ -465,7 +465,7 @@ final class RecipeTest extends TestCase
 
     public function testAPackagePanelsCreateAndRenewalSayThePackage(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['create']['body']['form'] = [['password', '{{secret}}'], ['name', '{{username}}']];
         $raw['requests']['renew']['body']['json'] = '{"id": "{{id}}"}';
 
@@ -477,7 +477,7 @@ final class RecipeTest extends TestCase
 
     public function testTheNewPlaceholdersAreRefusedWhereTheyAreNotAllowed(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['get']['query'][] = ['plan', '{{second_id}}'];
         $raw['requests']['update']['body']['json'] = '{"id": "{{id}}", "password": "{{secret}}"}';
         $raw['requests']['delete']['path'] = '/clients/delete/{{page}}';
@@ -499,11 +499,11 @@ final class RecipeTest extends TestCase
 
     public function testASecondIdOrASecretUsedMustBeGiven(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['user']['second_id']);
         self::assertSame(['درخواست افزودن روز: جای‌نمای ' . self::latin('{{second_id}}') . ' به کار رفته، اما جای «شناسه دوم» در جواب (user.second_id) داده نشده است.'], self::refused($raw), 'a request holding it could never be sent');
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['secret']);
         self::assertSame(['درخواست ساخت کاربر: جای‌نمای ' . self::latin('{{secret}}') . ' به کار رفته، اما «رمز کاربرها» (secret) داده نشده است.'], self::refused($raw));
 
@@ -521,44 +521,44 @@ final class RecipeTest extends TestCase
 
     public function testASecretIsOfItsRule(): void
     {
-        foreach ([['a-z0-9', 8, '/^[a-z0-9]{8}$/'], ['0-9', 4, '/^\d{4}$/'], ['a-zA-Z0-9', 64, '/^[a-zA-Z0-9]{64}$/']] as [$chars, $length, $pattern]) {
+        foreach ([['a-z0-9', 8, '/^[a-z0-9]{8}\z/'], ['0-9', 4, '/^\d{4}\z/'], ['a-zA-Z0-9', 64, '/^[a-zA-Z0-9]{64}\z/']] as [$chars, $length, $pattern]) {
             self::assertMatchesRegularExpression($pattern, (new SecretRule($length, $chars))->generate());
         }
         self::assertNotSame((new SecretRule(16, 'a-z0-9'))->generate(), (new SecretRule(16, 'a-z0-9'))->generate(), 'a new one every time');
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['secret'] = ['length' => 3, 'chars' => 'a-z'];
         self::assertSame([
             'رمز کاربرها › طول رمز (حرف): باید عدد صحیح بین 4 و 64 باشد.',
-            'رمز کاربرها › حرف‌های مجاز: باید یکی از این‌ها باشد: 0-9، a-z0-9، a-zA-Z0-9.',
+            'رمز کاربرها › حرف‌های مجاز: ' . self::oneOf('0-9', 'a-z0-9', 'a-zA-Z0-9'),
         ], self::refused($raw));
     }
 
     public function testAPagedListOrCatalogueNeedsItsPageSize(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['list']['page_size']);
         self::assertSame(['درخواست لیست کاربرها: جای‌نمای ' . self::latin('{{page}}') . '، ' . self::latin('{{page_size}}') . ' به کار رفته، اما «کاربرهای هر صفحه» (list.page_size) داده نشده است.'], self::refused($raw));
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['packages']['query'] = [['offset', '{{offset}}']];
         self::assertSame(['درخواست خواندن پکیج‌ها: جای‌نمای ' . self::latin('{{offset}}') . ' به کار رفته، اما «پکیج‌های هر صفحه» (packages.page_size) داده نشده است.'], self::refused($raw));
         $raw['packages']['page_size'] = 50;
         self::assertSame(50, Recipe::parse($raw)->packages?->pageSize);
         self::assertTrue(Recipe::parse($raw)->requests['packages']->paged());
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['list']['page_size'] = 501;
         self::assertSame(['خواندن جواب › کاربرهای هر صفحه: باید عدد صحیح بین 1 و 500 باشد.'], self::refused($raw));
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['list']['query'] = [['recordPerPage', '{{page_size}}']];
         self::assertSame(['درخواست لیست کاربرها: جای‌نمای ' . self::latin('{{page_size}}') . ' فقط همراه ' . self::latin('{{page}}') . ' یا ' . self::latin('{{offset}}') . ' به کار می‌رود.'], self::refused($raw), 'a list is paged or asked once');
     }
 
     public function testAPageSizeWithoutAPagingPlaceholderIsNotKept(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['packages']['page_size'] = 50;
         $raw['requests']['list']['query'] = [['recordPerPage', '100']];
         $recipe = Recipe::parse($raw);
@@ -571,7 +571,7 @@ final class RecipeTest extends TestCase
 
     public function testThePanelsCreditIsReadWhereItsRequestIs(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         unset($raw['balance']);
         self::assertSame(['خواندن جواب › اعتبار پنل: درخواست اعتبار پنل هست، اما جای اعتبار در جواب آن (balance) داده نشده است.'], self::refused($raw));
 
@@ -588,7 +588,7 @@ final class RecipeTest extends TestCase
         unset($raw['requests']['balance']);
         self::assertArrayNotHasKey('balance', Recipe::parse($raw)->toArray());
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['requests']['balance']['method'] = 'DELETE';
         $raw['requests']['packages']['method'] = 'PUT';
         self::assertSame([
@@ -599,7 +599,7 @@ final class RecipeTest extends TestCase
 
     public function testThePackagesPartIsHeldToItsShape(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['packages'] = ['items' => 'plans', 'unlimited' => 'Unlimited'];
         self::assertSame([
             'خواندن جواب › پکیج‌ها › شناسه پکیج: مسیر در جواب داده نشده است.',
@@ -612,18 +612,21 @@ final class RecipeTest extends TestCase
         $raw['packages'] = 'plans';
         self::assertSame(['خواندن جواب › پکیج‌ها: باید یک شیء JSON باشد.'], self::refused($raw), 'still a package panel\'s: its requests are not refused for it');
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['packages']['traffic']['unit'] = 'tb';
-        self::assertSame(['خواندن جواب › پکیج‌ها › حجم پکیج › واحد: باید یکی از این‌ها باشد: bytes، kb، mb، gb.'], self::refused($raw));
+        self::assertSame(['خواندن جواب › پکیج‌ها › حجم پکیج › واحد: ' . self::oneOf('bytes', 'kb', 'mb', 'gb')], self::refused($raw));
 
-        $raw = self::connectix();
+        $raw = self::packagePanel();
+        $raw['packages']['unlimited'] = [' Unlimited ', 'Unlimited'];
+        self::assertSame(['Unlimited'], Recipe::parse($raw)->packages?->unlimited, 'a blank around a word would keep it from ever matching');
+
         unset($raw['packages']['unlimited'], $raw['packages']['devices'], $raw['packages']['price']);
         self::assertSame(['items' => 'plans', 'key' => 'id', 'title' => 'title', 'traffic' => ['path' => 'traffic_amount', 'unit' => 'gb'], 'days' => 'full_period_days'], Recipe::parse($raw)->toArray()['packages'], 'what is not given is not kept');
     }
 
     public function testTheUsersEndAndCredentialsAreHeldToTheirShape(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['user']['ended'] = ['path' => 'is_expired', 'values' => true];
         $raw['user']['credentials'] = ['username' => 'username', 'password' => 'a..b'];
         self::assertSame([
@@ -634,7 +637,7 @@ final class RecipeTest extends TestCase
 
     public function testAListAnsweredReadSaysHowManyMatchOnlyAsAList(): void
     {
-        $recipe = Recipe::parse(self::connectix());
+        $recipe = Recipe::parse(self::packagePanel());
         self::assertSame('clients.total', $recipe->user->total);
         self::assertSame('clients.total', $recipe->toArray()['user']['total']);
         self::assertEquals($recipe, Recipe::parse($recipe->toArray()), 'read again, the same');
@@ -649,7 +652,7 @@ final class RecipeTest extends TestCase
 
     public function testNoCreditIsAMatchAsTheOthers(): void
     {
-        $raw = self::connectix();
+        $raw = self::packagePanel();
         $raw['errors']['no_credit'] = [];
         self::assertSame(['خطاها › اعتبار کافی نیست: کدهای وضعیت یا متنی را که جواب باید داشته باشد بدهید.'], self::refused($raw));
 
@@ -686,10 +689,10 @@ final class RecipeTest extends TestCase
         self::assertSame(['درخواست ویرایش کاربر › بدنه درخواست › فیلدهای فرم: بدنه فرم ردیفی ندارد.'], self::refused($raw));
     }
 
-    /** @return array<string, mixed> The Connectix-like package panel's recipe of the fixtures */
-    public static function connectix(): array
+    /** @return array<string, mixed> The package panel's recipe of the fixtures */
+    public static function packagePanel(): array
     {
-        $recipe = json_decode((string) file_get_contents(__DIR__ . '/../../../Fixtures/custom-panel-connectix.json'), true);
+        $recipe = json_decode((string) file_get_contents(__DIR__ . '/../../../Fixtures/custom-panel-package.json'), true);
         self::assertIsArray($recipe);
 
         /** @var array<string, mixed> $recipe */
@@ -715,6 +718,12 @@ final class RecipeTest extends TestCase
         self::assertNotNull($match);
 
         return $match;
+    }
+
+    /** The refusal of a value that is none of `$allowed` (Problems::choice()). */
+    private static function oneOf(string ...$allowed): string
+    {
+        return 'باید یکی از این‌ها باشد: ' . implode('، ', array_map(self::latin(...), $allowed)) . '.';
     }
 
     /** Latin text as a refusal sets it apart (Problems::latin()). */

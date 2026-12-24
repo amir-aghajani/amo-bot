@@ -7,7 +7,6 @@ namespace App\Modules\Discounts\Services;
 use App\Modules\Discounts\Models\LoyaltyTier;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Users\Contracts\CustomerTiers;
-use App\Modules\Users\Models\CustomerGroup;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
@@ -35,15 +34,12 @@ final class LoyaltyStandings implements CustomerTiers
             return array_fill_keys($ids, null);
         }
 
-        $orders = Order::spending()->toBase();
-        // Each order at what it kept (Order::keptAmount()), as Loyalty::spent() counts it.
-        $spent = $orders->selectRaw('user_id, SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->whereIn('user_id', $ids)->groupBy('user_id')->pluck('spent', 'user_id');
-        $perks = $this->settings->agentsWithoutPerks();
+        $spent = Loyalty::spentBy(array_values($ids));
+        $withheld = $this->settings->agentsWithoutPerks();
 
         $refs = [];
         foreach ($users as $user) {
-            $sum = $spent[$user->id] ?? null;
-            $tier = $perks && self::paysAgentPrices($user) ? null : Loyalty::tierFor(Money::normalize(is_numeric($sum) ? (string) $sum : '0'), $tiers);
+            $tier = $withheld && $user->paysAgentPrices() ? null : Loyalty::tierFor($spent[$user->id] ?? '0', $tiers);
             $refs[$user->id] = $tier === null ? null : ['id' => $tier->id, 'name' => $tier->name];
         }
 
@@ -149,15 +145,5 @@ final class LoyaltyStandings implements CustomerTiers
     public static function wherePaysAgentPrices(Builder $users): void
     {
         $users->whereNotNull($users->qualifyColumn('agency_level_id'))->orWhereHas('groups', static fn(Builder $groups) => $groups->where('agent_pricing', true));
-    }
-
-    /** User::paysAgentPrices(), read from the groups loaded with the row when they are (a page asks no query per row). */
-    private static function paysAgentPrices(User $user): bool
-    {
-        if (!$user->relationLoaded('groups')) {
-            return $user->paysAgentPrices();
-        }
-
-        return $user->isAgent() || $user->groups->contains(static fn(CustomerGroup $group): bool => $group->agent_pricing);
     }
 }

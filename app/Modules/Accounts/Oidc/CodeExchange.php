@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Accounts\Oidc;
 
+use App\Core\Http\AnswerCap;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
 use Psr\Log\LoggerInterface;
@@ -14,6 +15,9 @@ use Psr\Log\LoggerInterface;
  */
 final class CodeExchange
 {
+    /** The most of an answer read, bytes: a token endpoint's is a few kilobytes. */
+    private const ANSWER_MOST = 256 * 1024;
+
     public function __construct(
         private readonly ClientInterface $http,
         private readonly LoggerInterface $logger,
@@ -40,9 +44,12 @@ final class CodeExchange
                     'client_id' => $clientId,
                     'code_verifier' => $verifier,
                 ],
-            ]);
+            ] + AnswerCap::options(self::ANSWER_MOST, $stopped));
         } catch (GuzzleException $e) {
             throw new ProviderUnreachableException("{$provider->tokenEndpoint}: {$e->getMessage()}", 0, $e);
+        }
+        if (AnswerCap::past($response, self::ANSWER_MOST)) {
+            throw new ProviderUnreachableException("{$provider->tokenEndpoint} answered more than a token.");
         }
 
         $status = $response->getStatusCode();

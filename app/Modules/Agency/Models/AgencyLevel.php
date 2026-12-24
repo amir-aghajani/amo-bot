@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Agency\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
@@ -24,6 +25,8 @@ use Illuminate\Support\Carbon;
  */
 class AgencyLevel extends Model
 {
+    use StampsEachSave;
+
     protected $table = 'agency_levels';
 
     protected $fillable = ['name', 'price_per_gb', 'sort'];

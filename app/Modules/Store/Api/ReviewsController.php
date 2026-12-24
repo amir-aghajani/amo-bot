@@ -8,6 +8,7 @@ use App\Core\Captcha\CaptchaUnavailableException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Http\Customer;
 use App\Modules\Reviews\Exceptions\ReviewsFullException;
 use App\Modules\Reviews\Exceptions\SignInToReviewException;
@@ -45,7 +46,8 @@ final class ReviewsController extends ApiController
     }
 
     /**
-     * POST /reviews — {name, rating, body, context?, avatar?, captcha?}: kept waiting on support, 201.
+     * POST /reviews — {name, rating, body, context?, avatar?, captcha?}: kept waiting on support, 201. With an
+     * Idempotency-Key if the caller sends one: the same review again is answered by the one the key wrote.
      *
      * @throws ReviewsOffException 404
      * @throws SignInToReviewException 403 a guest's, while the website asks no captcha
@@ -56,7 +58,7 @@ final class ReviewsController extends ApiController
      */
     public function store(Request $request, Response $response): Response
     {
-        $review = $this->reviews->submit(self::open($request), $request, Customer::optional($request)?->user, $this->input($request));
+        $review = $this->reviews->submit(self::open($request), $request, Customer::optional($request)?->user, $this->input($request), IdempotencyKey::optional($request));
 
         return $this->json($response, ['review' => ['id' => $review->id, 'status' => $review->status->value]], 201);
     }

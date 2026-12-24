@@ -57,6 +57,6 @@ final class WebsiteCorsPolicy implements CorsPolicy
             return null;
         }
 
-        return preg_match('~^([0-9a-f]{24})(?:/|$)~', substr($path, strlen($prefix)), $key) === 1 ? $key[1] : null;
+        return preg_match('~^([0-9a-f]{24})(?:/|\z)~', substr($path, strlen($prefix)), $key) === 1 ? $key[1] : null;
     }
 }

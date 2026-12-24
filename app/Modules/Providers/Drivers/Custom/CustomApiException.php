@@ -34,12 +34,12 @@ final class CustomApiException extends PanelApiException
         int $httpStatus,
         string $panelMessage,
         string $hint = '',
-        /** Whether the call was a write (WRITES): a 5xx to it may have come after the panel took it. */
-        private readonly bool $write = false,
+        /** Whether the call was a write (WRITES). */
+        bool $write = false,
         /** Whether the recipe reads it as the shop's credit on the panel too low (`errors.no_credit`). */
         private readonly bool $credit = false,
     ) {
-        parent::__construct(self::callFailed('Custom panel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
+        parent::__construct(self::callFailed('Custom panel', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, $write);
     }
 
     /** `$request` refused for the shop's credit on the panel (the recipe's `errors.no_credit`): nothing was bought. */
@@ -63,8 +63,14 @@ final class CustomApiException extends PanelApiException
             $httpStatus,
             $panelMessage,
             sprintf('دستور «%s» را در پنل وب، تنظیمات اتصال سرور بررسی کنید؛ «آزمایش کامل» درخواست و جواب پنل را نشان می‌دهد.', $request->label()),
-            in_array($request->key, self::WRITES, true),
+            self::writes($request),
         );
+    }
+
+    /** Whether `$request` changes a user (WRITES). */
+    public static function writes(Request $request): bool
+    {
+        return in_array($request->key, self::WRITES, true);
     }
 
     /**
@@ -84,8 +90,8 @@ final class CustomApiException extends PanelApiException
     }
 
     /** A 5xx on a write is the panel's own error, which may have come after it took the write — not one read as no credit. */
-    public function mayHaveBeenDone(): bool
+    protected function leavesWriteOpen(): bool
     {
-        return !$this->sentNoWrite() && !$this->credit && (parent::mayHaveBeenDone() || ($this->write && $this->httpStatus >= 500));
+        return !$this->credit && parent::leavesWriteOpen();
     }
 }

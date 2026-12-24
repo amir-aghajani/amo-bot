@@ -3,7 +3,8 @@
 # Running in production
 
 What keeps an installed shop alive on its host: how its bots receive their updates, the scheduler, the settings to
-check, who owns the files, uploads, the logs, and the way back into the panel when you are locked out.
+check, the web server, who owns the files, uploads, the logs, and the way back into the panel when you are locked out.
+Nothing here needs a shell: the panel and the host's own panel (cPanel's *Cron Jobs* and *File Manager*) do it all.
 [Installation](Installation.md) comes first; [Backups](Backups.md) and [Upgrading](Upgrading.md) go with this page.
 
 ## How the bot receives updates
@@ -37,48 +38,59 @@ The shop's timed work runs in the scheduler, which the host's cron starts every 
   ([the scheduler as a PHP command](Installation.md#the-scheduler-as-a-php-command)).
 
 One run goes at a time (a lock), and its time — 45 seconds — is shared out over its tasks, so a run does not grow with
-the number of agents' bots. A task that belongs to a shop runs in every shop in turn, each with its own rules. The
-dashboard's «وضعیت سیستم» card says when the scheduler last ran. Every task, and how often it runs — yours to set:
-[the task schedule](#the-task-schedule).
+the number of agents' bots. A task that belongs to a shop runs in every shop in turn, each with its own rules. No run
+starts while a new version installs or a backup is restored ([what waits for what](#what-waits-for-what)).
+
+**When it stops.** The dashboard's «وضعیت سیستم» card has a row for it, «کارهای زمان‌بندی‌شده»: «فعال» with its last run,
+«تنظیم نشده» while it never ran, and «متوقف شده» once its last run is an hour and a half ago; the bot's dashboard says so
+too. Look, then, at the host's *Cron Jobs*: is the line still there, every minute, with the address the panel shows now
+(a new «توکن Cron» makes the old address refused)? Meanwhile nothing timed is done — renewals, reminders, reports,
+queued broadcasts, payments whose gateway never called back. Each task runs once at the first run after; what is not
+made up is the draws and daily reports of the days missed, and reports that waited over a day.
+
+Every task, and how often it runs — yours to set: [the task schedule](#the-task-schedule).
 
 ### The task schedule
 
 «تنظیمات پنل › زمان‌بندی کارها», the owner's: every scheduled task in the order a run takes them — what it does, whether
 it runs in each shop, when it last ran and when it is next due — with how often it runs, from what time of day, and,
-for a few, the times it decides by. One for the whole installation, kept with the main shop: one scheduler runs every shop's work, an agent's
-too. The page is saved as one form — every value checked, and all kept or none.
+for a few, the times it decides by. One for the whole installation, kept with the main shop: one scheduler runs every
+shop's work, an agent's too. The page is saved as one form — every value checked, and all kept or none.
 
-How often a task runs is 1 to 10080 minutes (a week). The cron starts the scheduler once a minute, so 1 is as often as
-any task can run. Each task also has «ساعت شروع», the time of day on the shop's clock its runs are counted from: a run at
-it every day, then one every interval after it — every 10 minutes from 00:03 is 00:03, 00:13, 00:23… An interval that
-does not fit a day evenly (every 25 minutes) starts again at that time each day; one longer than a day counts from it on
-a Saturday. A run that comes a little late (Cron missed a minute, a task before it took long) does not move the next; a
-task that has not run since its last moment — Cron stopped for a while, or its start was moved to a time already past
-today — runs once at the next tick; a server clock put back stalls none, each waits for its next moment. At a
-daylight-saving change the schedule follows the shop's clock. A moment the clock jumps over in spring runs once, at the
-first minute after the jump (a daily 02:30 runs at 03:00 that day). In the hour a fall-back repeats, a minute of the
-clock runs again only once a whole interval of real time has passed since the run it repeats: a task every hour or more
-often keeps running through that hour (an hourly one keeps its hour), and a daily 02:30 runs once, at the first 02:30.
-A start is typed as `HH:MM` from 00:00 to 23:59 — Persian digits, one digit for the hour or the minute ("3:5" is
-03:05), a bare hour ("9" is 09:00), and «٫», ".", "：", "," or «،» for the colon are taken too, any space (a tab, a
-non-breaking one) left out; a blank one is refused. A task that runs every minute has no use for its start, and the
-bot's list does not show it. «ارسال پشتیبان به گروه» starts at 00:00; the heavier tasks start apart, so the hour's and
-the day's runs do not all fall in one minute: «همگام‌سازی سرویس‌ها», «یادآوری‌ها» and «حذف سرویس‌های تمام‌شده» at 00:05
-(:05, :20, :35, :50), «شرایط نمایندگی» at 00:10, «پاک‌سازی سابقه پیام‌های ربات» at 00:25, «پاک‌سازی حساب‌های وب‌سایت» at
-00:40, «پاک‌سازی تیکت‌ها» at 00:55, «پاک‌سازی انتقال‌ها» at 03:00 and «بررسی نسخه تازه» at 03:30; every other at 00:00.
-The nightly draw and the daily report go by their own time («ساعت قرعه‌کشی», «ساعت گزارش روزانه»): their task's interval
-and start only say how often it looks whether that time has come. A time late in the day whose next look falls after
-midnight is still done then, if that look comes within an hour of it (or the task's interval, when longer) plus 5
-minutes — an hour the clock repeats that night not counted; missed past midnight by more, that day's draw or its report
-of the day before is skipped. While the database cannot be read, every
-task runs at its defaults.
+- **How often** a task runs is 1 to 10080 minutes (a week). The cron starts the scheduler once a minute, so 1 is as
+  often as any task can run.
+- **«ساعت شروع»** is the time of day on the shop's clock its runs are counted from: a run at it every day, then one
+  every interval after it — every 10 minutes from 00:03 is 00:03, 00:13, 00:23… An interval that does not fit a day
+  evenly (every 25 minutes) starts again at that time each day; one longer than a day counts from it on a Saturday. It
+  is typed as `HH:MM`, from 00:00 to 23:59, in Persian or Latin digits; "3:5" is 03:05 and a bare "9" is 09:00. A task
+  that runs every minute has no use for it.
+- **A late run** (Cron missed a minute, a task before it took long) does not move the next. A task that has not run
+  since its last moment — Cron stopped for a while, or its start was moved to a time already past today — runs once at
+  the next run.
+- **At a daylight-saving change** the schedule follows the shop's clock: a moment the clock jumps over runs once, at the
+  first minute after the jump (a daily 02:30 at 03:00 that day), and in the hour the clock repeats a daily task runs once
+  while an hourly or more frequent one keeps going.
+- **The nightly draw and the daily report go by their own time** («ساعت قرعه‌کشی», «ساعت گزارش روزانه»): their task's
+  interval and start only say how often it looks whether that time has come. A time so late that the next look falls
+  after midnight is still done then, if that look comes within an hour of it (or the task's interval, when longer) and
+  5 minutes; missed by more, that day's draw or report is skipped.
+- **While the database cannot be read**, every task runs at its defaults.
+- **A task that breaks** stops no other and runs again at its next moment. The main bot's report group hears of it once,
+  and once more when it runs clean again ([the errors topic](Telegram-Group.md#the-errors-topic)). The screen's last run
+  is when it last began, broken or not.
+
+By default the heavier tasks start apart, so the hour's and the day's runs do not all fall in one minute:
+«همگام‌سازی سرویس‌ها», «یادآوری‌ها» and «حذف سرویس‌های تمام‌شده» at 00:05 (so :05, :20, :35, :50), «شرایط نمایندگی» at
+00:10, «پاک‌سازی سابقه پیام‌های ربات» at 00:25, «پاک‌سازی حساب‌های وب‌سایت» at 00:40, «پاک‌سازی تیکت‌ها» at 00:55,
+«پاک‌سازی انتقال‌ها» at 03:00 and «بررسی نسخه تازه» at 03:30; every other at 00:00.
 
 | Task | What it does | Runs by default every |
 |---|---|---|
 | «تایید خودکار رسیدها» | Card-to-card receipts nobody reviewed within their method's window, approved ([Payment methods](Payment-Methods.md#approving-receipts-by-themselves)) | minute |
 | «بررسی پرداخت‌های آنلاین» | Online payments not paid yet, asked about at their gateway — a few each run, in case a gateway's callback never came ([Payment methods](Payment-Methods.md#every-online-gateway)) | minute |
 | «ادامه تحویل‌های نیمه‌کاره» | Paid orders that a process left undelivered when it died, delivered (a failed delivery waits for support) | minute |
-| «کنار گذاشتن سفارش‌های رهاشده» | Unpaid orders nobody touched for a while, cancelled — one made with a discount code sooner, once the code's hold is over; never one whose money may be with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 10 minutes |
+| «دادن هدیه‌های جامانده» | The gifts of a purchase or a renewal that could not be given with its delivery — a free service no server could take then —, tried again, further apart each time; one not given in three days is given up on and said in the report group ([Gifts with a purchase](Purchase-Gifts.md#when-each-gift-arrives)) | minute |
+| «کنار گذاشتن سفارش‌های رهاشده» | Unpaid orders nobody touched for a while, cancelled — one made with a discount code, or with a gift of a limited number, sooner, once the code's hold is over; never one whose money may be with support, nor one with money in at its online gateway, not settled yet, nor one whose online page is open or still asked about once it closed ([Orders and payments](Orders-And-Payments.md#what-runs-by-itself)) | 10 minutes |
 | «ارسال پیام‌های همگانی» | Broadcasts, a batch at a time | minute |
 | «تمدید خودکار» | The services whose «تمدید خودکار» is on and whose end is near, renewed from the wallet ([Services](Services.md#what-runs-by-itself)) | 30 minutes |
 | «شروع دوره تمدیدشده» | A renewed service's next period, begun where the paid one ended | 10 minutes |
@@ -88,6 +100,7 @@ task runs at its defaults.
 | «یادآوری‌ها» | «یادآوری» for the services near their end or low on traffic ([Bot settings](Bot-Settings.md#reminders)) | 15 minutes |
 | «حذف سرویس‌های تمام‌شده» | The services that are done with, removed from their panels by each shop's rules: ended services the set hours after their end, where the shop removes them ([Bot settings](Bot-Settings.md#ended-services)), and free tests that ended or never connected ([Test accounts](Test-Accounts.md#the-clean-up)) — a stopped agent's shop too | 15 minutes |
 | «شرایط نمایندگی» | The agents' terms: an agency's end and a month's minimum purchase warned of ahead, then the agent's selling suspended — or allowed again once the month's minimum is met ([Agency](Agency.md)) | hour (60 minutes) |
+| «جمع‌بندی ماهانه مصرف» | Each customer's «پرداخت به ازای مصرف» charges of a month that is over, gathered into one order; and the services a wallet kept off longer than the shop allows, deleted ([Pay as you go](Pay-As-You-Go.md#the-monthly-order-and-rewards)) | 5 minutes |
 | «پاک‌سازی سابقه پیام‌های ربات» | The updates the bots took, forgotten once Telegram can no longer send them again | hour |
 | «پاک‌سازی حساب‌های وب‌سایت» | The websites' ended sessions, expired sign-in codes and old notices, removed | hour |
 | «پاک‌سازی تیکت‌ها» | The pictures of closed tickets and the report groups' old reports of closed tickets, removed | hour |
@@ -96,7 +109,9 @@ task runs at its defaults.
 | «پاک‌سازی انتقال‌ها» | An import from another bot left open and untouched for 7 days, cancelled; and whatever an ended import still keeps of the other bot's data — its copy of it, the uploaded file, the panels' passwords —, deleted ([Importing from another bot](Importing.md#the-imports-own-data)) | day (1440 minutes) |
 | «گزارش روزانه» | Once a shop's clock has passed its «ساعت گزارش روزانه», its day before in figures to its report group's «گزارش روزانه» topic — once a day, so the interval only sets how soon after that time it comes ([Report group](Telegram-Group.md#the-daily-report)) | 10 minutes |
 | «بررسی نسخه تازه» | AmoBot's newest release, read from GitHub, so the dashboard says when one is out ([Upgrading](Upgrading.md)) | day (1440 minutes) |
+| «به‌روزرسانی نرخ ارز» | The exchange rates of the currencies switched on in «نرخ ارز», read from their sources — once for the whole installation, nothing at all while none is on ([Exchange rates](Exchange-Rates.md#how-the-rates-are-read)). Its interval may be at most half of «حداکثر عمر نرخ» (3 hours, at its default of 6): a longer one is refused, so a rate is read at least twice within its age | 5 minutes |
 | «ارسال گزارش‌ها» | The report groups' queued messages, at Telegram's pace ([Report group](Telegram-Group.md#pace)) | minute |
+| «خواندن مصرف و برداشت از کیف پول» | The «پرداخت به ازای مصرف» services of every shop read from their panels, the servers read longest ago first; what they used charged to the wallets, and each switched off or on by its balance ([Pay as you go](Pay-As-You-Go.md#how-usage-is-charged)). It comes last, on the time the run has left, and always gets 10 seconds at least. Whatever does not fit waits for the next run, and nothing of it is lost | minute |
 
 A task's interval is also how late its work may come. «تمدید خودکار» by «ریست زمان + انتقال حجم» waits for the last run
 before a service's end — its interval and 5 minutes ahead at most —, and the term it starts afresh throws away no more
@@ -129,7 +144,35 @@ changes a default, the shop follows it. A value you set stays until you set anot
   one still running is never delivered again;
 - a test a process left half-made is given back to the quota 30 minutes after it was claimed, so one still being made
   is never given back ([Test accounts](Test-Accounts.md#the-clean-up));
-- how much of its work a task takes in one run (its batch), so a run keeps to its 45 seconds.
+- how much of its work a task takes in one run (its batch), so a run keeps to its 45 seconds — or a few more, for the 10
+  «خواندن مصرف و برداشت از کیف پول» always gets.
+
+## What waits for what
+
+Three long works change the whole shop, and one of them runs at a time: a new version being installed (or taken back),
+a backup being restored, and a step of an import from another bot. One asked for while another runs is refused, saying
+which it waits for — «نسخه تازه همین حالا در حال نصب است؛ …», «یک بازگردانی همین حالا در جریان است؛ …», «انتقال از ربات
+دیگر همین حالا در جریان است؛ …» —, and nothing is changed: press again once that ended. An import's page waits and goes
+on by itself.
+
+- **An install and a restore** also wait up to a minute for a scheduler's run under way to end, and hold the next ones
+  off until they are done. An import does not: payments, renewals and syncs go on beside it.
+- **Between two steps of an import** nothing is held, so an install or a restore pressed at that moment goes ahead. A
+  whole installation's restore ends an open import: start it again after ([Backups](Backups.md#restoring)).
+- **A disk that keeps no file locks** (some network disks): a new version and an import do not start there — update by
+  hand ([Upgrading](Upgrading.md#by-hand)) —, a restore and the scheduler go on without their lock and say so in the
+  log. On such a host start one restore at a time, and have one cron line alone.
+
+## A large shop
+
+- **A scheduled run keeps to its 45 seconds** however many customers there are: what does not fit waits for the next run.
+  So the cron belongs at every minute; one every quarter of an hour gives a large shop a fifteenth of the time.
+- **An update's database step runs inside the install's one request**: new indexes are built, and old rows filled in
+  batch by batch. On a very large shop this may take minutes. Should the host stop it half-way, «ادامه به‌روزرسانی» goes
+  on from there: what was built and filled stays. The shop answers that it is updating all the while, a stop included
+  ([Upgrading](Upgrading.md#from-the-panel)). Update at a quiet hour, with a backup made first.
+- **A backup, and its restore**, take room and time with the shop: a file past 50 MB does not fit in the report group and
+  is downloaded from the panel ([Backups](Backups.md#limits)).
 
 ## Checklist
 
@@ -141,9 +184,10 @@ changes a default, the shop follows it. A value you set stays until you set anot
 - **Behind Cloudflare or another reverse proxy**, list the proxies in `TRUSTED_PROXIES`, so the sign-in limits count
   each visitor rather than the proxy — unless the host's web server already gives PHP the visitor's address (Apache's
   mod_remoteip). How to write it: [Configuration](Configuration.md#behind-a-proxy-or-under-a-folder).
-- **The document root** is `public/` wherever the host lets you set it.
-- **The time zone**: times are kept in UTC; «منطقه زمانی» («تنظیمات پنل › برنامه») only sets how they read, and may
-  change at any time.
+- **The document root** is `public/` wherever the host lets you set it, and nothing outside `public/` opens in a browser
+  ([the web server](#the-web-server) has the check).
+- **The time zone**: times are kept in UTC; «منطقه زمانی» («تنظیمات پنل › برنامه») sets how they read and when a day
+  begins — the schedule's starts, the draw, the daily report, the daily caps —, and may change at any time.
 - **The scheduler runs every minute and the bot gets its updates**: the dashboard's «وضعیت سیستم» card says both.
 - **PHP is current**: the newest release of its branch. While the host runs one with known security holes, a strip over
   every page of the owner's panel says so ([what you need](Installation.md#what-you-need)).
@@ -151,6 +195,24 @@ changes a default, the shop follows it. A value you set stays until you set anot
   ([what you need](Installation.md#what-you-need)) — more to restore a backup larger than that.
 - **The shop is backed up**: the report group's «پشتیبان‌گیری» topic gets a backup every day, and `config.php` and
   `storage/uploads/` are kept beside them ([Backups](Backups.md)).
+
+## The web server
+
+AmoBot is made for **Apache, or a server that reads `.htaccess` as Apache does — LiteSpeed**, which most shared hosts
+run. The release's own `.htaccess` files do two things: send every address to the right place (the panels' pages, the
+mini app, PHP), and keep everything but `public/` from the web ([Security](Security.md#the-web-root)). Nothing is to be
+set by hand.
+
+**Check it once, after installing**: open `https://your-domain/storage/installed.lock` in a browser (with the
+sub-folder, if the shop is in one: `https://your-domain/shop/storage/installed.lock`). «صفحه مورد نظر پیدا نشد», a 403 or
+a 404 is right. If the file's text shows, the server ignores `.htaccess`, and your logs and backups are as open: point the
+domain's document root at `public/` (cPanel › *Domains*), or ask the host to allow `.htaccess`, before anything else.
+
+**nginx and other servers** that do not read `.htaccess` are not what the release is made for: no configuration for them
+is shipped, and none was tested. Someone who runs their own would have to write its rules: the document root at
+`public/`, and what the `.htaccess` files of `public/`, `public/app/` and the two `assets/` folders say, in that server's
+words. An nginx that hands every request on to the host's Apache is no such case: the rules hold behind it. One that
+serves files by itself may pass them by — make the check above.
 
 ## File ownership
 
@@ -209,8 +271,9 @@ too — a shop's hour and day, and the whole installation's ([limits](Store-API-
 ## Health and logs
 
 - **`GET /health`** answers `200` with `{"status": "ok", "version": …, "installed": …, "database": "ok"}` while the
-  database answers, and `503` with `"status": "degraded"` and `"database": "unavailable"` while it does not — point an
-  uptime monitor at it. It names nothing about the server; why the database did not answer is in the log.
+  database answers, `503` with `"status": "degraded"` and `"database": "unavailable"` while it does not (`"not_set"` before
+  the installer has been given one), and `503` with
+  `"status": "updating"` while an update waits to be finished on the panel's update screen — point an uptime monitor at it. It names nothing about the server; why the database did not answer is in the log.
 - **A database the shop cannot reach** — stopped, out of reach, refusing the user, password or database `config.php`
   names, or out of connections (the host's limit on them reached) — makes every page of the panels say «دیتابیس فروشگاه
   در دسترس نیست…» (a `503`), not a bare server error. Check in the host's panel that the database is running and that
@@ -219,8 +282,10 @@ too — a shop's hour and day, and the whole installation's ([limits](Store-API-
 - **The logs** are in `storage/logs/`: `app-YYYY-MM-DD.log`, the app's own (kept `LOG_MAX_FILES` days, at `LOG_LEVEL`),
   and `php-errors.log`, PHP's own warnings and errors, which never go into an answer. The app takes secrets out of every
   line it writes: bot tokens, the secret part of the webhooks', the cron's and the payment callbacks' addresses, a login
-  written into an address (a proxy's), and a key carried in an address's query. `php-errors.log` is written by PHP
-  itself and nothing is taken out of it: read it before you share it.
+  written into an address (a proxy's), and a key carried in an address's query; a panel's and a gateway's words come
+  into it without the secrets the shop sent them ([Security](Security.md#secrets)). It does hold customers' ids in the
+  shop and in Telegram, and visitors' addresses: to someone who helps you, send the lines in question, not the whole.
+  `php-errors.log` is written by PHP itself and nothing is taken out of it: read it before you share it.
 - **Every request has an id**: every answer says it (`X-Request-Id`), and every line the request writes carries it
   (`request_id`). A server failure shows it in the panel as «کد پیگیری» (under «جزئیات فنی», or after the error's words):
   search the logs for it to find what happened. A line written for someone signed in also says who (`actor`: your

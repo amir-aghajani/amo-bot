@@ -5,10 +5,9 @@ import { useParams } from 'react-router'
 import { toast } from 'sonner'
 import { BackLink } from '@/components/back-link'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { Fact, FactList } from '@/components/fact-list'
 import { NotFoundPage } from '@/components/not-found'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { Rating } from '@/components/rating'
 import { StatusBadge } from '@/components/status-badge'
@@ -23,10 +22,10 @@ import { api, stateChanged } from '@/lib/api'
 import type { TicketDetail, TicketResponse } from '@/lib/api-types'
 import { idLabel } from '@/lib/direction'
 import { useTitleSubject } from '@/lib/document-title'
-import { messageOf } from '@/lib/failure'
 import { formatDate, formatNumber, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { TICKET_STATUS } from '@/lib/statuses'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /** One ticket with its whole conversation — the live updates read it again as the tickets move. */
 const ticketQuery = (id: number) => queryOptions({ queryKey: queryKeys.ticket(id), queryFn: () => api.get<TicketResponse>(`/tickets/${id}`).then((data) => data.ticket) })
@@ -85,6 +84,8 @@ function TicketView({ id }: { id: number }) {
     },
     onError: recover,
   })
+  // Reopened at a press, with no dialog to hold a second one.
+  const { press } = usePressHold()
 
   if (detail.isPending && failed.error === null) {
     return (
@@ -102,7 +103,7 @@ function TicketView({ id }: { id: number }) {
     )
   }
 
-  const failure = failed.error && <ErrorState what="تیکت" error={failed.error} onRetry={() => void detail.refetch()} retrying={failed.retrying} />
+  const failure = <ReadFailure what="تیکت" failure={failed} />
 
   if (!detail.data) {
     return (
@@ -155,7 +156,7 @@ function TicketView({ id }: { id: number }) {
                   reopen.reset()
                   setReopening(true)
                 } else {
-                  reopen.mutate()
+                  press(() => reopen.mutate())
                 }
               }}
             >
@@ -198,7 +199,7 @@ function TicketView({ id }: { id: number }) {
         description={`تیکت ${idLabel(ticket.id)} بسته می‌شود و مشتری خبردار می‌شود.`}
         confirmLabel="بستن تیکت"
         pending={close.isPending}
-        error={close.error ? messageOf(close.error) : null}
+        failure={close.error}
         onConfirm={() => close.mutate()}
       >
         اگر مشتری دوباره پیامی بفرستد، تیکت خودبه‌خود باز می‌شود.
@@ -211,7 +212,7 @@ function TicketView({ id }: { id: number }) {
         description="باز کردن دوباره امتیاز مشتری را پاک می‌کند."
         confirmLabel="باز کردن دوباره"
         pending={reopen.isPending}
-        error={reopen.error ? messageOf(reopen.error) : null}
+        failure={reopen.error}
         onConfirm={() => reopen.mutate()}
       >
         {`تیکت ${idLabel(ticket.id)} در وضعیت «${TICKET_STATUS.open.label}» قرار می‌گیرد و مشتری از آن خبردار نمی‌شود. اگر تیکت دوباره بسته شود، مشتری می‌تواند باز هم امتیاز بدهد.`}

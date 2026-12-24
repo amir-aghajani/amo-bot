@@ -25,7 +25,7 @@ interface TransactionFormProps {
  * Only the gateway's word moves the payment; its answer is said as «استعلام از درگاه»'s.
  */
 export function TransactionForm({ payment, invalidates, onCancel, onAsked, onStale }: TransactionFormProps) {
-  const { values, set, error, formError, busy, submit, handleSubmit } = useForm({ transaction: '' })
+  const { values, set, error, formError, failure, busy, submit, handleSubmit } = useForm({ transaction: '' })
 
   const ask = handleSubmit(async () => {
     const answer = await submit(() => api.post(`/payments/${payment.id}/transaction`, { transaction: values.transaction }), {
@@ -53,7 +53,7 @@ export function TransactionForm({ payment, invalidates, onCancel, onAsked, onSta
         {/* The strip took the place of the button pressed: the focus comes to the field. */}
         <Input dir="ltr" inputMode="numeric" autoComplete="off" autoFocus value={values.transaction} onChange={(event) => set('transaction', event.target.value)} />
       </Field>
-      <FormActions error={formError} onCancel={onCancel} submitLabel="ثبت و استعلام" busy={busy} held={values.transaction.trim() === ''} icon={SearchCheck} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel="ثبت و استعلام" busy={busy} held={values.transaction.trim() === ''} icon={SearchCheck} />
     </form>
   )
 }

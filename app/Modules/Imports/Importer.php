@@ -59,28 +59,6 @@ use Psr\Log\LoggerInterface;
  */
 final class Importer
 {
-    /** The kind each stage counts its things under (Run::KINDS), and names a failure by. */
-    private const KINDS = [
-        'servers' => 'servers',
-        'groups' => 'groups',
-        'customers' => 'customers',
-        'referrals' => 'customers',
-        'plans' => 'plans',
-        'services' => 'services',
-        'discount_codes' => 'discount_codes',
-        'gift_codes' => 'gift_codes',
-        'channels' => 'channels',
-        'cards' => 'cards',
-        'test_usage' => 'test_usage',
-        'payment_methods' => 'payment_methods',
-        'method_rules' => 'method_rules',
-        'cashback' => 'cashback',
-        'settings' => 'settings',
-        'tutorials' => 'tutorials',
-        'tickets' => 'tickets',
-        'emojis' => 'emojis',
-    ];
-
     public function __construct(
         private readonly ServerWriter $servers,
         private readonly GroupWriter $groups,
@@ -183,9 +161,10 @@ final class Importer
 
                 return false;
             } catch (\Throwable $e) {
+                $kind = self::kindOf($stage);
                 $key = self::keyOf($thing);
-                $this->logger->error('Import {import} could not write {kind} {key}: {message}', ['import' => $run->import->id, 'kind' => self::KINDS[$stage->value], 'key' => $key, 'message' => $e->getMessage(), 'exception' => $e]);
-                $run->skipped(self::KINDS[$stage->value], $key, ProblemReason::Failed);
+                $this->logger->error('Import {import} could not write {kind} {key}: {message}', ['import' => $run->import->id, 'kind' => $kind, 'key' => $key, 'message' => $e->getMessage(), 'exception' => $e]);
+                $run->skipped($kind, $key, ProblemReason::Failed);
             }
             $run->advance();
             if (!$this->save($run, $stage, $seq)) {
@@ -234,6 +213,12 @@ final class Importer
                 yield $index + 1 => $item;
             }
         }
+    }
+
+    /** The kind a stage counts its things under (Run::KINDS), and names a failure by: a referral is its customer's. */
+    private static function kindOf(ImportStage $stage): string
+    {
+        return $stage === ImportStage::Referrals ? ImportStage::Customers->value : $stage->value;
     }
 
     /**

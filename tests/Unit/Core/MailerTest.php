@@ -10,7 +10,10 @@ use App\Core\Mail\Drivers\Smtp;
 use App\Core\Mail\Mailer;
 use App\Core\Mail\MailFailedException;
 use App\Core\Mail\MailMessage;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Tests\Fakes\RecordingMailTransport;
 
@@ -51,9 +54,25 @@ final class MailerTest extends TestCase
         }
     }
 
-    /** @param array<string, string> $settings config.php's MAIL_* settings */
-    private static function mailer(RecordingMailTransport $server, array $settings = []): Mailer
+    public function testTheLogNamesTheRecipientMaskedEvenInTheMailServersWords(): void
     {
-        return new Mailer($server, new Config(['mail' => ['from_address' => 'shop@example.com', 'from_name' => '', 'settings' => $settings], 'app' => ['name' => 'AmoBot']]), new Registry([new Smtp()]), new NullLogger());
+        $server = new RecordingMailTransport();
+        $server->failing('550 5.1.1 <Sara@example.com>: Recipient address rejected');
+        $log = new TestHandler();
+
+        try {
+            self::mailer($server, logger: new Logger('test', [$log]))->send(new MailMessage('sara@example.com', 'کد', '<p>۱۲۳</p>', '۱۲۳'));
+            self::fail('the server refused it');
+        } catch (MailFailedException $e) {
+            self::assertStringContainsString('Sara@example.com', $e->reason, 'the one who asked is told in the server\'s own words');
+        }
+
+        self::assertSame(['to' => 's***@example.com', 'subject' => 'کد', 'reason' => '550 5.1.1 <s***@example.com>: Recipient address rejected'], $log->getRecords()[0]->context);
+    }
+
+    /** @param array<string, string> $settings config.php's MAIL_* settings */
+    private static function mailer(RecordingMailTransport $server, array $settings = [], LoggerInterface $logger = new NullLogger()): Mailer
+    {
+        return new Mailer($server, new Config(['mail' => ['from_address' => 'shop@example.com', 'from_name' => '', 'settings' => $settings], 'app' => ['name' => 'AmoBot']]), new Registry([new Smtp()]), $logger);
     }
 }

@@ -9,6 +9,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Keyboard\Buttons;
+use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Users\Models\User;
@@ -37,24 +38,27 @@ final class CustomerServices
         return Subscription::active()->where('user_id', $customerId)->latest('id');
     }
 
-    /**
-     * The customer's service `$id`; null after telling them it is not there, with «بازگشت» to `$back` (null: the first page
-     * of «سرویس‌های من»).
-     */
+    /** The customer's service `$id`; null after telling them it is not there (notFound()). */
     public function find(Context $ctx, int $id, ?string $back = null): ?Subscription
     {
         $subscription = self::of($ctx->user)->find($id);
         if ($subscription === null) {
-            $this->gone($ctx, $this->texts->get(BotText::ServiceNotFound), $back);
+            $this->notFound($ctx, $back);
         }
 
         return $subscription;
     }
 
+    /** The service is not the customer's (any more): it was not found, in place of the screen (gone()). */
+    public function notFound(Context $ctx, ?string $back = null): void
+    {
+        $this->gone($ctx, $this->texts->get(BotText::ServiceNotFound), $back);
+    }
+
     /**
      * An order of the service refused because it is no longer the customer's since its screen was drawn — given away,
-     * or gone (OrderService's 422 on `status`) —: those words in place of the screen, with «بازگشت» to `$back` (null:
-     * the first page of «سرویس‌های من»); nothing was ordered. Any other refusal is thrown on.
+     * or gone (OrderService's 422 on `status`) —: those words in place of the screen (gone()); nothing was ordered. Any
+     * other refusal is thrown on.
      *
      * @throws ValidationException
      */
@@ -63,9 +67,14 @@ final class CustomerServices
         $this->gone($ctx, $refused->errors()['status'][0] ?? throw $refused, $back);
     }
 
-    /** `$words` saying the service is not there, in place of the screen, with «بازگشت» to `$back`. */
+    /**
+     * `$words` saying the service is not there, in place of the screen — or, for something typed, as a message —, with
+     * «بازگشت» to `$back`, or (null) «بازگشت به لیست سرویس‌ها» to its first page. Whatever step the chat was at is left.
+     */
     private function gone(Context $ctx, string $words, ?string $back): void
     {
-        $ctx->edit($words, ['reply_markup' => $this->buttons->backOnly($back ?? MenuHandler::subscriptionsCallback(1))]);
+        $ctx->session->leave();
+        $button = $back === null ? $this->buttons->backToServices(MenuHandler::subscriptionsCallback(1)) : $this->buttons->back($back);
+        $ctx->edit($words, ['reply_markup' => InlineKeyboard::make()->row($button)->build()]);
     }
 }

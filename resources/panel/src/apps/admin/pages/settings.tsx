@@ -16,9 +16,8 @@ import { WebhookCard } from '@/apps/admin/settings/webhook-card'
 import { APPEARANCE_DESCRIPTION, AppearanceCard } from '@/components/appearance-card'
 import { BackupsDescription, BackupsSection } from '@/components/backups/backups-section'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { IMPORTS_DESCRIPTION, ImportsSection } from '@/components/imports/imports-section'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionedPage } from '@/components/sectioned-page'
 import { sectionsOfShop } from '@/components/shell/nav'
 import { Badge } from '@/components/ui/badge'
@@ -49,7 +48,7 @@ const OUTSIDE_THE_FILE: Partial<Record<(typeof PANEL_SETTINGS_SECTIONS)[number][
  */
 export function SettingsPage() {
   const read = useQuery({ queryKey: queryKeys.configSettings, queryFn: () => api.get<ConfigSettingsResponse>('/settings/config'), staleTime: 60_000 })
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
   const readOnly = data ? !data.file.writable : false
   const sections = sectionsOfShop(PANEL_SETTINGS_SECTIONS, useMainShop())
@@ -88,10 +87,10 @@ export function SettingsPage() {
 
         return (
           <>
-            {reads && failure.error && <ErrorState what="تنظیمات" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+            {reads && <ReadFailure what="تنظیمات" failure={failure} />}
             {readOnly && (
               <Callout tone="danger" icon={CircleAlert}>
-                <span className="font-medium">فایل config.php قابل نوشتن نیست.</span> در File Manager هاست به این فایل و پوشه برنامه اجازه نوشتن بدهید تا تنظیمات از این‌جا ذخیره شوند؛ تا آن موقع
+                <span className="font-medium">فایل config.php قابل نوشتن نیست.</span> در File Manager هاست به این فایل و پوشه برنامه اجازه نوشتن بدهید تا تنظیمات از اینجا ذخیره شوند؛ تا آن موقع
                 می‌توانید خود فایل را همان‌جا ویرایش کنید.
               </Callout>
             )}

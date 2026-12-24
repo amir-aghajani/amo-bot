@@ -25,14 +25,14 @@ No valid session for this shop: no bearer token, an ended session (the `customer
 
 ### Response: SignInAgain
 
-The session's sign-in is too old to change how the account signs in, or to hand a service to another customer. The message is «برای این کار دوباره وارد شوید.»; proving a way in again (`POST /me/reauthenticate`) allows it for 15 minutes. (A banned customer's 403 says so in its message, without this header.)
+The session's sign-in is too old to change how the account signs in, to hand a service or money to another customer, or to delete a service. The message is «برای این کار دوباره وارد شوید.»; proving a way in again (`POST /me/reauthenticate`) allows it for 15 minutes. Or — for a change of how the account signs in alone — the account holds a role in running the shop (an admin's, an agent's, the owner's) and the session was signed in with a password or a code by SMS alone: the message is «این حساب در مدیریت فروشگاه نقش دارد؛ برای تغییر روش‌های ورودش، با تلگرام یا گوگل وارد شوید، یا با رمز عبور یا کد پیامکی همراه کد ورود دو مرحله‌ای.», `WWW-Authenticate` names the strong ways (`acr_values`), and only a new sign-in by one of them allows it. (A banned customer's 403 says so in its message, without this header.)
 
-- Header `WWW-Authenticate`: `Bearer error="insufficient_user_authentication", max_age=900` (RFC 9470): the sign-in may be at most this many seconds old.
+- Header `WWW-Authenticate`: `Bearer error="insufficient_user_authentication", max_age=900` (RFC 9470): the sign-in may be at most this many seconds old. `Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"`: the account holds a role in running the shop and the sign-in is too weak; sign in anew by one of these.
 - Body: [ErrorResponse](#errorresponse).
 
 ### Response: StaffRefused
 
-The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways, and `POST /me/reauthenticate` can prove one); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, an agent's, a Telegram account linked as the owner or the agent's own account in their bot (banned, put in a customer group, excused from the phone rule, written to, its two-factor sign-in turned off, its sessions ended; an agent's and those seats' wallets too); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.
+The website's admin API refused the request. The reasons: the customer is not an admin of the shop («این بخش فقط برای پشتیبانی فروشگاه است.»); the website lets no admins in; the session was signed in by the mini app's launch data (`GET /me`'s `session.method` mini_app: the mini app is the customer side alone, and no way proven since changes that — sign in on the website itself; «کار مدیریت با ورود مینی‌اپ ممکن نیست؛ در خود وب‌سایت وارد شوید.»); the session was signed in with a password or a code by SMS alone while the website asks for a strong sign-in (`WWW-Authenticate` names the strong ways: the admin signs in anew by one, since nothing proven on this session makes it strong); the session's sign-in is older than 12 hours (any operation; SignInAgain's challenge); the website has not granted the operation; a granted operation, or a payment approval, with a sign-in older than 15 minutes (SignInAgain's challenge); a decision about the admin themselves (their own payment approved or refunded, their own wallet, an order made by hand for them, their own service changed: days and traffic, switched off or on, moved, handed on, deleted; their own review moderated; an alert on their own referrals cleared); an admin's account, their own included, an agent's, a Telegram account linked as the owner or the agent's own account in their bot (banned, put in a customer group, excused from the phone rule, written to, its two-factor sign-in turned off, its sessions ended; an agent's and those seats' wallets too); «همکار» switched on for a customer group an admin is in; a payment approved without a receipt in review; or a banned customer.
 
 - Header `WWW-Authenticate`: `Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"` (RFC 9470) for a sign-in that is too weak; `Bearer error="insufficient_user_authentication", max_age=900` for one that is too old; absent otherwise.
 - Body: [ErrorResponse](#errorresponse).
@@ -155,12 +155,12 @@ An agent's bot: its identity, whether it runs and why not, and the traffic it ca
 | `status` | string: `active`, `disabled` | yes | `disabled`: the agency ended. |
 | `connected` | boolean | yes | Whether it has a usable token: connected, and still decryptable. |
 | `problem` | string or null | yes | What keeps it from running (Telegram refused its token…). |
-| `traffic_balance` | integer | yes | The traffic it can still sell, in bytes. |
+| `traffic_balance` | integer | yes | The traffic it can still sell, in bytes. Below zero by what its «پرداخت به ازای مصرف» services used past it — a debt the next traffic bought pays, shown as one («… گیگابایت بدهی»), never as nothing. |
 | `connected_at` | string (date-time) or null | yes | When its token was first connected (a later new token keeps this time); null before. |
 
 ### AgentRow
 
-An agent (a main-bot customer on an agency level), with their bot.
+An agent (a main-bot customer on an agency level), with their bot. `updated_at` is when their terms — level, credit, end, monthly minimum — were last changed, by an approval or a renewal too, never by what they buy or a suspension; null while no such change is on record.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -179,6 +179,7 @@ An agent (a main-bot customer on an agency level), with their bot.
 | `hidden` | object | yes | How many servers and plans the owner keeps from their shop (`GET /agency/agents/{id}/hidden`). |
 | `hidden.servers` | integer | yes |  |
 | `hidden.plans` | integer | yes |  |
+| `updated_at` | [SavedAt](#savedat) | yes |  |
 
 ### AmountInput
 
@@ -227,6 +228,8 @@ A broadcast run («ارسال همگانی»): a message a bot admin sent with /
 | `content` | string or null | yes | The message type, as Telegram names it: text, photo, video, animation, document, audio, voice, video_note, sticker, live_photo, paid_media, poll, location or contact; null for any other, and for an unpin run. |
 | `excerpt` | string or null | yes | Its text or caption, shortened. |
 | `status` | [BroadcastStatus](#broadcaststatus) | yes |  |
+| `waits` | string or null | yes | Why a run being sent stands still, in words for the shop's admins: Telegram is out of reach, or refuses the bot's token. It goes on by itself from the same recipient. Null while messages go, and for a run that is not `sending`. |
+| `note` | string or null | yes | Of its `failed`, the recipients a worker that died was at, in words for the shop's admins: whether the message reached them is not known, and it is not sent again. Null for none. |
 | `total` | integer | yes | Recipients when it started; sent + blocked + failed is the progress. |
 | `sent` | integer | yes |  |
 | `blocked` | integer | yes | Recipients who blocked the bot. |
@@ -272,7 +275,7 @@ Each area's version number from the change feed. The owner's panel counts every 
 | `versions.migrations` | integer | no | Moves of a server's services to another server, their failures, and the old clients rescues left behind. One under way moves its cursor every second. The installation's: one number, whichever shop asks. |
 | `versions.plans` | integer | no | The plans, their categories and their server entries, and the servers the owner keeps from an agent's shop. |
 | `versions.payment_methods` | integer | no | The payment methods and their cards. |
-| `versions.orders` | integer | no |  |
+| `versions.orders` | integer | no | The orders, and the gifts that came with them. |
 | `versions.payments` | integer | no |  |
 | `versions.subscriptions` | integer | no |  |
 | `versions.tests` | integer | no | The free test accounts given. |
@@ -284,8 +287,9 @@ Each area's version number from the change feed. The owner's panel counts every 
 | `versions.emoji` | integer | no | The premium emoji the bot has seen. |
 | `versions.tickets` | integer | no | The support tickets and their messages. |
 | `versions.reviews` | integer | no | The customers' reviews of the shop. |
-| `versions.rewards` | integer | no | Gift codes, the lucky wheel's slices and spins, loyalty tiers, cashback rules, and the nightly draws with their winners. |
+| `versions.rewards` | integer | no | Gift codes, the lucky wheel's slices and spins, loyalty tiers, cashback rules, the nightly draws with their winners, and the offers of gifts that come with a purchase. |
 | `versions.discounts` | integer | no | Discount codes and timed sales. A code's use count changes with orders. |
+| `versions.settings` | integer | no | Every setting: the bot's, the website's, the mini app's, the keyboards, the premium texts, the installation's (config.php too). A server's test terms move `servers`. |
 | `versions.tutorials` | integer | no | «آموزش»: the devices, their guides and the guides' media. The bot moves it too when it keeps the Telegram file id of a file it sent the first time. |
 
 ### CountKpi
@@ -294,6 +298,21 @@ Each area's version number from the change feed. The owner's panel counts every 
 |---|---|---|---|
 | `value` | integer | yes |  |
 | `previous` | integer | yes |  |
+| `average` | number | yes | A day of the range on average, to a tenth. |
+
+### CurrencyAmountInput
+
+An amount in a currency as a form sends it: a JSON number, or text (Persian or Arabic digits and thousands separators accepted). Toman (IRT) are whole numbers ("120000.00" accepted); another currency takes at most its decimals (`scale` of `GET /rates`: 2 for the dollar and Tether, 8 for BTC).
+
+One of:
+- number
+- string
+
+### CurrencyCode
+
+A currency of the shop's catalog by its code: IRT is the Toman, the shop's own; the others are priced from the rates (`GET /rates`). USD is the cash market's dollar, USDT Tether — two currencies.
+
+String: `IRT`, `USD`, `EUR`, `GBP`, `AED`, `TRY`, `USDT`, `USDC`, `BTC`, `ETH`, `TRX`, `TON`, `LTC`, `DOGE`.
 
 ### CustomerAccount
 
@@ -327,6 +346,7 @@ A customer group («گروه»), in the admin's order. A broadcast can target on
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `id` | integer | yes |  |
+| `updated_at` | [SavedAt](#savedat) | yes |  |
 | `name` | string | yes |  |
 | `agent_pricing` | boolean | yes | Its members pay the plans' agent prices («قیمت نماینده»), as agents do (a «همکار» group). |
 | `with_referrals` | boolean | yes | A member's referrals join it too («زیرمجموعه‌ها هم عضو شوند»): whoever signs up through a member's referral link joins it then; a customer put in it — and every member, as the switch goes on — brings in the referrals they already have, and theirs, down the chain. Never one of the shop's admins or agents, and the chain stops at them; taking a customer out takes none of their referrals out. |
@@ -387,6 +407,7 @@ A customer's referral details: who referred them, how many customers they referr
 | `kpis.revenue` | object | yes | Money received, in Toman: paid payments not made from the wallet, plus refunded ones except wallet top-ups. |
 | `kpis.revenue.value` | string | yes |  |
 | `kpis.revenue.previous` | string | yes |  |
+| `kpis.revenue.average` | string | yes | A day of the range on average, to a whole Toman. |
 | `kpis.orders` | [CountKpi](#countkpi) | yes |  |
 | `kpis.new_users` | [CountKpi](#countkpi) | yes |  |
 | `kpis.active_subscriptions` | integer | yes | Active services, free test accounts aside. |
@@ -409,9 +430,9 @@ A customer's referral details: who referred them, how many customers they referr
 
 ### Delivery
 
-What happened to a notice the bot sent a customer: `told` (delivered in Telegram); `emailed` (Telegram could not reach them, because they have no Telegram account or blocked the bot, so it was emailed); `turned_away` (they blocked the bot or their account is gone, and no email went); `unreachable` (Telegram, or the mail server for an email, could not be reached); `refused` (Telegram refused it); `no_telegram` (no Telegram account and no email went, so nothing was sent). Either way the notice is kept for their website.
+What happened to a notice the bot sent a customer: `told` (delivered in Telegram); `emailed` (Telegram could not reach them, because they have no Telegram account or blocked the bot, so it was emailed); `turned_away` (they blocked the bot or their account is gone, and no email went); `unreachable` (Telegram, or the mail server for an email, could not be reached); `unsure` (Telegram took the call and never answered: it may have arrived, so ask before you send it again); `refused` (Telegram refused it); `no_telegram` (no Telegram account and no email went, so nothing was sent). Either way the notice is kept for their website.
 
-String: `told`, `emailed`, `turned_away`, `unreachable`, `refused`, `no_telegram`.
+String: `told`, `emailed`, `turned_away`, `unreachable`, `unsure`, `refused`, `no_telegram`.
 
 ### DepositRow
 
@@ -463,6 +484,12 @@ Where a discount came from: a timed `sale` («فروش ویژه»), the customer
 
 String: `sale`, `personal`, `tier`, `code`.
 
+### DiscountType
+
+What a discount code takes off: a `percent` of the amount (capped at `max_discount` Toman when set), a `fixed` number of Toman (never more than the amount), or the whole amount (`free`).
+
+String: `percent`, `fixed`, `free`.
+
 ### DismissReceiptsResponse
 
 | Field | Type | Required | What it is |
@@ -480,6 +507,7 @@ The shape of every refusal and failure, whatever produced it. A 429 also sends t
 |---|---|---|---|
 | `message` | string | yes | A message for the reader: the admin on the panels, the customer on the Store API. |
 | `errors` | map of list of string | no | Field errors, keyed by the field they are about |
+| `now` | object | no | Only when settings changed since their form was opened (OpenedSettings): what each changed one holds now, by the name its field is refused by. |
 | `request_id` | string | yes | The request's id, the same as the `X-Request-Id` header and the id on every log line of the request. The panel shows it on a server failure («کد پیگیری») so the request can be found in the log. |
 | `debug` | object | no | Debug details. Only on a server failure (a 500, or the 503 of a database out of reach; never a refusal), with APP_DEBUG on, and only for a request made directly from the server's own machine (never one forwarded by a proxy or tunnel). Paths are relative to the app's folder; call arguments are never included. |
 | `debug.exception` | string | yes |  |
@@ -493,7 +521,7 @@ An amount of extra traffic (GB), time (days) or devices offered as a button, at 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `quantity` | integer | yes |  |
-| `price` | string or null | yes | Toman; null to charge the price per GB, day or device times the quantity. |
+| `price` | string or null | yes | In the list's currency (a plan's `price_currency`, the shop's `extras_currency`); null to charge the price per GB, day or device times the quantity. |
 
 ### ExtraOptionInput
 
@@ -502,7 +530,7 @@ An amount offered as a button, as a form sends it. A row with both quantity and 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `quantity` | [WholeNumberInput](#wholenumberinput) or null | yes | GB, days or devices. |
-| `price` | [AmountInput](#amountinput) or null | yes | Whole Toman, above zero. Blank or null to use the price per GB, day or device (which must then be set). |
+| `price` | [CurrencyAmountInput](#currencyamountinput) or null | yes | In the list's currency, above zero (whole Toman, or at most that currency's decimals). Blank or null to use the price per GB, day or device (which must then be set). |
 
 ### ExtraPrices
 
@@ -510,15 +538,15 @@ A plan's own price list for extra traffic, time and devices (the shop's list is 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `traffic_price` | string or null | yes | Toman per GB; null when only the preset amounts with their own prices are sold (no custom amount). |
+| `traffic_price` | string or null | yes | Per GB, in the plan's `price_currency`; null when only the preset amounts with their own prices are sold (no custom amount). |
 | `traffic_options` | list of [ExtraOption](#extraoption) | yes | Smallest first. |
 | `traffic_min` | integer | yes |  |
 | `traffic_max` | integer | yes |  |
-| `time_price` | string or null | yes | Toman per day; null when only the preset periods with their own prices are sold (no custom amount). |
+| `time_price` | string or null | yes | Per day, in the plan's `price_currency`; null when only the preset periods with their own prices are sold (no custom amount). |
 | `time_options` | list of [ExtraOption](#extraoption) | yes | Fewest days first. |
 | `time_min` | integer | yes |  |
 | `time_max` | integer | yes |  |
-| `devices_price` | string or null | yes | Toman per device for 30 days; null when only the preset counts with their own prices are sold (no custom count). |
+| `devices_price` | string or null | yes | Per device for 30 days, in the plan's `price_currency`; null when only the preset counts with their own prices are sold (no custom count). |
 | `devices_options` | list of [ExtraOption](#extraoption) | yes | Fewest devices first. |
 | `devices_min` | integer | yes |  |
 | `devices_max` | integer | yes |  |
@@ -529,17 +557,17 @@ A plan's own price list for extras, as a form sends it. Refusals are reported un
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `traffic_price` | [AmountInput](#amountinput) or null | no | Whole Toman per GB, above zero. Blank, null or left out for none. |
+| `traffic_price` | [CurrencyAmountInput](#currencyamountinput) or null | no | Per GB in the plan's `price_currency`, above zero (whole Toman, or at most that currency's decimals). Blank, null or left out for none. |
 | `traffic_options` | list of [ExtraOptionInput](#extraoptioninput) | no | GB amounts, 1 to 10000, each once, at most 8. Left out for none. |
 | `traffic_min` | [WholeNumberInput](#wholenumberinput) | yes | 1 to 10000 GB. |
 | `traffic_max` | [WholeNumberInput](#wholenumberinput) | yes | `traffic_min` to 10000 GB. |
-| `time_price` | [AmountInput](#amountinput) or null | no | Whole Toman per day, above zero. Blank, null or left out for none. |
+| `time_price` | [CurrencyAmountInput](#currencyamountinput) or null | no | Per day in the plan's `price_currency`, above zero. Blank, null or left out for none. |
 | `time_options` | list of [ExtraOptionInput](#extraoptioninput) | no | Day counts, 1 to 365, each once, at most 8. Left out for none. |
 | `time_min` | [WholeNumberInput](#wholenumberinput) | yes | 1 to 365 days. |
 | `time_max` | [WholeNumberInput](#wholenumberinput) | yes | `time_min` to 365 days. |
-| `devices_price` | [AmountInput](#amountinput) or null | no | Whole Toman per device for 30 days, above zero. Blank, null or left out for none. |
+| `devices_price` | [CurrencyAmountInput](#currencyamountinput) or null | no | Per device for 30 days in the plan's `price_currency`, above zero. Blank, null or left out for none. |
 | `devices_options` | list of [ExtraOptionInput](#extraoptioninput) | no | Device counts, 1 to 20, each once, at most 8. Left out for none. |
-| `devices_min` | [WholeNumberInput](#wholenumberinput) | no | 1 to 20 devices; left out, 1 (a list sent as before 0.4.0 sold devices). |
+| `devices_min` | [WholeNumberInput](#wholenumberinput) | no | 1 to 20 devices; left out, 1. |
 | `devices_max` | [WholeNumberInput](#wholenumberinput) | no | `devices_min` to 20 devices; left out, 5. |
 
 ### GatewayKind
@@ -553,6 +581,18 @@ String: `instant`, `manual`, `online`.
 What a gift code gives: Toman in the wallet, or a free service of a plan.
 
 String: `wallet`, `plan`.
+
+### GiftKind
+
+What a gift that comes with a purchase or a renewal gives: `days`, `traffic` or `devices` more on the service itself, credit to the `wallet`, a free `service` of a plan (an order of its own), or a discount `code`.
+
+String: `days`, `traffic`, `devices`, `wallet`, `service`, `code`.
+
+### GiftMode
+
+How an offer's gifts go to an order: `all` of them; one the customer picks (`choice`; the first when nobody picks); or one drawn by weight as the order is delivered (`random`, «جعبه شانس»).
+
+String: `all`, `choice`, `random`.
 
 ### InboundPackage
 
@@ -615,6 +655,33 @@ A customer's loyalty standing: their tier, what they spent, and the next tier.
 | `next.min_spent` | string | yes | Toman. |
 | `next.missing` | string | yes | Toman still to spend to reach it. |
 
+### ManualOrderGift
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes | What `gift_picks` names it by (`PurchaseGiftItem.id`). |
+| `kind` | [GiftKind](#giftkind) | yes | In an agent's shop `traffic` and `service` come out of the agent's traffic too, with the order's own. |
+| `words` | string | yes | It in words, a percent as what it comes to: «۳ گیگابایت حجم اضافه». |
+| `picked` | boolean | yes | Of a `choice`, the one given as things are: the one picked, else the first. False in any other mode. |
+
+### ManualOrderGiftOffer
+
+What one offer («هدیه همراه خرید») gives an order made by hand.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `offer_id` | integer | yes |  |
+| `name` | string | yes |  |
+| `mode` | [GiftMode](#giftmode) | yes |  |
+| `gifts` | list of [ManualOrderGift](#manualordergift) | yes | The gifts the order can be given, in the offer's order; what its plan, server or amount cannot take is left out. |
+
+### ManualOrderGiftsResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `gifts` | list of [ManualOrderGiftOffer](#manualordergiftoffer) | yes | The offers that give the order something, all together; empty for none. |
+| `gifts_key` | string | yes | What names those gifts, none too: `expected_gifts` of the order. |
+
 ### ManualOrderResponse
 
 | Field | Type | Required | What it is |
@@ -658,6 +725,12 @@ What an online gateway said of a payment: `paid` (the money came in — the paym
 
 String: `paid`, `waiting`, `closed`.
 
+### OpenedAt
+
+For an update: the row's `updated_at` as the form was opened on it, null when it had none. Saved by anyone since — its switch turned, too —, it is a 422 on `updated_at` alone, nothing changed: read the row again. Left out, not asked; ignored for a new row.
+
+String or null.
+
 ### OrderDiscountCode
 
 The discount code used for an order.
@@ -666,6 +739,41 @@ The discount code used for an order.
 |---|---|---|---|
 | `id` | integer or null | yes | Null once the code is deleted. |
 | `code` | string | yes |  |
+
+### OrderGift
+
+A gift an order was promised as it was made, and what became of it. Fixed then: an offer edited or deleted since changes none.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `offer_id` | integer or null | yes | Null once the offer is deleted. |
+| `offer_name` | string | yes |  |
+| `mode` | [GiftMode](#giftmode) | yes |  |
+| `kind` | [GiftKind](#giftkind) or null | yes | Null for a lucky box not drawn yet: `options` says what it may be. |
+| `words` | string | yes | It in words: «۵ روز زمان اضافه»; a lucky box not drawn yet: «یکی از این‌ها: …». |
+| `amount` | string or null | yes | Days, devices, Toman (`wallet`), or a `code`'s Toman — its percent with `percent`. Null for traffic (`traffic_gb`), a service and a box not drawn. |
+| `traffic_gb` | number or null | yes | The traffic of a `traffic` gift, in GB; null for another kind. |
+| `percent` | boolean | yes | A `code`'s `amount` is a percent. |
+| `max_amount` | string or null | yes | The most Toman a percent `code` takes off; null for no limit, and for another kind. |
+| `plan_name` | string or null | yes | A `service`'s plan, by its name as it was promised. |
+| `code_days` | integer or null | yes | How many days a `code` is good for, from when it is given. |
+| `for_friend` | boolean | yes | A `code` for the first purchase of a friend of the buyer's. |
+| `options` | list of string | yes | What a lucky box not drawn yet may be, in words; empty for any other gift. |
+| `worth` | string or null | yes | What it costs the shop in Toman where that is known: wallet credit, or a free service's price as it was promised. |
+| `status` | [OrderGiftStatus](#ordergiftstatus) | yes |  |
+| `reason` | string or null | yes | Why it was not given, in the admin's words; null unless `void`. |
+| `given_at` | string (date-time) or null | yes |  |
+| `code` | string or null | yes | The discount code it gave; null for none yet, and once that code is deleted. |
+| `code_ends_at` | string (date-time) or null | yes | When that code stops working. |
+| `order_id` | integer or null | yes | A free service's own order; null for none yet, and for another kind. |
+| `retry` | boolean | yes | Whether support can give it again (`POST /orders/{id}/gifts/{gift}/give`, the panels only): wallet credit, a code or a free service that is still waiting or could not be given, its order delivered — and, once a prorated refund closed that order, only one still waiting. Days, traffic, devices and a lucky box not drawn are part of the delivery and never given again. |
+
+### OrderGiftStatus
+
+Where a gift an order was promised stands: `promised` (given with the order's delivery), `due` (the delivery began; still to be given), `given`, `void` (not given — `reason` says why; every gift a cancelled order was promised reads so) or `taken_back` (by the order's refund).
+
+String: `promised`, `due`, `given`, `void`, `taken_back`.
 
 ### OrderManual
 
@@ -680,7 +788,7 @@ An order support made by hand for its customer.
 
 ### OrderPackageName
 
-What a purchase or a renewal buys, in words — the one wording the bot and the report group use too: its plan's name, or a service the customer built («سرویس دلخواه») as «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز». Extra traffic, time or devices: its service's plan's name (null for a service without a plan). Null for any other order (a wallet top-up, an agent's traffic).
+What a purchase or a renewal buys, in words — the one wording the bot and the report group use too: its plan's name, or a service the customer built («سرویس دلخواه») as «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز». Extra traffic, time or devices: its service's plan's name (null for a service without a plan). Null for any other order (a wallet top-up, an agent's traffic, a month of `usage`).
 
 String or null.
 
@@ -700,7 +808,7 @@ String or null.
 
 ### OrderPricing
 
-Which price a purchase or renewal was made at: `regular`, the plan's price (also used for every other order type); `first_purchase`, its first-purchase price («قیمت خرید اول», for a customer who had bought no service); `agent`, its agent price («قیمت نماینده», for an agent or a member of a group with agent prices); or `gift`, free (a prize, or a service from a gift code or referral reward).
+Which price a purchase or renewal was made at: `regular`, the plan's price (also used for every other order type); `first_purchase`, its first-purchase price («قیمت خرید اول», for a customer who had bought no service); `agent`, its agent price («قیمت نماینده», for an agent or a member of a group with agent prices); or `gift`, free (a prize, a service from a gift code, a referral reward or another order's gifts, or a free order support made by hand).
 
 String: `regular`, `first_purchase`, `agent`, `gift`.
 
@@ -716,6 +824,11 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `replaced_by` | integer or null | yes | A renewal whose period had not begun when a newer renewal of the service was delivered: that renewal's order id. Its days and traffic were taken off and its money kept (it is no refund) — unless support refunded it since (`status` refunded: the money only, nothing changes on the service). Null for any other. |
+| `replaced` | list of integer | yes | The orders this renewal replaced (`replaced_by` this order), oldest first; empty for none. |
+| `plan_was` | object or null | yes | The plan the service had before this renewal put it on its plan («پلن: A ← B»); null when it kept its plan, had none, or the plan is gone. |
+| `plan_was.id` | integer | yes |  |
+| `plan_was.name` | string | yes |  |
 | `id` | integer | yes |  |
 | `type` | [OrderType](#ordertype) | yes |  |
 | `status` | [OrderStatus](#orderstatus) | yes |  |
@@ -725,6 +838,8 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 | `discount_amount` | string | yes | The total its discounts took off (the automatic one and the code's), in Toman; 0 for none. |
 | `discounts` | list of [DiscountLine](#discountline) | yes | The discounts applied, the automatic one first. |
 | `discount_code` | [OrderDiscountCode](#orderdiscountcode) or null | yes | The discount code used; it counts as one of the code's uses unless the order is cancelled. Null for none. |
+| `gifts` | list of [OrderGift](#ordergift) | yes | The gifts it was promised as it was made («هدیه همراه خرید»), each with what became of it; empty for none. |
+| `gift_of` | integer or null | yes | The order it came with as a gift: a free service's own order (`OrderGift.order_id` of a gift of that one). Null for any other. |
 | `user` | [UserRef](#userref) | yes |  |
 | `plan` | [NamedRef](#namedref) or null | yes | The plan of a purchase or renewal; for extras, the service's plan. Null for a top-up, an agent's traffic, a service the customer built and an extra of a service without a plan. A plan an order names is never deleted (`DELETE /plans/{id}` refuses it). |
 | `package_name` | [OrderPackageName](#orderpackagename) | yes |  |
@@ -734,7 +849,7 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 | `subscription.id` | integer | yes |  |
 | `subscription.name` | string | yes |  |
 | `subscription.status` | [SubscriptionStatus](#subscriptionstatus) | yes |  |
-| `traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; null otherwise. |
+| `traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; the traffic a `usage` order charges for; null otherwise. |
 | `days` | integer or null | yes | The days it adds to a service (extra time), or a built service's term; null otherwise. |
 | `devices` | integer or null | yes | The devices it adds to a service's IP limit (extra devices), or a built service's limit; null otherwise. |
 | `notes` | string or null | yes | Why it failed or was cancelled. For a failed delivery, the owner sees the panel's full diagnosis; anyone else (an agent, a website admin) a short summary. On a delivered order, null for anyone but the owner, who reads what it was delivered without, if anything (a server delivering «لینک اشتراک و کانفیگ» whose panel gave no configs). |
@@ -746,6 +861,7 @@ An order, as a row of the orders screen: what the customer asked for, and how fa
 | `actions` | object | yes |  |
 | `actions.retry` | boolean | yes |  |
 | `actions.cancel` | boolean | yes |  |
+| `priced` | map of string | yes | What the order came to in currencies other than Toman where its price was written exactly in them (its plan's `price_currency` and `fixed_prices`, an extras list's or the builder's currency), by code, after its discounts took the same share; a payment in one of them is asked exactly that. Empty for none: a payment in another currency is the Toman `amount` at that currency's pricing rate. |
 
 ### OrderSort
 
@@ -759,9 +875,9 @@ String: `pending`, `paid`, `processing`, `fulfilled`, `cancelled`, `failed`, `re
 
 ### OrderType
 
-What an order buys: a plan (`purchase`), a service's `renewal`, a `wallet_topup`, `traffic` for an agent's bot (main bot only), or `extra_traffic`, `extra_time` or `extra_devices` for an existing service.
+What an order buys: a plan (`purchase`), a service's `renewal`, a `wallet_topup`, `traffic` for an agent's bot (main bot only), or `extra_traffic`, `extra_time` or `extra_devices` for an existing service — or a customer's month of `usage` («پرداخت به ازای مصرف»): the wallet charges of their usage services that month, gathered into one fulfilled order once it is over (its money was taken from the wallet as the traffic was used); never paid at a checkout, nor discounted.
 
-String: `purchase`, `renewal`, `wallet_topup`, `traffic`, `extra_traffic`, `extra_time`, `extra_devices`.
+String: `purchase`, `renewal`, `wallet_topup`, `traffic`, `extra_traffic`, `extra_time`, `extra_devices`, `usage`.
 
 ### OrdersResponse
 
@@ -804,6 +920,27 @@ A paged list's position: its page, the rows a page holds (25), how many rows the
 | `state` | [OnlineState](#onlinestate) | yes |  |
 | `asked` | boolean | yes | Whether the gateway was asked at all: false when the shop had nothing to ask it with (no customer's return named anything on the payment, for a gateway that answers only with that) — `state` then is no word of the gateway's. |
 
+### PaymentGift
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes | The order's gift. |
+| `kind` | [GiftKind](#giftkind) or null | yes | Null for a lucky box not drawn yet. |
+| `words` | string | yes | What it gave, in Persian (Toman in full), or its offer's name for a lucky box not drawn yet. |
+| `given` | boolean | yes | Whether the customer has it. False for one still to be given: with `back`, it never is — nothing of it is taken back. |
+| `back` | boolean | yes | Whether the refund leaves the customer without it: taken back (`given`), or never given. |
+| `replaced` | boolean | yes | Days, traffic or devices of a renewal a newer one replaced: they went off the service then, so this refund takes nothing of them from it. |
+| `why` | string or null | yes | Why it stands, in Persian — or, with `back`, that a free service was deleted since («دیگر نیست»): nothing of it is left to take. Null for any other taken back or never given. |
+
+### PaymentGifts
+
+What a refund would do with an order's gifts, for its confirmation: the wallet credit they gave comes off what goes back; a free service is deleted and a discount code switched off; days, traffic and devices go with the service; one not given yet never is. What a code used took off, and a free service paid for since or handed to another customer, stand. A prorated refund (`SubscriptionRefundQuote.gifts`) leaves every free service and code standing.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `wallet` | string | yes | The wallet credit they gave, in Toman: the refund gives this much less. |
+| `items` | list of [PaymentGift](#paymentgift) | yes |  |
+
 ### PaymentResponse
 
 | Field | Type | Required | What it is |
@@ -840,16 +977,20 @@ A payment, as a row of the payments screen.
 | `method` | string | yes | The payment method's label ("کارت به کارت (ملت)"). A method with payments is never deleted. |
 | `summary` | string or null | yes | What the customer was told to pay to: a card transfer's card, the one of its method's cards it was shown («6037 •••• •••• 1119 · holder · bank») — or «کارت در پیوی پشتیبانی داده شد» for one shown none, taken in support's private chat (`BotSettingsData.card_to_support`); for any other, its method's one line as it reads now (`PaymentMethodRow.summary`: a fee passed on to customers, a test mode, Variza's card, Rikhtam's coin, NOWPayments' dollar rate and coin); null when its method has none (the wallet, an online method with none of these). |
 | `reference` | string or null | yes | The gateway's own id for the payment: the wallet's ledger line, or an online gateway's — CubePay: a card payment's authority, from when it was opened (a crypto one's, if any, once paid); Zarinpal: its authority, then its reference once paid; AtlasPay: its tracking code; AbanGateway: its invoice's id; AqayePardakht: its transaction's id; Variza: its payment link's slug; Bluepal: its track id; Rialit: its payment's token; Rikhtam: its crypto invoice's id; NOWPayments: its invoice's id, then the id of its payment that was paid; Zibal: its track id, then the bank's reference (`refNumber`) once paid; NextPay: its transaction's id (`trans_id`), then Shaparak's reference (`Shaparak_Ref_Id`) once paid; BitPay.ir: its payment's id (`id_get`), then its transaction's (`trans_id`) once paid; Vandar: its token, then its `transId` once paid; PayPing: its payment code, then the paid try's reference once paid. Null when it has none (a card transfer, an online payment its gateway would not open). |
-| `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
+| `description` | string or null | yes | The note on its latest decision: why it failed or was cancelled (the admin's reason or note, the gateway's refusal, an online gateway's page closed unpaid — «مهلت پرداخت در درگاه تمام شد» —, or closed without its gateway ever asked, or with its gateway not answering whether it was paid — «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم نیست پرداخت انجام شده است یا نه. …» —, one opened in its gateway's test mode closed once its method is live — «در حالت آزمایشی باز شده بود» —, a page that opens once replaced by a new one for the order — «صفحه تازه‌ای برای این سفارش باز شد؛ …»: asked of its gateway a while yet, settled should it confirm money paid on it, and given back by its gateway if not —, the order paid another way or left unpaid, or its service handed to another customer: «سرویس این سفارش به حساب دیگری منتقل شد»), a refund's note (also in `refund_note`), or on a payment `to_wallet` that its money went to the wallet. |
 | `user` | [UserRef](#userref) | yes |  |
 | `order` | object | yes |  |
+| `order.gift_of` | integer or null | yes | The order it came with as a gift («هدیه همراه خرید»): a free service's own order. Null for any other. |
+| `order.replaced_by` | integer or null | yes | A renewal whose period had not begun when a newer renewal was delivered: that renewal's order id — its days and traffic were taken off already and its money kept, unless support refunded it since (its `status` refunded: the money only, nothing changes on the service). Null for any other. |
+| `order.replaced` | list of integer | yes | The orders this renewal replaced (`replaced_by` this order), oldest first; empty for none. Refunding it leaves them replaced. |
+| `order.plan_was` | string or null | yes | The name of the plan the service had before this renewal changed it («پلن: A ← B»); null when unchanged, none, or the plan is gone. |
 | `order.id` | integer | yes |  |
 | `order.type` | [OrderType](#ordertype) | yes |  |
 | `order.status` | [OrderStatus](#orderstatus) | yes |  |
 | `order.plan` | string or null | yes | What it buys in words, as `OrderPackageName`: its plan's name (an extra's: its service's plan's), or a service the customer built as «سرویس دلخواه · ۵۰ گیگ · ۳۰ روز»; null for any other order. |
 | `order.server` | string or null | yes | The server the order is on, by its name: the one a purchase was bought on; for a renewal or an extra, its service's server, as the orders screen shows it (`OrderRow.server`). Null for a top-up or an agent's traffic, and for a renewal or an extra once its service is deleted. |
 | `order.subscription_id` | integer or null | yes | The service it bought, renewed or extended; null for none, or once the service is deleted. |
-| `order.traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; null otherwise. |
+| `order.traffic_bytes` | integer or null | yes | The traffic it adds, in bytes: an agent's traffic, a service's extra traffic, or a built service's traffic; the traffic a `usage` order charges for; null otherwise. |
 | `order.days` | integer or null | yes | The days it adds to a service (extra time), or a built service's term; null otherwise. |
 | `order.devices` | integer or null | yes | The devices it adds to a service's IP limit (extra devices), or a built service's limit; null otherwise. |
 | `order.notes` | string or null | yes | Why its delivery failed; null unless it did. The owner sees the panel's full diagnosis, anyone else a short summary. |
@@ -860,6 +1001,7 @@ A payment, as a row of the payments screen.
 | `receipt.name` | string or null | yes |  |
 | `receipt.note` | string or null | yes |  |
 | `receipt.sent_at` | string (date-time) or null | yes |  |
+| `same_receipt` | integer or null | yes | Another payment of the shop the very same receipt picture was sent for (a paid one first, else the first): one transfer may be claimed twice, so neither is ever approved by its review window. The same Telegram photo, or the same uploaded file; a copy saved again or cropped is not found. Null for none. |
 | `auto_approved` | boolean | yes |  |
 | `reviewer` | string or null | yes | Who decided it by hand — or who of support gave the transaction id an online payment was settled by (`POST …/transaction`): the agent's @bot, a bot admin's @username, tg:&lt;id&gt; or user#&lt;id&gt; (in the report group or on the website), or the owner's login, which anyone but the owner sees as «پشتیبانی». |
 | `reviewer_name` | string or null | yes | The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. |
@@ -867,7 +1009,8 @@ A payment, as a row of the payments screen.
 | `paid_at` | string (date-time) or null | yes |  |
 | `link_expires_at` | string (date-time) or null | yes | An online payment's page on its gateway: until when it takes money — the gateway's own end, or the time the shop keeps its page when the gateway gives none. Null for any other payment, and for one its gateway would not open. |
 | `checked_at` | string (date-time) or null | yes | An online payment: when the shop last looked at it — asked its gateway what came of it, or found it had nothing to ask with — on its callback, the customer's question, «استعلام از درگاه» (`POST …/check`), or the scheduler every few minutes by default while it is open. Null until then. |
-| `to_wallet` | boolean | yes | Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. It paid nothing of the order: it is neither retried nor refunded here. |
+| `to_wallet` | boolean | yes | Paid after its order had closed (paid another way, cancelled or expired): the online gateway took the money when the order no longer waited for it, so it went to the customer's wallet («پرداخت آنلاین #12 پس از بسته شدن سفارش #7») and `description` says so. Or its order was refused at its delivery by the shop's own rule — a renewal overtaken (`not_renewed`), no longer a first purchase, its service handed to another customer —, whatever paid it, `description` saying which. It paid nothing of the order: it is neither retried nor refunded here. |
+| `not_renewed` | boolean | yes | A renewal's payment whose money went to the customer's wallet (`to_wallet` too) because another renewal of the service was delivered after its checkout was drawn and the checkout had not shown it: its order is cancelled and nothing was delivered for it — no delivery to retry, no refund to give. |
 | `held` | boolean | yes | An online payment held for support: its gateway took money on it that does not fit — for another order or amount, or less than asked that the customer accepted (AtlasPay) —, would not verify it for another amount or would not say whether it had (the shop never verified it: its money may go back to the payer), kept money on it unsettled for two days (by default) after its page closed, closed it or gave its money back after saying money had come in on it (held at once), named payments in its webhooks or in the customer's returns it could not say what came of by then, or its driver is no longer installed. `description` says why, and whether the gateway confirmed it. It is never asked about again, and only «لغو پرداخت» is offered here, once support has settled it with the customer at the gateway; while it is still waiting (pending, or failed with its page), its order never expires and nothing of it is paid any other way — cancelled, it holds nothing. One held after its order had closed (dropped unpaid, or paid another way: `status` already `cancelled`, no `reviewer`) is listed in the `held` tab and counted on the dashboard until support presses «لغو پرداخت» (`actions.cancel`): that writes support's name on it, and nothing else moves. |
 | `created_at` | string (date-time) or null | yes |  |
 | `actions` | object | yes | Which operations its current state allows (the server decides). |
@@ -880,6 +1023,15 @@ A payment, as a row of the payments screen.
 | `actions.check` | boolean | yes | Ask its online gateway what came of it (`POST …/check`): an online payment opened on its gateway and not paid — pending, its page closed, or cancelled. |
 | `actions.transaction` | boolean | yes | Give its gateway the transaction id its panel shows (`POST …/transaction`): one `check` is offered for, of a gateway that takes such an id (BitPay.ir). |
 | `actions.rikhtam` | boolean | yes | Attach a deposit Rikhtam holds to it (`GET`/`POST …/rikhtam`): a payment that may be approved, in a shop whose Rikhtam is connected. Refused as an approval is (on the website, a receipt in review first). |
+| `currency` | [CurrencyCode](#currencycode) or null | yes | The currency its gateway was asked in when it is not Toman (NOWPayments' USD); null for Toman. `amount` is always the order's Toman. |
+| `currency_amount` | string or null | yes | What the gateway was asked in `currency` (decimal text at its scale): the order's exact price in it, or its Toman at `currency_rate`; null for Toman. |
+| `currency_rate` | string or null | yes | The Toman per unit of `currency` (without the owner's markup) the payment was converted at — or, for the order's exact price in it, what that price was worth: money it brings back (a late payment or a renewal not delivered credited to the wallet, a refund) is never more than `currency_amount` at this rate, nor more than `amount`. Null for Toman. |
+| `worth` | string | yes | What the payment was worth in Toman: its `amount` for Toman, or `currency_amount` at `currency_rate` (never above `amount`) — what a refund, a credit to the wallet, cashback and commission are counted from, and what the shop's takings count. |
+| `cashback` | string or null | yes | The cashback its order earned (Rewards), which a refund of this payment takes back first (`refund_amount`). Null for none. |
+| `gifts` | [PaymentGifts](#paymentgifts) or null | yes | What a refund of this payment would do with the gifts its order came with («هدیه همراه خرید»). Null for an order with none, and for a payment that is not paid. |
+| `refund_amount` | string or null | yes | What a refund of this payment would put in its customer's wallet, in Toman, as the refund itself works it out: `worth` less `cashback` and `gifts.wallet`, never below 0; 0 for a wallet top-up, whose money support gives back outside the shop. Null for a payment with none to give: not paid (refunded since, too), or gone to the wallet already (`to_wallet`). Whether it may be refunded now is `actions.refund`. |
+| `refund_fingerprint` | string matching `^[0-9a-z]{10}$` or null | yes | Names what a refund would do now — whether its order is delivered, `refund_amount`, `gifts`, `commission_back`: send it back with the refund (`RefundRequest.refund_fingerprint`), which is refused once it would do otherwise. Null where `refund_amount` is. |
+| `commission_back` | string or null | yes | The commission the top-up earned its customer's referrer, in Toman, which its refund takes back out of the referrer's wallet — and is refused once the referrer spent it. Null for none: nobody's commission, a payment that is not paid, or any other order's, whose refund leaves its commission. |
 
 ### PaymentSort
 
@@ -903,6 +1055,7 @@ String: `pending`, `awaiting_review`, `paid`, `failed`, `cancelled`, `refunded`.
 | `meta.last_page` | integer | yes |  |
 | `meta.sort` | [PaymentSort](#paymentsort) | yes |  |
 | `meta.dir` | [SortDirection](#sortdirection) | yes |  |
+| `meta.as_of` | string (date-time) | yes | The moment the list was read, by the server's clock: `until` of the first `POST /payments/dismiss` of `all`, so it takes no receipt sent since. |
 | `meta.awaiting_review` | integer | yes | Receipts waiting for review, regardless of the filters. |
 | `meta.held` | integer | yes | Online payments held for support that support has not settled yet — still waiting, or held after their order closed (the `held` tab) —, regardless of the filters. |
 | `meta.paid` | integer | yes | How many of the listed payments (tab, search and dates) are paid. |
@@ -913,6 +1066,12 @@ String: `pending`, `awaiting_review`, `paid`, `failed`, `cancelled`, `refunded`.
 The label a plan's card wears in the mini app and on the website: `bestseller` («پرفروش‌ترین»), `recommended` («پیشنهاد ما») or `vip` («VIP»).
 
 String: `bestseller`, `recommended`, `vip`.
+
+### PlanBilling
+
+How a plan is paid for: `term` («زمانی») — its price buys a period and a quota —, or `usage` («پرداخت به ازای مصرف») — its price is a one-time creation fee, and the customer's wallet pays each GB its service uses at `gb_price`: the service has no traffic limit and no end, is switched off on its panel while the wallet cannot pay and on again after a top-up, and is never renewed nor given extras.
+
+String: `term`, `usage`.
 
 ### PlanCategoriesResponse
 
@@ -948,7 +1107,7 @@ A plan category.
 | `counts` | object | yes |  |
 | `counts.plans` | integer | yes |  |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](#savedat) | yes |  |
 
 ### PlanInboundRef
 
@@ -971,8 +1130,11 @@ A plan category.
 | `is_active` | boolean | yes |  |
 | `serves_subscriptions` | boolean or null | yes | As on the servers screen: null if never checked, false if it serves no subscription links. Either way customers are not offered the entry while the server hands them the link (a server delivering configs alone needs none: `unsellable_reason` says what holds it back). |
 | `driver_label` | string | yes |  |
+| `connector_missing` | boolean | yes | This install lacks the server's connector: nothing is known of its panel, and no gift of days, traffic or devices is given on it. |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a sale gets everything it serves, and an entry on it takes `all_inbounds: true`. False for a connector this install lacks. |
 | `sells_packages` | boolean | yes | The server's panel sells fixed packages (`packages` among its capabilities): its inbounds are those packages (each with its `package`), and an entry on it picks exactly one — on sale, its traffic, duration (days × 24 hours) and devices the plan's —, never `all_inbounds`. False for a connector this install lacks. |
+| `limits_devices` | boolean | yes | The server's panel holds a service to its number of devices (`ip_limit` among its capabilities): without it no gift of devices is given on it. False for a connector this install lacks. |
+| `switches` | boolean | yes | The server's panel switches a client off and on (`switches` among its capabilities; a «پنل سفارشی» recipe that cannot switch, false): a `usage` plan («پرداخت به ازای مصرف») is sold only on such a server that sells no packages — any other is refused under `servers`. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why nothing can be sold on the server now (switched off, no subscription links for a server delivering them, configs on a connector that gives none, full…); null when it can. |
 
@@ -992,6 +1154,7 @@ The servers, inbounds and categories the plan form can use.
 | `price` | string | yes |  |
 | `first_purchase_price` | string or null | yes |  |
 | `agent_price` | string or null | yes |  |
+| `gb_price` | string or null | yes | A `usage` plan's price per GB; null for a plan by the term. |
 
 ### PlanPricesPreviewResponse
 
@@ -1002,7 +1165,7 @@ The servers, inbounds and categories the plan form can use.
 | `changes[].name` | string | yes |  |
 | `changes[].before` | [PlanPrices](#planprices) | yes |  |
 | `changes[].after` | [PlanPrices](#planprices) | yes |  |
-| `changes[].problem` | string or null | yes | Why the plan cannot take the change: a price below zero or above the maximum, or a first-purchase or agent price no longer below the price. Null when it can. |
+| `changes[].problem` | string or null | yes | Why the plan cannot take the change: a price below zero or above the maximum, one that comes to 0 only by its rounding (all of it taken off is taken as meant), or a first-purchase or agent price no longer below the price. Null when it can. |
 
 ### PlanResponse
 
@@ -1021,7 +1184,7 @@ A plan, as the list shows it.
 | `name` | string | yes |  |
 | `emoji_id` | string or null | yes | The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id): on its buttons as their icon, in its texts in the emoji's place. The name itself stays plain everywhere else. Null for none. |
 | `description` | string or null | yes |  |
-| `price` | string | yes |  |
+| `price` | string | yes | Toman. For a plan priced in another currency (`price_currency`), what `base_prices` come to at that currency's pricing rate, rounded up to the shop's step («نرخ ارز»), kept up to date as the rate moves. |
 | `first_purchase_price` | string or null | yes | The price of a customer's first purchase in the shop («قیمت خرید اول»), below `price`; "0.00" makes the first purchase free. Null for none: everyone pays `price`. Renewals are always at `price`. |
 | `agent_price` | string or null | yes | The price for agents and members of groups with agent prices («همکار») («قیمت نماینده»), below `price`, for purchases and renewals. Null for none. |
 | `checkout_note` | string or null | yes | A note shown under the bot's checkout for this plan («یادداشت پیش‌فاکتور»), for purchases and renewals; null for none. |
@@ -1032,10 +1195,12 @@ A plan, as the list shows it.
 | `duration_hours` | integer | yes | The term in hours from the first connection (a daily plan's is days × 24); 0 for no time limit. |
 | `traffic_gb` | number | yes | Gigabytes, decimals allowed; 0 for unlimited |
 | `ip_limit` | integer | yes | Devices at once; 0 for unlimited |
-| `extras` | [ExtraPrices](#extraprices) or null | yes | The plan's own prices for extra traffic, time and devices; null to use the shop's (the bot settings' `extra_…`). |
+| `extras` | [ExtraPrices](#extraprices) or null | yes | The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's (the bot settings' `extra_…`). |
 | `servers` | list of [PlanServerEntry](#planserverentry) | yes |  |
-| `unsellable_reason` | string or null | yes | Why the bot does not offer the plan now, apart from its switch: it has no server, the owner keeps it from an agent's shop, an agent's selling is suspended, none of its servers can sell (each entry says why — a server the owner keeps from the shop among them), or an agent's traffic does not cover it. Null when it is offered. |
+| `unsellable_reason` | string or null | yes | Why the bot does not offer the plan now, apart from its switch: its currency's rate is not usable now (stale, held, or waiting for the owner — `GET /rates` says why), it has no server, the owner keeps it from an agent's shop, an agent's selling is suspended, none of its servers can sell (each entry says why — a server the owner keeps from the shop among them), or an agent's traffic does not cover it. Null when it is offered. |
 | `is_active` | boolean | yes |  |
+| `for_purchase` | boolean | yes | «در خرید»: offered to new purchases (the bot's, the mini app's and the website's plan lists). Off: a renewal-only plan. |
+| `for_renewal` | boolean | yes | «در تمدید»: offered in renewals — its own customers renew on it, and others may switch to it. Off: its customers do not renew on it — they pick another plan of the same server with the same inbounds while «تغییر پلن در تمدید» is on (`renewal_plan_change`) and one is offered, else their renewal is refused —, and auto-renewal stops. |
 | `hidden_by_owner` | boolean | yes | An agent's plan the owner keeps from sale (the agent's panel: «پنهان‌شده توسط پشتیبانی»), whatever its switch: only the owner's agents page (`PUT /agency/agents/{id}/hidden`) changes it; a copy keeps it. Always false in the main shop. |
 | `sort` | integer | yes |  |
 | `counts` | object | yes |  |
@@ -1044,7 +1209,17 @@ A plan, as the list shows it.
 | `counts.orders` | integer | yes | All orders placed for it, whatever their status. A plan with any orders or services cannot be deleted (switch it off instead). |
 | `counts.subscriptions` | integer | yes | All services sold on it, ended ones included. |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](#savedat) | yes |  |
+| `price_currency` | [CurrencyCode](#currencycode) | yes | «ارز قیمت»: the currency the plan's prices are written in; IRT for Toman. |
+| `base_prices` | object or null | yes | The plan's prices as written in `price_currency` (decimal text at its scale); null for a Toman plan. `price`, `first_purchase_price`, `agent_price` and `gb_price` are what they come to in Toman. |
+| `base_prices.price` | string | yes |  |
+| `base_prices.first_purchase_price` | string or null | yes |  |
+| `base_prices.agent_price` | string or null | yes |  |
+| `base_prices.gb_price` | string or null | yes | A `usage` plan's price per GB; null for a plan by the term. |
+| `fixed_prices` | map of string | yes | «قیمت ثابت ارزی»: the plan's regular price in other currencies, by code (decimal text), charged as it is by a payment method in that currency (NOWPayments' dollars) instead of converting its Toman; a first-purchase or agent price and any discount take the same share off it. Empty for none. |
+| `priced_rate` | string or null | yes | The pricing rate (Toman per unit of `price_currency`) its Toman prices were last worked out at; null for a Toman plan. |
+| `billing` | [PlanBilling](#planbilling) | yes |  |
+| `gb_price` | string or null | yes | «قیمت هر گیگابایت»: a `usage` plan's price per GB, in Toman — for a plan priced in another currency what `base_prices.gb_price` comes to at its pricing rate, rounded up to whole Toman (never the shop's rounding step), kept up to date as the rate moves; while the rate is not usable the last one stands, and its services are charged at it (the plan is not sold meanwhile). `price` is then a one-time creation fee. Null for a plan by the term. |
 
 ### PlanServerEntry
 
@@ -1054,8 +1229,10 @@ A server a plan is sold on. `inbounds` is what a purchase gets today (resolved f
 |---|---|---|---|
 | `server` | [PlanServerRef](#planserverref) | yes |  |
 | `all_inbounds` | boolean | yes |  |
+| `connector_missing` | boolean | yes | This install lacks the server's connector: nothing is known of its panel, and no gift of days, traffic or devices is given on it. |
 | `sold_whole` | boolean | yes | The server's panel has no inbounds (its connector's `inbounds` trait false): a purchase gets everything it serves, `inbounds` is empty and the entry is the whole server. False for a connector this install lacks. |
 | `sells_packages` | boolean | yes | The server's panel sells fixed packages (`packages` among its capabilities): the entry is the one package a purchase is made on and a renewal buys again (`inbounds`, its `package`), whose traffic, duration and devices are the plan's. False for a connector this install lacks. |
+| `limits_devices` | boolean | yes | The server's panel holds a service to its number of devices (`ip_limit` among its capabilities): without it no gift of devices is given on it. False for a connector this install lacks. |
 | `inbounds` | list of [PlanInboundRef](#planinboundref) | yes |  |
 | `unsellable_reason` | string or null | yes | Why customers are not offered this entry now (the server is switched off, serves no subscription links while it hands customers the link, delivers configs on a connector that gives none, is full, has no sellable inbound…); null when they are. |
 
@@ -1088,7 +1265,7 @@ A server, as the plan form and the plans table show it.
 
 ### PriceTier
 
-A tier of a price: from `from` units on, `price` Toman a unit.
+A tier of a price: from `from` units on, `price` a unit, in the builder's `custom_currency`.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -1148,7 +1325,7 @@ String: `burst`, `idle`.
 
 ### ReferralAlertRow
 
-An alert on a referrer whose referrals look fake («هشدار زیرمجموعه‌گیری فیک»). While it is open, they earn no start gifts or plan rewards (commissions continue). Support clears it; what was withheld meanwhile is not paid later.
+An alert on a referrer whose referrals look fake («هشدار زیرمجموعه‌گیری فیک»). While it is open, they earn no start gifts or plan rewards (commissions continue). Support clears it; what was withheld meanwhile is not paid later. An `idle` one stands no more, and is not listed, once an import found that one of the referrals had bought in the bot the shop came from.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -1273,9 +1450,9 @@ String: `both`, `time`, `traffic`.
 
 ### RefundReason
 
-Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left.
+Why a prorated refund comes to nothing (`SubscriptionRefundQuote.reason`): `nothing_paid` no order counts (added by its link or brought from another bot, given free, or bought by whoever had it before); `ended` its time passed or its traffic is used up — a `refund_amount` above 0 is refused; `not_counted` the shop's rule counts a share none of the orders counted has (the time of a service that never ends, unlimited traffic, or orders without it: extra traffic by the time alone, extra time by the traffic alone); `used_up` all that was paid for is used, and what is left came free; `unknown_usage` its traffic count holds less than its orders delivered — something took traffic away that nothing kept (its quota lowered on the panel by hand, an order read off its plan) —, or more while an order is read off its plan (delivered before what it delivered was kept), so how much came free is not known and none of the traffic paid for is taken as left; `metered` the wallet pays it as it is used («پرداخت به ازای مصرف»): it has no period to take a share of, whatever its creation fee was — `paid` 0, and a `refund_amount` above 0 is refused.
 
-String: `nothing_paid`, `ended`, `not_counted`, `used_up`, `unknown_usage`.
+String: `nothing_paid`, `ended`, `not_counted`, `used_up`, `unknown_usage`, `metered`.
 
 ### ReminderResponse
 
@@ -1286,7 +1463,7 @@ String: `nothing_paid`, `ended`, `not_counted`, `used_up`, `unknown_usage`.
 
 ### RenewalMethod
 
-How a renewal adds its package: `extend` «تمدید پلن فعلی» (the term on top of what is left; the traffic as the shop carries unused traffic or not), `reset_traffic` «ریست حجم + افزایش روز» (the term on top; the traffic counted afresh), `reset_time` «ریست زمان + انتقال حجم» (the term afresh; the traffic left carried over).
+How a renewal adds its package: `extend` «افزایش روز و حجم» (the term on top of what is left; the traffic as the shop carries unused traffic or not), `reset_traffic` «ریست حجم + افزایش روز» (the term on top; the traffic counted afresh), `reset_time` «ریست زمان + انتقال حجم» (the term afresh; the traffic left carried over).
 
 String: `extend`, `reset_traffic`, `reset_time`.
 
@@ -1347,6 +1524,12 @@ A deposit Rikhtam holds that no invoice took.
 | `account` | string or null | yes | The last four digits of the account it came into; null when Rikhtam gave none. |
 | `covers` | boolean | yes | Whether it covers the payment's order's own price — the only kind that pays it when attached (one short of it is refused). |
 
+### SavedAt
+
+When the row was last saved, another with every save that changed it: send it back with the form of an update (OpenedAt). Null for a row written outside AmoBot without it.
+
+String (date-time) or null.
+
 ### SellingSuspension
 
 Why an agent's selling is suspended: `expired` — their agency's end passed (extending it lifts it); `minimum` — a month ended below their monthly minimum (this month's purchases reaching it lift it); `manual` — the owner suspended it (only the owner resumes it).
@@ -1389,28 +1572,45 @@ The services list's `kind` filter: the free test accounts (`test`), the services
 
 String: `test`, `regular`, `claimed`.
 
+### SubscriptionMeter
+
+The meter of a service the wallet pays as it is used («پرداخت به ازای مصرف»), in the words its customer reads it (`StoreServiceMeter`): what it used is read from its panel every minute by default («خواندن مصرف و برداشت از کیف پول» in «زمان‌بندی کارها») and charged to its customer's wallet at `gb_price` — the wallet may go below zero by what was used between two readings. While the wallet cannot pay (at or below the shop's `payg_stop_balance`; in an agent's shop, also while the agent's traffic is used up) it is switched off on its panel, never deleted, and on again once topped up. Its charges are listed by `GET /subscriptions/{id}/usage-charges`.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `state` | string: `running`, `off_for_balance`, `paused`, `disabled` | yes | `running` — on, the wallet paying for it; `off_for_balance` («خاموش به‌خاطر موجودی») — switched off as the wallet pays for it no more: a top-up switches it on again within a minute or so (one that leaves the wallet a little above where it stops may not: it is switched on only above that by the least charge); `paused` — switched off while the wallet would pay for it: in an agent's shop out of the agent's traffic, or just topped up — switched on again by itself; `disabled` — switched off by support (`status` `disabled`), whatever the wallet: «فعال کردن دوباره» (`enable`) switches it on, never a top-up. `status` stays `active` while it is off for the wallet. |
+| `pool_out` | boolean | yes | While `paused`: the agent's traffic of its shop is used up (at or below zero) — what keeps it off, whatever its customer's wallet; it is switched on once the agent buys traffic. False otherwise, and always in the main shop. |
+| `used_bytes` | integer | yes | «مصرف تا الان»: what it used since it was made, in bytes — charged, and not yet (`unbilled_bytes`). Its panel's own count (`traffic.used`) may differ: it may start afresh, and what it read before the service was made is not this service's. |
+| `unbilled_bytes` | integer | yes | Of `used_bytes`, what is not charged yet: it waits for the next charge (at least the shop's least charge, or a day after the last), and less than a Toman of it stays for the one after. |
+| `spent` | string | yes | «هزینه تا الان»: the Toman charged to the wallet for it in all. |
+| `gb_price` | string or null | yes | «قیمت هر گیگابایت»: what each GB it uses is charged now, in Toman — its plan's `gb_price` as last worked out (while its currency's rate is not usable, the last one stands), else the price it was last charged at; null when neither is known (nothing is charged then). |
+| `off_at` | string (date-time) or null | yes | Since when it is switched off for the wallet (`off_for_balance` or `paused`); null while it is not. |
+| `panel_off` | boolean | yes | Whether its client is switched off on its panel, as the panel last took it: true with `off_at` null for a moment after a top-up (switched on at the meter's next run), false with `off_at` set while its panel has not taken the switch yet (tried again every run). |
+| `charged_at` | string (date-time) or null | yes | When the wallet was last charged for it; null before its first charge. |
+
 ### SubscriptionRefundQuote
 
 What deleting a service would give back now (`GET /subscriptions/{id}/refund-quote`).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `paid` | string | yes | What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. |
+| `paid` | string | yes | What was paid for its current period, in Toman: its counted orders' amounts, each less the cashback it earned and the wallet credit its gifts gave — the orders since the period of the share `basis` counts began (of either share, for `both`). 0 for a service with none: nothing to give back, a `refund_amount` above 0 refused. |
 | `traffic_left` | number or null | yes | The share of the traffic paid for that is left, 0 to 1: of the traffic the counted orders delivered to its current traffic count, what is left once what the count used is taken from it first and from what came free last — or, with no counted order that delivered traffic, of the count's whole (its quota and what it used before a move or a renewed period begun started the panel's counters afresh). Null for unlimited traffic, which is not counted. |
-| `time_left` | number or null | yes | The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. |
+| `time_left` | number or null | yes | The share of the time paid for that is left, 0 to 1: of the days the counted orders delivered to its current term, what is left once the time the term has run is taken from them first and from what came free (support's days, a grant, a prize, an order's gift) last — or, with no counted order that delivered days, of the term. Null for a service that never ends, which is not counted. One waiting for its first connection has all of it left. |
 | `fraction` | number | yes | The share of `paid` that is left by `basis`, 0 to 1, before the fee: each counted order is worth what is left of what it delivered itself — the time (its days left ÷ its days; extra devices, what is left of the period they last), the traffic (its traffic left ÷ its traffic), or for `both` the less of those it has (a purchase or renewal both, extra traffic the traffic alone, extra time and devices the time alone); an order without the measure the rule names, or delivered before that measure's period began, is worth nothing. 0 when `reason` says why nothing goes back. |
 | `fee_percent` | integer | yes | The shop's fee (`BotSettingsData.refund_fee_percent`), 0 to 100, taken off the share. |
 | `amount` | string | yes | What would go back, in Toman: what the counted orders are worth (`paid` × `fraction`, worked out exactly; `fraction` is shown to four places), less `fee_percent` of it, rounded down to whole Toman once. What the delete confirmation offers; support may give back less (0 to `paid`). 0 for a service that ended. |
 | `basis` | [RefundBasis](#refundbasis) | yes |  |
 | `reason` | [RefundReason](#refundreason) or null | yes | Why `amount` is 0; null when it is not — or when the fee or rounding down alone brings it there. |
 | `synced_at` | string (date-time) or null | yes | When the service's usage was last read from its panel — the numbers the quote is worked out from; null when never. |
-| `fingerprint` | string matching `^[0-9a-z]{10}$` | yes | Names the orders counted, what each counts towards `paid`, `basis` and `fee_percent` (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with a delete that gives money back (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, or the shop's rule or fee changed. |
+| `fingerprint` | string matching `^[0-9a-z]{10}$` | yes | Names the orders counted, what each counts towards `paid`, `basis`, `fee_percent` and whether the service has ended (10 characters of 0-9 and a-z; usage read since changes nothing): sent back with the delete (`SubscriptionDeleteRequest.refund_fingerprint`), which is refused once the quote counts other orders, counts them otherwise, the shop's rule or fee changed, or a service that was over runs again. |
 | `orders` | list of object | yes | The orders counted, in the order they were delivered, each with its own share left and what that is worth — each order counts the unused part of what it delivered itself, so `fraction` is their worths over `paid`, not a product of `traffic_left` and `time_left`; empty for a service with none. |
 | `orders[].id` | integer | yes |  |
 | `orders[].type` | [OrderType](#ordertype) | yes |  |
-| `orders[].amount` | string | yes | What it counts towards `paid`, in Toman: its amount less the cashback it earned. |
+| `orders[].amount` | string | yes | What it counts towards `paid`, in Toman: its amount less the cashback it earned and the wallet credit its gifts gave. |
 | `orders[].left` | string | yes | Its own share left by `basis`, 0 to 1 as a decimal to four places, rounded down (for example `0.8333`): of the time it delivered, of its traffic, or for `both` the less of those it has — the same rules as `fraction`. `0.0000` on every line of a quote whose `reason` gives nothing back. |
 | `orders[].worth` | string | yes | What that share is worth before the fee, in Toman to the cent, rounded down: `amount` × its exact share left. The worths add up to `paid` × `fraction` (before rounding) — `0.00` on every line when `reason` gives nothing back; a delete giving money back splits `refund_amount` over the orders by them. |
+| `gifts` | [PaymentGifts](#paymentgifts) or null | yes | What a delete giving money back does with the gifts the counted orders came with («هدیه همراه خرید»): a free service and a discount code stay with the customer (`back` false, `why`); days, traffic and devices go with the service; `wallet`, the wallet credit they gave or are still to give, is off `paid` already — one still to be given is given all the same —, and anything else not given yet never is. Null for none. |
 
 ### SubscriptionRefundQuoteResponse
 
@@ -1434,7 +1634,7 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 | `status` | [SubscriptionStatus](#subscriptionstatus) | yes |  |
 | `name` | string | yes | The client's name on the panel ("amir_2", "USER_7"). |
 | `link` | string or null | yes | The client's subscription link, as the shop keeps it — a deleted service's too, which works no more. Null when its panel gave none (a server that delivers configs alone may serve no links). |
-| `configs` | list of string or null | yes | The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the 15-minute sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. |
+| `configs` | list of string or null | yes | The client's config links (vless://, vmess:// …, as its panel gives them), as last read: on creation, support's «به‌روزرسانی از پنل» (`POST …/sync`; never the scheduled sync), a move, a new link, or the customer's own read. Null until read — a server delivering the link alone never reads them, and one delivering the link and configs may hand a service over with none read yet —; empty when its panel gave none. |
 | `credentials` | [ServiceCredentials](#servicecredentials) or null | yes | The username and password its customer signs in with (a server delivering `credentials` or `subscription_credentials`), as last read from its panel — on creation and whenever a change or support's «به‌روزرسانی از پنل» reads it — and kept encrypted: a gone service's too, and those kept on a server whose delivery no longer hands them over. Null while none were read (a connector that gives none, `credentials` not among its traits). |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | yes | What its server hands its customer now («تحویل سرویس», the server's `delivery`): the link, the configs, both, the username and password, or the link and the username and password. |
 | `is_test` | boolean | yes | A free test account («اکانت تست»): no plan, never renewed, never counted as ending soon (`expiring_soon`); removed by the tests' own rule (`removes_at`). |
@@ -1459,8 +1659,10 @@ A service, as a row of the subscriptions screen: a client on a panel, as last re
 | `last_synced_at` | string (date-time) or null | yes | When the panel was last read for it; the numbers are from then. |
 | `disabled_at` | string (date-time) or null | yes |  |
 | `ended_at` | string (date-time) or null | yes | When it ended: the deadline it passed, or when the shop found its traffic used up or its client gone from the panel. Null while it runs, and past a deadline until the shop next reads its panel. |
-| `removes_at` | string (date-time) or null | yes | When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A moment already past: it goes at the next check (every 15 minutes by default, «زمان‌بندی کارها»), unless an order of it is still open. |
+| `removes_at` | string (date-time) or null | yes | When the shop removes it from its panel and the shop by itself, by its rules now: `expired_cleanup_hours` after it ended while `expired_cleanup` is on; a test, while `test_cleanup` is on, `test_cleanup_hours` after it ended — or, never connected, `test_unused_days` after it was made. Null when no rule removes it: it runs (a test never connected aside), it is switched off, or the rule is off. A service the wallet pays as it is used (`meter`) has it while its customer's wallet keeps it switched off (`meter.state` `off_for_balance`) and `payg_delete_after_days` is above 0: that many days after the wallet switched it off — time it was paused never counts. A moment already past: it goes at the next check (every 15 minutes by default, one the wallet switched off every 5: «زمان‌بندی کارها»), unless an order of it is still open. |
 | `created_at` | string (date-time) or null | yes |  |
+| `meter` | [SubscriptionMeter](#subscriptionmeter) or null | yes | A service the wallet pays as it is used («پرداخت به ازای مصرف»): its meter. Null for any other service. Such a service has no quota (`traffic.limit` 0) and no end; it stays `active` while switched off for the wallet (`meter.off_at`), and `extend` and `transfer` are never allowed. |
+| `move_cut_short` | boolean | yes | A move of it to another server was cut short and nobody could finish it yet: its client may be on that server alone. While that server does not answer, or has no such client, a move with `leave_previous` may be to its own server (`server`) too: its client is made anew there. |
 | `actions` | object | yes | Which operations its current state allows (the server decides). |
 | `actions.sync` | boolean | yes |  |
 | `actions.disable` | boolean | yes |  |
@@ -1627,6 +1829,27 @@ Which device a platform is for: `android`, `ios` (iPhone and iPad), `windows`, `
 
 String: `android`, `ios`, `windows`, `macos`, `linux`, `tv`, `other`.
 
+### UsageChargeRow
+
+One wallet charge of a service the wallet pays as it is used: the traffic it charged for, the Toman, and the price per GB it was charged at; in an agent's shop, the agent's traffic it drew too — or that alone, `bytes` and `amount` 0: no charge to the customer (what the service used that came to no Toman yet, as the agent's traffic ran out). A customer's charges of a month are gathered into one `usage` order once the month is over (`order_id`).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `bytes` | integer | yes | The traffic charged for; 0 where only the agent's traffic was drawn (`pool_bytes`). |
+| `amount` | string | yes | Toman taken from the wallet; 0 where only the agent's traffic was drawn. |
+| `gb_price` | string | yes | Toman per GB it was charged at. |
+| `pool_bytes` | integer | yes | The agent's traffic it drew, in an agent's shop; 0 in the main shop. |
+| `order_id` | integer or null | yes | The month's `usage` order that gathered it; null until the month is over, or the customer's last such service is deleted. |
+| `created_at` | string (date-time) | yes |  |
+
+### UsageChargesResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `charges` | list of [UsageChargeRow](#usagechargerow) | yes |  |
+| `meta` | [PageMeta](#pagemeta) | yes |  |
+
 ### UserDetailResponse
 
 One customer, as their page shows them. Their services, orders and payments come from those lists, filtered with `user=`.
@@ -1707,6 +1930,7 @@ A customer, as a row of the users table. (The panel login is not a customer.)
 | `telegram_id` | integer or null | yes | Their Telegram user id; null for a customer who signed up on the website (the bot cannot message them). |
 | `email` | string or null | yes | Their verified email, in lower case; null when they have none. |
 | `phone` | string or null | yes | In E.164 form, once shared with the bot. |
+| `phone_refused` | boolean | yes | `phone` is one the shop's phone rule does not take now — another country's, while only Iranian numbers count (`phone_iran_only`) —, so they are asked for another. False with no number, and for one the rule never asks: excused (`phone_exempt`), or managing the shop. |
 | `phone_exempt` | boolean | yes | Excused from the shop's phone rule: never asked for their phone number. |
 | `status` | [UserStatus](#userstatus) | yes |  |
 | `role` | [UserRole](#userrole) | yes |  |

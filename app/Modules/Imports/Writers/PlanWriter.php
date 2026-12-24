@@ -9,10 +9,12 @@ use App\Core\Exceptions\ValidationException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Services\PlanCategoryService;
+use App\Modules\Catalog\Services\PlanRepricer;
 use App\Modules\Catalog\Services\PlanService;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedPlan;
+use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Services\ServiceTerms;
 use App\Support\Money;
 use App\Support\Text;
@@ -34,15 +36,6 @@ final class PlanWriter
     private const KIND = 'plans';
     private const CATEGORIES = 'categories';
 
-    /** The plan form's bounds (PlanService): what a plan beyond them is held to. */
-    private const NAME_MAX = 128;
-    private const NOTE_MAX = 500;
-    private const CATEGORY_MAX = 64;
-    private const PRICE_MAX = '999999999999';
-    private const DAYS_MAX = 3650;
-    private const GB_MAX = 100000;
-    private const DEVICES_MAX = 1000;
-
     public function __construct(
         private readonly PlanService $plans,
         private readonly PlanCategoryService $categories,
@@ -56,31 +49,34 @@ final class PlanWriter
             return;
         }
 
-        $servers = [];
-        foreach ($plan->panelKeys === null ? $run->servers() : array_filter(array_map($run->server(...), $plan->panelKeys)) as $server) {
-            $servers[$server->id] = ['server_id' => $server->id, 'all_inbounds' => true];
+        $name = Text::fit(trim($plan->name) !== '' ? trim($plan->name) : $plan->key, PlanService::NAME_MAX);
+        if (!$plan->readable) {
+            $run->skipped(self::KIND, $plan->key, ProblemReason::Unreadable, $name);
+
+            return;
         }
-        $name = Text::fit(trim($plan->name) !== '' ? trim($plan->name) : $plan->key, self::NAME_MAX);
-        $price = self::whole($plan->price, self::PRICE_MAX);
-        $agentPrice = $plan->agentPrice === null ? null : self::whole($plan->agentPrice, self::PRICE_MAX);
+        $servers = array_map(static fn(Server $server): array => ['server_id' => $server->id, 'all_inbounds' => true], $run->servers($plan->panelKeys));
+        $price = self::price($plan->price);
+        $agentPrice = $plan->agentPrice === null ? null : self::price($plan->agentPrice);
         $note = trim((string) $plan->note);
         $active = $run->choices->on('plans_on') && !$plan->agentsOnly && $plan->selling && $servers !== [];
+        // Each held to the plan form's bounds.
         $values = [
             'name' => $name,
             'price' => $price,
             // An agent price is one below the price, or none.
             'agent_price' => $agentPrice !== null && Money::compare($agentPrice, $price) < 0 ? $agentPrice : null,
-            'duration_days' => max(0, min(self::DAYS_MAX, $plan->durationDays)),
-            'traffic_gb' => is_numeric($plan->trafficGb) ? round(max(0.0, min((float) self::GB_MAX, (float) $plan->trafficGb)), 2) : 0.0,
-            'ip_limit' => max(0, min(self::DEVICES_MAX, $plan->ipLimit)),
-            'checkout_note' => $note === '' ? null : Text::fit($note, self::NOTE_MAX),
+            'duration_days' => max(0, min(PlanService::MAX_DAYS, $plan->durationDays)),
+            'traffic_gb' => is_numeric($plan->trafficGb) ? round(max(0.0, min((float) PlanService::MAX_GB, (float) $plan->trafficGb)), 2) : 0.0,
+            'ip_limit' => max(0, min(PlanService::MAX_DEVICES, $plan->ipLimit)),
+            'checkout_note' => $note === '' ? null : Text::fit($note, PlanService::CHECKOUT_NOTE_MAX),
             'is_active' => $active,
         ];
         $category = $plan->category === null || trim($plan->category) === '' ? null : trim($plan->category);
 
         try {
             $category = $this->db->transaction(function () use ($run, $plan, $servers, $values, $category, $active): array {
-                $made = $servers === [] ? self::withoutServers($values) : $this->plans->create(['servers' => array_values($servers)] + array_map(static fn(mixed $value): mixed => is_float($value) ? (string) $value : $value ?? '', $values));
+                $made = $servers === [] ? self::withoutServers($values) : $this->plans->create(['servers' => $servers] + array_map(static fn(mixed $value): mixed => is_float($value) ? (string) $value : $value ?? '', $values));
                 $filed = $category === null ? ['id' => null, 'outcome' => null, 'refusal' => null] : $this->category($run, $category, $active && $plan->categoryShown);
                 if ($filed['id'] !== null) {
                     $made->forceFill(['category_id' => $filed['id']])->save();
@@ -133,7 +129,7 @@ final class PlanWriter
         // What a category made before and deleted since was is forgotten with it.
         $this->links->drop($run->import, Links::MADE_CATEGORY, $name);
         // Compared exactly: a collation may take names apart by an emoji or a letter's case alone for one.
-        $fit = Text::fit($name, self::CATEGORY_MAX);
+        $fit = Text::fit($name, PlanCategoryService::NAME_MAX);
         $existing = PlanCategory::query()->where('name', $fit)->get()->first(static fn(PlanCategory $category): bool => $category->name === $fit);
         if ($existing !== null) {
             $this->links->add($run->import, Links::CATEGORY, $name, $existing->id);
@@ -141,7 +137,7 @@ final class PlanWriter
             return ['id' => $existing->id, 'outcome' => 'linked', 'refusal' => null];
         }
         try {
-            $made = $this->db->transaction(fn(): PlanCategory => $this->categories->create(['name' => Text::fit($name, self::CATEGORY_MAX), 'is_active' => $active]));
+            $made = $this->db->transaction(fn(): PlanCategory => $this->categories->create(['name' => $fit, 'is_active' => $active]));
         } catch (ValidationException $e) {
             return ['id' => null, 'outcome' => null, 'refusal' => Run::words($e)];
         }
@@ -168,14 +164,11 @@ final class PlanWriter
         ]);
     }
 
-    /** Whole Toman of a decimal string, from 0 to `$most` (what a price column keeps). */
-    private static function whole(string $amount, string $most): string
+    /** A price in whole Toman, from 0 to the most a price column keeps. */
+    private static function price(string $amount): string
     {
-        if (!is_numeric($amount) || Money::compare($amount, 0) <= 0) {
-            return '0';
-        }
-        $whole = explode('.', Money::normalize($amount))[0];
+        $whole = Run::whole($amount);
 
-        return Money::compare($whole, $most) > 0 ? $most : $whole;
+        return Money::compare($whole, PlanRepricer::PRICE_MAX) > 0 ? PlanRepricer::PRICE_MAX : $whole;
     }
 }

@@ -8,6 +8,7 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Auth\Principal;
 use App\Modules\Store\Exceptions\NoLogoException;
+use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Services\MiniAppPreviews;
 use App\Modules\Store\Services\MiniApps;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -25,7 +26,7 @@ final class MiniAppController extends ApiController
     /** GET /mini-app — made, switched off, the first time it is asked for. */
     public function show(Request $request, Response $response): Response
     {
-        return $this->json($response, ['mini_app' => $this->miniApps->present($this->miniApps->current()), 'menu_button_error' => null]);
+        return $this->card($response, $this->miniApps->current());
     }
 
     /**
@@ -39,7 +40,7 @@ final class MiniAppController extends ApiController
         $app = $this->miniApps->current();
         $error = $this->miniApps->update($app, $this->input($request));
 
-        return $this->json($response, ['mini_app' => $this->miniApps->present($app), 'menu_button_error' => $error]);
+        return $this->card($response, $app, $error);
     }
 
     /**
@@ -62,9 +63,9 @@ final class MiniAppController extends ApiController
     public function uploadLogo(Request $request, Response $response): Response
     {
         $app = $this->miniApps->current();
-        $this->miniApps->storeLogo($app, $this->uploadedFile($request) ?? throw ValidationException::on('file', 'تصویری انتخاب نشده است.'));
+        $this->miniApps->storeLogo($app, $this->uploadedPicture($request));
 
-        return $this->json($response, ['mini_app' => $this->miniApps->present($app), 'menu_button_error' => null]);
+        return $this->card($response, $app);
     }
 
     /** DELETE /mini-app/logo — the app shows the shop's initial instead. */
@@ -73,7 +74,7 @@ final class MiniAppController extends ApiController
         $app = $this->miniApps->current();
         $this->miniApps->removeLogo($app);
 
-        return $this->json($response, ['mini_app' => $this->miniApps->present($app), 'menu_button_error' => null]);
+        return $this->card($response, $app);
     }
 
     /**
@@ -88,5 +89,11 @@ final class MiniAppController extends ApiController
         $preview = $this->previews->open($this->miniApps->current(), $this->input($request), Principal::of($request)->actor(), RouteContext::fromRequest($request)->getBasePath());
 
         return $this->json($response, ['preview' => $preview]);
+    }
+
+    /** The settings as they stand, and why Telegram did not take the menu button when a save set it. */
+    private function card(Response $response, MiniApp $app, ?string $menuButtonError = null): Response
+    {
+        return $this->json($response, ['mini_app' => $this->miniApps->present($app), 'menu_button_error' => $menuButtonError]);
     }
 }

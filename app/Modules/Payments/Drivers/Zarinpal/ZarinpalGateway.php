@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Drivers\Zarinpal;
 
-use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Core\Security\Encrypter;
+use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Drivers\OnlinePage;
 use App\Modules\Payments\DTO\OnlineInvoice;
@@ -26,11 +27,14 @@ use GuzzleHttp\ClientInterface;
  * when the shop cannot be reached — never handed back to the customer for want of the shop's verify. The sandbox
  * (sandbox.zarinpal.com) takes any code and moves no money; a payment is asked of the host it was opened on — a live one
  * while the method tries the sandbox out too —, and one opened in the sandbox is closed unasked once the method is live
- * (an old sandbox link "paid" then would deliver for nothing). Its details kept on the payment (`payments.invoice`): the authority, the amount
- * asked in Rial, Zarinpal's fee when its merchant has the customer pay it (`fee`, Rial), and whether it was opened in
- * the sandbox. A verified payment's bank reference (`ref_id`) is its reference.
+ * (an old sandbox link "paid" then would deliver for nothing). A live one is asked only with the merchant code it was
+ * opened with — told by a keyed fingerprint of it (Contracts\CredentialBound), since another code's Zarinpal may answer it
+ * knows no such authority —, and held for support should the shop give up on it first. Its details kept on the payment
+ * (`payments.invoice`): the authority, the amount asked in Rial, Zarinpal's fee when its merchant has the customer pay it
+ * (`fee`, Rial), whether it was opened in the sandbox and, if not, the fingerprint of the code it was opened with
+ * (`credential_print`, never the code). A verified payment's bank reference (`ref_id`) is its reference.
  */
-final class ZarinpalGateway implements OnlineGateway
+final class ZarinpalGateway implements CredentialBound
 {
     use OnlinePage;
 
@@ -66,6 +70,7 @@ final class ZarinpalGateway implements OnlineGateway
         private readonly string $merchantId,
         private readonly bool $sandbox,
         private readonly ClientInterface $http,
+        private readonly Encrypter $encrypter,
     ) {}
 
     /** The key a Zarinpal method's row is stored under (payment_methods.driver): its driver's. */
@@ -95,17 +100,26 @@ final class ZarinpalGateway implements OnlineGateway
         ]);
         $data = $answer['data'] ?? null;
         $authority = is_array($data) ? ($data['authority'] ?? null) : null;
-        if (!is_array($data) || ($data['code'] ?? null) !== self::DONE || !is_string($authority) || preg_match(self::AUTHORITY, $authority) !== 1) {
+        if (!is_array($data) || GatewayHttp::code($data['code'] ?? null) !== self::DONE || !is_string($authority) || preg_match(self::AUTHORITY, $authority) !== 1) {
             throw new GatewayUnavailableException(self::refusal('would not open a payment', $status, $answer));
         }
         $fee = ($data['fee_type'] ?? null) === 'Payer' && is_int($data['fee'] ?? null) && $data['fee'] > 0 ? $data['fee'] : null;
+
+        // The sandbox takes any code: nothing to tell its payments by.
+        $print = $this->sandbox ? null : $this->credentialPrint();
 
         return new OnlineInvoice(
             self::base($this->sandbox) . self::START . $authority,
             OnlineInvoice::until(null, self::PAGE_MINUTES),
             $authority,
-            ['authority' => $authority, 'amount' => $rial, 'fee' => $fee, 'sandbox' => $this->sandbox],
+            ['authority' => $authority, 'amount' => $rial, 'fee' => $fee, 'sandbox' => $this->sandbox] + ($print === null ? [] : [self::PRINT => $print]),
         );
+    }
+
+    /** The fingerprint of the merchant code the method has now (Contracts\CredentialBound). */
+    public function credentialPrint(): ?string
+    {
+        return GatewayHttp::fingerprint($this->encrypter, $this->merchantId);
     }
 
     public function check(Payment $payment): OnlineVerdict
@@ -113,7 +127,7 @@ final class ZarinpalGateway implements OnlineGateway
         $invoice = $payment->invoice ?? [];
         $authority = $invoice['authority'] ?? null;
         $rial = $invoice['amount'] ?? null;
-        if (!is_string($authority) || !is_int($rial)) {
+        if (!is_string($authority) || preg_match(self::AUTHORITY, $authority) !== 1 || !is_int($rial)) {
             throw new GatewayUnavailableException("Payment #{$payment->id} keeps no Zarinpal authority and amount.");
         }
         // The host it was opened on: the other knows nothing of its authority.
@@ -123,11 +137,17 @@ final class ZarinpalGateway implements OnlineGateway
         if ($sandbox && !$this->sandbox) {
             return OnlineVerdict::closed();
         }
+        // Never held by an ask: the old code put back settles it; given up on first, it is held (OnlinePayments::close()).
+        if (GatewayHttp::otherCredential($payment, $this->credentialPrint())) {
+            throw new GatewayUnavailableException("Payment #{$payment->id} was opened with another Zarinpal merchant code than its method keeps now: it is not asked with this one, which Zarinpal may answer knows no such authority; put the old code back in the payment method to settle it, then ask the gateway again («استعلام از درگاه»)");
+        }
 
         [$status, $answer] = $this->call($sandbox, self::INQUIRY, ['authority' => $authority]);
         $state = $answer['data']['status'] ?? null;
 
         return match (true) {
+            // A server's error is no word of the payment, whatever its body says.
+            $status >= 500 => throw new GatewayUnavailableException(self::refusal("did not say what came of authority {$authority}", $status, $answer)),
             in_array($state, ['PAID', 'VERIFIED'], true) => $this->verify($payment, $sandbox, $authority, $rial),
             $state === 'IN_BANK' => OnlineVerdict::waiting(),
             in_array($state, ['FAILED', 'REVERSED'], true), in_array(self::errorCode($answer), self::UNKNOWN, true) => OnlineVerdict::closed(),
@@ -143,13 +163,10 @@ final class ZarinpalGateway implements OnlineGateway
     {
         [$status, $answer] = $this->call($sandbox, self::VERIFY, ['amount' => $rial, 'authority' => $authority]);
         $data = $answer['data'] ?? null;
-        $code = is_array($data) ? ($data['code'] ?? null) : null;
-        if (in_array($code, [self::DONE, self::VERIFIED_BEFORE], true)) {
-            $reference = $data['ref_id'] ?? null;
-
-            return OnlineVerdict::paid(is_int($reference) || is_string($reference) ? (string) $reference : $authority);
+        if ($status < 500 && is_array($data) && in_array(GatewayHttp::code($data['code'] ?? null), [self::DONE, self::VERIFIED_BEFORE], true)) {
+            return OnlineVerdict::paid(GatewayHttp::id($data['ref_id'] ?? null, GatewayHttp::REFERENCE) ?? $authority);
         }
-        if (self::errorCode($answer) === self::OTHER_AMOUNT) {
+        if ($status < 500 && self::errorCode($answer) === self::OTHER_AMOUNT) {
             // Paid, but not what was asked: never the shop's to take as this payment.
             throw new GatewayUnavailableException(self::refusal("would not verify authority {$authority} for payment #{$payment->id}'s amount: it was paid another", $status, $answer), held: true, unverified: UnverifiedHold::Unknown);
         }
@@ -191,8 +208,9 @@ final class ZarinpalGateway implements OnlineGateway
         if (!is_array($errors)) {
             return null;
         }
-        if (is_int($errors['code'] ?? null)) {
-            return $errors['code'];
+        $code = GatewayHttp::code($errors['code'] ?? null);
+        if ($code !== null) {
+            return $code;
         }
         foreach ($errors as $messages) {
             foreach (is_array($messages) ? $messages : [] as $message) {

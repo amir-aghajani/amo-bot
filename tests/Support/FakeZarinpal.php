@@ -18,14 +18,16 @@ use Psr\Http\Message\RequestInterface;
  * inquiry.json says IN_BANK until the customer pays (pay(): PAID) or not (fail(): FAILED), REVERSED once the merchant
  * gave it back (reverse()); verify.json confirms a paid one for the amount asked — 100 the first time, 101 after
  * (VERIFIED), -50 for another amount, -51 for one not paid; an authority it never made is -54 the way its validation
- * errors say it. Live and sandbox are two services: neither knows the other's authorities. Any code but MERCHANT is a
- * -10. down() takes it out of reach. Records each call (`calls`). A Guzzle handler: TestCase::zarinpal() makes it the
+ * errors say it. Live and sandbox are two services: neither knows the other's authorities; nor does one merchant's code
+ * another's — assumed: Zarinpal does not say what it answers of those. Any code but MERCHANT or OTHER_MERCHANT is a -10.
+ * down() takes it out of reach. Records each call (`calls`). A Guzzle handler: TestCase::zarinpal() makes it the
  * outgoing client's transport.
  */
 final class FakeZarinpal
 {
-    /** The merchant code it knows. */
+    /** The merchant codes it knows: the shop's gateway's, and another gateway's. */
     public const MERCHANT = '1344b5d4-0048-11e8-94db-005056a205be';
+    public const OTHER_MERCHANT = '9c7e21aa-0048-11e8-94db-005056a205be';
 
     /** Zarinpal's fee on every payment, in Rial. */
     public const FEE = 1000;
@@ -44,6 +46,9 @@ final class FakeZarinpal
 
     private bool $down = false;
 
+    /** The merchant code of the call being answered. */
+    private string $merchant = '';
+
     /** @param array<string, mixed> $options */
     public function __invoke(RequestInterface $request, array $options): PromiseInterface
     {
@@ -54,7 +59,8 @@ final class FakeZarinpal
         if ($this->down) {
             return new RejectedPromise(new ConnectException('zarinpal.com is out of reach in this test.', $request));
         }
-        if (($body['merchant_id'] ?? null) !== self::MERCHANT) {
+        $this->merchant = is_string($body['merchant_id'] ?? null) ? $body['merchant_id'] : '';
+        if (!in_array($this->merchant, [self::MERCHANT, self::OTHER_MERCHANT], true)) {
             return self::error(401, -10, 'Terminal is not valid, please check merchant_id or ip address.');
         }
 
@@ -145,15 +151,15 @@ final class FakeZarinpal
         $this->payments[$authority]['verified'] = true;
         $this->payments[$authority]['state'] = 'VERIFIED';
 
-        return self::answer(200, ['data' => ['code' => $code, 'message' => $code === 100 ? 'Verified' : 'Verified', 'card_hash' => str_repeat('A', 64), 'card_pan' => '502229******5995', 'ref_id' => self::REF_ID, 'fee_type' => 'Merchant', 'fee' => 0], 'errors' => []]);
+        return self::answer(200, ['data' => ['code' => $code, 'message' => 'Verified','card_hash' => str_repeat('A', 64), 'card_pan' => '502229******5995', 'ref_id' => self::REF_ID, 'fee_type' => 'Merchant', 'fee' => 0], 'errors' => []]);
     }
 
-    /** @return array{amount: int, state: string, verified: bool, sandbox: bool, request: array<string, mixed>}|null The payment one service made */
+    /** @return array{amount: int, state: string, verified: bool, sandbox: bool, request: array<string, mixed>}|null The payment one service made for the merchant asking */
     private function known(string $authority, bool $sandbox): ?array
     {
         $payment = $this->payments[$authority] ?? null;
 
-        return $payment !== null && $payment['sandbox'] === $sandbox ? $payment : null;
+        return $payment !== null && $payment['sandbox'] === $sandbox && ($payment['request']['merchant_id'] ?? null) === $this->merchant ? $payment : null;
     }
 
     /** @return array{amount: int, state: string, verified: bool, sandbox: bool, request: array<string, mixed>} */

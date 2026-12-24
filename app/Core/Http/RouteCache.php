@@ -82,7 +82,7 @@ final class RouteCache
 
         // The tables of earlier routes, versions or prefixes — once nobody can be reading one: a request that started
         // before an upgrade may still be about to.
-        foreach (glob($this->directory . '/routes-*.php') ?: [] as $old) {
+        foreach (Files::in($this->directory, '.php', 'routes-') as $old) {
             if ($old !== $file && (Files::modifiedAt($old) ?? 0) < time() - self::KEEP_OLD_SECONDS) {
                 Files::delete($old);
             }

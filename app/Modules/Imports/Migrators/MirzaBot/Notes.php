@@ -7,6 +7,7 @@ namespace App\Modules\Imports\Migrators\MirzaBot;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Staging\Staged;
 use App\Support\Persian;
+use App\Support\Text;
 
 /**
  * What the owner is told alike of any bot of MirzaBot's line beside its customers (Census): its agents' prices, payments
@@ -16,7 +17,7 @@ use App\Support\Persian;
 final class Notes
 {
     /** What stays behind of the panels' prices of the extras (Catalog::$extrasLeft): what the shop's one price list cannot keep. */
-    public const EXTRAS_LEFT = 'قیمت‌های حجم و زمان اضافه پنل‌ها که به قیمت فروشگاه نرسید (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)';
+    public const EXTRAS_LEFT = 'قیمت‌های حجم و زمان اضافه پنل‌ها که قیمت فروشگاه نشد (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)';
 
     public const SENIOR_PRICES = 'قیمت‌های جدای «نماینده پیشرفته» منتقل نمی‌شود: هر پلن اینجا یک قیمت نمایندگی دارد، همان قیمت «نماینده عادی» و اگر نبود، پیشرفته.';
     private const AWAITING_PAYMENTS = '%s پرداخت در ربات قبلی هنوز منتظر تایید است؛ اول آن‌ها را آنجا تایید کنید و بعد پشتیبان تازه بگیرید، وگرنه این مبلغ‌ها به کیف پول آن مشتری‌ها نمی‌رسد.';
@@ -26,17 +27,28 @@ final class Notes
     private const HIDDIFY_CLOCK = "ربات قبلی ساعت سرور پنل %s را نگه نمی‌داشت؛ سرور تازه با «ساعت سرور پنل» تهران (نصب معمولی) اضافه می‌شود. اگر پنل با \u{2068}Docker\u{2069} یا برای روسیه یا چین نصب شده، بعد از انتقال آن را در تنظیمات پیشرفته سرور عوض کنید تا پایان سرویس‌ها درست خوانده شود.";
     private const NX_VERSION = "پنل %s با نوع «\u{2068}NX-Panel\u{2069}» اضافه می‌شود: نسخه 0.1.0 یا بالاتر لازم است (پیش از آن نامش \u{2068}Nexora\u{2069} بود) و توکن \u{2068}API\u{2069} آن باید دسترسی \u{2068}users:read\u{2069}، \u{2068}users:write\u{2069} و \u{2068}templates:read\u{2069} را داشته باشد؛ وگرنه اضافه نمی‌شود و دلیلش در گزارش می‌آید.";
     private const ADMIN_KEY_IN_LINKS = "لینک اشتراک مشتری‌های پنل %s در ربات قبلی کلید ادمین پنل (\u{2068}UUID\u{2069}) را در خود داشت: هر کسی که یکی از این لینک‌ها را دارد می‌تواند پنل را مدیریت کند. \u{2068}UUID\u{2069} ادمین را در خود پنل عوض کنید و تازه‌اش را برای سرور آن در «سرورها» بگذارید؛ لینک‌های این فروشگاه آن را در خود ندارند.";
-    private const KEYLESS = "پنل %s در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.";
+    private const KEYLESS = "پنل %s در ربات قبلی آدرس یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.";
     private const SUI_VERSION = "پنل %s با نوع «\u{2068}S-UI\u{2069}» اضافه می‌شود: نسخه 1.6.8 یا بالاتر لازم است؛ پنل قدیمی‌تر اضافه نمی‌شود و دلیلش در گزارش می‌آید.";
     private const REFUNDS = '%s درخواست حذف سرویس یا بازگشت وجه در ربات قبلی هنوز بررسی نشده؛ این درخواست‌ها منتقل نمی‌شوند: پیش از انتقال نهایی آن‌ها را آنجا بررسی کنید و بعد پشتیبان تازه بگیرید.';
 
     /** A request to delete a service (`cancel_service.status`) the bot's admin settled: every other still waits. */
     private const SETTLED = ['accept', 'reject'];
 
-    /** The payments awaiting an admin's approval, told when there are any. */
-    public static function awaiting(int $payments): ?string
+    /**
+     * The bot's own payments not in their customers' wallets yet (`$states`, their `payment_Status` in lower case), told
+     * when there are any: a reseller bot's (`bottype`) credit the wallets in its files.
+     *
+     * @param iterable<int, array<string, ?string>> $payments
+     * @param list<string> $states
+     */
+    public static function awaiting(iterable $payments, People $people, array $states): ?string
     {
-        return $payments > 0 ? sprintf(self::AWAITING_PAYMENTS, Persian::number($payments)) : null;
+        $awaiting = 0;
+        foreach ($payments as $row) {
+            $awaiting += in_array(strtolower(trim((string) ($row['payment_Status'] ?? ''))), $states, true) && $people->reseller($row['bottype'] ?? null) === null ? 1 : 0;
+        }
+
+        return $awaiting > 0 ? sprintf(self::AWAITING_PAYMENTS, Persian::number($awaiting)) : null;
     }
 
     /**
@@ -93,6 +105,6 @@ final class Notes
      */
     public static function names(array $names): string
     {
-        return implode('، ', array_map(static fn(string $name): string => "«\u{2068}{$name}\u{2069}»", $names));
+        return implode('، ', array_map(static fn(string $name): string => '«' . Text::isolated($name) . '»', $names));
     }
 }

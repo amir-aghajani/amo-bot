@@ -16,6 +16,7 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Money;
 use App\Support\Unit;
 
 /**
@@ -27,7 +28,8 @@ use App\Support\Unit;
  *
  * State (the screen's): `for` (the request's or the agent's id), `level_id`, `credit`, `expires` (a moment, or null for
  * none), `minimum`, `selling` (whether the end and the minimum are set here: an agent without a shop has none), `was`
- * (the terms as the card first showed them: what a change is measured against).
+ * (the terms as the card first showed them: what a change is measured against), `stale` (the save's refusal once someone
+ * else changed the agent's terms since: said on the card, «🔄 دیدن نسخه تازه» in the save's place).
  *
  * Actions: `lv` (the levels), `lvp` (level id), `cr` (asks the credit), `crz` (no credit), `ex` (asks the end), `exn`
  * (no end), `exd` (days from now), `mn` (asks the minimum), `mnz` (no minimum), `save`, `quit` (the way out — an older
@@ -39,9 +41,6 @@ abstract class TermsScreen extends BaseScreen
     public const NO_CREDIT = 'بدون اعتبار';
 
     public const NO_MINIMUM = 'بدون کف خرید';
-
-    /** A credit or a minimum typed as no sum of Toman. */
-    private const NOT_TOMAN = 'مبلغ را به تومان بنویسید، مثل ۵۰۰۰۰۰ یا «۵۰۰ هزار تومان».';
 
     /** The screen's id, as Screens registers it. */
     abstract protected function screen(): string;
@@ -134,7 +133,17 @@ abstract class TermsScreen extends BaseScreen
                     ->limits('۰ یا بیشتر؛ ۰ یعنی بدون کف خرید')
                     ->choices(Button::to(self::NO_MINIMUM, $this->screen(), 'mnz')));
             case 'save':
-                return $this->save($admin, $state);
+                try {
+                    return $this->save($admin, $state);
+                } catch (ApiRefusal $refusal) {
+                    if (!isset($refusal->errors['updated_at'])) {
+                        throw $refusal;
+                    }
+                    $admin->remember($this->screen(), ['stale' => $refusal->lines()]);
+                    $admin->alert($refusal->lines());
+
+                    return $this->card($admin, $admin->state($this->screen()));
+                }
             case 'quit':
             case 'gone':
                 if ($action === 'quit' && self::edited($state)) {
@@ -155,8 +164,8 @@ abstract class TermsScreen extends BaseScreen
             return $this->leave($admin, $state);
         }
         $changes = match ($action) {
-            'cr' => ['credit' => (string) ($answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, self::NOT_TOMAN))],
-            'mn' => ['minimum' => (string) ($answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, self::NOT_TOMAN))],
+            'cr' => ['credit' => (string) ($answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, Words::NOT_TOMAN))],
+            'mn' => ['minimum' => (string) ($answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, Words::NOT_TOMAN))],
             'ex' => ['expires' => AgencyEnd::read($answer->text())],
             default => [],
         };
@@ -166,15 +175,12 @@ abstract class TermsScreen extends BaseScreen
     }
 
     /**
-     * An action while no card is open: the subclass's own start (`new`, `edit`).
+     * An action while no card is open, or one that is not the terms': the screen's own start (`new`, `edit`).
      *
      * @param list<string> $args
      * @throws ApiRefusal
      */
-    protected function start(Admin $admin, string $action, array $args): View
-    {
-        return $this->leave($admin, []);
-    }
+    abstract protected function start(Admin $admin, string $action, array $args): View;
 
     /**
      * The terms as they stand, a button each, and the save.
@@ -190,10 +196,14 @@ abstract class TermsScreen extends BaseScreen
         }
         $view = View::make($this->title($state), ...AgencyScreen::path());
         $this->intro($view, $admin, $state);
+        $stale = is_string($state['stale'] ?? null) ? $state['stale'] : null;
+        if ($stale !== null) {
+            $view->line('⚠️ ' . Fmt::e($stale));
+        }
         $level = $this->level($admin, (int) ($state['level_id'] ?? 0));
         $selling = Json::on($state, 'selling');
         $view->card([
-            'سطح' => $level === null ? '⚠️ انتخاب نشده' : Fmt::e(Fmt::name((string) ($level['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
+            'سطح' => $level === null ? '⚠️ انتخاب نشده' : AgencyLevelScreen::priced($level),
             'اعتبار' => (int) ($state['credit'] ?? 0) > 0 ? Fmt::money($state['credit']) : 'بدون اعتبار: فقط با موجودی کیف پول',
             'پایان نمایندگی' => $selling ? AgencyEnd::words(self::moment($state)) : null,
             'کف خرید ماهانه' => $selling ? self::minimum($state) : null,
@@ -208,7 +218,11 @@ abstract class TermsScreen extends BaseScreen
             $selling ? Button::to(Words::edit('کف خرید ماهانه'), $this->screen(), 'mn') : null,
         );
 
-        return OwnerWords::wayOut($view, $this->screen(), self::edited($state), Button::to($this->saveLabel($state), $this->screen(), 'save')->success());
+        $main = $stale === null
+            ? Button::to($this->saveLabel($state), $this->screen(), 'save')->success()
+            : Button::to(Words::SEE_FRESH, $this->screen(), 'edit', (int) $state['for']);
+
+        return OwnerWords::wayOut($view, $this->screen(), self::edited($state), $main);
     }
 
     /**
@@ -248,8 +262,8 @@ abstract class TermsScreen extends BaseScreen
             ->line('قیمتی که نماینده هر گیگابایت حجم رباتش را با آن می‌خرد.');
         $buttons = [];
         foreach ($this->all($admin) as $level) {
-            $chosen = (int) ($level['id'] ?? 0) === (int) ($state['level_id'] ?? 0);
-            $buttons[] = Button::to(($chosen ? Words::PICKED : '') . Fmt::name((string) ($level['name'] ?? '')) . ' · هر گیگابایت ' . Fmt::plain(Fmt::money((string) ($level['price_per_gb'] ?? '0'))), $this->screen(), 'lvp', (int) ($level['id'] ?? 0));
+            $id = (int) ($level['id'] ?? 0);
+            $buttons[] = Button::to(($id === (int) ($state['level_id'] ?? 0) ? Words::PICKED : '') . Fmt::plain(AgencyLevelScreen::priced($level)), $this->screen(), 'lvp', $id);
         }
         if ($buttons === []) {
             $view->line('هنوز سطحی ندارید؛ از بخش «سطح‌ها» بسازید.');
@@ -288,12 +302,10 @@ abstract class TermsScreen extends BaseScreen
         return is_string($state['expires'] ?? null) && $state['expires'] !== '' ? $state['expires'] : null;
     }
 
-    /**
-     * Money the API answered («500000.00») as a draft holds it: whole Toman.
-     */
+    /** Money the API answered («500000.00») as a draft holds it: whole Toman, "0" for none. */
     protected static function toman(mixed $amount): string
     {
-        return is_numeric($amount) ? (string) (int) round((float) $amount) : '0';
+        return is_numeric($amount) ? Money::digits($amount) : '0';
     }
 
     /** @param array<string, mixed> $state */

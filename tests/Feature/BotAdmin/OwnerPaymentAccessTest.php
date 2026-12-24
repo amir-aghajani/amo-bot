@@ -144,7 +144,7 @@ final class OwnerPaymentAccessTest extends BotTestCase
         // One on this list already opens his row; nobody is found.
         $this->tapAs(Nav::to('pml', 'add'));
         $this->sayAs('5502');
-        self::assertStringContainsString('همین حالا در لیست سیاه است', $this->lastSaid());
+        self::assertStringContainsString('از قبل در لیست سیاه است', $this->lastSaid());
         self::assertStringContainsString('<b>👤 Reza</b>', str_replace(["\u{2068}", "\u{2069}"], '', $this->lastSaid()));
         $this->tapAs(Nav::to('pml', 'add'));
         $this->sayAs('@nobody_here');
@@ -258,7 +258,7 @@ final class OwnerPaymentAccessTest extends BotTestCase
         $moved = 'این مشتری در این فاصله جابه‌جا شده و الان در «لیست سیاه» این روش است؛ چیزی تغییر نکرد. دوباره نگاه کنید و اگر هنوز لازم است، دوباره انجام دهید.';
         $kept = fn(User $user): array => [PaymentMethodUser::query()->where('user_id', $user->id)->sole()->rule, PaymentMethodUser::query()->where('user_id', $user->id)->sole()->note];
 
-        // «⏭ رد شدن» after another admin blocked him while «توضیح» waited (V4's probe).
+        // «⏭ رد شدن» after another admin blocked him while «توضیح» waited.
         $this->tapAs(Nav::to('pml', 'show', $this->card->id, 'allow'));
         $this->tapAs(Nav::to('pml', 'add', $this->card->id, 'allow'));
         $this->sayAs('#' . $ali->id);
@@ -293,7 +293,7 @@ final class OwnerPaymentAccessTest extends BotTestCase
         $this->admin(['telegram_id' => 7304, 'first_name' => 'Sara']);
         PaymentMethodUser::query()->create(['payment_method_id' => $this->card->id, 'user_id' => $amir->id, 'rule' => MethodRule::Block, 'note' => 'test']);
 
-        // Another bot admin: no way off his row, and no adding him (V4's probe).
+        // Another bot admin: no way off his row, and no adding him.
         $this->send($this->tap(Nav::to('pmr', 'show', $this->card->id, $amir->id), chat: 7304));
         self::assertSame([], array_filter($this->callbacks(0), static fn(string $data): bool => str_starts_with($data, Nav::to('pmr', 'del'))));
         $this->send($this->tap(Nav::to('pmr', 'gone', $this->card->id, $amir->id, 'block'), chat: 7304));
@@ -378,10 +378,7 @@ final class OwnerPaymentAccessTest extends BotTestCase
     public function testTheSettingsSearchFindsTheListsAndTheAgeRule(): void
     {
         $first = static fn(string $query): ?SettingsEntry => SettingsIndex::find($query, static fn(): bool => true)[0] ?? null;
-        foreach (['لیست سفید', 'لیست سیاه', 'مسدود کارت به کارت', 'blacklist'] as $query) {
-            self::assertSame('لیست سفید و لیست سیاه روش پرداخت', $first($query)?->title, $query);
-        }
-        foreach (['Card Blacklist', 'Card Whitelist'] as $query) {
+        foreach (['لیست سفید', 'لیست سیاه', 'مسدود کارت به کارت', 'blacklist', 'Card Blacklist', 'Card Whitelist'] as $query) {
             self::assertSame('لیست سفید و لیست سیاه روش پرداخت', $first($query)?->title, $query);
         }
         foreach (['حداقل عمر حساب', 'سابقه عضویت', 'فیلتر امنیتی'] as $query) {

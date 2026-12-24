@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Polling;
 
+use App\Core\Application;
 use App\Core\Config\Repository as Config;
+use App\Core\Installation;
 use App\Core\Logging\Redact;
 use App\Core\Scheduling\BackgroundRun;
 use App\Core\Scheduling\Scheduler;
@@ -26,6 +28,7 @@ use App\Modules\Telegram\Update\Update;
 use App\Support\LocalTime;
 use GuzzleHttp\Promise\PromiseInterface;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -61,6 +64,9 @@ final class Poller
     /** @var array<int, PolledBot> By bot id */
     private array $polled = [];
 
+    /** @var array<int, array{key: string, until: int}> Bots that could not be taken up, by id: not asked again with that token before then */
+    private array $waiting = [];
+
     /** Whether it was logged already that the scheduler runs here, its own process refused. */
     private bool $toldRunsHere = false;
 
@@ -83,6 +89,9 @@ final class Poller
         private readonly Config $config,
         private readonly Sleeper $sleeper,
         private readonly LoggerInterface $logger,
+        private readonly Installation $installation,
+        /** The app's folder: its files' version is read there each round */
+        private readonly string $files,
     ) {}
 
     /**
@@ -98,14 +107,38 @@ final class Poller
     {
         $polling = $this->api->withHttp($this->polls->client());
         $allowed = array_values((array) $this->config->get('telegram.allowed_updates', []));
-        $this->polled = [];
+        $this->polled = $this->waiting = [];
         $refreshed = null;
         $ticked = null;
         $settings = null;
 
         $output->writeln(sprintf('Polling every bot (timeout %ds). Press Ctrl+C to stop.', $timeout));
 
+        $behind = false;
         while (!$stop()) {
+            // The app's files replaced under it: what it goes on with in memory is the old version's.
+            if ((Application::versionIn($this->files) ?? Application::VERSION) !== Application::VERSION) {
+                $output->writeln('<comment>The app\'s files are another version\'s now: start bot:poll again.</comment>');
+
+                return true;
+            }
+            // New files on a database that waits for its upgrades, or a shop not installed yet: Telegram keeps the updates
+            // until the owner is done.
+            if (!$this->installation->isOpen()) {
+                if (!$behind) {
+                    $output->writeln($this->installation->isInstalled()
+                        ? '<comment>The database waits for its upgrades: finish them on the panel\'s update screen.</comment>'
+                        : '<comment>The shop is not installed: finish its installer in the browser.</comment>');
+                    $behind = true;
+                }
+                if ($once) {
+                    return true;
+                }
+                $this->sleeper->sleep(1);
+
+                continue;
+            }
+            $behind = false;
             $settings = $this->freshSettings($settings);
 
             if ($refreshed === null || time() - $refreshed >= self::REFRESH_SECONDS) {
@@ -165,8 +198,10 @@ final class Poller
     }
 
     /**
-     * The bots to poll now: those kept keep where they stand, new ones are taken up (webhook removed, identity asked).
-     * An agent's bot with a new token counts as a new bot; the main bot's token change restarts the worker (bot:poll).
+     * The bots to poll now: those kept keep where they stand, new ones are taken up (webhook removed, identity asked) —
+     * one Telegram refuses then is asked again after REFUSED_SECONDS, one it cannot take up otherwise at the next refresh,
+     * or once a flood limit is over. An agent's bot with a new token counts as a new bot; the main bot's token change
+     * restarts the worker (bot:poll).
      */
     private function refresh(bool $dropPending, OutputInterface $output): void
     {
@@ -190,6 +225,11 @@ final class Poller
             // A token handed over anew: the poll still open asks with the old one, and is let go.
             $kept?->poll?->cancel();
 
+            $waiting = $this->waiting[$bot->id] ?? null;
+            if ($waiting !== null && $waiting['key'] === $key && $waiting['until'] > time()) {
+                continue;
+            }
+
             try {
                 $username = CurrentBot::run($bot, function () use ($dropPending): string {
                     $this->lifecycle->disableWebhook($dropPending);
@@ -197,11 +237,16 @@ final class Poller
                     return $this->lifecycle->rememberIdentity();
                 });
             } catch (TelegramApiException $e) {
-                // Asked again at the next refresh, a new token or not.
-                $this->health->refused($bot, $e);
+                $refused = $this->health->refused($bot, $e);
+                $this->waiting[$bot->id] = ['key' => $key, 'until' => time() + ($refused ? self::REFUSED_SECONDS : $e->retryAfter() ?? 0)];
+                // An agent's bot refused has the reason on its row; anything else is said here alone.
+                if (!$refused || $bot->isMain()) {
+                    $output->writeln(sprintf('<comment>Could not start polling %s: %s</comment>', self::name($bot), self::plain($e->getMessage())));
+                }
                 continue;
             }
 
+            unset($this->waiting[$bot->id]);
             $this->health->running($bot);
             $output->writeln(sprintf('Polling <info>@%s</info> (%s).', $username !== '' ? $username : '?', self::name($bot)));
             $next[$bot->id] = new PolledBot($bot, $key);
@@ -269,7 +314,7 @@ final class Poller
         }
 
         $wait = $refused?->retryAfter() ?? $bot->backoff;
-        $output->writeln(sprintf('<comment>Polling error (%s): %s — asking again in %ds</comment>', self::name($bot->bot), Redact::text($e->getMessage()), $wait));
+        $output->writeln(sprintf('<comment>Polling error (%s): %s — asking again in %ds</comment>', self::name($bot->bot), self::plain($e->getMessage()), $wait));
         $bot->waitUntil = time() + $wait;
         $bot->backoff = min($bot->backoff * 2, self::MAX_BACKOFF);
 
@@ -277,8 +322,9 @@ final class Poller
     }
 
     /**
-     * One bot's batch in its shop, then its queued reports. The offset moves past each update before it is served, so
-     * one that kills the process is not served again; other failures are logged and the other bots go on.
+     * One bot's batch in its shop, then its queued reports; it answered, so what kept it from running is over. The offset
+     * moves past each update before it is served, so one that kills the process is not served again; other failures are
+     * logged and the other bots go on.
      *
      * @param list<array<string, mixed>> $updates
      */
@@ -286,6 +332,7 @@ final class Poller
     {
         try {
             CurrentBot::run($bot->bot, function () use ($bot, $updates, $output): void {
+                $this->health->running($bot->bot);
                 foreach ($updates as $raw) {
                     $update = new Update($raw);
                     $bot->offset = $update->id() + 1;
@@ -361,6 +408,12 @@ final class Poller
         }
     }
 
+    /** Text from outside on one line of the console: no token, and no markup of its own (a style unknown to it is an error). */
+    private static function plain(string $text): string
+    {
+        return OutputFormatter::escape((string) preg_replace('/[\p{Cc}\s]+/u', ' ', Redact::text($text)));
+    }
+
     /** A command as the verbose console shows it: 64 characters at most, an owner's link without its code. */
     private static function shown(Update $update): string
     {
@@ -368,7 +421,7 @@ final class Poller
             return '/start ' . OwnerLinks::PAYLOAD . '…';
         }
 
-        return mb_substr((string) $update->text(), 0, 64);
+        return self::plain(mb_substr((string) $update->text(), 0, 64));
     }
 
     private static function name(Bot $bot): string

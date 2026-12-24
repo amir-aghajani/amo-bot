@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Imports\Writers;
 
-use App\Core\Exceptions\ValidationException;
+use App\Core\Exceptions\DomainRuleException;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedChannel;
-use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Telegram\Channels\ChannelReference;
 use App\Modules\Telegram\Channels\RequiredChannels;
 use App\Modules\Telegram\Models\BotChannel;
+use App\Support\Text;
 
 /**
  * The channels stage: each channel the other bot made its customers join added as the bot's own required channels are
@@ -34,22 +34,18 @@ final class ChannelWriter
         }
         $existing = self::existing($channel->link);
         if ($existing !== null) {
-            $this->links->add($run->import, Links::CHANNEL, $channel->key, $existing->id);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::CHANNEL, self::KIND, $channel->key, $existing->id);
 
             return;
         }
 
         // What finds it again: the link the other bot checked, its title, and the link it sent customers to join by.
-        $link = implode(' ', array_filter([Run::isolate($channel->link), $channel->title === null ? null : "«{$channel->title}»", $channel->inviteLink === null ? null : Run::isolate($channel->inviteLink)]));
+        $link = implode(' ', array_filter([Text::isolated($channel->link), $channel->title === null ? null : "«{$channel->title}»", $channel->inviteLink === null ? null : Text::isolated($channel->inviteLink)]));
         try {
             $made = $this->channels->add($channel->link);
-        } catch (ValidationException $e) {
+        } catch (DomainRuleException $e) {
+            // Refused, or Telegram out of reach.
             $run->skipped(self::KIND, $channel->key, ProblemReason::ChannelRefused, $link . ': ' . Run::words($e));
-
-            return;
-        } catch (TelegramUnreachableException $e) {
-            $run->skipped(self::KIND, $channel->key, ProblemReason::ChannelRefused, $link . ': ' . $e->getMessage());
 
             return;
         }

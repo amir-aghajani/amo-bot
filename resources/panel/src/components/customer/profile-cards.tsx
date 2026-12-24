@@ -13,7 +13,7 @@ import { UserIdentity, userPage } from '@/components/user-identity'
 import { GroupsModal } from '@/components/users/groups-modal'
 import { WalletPanel } from '@/components/users/wallet-modal'
 import type { AgentRow, CustomerReferral, UserRow } from '@/lib/api-types'
-import { formatBytes, formatMoney, formatNumber, formatPricePerGb } from '@/lib/format'
+import { formatMoney, formatNumber, formatPricePerGb, formatTrafficBalance } from '@/lib/format'
 
 /* The side of a customer's page: their wallet, what the referral program knows of them, their groups, an agent's agency. */
 
@@ -45,7 +45,7 @@ export function WalletCard({ customer, credit, invalidates, onChanged, adjustabl
               ? `اعتبار نمایندگی ${formatMoney(credit)}: موجودی تا این اندازه زیر صفر می‌رود.`
               : adjustable
                 ? 'افزایش یا کاهش دستی، با توضیحی که مشتری در تاریخچه کیف پولش می‌بیند.'
-                : 'موجودی و تاریخچه کیف پول؛ تغییر دستی آن از این‌جا انجام نمی‌شود.'}
+                : 'موجودی و تاریخچه کیف پول؛ تغییر دستی آن از اینجا انجام نمی‌شود.'}
           </CardDescription>
         </CardHeading>
       </CardHeader>
@@ -154,7 +154,7 @@ export function AgencyCard({ agent, agentPage }: { agent: AgentRow; agentPage?: 
             {agent.level.name} <span className="text-footnote text-muted-foreground">{formatPricePerGb(agent.level.price_per_gb)}</span>
           </Fact>
           <Fact label="ربات">{agent.bot ? <AgentBotName bot={agent.bot} /> : <Dash />}</Fact>
-          {agent.bot && <Fact label="حجم ربات">{formatBytes(agent.bot.traffic_balance)}</Fact>}
+          {agent.bot && <Fact label="حجم ربات">{formatTrafficBalance(agent.bot.traffic_balance)}</Fact>}
           <Fact label="فروش ربات">
             {formatNumber(agent.counts.sold)} سرویس
             <span className="block text-footnote text-muted-foreground">

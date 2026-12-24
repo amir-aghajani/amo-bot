@@ -4,15 +4,23 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
 use App\Core\Database\Ledger;
 use App\Core\Exceptions\DomainRuleException;
+use App\Core\Exceptions\KeyReusedException;
+use App\Core\Exceptions\RequestUnderWayException;
+use App\Core\Exceptions\RequestUnsureException;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Notifications\Enums\Delivery;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Exceptions\FirstPurchaseUsedException;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
+use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Payments\Contracts\NamingByHand;
@@ -23,10 +31,13 @@ use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\Exceptions\PaymentChangedException;
 use App\Modules\Payments\Exceptions\RefundRefusedException;
 use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Referrals\Services\ReferralService;
+use App\Modules\Rewards\Services\GiftRefunds;
+use App\Modules\Users\Contracts\UnpaidUsage;
 use App\Support\Money;
 use App\Support\Persian;
 use Illuminate\Database\ConnectionInterface;
@@ -71,6 +82,8 @@ final class PaymentActions
         private readonly ReferralService $referrals,
         private readonly DepositSettings $deposits,
         private readonly PayDeadline $deadline,
+        private readonly UnpaidUsage $usage,
+        private readonly KeyedRequests $requests,
         private readonly ConnectionInterface $db,
     ) {}
 
@@ -103,8 +116,8 @@ final class PaymentActions
         $unpaid = $payment->status->isOpen();
         $paid = $payment->isPaid() && !$payment->wentToWallet();
         $approve = $card && $unpaid && $orderOpen;
-        $check = $this->isOnline($payment) && $payment->link !== null && !OnlinePayments::isHeld($payment)
-            && in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true);
+        $check = $this->gateways->isOnline($payment) && $payment->link !== null && !OnlinePayments::isHeld($payment)
+            && $payment->status->awaitsGateway();
 
         return [
             'approve' => $approve,
@@ -124,16 +137,24 @@ final class PaymentActions
      * Accepts a card payment: the order is delivered and the customer told. An admin never approves their own payment,
      * and the website's admins only a receipt still in review (approving without one would give a service away). One
      * judged as a receipt in review — always so on the website and by the review window — is approved only while it
-     * still is: a rejection or a cancel in the same moment stands, never approved over.
+     * still is: a rejection or a cancel in the same moment stands, never approved over. A rejection is reversed by hand
+     * alone, from a screen that shows the payment as rejected: a button drawn while its receipt was in review names that
+     * (`$seen`), and approves nothing else.
      *
      * @param Actor $actor A panel's principal, one of the shop's admins on its website or in its report group, or the
      *                     review window's timer (autoApprove())
+     * @param PaymentStatus|null $seen The status the screen showed (`expected_status`); null: it says none
+     * @throws PaymentChangedException 409 on `status`: its status is no longer `$seen`
      * @throws ActorRefusedException 403 their own payment; on the website, no receipt in review
      * @throws ValidationException 422 on `status`: not allowed, or decided otherwise in the same moment
      * @throws OrderNotPayableException its order was paid another way or cancelled in the same moment
      */
-    public function approve(Payment $payment, Actor $actor): Payment
+    public function approve(Payment $payment, Actor $actor, ?PaymentStatus $seen = null): Payment
     {
+        if ($seen === PaymentStatus::AwaitingReview && $payment->status !== $seen) {
+            throw PaymentChangedException::decided($this->refusal($payment, 'reject'));
+        }
+        self::stillSeen($payment, $seen);
         $this->allow($payment, 'approve');
         if ($actor->is($payment->order->user_id)) {
             throw ActorRefusedException::ownPayment();
@@ -179,12 +200,16 @@ final class PaymentActions
 
     /**
      * Drops an unpaid payment and its open order (PaymentService::cancel()); the customer is notified only when the order
-     * went too.
+     * went too. On a payment held after its order closed it is support's word that they settled it: with `$seen`, never
+     * said by a yes to cancelling the pending one it was.
      *
+     * @param PaymentStatus|null $seen The status the screen showed (`expected_status`); null: it says none
+     * @throws PaymentChangedException 409 on `status`: its status is no longer `$seen`
      * @throws ValidationException 422 on `status`
      */
-    public function cancel(Payment $payment, Actor $actor, ?string $note): Payment
+    public function cancel(Payment $payment, Actor $actor, ?string $note, ?PaymentStatus $seen = null): Payment
     {
+        self::stillSeen($payment, $seen);
         $this->allow($payment, 'cancel');
         $outcome = $this->payments->cancel($payment, $actor->name(), $note);
         if ($outcome === CancelOutcome::Lost) {
@@ -199,33 +224,49 @@ final class PaymentActions
 
     /**
      * Gives a paid payment back and tells the customer: what a delivered order gave a service goes first — a purchase's
-     * service off its panel and the shop, a renewal's or an extra's term and traffic (RefundedOrders) —, then the money
-     * (PaymentService::refund()), only while the order is in the state it was judged by: one delivered meanwhile is
-     * refused, never refunded with what it gave. A top-up's refund takes back the commission it earned the customer's
-     * referrer, and the referrer is told (ReferralService::refundTakesBack(); one they spent refuses the refund, nothing
-     * taken); any other refund's money stays in the shop, and its commission stands. An admin never refunds their own.
+     * service off its panel and the shop, a renewal's or an extra's term and traffic, the free services the order came
+     * with (RefundedOrders) —, then the money, its other gifts with it (PaymentService::refund()), only while the order is
+     * in the state it was judged by: one delivered meanwhile is refused, never refunded with what it gave.
+     * A top-up's refund takes back the commission it earned the customer's referrer, and the referrer is told
+     * (ReferralService::refundTakesBack(); one they spent refuses the refund, nothing taken); any other refund's money
+     * stays in the shop, and its commission stands. What either's «پرداخت به ازای مصرف» services used is charged before
+     * the money is taken back out of their wallet (UnpaidUsage): a top-up spent on traffic is spent. An admin never
+     * refunds their own.
      * An order part of which a prorated refund gave back when support deleted its service is refused (PRORATED), and so is
      * every other order of a service deleted with one (CLOSED_WITH_SERVICE: settled at a share of nothing); one whose
-     * service support deleted without one is refunded in full, as before.
+     * service support deleted without one is refunded in full, as before. With `$seen`, a refund that would do otherwise
+     * than its question said — its order delivered since, another amount, other gifts — is refused before anything moves.
      *
+     * @param string|null $seen The row's `refund_fingerprint` the question showed (RefundTerms); null: it says none
+     * @throws PaymentChangedException 409 on `status`: the refund is no longer the one `$seen` names
      * @throws ActorRefusedException 403 their own payment
      * @throws ValidationException 422 on `status`
      * @throws RefundRefusedException what the order put in the shop is no longer there, its service cannot go, or the
      *                                referrer spent a top-up's commission
      * @throws DomainRuleException the service's change refused (busy, too many panel operations): nothing refunded
      */
-    public function refund(Payment $payment, Actor $actor, ?string $note): Payment
+    public function refund(Payment $payment, Actor $actor, ?string $note, ?string $seen = null): Payment
     {
         $this->allow($payment, 'refund');
         $order = $payment->order;
         if ($actor->is($order->user_id)) {
             throw ActorRefusedException::ownPayment();
         }
+        if ($seen !== null && !hash_equals(RefundTerms::now($payment), $seen)) {
+            throw PaymentChangedException::refundTerms();
+        }
         // Read before the refund deletes it, for the notice: a top-up has no service to take back first, so the refund's
         // own transaction is where a commission spent refuses it.
         $commission = ReferralService::refundTakesBack($order) ? $this->referrals->commissionOf($payment) : null;
         $state = $order->status;
         $removed = $state === OrderStatus::Fulfilled ? $this->refunded->takeBack($order, $actor) : null;
+        // Before the refund's transaction, which locks their rows: each charge is one of its own.
+        if ($order->type === OrderType::WalletTopUp && $state === OrderStatus::Fulfilled) {
+            $this->usage->charge($order->user);
+        }
+        if ($commission !== null) {
+            $this->usage->charge($commission->referrer);
+        }
         // Under the order's lock, which a service's delete marks the orders it counted under (RefundQuotes::held()): a
         // prorated refund that landed first refuses this one; one after it no longer counts the order.
         $done = $this->db->transaction(function () use ($payment, $order, $actor, $note, $state): bool {
@@ -239,7 +280,7 @@ final class PaymentActions
         if (!$done) {
             throw ValidationException::on('status', self::DECIDED_MEANWHILE);
         }
-        $this->notifier->paymentRefunded($payment, $removed);
+        $this->notifier->paymentRefunded($payment, $removed, $state === OrderStatus::Fulfilled && $order->type->forThemselves() ? GiftRefunds::taken($order) : null);
         if ($commission !== null) {
             $this->notifier->commissionTakenBack($commission);
         }
@@ -250,17 +291,33 @@ final class PaymentActions
     /**
      * Reminds the customer of a card payment they never finished; returns whether the message reached them. A reminder is
      * news of it: the payment and its order are touched, so the idle checkout's expiry counts from now, and the message
-     * says until when the order may be paid while that is within a day (PayDeadline::soon()).
+     * says until when the order may be paid while that is within a day (PayDeadline::soon()). Under the request's
+     * Idempotency-Key `$key`, when it sent one, the same reminder asked again is answered by what came of the first — but
+     * one that reached nobody for now (Delivery::Unreachable) goes again; one that may have (Delivery::Unsure) does not.
      *
      * @throws ValidationException 422 on `status`
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
+     * @throws RequestUnderWayException|RequestUnsureException 409: the first try is still at work, or was cut short
      */
-    public function remind(Payment $payment): Delivery
+    public function remind(Payment $payment, ?string $key = null): Delivery
     {
+        $request = KeyedRequest::of($key, $payment->shop()->id, 'remind', ['payment' => $payment->id]);
+        $earlier = $this->requests->answered($request);
+        if ($earlier !== null) {
+            return Delivery::from($earlier);
+        }
         $this->allow($payment, 'remind');
-        $payment->touch();
-        $payment->order->touch();
 
-        return $this->notifier->paymentReminder($payment, $this->deadline->soon($payment->order));
+        $delivery = Delivery::Unreachable;
+        $earlier = $this->requests->once($request, function () use ($payment, &$delivery): ?string {
+            $payment->touch();
+            $payment->order->touch();
+            $delivery = $this->notifier->paymentReminder($payment, $this->deadline->soon($payment->order));
+
+            return $delivery === Delivery::Unreachable ? null : $delivery->value;
+        }, unsure: static fn(): bool => true);
+
+        return $earlier !== null ? Delivery::from($earlier) : $delivery;
     }
 
     /**
@@ -321,6 +378,14 @@ final class PaymentActions
         return $this->online->heardReturn($payment, $word, $by?->reviewer);
     }
 
+    /** @throws PaymentChangedException its status is no longer `$seen`, the one the screen showed (null: it says none) */
+    private static function stillSeen(Payment $payment, ?PaymentStatus $seen): void
+    {
+        if ($seen !== null && $payment->status !== $seen) {
+            throw PaymentChangedException::to($payment->status);
+        }
+    }
+
     /**
      * @param 'approve'|'reject'|'cancel'|'remind'|'retry'|'refund'|'check'|'transaction' $action
      * @throws ValidationException 422 on `status`, worded by the state the payment and its order are in
@@ -369,8 +434,15 @@ final class PaymentActions
             $untakable = $action === 'refund' && $order->status === OrderStatus::Fulfilled ? $this->refunded->refusal($order) : null;
 
             return match (true) {
-                // Its money the customer's already: no refund to point a cancel to either.
-                in_array($action, ['cancel', 'retry', 'refund'], true) && $payment->wentToWallet() => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
+                // A renewal not delivered — another of the service came after its checkout (OrderService::notRenewed()) —,
+                // or a payment that came after its order closed: either way its money is the customer's already, with no
+                // refund to point a cancel to.
+                in_array($action, ['cancel', 'retry', 'refund'], true) && $payment->wentToWallet() => match (true) {
+                    $payment->notRenewed() => 'این تمدید تحویل نشد چون سرویس تمدید دیگری داشت که در پیش‌فاکتور آن نبود؛ مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
+                    // An order the shop's own rule refused at its delivery: the note says which rule, and where the money went.
+                    FirstPurchaseUsedException::says($payment->note), ServiceChangedHandsException::says($payment->note) => (string) $payment->note,
+                    default => 'این پرداخت بعد از بسته شدن سفارشش رسید و مبلغش به کیف پول مشتری رفت؛ نه تحویلی دارد نه بازپرداختی.',
+                },
                 $action === 'cancel' => 'این پرداخت انجام شده است و لغو نمی‌شود؛ برای برگرداندن مبلغ، بازپرداختش کنید.',
                 in_array($action, ['remind', 'check', 'transaction'], true) => 'این پرداخت انجام شده است.',
                 $action === 'refund' && $order->refunded_amount !== null => self::settled($order->refunded_amount),
@@ -403,7 +475,7 @@ final class PaymentActions
                 in_array($action, ['remind', 'receipt'], true) && $status === PaymentStatus::AwaitingReview => 'رسید این پرداخت رسیده و در انتظار بررسی است.',
                 $action === 'receipt' && $status === PaymentStatus::Failed => self::failed($payment),
                 $order->status === OrderStatus::Cancelled => 'سفارش این پرداخت لغو شده است.',
-                default => 'سفارش این پرداخت با پرداخت دیگری پرداخت شده است.',
+                default => 'این سفارش با پرداخت دیگری تسویه شده است.',
             },
         };
     }
@@ -421,11 +493,5 @@ final class PaymentActions
     private static function failed(Payment $payment): string
     {
         return $payment->receipt_at !== null ? 'رسید این پرداخت رد شده است.' : 'این پرداخت ناموفق بوده است.';
-    }
-
-    /** Made on an online gateway (GatewayRegistry::isOnline()): paid on its page, and only its word settles it. */
-    private function isOnline(Payment $payment): bool
-    {
-        return $this->gateways->isOnline($payment);
     }
 }

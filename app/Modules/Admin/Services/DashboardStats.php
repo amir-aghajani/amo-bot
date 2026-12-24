@@ -11,6 +11,7 @@ use App\Modules\Auth\PrincipalKind;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Providers\Models\Server;
@@ -22,6 +23,7 @@ use App\Support\LocalTime;
 use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Carbon;
 
 /**
@@ -29,8 +31,9 @@ use Illuminate\Support\Carbon;
  * before (one query each), a point per day for the chart, what needs a human (Queues, plus online payments held for
  * support, failing servers and, in an agent's shop, traffic too short to sell anything and its terms of selling) and
  * what waits on customers (unpaid orders, services ending within SubscriptionDirectory::EXPIRING_DAYS), and the latest
- * orders and customers. Revenue is money that came in (Payment::moneyIn()), never wallet spending. Days are the shop's
- * (LocalTime); the database is asked in UTC.
+ * orders and customers. Revenue is money that came in (Payment::moneyIn()), never wallet spending; the orders counted
+ * and listed leave the months of usage charges out (orders()). Days are the shop's (LocalTime); the database is asked
+ * in UTC.
  */
 final class DashboardStats
 {
@@ -54,15 +57,14 @@ final class DashboardStats
     {
         $days = in_array($days, self::RANGES, true) ? $days : self::DEFAULT_RANGE;
         // The days are the shop's (its zone's midnights); the moments asked of the database are UTC, as it keeps them.
-        $now = now()->setTimezone(LocalTime::zone());
-        $from = $now->copy()->subDays($days - 1)->startOfDay();
-        $period = [$from->copy()->utc(), $now->copy()->utc()];
-        $previous = [$from->copy()->subDays($days)->utc(), $from->copy()->subSecond()->utc()];
+        $now = now()->utc();
+        $from = LocalTime::midnight($now, 1 - $days);
+        $previous = [LocalTime::midnight($now, 1 - 2 * $days), $from->copy()->subSecond()];
 
         return [
-            'range' => ['days' => $days, 'from' => $from->toDateString(), 'to' => $now->toDateString()],
-            'generated_at' => $now->toIso8601String(),
-            'kpis' => $this->kpis($period, $previous),
+            'range' => ['days' => $days, 'from' => LocalTime::of($from)->format('Y-m-d'), 'to' => LocalTime::of($now)->format('Y-m-d')],
+            'generated_at' => LocalTime::of($now)->format(DATE_ATOM),
+            'kpis' => $this->kpis([$from, $now], $previous, $days),
             'series' => $this->series($from, $now),
             'attention' => $this->attention(),
             'traffic_shortage' => $this->selector->shortage(),
@@ -74,20 +76,25 @@ final class DashboardStats
     }
 
     /**
+     * Each figure of the period, of the one before, and its average a day over the period's `$days`: money to a whole
+     * Toman, what is counted to a tenth.
+     *
      * @param array{Carbon, Carbon} $period
      * @param array{Carbon, Carbon} $previous
      * @return array<string, mixed>
      */
-    private function kpis(array $period, array $previous): array
+    private function kpis(array $period, array $previous, int $days): array
     {
-        $revenue = self::compared(Payment::moneyIn(), 'paid_at', 'amount', $period, $previous);
-        $orders = self::compared(Order::query(), 'created_at', null, $period, $previous);
+        $counted = static fn(array $figure): array => ['value' => (int) $figure['value'], 'previous' => (int) $figure['previous'], 'average' => round((int) $figure['value'] / $days, 1)];
+        // What came in: a payment asked in another currency counts what it was worth (Payment::takings()).
+        $revenue = self::compared(Payment::moneyIn(), 'paid_at', new Expression(Payment::takings(Payment::query()->getQuery()->getGrammar(), 'payments')), $period, $previous);
+        $orders = self::compared(self::orders(), 'created_at', null, $period, $previous);
         $users = self::compared(User::query(), 'created_at', null, $period, $previous);
 
         return [
-            'revenue' => ['value' => self::money($revenue['value']), 'previous' => self::money($revenue['previous'])],
-            'orders' => ['value' => (int) $orders['value'], 'previous' => (int) $orders['previous']],
-            'new_users' => ['value' => (int) $users['value'], 'previous' => (int) $users['previous']],
+            'revenue' => ['value' => self::money($revenue['value']), 'previous' => self::money($revenue['previous']), 'average' => Money::normalize(Money::digits(bcdiv(self::money($revenue['value']), (string) $days, 2)))],
+            'orders' => $counted($orders),
+            'new_users' => $counted($users),
             // The services sold: a free test is no service of the shop's.
             'active_subscriptions' => Subscription::active()->where('is_test', false)->count(),
             'users_total' => User::query()->count(),
@@ -100,15 +107,16 @@ final class DashboardStats
      *
      * @template TModel of Model
      * @param Builder<TModel> $query
+     * @param Expression<string>|null $sum What each row adds (Payment::takings())
      * @param array{Carbon, Carbon} $period
      * @param array{Carbon, Carbon} $previous
      * @return array{value: mixed, previous: mixed}
      */
-    private static function compared(Builder $query, string $column, ?string $sum, array $period, array $previous): array
+    private static function compared(Builder $query, string $column, ?Expression $sum, array $period, array $previous): array
     {
         $grammar = $query->getQuery()->getGrammar();
         $at = $grammar->wrap($query->qualifyColumn($column));
-        $measure = $sum === null ? '1' : $grammar->wrap($query->qualifyColumn($sum));
+        $measure = $sum === null ? '1' : (string) $sum->getValue($grammar);
         $within = "COALESCE(SUM(CASE WHEN {$at} BETWEEN ? AND ? THEN {$measure} ELSE 0 END), 0)";
 
         $row = $query->toBase()
@@ -126,14 +134,17 @@ final class DashboardStats
      */
     private function series(Carbon $from, Carbon $to): array
     {
-        $between = [$from->copy()->utc(), $to->copy()->utc()];
-        $revenue = $this->perDay(Payment::moneyIn()->whereBetween('paid_at', $between), 'paid_at', 'SUM(amount)');
-        $orders = $this->perDay(Order::query()->whereBetween('created_at', $between), 'created_at', 'COUNT(*)');
-        $users = $this->perDay(User::query()->whereBetween('created_at', $between), 'created_at', 'COUNT(*)');
+        $between = [$from, $to];
+        $payments = Payment::moneyIn()->whereBetween('paid_at', $between);
+        $offsets = LocalTime::offsets($from, $to);
+        $revenue = $this->perDay($payments, 'paid_at', 'SUM(' . Payment::takings($payments->getQuery()->getGrammar(), 'payments') . ')', $offsets);
+        $orders = $this->perDay(self::orders()->whereBetween('created_at', $between), 'created_at', 'COUNT(*)', $offsets);
+        $users = $this->perDay(User::query()->whereBetween('created_at', $between), 'created_at', 'COUNT(*)', $offsets);
 
         $rows = [];
-        for ($day = $from->copy(); $day->lte($to); $day->addDay()) {
-            $key = $day->toDateString();
+        // By the calendar, not the clock: a day whose midnight daylight saving skips begins an hour late.
+        $last = LocalTime::of($to)->format('Y-m-d');
+        for ($day = Carbon::parse(LocalTime::of($from)->format('Y-m-d')); ($key = $day->toDateString()) <= $last; $day->addDay()) {
             $rows[] = [
                 'date' => $key,
                 'revenue' => self::money($revenue[$key] ?? 0),
@@ -146,18 +157,28 @@ final class DashboardStats
     }
 
     /**
+     * `$aggregate` by the shop's day (Y-m-d) of `$column`, a UTC moment shifted by the offset the zone had at it: with
+     * daylight saving, the rows before each change of the clock by the offset before it.
+     *
      * @template TModel of Model
      * @param Builder<TModel> $query
-     * @return array<string, mixed> `$aggregate` by the shop's day (Y-m-d)
+     * @param non-empty-list<array{from: int, offset: int}> $offsets LocalTime::offsets() of the range
+     * @return array<string, mixed>
      */
-    private function perDay(Builder $query, string $column, string $aggregate): array
+    private function perDay(Builder $query, string $column, string $aggregate, array $offsets): array
     {
-        // The shop's day of a UTC moment, shifted by the zone's offset now. With daylight saving a row from the hour around
-        // the change may land on the neighbouring day — acceptable for a chart.
-        $day = $this->database->driver()->localDate($query->getQuery()->getGrammar()->wrap($query->qualifyColumn($column)), LocalTime::offset());
+        $at = $query->getQuery()->getGrammar()->wrap($query->qualifyColumn($column));
+        $driver = $this->database->driver();
+        $day = $driver->localDate($at, array_shift($offsets)['offset']);
+        $changes = [];
+        foreach ($offsets as $change) {
+            $day = "CASE WHEN {$at} < ? THEN {$day} ELSE {$driver->localDate($at, $change['offset'])} END";
+            // The latest change is the outermost test: its moment is bound first.
+            array_unshift($changes, Carbon::createFromTimestampUTC($change['from']));
+        }
 
         $result = [];
-        foreach ($query->toBase()->selectRaw("{$day} AS day, {$aggregate} AS total")->groupBy('day')->get() as $row) {
+        foreach ($query->toBase()->selectRaw("{$day} AS day, {$aggregate} AS total", $changes)->groupBy('day')->get() as $row) {
             $result[(string) $row->day] = $row->total;
         }
 
@@ -201,7 +222,7 @@ final class DashboardStats
     /** @return list<array<string, mixed>> */
     private function recentOrders(): array
     {
-        return Order::query()
+        return self::orders()
             ->with(['user', 'plan'])
             ->latest('id')
             ->limit(self::RECENT_LIMIT)
@@ -234,6 +255,17 @@ final class DashboardStats
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * The orders the screen counts and lists: every one but a month of «پرداخت به ازای مصرف» charges (`usage`), which the
+     * rollup makes for each metered customer once a month — no order anyone placed.
+     *
+     * @return Builder<Order>
+     */
+    private static function orders(): Builder
+    {
+        return Order::query()->where('type', '!=', OrderType::Usage->value);
     }
 
     /** A database aggregate of amounts (a string, a number or null) as Money's decimal string. */

@@ -11,6 +11,7 @@ import type { GrantReach, ServerGrantRow, ServerGrantsResponse, ServerRow } from
 import { idLabel } from '@/lib/direction'
 import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 const grantsQuery = (serverId: number) => queryOptions({ queryKey: queryKeys.serverGrants(serverId), queryFn: () => api.get<ServerGrantsResponse>(`/servers/${serverId}/grants`) })
 
@@ -74,7 +75,7 @@ function Grants({ server }: { server: ServerRow }) {
         <GrantItem
           grant={grant}
           waiting={grant.waiting_reason ? [grant.waiting_reason] : []}
-          waitingNote="کار روی این سرور تا رفع این مشکل پنل منتظر می‌ماند؛ خودکار دوباره تلاش می‌شود."
+          waitingNote="تا این مشکل پنل رفع نشود، کار روی این سرور منتظر می‌ماند؛ خودکار دوباره امتحان می‌شود."
           failure={grant.last_failure}
           notes={[...(grant.mass_grant_id !== null ? [`بخشی از هدیه همگانی ${idLabel(grant.mass_grant_id)}`] : []), ...(grant.agents_only ? ['فقط سرویس‌های نماینده‌ها'] : [])]}
           onStop={stop}
@@ -110,11 +111,16 @@ interface GrantFormProps {
 }
 
 function GrantForm({ server, reach, onCancel, onStarted }: GrantFormProps) {
-  const { values, patch, error, formError, busy, dirty, submit, handleSubmit } = useForm(GRANT_TERMS)
+  const { values, patch, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm(GRANT_TERMS)
+  const requestKey = useRequestKey()
 
   const start = handleSubmit(async () => {
-    const result = await submit(() => api.post(`/servers/${server.id}/grants`, values))
-    if (result) onStarted(result.grant)
+    // Sent again after no answer, the same grant goes under the same key: it is given once.
+    const idempotencyKey = requestKey.keyFor(requestParts(values))
+    const result = await submit(() => api.post(`/servers/${server.id}/grants`, values, { idempotencyKey }))
+    if (!result) return
+    requestKey.done()
+    onStarted(result.grant)
   })
 
   return (
@@ -128,7 +134,7 @@ function GrantForm({ server, reach, onCancel, onStarted }: GrantFormProps) {
         reasonPlaceholder="مثلا: جبران قطعی سرور"
         traffic={server.capabilities.packages === true ? PACKAGE_TRAFFIC : undefined}
       />
-      <FormActions error={formError} onCancel={onCancel} submitLabel="افزودن به سرویس‌ها" busy={busy} disabled={reachOf(reach, values) === 0} icon={Gift} dirty={dirty} />
+      <FormActions error={formError} failure={failure} keyed onCancel={onCancel} submitLabel="افزودن به سرویس‌ها" busy={busy} disabled={reachOf(reach, values) === 0} icon={Gift} dirty={dirty} />
     </form>
   )
 }

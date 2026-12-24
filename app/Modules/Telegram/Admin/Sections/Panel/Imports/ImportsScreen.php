@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Imports;
 
+use App\Modules\Imports\Enums\ImportStage;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Panel\Access;
@@ -25,8 +26,9 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
  * its warnings and what never comes: ImportNotesScreen) and started on a yes; cancelled, asked first.
  *
  * Actions: `step`, `start` (asks), `go` (id: the choices saved as they stand, then started), `cancel` (asks),
- * `cancelled` (id). A yes names the import it was asked of: once another is under way — this one cancelled or ended
- * meanwhile, a new one begun in the panel — or it is past its review, it does nothing.
+ * `cancelled` (the mark of the import and whether it was writing). A yes names the import it was asked of: once another is
+ * under way — this one cancelled or ended meanwhile, a new one begun in the panel — or it is past its review, it does
+ * nothing.
  */
 final class ImportsScreen extends BaseScreen
 {
@@ -52,7 +54,7 @@ final class ImportsScreen extends BaseScreen
     public function show(Admin $admin, array $args): View
     {
         $page = $admin->api->get('/imports');
-        $current = is_array($page['current'] ?? null) ? $page['current'] : null;
+        $current = Json::object($page, 'current');
         $view = View::make(self::TITLE, ...PanelSettingsScreen::under());
         if ($current === null) {
             return $this->start($view, $page);
@@ -72,12 +74,13 @@ final class ImportsScreen extends BaseScreen
         $stale = match ($action) {
             'start' => $current !== null && ($current['phase'] ?? '') !== 'review',
             'go' => self::id($args) !== $id || ($current['phase'] ?? '') !== 'review',
-            'cancelled' => self::id($args) !== $id,
+            // What a cancel keeps and loses is told by whether it is writing: begun meanwhile, it is asked again.
+            'cancelled' => !Button::isAbout($args, $id, self::writes($current)),
             default => false,
         };
         if ($current === null || $stale) {
             if ($stale) {
-                $admin->notice('⚠️ ' . Vocabulary::OLD_BUTTON);
+                $admin->alert(Vocabulary::CHANGED_SINCE);
             }
 
             return $this->show($admin, []);
@@ -90,7 +93,7 @@ final class ImportsScreen extends BaseScreen
                     'انتقال شروع شود؟',
                     Button::to(Vocabulary::yes('شروع شود'), self::ID, 'go', $id),
                     Button::to(Vocabulary::CANCEL, self::ID),
-                    'داده‌های انتخاب‌شده در این فروشگاه نوشته می‌شود. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند و به مشتری‌ها پیامی فرستاده نمی‌شود. انتقال ممکن است چند دقیقه طول بکشد؛ تا تمام شود، «▶️ ادامه» را بزنید. اگر این فروشگاه از قبل مشتری یا سرویس دارد، اول از «💾 پشتیبان‌گیری» یک پشتیبان بگیرید تا در صورت نیاز به همین حالت برگردید.',
+                    'داده‌های انتخاب‌شده در این فروشگاه نوشته می‌شود. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند و به مشتری‌ها پیامی فرستاده نمی‌شود. انتقال ممکن است چند دقیقه طول بکشد؛ تا تمام شود، «▶️ ادامه» را بزنید. اگر این فروشگاه از قبل مشتری یا سرویس دارد، اول از «💾 پشتیبان‌گیری» یک پشتیبان بگیرید تا اگر لازم شد به همین حالت برگردید.',
                 );
             case 'go':
                 try {
@@ -107,20 +110,30 @@ final class ImportsScreen extends BaseScreen
             case 'cancel':
                 return $admin->confirm(
                     'انتقال لغو شود؟',
-                    Button::to(Vocabulary::yes('لغو شود'), self::ID, 'cancelled', $id),
+                    Button::to(Vocabulary::yes('لغو شود'), self::ID, 'cancelled')->about($id, self::writes($current)),
                     Button::to('▶️ ادامه انتقال', self::ID),
-                    (($current['phase'] ?? '') === 'importing' ? 'آنچه تا این لحظه منتقل شده در فروشگاه می‌ماند و بقیه منتقل نمی‌شود. ' : 'هنوز چیزی در فروشگاه نوشته نشده است. ')
+                    (self::writes($current) === 1 ? 'آنچه تا این لحظه منتقل شده در فروشگاه می‌ماند و بقیه منتقل نمی‌شود. ' : 'هنوز چیزی در فروشگاه نوشته نشده است. ')
                     . (($current['source'] ?? '') === 'database' ? 'داده‌هایی که از دیتابیس ربات قبلی خوانده شده پاک می‌شود' : 'فایل پشتیبان و داده‌هایی که از آن خوانده شده پاک می‌شود')
                     . '؛ هر وقت خواستید دوباره منتقل کنید، آنچه آمده دوباره نمی‌آید.',
                     danger: true,
                 );
             case 'cancelled':
-                $admin->api->delete("/imports/{$id}");
+                $admin->api->post("/imports/{$id}/cancel");
                 $admin->notice('✅ انتقال لغو شد.');
                 break;
         }
 
         return $this->show($admin, []);
+    }
+
+    /**
+     * Whether the import is writing into the shop now: 1, else 0.
+     *
+     * @param array<string, mixed>|null $import
+     */
+    private static function writes(?array $import): int
+    {
+        return ($import['phase'] ?? '') === 'importing' ? 1 : 0;
     }
 
     /**
@@ -164,13 +177,13 @@ final class ImportsScreen extends BaseScreen
         $view->line(Words::ABOUT)
             ->row(Button::to('➕ انتقال تازه', ImportStartScreen::ID)->primary())
             ->section('🗂 انتقال‌های قبلی');
-        $history = array_values(array_filter(Json::part($page, 'history'), is_array(...)));
+        $history = Json::rows($page, 'history');
         if ($history === []) {
             $view->line('<i>هنوز انتقالی انجام نشده است.</i>');
         }
         foreach ($history as $each) {
             $view->row(Button::to(
-                (string) (Words::PHASE[(string) ($each['phase'] ?? '')] ?? '') . ' ' . (string) ($each['migrator_label'] ?? '') . ' · ' . Fmt::plain(Fmt::date(is_string($each['finished_at'] ?? null) ? $each['finished_at'] : (is_string($each['updated_at'] ?? null) ? $each['updated_at'] : null))),
+                Words::phase((string) ($each['phase'] ?? '')) . ' ' . (string) ($each['migrator_label'] ?? '') . ' · ' . Fmt::plain(Fmt::date(is_string($each['finished_at'] ?? null) ? $each['finished_at'] : (is_string($each['updated_at'] ?? null) ? $each['updated_at'] : null))),
                 ImportReportScreen::ID,
                 'show',
                 (int) ($each['id'] ?? 0),
@@ -202,21 +215,19 @@ final class ImportsScreen extends BaseScreen
             $view->section('⏳ در حال انتقال')
                 ->line('داده‌های ' . $label . ' در فروشگاه نوشته می‌شود. روی پنل‌ها و ربات قبلی چیزی تغییر نمی‌کند و به مشتری‌ها پیامی فرستاده نمی‌شود.')
                 ->line();
-            $stage = (string) ($progress['stage'] ?? '');
-            $at = array_search($stage, array_keys(Words::STAGES), true);
-            $place = 0;
-            foreach (Words::STAGES as $key => $title) {
+            $stage = ImportStage::tryFrom((string) ($progress['stage'] ?? ''));
+            $at = array_search($stage, ImportStage::cases(), true);
+            foreach (ImportStage::cases() as $place => $each) {
                 $mark = match (true) {
                     $at === false, $place > $at => '◻️',
                     $place < $at => '✅',
                     default => '⏳',
                 };
-                $line = $mark . ' ' . ($key === $stage ? '<b>' . $title . '</b>' : $title);
-                if ($key === $stage) {
+                $line = $mark . ' ' . ($each === $stage ? '<b>' . $each->label() . '</b>' : $each->label());
+                if ($each === $stage) {
                     $line .= ' · ' . ($total === null ? Fmt::number($done) . ' مورد' : Fmt::number(min($done, $total)) . ' از ' . Fmt::number($total));
                 }
                 $view->line($line);
-                $place++;
             }
         }
         $view->note('هر بار که «▶️ ادامه» را بزنید، یک قدم (حدود ۱۵ ثانیه کار سرور) جلو می‌رود؛ تا تمام شود ادامه دهید. اگر رها کنید، با برگشتن به همین‌جا از همان‌جایی که مانده ادامه پیدا می‌کند.');

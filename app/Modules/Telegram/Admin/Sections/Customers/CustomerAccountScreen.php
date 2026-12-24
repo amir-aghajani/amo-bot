@@ -93,7 +93,7 @@ final class CustomerAccountScreen extends BaseScreen
         $user = Customer::row($detail);
         $id = Customer::int($user, 'id');
         $account = Json::part($detail, 'account');
-        $email = Customer::text($account, 'email');
+        $email = Json::text($account, 'email');
         $twoFactor = Json::on($account, 'two_factor');
         $sessions = Customer::int($account, 'sessions');
 
@@ -117,7 +117,7 @@ final class CustomerAccountScreen extends BaseScreen
                     Fmt::code('#' . Customer::int($merge, 'merged_user_id')),
                     $telegram !== null ? 'تلگرام ' . Fmt::code((string) $telegram) : null,
                     Json::on($merged, 'google') ? 'گوگل' : null,
-                    Fmt::date(Customer::text($merge, 'created_at')),
+                    Fmt::date(Json::text($merge, 'created_at')),
                 ])));
             }
         }

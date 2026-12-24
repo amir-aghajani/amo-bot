@@ -15,9 +15,8 @@ import { AgencyCard, GroupsCard, ReferralCard, WalletCard } from '@/components/c
 import { ServicesCard } from '@/components/customer/services-card'
 import { TicketsCard } from '@/components/customer/tickets-card'
 import { WebsiteAccountCard } from '@/components/customer/website-account-card'
-import { ErrorState } from '@/components/error-state'
 import { NotFoundPage } from '@/components/not-found'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { StatusBadge } from '@/components/status-badge'
 import { shopServerChoices, type ServerChoices } from '@/components/subscriptions/server-choices'
@@ -49,8 +48,8 @@ export interface CustomerPageProps {
  * One customer (`/users/:id`, both panels), where support answers them from: identity, account actions, a message sent
  * them through the shop's bot (MessageDialog) and an order made for them by hand (ManualOrderDialog), their latest
  * services, payments, orders and tickets, wallet, referral facts, personal discount, payment methods (each one's rule
- * for them), phone rule (excused or not), groups, website account and agency. The page is keyed on the customer, so nothing of one (a draft, an open dialog) is left on
- * another.
+ * for them), phone rule (excused or not), groups, website account and agency. The page is keyed on the customer, so
+ * nothing of one (a draft, an open dialog) is left on another.
  */
 export function CustomerPage(props: CustomerPageProps) {
   const id = Number(useParams().id)
@@ -92,7 +91,7 @@ function CustomerView({ id, servers = shopServerChoices, serverPage, traffic, ag
     )
   }
 
-  const failure = failed.error && <ErrorState what="مشتری" error={failed.error} onRetry={() => void detail.refetch()} retrying={failed.retrying} />
+  const failure = <ReadFailure what="مشتری" failure={failed} />
 
   if (!detail.data) {
     return (

@@ -14,11 +14,15 @@ use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
+use App\Modules\Providers\Support\MarzbanFamily;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
+use App\Modules\Providers\Support\UserPages;
 
 /**
  * ProviderInterface for Rebecca panels (1.0 and later, the Go panel with API keys), on RebeccaClient — the client of one
@@ -55,11 +59,11 @@ final class RebeccaProvider implements ProviderInterface
      * What a subscription link's identifier looks like: its signed token (base64url, its signature after it), or the
      * user's 32-hex credential key — at least 15 characters: the panel reads nothing shorter.
      */
-    private const TOKEN = '/^[A-Za-z0-9_-]+$/';
+    private const TOKEN = '/^[A-Za-z0-9_-]+\z/';
     private const TOKEN_MIN = 15;
 
     /** A VLESS or VMess config's id: the user's credential key written as a UUID (dashes optional). */
-    private const UUID = '/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/';
+    private const UUID = '/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}\z/';
 
     /** The most parts of a link shown to the panel's subscription route at one try: each is a request. */
     private const TOKENS_MAX = 4;
@@ -75,10 +79,10 @@ final class RebeccaProvider implements ProviderInterface
         private readonly PanelConnection $connection,
     ) {}
 
-    /** One user read: proves the key (any admin of the panel may read users of its own). */
+    /** One user read: proves the key (any admin of the panel may read users of its own). An answer without the list is no Rebecca's. */
     public function testConnection(): void
     {
-        $this->client->get('/api/users', ['limit' => 1]);
+        PanelHttp::rows($this->client->get('/api/users', ['limit' => 1]), 'users');
     }
 
     /** The panel host's vitals and its Xray core, as its dashboard shows them. */
@@ -114,7 +118,7 @@ final class RebeccaProvider implements ProviderInterface
             remark: Raw::string($service, 'name'),
             enabled: Raw::int($service, 'host_count') > 0 && !Raw::bool($service, 'broken'),
             clientCount: Raw::int($service, 'user_count'),
-        ), Raw::objectsOf($this->client->get('/api/v2/services', ['limit' => 'null'])['services'] ?? null));
+        ), PanelHttp::rows($this->client->get('/api/v2/services', ['limit' => 'null']), 'services'));
     }
 
     /** Rebecca has no switch for its subscription route: every user it answers about carries a link. */
@@ -141,35 +145,12 @@ final class RebeccaProvider implements ProviderInterface
             'ip_limit' => $spec->ipLimit,
         ] + self::term($spec->expiry) + self::note($spec)), $spec->name);
         if (!$spec->enabled) {
-            $user = $this->switchedOff($spec->name);
+            // Its term is kept as it was made: a duration still waiting stays on it, for setClientEnabled().
+            $path = self::USER . rawurlencode($spec->name);
+            $user = MarzbanFamily::switchedOff(fn(): array => $this->answered($this->client->put($path, ['status' => 'disabled']), $spec->name), fn() => $this->client->delete($path));
         }
 
         return $this->clientOf($user, online: null);
-    }
-
-    /**
-     * A user just made, switched off — Rebecca makes a user active or on hold only —, its term kept as it was made (a
-     * duration still waiting stays on it, for setClientEnabled() to put back on hold). One the panel will not switch off
-     * is taken back: nothing was made. One it will not take back either is there switched on, a failure after the write
-     * (ProviderException::afterWrite()).
-     *
-     * @return array<string, mixed> The user as the panel has it then
-     * @throws ProviderException
-     */
-    private function switchedOff(string $name): array
-    {
-        $path = self::USER . rawurlencode($name);
-        try {
-            return $this->answered($this->client->put($path, ['status' => 'disabled']), $name);
-        } catch (ProviderException $e) {
-            try {
-                $this->client->delete($path);
-            } catch (ProviderException) {
-                throw $e->afterWrite();
-            }
-
-            throw $e;
-        }
     }
 
     /**
@@ -180,7 +161,7 @@ final class RebeccaProvider implements ProviderInterface
     public function updateClient(ClientSpec $spec): ClientInfo
     {
         $path = self::USER . rawurlencode($spec->name);
-        $hadDeadline = self::deadline(ProviderException::readBefore(fn(): array => $this->client->get($path))) !== null;
+        $hadDeadline = self::deadline(ProviderException::readBefore(fn(): array => $this->user($spec->name))) !== null;
         $user = $this->client->put($path, [
             'data_limit' => $spec->totalBytes,
             'data_limit_reset_strategy' => 'no_reset',
@@ -198,22 +179,23 @@ final class RebeccaProvider implements ProviderInterface
 
     /**
      * The user read, then switched — once it is not as asked already. Switched on, one whose term never started goes back
-     * on hold with it (waitingTerm()), sent explicitly: plain "active" would leave it with no end at all. Any other goes
-     * active with its own limit and deadline sent back (those it has: a 0 asks the admin's leave for an unlimited one), so
-     * the panel finds it limited or expired at once, not at its next review.
+     * on hold with it, sent explicitly: plain "active" would leave it with no end at all. Any other goes active with its
+     * own limit and deadline sent back (those it has: a 0 asks the admin's leave for an unlimited one), so the panel finds
+     * it limited or expired at once, not at its next review.
      */
     public function setClientEnabled(string $name, bool $enabled): void
     {
         $path = self::USER . rawurlencode($name);
-        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $user = ProviderException::readBefore(fn(): array => $this->user($name));
         $off = Raw::string($user, 'status') === 'disabled';
         if ($off === !$enabled) {
             return;
         }
 
-        $pending = self::waitingTerm($user);
         $limit = Raw::int($user, 'data_limit');
         $deadline = self::deadline($user);
+        // Rebecca clears a duration as its term starts, and an update of the shop with a deadline: one left still waits.
+        $pending = MarzbanFamily::waitingTerm($user, $deadline);
         $this->client->put($path, match (true) {
             !$enabled => ['status' => 'disabled'],
             $pending !== null => ['status' => 'on_hold', 'on_hold_expire_duration' => $pending],
@@ -231,12 +213,12 @@ final class RebeccaProvider implements ProviderInterface
     public function findClient(string $name, bool $presence = false): ?ClientInfo
     {
         try {
-            $user = $this->client->get(self::USER . rawurlencode($name));
+            $user = $this->user($name);
         } catch (NotFoundException) {
             return null;
         }
 
-        return $this->clientOf($user, online: $presence ? $this->online(Raw::string($user, 'username', $name)) : null);
+        return $this->clientOf($user, online: $presence ? $this->online(Raw::string($user, 'username')) : null);
     }
 
     /**
@@ -270,18 +252,9 @@ final class RebeccaProvider implements ProviderInterface
      */
     public function findClientByLink(ClientLink $link): ?ClientInfo
     {
-        $identifiers = self::identifiers($link);
-        $path = $identifiers === [] ? null : $this->subscriptionPath();
-        if ($path !== null) {
-            foreach ($identifiers as $identifier) {
-                $name = $this->owner($path, $identifier);
-                if ($name !== '') {
-                    return $this->findClient($name);
-                }
-            }
-        }
+        $name = SubscriptionPath::ownerOf(self::identifiers($link), $this->subscriptionPath(...), $this->owner(...));
 
-        return null;
+        return $name === '' ? null : $this->findClient($name);
     }
 
     /** Usage set to zero; Rebecca puts a user it had limited for its traffic back to active, and leaves any other as it was. */
@@ -299,7 +272,7 @@ final class RebeccaProvider implements ProviderInterface
      */
     public function configsOf(string $name): array
     {
-        return ConfigLinks::clean(Raw::stringsOf($this->client->get(self::USER . rawurlencode($name))['links'] ?? null));
+        return ConfigLinks::clean(PanelHttp::strings($this->user($name), 'links'));
     }
 
     /** Whether the admin of the key sees every user (GET /api/admin: its role), asked once for the client's life. */
@@ -315,14 +288,30 @@ final class RebeccaProvider implements ProviderInterface
      */
     private function online(string $name): bool
     {
-        $online = Raw::stringsOf($this->client->get('/api/users/onlines', ['usernames' => $name]));
+        $online = $this->client->get('/api/users/onlines', ['usernames' => $name]);
+        if (!array_is_list($online)) {
+            throw new UnexpectedResponseException(200, 'an answer without its list of the users online');
+        }
 
-        return in_array(strtolower($name), array_map(strtolower(...), $online), true);
+        return in_array(strtolower($name), array_map(strtolower(...), Raw::stringsOf($online)), true);
+    }
+
+    /**
+     * The user `$name`, read by its username.
+     *
+     * @return array<string, mixed>
+     * @throws NotFoundException when the panel has none
+     * @throws ProviderException
+     */
+    private function user(string $name): array
+    {
+        return MarzbanFamily::held($this->client->get(self::USER . rawurlencode($name)), $name);
     }
 
     /**
      * A user as a mutation answers it. Rebecca answers the user's detail; when it could not build that after a write that
-     * went through, it says so (`detail`) and the user is read again — a failure then is one after the write.
+     * went through, it says so (`detail`) and the user is read again. A failure then, or an answer without the user, is
+     * one after the write.
      *
      * @param array<mixed> $answer
      * @return array<string, mixed>
@@ -330,42 +319,23 @@ final class RebeccaProvider implements ProviderInterface
      */
     private function answered(array $answer, string $name): array
     {
-        if (!isset($answer['detail'])) {
-            return $answer;
-        }
-
         try {
-            return $this->client->get(self::USER . rawurlencode($name));
+            return isset($answer['detail']) ? $this->user($name) : MarzbanFamily::held($answer, $name);
         } catch (ProviderException $e) {
             throw $e->afterWrite();
         }
     }
 
     /**
-     * Every user, page by page, ordered by the unique username so a page boundary never shifts on a stable panel, until a
-     * short page or the total the answer reports. A panel past MAX_PAGES — or one that never stops answering full pages —
-     * is not listed at once: the sync then asks for each service on its own.
+     * Every user, page by page (UserPages), ordered by the unique username so a page boundary never shifts on a stable
+     * panel.
      *
      * @return \Generator<int, array<string, mixed>>
      * @throws UnsupportedOperationException past MAX_PAGES
      */
     private function users(): \Generator
     {
-        $names = [];
-        for ($page = 0; $page < self::MAX_PAGES; $page++) {
-            $answer = $this->client->get('/api/users', ['offset' => $page * self::PAGE_SIZE, 'limit' => self::PAGE_SIZE, 'sort' => 'username']);
-            $users = Raw::objectsOf($answer['users'] ?? null);
-            foreach ($users as $user) {
-                $names[strtolower(Raw::string($user, 'username'))] = true;
-
-                yield $user;
-            }
-            if (count($users) < self::PAGE_SIZE || count($names) >= Raw::int($answer, 'total', PHP_INT_MAX)) {
-                return;
-            }
-        }
-
-        throw new UnsupportedOperationException(sprintf('The Rebecca panel lists more than %d users; its clients are read one by one.', self::MAX_PAGES * self::PAGE_SIZE));
+        return UserPages::each('Rebecca', self::PAGE_SIZE, self::MAX_PAGES, fn(int $offset, int $size): array => $this->client->get('/api/users', ['offset' => $offset, 'limit' => $size, 'sort' => 'username']));
     }
 
     /**
@@ -375,7 +345,7 @@ final class RebeccaProvider implements ProviderInterface
      */
     private function subscriptionPath(): ?string
     {
-        $user = Raw::objectsOf($this->client->get('/api/users', ['offset' => 0, 'limit' => 1])['users'] ?? null)[0] ?? [];
+        $user = PanelHttp::rows($this->client->get('/api/users', ['offset' => 0, 'limit' => 1]), 'users')[0] ?? [];
         $links = Raw::array($user, 'subscription_urls');
         $link = is_string($links['token'] ?? null) ? $links['token'] : Raw::string($user, 'subscription_url');
         $name = Raw::string($user, 'username');
@@ -450,46 +420,19 @@ final class RebeccaProvider implements ProviderInterface
     }
 
     /**
-     * A user as the contract's client. Rebecca counts one total, reported as download (the shop adds the two). Its device
-     * limit is said by a user's own read, never by the list (null then).
+     * A user as the contract's client. Its device limit is said by a user's own read, never by the list (null then).
      *
      * @param array<string, mixed> $user
      */
     private function clientOf(array $user, ?bool $online): ClientInfo
     {
-        $pending = self::waitingTerm($user);
-        $deadline = self::deadline($user);
-
-        return new ClientInfo(
-            name: Raw::string($user, 'username'),
-            enabled: Raw::string($user, 'status') !== 'disabled',
-            downloadBytes: Raw::int($user, 'used_traffic'),
-            totalBytes: Raw::int($user, 'data_limit'),
-            expiry: match (true) {
-                $pending !== null => Expiry::afterFirstUse($pending),
-                $deadline !== null => Expiry::at($deadline),
-                default => Expiry::never(),
-            },
-            subscriptionUrl: $this->connection->subscriptionLink(Raw::string($user, 'subscription_url')),
-            online: $online,
-            lastOnlineAt: Raw::moment($user['online_at'] ?? null),
+        return MarzbanFamily::client(
+            $this->connection,
+            $user,
+            self::deadline($user),
+            $online,
             ipLimit: array_key_exists('ip_limit', $user) ? max(0, Raw::int($user, 'ip_limit')) : null,
         );
-    }
-
-    /**
-     * The term still waiting for the user's first connection, in seconds: on hold, or switched off before its clock
-     * started (switched on, it goes back on hold); null otherwise. Rebecca clears the duration when the term starts, and
-     * an update of the shop clears it with a deadline, so one left on a switched-off user without a deadline still waits.
-     *
-     * @param array<string, mixed> $user
-     */
-    private static function waitingTerm(array $user): ?int
-    {
-        $seconds = Raw::int($user, 'on_hold_expire_duration');
-        $waits = $seconds > 0 && self::deadline($user) === null && in_array(Raw::string($user, 'status'), ['on_hold', 'disabled'], true);
-
-        return $waits ? $seconds : null;
     }
 
     /**

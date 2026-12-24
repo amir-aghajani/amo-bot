@@ -6,6 +6,7 @@ namespace Tests\Unit\Providers\Hiddify;
 
 use App\Modules\Providers\Drivers\Hiddify\HiddifyApiException;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyClient;
+use App\Modules\Providers\Drivers\Hiddify\HiddifyKeys;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyProvider;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
@@ -20,7 +21,6 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\PumpStream;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
@@ -28,7 +28,9 @@ use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The generic ProviderInterface on Hiddify Manager: a client made under a fresh random UUID every time, and only while no
@@ -38,6 +40,8 @@ use Tests\Support\FakePanel;
  */
 final class HiddifyProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://hd.example/Ad7Pq2Lm9Xc';
     private const API = '/Ad7Pq2Lm9Xc/api/v2/admin';
     private const INFO = '/Ad7Pq2Lm9Xc/api/v2/panel/info/';
@@ -50,7 +54,7 @@ final class HiddifyProviderTest extends TestCase
     private const OTHER = 'c2d1f4a5-1234-4abc-8def-0123456789ab';
     private const PREFIX = 'https://sub.example.com/Us3rP4th';
     /** A random UUID, as Hiddify mints them too: version 4. */
-    private const UUID4 = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/';
+    private const UUID4 = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/';
 
     private FakePanel $panel;
 
@@ -270,7 +274,7 @@ final class HiddifyProviderTest extends TestCase
     public function testACreateThatGotNoAnswerIsFoundAtItsUuid(): void
     {
         $provider = $this->provider([self::none()], prefix: self::PREFIX);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'x')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panel->raw($this->echoed());
 
         $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('amir_1')));
@@ -294,7 +298,7 @@ final class HiddifyProviderTest extends TestCase
     {
         $missing = static fn(): Response => self::json(['detail' => [], 'message' => 'User not found'], 404);
         $provider = $this->provider([self::none()], prefix: self::PREFIX);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'x')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panel->raw($missing(), $missing());
 
         self::failure(static fn() => $provider->createClient([], new ClientSpec('amir_1')));
@@ -302,7 +306,7 @@ final class HiddifyProviderTest extends TestCase
         self::assertSame(['GET ' . self::API . '/user/', 'POST ' . self::API . '/user/', 'GET ' . self::API . '/user/' . $this->minted(1) . '/'], $this->panel->calls(), 'no list read');
 
         $provider = $this->provider([self::none()], prefix: self::PREFIX);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'x')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panel->raw($missing());
         self::failure(static fn() => $provider->createClient([], new ClientSpec('amir_1')));
         self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->deleteClient('amir_1')));
@@ -315,11 +319,11 @@ final class HiddifyProviderTest extends TestCase
      */
     public function testAFailedReadBeforeTheCreateSentNothing(): void
     {
-        $timeout = static fn(): ConnectException => new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x'));
+        $timeout = PanelFailures::curl(PanelFailures::TIMEOUT);
         $cases = [
-            'the list timed out' => [$timeout(), self::PREFIX, ['GET ' . self::API . '/user/']],
+            'the list timed out' => [$timeout, self::PREFIX, ['GET ' . self::API . '/user/']],
             'the list a proxy\'s page' => [new Response(502, ['Content-Type' => 'text/html'], '<html><body><h1>502 Bad Gateway</h1></body></html>'), self::PREFIX, ['GET ' . self::API . '/user/']],
-            'the user path timed out' => [$timeout(), null, ['GET ' . self::INFO]],
+            'the user path timed out' => [$timeout, null, ['GET ' . self::INFO]],
         ];
         foreach ($cases as $case => [$late, $prefix, $calls]) {
             $provider = $this->provider([], prefix: $prefix);
@@ -331,6 +335,89 @@ final class HiddifyProviderTest extends TestCase
             self::assertTrue($failure->unavailable(), "{$case}: the server backs off");
             self::assertSame($calls, $this->panel->calls(), "{$case}: nothing sent");
         }
+    }
+
+    /** Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => static fn(HiddifyProvider $p) => $p->createClient([], new ClientSpec('amir_1')),
+            'update' => static fn(HiddifyProvider $p) => $p->updateClient(new ClientSpec('amir_1')),
+            'switch' => static fn(HiddifyProvider $p) => $p->setClientEnabled('amir_1', false),
+            'delete' => static fn(HiddifyProvider $p) => $p->deleteClient('amir_1'),
+            'reset' => static fn(HiddifyProvider $p) => $p->resetClientTraffic('amir_1'),
+        ] + (HiddifyKeys::available() ? ['rotate' => static fn(HiddifyProvider $p) => $p->rotateClientCredentials('amir_1')] : []);
+        foreach ($writes as $write => $call) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider([$write === 'create' ? self::none() : self::listOf($this->user())], prefix: self::PREFIX);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider))->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(2, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such client", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $reads = [
+            'a client' => static fn(HiddifyProvider $p) => $p->findClient('amir_1'),
+            'every client' => static fn(HiddifyProvider $p) => $p->listClients(),
+            'a link\'s' => static fn(HiddifyProvider $p) => $p->findClientByLink(self::link('vless://' . self::MINE . '@hd.example:443')),
+            'the configs' => static fn(HiddifyProvider $p) => $p->configsOf('amir_1'),
+        ];
+        foreach ($reads as $read => $call) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider([], prefix: self::PREFIX);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider)), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** Hiddify answers a list of no users with a 404: a success without one user's UUID in it is another product's, or another shape. */
+    public function testAnAnswerThatIsNoListOfUsersIsNoClientMissing(): void
+    {
+        foreach (['an empty object' => '{}', 'a list of something else' => '[{"id":1,"title":"hello"}]', 'a list of words' => '["hello"]'] as $case => $body) {
+            foreach (['a client' => static fn(HiddifyProvider $p) => $p->findClient('amir_1'), 'every client' => static fn(HiddifyProvider $p) => $p->listClients()] as $read => $call) {
+                $provider = $this->provider([new Response(200, ['Content-Type' => 'application/json'], $body)], prefix: self::PREFIX);
+                self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $call($provider)), "{$read}: {$case}");
+            }
+        }
+
+        self::assertNull($this->provider([self::listOf($this->user(['name' => 'sara_2']))], prefix: self::PREFIX)->findClient('amir_1'), 'a list of users without this one');
+        self::assertNull($this->provider([self::listOf()], prefix: self::PREFIX)->findClient('amir_1'), 'an empty list');
+        self::assertNull($this->provider([self::none()], prefix: self::PREFIX)->findClient('amir_1'), 'Hiddify\'s own word for none');
+    }
+
+    /** GiB on the wire, bytes in the shop; none is Hiddify's cap, never 0 — which stops a user at once. */
+    public function testAQuotaIsItsExactGibibytesAtItsEdgesAndNoneIsHiddifysCap(): void
+    {
+        foreach ([
+            'one byte, a service used up' => [1, 1 / self::GIB, 1],
+            'half a gigabyte' => [(int) (0.5 * self::GIB), 0.5, (int) (0.5 * self::GIB)],
+            'a gigabyte and a byte' => [self::GIB + 1, (self::GIB + 1) / self::GIB, self::GIB + 1],
+            'the largest below the cap' => [999_999 * self::GIB, 999_999, 999_999 * self::GIB],
+            'the cap' => [1_000_000 * self::GIB, 1_000_000, 0],
+            'none' => [0, 1_000_000, 0],
+        ] as $case => [$bytes, $sent, $read]) {
+            $provider = $this->provider([self::listOf($this->user()), self::json($this->user(['usage_limit_GB' => $sent]))], prefix: self::PREFIX);
+
+            $client = $provider->updateClient(new ClientSpec('amir_1', $bytes));
+
+            self::assertSame($sent, $this->panel->params(1)['usage_limit_GB'], $case);
+            self::assertSame($read, $client->totalBytes, "{$case}: read back");
+        }
+    }
+
+    public function testAClientWantedSwitchedOffIsMadeSwitchedOff(): void
+    {
+        $provider = $this->provider([self::none(), $this->echoed(['enable' => false])], prefix: self::PREFIX);
+
+        self::assertFalse($provider->createClient([], new ClientSpec('amir_1', enabled: false))->enabled);
+        self::assertFalse($this->panel->params(1)['enable'], 'in the one POST: never on, not for a moment');
     }
 
     public function testAnyOtherRefusalOfACreateIsNotRetried(): void
@@ -541,6 +628,13 @@ final class HiddifyProviderTest extends TestCase
         self::assertSame([null, null], [$ahead->online, $ahead->lastOnlineAt], 'hours ahead: the panel\'s clock is in another zone than the server says');
 
         self::assertNull($provider->findClient('amir_1')?->online, 'not asked');
+
+        // The edges: two minutes ago, and a minute ahead (a clock a little off).
+        foreach (['13:28:00' => true, '13:27:59' => false, '13:31:00' => true, '13:31:01' => null] as $time => $online) {
+            $client = $this->provider([self::listOf($at("2026-12-03 {$time}"))], prefix: self::PREFIX)->findClient('amir_1', presence: true);
+            self::assertNotNull($client);
+            self::assertSame($online, $client->online, $time);
+        }
     }
 
     public function testListClientsIsOneReadOneClientANameTheOldest(): void
@@ -673,6 +767,23 @@ final class HiddifyProviderTest extends TestCase
         self::assertSame('PATCH ' . self::API . '/user/' . $patch['uuid'] . '/', $this->panel->calls()[2]);
     }
 
+    /** A new link whose answer never came: the client is found at the UUID it has, the new one or the one before. */
+    #[RequiresPhpExtension('sodium')]
+    public function testANewLinkThatGotNoAnswerLeavesTheClientFoundAtTheUuidItHas(): void
+    {
+        [$timeout] = PanelFailures::all()['timed out once sent'];
+        foreach (['taken' => self::OTHER, 'not taken' => self::MINE] as $case => $uuid) {
+            $provider = $this->provider([self::listOf($this->user())], prefix: self::PREFIX);
+            PanelFailures::queue($this->panel, $timeout);
+            self::assertTrue(self::failure(static fn() => $provider->rotateClientCredentials('amir_1'))->mayHaveBeenDone(), $case);
+
+            $now = $this->user(['uuid' => $uuid]);
+            $this->panel->raw(...($case === 'taken' ? [self::json(['detail' => [], 'message' => 'User not found'], 404), self::listOf($now)] : [self::json($now)]));
+
+            self::assertSame(self::PREFIX . "/{$uuid}/", $provider->findClient('amir_1')?->subscriptionUrl, $case);
+        }
+    }
+
     #[RequiresPhpExtension('sodium')]
     public function testNoNewLinkWhileTheShopKnowsNoneOfThePanels(): void
     {
@@ -788,7 +899,7 @@ final class HiddifyProviderTest extends TestCase
     public function testATimeoutWhereTheLinksStartLeavesTheServerAloneWithWhatToCheck(): void
     {
         $provider = $this->provider([self::listOf($this->user())], prefix: self::PREFIX);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $failure = self::failure(static fn() => $provider->configsOf('amir_1'));
 
         self::assertInstanceOf(ConnectionException::class, $failure);
@@ -808,9 +919,9 @@ final class HiddifyProviderTest extends TestCase
             'the UUID unknown there' => [self::json(['msg' => 'Unauthorized'], 401), 'به همین پنل نمی‌رسد'],
             'the decoy site' => [new Response(200, ['Content-Type' => 'text/html'], '<html><body><h1>Welcome to our blog</h1></body></html>'), 'به همین پنل نمی‌رسد'],
             'no user path' => [self::json(['msg' => 'invalid request'], 400), 'به همین پنل نمی‌رسد'],
-            'nothing taking the connection' => [new ConnectException('cURL error 7: Failed to connect to sub.example.com port 443 after 4 ms: Connection refused', new Request('GET', 'x')), 'به همین پنل نمی‌رسد'],
+            'nothing taking the connection' => [PanelFailures::curl('cURL error 7: Failed to connect to sub.example.com port 443 after 4 ms: Connection refused'), 'به همین پنل نمی‌رسد'],
             'a proxy\'s error page' => [new Response(502, ['Content-Type' => 'text/html'], '<html><body><h1>502 Bad Gateway</h1></body></html>'), 'به همین پنل نمی‌رسد'],
-            'a redirect' => [new Response(301, ['Location' => 'https://sub.example.com/Us3rP4th/api/v2/user/all-configs/']), "\u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}"],
+            'a redirect' => [new Response(301, ['Location' => 'https://sub.example.com/Us3rP4th/api/v2/user/all-configs/']), "\u{2068}https\u{2069} به جای \u{2068}http\u{2069}"],
         ];
         foreach ($answers as $case => [$answer, $hint]) {
             $provider = $this->provider([self::listOf($this->user())], prefix: self::PREFIX);
@@ -844,7 +955,7 @@ final class HiddifyProviderTest extends TestCase
             $body = json_decode((string) $request->getBody(), true);
             $uuid = is_array($body) && is_string($body['uuid'] ?? null)
                 ? $body['uuid']
-                : (preg_match('#/user/([0-9a-f-]{36})/$#', $request->getUri()->getPath(), $match) === 1 ? $match[1] : self::MINE);
+                : (preg_match('#/user/([0-9a-f-]{36})/\z#', $request->getUri()->getPath(), $match) === 1 ? $match[1] : self::MINE);
 
             return (string) json_encode($this->user(['uuid' => $uuid] + $overrides));
         }));
@@ -927,17 +1038,5 @@ final class HiddifyProviderTest extends TestCase
     private static function link(string $text): ClientLink
     {
         return ClientLink::find($text) ?? self::fail("No link in: {$text}");
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

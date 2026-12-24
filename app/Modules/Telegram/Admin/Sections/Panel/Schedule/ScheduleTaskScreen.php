@@ -142,7 +142,7 @@ final class ScheduleTaskScreen extends BaseScreen
         $prompt = (new Prompt($start['label'], self::ID, 'es', [$index], Fmt::e($start['hint']), Button::to(Words::CANCEL, self::ID, 'show', $index)))
             ->current(Fmt::digits($start['value']))
             ->example('۰۰:۰۳')
-            ->limits('از ۰۰:۰۰ تا ۲۳:۵۹، به وقت منطقه زمانی فروشگاه');
+            ->limits('از ۰۰:۰۰ تا ۲۳:۵۹، به وقت فروشگاه');
         if ($start['value'] !== $start['default']) {
             $prompt->resettable(self::ID, 'ds', $index);
         }

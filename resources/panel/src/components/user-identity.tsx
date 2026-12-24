@@ -134,7 +134,7 @@ export function UserIdentity({ user, avatar = false, status, badge, to, classNam
     <div className={cn('flex min-w-0 items-center gap-2.5', className)}>
       {avatar && <InitialsMark name={user.name ?? user.username ?? user.email ?? ''} />}
       <div className="grid max-w-64 min-w-24 gap-0 sm:min-w-32">
-        <div className="flex min-w-0 items-center gap-1.5 leading-[1.375rem]">
+        <div className="flex min-w-0 items-center gap-1.5 leading-5.5">
           {to ? (
             <Link to={to} className="flex min-w-0 rounded-sm underline-offset-4 outline-none hover:underline focus-visible:focus-ring">
               {name}

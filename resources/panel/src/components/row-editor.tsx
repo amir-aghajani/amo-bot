@@ -20,6 +20,8 @@ type Editor<Row> = ReturnType<typeof useEditor<Row>>
 
 interface EditorModalProps<Row extends { id: number }> {
   editor: Editor<Row>
+  /** The list's rows now, for a form that follows its row (useRowForm); one no longer among them stays as it was opened. */
+  rows?: readonly Row[]
   /** «افزودن پلن» for a new row, «ویرایش «X»» for one that exists. */
   title: (row: Row | null) => string
   description?: (row: Row | null) => ReactNode
@@ -31,12 +33,14 @@ interface EditorModalProps<Row extends { id: number }> {
 }
 
 /** A list page's create/edit form in its dialog — a new row's with nothing saved to go back to (`Creating`): no revert. */
-export function EditorModal<Row extends { id: number }>({ editor, title, description, size = 'sm', tall, children }: EditorModalProps<Row>) {
+export function EditorModal<Row extends { id: number }>({ editor, rows, title, description, size = 'sm', tall, children }: EditorModalProps<Row>) {
+  const row = rows?.find((current) => current.id === editor.row?.id) ?? editor.row
+
   return (
-    <Modal open={editor.open} onClose={editor.close} size={size} tall={tall} title={title(editor.row)} description={description?.(editor.row)}>
+    <Modal open={editor.open} onClose={editor.close} size={size} tall={tall} title={title(row)} description={description?.(row)}>
       {editor.open && (
-        <Creating key={editor.row?.id ?? 'new'} value={editor.row === null}>
-          {children(editor.row)}
+        <Creating key={row?.id ?? 'new'} value={row === null}>
+          {children(row)}
         </Creating>
       )}
     </Modal>

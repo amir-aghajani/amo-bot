@@ -7,12 +7,12 @@ namespace Tests\Feature;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Backups\Tasks\SendBackupsTask;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Rates\Tasks\UpdateRatesTask;
 use App\Modules\Settings\Models\Setting;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Services\AutoRenewal;
 use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
-use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 
@@ -28,13 +28,6 @@ final class AdminScheduleApiTest extends HttpTestCase
         parent::setUp();
 
         $this->loginAsAdmin();
-    }
-
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
     }
 
     public function testEveryScheduledTaskIsListedInTheRunsOrderWithItsWordsAndFields(): void
@@ -109,7 +102,6 @@ final class AdminScheduleApiTest extends HttpTestCase
 
     public function testTheNextRunIsOnTheShopsClockAndAStartTypedWithACommaIsRead(): void
     {
-        LocalTime::use('Asia/Tehran');
         Carbon::setTestNow(Carbon::parse('2026-11-26 12:00:00', 'UTC'));
         $this->service(Scheduler::class)->run(force: true);
 
@@ -142,11 +134,26 @@ final class AdminScheduleApiTest extends HttpTestCase
         self::assertSame(422, $this->unchecked()->putJson('/api/admin/schedule', $missing)->getStatusCode(), 'saved whole: a field left out is refused');
     }
 
+    public function testTheRatesAreReadAtLeastTwiceInTheirMaxAgeEveryRefusalAtOnce(): void
+    {
+        $response = $this->putJson('/api/admin/schedule', ['update_rates_minutes' => 181, 'sync_subscriptions_minutes' => 0] + $this->defaults());
+
+        self::assertSame(422, $response->getStatusCode());
+        self::assertSame([
+            'update_rates_minutes' => ['فاصله اجرای «به‌روزرسانی نرخ ارز» حداکثر نصف «حداکثر عمر نرخ» است، یعنی 180 دقیقه؛ وگرنه نرخ‌ها پیش از خواندن بعدی قدیمی می‌شوند.'],
+            'sync_subscriptions_minutes' => ['فاصله اجرای «همگام‌سازی سرویس‌ها» باید عددی بین 1 تا 10080 دقیقه باشد.'],
+        ], $this->decode($response)['errors'], 'half of six hours; and the form\'s own refusals with it');
+        self::assertSame(0, Setting::query()->where('key', 'like', 'schedule.%')->count(), 'nothing kept');
+
+        $this->putJson('/api/admin/schedule', ['update_rates_minutes' => '۱۸۰'] + $this->defaults());
+        self::assertSame(180 * 60, $this->service(Scheduler::class)->interval(UpdateRatesTask::class));
+    }
+
     public function testTheRequestNamesEveryFieldTheScreenHasAndNothingElse(): void
     {
         $request = self::apiDescription()->components->schemas['ScheduleRequest'];
 
-        self::assertEqualsCanonicalizing(array_keys($this->defaults()), array_keys($request->properties));
+        self::assertEqualsCanonicalizing([...array_keys($this->defaults()), 'opened'], array_keys($request->properties));
         self::assertEqualsCanonicalizing(array_keys($this->defaults()), $request->required);
     }
 

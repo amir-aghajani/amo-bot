@@ -4,15 +4,25 @@ import { PhpBanner } from '@/apps/admin/php-banner'
 import { ShopSwitcher } from '@/apps/admin/shop-switcher'
 import { agencySummaryQuery } from '@/components/agency/queries'
 import type { PanelShell } from '@/components/shell/shell-context'
-import { CountBadge } from '@/components/status-badge'
+import { CountBadge, StatusDot } from '@/components/status-badge'
+
+/** What the agency's pending requests are, for assistive tech. */
+const PENDING = 'در انتظار'
 
 /** The agency requests nobody has decided, beside «درخواست‌ها» — read with the agents page's own query, on that column only. */
-function PendingRequests({ area, section }: { area: string; section: string }) {
+function PendingRequests({ area, section, dot = false }: { area: string; section: string; dot?: boolean }) {
   const shown = area === 'agents' && section === 'requests'
   const { data } = useQuery({ ...agencySummaryQuery, enabled: shown })
   const pending = shown ? (data?.summary.pending ?? 0) : 0
+  if (pending === 0) return null
+  if (!dot) return <CountBadge count={pending} tone="warning" label={PENDING} />
 
-  return pending > 0 && <CountBadge count={pending} tone="warning" label="در انتظار" />
+  return (
+    <>
+      <StatusDot tone="warning" />
+      <span className="sr-only"> ({PENDING})</span>
+    </>
+  )
 }
 
 /**

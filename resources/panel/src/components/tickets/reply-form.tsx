@@ -4,30 +4,25 @@ import { ImageIcon, ImagePlus, Info, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { Field, FieldGroup } from '@/components/field'
+import { FilePick } from '@/components/file-pick'
 import { FormActions } from '@/components/form-footer'
 import { IconButton } from '@/components/icon-button'
 import { NoteInput } from '@/components/note-input'
 import { SendIcon } from '@/components/send-icon'
-import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { api } from '@/lib/api'
 import type { TicketDetail, TicketMessageRequest } from '@/lib/api-types'
 import { formatBytes } from '@/lib/format'
+import { CUSTOMER_PICTURES, TICKETS } from '@/lib/limits'
 import { TICKET_STATUS } from '@/lib/statuses'
 import { useForm } from '@/lib/use-form'
 import { useRequestKey } from '@/lib/use-request-key'
-
-/** The longest answer the server takes (Support\Services\Tickets::BODY_MAX). */
-const BODY_MAX = 4000
-
-/** The largest picture the server takes (Users\Services\CustomerPictures::MAX_BYTES) — one past it is refused as it is picked. */
-const PICTURE_MAX_BYTES = 10 * 1024 * 1024
 
 /** What the picker offers; the server judges the picture by its bytes, not its name. */
 const ACCEPT = 'image/jpeg,image/png,image/webp'
 
 /** The server's own words for a picture past its limit. */
-const TOO_LARGE = `حجم تصویر حداکثر ${formatBytes(PICTURE_MAX_BYTES)} می‌تواند باشد.`
+const TOO_LARGE = `حجم تصویر حداکثر ${formatBytes(CUSTOMER_PICTURES.MAX_BYTES)} می‌تواند باشد.`
 
 /** The answer as support writes it: the request's words, and its picture once one is picked — a form then (lib/api). */
 type Draft = TicketMessageRequest & { file: File | null }
@@ -48,9 +43,8 @@ interface ReplyFormProps {
  */
 export function ReplyForm({ ticket, invalidates, onAnswered }: ReplyFormProps) {
   const id = useId()
-  const picker = useRef<HTMLInputElement>(null)
   const choose = useRef<HTMLButtonElement>(null)
-  const { values, set, reset, errors, setErrors, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(BLANK)
+  const { values, set, reset, errors, setErrors, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<Draft>(BLANK)
   const requestKey = useRequestKey()
 
   const send = handleSubmit(async () => {
@@ -68,14 +62,9 @@ export function ReplyForm({ ticket, invalidates, onAnswered }: ReplyFormProps) {
   })
 
   /** Keeps a picked picture for the answer, or refuses one past the server's limit at once (with the server's message). */
-  const pick = (file: File | undefined) => {
-    if (!file) return
-    if (file.size > PICTURE_MAX_BYTES) {
-      set('file', null)
-      setErrors({ ...errors, file: [TOO_LARGE] })
-      return
-    }
-    set('file', file)
+  const pick = (file: File, fits: boolean) => {
+    set('file', fits ? file : null)
+    if (!fits) setErrors({ ...errors, file: [TOO_LARGE] })
   }
 
   return (
@@ -97,7 +86,7 @@ export function ReplyForm({ ticket, invalidates, onAnswered }: ReplyFormProps) {
 
           {/* Held while the answer goes: what is typed meanwhile would go with the form, emptied once it went. */}
           <Field id={`${id}-body`} label="متن پاسخ" error={error('body')}>
-            <NoteInput max={BODY_MAX} rows={4} value={values.body} onChange={(event) => set('body', event.target.value)} readOnly={busy} placeholder="پاسخ خود را بنویسید" />
+            <NoteInput max={TICKETS.BODY_MAX} rows={4} value={values.body} onChange={(event) => set('body', event.target.value)} readOnly={busy} placeholder="پاسخ خود را بنویسید" />
           </Field>
 
           {/* Its control is a button that opens the hidden file input: refused, the group takes the focus as a whole. */}
@@ -108,28 +97,14 @@ export function ReplyForm({ ticket, invalidates, onAnswered }: ReplyFormProps) {
             hint={
               // Each type set apart: bare, the three Latin words would run left to right as one, last first.
               <>
-                <bdi dir="ltr">JPG</bdi>، <bdi dir="ltr">PNG</bdi> یا <bdi dir="ltr">WebP</bdi>، حداکثر {formatBytes(PICTURE_MAX_BYTES)}؛ همراه متن پاسخ فرستاده می‌شود.
+                <bdi dir="ltr">JPG</bdi>، <bdi dir="ltr">PNG</bdi> یا <bdi dir="ltr">WebP</bdi>، حداکثر {formatBytes(CUSTOMER_PICTURES.MAX_BYTES)}؛ همراه متن پاسخ فرستاده می‌شود.
               </>
             }
           >
-            <input
-              ref={picker}
-              type="file"
-              accept={ACCEPT}
-              className="sr-only"
-              // The button beside it opens it: no second stop for the keyboard.
-              tabIndex={-1}
-              aria-label="انتخاب تصویر"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                event.target.value = ''
-                pick(file)
-              }}
-            />
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Button ref={choose} variant="secondary" size="sm" icon={ImagePlus} aria-disabled={busy} onClick={() => picker.current?.click()}>
+              <FilePick ref={choose} inputLabel="انتخاب تصویر" accept={ACCEPT} maxBytes={CUSTOMER_PICTURES.MAX_BYTES} size="sm" icon={ImagePlus} aria-disabled={busy} onPick={pick}>
                 {values.file ? 'تغییر تصویر' : 'افزودن تصویر'}
-              </Button>
+              </FilePick>
               {values.file && (
                 <>
                   <span className="flex min-w-0 items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-footnote">
@@ -155,7 +130,7 @@ export function ReplyForm({ ticket, invalidates, onAnswered }: ReplyFormProps) {
             </div>
           </FieldGroup>
 
-          <FormActions error={formError} submitLabel="ارسال پاسخ" icon={SendIcon} busy={busy} disabled={values.body.trim() === ''} dirty={dirty} />
+          <FormActions error={formError} failure={failure} keyed submitLabel="ارسال پاسخ" icon={SendIcon} busy={busy} disabled={values.body.trim() === ''} dirty={dirty} />
         </form>
       </CardContent>
     </Card>

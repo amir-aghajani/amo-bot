@@ -39,11 +39,11 @@ final class MiniAppLookScreen extends MiniAppCard
     protected function fields(): array
     {
         return [
-            FieldDef::text('title', 'نام مینی‌اپ', 'بالای مینی‌اپ نشان داده می‌شود؛ خالی بماند، نام فروشگاه.')->nullable()->limits('حداکثر ۶۴ نویسه'),
+            FieldDef::text('title', 'نام مینی‌اپ', 'بالای مینی‌اپ نشان داده می‌شود؛ خالی بماند، نام فروشگاه.')->nullable()->limits('حداکثر ۶۴ کاراکتر'),
             FieldDef::text('accent_color', 'رنگ اصلی', 'رنگ دکمه‌ها و بخش‌های برجسته؛ خالی بماند، رنگ دکمه‌های تلگرام هر مشتری.')->nullable()->example('#2481cc'),
             FieldDef::toggle('fullscreen', 'تمام‌صفحه روی گوشی', 'روشن باشد، مینی‌اپ روی گوشی همه صفحه را می‌گیرد؛ خاموش باشد، مثل یک برگه از پایین صفحه باز می‌شود.'),
-            FieldDef::textarea('announcement', 'متن اطلاعیه', 'پیامی برای همه مشتری‌ها در صفحه اول مینی‌اپ؛ مثلا خبر یک تخفیف یا قطعی برنامه‌ریزی‌شده. خالی بماند، اطلاعیه‌ای نشان داده نمی‌شود.')->nullable()->limits('حداکثر ۵۰۰ نویسه'),
-            FieldDef::url('announcement_url', 'لینک اطلاعیه', "با زدن اطلاعیه باز می‌شود؛ فقط آدرس \u{2068}https\u{2069}.")->nullable()->example('https://t.me/channel')->limits('حداکثر ۲۵۵ نویسه'),
+            FieldDef::textarea('announcement', 'متن اطلاعیه', 'پیامی برای همه مشتری‌ها در صفحه اول مینی‌اپ؛ مثلا خبر یک تخفیف یا قطعی برنامه‌ریزی‌شده. خالی بماند، اطلاعیه‌ای نشان داده نمی‌شود.')->nullable()->limits('حداکثر ۵۰۰ کاراکتر'),
+            FieldDef::url('announcement_url', 'لینک اطلاعیه', "با زدن اطلاعیه باز می‌شود؛ فقط آدرس \u{2068}https\u{2069}.")->nullable()->example('https://t.me/channel')->limits('حداکثر ۲۵۵ کاراکتر'),
             FieldDef::toggle('reviews_enabled', 'نظرات در مینی‌اپ', 'روشن باشد، مینی‌اپ نظرهای تاییدشده را نشان می‌دهد و نظر تازه می‌گیرد؛ خاموش باشد، هیچ‌کدام.'),
         ];
     }

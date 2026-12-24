@@ -60,6 +60,11 @@ ticket opened again, whichever way, leaves its `closed_at`, `rating` and `rating
 
 ## Opening one
 
+It takes an optional `Idempotency-Key` header: a key your site makes for each ticket (a UUID), kept while that ticket is
+sent again after no answer. Sent again with it, the request answers the ticket the key opened — never a second one, nor
+counted again —; the same key with another subject, service, text or picture is a `422` on `idempotency_key`. A key is
+remembered for 7 days.
+
 `POST /tickets` request
 ```json
 { "subject": "قطعی اتصال", "body": "از دیشب سرویس ali_1 وصل نمی‌شود.\nروی دو گوشی امتحان کردم.", "subscription_id": 9 }
@@ -196,7 +201,7 @@ export async function picture(path: string, tokens: Tokens = customerTokens): Pr
 `404` when the message has no picture or it is gone (`این پیام تصویری ندارد.`, `این تصویر دیگر در تلگرام نیست.`,
 `فایل این تصویر دیگر روی سرور نیست.` — the last one for `kept: false` too); `502` while Telegram is out of reach — a
 picture sent in the bot is Telegram's (`تلگرام در دسترس نبود؛ چند لحظه بعد دوباره امتحان کنید.`); `429` past 120 pictures
-read in an hour — every request counts, a refused one too (`تصویر زیادی خواسته‌اید؛ …`): fetch a picture as it comes
+read in an hour — every request counts, a refused one too (`تصویرهای زیادی خواسته‌اید؛ …`): fetch a picture as it comes
 into view, and keep its object URL while the page is open.
 
 ## Writing, closing, rating
@@ -238,10 +243,10 @@ message or after it, never between — no message is left unseen on a closed tic
 
 | What a customer does | At most | Past it, `429` with `Retry-After` |
 |---|---|---|
-| Open tickets | 10 an hour | `تیکت زیادی باز کرده‌اید؛ …` |
-| Write messages — a ticket's first, and every rating, among them | 30 in 10 minutes | `پیام زیادی فرستاده‌اید؛ …` |
-| Upload pictures — receipts ([the receipt](Store-API-Buying.md#card-transfer-and-the-receipt)) and tickets' pictures together, one budget | 10 an hour | `تصویر زیادی فرستاده‌اید؛ …` |
-| Read pictures ([the conversation](#the-conversation)) | 120 an hour | `تصویر زیادی خواسته‌اید؛ …` |
+| Open tickets | 10 an hour | `تیکت‌های زیادی باز کرده‌اید؛ …` |
+| Write messages — a ticket's first, and every rating, among them | 30 in 10 minutes | `پیام‌های زیادی فرستاده‌اید؛ …` |
+| Upload pictures — receipts ([the receipt](Store-API-Buying.md#card-transfer-and-the-receipt)) and tickets' pictures together, one budget | 10 an hour | `تصویرهای زیادی فرستاده‌اید؛ …` |
+| Read pictures ([the conversation](#the-conversation)) | 120 an hour | `تصویرهای زیادی خواسته‌اید؛ …` |
 
 Each is the customer's own, from every device together. A ticket, a message or an upload is counted once its fields
 passed their checks — one refused for them costs nothing —; a picture read is counted whatever its answer. Besides: 200

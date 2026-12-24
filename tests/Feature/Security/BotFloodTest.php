@@ -7,6 +7,7 @@ namespace Tests\Feature\Security;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Update\ReceivedUpdates;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\AssertionFailedError;
 use Tests\BotTestCase;
 
 /**
@@ -18,6 +19,8 @@ use Tests\BotTestCase;
 final class BotFloodTest extends BotTestCase
 {
     private const OTHER_CHAT = 777_001;
+
+    protected bool $floods = true;
 
     public function testAChatFasterThanAPersonIsLeftUnansweredWhileItKeepsOn(): void
     {
@@ -40,6 +43,19 @@ final class BotFloodTest extends BotTestCase
         Carbon::setTestNow(now()->addSeconds(ReceivedUpdates::FLOOD_SECONDS + 1));
         $this->send($this->message('/start'));
         self::assertSame(['sendMessage'], $this->calls(), 'slowed down, it is answered again');
+    }
+
+    /** Any other test that runs into the limit is told so (BotTestCase::send()), not left to fail on a missing answer. */
+    public function testATestThatFloodsTheBotUnawaresFailsSayingSo(): void
+    {
+        $this->floods = false;
+        for ($i = 1; $i <= ReceivedUpdates::FLOOD_UPDATES; $i++) {
+            $this->send($this->message('/start'));
+        }
+
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage('went unanswered as a flood');
+        $this->send($this->message('/start'));
     }
 
     public function testInAGroupOnlyWhatIsMeantForTheBotCountsAgainstItsPace(): void

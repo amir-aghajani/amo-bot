@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
+use App\Support\Money;
 use Illuminate\Database\Connection;
 
 /**
@@ -54,8 +55,8 @@ final class PaymentMethodFormScreen extends FormScreen
 
         return new DescribedForm(array_values(array_filter([
             DescribedForm::field('label', 'text', 'نام روش', 'روی دکمه پرداخت نوشته می‌شود؛ با چند روش از یک نوع، فرقشان را در نام بیاورید.', required: true, default: (string) ($driver['label'] ?? '')),
-            DescribedForm::field('min_amount', 'amount', 'کمترین مبلغ', 'مبلغ‌های کمتر این روش را نمی‌بینند؛ خالی یعنی بدون محدودیت.'),
-            DescribedForm::field('max_amount', 'amount', 'بیشترین مبلغ', 'مبلغ‌های بیشتر این روش را نمی‌بینند؛ خالی یعنی بدون محدودیت.'),
+            DescribedForm::field('min_amount', 'amount', 'کمترین مبلغ', 'برای مبلغ کمتر، این روش به مشتری نشان داده نمی‌شود؛ خالی یعنی بدون محدودیت.'),
+            DescribedForm::field('max_amount', 'amount', 'بیشترین مبلغ', 'برای مبلغ بیشتر، این روش به مشتری نشان داده نمی‌شود؛ خالی یعنی بدون محدودیت.'),
             ...Json::rows($driver, 'fields'),
             $card ? DescribedForm::field('card_number', 'card', 'شماره کارت', 'به هر پرداخت یکی از کارت‌های فعال نشان داده می‌شود؛ کارت‌های بیشتر را بعدا از «💳 کارت‌ها» اضافه کنید.', required: true) : null,
             $card ? DescribedForm::field('card_holder', 'text', 'نام صاحب کارت', required: true) : null,
@@ -73,11 +74,6 @@ final class PaymentMethodFormScreen extends FormScreen
     protected function path(array $state): array
     {
         return PaymentWords::under();
-    }
-
-    protected function saveLabel(array $state): string
-    {
-        return self::isNew($state) ? UiWords::CREATE : UiWords::SAVE;
     }
 
     protected function leave(Admin $admin, array $state): View
@@ -110,7 +106,7 @@ final class PaymentMethodFormScreen extends FormScreen
             ? (string) ($state['description'] ?? '')
             : ((string) $state['driver'] === 'manual'
                 ? 'هر پرداخت کارتی را که به آن نشان داده شده نگه می‌دارد. شماره کارتی که با آن پرداخت شده عوض نمی‌شود؛ اگر کارت عوض شده، کارت تازه‌ای اضافه و قبلی را غیرفعال کنید.'
-                : 'کمترین و بیشترین مبلغ، مبلغ‌هایی است که این روش برای آن‌ها به مشتری پیشنهاد می‌شود.'));
+                : 'این روش فقط برای مبلغ‌های بین «کمترین مبلغ» و «بیشترین مبلغ» به مشتری پیشنهاد می‌شود.'));
     }
 
     protected function action(Admin $admin, string $action, array $args, array $state, DescribedForm $form): View
@@ -130,14 +126,14 @@ final class PaymentMethodFormScreen extends FormScreen
             if ($method === null || $driver === null) {
                 return $admin->open(PaymentMethodsScreen::ID);
             }
-            $money = static fn(mixed $amount): ?string => is_numeric($amount) ? (string) (int) round((float) $amount) : null;
-            $stored = (Json::part($method, 'config')) + [
+            $money = static fn(mixed $amount): ?string => is_numeric($amount) ? Money::digits($amount) : null;
+            $stored = Json::part($method, 'config') + [
                 'label' => (string) ($method['label'] ?? ''),
                 'min_amount' => $money($method['min_amount'] ?? null),
                 'max_amount' => $money($method['max_amount'] ?? null),
                 'enabled' => Json::on($method, 'enabled'),
             ];
-            $state = ['label' => (string) ($method['label'] ?? '')] + self::about($driver) + ['key' => (int) $method['id'], 'stored' => $stored];
+            $state = ['label' => (string) ($method['label'] ?? '')] + self::about($driver) + ['key' => (int) $method['id'], 'stored' => $stored, 'opened' => (string) ($method['updated_at'] ?? '')];
 
             return $this->begin($admin, $state, $this->form($admin, $state) ?? $form, walk: false);
         }
@@ -166,6 +162,7 @@ final class PaymentMethodFormScreen extends FormScreen
             $admin->notice('✅ روش پرداخت اضافه شد');
         } else {
             $key = (int) $state['key'];
+            $body += self::opened($state);
             // A card method's cards sent back as they are now, read under its lock: a card another admin changes at the
             // same moment stays (Methods::locked()). A gateway's save, which may call the gateway (a webhook registered),
             // holds no lock.

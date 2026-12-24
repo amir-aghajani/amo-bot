@@ -11,6 +11,7 @@ use App\Core\Security\RateLimiter;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Metering\MeteredGates;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
@@ -28,7 +29,8 @@ use Psr\Log\LoggerInterface;
  * «انتقال سرویس»: a service handed to another customer of its shop, found by their numeric Telegram id — free, by the
  * customer themselves (the bot, the website; while the shop lets them, ServiceTransferSettings) or by support (the
  * panels, the website's admin API; always). One rule for every door:
- * - the service may change hands at all (transferable()): no free test, and its client still on its panel;
+ * - the service may change hands at all (transferable()): no free test, none the wallet pays as it is used (its usage
+ *   is its owner's wallet's to pay: MeteredGates::TRANSFER), and its client still on its panel;
  * - the recipient is a customer of the service's shop, not its owner, not banned — and not the acting admin;
  * - a customer gives only their own service, never while an order of it they made is open (Order::OPEN: waiting for
  *   its payment or its receipt's review, being delivered, or failed and waiting for support: refuseOpenOrder()), and is
@@ -60,11 +62,11 @@ final class ServiceTransfers
     public const GONE = 'کلاینت این سرویس دیگر روی سرور نیست؛ این سرویس منتقل نمی‌شود.';
     public const OPEN_ORDER = 'سفارشی از این سرویس هنوز باز است (در انتظار پرداخت یا تحویل)؛ پس از تحویل آن، یا وقتی سفارش پرداخت‌نشده لغو شد، دوباره امتحان کنید.';
     /** An order of it whose delivery failed: it waits for support's retry or refund, never for time. */
-    public const FAILED_ORDER = 'تحویل سفارشی از این سرویس ناموفق بوده و منتظر پشتیبانی است؛ برای رسیدگی به آن با پشتیبانی تماس بگیرید و بعد دوباره امتحان کنید.';
+    public const FAILED_ORDER = 'تحویل سفارشی از این سرویس ناموفق بوده و منتظر پشتیبانی است؛ برای رسیدگی به آن به پشتیبانی پیام بدهید و بعد دوباره امتحان کنید.';
     public const MOVED_ON = 'این سرویس همین حالا به حساب دیگری منتقل شد.';
     /** A change of it under way on its panel (a delivery, a grant, a move): it hands on once that is through. */
     public const BUSY = 'این سرویس همین حالا روی سرور در حال تغییر است؛ چند لحظه بعد دوباره امتحان کنید.';
-    public const SAME = 'این سرویس همین حالا مال همین حساب است.';
+    public const SAME = 'این سرویس از قبل مال همین حساب است.';
     public const BANNED = 'این حساب مسدود است و سرویسی به آن منتقل نمی‌شود.';
     public const TO_THEMSELVES = 'سرویس را به حساب خودتان نمی‌توانید منتقل کنید؛ این کار با مدیر دیگری است.';
 
@@ -92,10 +94,13 @@ final class ServiceTransfers
         return $this->settings->enabled();
     }
 
-    /** Whether the service may change hands at all, whoever asks: no free test, and its client still on its panel. */
+    /**
+     * Whether the service may change hands at all, whoever asks: no free test, none the wallet pays as it is used, and its
+     * client still on its panel.
+     */
     public static function transferable(Subscription $service): bool
     {
-        return !$service->is_test && $service->status !== SubscriptionStatus::Deleted;
+        return !$service->is_test && !$service->isMetered() && $service->status !== SubscriptionStatus::Deleted;
     }
 
     /** Whether its customer is offered «انتقال سرویس» for the service: the shop lets them, and it may change hands. */
@@ -125,6 +130,9 @@ final class ServiceTransfers
 
         if ($service->is_test) {
             throw ValidationException::on('status', self::TEST);
+        }
+        if ($service->isMetered()) {
+            throw ValidationException::on('status', MeteredGates::TRANSFER);
         }
         if ($service->status === SubscriptionStatus::Deleted) {
             throw ValidationException::on('status', self::GONE);

@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Installation;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Accounts\Tasks\PruneAccountsTask;
 use App\Modules\Agency\Tasks\AgencyStandingTask;
 use App\Modules\Backups\Tasks\SendBackupsTask;
 use App\Modules\Imports\Tasks\PruneImportsTask;
+use App\Modules\Metering\Tasks\MeterUsageTask;
+use App\Modules\Metering\Tasks\RollupUsageTask;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Orders\Tasks\ResumeDeliveriesTask;
 use App\Modules\Payments\Tasks\AutoApproveReceiptsTask;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Rates\Tasks\UpdateRatesTask;
+use App\Modules\Rewards\Tasks\GiveGiftsTask;
 use App\Modules\Rewards\Tasks\NightlyDrawTask;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
 use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
@@ -45,6 +50,7 @@ final class ShopScheduleTest extends DatabaseTestCase
             AutoApproveReceiptsTask::class => [1, 'each shop', '00:00'],
             OnlinePaymentsTask::class => [1, 'each shop', '00:00'],
             ResumeDeliveriesTask::class => [1, 'each shop', '00:00'],
+            GiveGiftsTask::class => [1, 'each shop', '00:00'],
             ExpireOrdersTask::class => [10, 'each shop', '00:00'],
             SendBroadcastsTask::class => [1, 'each shop', '00:00'],
             AutoRenewTask::class => [30, 'each shop', '00:00'],
@@ -55,6 +61,7 @@ final class ShopScheduleTest extends DatabaseTestCase
             SendRemindersTask::class => [15, 'each shop', '00:05'],
             CleanupServicesTask::class => [15, 'across shops', '00:05'],
             AgencyStandingTask::class => [60, 'across shops', '00:10'],
+            RollupUsageTask::class => [5, 'across shops', '00:00'],
             PruneUpdatesTask::class => [60, 'across shops', '00:25'],
             PruneAccountsTask::class => [60, 'across shops', '00:40'],
             PruneTicketsTask::class => [60, 'each shop', '00:55'],
@@ -63,13 +70,16 @@ final class ShopScheduleTest extends DatabaseTestCase
             PruneImportsTask::class => [24 * 60, 'across shops', '03:00'],
             DailyReportTask::class => [10, 'each shop', '00:00'],
             CheckReleasesTask::class => [24 * 60, 'across shops', '03:30'],
+            UpdateRatesTask::class => [5, 'across shops', '00:00'],
             SendReportsTask::class => [1, 'each shop', '00:00'],
+            MeterUsageTask::class => [1, 'across shops', '00:00'],
         ], $tasks);
     }
 
     public function testAForcedRunGoesThroughEveryTaskInEveryShopAndNoneFails(): void
     {
         $this->telegram();
+        $this->service(Installation::class)->markInstalled();
         $server = $this->sellingServer();
         $this->buy($this->customer(['username' => 'ali']), $this->plan([], $server), $server);
         $this->agentBot();

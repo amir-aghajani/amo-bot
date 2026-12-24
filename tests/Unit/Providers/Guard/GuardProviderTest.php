@@ -16,7 +16,6 @@ use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Enums\AuthMode;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
@@ -26,7 +25,9 @@ use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -38,6 +39,8 @@ use Tests\TestCase;
  */
 final class GuardProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const KEY = 'gk_3f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a';
     private const NOW = '2026-12-06 10:00:00';
     private const MONTH = 30 * 86400;
@@ -191,7 +194,7 @@ final class GuardProviderTest extends TestCase
         self::assertSame(['username' => 'amir_1', 'services' => [3]], $this->panel->params(0), 'no quota, no end, no contact');
         self::assertSame([0, null, null], [$client->totalBytes, $client->expiry->deadline(), $client->expiry->pendingSeconds()]);
 
-        $provider = $this->provider([self::json(201, [self::subscription()])]);
+        $provider = $this->provider([self::json(201, [self::subscription(['limit_usage' => self::GIB])])]);
         $client = $provider->createClient(['3'], new ClientSpec('amir_1', self::GIB, Expiry::afterFirstUse(self::MONTH), comment: 'web#5 | USER'));
         self::assertSame(['username' => 'amir_1', 'services' => [3], 'limit_usage' => self::GIB, 'limit_expire' => -self::MONTH, 'note' => 'web#5 | USER'], $this->panel->params(0));
         self::assertSame(self::MONTH, $client->expiry->pendingSeconds(), 'on hold: the term waits for the first use');
@@ -199,7 +202,8 @@ final class GuardProviderTest extends TestCase
 
     public function testOneKeptOffIsSwitchedOffRightAfterItIsMade(): void
     {
-        $provider = $this->provider([self::json(201, [self::subscription()]), self::json(200, [self::subscription(['enabled' => false])])]);
+        $made = self::subscription(['limit_usage' => 0, 'limit_expire' => 0]);
+        $provider = $this->provider([self::json(201, [$made]), self::json(200, [['enabled' => false] + $made])]);
 
         $client = $provider->createClient(['3'], new ClientSpec('amir_1', enabled: false));
 
@@ -209,8 +213,8 @@ final class GuardProviderTest extends TestCase
         self::assertFalse($client->enabled);
 
         // Made, but the switch-off failed: made all the same, on — the shop asks the panel and takes it back.
-        foreach (['refused' => self::json(400, ['message' => 'bad request']), 'left on' => self::json(200, [self::subscription()]), 'answered without it' => self::json(200, [])] as $case => $answer) {
-            $provider = $this->provider([self::json(201, [self::subscription()]), $answer]);
+        foreach (['refused' => self::json(400, ['message' => 'bad request']), 'left on' => self::json(200, [$made]), 'answered without it' => self::json(200, [])] as $case => $answer) {
+            $provider = $this->provider([self::json(201, [$made]), $answer]);
             $failure = self::failure(static fn() => $provider->createClient(['3'], new ClientSpec('amir_1', enabled: false)));
             self::assertTrue($failure->mayHaveBeenDone(), $case);
         }
@@ -223,6 +227,32 @@ final class GuardProviderTest extends TestCase
             $failure = self::failure(static fn() => $provider->createClient(['3'], new ClientSpec('amir_1')));
             self::assertInstanceOf(UnexpectedResponseException::class, $failure, $case);
             self::assertTrue($failure->mayHaveBeenDone(), "{$case}: the panel took the write");
+        }
+    }
+
+    /** A seller's cap: a new subscription with less than was sent is less than its customer paid for. It is taken back. */
+    public function testANewSubscriptionIsHeldToTheLimitsSentAndTakenBackOtherwise(): void
+    {
+        $deadline = new \DateTimeImmutable('2027-01-05 10:00:00 UTC');
+        $spec = new ClientSpec('amir_1', 50 * self::GIB, Expiry::at($deadline));
+        $asSent = ['limit_usage' => 50 * self::GIB, 'limit_expire' => $deadline->getTimestamp()];
+        $cuts = [
+            'less traffic' => ['limit_usage' => 20 * self::GIB],
+            'fewer days' => ['limit_expire' => $deadline->getTimestamp() - 86400],
+            'no end' => ['limit_expire' => 0],
+        ];
+        foreach ($cuts as $case => $cut) {
+            $made = self::json(201, [self::subscription($cut + $asSent)]);
+            $provider = $this->provider([$made, self::json(200, [])]);
+            $failure = self::failure(static fn() => $provider->createClient(['3'], $spec));
+            self::assertInstanceOf(GuardApiException::class, $failure, $case);
+            self::assertSame(['POST /api/subscriptions', 'DELETE /api/subscriptions'], $this->panel->calls(), $case);
+            self::assertSame(['usernames' => ['amir_1']], $this->panel->params(1), $case);
+            self::assertFalse($failure->mayHaveBeenDone(), "{$case}: nothing of it is left");
+            self::assertStringContainsString('سقف‌های فروشنده', $failure->hint, $case);
+
+            $provider = $this->provider([$made, self::json(403, ['message' => 'forbidden'])]);
+            self::assertTrue(self::failure(static fn() => $provider->createClient(['3'], $spec))->mayHaveBeenDone(), "{$case}: not deleted, it is there still");
         }
     }
 
@@ -296,6 +326,15 @@ final class GuardProviderTest extends TestCase
         self::assertFalse($failure->unavailable());
         self::assertStringContainsString('فروشنده', $failure->hint);
 
+        // Its term too: one kept without an end would be a service for ever.
+        $deadline = new \DateTimeImmutable('2027-01-05 10:00:00 UTC');
+        foreach (['no end' => 0, 'a day more' => $deadline->getTimestamp() + 86400, 'ended now' => Carbon::now()->getTimestamp()] as $case => $kept) {
+            $provider = $this->provider([self::json(200, self::lookup([self::subscription()])), self::json(200, [self::subscription(['limit_expire' => $kept])])]);
+            $failure = self::failure(static fn() => $provider->updateClient(new ClientSpec('amir_1', 30 * self::GIB, Expiry::at($deadline))));
+            self::assertInstanceOf(GuardApiException::class, $failure, $case);
+            self::assertTrue($failure->mayHaveBeenDone(), $case);
+        }
+
         // Unlimited answered as null is the 0 sent; a deadline already past answered as the moment it was written is kept.
         $past = new \DateTimeImmutable('2026-12-01 00:00:00 UTC');
         $provider = $this->provider([self::json(200, self::lookup([self::subscription()])), self::json(200, [self::subscription(['limit_usage' => null, 'limit_expire' => Carbon::now()->getTimestamp()])])]);
@@ -319,6 +358,69 @@ final class GuardProviderTest extends TestCase
             $provider = $this->provider([self::json(200, self::lookup([], 0))]);
             self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $write($provider)), $case);
             self::assertSame(['GET /api/subscriptions'], $this->panel->calls(), "{$case}: the read alone");
+        }
+    }
+
+    /** Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('amir_1'))],
+            'update' => [[self::lookup([self::subscription()])], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'rotate' => [[self::lookup([self::subscription()])], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [[self::lookup([self::subscription()])], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[self::lookup([self::subscription()])], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[self::lookup([self::subscription()])], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider))->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such client", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $reads = [
+            'a client' => static fn(ProviderInterface $p) => $p->findClient('amir_1'),
+            'every client' => static fn(ProviderInterface $p) => $p->listClients(),
+            'the services' => static fn(ProviderInterface $p) => $p->listInbounds(),
+            'the configs' => static fn(ProviderInterface $p) => $p->configsOf('amir_1'),
+        ];
+        foreach ($reads as $read => $call) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider([]);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider)), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** Bytes and seconds as they are, a term from the first use negative: at the smallest and the largest a plan has. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * self::GIB), 1_000_000 * self::GIB] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $kept = self::subscription(['limit_usage' => $bytes, 'limit_expire' => -$seconds]);
+                $provider = $this->provider([self::json(201, [$kept]), self::json(200, self::lookup([$kept])), self::json(200, [$kept])]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds));
+
+                $made = $provider->createClient(['3'], $spec);
+                $updated = $provider->updateClient($spec);
+
+                foreach ([0, 2] as $write) {
+                    self::assertSame([$bytes, -$seconds], [$this->panel->params($write)['limit_usage'], $this->panel->params($write)['limit_expire']]);
+                }
+                foreach ([$made, $updated] as $client) {
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
         }
     }
 
@@ -438,7 +540,8 @@ final class GuardProviderTest extends TestCase
             'a minute ago' => [gmdate('Y-m-d\TH:i:s\Z', $now - 60), true],
             'a minute ago, in Go\'s nanoseconds' => [gmdate('Y-m-d\TH:i:s', $now - 60) . '.123456789Z', true],
             'a minute ago, in Tehran\'s offset' => [gmdate('Y-m-d\TH:i:s', $now - 60 + 12_600) . '.5+03:30', true],
-            'three minutes ago' => [gmdate('Y-m-d\TH:i:s\Z', $now - 180), false],
+            'two minutes ago' => [gmdate('Y-m-d\TH:i:s\Z', $now - 120), true],
+            'a second more' => [gmdate('Y-m-d\TH:i:s\Z', $now - 121), false],
             'Go\'s zero time' => ['0001-01-01T00:00:00Z', false],
             'empty' => ['', false],
             'null' => [null, false],
@@ -447,7 +550,7 @@ final class GuardProviderTest extends TestCase
             $client = $this->provider([self::json(200, self::lookup([self::subscription(['last_online_at' => $seen])]))])->findClient('amir_1', presence: true);
             self::assertNotNull($client, $case);
             self::assertSame($online, $client->online, $case);
-            self::assertSame($online || $case === 'three minutes ago', $client->lastOnlineAt !== null, "{$case}: last seen");
+            self::assertSame($online || $case === 'a second more', $client->lastOnlineAt !== null, "{$case}: last seen");
         }
     }
 
@@ -505,6 +608,14 @@ final class GuardProviderTest extends TestCase
 
         self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->listClients()));
         self::assertCount(2, $this->panel->calls(), 'stopped at the page it had already');
+    }
+
+    public function testAPanelThatNeverStopsAnsweringPagesIsNotListedAtOnce(): void
+    {
+        $provider = $this->provider(array_map(static fn(int $i): Response => self::json(200, self::page([self::subscription(['id' => $i, 'username' => "user_{$i}"])], 1_000_000, $i)), range(1, 501)));
+
+        self::assertInstanceOf(UnsupportedOperationException::class, self::failure(static fn() => $provider->listClients()));
+        self::assertCount(500, $this->panel->calls());
     }
 
     public function testALinkIsClaimedByItsAccessKeyOrItsConfigsKeyInOnePass(): void
@@ -579,7 +690,7 @@ final class GuardProviderTest extends TestCase
         self::assertFalse($failure->mayHaveBeenDone(), 'the create was refused with the key, and the sign-in again failed');
         self::assertSame(['POST /api/admins/token', 'GET /api/subscriptions', 'POST /api/subscriptions', 'POST /api/admins/token'], $this->panel->calls());
 
-        $provider = $this->signingIn([self::json(200, self::signedIn()), self::json(201, [self::subscription()]), $refused, self::json(502, ['message' => 'bad gateway'])]);
+        $provider = $this->signingIn([self::json(200, self::signedIn()), self::json(201, [self::subscription(['limit_usage' => 0, 'limit_expire' => 0])]), $refused, self::json(502, ['message' => 'bad gateway'])]);
         $failure = self::failure(static fn() => $provider->createClient(['3'], new ClientSpec('amir_1', enabled: false)));
         self::assertTrue($failure->mayHaveBeenDone(), 'made: the switch-off\'s sign-in again failed after the create');
         self::assertSame(['POST /api/admins/token', 'POST /api/subscriptions', 'POST /api/subscriptions/disable', 'POST /api/admins/token'], $this->panel->calls());
@@ -647,9 +758,14 @@ final class GuardProviderTest extends TestCase
         self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
         self::assertSame(['GET /api/subscriptions'], $this->panel->calls());
 
-        // Deleted between the two reads: Guard's 404 there.
-        $provider = $this->provider([self::json(200, self::lookup([self::subscription()])), self::json(404, ['message' => 'subscription not found'])]);
+        // Deleted between the two reads: Guard's 404 there, and the list without it.
+        $gone = self::json(404, ['message' => 'subscription not found']);
+        $provider = $this->provider([self::json(200, self::lookup([self::subscription()])), $gone, self::json(200, self::lookup([]))]);
         self::assertInstanceOf(NotFoundException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+
+        // Still in the list: the 404 is the route's.
+        $provider = $this->provider([self::json(200, self::lookup([self::subscription()])), $gone, self::json(200, self::lookup([self::subscription()]))]);
+        self::assertInstanceOf(GuardApiException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
     }
 
     /**
@@ -784,17 +900,5 @@ final class GuardProviderTest extends TestCase
     private static function link(string $text): ClientLink
     {
         return ClientLink::find($text) ?? self::fail("No link in {$text}.");
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

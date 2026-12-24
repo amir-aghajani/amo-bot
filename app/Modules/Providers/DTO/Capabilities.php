@@ -52,6 +52,11 @@ final class Capabilities
         public readonly bool $addDays = false,
         /** The panel gives a client's username and password (ClientInfo::$credentials), so a server may hand them over. */
         public readonly bool $credentials = false,
+        /**
+         * The panel switches a client off and on again (ProviderInterface::setClientEnabled()) and keeps it so, so a
+         * «پرداخت به ازای مصرف» plan may be sold on it: its service is switched off while the wallet cannot pay.
+         */
+        public readonly bool $switches = false,
     ) {}
 
     /**

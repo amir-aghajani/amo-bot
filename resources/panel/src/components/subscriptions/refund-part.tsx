@@ -1,15 +1,15 @@
 import type { UseQueryResult } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Fact, FactList } from '@/components/fact-list'
 import { MoneyField } from '@/components/money-field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SwitchRow } from '@/components/switch-row'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { SubscriptionRefundQuote, SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { idLabel } from '@/lib/direction'
 import { amountDraft, formatDate, formatDuration, formatMoney, formatPercent, timeAgo, timeLeft, tomanOf } from '@/lib/format'
+import { giftsOnDelete } from '@/lib/refunds'
 import { ORDER_TYPE, REFUND_BASIS, REFUND_REASON } from '@/lib/statuses'
 
 /** What support decided to give back with the delete: whether at all, and the amount as typed. */
@@ -63,6 +63,15 @@ function timeOf({ expires_at, duration_hours }: Pick<SubscriptionRow, 'expires_a
   return duration_hours > 0 ? `همه ${formatDuration(duration_hours)}؛ هنوز وصل نشده` : null
 }
 
+/** What becomes of the gifts the counted orders came with that do not go with the service (giftsOnDelete()); nothing for none. */
+function GiftsLeft({ quote, refunding }: { quote: SubscriptionRefundQuote; refunding: boolean }) {
+  return giftsOnDelete(quote.gifts, refunding).map((line) => (
+    <p key={line} className="text-footnote text-muted-foreground">
+      {line}
+    </p>
+  ))
+}
+
 interface RefundPartProps {
   /** The service deleted: its time left is said in days beside its share. */
   service: Pick<SubscriptionRow, 'expires_at' | 'duration_hours'>
@@ -104,9 +113,10 @@ const EACH_ORDER = 'هر سفارش به اندازه باقی‌مانده آن
  * and what that is worth —, how much of its traffic and time is left (as last read from the panel), the share given back
  * by the shop's rule, the fee, and the amount they come to — with why it is nothing (`reason`) when it is — then
  * «بازگرداندن به کیف پول», on by default when there is something to give back, with the amount support may lower or
- * raise within what was paid; for a service that may leave the shop alone, whether that
- * way gives it back too (off by default). A service with nothing paid, or one that ended, says so with no switch; a quote
- * that could not be read leaves the delete without a refund.
+ * raise within what was paid; what of its orders' gifts does not go with it; for a service that may leave the shop alone,
+ * whether that way gives it back too (off by default). A service with nothing paid, one that ended, or one the wallet pays as it is
+ * used (`metered`: no period to take a share of), says so with no switch; a quote that could not be read leaves the
+ * delete without a refund.
  */
 export function RefundPart({ service, quote, quoted: data, draft, onChange, refused, kept }: RefundPartProps) {
   const failure = useReadFailure(quote)
@@ -114,7 +124,7 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
   if (failure.error) {
     return (
       <div className="grid gap-2">
-        <ErrorState variant="inline" what="مبلغ قابل بازگشت" error={failure.error} onRetry={() => void quote.refetch()} retrying={failure.retrying} />
+        <ReadFailure what="مبلغ قابل بازگشت" failure={failure} />
         <p className="text-footnote text-muted-foreground">تا خوانده نشود، سرویس بدون بازگشت وجه حذف می‌شود.</p>
       </div>
     )
@@ -128,6 +138,14 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
     )
   }
 
+  // A service the wallet pays as it is used: no period to take a share of — and what it used last is charged at its delete.
+  if (data.reason === 'metered') {
+    return (
+      <p className="rounded-lg border border-border bg-card px-3 py-2.5 text-footnote text-muted-foreground">
+        {REFUND_REASON.metered}؛ با حذفش چیزی به کیف پول مشتری برنمی‌گردد. هزینه مصرف تا لحظه حذف از کیف پول برداشته می‌شود و هزینه ساخت، اگر داشت، برنمی‌گردد.
+      </p>
+    )
+  }
   const paid = Number(data.paid)
   if (paid <= 0) {
     return (
@@ -140,6 +158,7 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
     return (
       <div className="grid gap-1 rounded-lg border border-border bg-card px-3 py-2.5">
         <p className="text-footnote text-muted-foreground">{REFUND_REASON.ended}؛ برای سرویس تمام‌شده چیزی به کیف پول مشتری برنمی‌گردد.</p>
+        <GiftsLeft quote={data} refunding={false} />
         <SyncedLine at={data.synced_at} />
       </div>
     )
@@ -179,6 +198,7 @@ export function RefundPart({ service, quote, quoted: data, draft, onChange, refu
           {data.reason !== null && <span className="block text-muted-foreground">{REFUND_REASON[data.reason]}</span>}
         </Fact>
       </FactList>
+      <GiftsLeft quote={data} refunding={refundAmount(data, draft) !== null} />
       <SyncedLine at={data.synced_at} />
       {refused !== null && (
         <Callout tone="warning" icon={TriangleAlert} role="status" className="text-footnote">

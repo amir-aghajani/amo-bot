@@ -9,6 +9,7 @@ use App\Core\Logging\LogFile;
 use App\Core\Logging\LoggerFactory;
 use App\Core\Logging\RedactingLineFormatter;
 use App\Core\Support\Files;
+use Illuminate\Database\QueryException;
 use Monolog\Handler\FormattableHandlerInterface;
 use Monolog\Handler\StreamHandler;
 use Monolog\Level;
@@ -23,6 +24,20 @@ use Tests\TestCase;
 final class LoggerFactoryTest extends TestCase
 {
     private const TOKEN = '7123456789:AAH4b2-Vk9_xT0qLmNcZr8sYwE3fJdP1uGo';
+
+    /** A log of this process's own: the suite's (LOG_FILE) takes the lines of every PHPUnit process running beside it. */
+    private static function ownLog(): string
+    {
+        return 'tests-own-' . getmypid() . '.log';
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (Files::in($this->app()->storagePath('logs'), prefix: 'tests-own-' . getmypid()) as $file) {
+            unlink($file);
+        }
+        parent::tearDown();
+    }
 
     public function testTheLevelIsReadWhateverItsCaseAndAMisspeltOneMeansInfo(): void
     {
@@ -39,7 +54,7 @@ final class LoggerFactoryTest extends TestCase
             self::assertInstanceOf(RedactingLineFormatter::class, $handler->getFormatter(), 'whatever handler writes the line');
         }
 
-        // The suite's own log (LOG_FILE): read back from where it stood before this line.
+        // Read back from where the log stood before this line.
         $handler = $this->handlerOf($logger);
         $file = (string) $handler->getUrl();
         $from = is_file($file) ? (int) filesize($file) : 0;
@@ -51,6 +66,22 @@ final class LoggerFactoryTest extends TestCase
         self::assertStringContainsString('bot***/getMe', $written, 'the line is there, its message masked');
         self::assertStringContainsString('bot***/getUpdates', $written, 'and the previous exception\'s');
         self::assertStringNotContainsString(self::TOKEN, $written);
+    }
+
+    /** A write of a customer's link the database refuses: its failure's message holds the link. */
+    public function testAStatementTheDatabaseRefusedIsLoggedWithoutItsValues(): void
+    {
+        $logger = $this->logger('info');
+        $handler = $this->handlerOf($logger);
+        $file = (string) $handler->getUrl();
+        $from = is_file($file) ? (int) filesize($file) : 0;
+        $refused = new QueryException('mysql', 'update `amo_subscriptions` set `subscription_url` = ?', ['https://panel.example/sub/s3cret'], new \PDOException('SQLSTATE[22001]: Data too long'));
+        $logger->error('Not recorded: {message}; finished later', ['message' => $refused->getMessage(), 'exception' => $refused]);
+        $handler->close();
+
+        $written = (string) file_get_contents($file, offset: $from);
+        self::assertStringContainsString('Not recorded: SQLSTATE[22001]: Data too long (Connection: mysql; update amo_subscriptions, values left out); finished later', $written);
+        self::assertStringNotContainsString('s3cret', $written);
     }
 
     public function testARecordIsOneEntryWhateverItHolds(): void
@@ -134,9 +165,10 @@ final class LoggerFactoryTest extends TestCase
         }
     }
 
-    /** The app's logger, as LoggerFactory makes it, writing to the suite's log (never rotating anything away). */
-    private function logger(string $level, string $file = 'tests.log'): Logger
+    /** The app's logger, as LoggerFactory makes it, writing to this process's own log (never rotating anything away). */
+    private function logger(string $level, ?string $file = null): Logger
     {
+        $file ??= self::ownLog();
         $logger = (new LoggerFactory())($this->app(), new Config(['logging' => ['level' => $level, 'file' => $file, 'max_files' => 0]]));
         self::assertInstanceOf(Logger::class, $logger);
 

@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Customers;
 
+use App\Modules\Telegram\Admin\Sections\Sales\PaymentScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 
 /**
  * «💳 پرداخت‌ها» of a customer's page: their payments, newest first, each a button — its state (✋ one held for support),
- * number, amount and method — opening the payment's screen (`pyv`).
+ * number, amount and method — opening the payment's screen.
  */
 final class CustomerPaymentsScreen extends CustomerRowsScreen
 {
@@ -46,12 +48,12 @@ final class CustomerPaymentsScreen extends CustomerRowsScreen
 
     protected function empty(): string
     {
-        return 'هنوز پرداختی نکرده است. پرداخت‌های این مشتری — کارت به کارت، آنلاین یا از کیف پول — این‌جا می‌آیند.';
+        return 'هنوز پرداختی نکرده است. پرداخت‌های این مشتری — کارت به کارت، آنلاین یا از کیف پول — اینجا می‌آیند.';
     }
 
     protected function legend(): string
     {
-        return implode(' · ', [...array_values(Sales::PAYMENT_STATUS), Sales::HELD_MARK . ' ' . Sales::HELD]);
+        return implode(' · ', [...array_values(Sales::paymentStatuses()), Sales::HELD_MARK . ' ' . Sales::HELD]);
     }
 
     protected function item(array $row): Button
@@ -60,9 +62,9 @@ final class CustomerPaymentsScreen extends CustomerRowsScreen
             Sales::paymentMark($row) . ' ' . implode(' · ', array_filter([
                 Fmt::id(Customer::int($row, 'id')),
                 Fmt::money(Customer::money($row['amount'] ?? null)),
-                Customer::text($row, 'method'),
+                Json::text($row, 'method'),
             ])),
-            'pyv',
+            PaymentScreen::ID,
             Customer::int($row, 'id'),
         );
     }

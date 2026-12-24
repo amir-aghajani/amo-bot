@@ -6,6 +6,7 @@ namespace App\Modules\Accounts\Services;
 
 use App\Core\Security\Encrypter;
 use App\Core\Security\RateLimiter;
+use App\Modules\Accounts\DTO\TwoFactorChallenge;
 use App\Modules\Accounts\Enums\ChallengePurpose;
 use App\Modules\Accounts\Exceptions\SignInsBusyException;
 use App\Modules\Accounts\Models\AuthChallenge;
@@ -15,29 +16,24 @@ use Illuminate\Database\Eloquent\Builder;
 use Psr\Log\LoggerInterface;
 
 /**
- * The sign-in flows' short-lived secrets (`auth_challenges`, per shop). issue() hands out a random secret and keeps only
- * its sha256 with an encrypted payload until it expires; spend() takes it back once — one conditional DELETE, so of two
- * requests spending one secret at once only one gets the payload.
- *
- * A secret is spent only by whoever it was issued to: a signed-in customer's (its holder, and with a subject that very
- * session) by them alone, a sign-in's (issued to nobody) by a sign-in alone. So a redirect state another browser brings
- * back opens nothing of a customer who did not ask for it.
- *
- * Challenges tried with codes count their tries on the row (attempt(), CODE_ATTEMPTS, each counted before it is judged):
- * emailed and texted codes (issueCode()/checkCode()), a two-factor sign-in's step (find()), an app secret waiting for its
- * first code (hold()/held()). What anyone may ask for without an account (a nonce, a redirect state) is capped at LIVE_MAX
- * per shop in its lifetime, so a stranger asking from address after address cannot fill the table: past it, a 503.
+ * The sign-in flows' short-lived secrets (`auth_challenges`, per shop): only a hash is kept, with an encrypted payload,
+ * until each is spent once by one conditional DELETE. One is spent only by whoever it was issued to — a signed-in
+ * customer's by them alone, a sign-in's (issued to nobody) by a sign-in alone —, so a redirect state another browser
+ * brings back opens nothing. Those tried with codes take CODE_ATTEMPTS tries, each counted before it is judged.
  */
 final class AuthChallenges
 {
     /** How long a nonce for an id_token sign-in waits for its token (POST /auth/nonce). */
     public const NONCE_SECONDS = 1800;
 
-    /** The nonces — and separately the redirect states — a shop issues within their lifetime at most. */
+    /** The nonces — and separately the redirect states — a shop has alive at most, so no stranger can fill the table. */
     public const LIVE_MAX = 5000;
 
     /** How long an emailed code may be typed back. */
     public const CODE_SECONDS = 900;
+
+    /** How long past its code's time a sign-up not finished is remembered (prune()): six hours, a form left open. */
+    public const SIGN_UP_REMEMBERED = 21_600;
 
     /** How many codes a challenge takes; the next finds it spent, whatever is typed. */
     public const CODE_ATTEMPTS = 5;
@@ -141,12 +137,43 @@ final class AuthChallenges
      */
     public function liveCode(ChallengePurpose $purpose, string $subject, ?User $holder = null): ?AuthChallenge
     {
-        $codes = AuthChallenge::query()->where('purpose', $purpose->value)->where('subject', $subject);
-        if ($holder !== null) {
-            $codes->where('user_id', $holder->id);
-        }
+        return self::live(self::latestCode($purpose, $subject, $holder));
+    }
 
-        return self::live($codes->latest('id')->first());
+    /**
+     * What the latest code issued for `$purpose` and `$subject` keeps, live or not — one expired or tried out too, until
+     * prune() takes it (a sign-up's, hours later); null when there is none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function lastKept(ChallengePurpose $purpose, string $subject): ?array
+    {
+        $challenge = self::latestCode($purpose, $subject, null);
+
+        return $challenge === null ? null : self::payloadOf($challenge);
+    }
+
+    /**
+     * What everything issued to nobody for `$purpose` and `$subject` and not expired keeps, newest first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function keptNow(ChallengePurpose $purpose, string $subject): array
+    {
+        $challenges = self::heldBy(AuthChallenge::query()->where('purpose', $purpose->value)->where('subject', $subject)->where('expires_at', '>', now()), null)->latest('id')->get();
+
+        return array_values(array_map(self::payloadOf(...), $challenges->all()));
+    }
+
+    /**
+     * Keep `$payload` with the latest code issued for `$purpose` and `$subject` in place of what it keeps; the code, its
+     * time and its tries stay as they are.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function keepInstead(ChallengePurpose $purpose, string $subject, array $payload): void
+    {
+        self::latestCode($purpose, $subject, null)?->forceFill(['payload' => json_encode($payload, JSON_THROW_ON_ERROR)])->save();
     }
 
     /**
@@ -157,11 +184,7 @@ final class AuthChallenges
      */
     public function checkCode(ChallengePurpose $purpose, string $subject, string $code, ?User $holder = null): ?array
     {
-        $codes = AuthChallenge::query()->where('purpose', $purpose->value)->where('subject', $subject);
-        if ($holder !== null) {
-            $codes->where('user_id', $holder->id);
-        }
-        $challenge = $codes->latest('id')->first();
+        $challenge = self::latestCode($purpose, $subject, $holder);
         $hash = $this->codeHash($purpose, $subject, $code);
 
         return $challenge === null ? null : $this->attempt($challenge, static fn(): bool => hash_equals($challenge->secret_hash, $hash));
@@ -183,6 +206,29 @@ final class AuthChallenges
     public function held(ChallengePurpose $purpose, User $user): ?AuthChallenge
     {
         return self::live(AuthChallenge::query()->where('purpose', $purpose->value)->where('user_id', $user->id)->latest('id')->first());
+    }
+
+    /**
+     * The second step a sign-in asks of an account with two-factor sign-in: the challenge TwoFactor::signIn() opens with
+     * the app's code. `$payload` is what the sign-in sets or says once it opens (TwoFactor::NEW_PASSWORD, BY_PHONE).
+     *
+     * @param array<string, string> $payload
+     */
+    public function secondStep(User $user, array $payload = []): TwoFactorChallenge
+    {
+        return new TwoFactorChallenge($this->issue(ChallengePurpose::TwoFactor, null, $user, $payload, TwoFactor::CHALLENGE_SECONDS), TwoFactor::CHALLENGE_SECONDS);
+    }
+
+    /**
+     * Forget the second steps the customer's sign-ins wait at: none opens any more. Deleted by the ids found, so nothing
+     * found locks nothing (docs/Conventions.md, "Only once").
+     */
+    public static function forgetSecondSteps(User $user): void
+    {
+        $waiting = AuthChallenge::query()->where('purpose', ChallengePurpose::TwoFactor->value)->where('user_id', $user->id)->pluck('id')->all();
+        if ($waiting !== []) {
+            AuthChallenge::query()->whereKey($waiting)->delete();
+        }
     }
 
     /**
@@ -208,10 +254,17 @@ final class AuthChallenges
         return AuthChallenge::query()->whereKey($challenge->id)->delete() === 1 ? $payload : null;
     }
 
-    /** Forget every shop's challenges that expired: nobody can spend them any more. */
+    /**
+     * Forget every shop's challenges that expired: nobody can spend them any more. A sign-up's stays SIGN_UP_REMEMBERED
+     * longer: the next sign-up of its address is judged by what it kept (lastKept()), and one forgotten sooner would let a
+     * stranger's pass for the only one, its code typed by whoever left the form open.
+     */
     public function prune(): void
     {
-        CurrentBot::everywhere(static fn() => AuthChallenge::query()->where('expires_at', '<=', now())->delete());
+        CurrentBot::everywhere(static function (): void {
+            AuthChallenge::query()->where('expires_at', '<=', now())->where('purpose', '!=', ChallengePurpose::SignUp->value)->delete();
+            AuthChallenge::query()->where('expires_at', '<=', now()->subSeconds(self::SIGN_UP_REMEMBERED))->delete();
+        });
     }
 
     /**
@@ -259,6 +312,17 @@ final class AuthChallenges
         return $this->encrypter->mac("{$purpose->value}|{$subject}|{$code}");
     }
 
+    /** The latest code issued for `$purpose` and `$subject` — with `$holder`, to that customer alone —, live or not. */
+    private static function latestCode(ChallengePurpose $purpose, string $subject, ?User $holder): ?AuthChallenge
+    {
+        $codes = AuthChallenge::query()->where('purpose', $purpose->value)->where('subject', $subject);
+        if ($holder !== null) {
+            $codes->where('user_id', $holder->id);
+        }
+
+        return $codes->latest('id')->first();
+    }
+
     /** @return Builder<AuthChallenge> The current shop's challenge for `$purpose` a secret names. */
     private static function bySecret(ChallengePurpose $purpose, string $secret): Builder
     {
@@ -283,7 +347,7 @@ final class AuthChallenges
     /** A secret as issue() hands them out: 64 hex characters — anything else names none. */
     private static function isSecret(string $secret): bool
     {
-        return preg_match('/^[0-9a-f]{64}$/', $secret) === 1;
+        return preg_match('/^[0-9a-f]{64}$/D', $secret) === 1;
     }
 
     /** @return array<string, mixed> */

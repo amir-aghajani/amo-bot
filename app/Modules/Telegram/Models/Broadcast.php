@@ -38,6 +38,8 @@ use Illuminate\Support\Carbon;
  * @property int $blocked Recipients who blocked the bot
  * @property int $failed
  * @property int $last_user_id Cursor: every user up to this id has been handled
+ * @property int|null $sending_to The customer claimed and not counted yet (BroadcastService::countInterrupted())
+ * @property int $interrupted Of the failed: those a worker died at, whom the message may have reached
  * @property int|null $progress_message_id The admin's live progress message, in their chat (adminChat())
  * @property string|null $lease_token The worker holding the run (Core\Database\Lease)
  * @property Carbon|null $leased_until
@@ -90,6 +92,8 @@ class Broadcast extends Model
         'blocked' => 'integer',
         'failed' => 'integer',
         'last_user_id' => 'integer',
+        'sending_to' => 'integer',
+        'interrupted' => 'integer',
         'progress_message_id' => 'integer',
         'leased_until' => 'datetime',
         'finished_at' => 'datetime',
@@ -100,6 +104,7 @@ class Broadcast extends Model
         'blocked' => 0,
         'failed' => 0,
         'last_user_id' => 0,
+        'interrupted' => 0,
     ];
 
     /** @return Builder<static> Runs still going, oldest first — not paused ones. */

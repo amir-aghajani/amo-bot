@@ -47,7 +47,7 @@ final class LaunchData
 
         $hash = $fields['hash'] ?? '';
         unset($fields['hash']);
-        if (preg_match('/^[0-9a-f]{64}$/', $hash) !== 1) {
+        if (preg_match('/^[0-9a-f]{64}$/D', $hash) !== 1) {
             return null;
         }
         ksort($fields, SORT_STRING);

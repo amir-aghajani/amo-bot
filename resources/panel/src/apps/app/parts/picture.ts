@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { isolate } from '@/lib/direction'
+import { formatBytes } from '@/lib/format'
+import { CUSTOMER_PICTURES } from '@/lib/limits'
 
 /*
  * A picture the customer sends the shop from the phone — a card transfer's receipt, a ticket's message: a JPEG, PNG or
@@ -10,15 +13,13 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 /** What the picker offers — these three, not image/*: an iPhone then hands over its HEIC photo as a JPEG. */
 export const PICTURE_TYPES = 'image/jpeg,image/png,image/webp'
 
-/** The largest picture the shop takes (Users\Services\CustomerPictures::MAX_BYTES; a receipt's likewise). */
-const MAX_BYTES = 10 * 1024 * 1024
 /** A photo past this size is sent smaller. */
 const LARGE_BYTES = 1_500_000
 /** The longest side a large photo is sent at (the shop keeps 2560 at most). */
 const LONGEST_SIDE = 2048
 
-const TOO_LARGE = 'حجم تصویر حداکثر ۱۰ مگابایت می‌تواند باشد.'
-const WRONG_KIND = 'تصویر باید JPG، PNG یا WebP باشد.'
+const TOO_LARGE = `حجم تصویر حداکثر ${formatBytes(CUSTOMER_PICTURES.MAX_BYTES)} می‌تواند باشد.`
+const WRONG_KIND = `تصویر باید ${isolate('JPG')}، ${isolate('PNG')} یا ${isolate('WebP')} باشد.`
 
 /** The picture as it is sent: a large photo drawn again as a smaller JPEG; any other, or one the browser cannot draw, as it is. */
 async function shrunk(file: File): Promise<Blob> {
@@ -30,7 +31,10 @@ async function shrunk(file: File): Promise<Blob> {
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(bitmap.width * scale)
     canvas.height = Math.round(bitmap.height * scale)
-    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    const context = canvas.getContext('2d')
+    // No canvas to draw on (a phone short of memory): never an empty picture in its place.
+    if (context === null) return file
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     bitmap.close()
     const drawn = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
 
@@ -54,18 +58,29 @@ export function fileOf(event: ChangeEvent<HTMLInputElement>): File | undefined {
   return file
 }
 
-/** The picture being attached: `pick` checks and readies one (or says why not), `clear` drops it. */
+/** Said in a picked picture's place while it is made ready (`reading`). */
+export const PICTURE_READING = 'در حال آماده کردن تصویر…'
+
+/**
+ * The picture being attached: `pick` checks and readies one (or says why not), `clear` drops it. `reading` while one is
+ * made ready: the form says so, and sends nothing until it is — or what the customer picked would be left out, and sit
+ * on what they send next.
+ */
 export function usePicture() {
   const [picked, setPicked] = useState<Picked | null>(null)
+  const [reading, setReading] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  /** Whether the screen is still there to show a picture readied (a large one takes a moment to draw again). */
-  const live = useRef(true)
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-    }
-  }, [])
+  /**
+   * The latest pick's turn: a large picture takes a moment to draw again, and one overtaken meanwhile — another picked,
+   * it dropped, the screen left — is not shown.
+   */
+  const turn = useRef(0)
+  useEffect(
+    () => () => {
+      turn.current += 1
+    },
+    [],
+  )
   useEffect(() => {
     if (picked === null) return
     const { preview } = picked
@@ -74,27 +89,31 @@ export function usePicture() {
   }, [picked])
 
   const pick = useCallback(async (file: File) => {
+    turn.current += 1
+    const mine = turn.current
+    // The one before goes at once: what is shown is never another than what is being readied.
+    setPicked(null)
     if (file.type !== '' && !PICTURE_TYPES.split(',').includes(file.type)) {
-      setPicked(null)
+      setReading(false)
       setProblem(WRONG_KIND)
       return
     }
-    const ready = await shrunk(file)
-    // Left while it was drawn again: no address for a picture nothing shows (it would never be let go).
-    if (!live.current) return
-    if (ready.size > MAX_BYTES) {
-      setPicked(null)
-      setProblem(TOO_LARGE)
-      return
-    }
     setProblem(null)
-    setPicked({ file: ready, preview: URL.createObjectURL(ready) })
+    setReading(true)
+    const ready = await shrunk(file)
+    // Overtaken: no address for a picture nothing shows (it would never be let go).
+    if (mine !== turn.current) return
+    setReading(false)
+    if (ready.size > CUSTOMER_PICTURES.MAX_BYTES) setProblem(TOO_LARGE)
+    else setPicked({ file: ready, preview: URL.createObjectURL(ready) })
   }, [])
 
   const clear = useCallback(() => {
+    turn.current += 1
     setPicked(null)
+    setReading(false)
     setProblem(null)
   }, [])
 
-  return { picked, problem, pick, clear }
+  return { picked, reading, problem, pick, clear }
 }

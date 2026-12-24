@@ -1,9 +1,10 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, DatabaseZap, ExternalLink, FileUp, Upload } from 'lucide-react'
 import { BACKUP_TIMEOUT_MS } from '@/components/backups/use-save-backup'
 import { EmptyState } from '@/components/empty-state'
 import { Field } from '@/components/field'
+import { FilePick, PickedFile } from '@/components/file-pick'
 import { FormError } from '@/components/form-footer'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { SecretInput } from '@/components/secret-input'
@@ -11,13 +12,16 @@ import { externalHref } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { api, ApiError, type FieldErrors } from '@/lib/api'
+import { useRadioGroup } from '@/components/use-radio-group'
+import { api, ApiError, unanswered } from '@/lib/api'
 import type { DriverDescription, ImportState } from '@/lib/api-types'
-import { isRtl, unbrokenVersions } from '@/lib/direction'
+import { unbrokenVersions } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatBytes } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { asWhole, useForm } from '@/lib/use-form'
+import { usePressHold } from '@/lib/use-press-hold'
+import { useUnloadGuard } from '@/lib/use-unsaved-guard'
 import { cn } from '@/lib/utils'
 
 /** What the picker offers; the server reads the bytes, not the name, and says what it refuses. */
@@ -48,11 +52,14 @@ type Source = 'backup' | 'database'
 /** Why a backup for good is taken with the old bot stopped: what changes in it afterwards never comes over. */
 const FINAL_BACKUP = 'برای انتقال نهایی، اول ربات قبلی را خاموش کنید و بعد پشتیبانش را بگیرید؛ آنچه بعد از پشتیبان در ربات قبلی عوض شود (کدهای استفاده‌شده، خریدها، موجودی‌ها) منتقل نمی‌شود.'
 
-/** A start refused as another import is under way (another tab started one): the imports are read again, showing it. */
-function useReadOnBusy(): (errors: FieldErrors) => void {
+/**
+ * A start refused as another import is under way (another tab started one), or one with no answer, which may have begun
+ * all the same: the imports are read again, showing it. Pressed again meanwhile, a second one is refused.
+ */
+function useReadIfBegun(): (error: unknown) => void {
   const queryClient = useQueryClient()
-  return (errors) => {
-    if (errors.import !== undefined) void queryClient.invalidateQueries({ queryKey: queryKeys.imports })
+  return (error) => {
+    if (unanswered(error) || (error instanceof ApiError && error.field('import') !== undefined)) void queryClient.invalidateQueries({ queryKey: queryKeys.imports })
   }
 }
 
@@ -82,7 +89,7 @@ export function StartCard({ migrators, uploadLimit, onStarted }: { migrators: Dr
       </CardHeader>
       <CardContent className="grid gap-5">
         {migrators.length === 0 ? (
-          <EmptyState compact framed icon={DatabaseZap} title="انتقال از رباتی پشتیبانی نمی‌شود" description="این نسخه AmoBot هنوز داده‌های هیچ ربات دیگری را نمی‌خواند." />
+          <EmptyState compact framed icon={DatabaseZap} title="هنوز رباتی برای انتقال نیست" description="این نسخه AmoBot هنوز داده‌های هیچ ربات دیگری را نمی‌خواند." />
         ) : (
           <>
             <MigratorPicker migrators={migrators} value={picked} onChange={setPicked} />
@@ -115,27 +122,14 @@ export function StartCard({ migrators, uploadLimit, onStarted }: { migrators: Dr
 /** «ربات قبلی»: the bots AmoBot reads, each a card — its mark, name, project, what comes over and its notes —, one picked. */
 function MigratorPicker({ migrators, value, onChange }: { migrators: DriverDescription[]; value: string; onChange: (key: string) => void }) {
   const label = useId()
-  const radios = useRef(new Map<string, HTMLButtonElement>())
-
-  // Arrows move the pick along the cards, as a radio group's do; Tab leaves.
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const [forward, backward] = isRtl() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft']
-    const step = event.key === 'ArrowDown' || event.key === forward ? 1 : event.key === 'ArrowUp' || event.key === backward ? -1 : 0
-    if (step === 0) return
-    event.preventDefault()
-    const index = migrators.findIndex((each) => each.key === value)
-    const next = migrators[(index + step + migrators.length) % migrators.length]
-    if (!next) return
-    onChange(next.key)
-    radios.current.get(next.key)?.focus()
-  }
+  const choice = useRadioGroup({ values: migrators.map((migrator) => migrator.key), value, onChange })
 
   return (
     <div className="grid gap-2">
       <p id={label} className="text-body font-medium">
         ربات قبلی
       </p>
-      <div role="radiogroup" aria-labelledby={label} onKeyDown={onKeyDown} className="grid gap-2.5 md:grid-cols-2">
+      <div {...choice.group} aria-labelledby={label} className="grid gap-2.5 md:grid-cols-2">
         {migrators.map((migrator, index) => {
           const selected = migrator.key === value
           const vendor = trait(migrator, 'vendor')
@@ -153,17 +147,9 @@ function MigratorPicker({ migrators, value, onChange }: { migrators: DriverDescr
             >
               {/* The pick covers the card (its ::after); the project's link sits above it, so no control is inside another. */}
               <button
-                ref={(element) => {
-                  if (element) radios.current.set(migrator.key, element)
-                  else radios.current.delete(migrator.key)
-                }}
-                type="button"
-                role="radio"
-                aria-checked={selected}
+                {...choice.radio(migrator.key)}
                 aria-labelledby={ids.name}
                 aria-describedby={migrator.notes.length > 0 ? `${ids.about} ${ids.notes}` : ids.about}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => onChange(migrator.key)}
                 className="grid gap-3 text-start outline-none after:absolute after:inset-0 after:rounded-xl"
               >
                 <span className="flex items-start gap-3">
@@ -214,20 +200,29 @@ function MigratorPicker({ migrators, value, onChange }: { migrators: DriverDescr
 
 /**
  * «فایل پشتیبان»: the bot's backup picked — its own (`from`, where the bot sends it) or a database export —, then
- * uploaded and read. A large file takes a while to go up: the button spins meanwhile. The host's upload limit is said up
- * front and held to before anything goes.
+ * uploaded and read. A large file takes a while to go up: the button spins meanwhile, and closing the tab, which would cut
+ * it short, asks first. The host's upload limit is said up front and held to before anything goes.
  */
 function BackupForm({ migrator, from, limit, onStarted }: { migrator: string; from: ReactNode; limit: number; onStarted: (state: ImportState) => void }) {
-  const input = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [tooLarge, setTooLarge] = useState<string | null>(null)
-  const busy = useReadOnBusy()
+  const readIfBegun = useReadIfBegun()
   const upload = useMutation({
     mutationFn: (chosen: File) => api.post('/imports', { migrator, file: chosen }, { timeoutMs: BACKUP_TIMEOUT_MS }),
     meta: { quiet: true },
     onSuccess: (answer) => onStarted(answer.import),
-    onError: (error) => error instanceof ApiError && busy(error.errors),
+    onError: readIfBegun,
   })
+  const pressed = usePressHold()
+  useUnloadGuard(upload.isPending)
+
+  const choose = (chosen: File, fits: boolean) => {
+    upload.reset()
+    setFile(fits ? chosen : null)
+    setTooLarge(
+      fits ? null : `حجم این فایل ${formatBytes(chosen.size)} است؛ هاست فایل بزرگ‌تر از ${formatBytes(limit)} را نمی‌پذیرد. آن را zip کنید، یا حد بارگذاری را در تنظیمات PHP هاست بالا ببرید.`,
+    )
+  }
 
   return (
     <div className="grid gap-3 pt-1">
@@ -245,42 +240,16 @@ function BackupForm({ migrator, from, limit, onStarted }: { migrator: string; fr
         </p>
         <p>{FINAL_BACKUP}</p>
       </div>
-      <input
-        ref={input}
-        type="file"
-        accept={ACCEPT}
-        className="sr-only"
-        // The button beside it opens it: no second stop for the keyboard.
-        tabIndex={-1}
-        aria-label="انتخاب فایل پشتیبان ربات قبلی"
-        onChange={(e) => {
-          const chosen = e.target.files?.[0]
-          e.target.value = ''
-          if (!chosen) return
-          upload.reset()
-          if (limit > 0 && chosen.size > limit) {
-            setFile(null)
-            setTooLarge(`حجم این فایل ${formatBytes(chosen.size)} است؛ هاست فایل بزرگ‌تر از ${formatBytes(limit)} را نمی‌پذیرد. آن را zip کنید، یا حد بارگذاری را در تنظیمات PHP هاست بالا ببرید.`)
-            return
-          }
-          setTooLarge(null)
-          setFile(chosen)
-        }}
-      />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button variant="secondary" icon={FileUp} aria-disabled={upload.isPending} onClick={() => input.current?.click()}>
+        <FilePick inputLabel="انتخاب فایل پشتیبان ربات قبلی" accept={ACCEPT} maxBytes={limit} icon={FileUp} aria-disabled={upload.isPending} onPick={choose}>
           {file ? 'انتخاب فایل دیگر' : 'انتخاب فایل'}
-        </Button>
-        {file && (
-          <span className="min-w-0 text-footnote wrap-anywhere text-muted-foreground">
-            <bdi dir="ltr">{file.name}</bdi> · {formatBytes(file.size)}
-          </span>
-        )}
+        </FilePick>
+        {file && <PickedFile file={file} />}
       </div>
       <FormError message={tooLarge ?? (upload.error ? messageOf(upload.error, 'file', 'migrator', 'import') : null)} failure={upload.error ?? undefined} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {/* Held until a file is picked: the button stays where the focus can reach it. */}
-        <Button icon={Upload} busy={upload.isPending} aria-disabled={file === null} onClick={() => file && upload.mutate(file)}>
+        <Button icon={Upload} busy={upload.isPending || pressed.held} aria-disabled={file === null} onClick={() => file && pressed.press(() => upload.mutate(file))}>
           بارگذاری و خواندن
         </Button>
         <p role="status" className="text-footnote text-muted-foreground empty:hidden">
@@ -307,21 +276,24 @@ interface Connection {
 function DatabaseForm({ migrator, onStarted }: { migrator: string; onStarted: (state: ImportState) => void }) {
   const form = useForm<Connection>({ host: '', port: '3306', database: '', username: '', password: '' })
   const { values, set, error } = form
-  const busy = useReadOnBusy()
+  const readIfBegun = useReadIfBegun()
 
   const connect = async () => {
-    const answer = await form.submit(
-      () =>
-        api.post('/imports/database', {
+    const answer = await form.submit(async () => {
+      try {
+        return await api.post('/imports/database', {
           migrator,
           host: values.host.trim(),
           port: asWhole(values.port),
           database: values.database.trim(),
           username: values.username.trim(),
           password: values.password,
-        }),
-      { onInvalid: busy },
-    )
+        })
+      } catch (failed) {
+        readIfBegun(failed)
+        throw failed
+      }
+    })
     if (answer !== undefined) onStarted(answer.import)
   }
 

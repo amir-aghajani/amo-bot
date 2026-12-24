@@ -7,11 +7,15 @@ use App\Modules\Accounts\Tasks\PruneAccountsTask;
 use App\Modules\Agency\Tasks\AgencyStandingTask;
 use App\Modules\Backups\Tasks\SendBackupsTask;
 use App\Modules\Imports\Tasks\PruneImportsTask;
+use App\Modules\Metering\Tasks\MeterUsageTask;
+use App\Modules\Metering\Tasks\RollupUsageTask;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
 use App\Modules\Orders\Tasks\ResumeDeliveriesTask;
 use App\Modules\Payments\Tasks\AutoApproveReceiptsTask;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Rates\Tasks\UpdateRatesTask;
 use App\Modules\Rewards\Services\Lottery;
+use App\Modules\Rewards\Tasks\GiveGiftsTask;
 use App\Modules\Rewards\Tasks\NightlyDrawTask;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
 use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
@@ -27,6 +31,8 @@ use App\Modules\Telegram\Tasks\PruneUpdatesTask;
 use App\Modules\Telegram\Tasks\SendBroadcastsTask;
 use App\Modules\Telegram\Tasks\SendReportsTask;
 use App\Modules\Updates\Tasks\CheckReleasesTask;
+use App\Modules\Updates\Tasks\HearHeldRequestsTask;
+use App\Modules\Updates\Tasks\TellMissingKeysTask;
 
 /*
  * Scheduled tasks, in the order a run takes them. `php bin/console schedule:run` (or the /cron/{token} URL, or bot:poll
@@ -37,12 +43,19 @@ use App\Modules\Updates\Tasks\CheckReleasesTask;
  * them at once. One run's time is shared over them (Core\Scheduling\Budget).
  */
 return static function (Scheduler $schedule): void {
+    // What the gateways said while an update held the shop, heard before any task decides about a payment.
+    $schedule->first(HearHeldRequestsTask::class);
+    // What an update's database part could not mend, said to the owner once.
+    $schedule->first(TellMissingKeysTask::class);
     // Card-to-card receipts nobody reviewed inside their method's window.
     $schedule->everyMinutes(1, AutoApproveReceiptsTask::class, eachBot: true);
     // Online gateways' payments asked about now and then, should a gateway's callback never come.
     $schedule->everyMinutes(1, OnlinePaymentsTask::class, eachBot: true);
     // Paid orders a process that died left undelivered (never a failed delivery: that one waits for support).
     $schedule->everyMinutes(1, ResumeDeliveriesTask::class, eachBot: true);
+    // «هدیه همراه خرید»: a delivered order's gifts that could not be given with it — a free service no server could take, a
+    // process that died — tried again, further apart each time, and given up on after some days.
+    $schedule->everyMinutes(1, GiveGiftsTask::class, eachBot: true);
     // Checkouts the customer walked away from, dropped once nothing happened to them for the owner's «مهلت سفارش
     // پرداخت‌نشده» (two days by default) and none of their payments may still settle — one made with a discount code once
     // the code's hold is over, its use given back.
@@ -69,6 +82,10 @@ return static function (Scheduler $schedule): void {
     // The agents' terms of selling, every agent's shop at once (a stopped bot's too): an agency's end and a month's minimum
     // purchase warned of days ahead, then the shop's selling suspended (never its bot); a month's minimum met lifts that.
     $schedule->everyMinutes(60, AgencyStandingTask::class, at: '00:10');
+    // «پرداخت به ازای مصرف»: each customer's month of usage charges gathered into one order once the month is over (a
+    // month missed caught up), and the services switched off for the balance past the shop's «حذف سرویس خاموش‌شده»
+    // deleted — in every shop that has some, a stopped agent's too.
+    $schedule->everyMinutes(5, RollupUsageTask::class);
     // The updates the bots took, remembered so one Telegram sends again is served once: forgotten once it cannot come again.
     $schedule->everyMinutes(60, PruneUpdatesTask::class, at: '00:25');
     // The websites' sessions that ended, the sign-in challenges that expired and the notices half a year old, every shop's.
@@ -90,6 +107,14 @@ return static function (Scheduler $schedule): void {
     $schedule->everyMinutes(DailyReport::CHECK_MINUTES, DailyReportTask::class, eachBot: true);
     // AmoBot's newest release read from GitHub once a day, so the owner's dashboard says when one is out.
     $schedule->everyMinutes(24 * 60, CheckReleasesTask::class, at: '03:30');
-    // The report groups: what the panel and the tasks above queued, at Telegram's pace. Last, so a tick's own reports go in them.
+    // «نرخ ارز»: the exchange rates read from their sources, once for the whole installation — nothing while no currency
+    // is switched on. Just before the reports, so a rate's alert goes out in its own tick.
+    $schedule->everyMinutes(5, UpdateRatesTask::class);
+    // The report groups: what the panel and the tasks above queued, at Telegram's pace. Last of the shops' work, so a tick's
+    // own reports go in them.
     $schedule->everyMinutes(1, SendReportsTask::class, eachBot: true);
+    // «پرداخت به ازای مصرف»: every metered service read from its panel — the servers read longest ago first — and charged
+    // to its customer's wallet, then switched off on its panel while the wallet cannot pay for it, on again once it can.
+    // After every shop's minute work, so the time they leave is its: its share would shrink with each shop otherwise.
+    $schedule->everyMinutes(1, MeterUsageTask::class);
 };

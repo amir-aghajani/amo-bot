@@ -10,7 +10,6 @@ use App\Core\Database\SortDirection;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Users\Models\User;
-use App\Support\LocalTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Carbon;
@@ -115,29 +114,47 @@ final class PageTest extends DatabaseTestCase
         self::assertSame([[(string) $ali->id, $ali->id], ['ali', null]], $asked, 'the term, and the term as a number');
     }
 
+    /**
+     * A few rows found are named; more go as a subquery the database reads once — the limit in it keeps MySQL and MariaDB
+     * from merging it into the list, whose every row they may then look up —, in each list that searches another table.
+     */
+    public function testWhatASearchOfAnotherTableFindsIsReadOnceHoweverMuchItIs(): void
+    {
+        $few = $this->customer(['telegram_id' => 1, 'first_name' => 'Sara']);
+        $rows = array_map(static fn(int $n): array => ['bot_id' => 1, 'telegram_id' => 1000 + $n, 'first_name' => 'Ali'], range(1, 201));
+        $this->db()->table('users')->insert($rows);
+        $ali = User::query()->where('first_name', 'Ali')->firstOrFail();
+        $orders = [$this->topUpOrder($few, '1000')->id, $this->topUpOrder($ali, '2000')->id];
+
+        self::assertSame([$few->id], User::idsMatching('sara'));
+        self::assertSame([], User::idsMatching('nobody'));
+
+        $many = User::idsMatching('ali');
+        self::assertInstanceOf(Builder::class, $many);
+        $found = Order::query()->whereIn('user_id', $many);
+        self::assertStringContainsString(' limit ' . PHP_INT_MAX . ') as ', $found->toSql());
+        self::assertSame([$orders[1]], $found->pluck('id')->all());
+        self::assertSame(1, $found->count());
+    }
+
     public function testARequestReadsItsDaysAsTheShopsMidnightsInUtc(): void
     {
-        LocalTime::use('Asia/Tehran');
-        try {
-            $days = PageRequest::fromQuery(['from' => '2026-10-06', 'to' => '2026-10-07'])->dates();
-            self::assertSame(['2026-10-05 20:30:00', '2026-10-07 20:30:00'], [$days->from?->toDateTimeString(), $days->until?->toDateTimeString()], "from the shop's midnight starting the first day to the one ending the last");
-            self::assertSame(['UTC', 'UTC'], [$days->from?->getTimezone()->getName(), $days->until?->getTimezone()->getName()], 'as the database keeps moments');
+        $days = PageRequest::fromQuery(['from' => '2026-10-06', 'to' => '2026-10-07'])->dates();
+        self::assertSame(['2026-10-05 20:30:00', '2026-10-07 20:30:00'], [$days->from?->toDateTimeString(), $days->until?->toDateTimeString()], "from the shop's midnight starting the first day to the one ending the last");
+        self::assertSame(['UTC', 'UTC'], [$days->from?->getTimezone()->getName(), $days->until?->getTimezone()->getName()], 'as the database keeps moments');
 
-            foreach ([[], ['from' => 'yesterday', 'to' => '2026-02-31'], ['from' => '2026-10-06 00:00', 'to' => '06-10-2026'], ['from' => ['2026-10-06'], 'to' => '']] as $query) {
-                $none = PageRequest::fromQuery($query)->dates();
-                self::assertSame([null, null], [$none->from, $none->until], (string) json_encode($query));
-            }
-            self::assertNull(PageRequest::fromQuery(['from' => '2026-10-06'])->dates()->until, 'either alone');
-        } finally {
-            LocalTime::use('UTC');
+        foreach ([[], ['from' => 'yesterday', 'to' => '2026-02-31'], ['from' => '2026-10-06 00:00', 'to' => '06-10-2026'], ['from' => ['2026-10-06'], 'to' => '']] as $query) {
+            $none = PageRequest::fromQuery($query)->dates();
+            self::assertSame([null, null], [$none->from, $none->until], (string) json_encode($query));
         }
+        self::assertNull(PageRequest::fromQuery(['from' => '2026-10-06'])->dates()->until, 'either alone');
     }
 
     public function testDaysNarrowAQueryAndATallyAddsUpItsMoney(): void
     {
         $customer = $this->customer();
         foreach (['2026-10-05 23:59:59' => '10.50', '2026-10-06 00:00:00' => '20.25', '2026-10-06 23:59:59' => '30.00', '2026-10-07 00:00:00' => '40.00'] as $at => $amount) {
-            Carbon::setTestNow($at);
+            Carbon::setTestNow(self::shopTime($at));
             $this->topUpOrder($customer, $amount);
         }
         $query = Order::query();
@@ -167,6 +184,17 @@ final class PageTest extends DatabaseTestCase
         self::assertSame(['page' => 2, 'per_page' => Page::PER_PAGE, 'total' => 30, 'last_page' => 2], $second->meta(), 'with() makes a new page');
 
         self::assertSame(['lines' => [], 'meta' => ['page' => 1, 'per_page' => Page::PER_PAGE, 'total' => 0, 'last_page' => 1]], Page::empty()->toArray('lines'));
+    }
+
+    public function testADayThatIsNoDateIsNoBound(): void
+    {
+        $day = PageRequest::fromQuery(['from' => '2026-03-20', 'to' => '2026-03-20'])->dates();
+        self::assertEqualsWithDelta(86400, $day->from?->diffInSeconds($day->until), 0.001, 'one whole day, both ends included');
+
+        foreach (['', '2026-02-31', '2026-3-2', '20-03-2026', '0000-01-01', "2026\0-01-01", 'yesterday'] as $none) {
+            $range = PageRequest::fromQuery(['from' => $none, 'to' => $none])->dates();
+            self::assertSame([null, null], [$range->from, $range->until], json_encode($none) ?: '');
+        }
     }
 
     public function testTheSearchTermIsTrimmedLatinDigitsCutToSixtyFour(): void

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Ui;
 
 use App\Modules\Telegram\Admin\Door\ApiFile;
+use App\Modules\Telegram\Api\Limits;
+use App\Modules\Telegram\Texts\TelegramHtml;
 
 /**
  * What a management screen shows: its title, the path of sections it is in, its lines (Telegram's HTML: whatever came
@@ -18,7 +20,7 @@ use App\Modules\Telegram\Admin\Door\ApiFile;
  */
 final class View
 {
-    /** The most of a message Telegram shows; a longer screen is cut, saying so. */
+    /** The most of a message shown, counted as Telegram counts it (TelegramHtml::visibleLength()); a longer screen is cut, saying so. */
     private const TEXT_MOST = 4000;
 
     /** The most of a picture's caption. */
@@ -397,7 +399,7 @@ final class View
         $parts = [...$notices, ...($notices === [] ? [] : ['']), '<b>' . Fmt::e($this->title) . '</b>', ...$this->lines];
         $text = rtrim(implode("\n", $parts));
         $most = $this->picture !== null ? self::CAPTION_MOST : self::TEXT_MOST;
-        if (mb_strlen($text) <= $most) {
+        if (TelegramHtml::visibleLength($text) <= $most) {
             return $text;
         }
 
@@ -405,8 +407,8 @@ final class View
         // tags it opened closed after.
         $kept = '';
         foreach ($parts as $part) {
-            $room = $most - 40 - mb_strlen($kept) - ($kept === '' ? 0 : 1);
-            if (mb_strlen($part) <= $room) {
+            $room = $most - 40 - TelegramHtml::visibleLength($kept) - ($kept === '' ? 0 : 1);
+            if (TelegramHtml::visibleLength($part) <= $room) {
                 $kept .= ($kept === '' ? '' : "\n") . $part;
 
                 continue;
@@ -420,10 +422,15 @@ final class View
         return rtrim($kept) . "\n…";
     }
 
-    /** `$html` cut to `$room` characters, never inside a tag or an entity, the tags still open closed after «…». */
+    /** `$html` cut to `$room` UTF-16 units as they are shown, never inside a tag or an entity, the tags still open closed after «…». */
     private static function cut(string $html, int $room): string
     {
-        $piece = mb_substr($html, 0, $room);
+        // What the room left by tags and entities, which are not shown, holds is taken too.
+        $most = Limits::length($html);
+        for ($units = $room; $units < $most && ($left = $room - TelegramHtml::visibleLength(Limits::cut($html, $units))) > 0;) {
+            $units += $left;
+        }
+        $piece = Limits::cut($html, $units);
         $lt = mb_strrpos($piece, '<');
         if ($lt !== false && mb_strpos($piece, '>', $lt) === false) {
             $piece = mb_substr($piece, 0, $lt);
@@ -433,7 +440,7 @@ final class View
             $piece = mb_substr($piece, 0, $amp);
         }
         // A premium emoji cut from its emoji is no emoji: it goes whole.
-        $piece = preg_replace('~<tg-emoji\b[^>]*>[^<]*$~u', '', $piece) ?? $piece;
+        $piece = preg_replace('~<tg-emoji\b[^>]*>[^<]*\z~u', '', $piece) ?? $piece;
 
         $open = [];
         preg_match_all('~<(/?)([a-z][a-z0-9-]*)\b[^>]*>~i', $piece, $tags, PREG_SET_ORDER);

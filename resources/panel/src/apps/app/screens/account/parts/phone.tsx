@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { Phone } from 'lucide-react'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { result } from '@/apps/app/telegram/haptics'
-import { openTelegramLink, supports, when } from '@/apps/app/telegram/webapp'
+import { openLink, supports, when } from '@/apps/app/telegram/webapp'
 import { Row, Section } from '@/apps/app/ui/section'
 import { Notice } from '@/apps/app/ui/states'
 import type { PhoneMoment } from '@/lib/api-types'
+import { listed } from '@/lib/format'
 
 /*
  * The customer's phone number on «حساب من»: shown once the bot has it; while the shop's bot asks for theirs — before
@@ -29,10 +30,7 @@ const MOMENT_WORDS: Record<PhoneMoment, string> = {
 
 /** «برای خرید و تمدید لازم است»: what the number is needed for, while the shop asks it only at `moments`. */
 function momentsWords(moments: PhoneMoment[]): string {
-  const words = moments.map((moment) => MOMENT_WORDS[moment])
-  const listed = words.length > 1 ? `${words.slice(0, -1).join('، ')} و ${words[words.length - 1]}` : (words[0] ?? '')
-
-  return `برای ${listed} لازم است`
+  return `برای ${listed(moments.map((moment) => MOMENT_WORDS[moment]))} لازم است`
 }
 
 interface PhoneSectionProps {
@@ -43,17 +41,18 @@ interface PhoneSectionProps {
   moments: PhoneMoment[]
   /** Never asked the number: support excused them, or they are a bot admin (`GET /me` customer.phone_exempt). */
   exempt: boolean
-  /** Only Iranian numbers (+98) count (`GET /` shop.phone_iran_only): another country's on file is asked again. */
+  /** Only Iranian numbers (+98) count (`GET /` shop.phone_iran_only): said as one is asked. */
   iranOnly: boolean
+  /** The number on file is one the shop does not take now, another country's (`GET /me` phone_refused): asked again. */
+  refused: boolean
   /** The shop's bot, for a client that cannot send the contact from here. */
   botUrl: string | null
 }
 
-export function PhoneSection({ phone, required, moments, exempt, iranOnly, botUrl }: PhoneSectionProps) {
+export function PhoneSection({ phone, required, moments, exempt, iranOnly, refused, botUrl }: PhoneSectionProps) {
   const [shared, setShared] = useState<boolean | null>(null)
   const asked = !exempt && (required || moments.length > 0)
-  // A number the shop does not take now: another country's, while Iranian ones alone count.
-  const foreign = phone !== null && iranOnly && asked && !phone.startsWith('+98')
+  const foreign = phone !== null && asked && refused
   const taken = phone !== null && !foreign
 
   useEffect(() => {
@@ -68,7 +67,7 @@ export function PhoneSection({ phone, required, moments, exempt, iranOnly, botUr
     return () => clearInterval(timer)
   }, [shared, taken])
 
-  if (phone !== null && !foreign) {
+  if (taken) {
     return (
       <Section>
         <Row icon={Phone} tint="#30b350" title="شماره تلفن" value={<span className="ltr">{phone}</span>} />
@@ -80,7 +79,7 @@ export function PhoneSection({ phone, required, moments, exempt, iranOnly, botUr
   const direct = supports('6.9')
   const share = () => {
     if (!direct) {
-      if (botUrl !== null) openTelegramLink(botUrl)
+      if (botUrl !== null) openLink(botUrl)
       return
     }
     when('6.9', (app) =>
@@ -97,7 +96,7 @@ export function PhoneSection({ phone, required, moments, exempt, iranOnly, botUr
       {foreign && (
         <div className="px-4 pt-3">
           <Notice tone="warning">
-            این فروشگاه فقط شماره‌های ایران (<span className="ltr">+98</span>) را می‌پذیرد و شماره <span className="ltr">{phone}</span> پذیرفته نیست. اگر شماره ایرانی ندارید، با پشتیبانی تماس بگیرید.
+            این فروشگاه فقط شماره‌های ایران (<span className="ltr">+98</span>) را می‌پذیرد و شماره <span className="ltr">{phone}</span> پذیرفته نیست. اگر شماره ایرانی ندارید، به پشتیبانی پیام بدهید.
           </Notice>
         </div>
       )}
@@ -122,7 +121,7 @@ export function PhoneSection({ phone, required, moments, exempt, iranOnly, botUr
         <div className="px-4 pt-3 pb-4">
           {/* Telegram sends their Telegram account's number: the bot takes it only if it is Iranian. */}
           {shared && foreign ? (
-            <Notice tone="warning">اگر شماره تلگرامتان ایرانی است چند لحظه بعد اینجا ثبت می‌شود؛ وگرنه با پشتیبانی تماس بگیرید.</Notice>
+            <Notice tone="warning">اگر شماره تلگرامتان ایرانی است چند لحظه بعد اینجا ثبت می‌شود؛ وگرنه به پشتیبانی پیام بدهید.</Notice>
           ) : (
             <Notice tone={shared ? 'success' : 'warning'}>{shared ? 'شماره شما برای ربات فرستاده شد؛ چند لحظه بعد اینجا ثبت می‌شود.' : 'شماره فرستاده نشد؛ هر وقت خواستید دوباره بزنید.'}</Notice>
           )}

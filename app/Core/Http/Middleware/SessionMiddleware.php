@@ -13,8 +13,8 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 /**
  * Opens the session for the panels' APIs. A read (GET, HEAD) releases it at once — it has read who is signed in — so a
- * page's reads run in parallel instead of queueing on the session file's lock; a write keeps it to the end. Nothing
- * else PHP answers opens a session.
+ * page's reads run in parallel instead of queueing on the session file's lock; a write keeps it until who is signed in is
+ * known (Auth\PanelAuthMiddleware), or, signing in or out, to the end. Nothing else PHP answers opens a session.
  */
 final class SessionMiddleware implements MiddlewareInterface
 {

@@ -85,7 +85,37 @@ final class CatalogCategoriesTest extends BotTestCase
         $this->tapAs(Nav::to('ctv', 'gone', $second->id));
         self::assertNull(PlanCategory::query()->find($second->id));
         self::assertNull($plan->refresh()->category_id, 'the plan stays, uncategorised');
+        $this->tapAs(Nav::to('ctv', 'gone', $second->id));
+        self::assertSame('این دسته دیگر نیست.', $this->popup(), 'a second «yes»: gone already');
         self::assertNotNull(PlanCategory::query()->find($first->id));
+    }
+
+    public function testANameThatShowsNothingOrIsTooLongIsAskedAgain(): void
+    {
+        $this->owner();
+        $this->tapAs(Nav::to('ctv', 'new'));
+
+        foreach (["\u{200B}\u{200C}" => 'zero-width characters alone', "\u{3164}" => 'a filler letter', str_repeat('آ', 5000) => 'past its most'] as $typed => $why) {
+            $this->sayAs((string) $typed);
+            self::assertStringStartsWith('<b>⚠️ نام دسته', $this->said()[0], "{$why}: said over the question");
+        }
+        $this->send($this->message(null, ['sticker' => ['file_id' => 'x']], chat: self::OWNER));
+        self::assertSame(0, PlanCategory::query()->count(), 'no button without words in the customers\' list');
+
+        $this->sayAs('ماهانه');
+        self::assertSame('ماهانه', PlanCategory::query()->sole()->name, 'the question waited');
+    }
+
+    public function testAnAgentsButtonNamingTheMainShopsCategoryChangesNothing(): void
+    {
+        $category = $this->category(['name' => 'ماهانه']);
+        $bot = $this->agentBot();
+
+        foreach (['tog', 'gone', 'name'] as $action) {
+            $this->sendTo($bot, $this->tap(Nav::to('ctv', $action, $category->id, 0), chat: self::AGENT_TELEGRAM_ID));
+            self::assertSame('این دسته دیگر نیست.', $this->popup(), "{$action}: none of theirs");
+        }
+        self::assertSame(['ماهانه', true], [$category->refresh()->name, $category->is_active]);
     }
 
     public function testAShopsAdminChangesTheCategoriesAsTheOwnerDoes(): void

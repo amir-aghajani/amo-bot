@@ -6,8 +6,10 @@ namespace App\Modules\Providers\Services;
 
 use App\Modules\Providers\Contracts\ShapedPerServer;
 use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Providers\Enums\Unsellable;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
+use App\Support\Persian;
 
 /**
  * Whether a server can take a new client right now, and if not, why (worded for the owner): its connector is installed
@@ -30,26 +32,37 @@ final class ServerReadiness
 
     public function __construct(private readonly ProviderRegistry $providers) {}
 
-    /** Why the server cannot take a new client now; null when it can. */
+    /** Why the server cannot take a new client now, in words; null when it can. */
     public function problem(Server $server): ?string
+    {
+        return $this->verdict($server)[1] ?? null;
+    }
+
+    /**
+     * What keeps the server from taking a new client now, and its words for the owner; null when it can.
+     *
+     * @return array{Unsellable, string}|null
+     */
+    public function verdict(Server $server): ?array
     {
         $driver = $this->providers->find($server->driver);
         if ($driver === null) {
-            return self::NO_CONNECTOR;
+            return [Unsellable::NoConnector, self::NO_CONNECTOR];
         }
         $own = $driver instanceof ShapedPerServer ? $driver->problemOf($server) : null;
         $delivery = $server->delivery();
+        $panel = $this->providers->capabilities($server);
 
         return match (true) {
-            $own !== null => $own,
-            !$server->is_active => 'سرور غیرفعال است.',
-            $delivery->link() && $server->serves_subscriptions === null => 'سرور هنوز بررسی نشده است؛ تا معلوم نشود لینک اشتراک می‌دهد، به مشتری نشان داده نمی‌شود.',
-            $delivery->link() && !$server->servesSubscriptions() => 'سرور لینک اشتراک نمی‌دهد؛ ' . self::noLinks($this->providers->capabilities($server)),
-            $delivery->configs() && !$this->providers->capabilities($server)->configs => self::NO_CONFIGS,
+            $own !== null => [Unsellable::Connector, $own],
+            !$server->is_active => [Unsellable::SwitchedOff, 'سرور غیرفعال است.'],
+            $delivery->link() && $server->serves_subscriptions === null => [Unsellable::Unchecked, 'سرور هنوز بررسی نشده است؛ تا معلوم نشود لینک اشتراک می‌دهد، به مشتری نشان داده نمی‌شود.'],
+            $delivery->link() && !$server->servesSubscriptions() => [Unsellable::NoLinks, 'سرور لینک اشتراک نمی‌دهد؛ ' . self::noLinks($panel)],
+            $delivery->configs() && !$panel->configs => [Unsellable::NoConfigs, self::NO_CONFIGS],
             // The server form's own refusal (Capabilities::$credentials), for a server saved before its connector lost them.
-            $delivery->credentials() && !$this->providers->capabilities($server)->credentials => ServerService::NO_CREDENTIALS,
-            PanelBalances::blocked($server) => self::BLOCKED,
-            !$server->hasCapacity() => 'ظرفیت سرور پر است.',
+            $delivery->credentials() && !$panel->credentials => [Unsellable::NoCredentials, ServerService::NO_CREDENTIALS],
+            PanelBalances::blocked($server) => [Unsellable::Blocked, self::BLOCKED],
+            !$server->hasCapacity() => [Unsellable::Full, 'ظرفیت سرور پر است.'],
             default => null,
         };
     }
@@ -64,6 +77,6 @@ final class ServerReadiness
         $what = $panel->noLinks ?? 'سرور را دوباره بررسی کنید.';
         $instead = array_keys(array_filter(['«کانفیگ»' => $panel->configs, '«نام کاربری و رمز»' => $panel->credentials]));
 
-        return $instead === [] ? $what : $what . ' به جای آن می‌توانید «تحویل سرویس» سرور را ' . implode(' یا ', $instead) . ' کنید.';
+        return $instead === [] ? $what : $what . ' به جای آن می‌توانید «تحویل سرویس» سرور را ' . Persian::either($instead) . ' کنید.';
     }
 }

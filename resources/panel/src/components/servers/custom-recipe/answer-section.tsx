@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Download } from 'lucide-react'
 import { Field, FieldGroup } from '@/components/field'
 import { FormError } from '@/components/form-footer'
@@ -21,6 +21,7 @@ import type { Recipe } from '@/lib/custom-panel/recipe'
 import { answerShown, MASK } from '@/lib/custom-panel/trial'
 import { isolate } from '@/lib/direction'
 import { formatBytes, formatDate, formatNumber, formatSpan, UNLIMITED } from '@/lib/format'
+import { packageDays, packageDevices, packageTraffic } from '@/lib/packages'
 import { useProbe } from '@/lib/use-probe'
 import { cn, originOf } from '@/lib/utils'
 
@@ -128,7 +129,11 @@ export function AnswerSection({ recipe, onChange, hints, id, host }: AnswerSecti
                 </span>
               ),
             }))}
-            onChange={setChosen}
+            onChange={(next) => {
+              setChosen(next)
+              // A refusal on screen was of the answer chosen before.
+              if (!fetcher.busy) fetcher.clear()
+            }}
           />
         </FieldGroup>
       )}
@@ -234,29 +239,35 @@ function said<T>(read: Read<T>, words: (value: T) => string, missing = 'در ج�
   }
 }
 
-/** The preview's lines: each value the shop reads, by its words. */
-function previewLines(preview: UserPreview): { label: string; text: string; warn: boolean; ltr?: true }[] {
-  const lines = [
-    { label: 'نام', said: said(preview.name, (name) => name), ltr: true as const },
-    { label: 'شناسه', said: said(preview.id, (value) => value), ltr: true as const },
+/** A value the preview may say: its label, what is said of it (null: the recipe does not read it), Latin when `ltr`. */
+interface PreviewFact {
+  label: string
+  said: { text: string; warn: boolean } | null
+  ltr?: true
+}
+
+/** Each value the shop reads of a user, by its words. */
+function userFacts(preview: UserPreview): PreviewFact[] {
+  return [
+    { label: 'نام', said: said(preview.name, (name) => name), ltr: true },
+    { label: 'شناسه', said: said(preview.id, (value) => value), ltr: true },
     { label: 'مصرف', said: said(preview.used, formatBytes) },
     { label: 'حجم', said: said(preview.limit, (bytes) => (bytes === null ? UNLIMITED : formatBytes(bytes)), 'در جواب نیست؛ نامحدود خوانده می‌شود') },
     { label: 'انقضا', said: said(preview.expire, (date) => (date === null ? 'بدون پایان' : formatDate(date)), 'در جواب نیست؛ بدون پایان خوانده می‌شود') },
     { label: 'در انتظار اولین اتصال', said: said(preview.onHold, (seconds) => (seconds === 0 ? 'ندارد' : formatSpan(seconds))) },
     { label: 'وضعیت', said: said(preview.enabled, (on) => (on ? 'روشن' : 'خاموش')) },
-    { label: 'لینک', said: said(preview.link, (link) => link), ltr: true as const },
+    { label: 'لینک', said: said(preview.link, (link) => link), ltr: true },
     { label: 'کانفیگ‌ها', said: said(preview.configs, (links) => `${formatNumber(links.length)} کانفیگ`) },
     { label: 'آنلاین', said: said(preview.online, (online) => (online ? 'آنلاین' : 'آفلاین')) },
     { label: 'کاربر هم‌زمان', said: said(preview.ipLimit, (count) => (count === 0 ? UNLIMITED : formatNumber(count))) },
-    { label: 'شناسه دوم', said: said(preview.secondId, (value) => value), ltr: true as const },
+    { label: 'شناسه دوم', said: said(preview.secondId, (value) => value), ltr: true },
     { label: 'تمام شده', said: said(preview.ended, (ended) => (ended ? 'بله' : 'خیر'), 'در جواب نیست؛ تمام‌نشده خوانده می‌شود') },
-    ...credentialLines(preview),
+    ...credentialFacts(preview),
   ]
-  return lines.flatMap(({ label, said: line, ltr }) => (line === null ? [] : [{ label, ...line, ...(ltr && !line.warn ? { ltr } : {}) }]))
 }
 
-/** The username and password lines of the preview: the username read (or the shop's own name), the password never shown. */
-function credentialLines(preview: UserPreview): { label: string; said: { text: string; warn: boolean } | null; ltr?: true }[] {
+/** The username and password of the preview: the username read (or the shop's own name), the password never shown. */
+function credentialFacts(preview: UserPreview): PreviewFact[] {
   const credentials = preview.credentials
   if (!credentials) return []
   const username = said(credentials.username, (name) => name)
@@ -267,9 +278,41 @@ function credentialLines(preview: UserPreview): { label: string; said: { text: s
         ? { text: 'رمزی که فروشگاه می‌سازد', warn: false }
         : { text: 'ندارد', warn: true }
   return [
-    { label: credentials.ownName ? 'نام کاربری (نام فروشگاه)' : 'نام کاربری', said: username, ltr: true as const },
+    { label: credentials.ownName ? 'نام کاربری (نام فروشگاه)' : 'نام کاربری', said: username, ltr: true },
     { label: 'رمز', said: password },
   ]
+}
+
+/** What the shop reads of a sample, in a box of its own under it: whose it is said, then its values. */
+function PreviewBox({ of, children }: { of?: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
+      <span className="text-footnote font-medium">
+        آنچه فروشگاه از این جواب می‌خواند
+        {of !== undefined && ` (${of})`}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/** The values read, each beside its label; a long one (a link) is cut short in its line, never widening the box. */
+function PreviewFacts({ facts }: { facts: PreviewFact[] }) {
+  return (
+    <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-footnote">
+      {facts.map(
+        ({ label, said: line, ltr }) =>
+          line !== null && (
+            <div key={label} className="flex min-w-0 items-baseline gap-1">
+              <dt className="shrink-0 text-muted-foreground">{label}:</dt>
+              <dd className={line.warn ? 'text-warning' : 'min-w-0 truncate'} dir={ltr && !line.warn ? 'ltr' : undefined}>
+                {line.text}
+              </dd>
+            </div>
+          ),
+      )}
+    </dl>
+  )
 }
 
 interface PreviewLineProps {
@@ -293,24 +336,13 @@ function PreviewLine({ recipe, kind, answer, username, address, subscriptionUrl 
   }
 
   return (
-    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
-      <span className="text-footnote font-medium">آنچه فروشگاه از این جواب می‌خواند{kind === 'list' && ' (اولین کاربر لیست)'}</span>
+    <PreviewBox of={kind === 'list' ? 'اولین کاربر لیست' : undefined}>
       {found.found ? (
-        // A long value (the link) is cut short in its line, never widening the box.
-        <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-footnote">
-          {previewLines(previewUser(recipe, found.user, { origin: originOf(address), subscriptionUrl })).map((line) => (
-            <div key={line.label} className="flex min-w-0 items-baseline gap-1">
-              <dt className="shrink-0 text-muted-foreground">{line.label}:</dt>
-              <dd className={line.warn ? 'text-warning' : 'min-w-0 truncate'} dir={line.ltr ? 'ltr' : undefined}>
-                {line.text}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <PreviewFacts facts={userFacts(previewUser(recipe, found.user, { origin: originOf(address), subscriptionUrl }))} />
       ) : (
         <p className="text-footnote text-warning">{found.problem}</p>
       )}
-    </div>
+    </PreviewBox>
   )
 }
 
@@ -323,8 +355,7 @@ function PackagesPreview({ recipe, answer }: { recipe: Recipe; answer: unknown }
   const read = previewPackages(recipe.packages, answer)
 
   return (
-    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
-      <span className="text-footnote font-medium">آنچه فروشگاه از این جواب می‌خواند{read.found && ` (${formatNumber(read.packages.length)} پکیج)`}</span>
+    <PreviewBox of={read.found ? `${formatNumber(read.packages.length)} پکیج` : undefined}>
       {!read.found ? (
         <p className="text-footnote text-warning">{read.problem}</p>
       ) : read.packages.length === 0 ? (
@@ -337,9 +368,9 @@ function PackagesPreview({ recipe, answer }: { recipe: Recipe; answer: unknown }
               <bdi dir="ltr" className="text-caption text-muted-foreground">
                 {item.key}
               </bdi>
-              <span>{item.totalBytes === null ? UNLIMITED : formatBytes(item.totalBytes)}</span>
-              <span>{item.days === 0 ? 'بدون پایان' : `${formatNumber(item.days)} روز`}</span>
-              <span>{item.ipLimit === 0 ? 'بدون محدودیت کاربر' : `${formatNumber(item.ipLimit)} کاربر`}</span>
+              <span>{packageTraffic({ total_bytes: item.totalBytes ?? 0 })}</span>
+              <span>{packageDays(item)}</span>
+              <span>{packageDevices({ ip_limit: item.ipLimit })}</span>
               {item.price !== null && (
                 <span className="min-w-0 wrap-anywhere text-muted-foreground">
                   قیمت <bdi dir="ltr">{item.price}</bdi>
@@ -350,35 +381,21 @@ function PackagesPreview({ recipe, answer }: { recipe: Recipe; answer: unknown }
           {read.packages.length > PACKAGES_SHOWN && <li className="text-muted-foreground">و {formatNumber(read.packages.length - PACKAGES_SHOWN)} پکیج دیگر…</li>}
         </ul>
       )}
-    </div>
+    </PreviewBox>
   )
 }
 
 /** What the shop would read of its credit in the sample: what is left, and whether the account is blocked. */
 function BalancePreviewLine({ recipe, answer }: { recipe: Recipe; answer: unknown }) {
   const read = previewBalance(recipe, answer)
-  const lines = [
+  const facts: PreviewFact[] = [
     { label: 'اعتبار مانده', said: said(read.available, (value) => value), ltr: true },
     { label: 'مسدود', said: said(read.blocked, (blocked) => (blocked ? 'بله؛ این سرور نمی‌فروشد' : 'خیر'), 'در جواب نیست؛ مسدود نیست خوانده می‌شود') },
-  ].flatMap(({ label, said: line, ltr }) => (line === null ? [] : [{ label, ...line, ltr: ltr === true && !line.warn }]))
+  ]
 
   return (
-    <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-fill/40 p-3">
-      <span className="text-footnote font-medium">آنچه فروشگاه از این جواب می‌خواند</span>
-      {lines.length === 0 ? (
-        <p className="text-footnote text-muted-foreground">جای اعتبار مانده یا مسدود بودن هنوز گفته نشده.</p>
-      ) : (
-        <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-footnote">
-          {lines.map((line) => (
-            <div key={line.label} className="flex min-w-0 items-baseline gap-1">
-              <dt className="shrink-0 text-muted-foreground">{line.label}:</dt>
-              <dd className={line.warn ? 'text-warning' : 'min-w-0 truncate'} dir={line.ltr ? 'ltr' : undefined}>
-                {line.text}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
+    <PreviewBox>
+      {facts.every((fact) => fact.said === null) ? <p className="text-footnote text-muted-foreground">جای اعتبار مانده یا مسدود بودن هنوز گفته نشده.</p> : <PreviewFacts facts={facts} />}
+    </PreviewBox>
   )
 }

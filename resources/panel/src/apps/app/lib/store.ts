@@ -17,6 +17,13 @@ export function setBearer(token: string | null): void {
   bearer = token
 }
 
+let refusal: string | null = null
+
+/** Why a session that ended under a screen cannot be renewed (lib/session), for the requests refused from now on to say; null once it can. */
+export function setSignInRefusal(words: string | null): void {
+  refusal = words
+}
+
 /** The Store API, as the signed-in customer. */
 export const store = apiClient<StoreWrite>(storeBase, (): Record<string, string> => (bearer === null ? {} : { Authorization: `Bearer ${bearer}` }))
 
@@ -60,9 +67,22 @@ export function problemOf(error: unknown): string {
   if (isStaleBuildError(error)) return navigator.onLine === false ? OFFLINE : 'این صفحه باز نشد؛ اگر فروشگاه همین الان به‌روز شده، چند دقیقه بعد دوباره امتحان کنید.'
   if (!(error instanceof ApiError)) return 'خطایی پیش آمد؛ دوباره تلاش کنید.'
   if (error.status === 0) return error.facts.offline ? OFFLINE : 'پاسخی از فروشگاه نرسید؛ کمی بعد دوباره تلاش کنید.'
+  // The app signs in again by itself (lib/session), or says why it cannot: the API's own words send a website's reader to
+  // its sign-in page.
+  if (signedOut(error)) return refusal ?? 'ورود شما به فروشگاه تازه می‌شود؛ چند لحظه دیگر دوباره امتحان کنید.'
   if (error.facts.foreign) return 'پاسخ فروشگاه خوانده نشد؛ کمی بعد دوباره تلاش کنید.'
   const id = error.facts.requestId
   return error.status >= 500 && id ? `${error.message} (کد پیگیری: ${id})` : error.message
+}
+
+/** The request got no answer while the phone said it had no connection. */
+export function offline(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 0 && error.facts.offline === true
+}
+
+/** What to tell the customer of a read that failed: problemOf()'s words — but offline, that it waits for the connection and is made again by itself (lib/query). */
+export function readProblemOf(error: unknown): string {
+  return offline(error) ? 'اینترنت وصل نیست؛ وصل که شد، خودکار دوباره امتحان می‌شود.' : problemOf(error)
 }
 
 /** The first refusal under a request field, for the input it is about. */

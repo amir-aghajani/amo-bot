@@ -12,12 +12,16 @@ final class TelegramApiException extends \RuntimeException
 {
     private ?Refusal $refusal = null;
 
-    /** @param array<string, mixed> $parameters The "parameters" object Telegram may attach (e.g. retry_after). */
+    /**
+     * @param array<string, mixed> $parameters The "parameters" object Telegram may attach (e.g. retry_after).
+     * @param bool $undone With no error code: the call certainly did nothing — it never reached the Bot API, or its server failed
+     */
     public function __construct(
         string $message,
         public readonly int $errorCode = 0,
         public readonly array $parameters = [],
         ?\Throwable $previous = null,
+        private readonly bool $undone = false,
     ) {
         parent::__construct($message, $errorCode, $previous);
     }
@@ -31,6 +35,22 @@ final class TelegramApiException extends \RuntimeException
     public function is(Refusal ...$refusals): bool
     {
         return in_array($this->refusal(), $refusals, true);
+    }
+
+    /**
+     * Whether a call whoever it was for would have failed so, and certainly did nothing: the connection was never made,
+     * Telegram's servers failed (5xx), it asked for patience, or it refused the token. The same message may be sent again.
+     * Not a call that timed out or was cut off once on its way, nor a gateway's 504: it may have been carried out.
+     */
+    public function didNothing(): bool
+    {
+        return $this->undone || $this->is(Refusal::FloodWait, Refusal::TokenRejected) || self::serverFailed($this->errorCode);
+    }
+
+    /** Whether an HTTP status or an error code says the server failed the call rather than gave up waiting for its answer. */
+    public static function serverFailed(int $code): bool
+    {
+        return $code >= 500 && $code !== 504;
     }
 
     /** The seconds a flood limit asks to wait, when Telegram said. */

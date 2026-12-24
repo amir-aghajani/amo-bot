@@ -53,7 +53,7 @@ final class Words
             return Validation::tooLong($label, self::URL_MAX);
         }
         if (!mb_check_encoding($url, 'UTF-8') || preg_match('/[\s\p{Cc}\p{Z}]|(?!\x{200C})\p{Cf}/u', $url) === 1) {
-            return "{$label} فاصله یا نویسه نامرئی دارد؛ آدرس را دوباره کپی کنید یا بنویسید.";
+            return "{$label} فاصله یا کاراکتر نامرئی دارد؛ آدرس را دوباره کپی کنید یا بنویسید.";
         }
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));

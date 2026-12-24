@@ -23,7 +23,7 @@ final class FieldSpec
         public readonly array $when = [],
         /** Shown after a number («ثانیه»); defaults to the field's own unit. */
         public readonly ?string $unit = null,
-        /** Latin content (a host, a username): drawn left to right. */
+        /** Latin content (a host, a username, a port — whose digits then stay Latin): drawn left to right. */
         public readonly bool $ltr = false,
     ) {}
 }

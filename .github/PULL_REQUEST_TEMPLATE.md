@@ -9,7 +9,8 @@
 ## Checks
 
 - [ ] `composer check` — the code style, PHPStan (level 6, dead code) and the PHP tests
-- [ ] `pnpm check` — the panels: API types, typecheck, oxlint, knip, Prettier and their tests (when they changed)
+- [ ] `pnpm check` — the panels: API types and the settings' index, typecheck, oxlint, knip, Prettier and their tests (when
+      they changed)
 - [ ] `php scripts/docs.php --check` — after `php scripts/docs.php` when what a generated page is made from changed
 - [ ] `resources/api/openapi.yaml` changed with the API, then `pnpm api:types`
 - [ ] the wiki pages in `docs/` changed with the behaviour they describe, and new code says what it does in short

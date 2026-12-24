@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Store\Api;
 
+use App\Core\Exceptions\TooManyAttemptsException;
+use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Modules\Accounts\Http\Customer;
+use App\Modules\Rewards\Exceptions\GiftCodeRefusedException;
 use App\Modules\Store\Http\StoreMiddleware;
 use App\Modules\Store\Services\CustomerGates;
 use App\Modules\Store\Services\CustomerGiftCodes;
@@ -24,7 +27,13 @@ final class GiftCodesController extends ApiController
         private readonly CustomerGates $gates,
     ) {}
 
-    /** POST /gift-codes/redeem — {code} */
+    /**
+     * POST /gift-codes/redeem — {code}: what it gave.
+     *
+     * @throws ValidationException 422 on `status`: the bot's gates hold them back
+     * @throws GiftCodeRefusedException 422 on `code`
+     * @throws TooManyAttemptsException 429
+     */
     public function redeem(Request $request, Response $response): Response
     {
         $customer = Customer::of($request)->user;

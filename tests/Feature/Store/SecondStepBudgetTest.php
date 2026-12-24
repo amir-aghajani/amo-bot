@@ -9,6 +9,7 @@ use App\Modules\Accounts\Enums\ChallengePurpose;
 use App\Modules\Accounts\Services\AuthChallenges;
 use App\Modules\Accounts\Services\TwoFactor;
 use App\Modules\Auth\Services\SignInThrottle;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Store\Models\Website;
@@ -112,6 +113,17 @@ final class SecondStepBudgetTest extends HttpTestCase
         $this->bearer(null);
 
         self::assertSame(429, $this->secondStep(Totp::code($this->secret))->getStatusCode(), "the sign-in's second step waits too");
+    }
+
+    /** A second step begun in one shop is finished in none other: under an agent's website's key the challenge names nothing. */
+    public function testAChallengeOpensNothingInAnotherShop(): void
+    {
+        $agentsSite = CurrentBot::run($this->agentBot(), fn(): Website => $this->website());
+        $asked = $this->decode($this->postJson($this->storeApi($this->website, '/auth/login'), ['email' => self::WEB_EMAIL, 'password' => self::WEB_PASSWORD]))['two_factor']['challenge'];
+        $answer = fn(Website $website): ResponseInterface => $this->postJson($this->storeApi($website, '/auth/login/2fa'), ['challenge' => $asked, 'code' => Totp::code($this->secret)]);
+
+        self::assertSame(401, $answer($agentsSite)->getStatusCode());
+        self::assertSame(200, $answer($this->website)->getStatusCode(), 'where it began');
     }
 
     /** A password sign-in's second step for Sara: a challenge of her own, and `$code`. */

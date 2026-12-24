@@ -23,8 +23,9 @@ use Psr\Log\LoggerInterface;
 /**
  * A ticket message's picture, under the shop's one picture rule (Users\Services\CustomerPictures): an upload judged by
  * its bytes and kept in the tickets' folder (`tickets.path`) under a name the shop makes up until its ticket has been
- * closed a while (prune(): as long as the owner's «زمان‌بندی کارها» says), or a photo sent in Telegram, kept by its file id. Served to the panels and the website
- * (fetch()), and sent to a customer's chat as a photo (send(): support's answer, the bot's ticket screen).
+ * closed a while (prune(): as long as the owner's «زمان‌بندی کارها» says), or a photo sent in Telegram, kept by its file
+ * id. Served to the panels and the website (fetch()), and sent to a customer's chat as a photo (send(): support's answer,
+ * the bot's ticket screen).
  */
 final class TicketAttachments
 {

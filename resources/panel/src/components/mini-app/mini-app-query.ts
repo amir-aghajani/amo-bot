@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext } from 'react'
 import { queryOptions, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { MiniAppSettingsResponse } from '@/lib/api-types'
+import { putSaved } from '@/lib/query-client'
 import { queryKeys } from '@/lib/query-keys'
 
 /**
@@ -16,8 +17,8 @@ export const miniAppQuery = queryOptions({ queryKey: queryKeys.miniApp, queryFn:
  */
 export const MiniAppSavedContext = createContext<() => void>(() => undefined)
 
-/** A save's answer, or how to make it of the read (the logo's keeps the word about the menu button). */
-type Answer = MiniAppSettingsResponse | ((current: MiniAppSettingsResponse | undefined) => MiniAppSettingsResponse)
+/** How a save's answer is made of the read (the logo's keeps the word about the menu button). */
+type Answer = (current: MiniAppSettingsResponse | undefined) => MiniAppSettingsResponse
 
 /** Puts a card's save's answer in the read's place, and tells the page a card saved. */
 export function useApplyMiniApp(): (answer: Answer) => void {
@@ -26,7 +27,7 @@ export function useApplyMiniApp(): (answer: Answer) => void {
 
   return useCallback(
     (answer: Answer) => {
-      queryClient.setQueryData<MiniAppSettingsResponse>(queryKeys.miniApp, answer)
+      putSaved<MiniAppSettingsResponse>(queryClient, queryKeys.miniApp, answer)
       saved()
     },
     [queryClient, saved],

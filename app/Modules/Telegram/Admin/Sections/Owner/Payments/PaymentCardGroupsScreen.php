@@ -84,10 +84,10 @@ final class PaymentCardGroupsScreen extends BaseScreen
         if ($tapped['ask'] !== null) {
             // The last group of a card switched on: unticked, it is shown to everyone at once — asked, nothing saved yet.
             return $admin->confirm(
-                'کارت برای همه شود؟',
-                Button::to(Words::yes('برای همه شود', '✅'), self::ID, 'tgy', $id, self::id($args, 1)),
+                'این کارت به همه نشان داده شود؟',
+                Button::to(Words::yes('به همه نشان داده شود', '✅'), self::ID, 'tgy', $id, self::id($args, 1)),
                 Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id),
-                Fmt::e('«' . $tapped['ask'] . '» تنها گروه این کارت است؛ با برداشتنش، این کارت فعال برای همه مشتری‌ها می‌شود. اگر کارت فقط برای گروه دیگری است، اول آن گروه را انتخاب کنید و بعد این یکی را بردارید.'),
+                Fmt::e('«' . $tapped['ask'] . '» تنها گروه این کارت است و کارت هم فعال است؛ با برداشتن آن، همه مشتری‌ها این کارت را می‌بینند. اگر کارت فقط برای گروه دیگری است، اول آن گروه را انتخاب کنید و بعد این یکی را بردارید.'),
             );
         }
         $admin->notice($tapped['said']);
@@ -193,7 +193,7 @@ final class PaymentCardGroupsScreen extends BaseScreen
             if ($on && !in_array($groupId, $shown, true)) {
                 $elsewhere[] = $name;
             }
-            $switches[] = Button::to(Words::tick($on) . $name . ' · ' . Fmt::plain(Fmt::number(Customer::members($group))) . ' نفر', self::ID, 'tg', $id, $groupId, $on ? 0 : 1);
+            $switches[] = Button::to(Words::tick($on) . $name . ' · ' . Fmt::number(Customer::members($group)) . ' نفر', self::ID, 'tg', $id, $groupId, $on ? 0 : 1);
         }
         $view->total(count($groups), 'گروه', $elsewhere === [] ? '' : 'در صفحه‌های دیگر: ' . implode('، ', $elsewhere))
             ->line('نمایش به: <b>' . PaymentWords::shownTo($card) . '</b> — ' . Fmt::e(self::who($card, $off)));
@@ -201,7 +201,7 @@ final class PaymentCardGroupsScreen extends BaseScreen
             $view->line('⏸ این کارت غیرفعال است و به هیچ پرداختی نشان داده نمی‌شود. گروه‌هایش را انتخاب کنید و بعد فعالش کنید؛ اگر گروهی انتخاب نکنید، برای همه فعال می‌شود.');
         }
         if (Json::on($method, 'to_support')) {
-            $view->line('ℹ️ پرداخت کارت به کارت الان به پیوی پشتیبانی می‌رود و کارت‌ها به مشتری نشان داده نمی‌شوند؛ گروه‌ها وقتی به کار می‌آیند که دوباره نشان داده شوند.');
+            $view->line('ℹ️ پرداخت کارت به کارت الان به پیوی پشتیبانی می‌رود و کارت‌ها به مشتری نشان داده نمی‌شوند؛ تا وقتی این‌طور است، گروه‌ها اثری ندارند.');
         }
 
         return $view->note(Fmt::e(PaymentWords::FOR_GROUPS))
@@ -223,7 +223,7 @@ final class PaymentCardGroupsScreen extends BaseScreen
         $who = match (count($groups)) {
             0 => 'همه مشتری‌ها این کارت را می‌بینند؛ با انتخاب گروه، فقط مشتری‌های آن گروه‌ها.',
             1 => 'فقط مشتری‌های گروه «' . $groups[0] . '» این کارت را می‌بینند.',
-            default => 'فقط مشتری‌های این ' . Fmt::plain(Fmt::number(count($groups))) . ' گروه این کارت را می‌بینند.',
+            default => 'فقط مشتری‌های این ' . Fmt::number(count($groups)) . ' گروه این کارت را می‌بینند.',
         };
 
         return $off ? 'فعال که شود، ' . $who : $who;
@@ -245,7 +245,7 @@ final class PaymentCardGroupsScreen extends BaseScreen
     {
         foreach (Customer::groups($admin) as $group) {
             if (Customer::int($group, 'id') === $id) {
-                return Customer::text($group, 'name') ?? '';
+                return Json::text($group, 'name') ?? '';
             }
         }
 

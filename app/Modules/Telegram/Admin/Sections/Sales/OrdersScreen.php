@@ -22,16 +22,6 @@ final class OrdersScreen extends SalesList
     /** The list's title. */
     public const TITLE = Icons::ORDERS . ' ' . Sales::ORDERS;
 
-    /** The panel's tabs: «همه», then what waits on support first — a status said as its rows say it. */
-    private const TABS = [
-        self::ANY => 'همه',
-        'stuck' => '🆘 نیازمند رسیدگی',
-        'pending' => Sales::ORDER_STATUS['pending'],
-        'fulfilled' => Sales::ORDER_STATUS['fulfilled'],
-        'cancelled' => Sales::ORDER_STATUS['cancelled'],
-        'refunded' => Sales::ORDER_STATUS['refunded'],
-    ];
-
     protected function screen(): string
     {
         return self::ID;
@@ -62,9 +52,19 @@ final class OrdersScreen extends SalesList
         return OrderFilters::ID;
     }
 
+    /** The panel's tabs: «همه», then what waits on support first — a status said as its rows say it. */
     protected function statuses(): array
     {
-        return self::TABS;
+        $said = Sales::orderStatuses();
+
+        return [
+            self::ANY => 'همه',
+            'stuck' => '🆘 نیازمند رسیدگی',
+            'pending' => $said['pending'],
+            'fulfilled' => $said['fulfilled'],
+            'cancelled' => $said['cancelled'],
+            'refunded' => $said['refunded'],
+        ];
     }
 
     protected function counted(): array
@@ -89,7 +89,7 @@ final class OrdersScreen extends SalesList
             $this->narrowed() => 'سفارشی پیدا نشد؛ با این جستجو یا فیلتر چیزی نیست.',
             $this->tab() === 'stuck' => 'فعلا سفارشی نیست که پرداخت شده و تحویل نشده باشد.',
             $this->tab() !== self::ANY => 'سفارشی در این وضعیت نیست.',
-            default => 'هنوز سفارشی ثبت نشده است؛ اولین خرید یا شارژ کیف پول از ربات این‌جا ظاهر می‌شود.',
+            default => 'هنوز سفارشی ثبت نشده است؛ اولین خرید یا شارژ کیف پول از ربات اینجا ظاهر می‌شود.',
         };
     }
 
@@ -99,7 +99,7 @@ final class OrdersScreen extends SalesList
 
         // Chip, what it was for, amount and customer — what a row is looked for by —, the number last.
         return Button::to(
-            Sales::mark(Sales::ORDER_STATUS, $row['status'] ?? '') . ' ' . Sales::word(Sales::ORDER_TYPE, $row['type'] ?? '') . ' · ' . Fmt::money(Json::text($row, 'amount'))
+            Sales::mark(Sales::orderStatuses(), $row['status'] ?? '') . ' ' . Sales::orderType($row['type'] ?? '') . ' · ' . Fmt::money(Json::text($row, 'amount'))
                 . ' · ' . Fmt::cut(Sales::customer(Json::part($row, 'user')), 14) . ' · ' . Fmt::id($id),
             OrderScreen::ID,
             'show',

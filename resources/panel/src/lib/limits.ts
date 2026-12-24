@@ -55,11 +55,50 @@ export const RECEIPT_DISMISSALS = { MOST: 100 } as const
  */
 export const GIFT_CODES = { COUNT_MAX: 500, PREFIX_MAX: 12, LAST_DAY: '2038-01-17' } as const
 
+/**
+ * An offer of gifts that come with a purchase (Rewards\Services\GiftOffers): how many gifts it holds — and the fewest one
+ * to pick or draw from does —, the most percent of a plan's traffic one gives, and its weight.
+ */
+export const GIFT_OFFERS = { ITEMS_MAX: 10, ITEMS_LEAST_TO_PICK: 2, TRAFFIC_PERCENT_MAX: 500, WEIGHT_MAX: 1_000 } as const
+
 /** The nightly draw (Rewards\Services\LotterySettings): its winners (`lottery_winners`). */
 export const LOTTERY_SETTINGS = { WINNERS_MAX: 20 } as const
 
 /** The lucky wheel (Rewards\Services\WheelSettings): hours between two spins (`wheel_cooldown_hours`). */
 export const WHEEL_SETTINGS = { COOLDOWN_HOURS_MAX: 720 } as const
 
-/** A bulk price change (Catalog\Services\PlanService::PERCENT_MAX): the largest raise by percent. */
-export const PLAN_SERVICE = { PERCENT_MAX: 1000 } as const
+/** Plans (Catalog\Services\PlanService): the largest raise of a bulk price change by percent, the longest note before paying (`checkout_note`). */
+export const PLAN_SERVICE = { PERCENT_MAX: 1000, CHECKOUT_NOTE_MAX: 500 } as const
+
+/** «نمایش قیمت» (Support\Prices\PriceStyle): the most trailing zeros a style drops. */
+export const PRICE_STYLE = { ZEROS_MAX: 6 } as const
+
+/** «ارسال پیام» (Users\Services\UserActions): the longest message to a customer, in UTF-16 units as `.length` counts them. */
+export const USER_ACTIONS = { MESSAGE_MAX: 3500 } as const
+
+/** Tickets (Support\Services\Tickets): a subject, a message, the note of a rating, and how many messages one holds. */
+export const TICKETS = { SUBJECT_MIN: 3, SUBJECT_MAX: 120, BODY_MAX: 4000, RATING_NOTE_MAX: 500, MESSAGES_MAX: 200 } as const
+
+/** Reviews (Reviews\Services\Reviews): the name one is signed with, its words, and where its writer connects from. */
+export const REVIEWS = { NAME_MAX: 64, BODY_MIN: 10, BODY_MAX: 600, CONTEXT_MAX: 100 } as const
+
+/** A picture a customer or support sends — a ticket's, a receipt — (Users\Services\CustomerPictures): the largest, in bytes. */
+export const CUSTOMER_PICTURES = { MAX_BYTES: 10 * 1024 * 1024 } as const
+
+/** «آموزش» (Tutorials\Services\Tutorials): a guide's steps and a device's note as Telegram counts them, a link's button. */
+export const TUTORIALS = { BODY_MAX: 4096, NOTE_MAX: 1024, LINK_LABEL_MAX: 32 } as const
+
+/** A guide's link (Tutorials\Support\Words): the longest address. */
+export const TUTORIAL_WORDS = { URL_MAX: 512 } as const
+
+/** A guide's media (Tutorials\Services\GuideMedia): a caption as Telegram counts it, a link's button. */
+export const GUIDE_MEDIA = { CAPTION_MAX: 1024, LABEL_MAX: 64 } as const
+
+/** «مدیریت از ربات» (Telegram\Admin\OwnerLinks): the most accounts linked at once; a further one lets the oldest go. */
+export const OWNER_LINKS = { MOST: 5 } as const
+
+/** «نرخ ارز» (Rates\Services\RateSettings): the least and the most of a rate's markup, in percent. */
+export const RATE_SETTINGS = { MARKUP_BOUNDS: [-50, 100] } as const
+
+/** A list's search (Core\Database\Page): the most of a typed one the server reads. */
+export const PAGE = { TYPED_MAX: 1024 } as const

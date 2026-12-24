@@ -11,7 +11,8 @@ How the cards work:
   differs from what is saved. Every refusal comes at once, under its field.
 - **The bot follows a saved change within seconds**; nothing needs restarting.
 - **A field that matters only while its switch is on** (in wallet transfers, extras, reminders, ended services and
-  referrals — and, on their own pages, custom services, the free tests' removal, the nightly draw and the lucky wheel)
+  referrals — and, on their own pages, custom services, the free tests' removal, the nightly draw and the lucky wheel;
+  not in pay as you go, whose rules hold for the services sold already)
   is held while the switch is off — unless you changed it: then it stays open, since the save still checks it.
 - **Leaving a card with unsaved changes asks first**, and a card saved elsewhere meanwhile keeps your changes and says so
   ([The panels](Panels.md#live-and-safe-to-leave)).
@@ -160,6 +161,98 @@ A channel with no way in — its handle and invite link taken out of the databas
 کسی خواسته نمی‌شود» on the list, and no one is asked to join it. «بررسی دوباره» gets a public channel's handle back, or
 a private one's invite link once the bot is an admin there.
 
+## Prices
+
+«نمایش قیمت» — how the shop's customers read prices: shorter, or in words of your own, «۸۸۰ هزار تومان» or «۸۸۰ ت»
+for «۸۸۰٬۰۰۰ تومان». Amounts are kept, charged and paid in Toman as ever: only how they are written changes. **Nothing
+changes until you choose** — every place shows the main display, full Toman, by default.
+
+Two displays, the card leading with the one you make:
+
+- **«نمایش سفارشی»** — Toman, 3 zeros dropped, «هزار تومان» by default.
+- **«نمایش اصلی»** — Toman, no zero dropped, «تومان» by default: full Toman.
+
+Each is three fields:
+
+- **«واحد پول»** — «تومان» or «ریال» (ten to the Toman).
+- **«صفرهای حذف‌شده»** — 0 to 6, each saying what 880,000 Toman becomes («۸۸۰٬۰۰۰ ← ۸۸۰»).
+- **«واحد نمایشی»** — the words after the number, 16 characters at most: «تومان», «ت», «هزار تومان» and `T` a tap away
+  («ریال», «هزار ریال» and `IRR` for Rial), any other typed; blank, the number alone.
+
+Under each, «نمونه‌ها»: 880,000, 1,250,500, 99,000 and 0 Toman as customers would read them, and its warnings
+([below](#warnings)).
+
+**«کجا نشان داده شود»** — each place «اصلی» or «سفارشی», a preview under it following the form:
+
+- **«پیام‌های ربات»** — the bot's messages, notices and reminders, and the wallet top-up's amount buttons; an amount a
+  customer types is read in it too ([below](#what-customers-type)).
+- **«دکمه‌های ربات»** — the buttons of the plans, of renewals, of the extras and of an agent's traffic.
+- **«مینی‌اپ و وب‌سایت»** — the [mini app](Mini-App.md), the shop's website and any site on its Store API, one place for
+  them all: a website reads the display from the API and shows prices as the shop does
+  ([Store API: the shop](Store-API-Shop.md#showing-a-price)).
+
+A price is written in whole Toman, rounded as everywhere, ten times that for Rial; then the zeros are dropped from its
+end, and what they leave shows as a decimal, never rounded — «۱٬۲۵۰٬۵۰۰ تومان» with 3 zeros is «۱٬۲۵۰٫۵» —; then
+Persian digits and the unit. A unit in Latin letters (`T`, `IRT`) stays after the number in right-to-left text.
+
+| Display | 880,000 Toman reads |
+|---|---|
+| Toman, no zero, «تومان» (the main one's default) | «۸۸۰٬۰۰۰ تومان» |
+| Toman, 3 zeros, «هزار تومان» (the custom one's default) | «۸۸۰ هزار تومان» |
+| Toman, 3 zeros, «ت» | «۸۸۰ ت» |
+| Toman, 3 zeros, blank | «۸۸۰» |
+| Toman, 6 zeros, «میلیون تومان» | «۰٫۸۸ میلیون تومان» |
+| Rial, no zero, «ریال» | «۸٬۸۰۰٬۰۰۰ ریال» |
+
+**Always full Toman**, whatever the displays:
+
+- **what an admin reads** — the panel, the bot's «⚙️ مدیریت», the report group, the website's admin API;
+- **a sum the customer pays to the digit** — the card-to-card amount, with its Rial digits and «کپی مبلغ»; a gateway's
+  sum and the gateway's fee inside it; a payment reminder's; the page they come back to after paying;
+- **text kept for later** — an order's note, a draw's result, a refund's line in the wallet history.
+
+A notice is worded in the display of «پیام‌های ربات» as it is sent, and the website's notices keep it so.
+
+Every shop has its own displays: an agent sets theirs in their panel or bot, and you set an agent's while you work their
+shop; an agent buying from the main bot reads the main shop's. In the bot: «💲 نمایش قیمت»
+([Managing the shop from the bot](Bot-Management.md#settings)).
+
+### What customers type
+
+A top-up or a transfer typed — in the bot and in the mini app — is read in the unit the customer sees:
+
+- **a number alone, or with the display's own unit**, counts in that unit: where prices read «۸۸۰ ت», «۸۸۰» is 880,000
+  Toman, and «۱۲۰٫۵» 120,500;
+- **«هزار» and «میلیون»** count as themselves: «۵۰ هزار تومان» is 50,000 Toman;
+- **«تومان» or «ریال» after a number**, where it is not the display's own unit, means just that currency: «۲۰۰٬۰۰۰
+  تومان» is 200,000 Toman in a «ت» shop;
+- **a price copied from a message** reads back as it was.
+
+**Whenever a display is not plain full Toman, every confirmation that moves money says the full Toman beside it**,
+before anything is paid or sent: «۸۸۰ ت (۸۸۰٬۰۰۰ تومان)». In a shop showing whole Rial (Rial, no zero dropped), an
+amount that is no whole Toman is refused, saying «رقم آخر مبلغ ریالی باید صفر باشد.». What you type in the panel, and
+the Store API's numbers, stay whole Toman.
+
+### Warnings
+
+Under each display — and over the bot's card —, never holding a save back:
+
+- **no unit** while the figures are not full Toman: a customer cannot tell «۸۸۰» is 880,000 Toman;
+- **a unit naming the other currency** than the figures count — quiet where the zeros make the figures exactly that
+  currency's amount (Rial with 1 zero dropped and «تومن»);
+- **«هزار» or «میلیون» in the unit** with other zeros dropped than they need — it says how many to drop.
+
+### In the panel
+
+- **A price you type where customers see it** — a plan's prices, the wallet's offered amounts — says under it what they
+  see while a place shows a display of your own: «مشتری می‌بیند: ۸۸۰ ت», with the place's name where not every place
+  shows it alike.
+- **The previews of «متن‌های ربات»** show amounts in the display of their place — a button's in that of the buttons
+  ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md#amounts-in-a-text)).
+- **«متن‌هایی که شاید باید عوض شوند»**, at the foot of «نمایش قیمت» — while the bot's messages or buttons show other than
+  full Toman, the texts you reworded yourself that still say «تومان», «تومن» or «ریال» where it shows, each a link to its
+  editor: an amount now carries its own unit, so such a text may say it twice, or wrongly.
+
 ## Wallet
 
 «کیف پول» — the bot's «💰 کیف پول + شارژ»:
@@ -178,8 +271,9 @@ a private one's invite link once the bot is an admin there.
   apart at a glance; the customer transfers the whole sum and the whole sum goes to their wallet.
 
 A customer picks an amount, or types any other from the least to 500,000,000 — Persian digits, separators, «هزار»,
-«میلیون» and «تومان» are fine: «۵۰ هزار تومان» ([amounts typed](Bot-Guide.md#amounts-typed)). A top-up is paid by any
-way to pay but the wallet.
+«میلیون» and «تومان» are fine: «۵۰ هزار تومان» ([amounts typed](Bot-Guide.md#amounts-typed)). The buttons and what is
+typed are in the display of the bot's messages ([Prices](#prices)): where it is not full Toman, the checkout says the
+full Toman beside the amount. A top-up is paid by any way to pay but the wallet.
 
 ## Money back on a delete
 
@@ -261,13 +355,23 @@ payments](Orders-And-Payments.md#receipts)):
 
 - **«تمدید سرویس»** — the rule of every renewal, the customer's and the automatic one — but on a server that sells
   packages, where a renewal buys the plan's package again whatever these say
-  ([Services](Services.md#a-service-on-a-server-that-sells-packages)) —, in three parts:
-  - **«حجم باقی‌مانده به دوره جدید منتقل شود»** (off), for «تمدید پلن فعلی»: off, the traffic the paid period leaves
+  ([Services](Services.md#a-service-on-a-server-that-sells-packages)) —, in two switches and two parts. Whatever they
+  say, a renewal made before the period a renewal before it bought has begun takes that one's place: its days and
+  traffic come off the service and its money is not given back, which the customer reads before paying
+  ([Services](Services.md#renewals)).
+  - **«حجم باقی‌مانده به دوره جدید منتقل شود»** (off), for «افزایش روز و حجم»: off, the traffic the paid period leaves
     unused stays usable until that period ends, then goes, and the new period starts with the plan's traffic; on, it is
     added to the new period. Renewing early never takes anything away before its time.
+  - **«تغییر پلن در تمدید»** (on): a customer may renew a service onto another plan of its server, in the bot and on the
+    website, paying that plan's renewal price — only a plan sold on the same inbounds as the service's own, since the
+    service is not moved; on a server without inbounds or one that sells packages, any plan there —; the service is on
+    the new plan from then on, «تمدید خودکار» too. Off, a service renews on its own plan alone — and one whose own plan
+    is taken out of renewals is not renewed ([Services](Services.md#renewing-on-another-plan)). A service without a plan
+    picks among the server's plans either way.
   - **«آستانه مجاز تمدید»** — from when a customer may renew a running service, in the bot and on the website: «روز
-    مانده به پایان» (0 to 365) — once its end date is that near —, and «درصد حجم مانده» (0 to 100) — once that share of
-    its traffic or less is left. With both, whichever comes first; with both 0 (the default), any time.
+    مانده به پایان» (0 to 365) — once the end of its period in use is that near —, and «درصد حجم مانده» (0 to 100) —
+    once that share of its period in use's traffic or less is left. A renewal ahead counts for neither, since the next
+    renewal replaces it. With both, whichever comes first; with both 0 (the default), any time.
     - An ended service may always be renewed.
     - One waiting for its first connection has no end date yet: before it connects, only the traffic share lets it in.
     - One that never ends has no end date to wait for: only the traffic share holds it back — without one (none set, or
@@ -279,7 +383,7 @@ payments](Orders-And-Payments.md#receipts)):
     است.», a [bot text](Bot-Texts-And-Keyboards.md) you may reword). This threshold does not hold back automatic
     renewal, which runs on its own days before the end («تمدید خودکار», below).
   - **«روش‌های تمدید»** — how a renewal adds its plan, a switch each, one at least on:
-    - **«تمدید پلن فعلی»** (on): the plan's days on top of the days left, its traffic on top of the service's — the
+    - **«افزایش روز و حجم»** (on): the plan's days on top of the days left, its traffic on top of the service's — the
       traffic left as the switch above says;
     - **«ریست حجم + افزایش روز»**: the plan's days on top of the days left; the traffic counted afresh from the plan's,
       what was left lost;
@@ -295,11 +399,12 @@ payments](Orders-And-Payments.md#receipts)):
     حجم», which drops the days left, it waits for the last run before the service's end (below). Switching a
     method off takes it away from checkouts at once; a checkout drawn before it shows itself again before anything is
     paid. A renewal's order says the method it was by in its dialog («روش تمدید»,
-    [Orders](Orders-And-Payments.md#orders)), and the report group's «تمدیدها» names it unless it was «تمدید پلن فعلی».
+    [Orders](Orders-And-Payments.md#orders)), and the report group's «تمدیدها» names it unless it was «افزایش روز و حجم».
 - **«تمدید خودکار»** — the customer's switch on a service's screen («🔁 تمدید خودکار»): «چند روز پیش از پایان سرویس» (1 to
   30, 2 by default) the plan's price is taken from their wallet and the service renewed. «برای سرویس‌های جدید روشن باشد»
   (off) starts services bought from then on with it on.
-  - **Where it is offered**: on a service that is active, ends some day and still has its plan — a plan whose term is
+  - **Where it is offered**: on a service that is active, ends some day and still has its plan — a plan offered in
+    renewals («در تمدید», [Plans](Plans.md#where-it-is-sold)) whose term is
     those days at least (an hourly plan's never is: a renewal adds its term, and a shorter one would leave the service
     due again at once) — **and only while the wallet is switched on** («روش‌های پرداخت») and takes its renewal price,
     within its «کمترین مبلغ» and «بیشترین مبلغ» ([Payment methods](Payment-Methods.md#the-least-and-most-amount)) — and
@@ -308,7 +413,8 @@ payments](Orders-And-Payments.md#receipts)):
   - **A wallet short of the price** is told once, and tried at every run — every half hour by default — until it can
     pay. The panel's word on the end is asked first, so nothing is charged while a panel does not answer.
   - **Each end date is renewed once**: a renewal since its days began — automatic or the customer's own, refunded since
-    or not — that left the end where it was is not followed by another.
+    or not — that left the end where it was is not followed by another. Nor is a service renewed whose renewed period
+    has not begun: a renewal then would replace one paid for ([Services](Services.md#renewals)).
   - **By «ریست زمان + انتقال حجم»** the renewal waits for the last run before the end — the runs come every half hour by
     default, so at most 35 minutes ahead: the interval set in
     [«زمان‌بندی کارها»](Running-In-Production.md#the-task-schedule) and 5 minutes —, and the term it starts afresh throws
@@ -326,6 +432,9 @@ device. Paid like a purchase — the wallet adds it at once, a card waits for it
 
 - **«فروش حجم، زمان و کاربر اضافه»** (off) — the switch, for all three. Off, nothing is sold: not at these prices, nor
   at a plan's own.
+- **«ارز قیمت»** («تومان») — the currency the shop's prices below are written in: Toman, or one switched on in
+  [«نرخ ارز»](Exchange-Rates.md) whose rate is usable now ([below](#extras-priced-in-another-currency)). The labels and
+  bounds below are Toman's.
 - **The shop's prices** — a block for each, «حجم اضافه», «زمان اضافه» and «کاربر اضافه», side by side where there is
   room:
   - «قیمت هر گیگابایت (تومان)» / «قیمت هر روز (تومان)» / «قیمت هر کاربر برای ۳۰ روز (تومان)» — the price of one unit,
@@ -356,9 +465,48 @@ What counts as a change is what the save would keep: an empty row, the rows' ord
 Traffic is offered for a service with a quota, days for one with a term — neither for one switched off by support, nor
 for one ended on both counts, which a renewal is for, nor for a free test ([Test accounts](Test-Accounts.md)). Devices
 are offered for a service with a device limit (an unlimited one takes none) whose time and traffic have not run out (a
-renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel, Rebecca and NX-Panel do, and Remnawave by its HWID device limit; PasarGuard, Marzban, Hiddify Manager, S-UI and Guard have no IP limit, nor has a «پنل سفارشی» unless its recipe both sends and reads one ([Custom panel](Custom-Panel.md#what-a-custom-server-offers)), so their services are offered none. In an
-agent's shop the extra traffic its customers buy comes out of the agent's traffic, and no more is offered than is left
+renewal of one ended would replace their period at once), on a server whose panel enforces the limit — 3X-UI, HMPanel,
+Rebecca and NX-Panel do, and Remnawave by its HWID device limit; PasarGuard, Marzban, Hiddify Manager, S-UI and Guard
+have none, nor has a «پنل سفارشی» unless its recipe both sends and reads one
+([Custom panel](Custom-Panel.md#what-a-custom-server-offers)), so their services are offered none. In an agent's shop
+the extra traffic its customers buy comes out of the agent's traffic, and no more is offered than is left
 ([Agency](Agency.md)); extra days and devices cost it nothing.
+
+### Extras priced in another currency
+
+With «ارز قیمت» set to another currency — `0.03` Tether a gigabyte, say —, the shop's prices are written in it, with at
+most its decimals, and customers pay their Toman at its «نرخ قیمت‌ها», each price rounded up to whole Toman (the owner's
+rounding step is a plan's): an amount offered at its own price comes to whole Toman, and an amount at the unit price is
+the unit's Toman times it — so the price shown for a unit times the amount is what is charged. The preview shows the
+Toman beside each. A plan's own prices are in the plan's currency, the same way ([Plans](Plans.md#a-price-in-another-currency)).
+
+- **Changing the currency** empties every price — the units' and the amounts' own, the amounts kept (the bot asks first,
+  and drops the amounts too) —: write them in the new one; the same numbers sent again are refused. A currency whose rate
+  is not usable is not picked; one picked before keeps its prices and waits.
+- **While its rate is not usable** — switched off, waiting for its first rate, too old — nothing of the list is offered,
+  and a checkout of it says «قیمت این مورد به … است و نرخ آن فعلا در دسترس نیست؛ کمی بعد دوباره امتحان کنید.»
+  ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)). A price past the most a list takes at the rate
+  now is refused at the save, and not sold.
+- **The order keeps what it came to in the currency** («قیمت ارزی») — not for devices, whose price is a share of the days
+  left —, and a payment method in that currency asks it exactly
+  ([Orders and payments](Orders-And-Payments.md#a-payment-in-another-currency)).
+
+## Pay as you go
+
+«پرداخت به ازای مصرف» — plans with no traffic and no term, whose services the customer's wallet pays by the GB:
+
+- **«فروش پلن‌های پرداخت به ازای مصرف»** (off) — whether the shop sells such plans. Off, none is offered, and the
+  services sold already go on and are charged.
+- **«موجودی خاموش شدن سرویس (تومان)»** — 0 to 100,000,000, 0 by default: at this balance or below, the customer's
+  services go off until a top-up.
+- **«کمترین مبلغ هر برداشت (تومان)»** — 1 to 100,000,000, 1,000 by default: usage is added up to this much, then taken; what
+  is less, once a day.
+- **«یادآوری کم شدن موجودی (گیگابایت)»** — 0 to 1000, 1 by default: one reminder when the wallet covers only this many GB
+  more; `0` sends none.
+- **«حذف سرویس خاموش‌شده (روز)»** — 0 to 365, 0 by default: a service the wallet kept off for this many days is deleted;
+  `0` never deletes one.
+
+How these work together, the plans themselves and what customers see: [Pay as you go](Pay-As-You-Go.md).
 
 ## Reminders
 
@@ -459,8 +607,10 @@ it is off
   subscription link as a QR code the customer scans into their app, the service's text as its caption. Off, the text
   goes alone, the link in it. On a server that delivers configs ([what customers get](Servers.md#what-customers-get))
   the configs go as messages of their own — never in a caption —, and while this is on, «🔳 کد QR کانفیگ‌ها» under them
-  sends a QR card of each config, its name as caption, in one album: ten at most, one too long for a code left out. Off,
-  the configs come without that button.
+  sends a QR card of each config, its name as caption, in one album: ten at most, one too long for a code left out. A
+  config's own screen in «📄 کانفیگ‌ها» — the configs a server hands over, or [the configs inside the
+  link](Servers.md#the-configs-inside-the-link) — is its QR card, its name and link as caption. Off, the configs come
+  without that button, and a config's screen is its text.
 - **«پس‌زمینه کد QR»** — the picture the code is drawn on: a dark one with a white square in the middle ships with the
   shop. «آپلود تصویر جدید» takes a PNG, JPG or WebP, at once:
   - 5 MB and 16 megapixels at most; a side over 2048 pixels is shrunk;
@@ -486,13 +636,10 @@ shop from the bot's private chat, with «⚙️ مدیریت» or `/admin`, with
 agent's bot ([Managing the shop from the bot](Bot-Management.md#the-shops-admins)). The role is the switch: there are no
 grants, and taking the role away — or a ban — ends it at their next message.
 
-Their decisions keep their own name, and none is about their own account — their own wallet, payment, order, prices or
-service is another admin's, or yours —, but two admins can do those things for each other: give the role only to people
-you trust. Your Telegram accounts linked as the owner, the panel's login, and what would hand over the main bot or your
-seat — the site's address, the main bot's token, username and webhook secret, the Bot API's address, the database —
-are yours alone, like saving or testing email and SMS sending, and so are the panels' session settings and rolling an update back; a backup made before 0.11.0 is
-yours, or an agent's in their own shop
-([Managing the shop from the bot](Bot-Management.md#what-an-admin-may-not-do)). In the bot,
+Their decisions keep their own name, and none is about their own account, which is another admin's, or yours; what would
+hand over the main bot or your seat is yours alone
+([what an admin may not do](Bot-Management.md#what-an-admin-may-not-do)). Two admins can still decide about each other's
+account: give the role only to people you trust. In the bot,
 «⚙️ تنظیمات › 🛡 مدیران ربات» lists the admins and makes another. The shop's website lets them in apart, with grants of
 its own ([Website](Website.md#the-shops-admins)).
 
@@ -501,9 +648,12 @@ its own ([Website](Website.md#the-shops-admins)).
 - **The bot's admins are customers given the role** on «کاربران» ([Customers](Customers.md#the-bots-admins)) — your panel
   login is not one of them; your own Telegram account is made one when you link it from «مدیریت از ربات»
   ([Managing the shop from the bot](Bot-Management.md#your-own-telegram-account)).
-- **Reminders, automatic renewals, the removal of ended services and approvals by themselves need the scheduler**
-  running — the host's cron job (or the poller, where one runs:
+- **Reminders, automatic renewals, usage charges, the removal of ended services and approvals by themselves need the
+  scheduler** running — the host's cron job (or the poller, where one runs:
   [Running in production](Running-In-Production.md#the-scheduler)).
 - **A removed service is gone for good**: its customer can no longer renew it, and a new purchase gets a new link. Give
   «فاصله حذف» hours enough for a customer to come back and renew.
+- **A display that drops zeros changes what a number typed means**: where prices read «۸۸۰ ت», a customer typing
+  «۲۰۰٬۰۰۰» asks for 200,000,000 Toman — the confirmation says so in full Toman before anything moves
+  ([Prices](#what-customers-type)).
 - **Viewing an agent's shop**, you edit that agent's bot.

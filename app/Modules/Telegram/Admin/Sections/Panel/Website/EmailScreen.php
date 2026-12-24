@@ -34,7 +34,7 @@ final class EmailScreen extends WebsiteCard
 
     protected function intro(): string
     {
-        return 'مشتری‌ای که از قبل با ایمیل حساب دارد، هر وضعیتی که این گزینه داشته باشد، با ایمیل و رمز عبورش وارد می‌شود و رمز فراموش‌شده‌اش را بازیابی می‌کند؛ این گزینه فقط ثبت‌نام تازه را باز یا بسته می‌کند. تایید امنیتی فرم‌های وب‌سایت را در برابر درخواست‌های خودکار ربات‌ها نگه می‌دارد.';
+        return 'مشتری‌ای که از قبل با ایمیل حساب دارد، چه این گزینه روشن باشد چه خاموش، با ایمیل و رمز عبورش وارد می‌شود و رمز فراموش‌شده‌اش را بازیابی می‌کند؛ این گزینه فقط ثبت‌نام تازه را باز یا بسته می‌کند. تایید امنیتی فرم‌های وب‌سایت را در برابر درخواست‌های خودکار ربات‌ها نگه می‌دارد.';
     }
 
     protected function warnings(Admin $admin, array $values): array
@@ -42,7 +42,8 @@ final class EmailScreen extends WebsiteCard
         if ((self::part($values, 'email')['mail_ready'] ?? false) === true) {
             return [];
         }
-        $where = $admin->seat->isOwner() ? 'ارسال ایمیل را در «تنظیمات پنل › ایمیل» راه بیندازید.' : 'ارسال ایمیل را مالک فروشگاه راه می‌اندازد.';
+        // An admin with the owner's seat has no email card either (MailScreen): it is the owner's doing to them too.
+        $where = $admin->seat->principal->isTheOwner() ? 'ارسال ایمیل را در «تنظیمات پنل › ایمیل» راه بیندازید.' : 'ارسال ایمیل را مالک فروشگاه راه می‌اندازد.';
 
         return ['ارسال ایمیل راه نیفتاده است و کد ثبت‌نام بدون آن به مشتری نمی‌رسد؛ تا راه نیفتد، ' . (Json::on($values, 'email_signup') ? 'کسی نمی‌تواند با ایمیل ثبت‌نام کند.' : 'این گزینه روشن نمی‌شود.') . ' ' . $where];
     }

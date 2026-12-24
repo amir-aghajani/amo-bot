@@ -4,7 +4,7 @@ import { UsersRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmActions } from '@/components/confirm-modal'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { InfoBadge } from '@/components/info-tip'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
@@ -12,10 +12,12 @@ import { api } from '@/lib/api'
 import type { CustomerGroupRequest, CustomerGroupResponse, CustomerGroupRow, CustomerGroupSavedResponse } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { formatNumber } from '@/lib/format'
-import { useForm } from '@/lib/use-form'
+import { queryKeys } from '@/lib/query-keys'
+import { useRowForm } from '@/lib/use-row-form'
 import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
 
 interface GroupFormProps {
+  /** The group as the list has it now (useRowForm). */
   group: CustomerGroupRow | null
   /** Other reads to refresh once it is saved (useRows' `invalidates`). */
   invalidates: readonly QueryKey[]
@@ -55,11 +57,15 @@ const WITH_REFERRALS = 'زیرمجموعه‌ها هم عضو شوند'
  * over the group's —, and once saved says how many came in.
  */
 export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormProps) {
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<Required<CustomerGroupRequest>>({
-    name: group?.name ?? '',
-    agent_pricing: group?.agent_pricing ?? false,
-    with_referrals: group?.with_referrals ?? false,
-  })
+  const { values, set, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<Required<Omit<CustomerGroupRequest, 'updated_at'>>>(
+    group,
+    {
+      name: group?.name ?? '',
+      agent_pricing: group?.agent_pricing ?? false,
+      with_referrals: group?.with_referrals ?? false,
+    },
+    { list: queryKeys.customerGroups },
+  )
   const mainShop = useMainShop()
   const [asking, setAsking] = useState(false)
   // Asked and gone back: the submit, back in its place, takes the focus again.
@@ -76,9 +82,10 @@ export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormPr
 
   const send = async () => {
     // Both answers as they are: a new group's has no `brought`.
-    const data = await submit<CustomerGroupResponse | CustomerGroupSavedResponse>(() => (group ? api.put(`/customer-groups/${group.id}`, values) : api.post('/customer-groups', values)), {
-      invalidates,
-    })
+    const data = await submit<CustomerGroupResponse | CustomerGroupSavedResponse>(
+      () => (group ? api.put(`/customer-groups/${group.id}`, { ...values, ...opened }) : api.post('/customer-groups', values)),
+      { invalidates },
+    )
     // Refused, the form says why in the actions' place.
     setAsking(false)
     if (!data) return
@@ -116,6 +123,7 @@ export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormPr
         error={error('with_referrals')}
         bordered={false}
       />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
       {/* Asked only while the save would still switch it on. */}
       {asking && pulling && group ? (
         <PullInQuestion
@@ -134,7 +142,7 @@ export function GroupForm({ group, invalidates, onSaved, onCancel }: GroupFormPr
           }}
         />
       ) : (
-        <FormActions error={formError} onCancel={onCancel} submitLabel={group ? 'ذخیره تغییرات' : 'افزودن گروه'} busy={busy} dirty={dirty} onRevert={revert} />
+        <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={group ? 'ذخیره تغییرات' : 'افزودن گروه'} busy={busy} dirty={dirty} onRevert={revert} />
       )}
     </form>
   )

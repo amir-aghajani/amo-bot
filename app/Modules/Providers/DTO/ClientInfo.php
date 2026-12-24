@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Providers\DTO;
 
 /**
- * A client as the panel reports it: limits, live counters, and the one thing the customer gets — the subscription link.
+ * A client as the panel reports it: its limits, its live counters, and what the panel hands its customer — the
+ * subscription link, and a username and password where it gives them. Its configs are asked for apart
+ * (ProviderInterface::configsOf()).
  */
 final class ClientInfo
 {
@@ -30,5 +32,11 @@ final class ClientInfo
         public readonly ?Credentials $credentials = null,
     ) {
         $this->expiry = $expiry ?? Expiry::never();
+    }
+
+    /** What it used in all, up and down. */
+    public function usedBytes(): int
+    {
+        return $this->uploadBytes + $this->downloadBytes;
     }
 }

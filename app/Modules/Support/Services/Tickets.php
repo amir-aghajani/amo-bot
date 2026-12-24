@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Support\Services;
 
 use App\Core\Database\ChangeFeed;
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Database\Ledger;
 use App\Core\Database\Transitions;
 use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\TooManyAttemptsException;
@@ -27,6 +30,7 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\CustomerPictures;
 use App\Support\Input;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -95,6 +99,7 @@ final class Tickets
 
     public function __construct(
         private readonly ConnectionInterface $db,
+        private readonly KeyedRequests $requests,
         private readonly RateLimiter $limiter,
         private readonly TicketAttachments $attachments,
         private readonly ShopReports $reports,
@@ -105,14 +110,17 @@ final class Tickets
 
     /**
      * The customer opens a ticket: its `subject`, the first message's `body`, the service it is about
-     * (`subscription_id`, one of their own) and a picture, every refusal at once. The report group hears it.
+     * (`subscription_id`, one of their own) and a picture, every refusal at once. The report group hears it. Under the
+     * request's Idempotency-Key `$key` (the website's or the mini app's, when it sends one), the same ticket asked again is
+     * the one the key opened, as it stands: nothing written, nothing counted, nobody told again.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException 422 on `subject`, `body`, `subscription_id` or `file`
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      * @throws TooManyAttemptsException 429: they opened OPENS in the window, wrote MESSAGES, or uploaded their pictures
      * @throws StorageFullException 503: an upload the host's disk has no room for
      */
-    public function open(User $customer, array $input, UploadedFileInterface|Attachment|null $picture, TicketChannel $channel): Ticket
+    public function open(User $customer, array $input, UploadedFileInterface|Attachment|null $picture, TicketChannel $channel, ?string $key = null): Ticket
     {
         $errors = [];
         $subject = self::subject($input, $errors);
@@ -120,20 +128,37 @@ final class Tickets
         $service = self::service($customer, $input, $errors);
         $attachment = $this->attachment($picture, $errors);
         ValidationException::ifAny($errors);
+        $request = KeyedRequest::of($key, $customer->shop()->id, 'ticket', [
+            'subject' => $subject,
+            'service' => $service?->id,
+            'body' => $body,
+            'picture' => $attachment?->name,
+            'bytes' => $attachment?->bytes !== null ? hash('sha256', $attachment->bytes) : null,
+        ], $customer->id);
+        // Asked before the customer's window: the ticket the key opened was counted in it.
+        $earlier = $this->requests->answered($request);
+        if ($earlier !== null) {
+            return Ticket::query()->findOrFail((int) $earlier);
+        }
         $this->throttle($customer->id, opening: true, uploader: $attachment?->bytes !== null ? $customer : null);
 
-        return $this->writing(function (?string &$kept) use ($customer, $subject, $service, $body, $attachment, $channel): Ticket {
-            $ticket = Ticket::query()->create([
-                'user_id' => $customer->id,
-                'subject' => $subject,
-                'subscription_id' => $service?->id,
-                'last_message_at' => now(),
-            ]);
-            $ticket->setRelation('user', $customer)->setRelation('subscription', $service);
-            $message = $this->message($ticket, TicketAuthor::Customer, null, $body, $attachment, $channel, $kept);
-            $this->reports->ticketOpened($ticket, $message);
+        return $this->writing(function (?string &$kept) use ($customer, $subject, $service, $body, $attachment, $channel, $request): Ticket {
+            $ticket = null;
+            $earlier = $this->requests->record($request, function () use ($customer, $subject, $service, $body, $attachment, $channel, &$kept, &$ticket): int {
+                $ticket = Ticket::query()->create([
+                    'user_id' => $customer->id,
+                    'subject' => $subject,
+                    'subscription_id' => $service?->id,
+                    'last_message_at' => now(),
+                ]);
+                $ticket->setRelation('user', $customer)->setRelation('subscription', $service);
+                $message = $this->message($ticket, TicketAuthor::Customer, null, $body, $attachment, $channel, $kept);
+                $this->reports->ticketOpened($ticket, $message);
 
-            return $ticket;
+                return $ticket->id;
+            });
+
+            return $ticket ?? Ticket::query()->findOrFail((int) $earlier);
         });
     }
 
@@ -196,8 +221,7 @@ final class Tickets
     /**
      * Support answers — from a panel, the website's admin API or the report group; the message's channel follows the
      * actor (TicketChannel::of()). The ticket becomes answered, unread by the customer (a closed one opens again so) and
-     * read by support (`support_read_at`).
-     * The customer is notified on every channel; the report group hears an answer written elsewhere, and that it opened a
+     * read by support (`support_read_at`). The customer is notified on every channel; the report group hears an answer written elsewhere, and that it opened a
      * closed ticket again — an answer written in the group too, on a line of its own. Under the request's
      * Idempotency-Key `$key` (a panel's or the website's admin API's, when it sends one), the same answer again — the
      * same words, the same picture by its name — finds the one the key wrote: nothing written, nobody told again.
@@ -217,6 +241,7 @@ final class Tickets
 
         $message = null;
         $this->writing(function (?string &$kept) use ($ticket, $body, $attachment, $actor, $channel, $key, &$message): Ticket {
+            $message = null;
             $this->lock($ticket);
             if ($key !== null && self::writtenBy($ticket, $key, $body, $attachment)) {
                 return $ticket;
@@ -366,8 +391,8 @@ final class Tickets
     }
 
     /**
-     * Write a ticket's message and keep its picture in one transaction; a picture kept for a message that was then not
-     * written is deleted again.
+     * Write a ticket's message and keep its picture in one transaction, tried again on a deadlock (Ledger::ATTEMPTS); a
+     * picture kept for a message that was then not written — by a try the database took back too — is deleted again.
      *
      * @param \Closure(?string &$kept): Ticket $work `$kept` is set to the name of the picture kept, once there is one
      */
@@ -375,9 +400,14 @@ final class Tickets
     {
         $kept = null;
         try {
-            return $this->db->transaction(static function () use ($work, &$kept): Ticket {
+            return $this->db->transaction(function () use ($work, &$kept): Ticket {
+                if ($kept !== null) {
+                    $this->attachments->discard($kept);
+                    $kept = null;
+                }
+
                 return $work($kept);
-            });
+            }, Ledger::ATTEMPTS);
         } catch (\Throwable $e) {
             if ($kept !== null) {
                 $this->attachments->discard($kept);
@@ -399,13 +429,14 @@ final class Tickets
 
     /**
      * Whether the ticket holds the message the request's key wrote — support's answer, or the customer's message — (read
-     * again under the ticket's lock): the same words and the same picture (by its name, or none) — the request again.
+     * again under the ticket's lock): the same words and the same picture (by its name, or none) — the request again. A
+     * plain read: it mostly finds nothing, and a locking one would then hold the gap another ticket's message goes into.
      *
      * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another message
      */
     private static function writtenBy(Ticket $ticket, string $key, string $body, ?Attachment $attachment): bool
     {
-        $earlier = TicketMessage::query()->where('ticket_id', $ticket->id)->where('request_key', $key)->lockForUpdate()->first();
+        $earlier = TicketMessage::query()->where('ticket_id', $ticket->id)->where('request_key', $key)->first();
         if ($earlier === null) {
             return false;
         }
@@ -480,7 +511,7 @@ final class Tickets
         $opened = ['tickets|open|' . $customer, self::OPENS, self::OPEN_WINDOW];
         $wait = $opening ? $this->limiter->availableIn($opened[0], self::OPENS) : 0;
         if ($wait > 0) {
-            throw TooManyAttemptsException::wait('تیکت زیادی باز کرده‌اید', $wait);
+            throw TooManyAttemptsException::wait('تیکت‌های زیادی باز کرده‌اید', $wait);
         }
         $pictures = $uploader !== null ? CustomerPictures::budget($uploader) : null;
         $wait = $pictures !== null ? $this->limiter->availableIn($pictures[0], $pictures[1]) : 0;
@@ -489,7 +520,7 @@ final class Tickets
         }
 
         $messages = ['tickets|message|' . $customer, self::MESSAGES, self::MESSAGE_WINDOW];
-        $this->limiter->enforce(array_values(array_filter([$opening ? $opened : null, $messages, $pictures])), 'پیام زیادی فرستاده‌اید');
+        $this->limiter->enforce(array_values(array_filter([$opening ? $opened : null, $messages, $pictures])), 'پیام‌های زیادی فرستاده‌اید');
     }
 
     /**
@@ -501,10 +532,10 @@ final class Tickets
      */
     private static function subject(array $input, array &$errors): string
     {
-        $subject = (string) preg_replace('/\s+/u', ' ', Input::text($input, 'subject'));
+        $subject = Input::line($input, 'subject');
         $length = mb_strlen($subject);
         $problem = match (true) {
-            $length === 0 => self::SUBJECT_MISSING,
+            Text::blank($subject) => self::SUBJECT_MISSING,
             $length < self::SUBJECT_MIN => self::SUBJECT_SHORT,
             $length > self::SUBJECT_MAX => Validation::tooLong('موضوع', self::SUBJECT_MAX),
             default => null,
@@ -524,9 +555,9 @@ final class Tickets
      */
     private static function body(array $input, array &$errors): string
     {
-        $body = str_replace(["\r\n", "\r"], "\n", Input::text($input, 'body'));
+        $body = Input::lines($input, 'body');
         $problem = match (true) {
-            $body === '' => self::BODY_MISSING,
+            Text::blank($body) => self::BODY_MISSING,
             mb_strlen($body) > self::BODY_MAX => Validation::tooLong('پیام', self::BODY_MAX),
             default => null,
         };

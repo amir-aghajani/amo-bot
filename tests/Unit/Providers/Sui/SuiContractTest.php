@@ -119,7 +119,7 @@ final class SuiContractTest extends TestCase
         parse_str($request->getUri()->getQuery(), $query);
         self::assertSame([], array_diff(array_keys($query), self::READS[$action]), "GET {$action} reads no such query");
         if (isset($query['id'])) {
-            self::assertMatchesRegularExpression('/^[1-9]\d*(,[1-9]\d*)*$/', (string) $query['id']);
+            self::assertMatchesRegularExpression('/^[1-9]\d*(,[1-9]\d*)*\z/', (string) $query['id']);
         }
         if (isset($query['r'])) {
             self::assertSame([], array_diff(explode(',', (string) $query['r']), self::STATUS_PARTS), 'status reads only the parts it knows, without spaces');
@@ -132,7 +132,7 @@ final class SuiContractTest extends TestCase
         parse_str((string) $request->getBody(), $form);
         if (basename($request->getUri()->getPath()) === 'closeSessions') {
             self::assertSame(['u'], array_keys($form), 'closeSessions reads the user\'s name from `u`');
-            self::assertMatchesRegularExpression('/^amir_1(~[a-z0-9]{12})?$/', (string) $form['u']);
+            self::assertMatchesRegularExpression('/^amir_1(~[a-z0-9]{12})?\z/', (string) $form['u']);
 
             return;
         }
@@ -159,7 +159,7 @@ final class SuiContractTest extends TestCase
         self::assertNotSame([], $client['inbounds']);
         self::assertContainsOnly('int', $client['inbounds']);
         self::assertSame([], $client['links'], 'S-UI builds the local links');
-        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $client['name'], 'the shop\'s name with a secret tail');
+        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $client['name'], 'the shop\'s name with a secret tail');
         self::assertConfig($client['config']);
         self::assertTrue($client['delayStart'] === false || $client['expiry'] === 0, 'a term waiting has no deadline');
     }

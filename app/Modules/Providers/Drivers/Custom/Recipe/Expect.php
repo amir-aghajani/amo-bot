@@ -42,6 +42,12 @@ final readonly class Expect
         return $found && Paths::same($value, $this->equals);
     }
 
+    /** Whether `$answer` has anything at `path`: one without it says neither yes nor no. */
+    public function says(mixed $answer): bool
+    {
+        return Paths::get($answer, $this->path)[0];
+    }
+
     /** @return array{path: string, equals: mixed} */
     public function toArray(): array
     {

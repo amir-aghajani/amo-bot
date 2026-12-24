@@ -11,9 +11,13 @@ the screens of the management itself are fixed, as the panels' are.
 
 Everything the bot says to a customer is a text you may reword — over 400 of them in the main shop (an agent's has
 fewer: no agency texts, none of the custom builder's or of services added by their link) —, listed by group, each with
-its kind, its title and where the customer meets it. Search by a title or a piece of the wording; «تغییر یافته» lists
+its kind, its title and where the customer meets it. Search by a title or a piece of the wording; «تغییریافته» lists
 the ones you changed. Every text, its kind and its variables: [the bot texts reference](Bot-Texts-Reference.md). The
 words of `/broadcast`, `/emoji` and the report group are fixed: only those who manage the shop read them.
+
+The words of [gifts with a purchase](Purchase-Gifts.md) are found by searching «هدیه»: the mark on a plan's button («نشان
+هدیه روی دکمه پلن» — emptied, the buttons have none), the lines under a plan, on the checkout and under a delivery, and
+the early renewal's.
 
 | Kind | Where it ends up | Formatting | At most |
 |---|---|---|---|
@@ -36,7 +40,9 @@ A text's title opens its editor:
 - **«متغیرها»**: a tap puts `%name%`, `%plan%`, `%subscription%`… at the caret; the bot fills them as it sends. One
   marked «لازم» cannot be left out — a delivery without its link would be no delivery. The configs of a server that
   delivers them ([what customers get](Servers.md#what-customers-get)) go in texts of their own, by `%configs%`: each
-  config a tap copies, its name above it, a long list going on in further messages — never in a picture's caption. So
+  config a tap copies, its name above it, a long list going on in further messages — never in a picture's caption,
+  but for one config's own screen («کانفیگ»: `%config%` under its QR card, with `%config_name%`, [Bot
+  guide](Bot-Guide.md#a-services-configs)). So
   do a username and password, by `%credentials%`: a line each, a tap copies it («نام کاربری و رمز در دسترس نیست» when
   none were read). On a server delivering configs, or a username and password, alone, `%subscription%` is empty.
 - **The counter** counts as Telegram does — what the customer sees: tags cost nothing, `&lt;` is one character, and an
@@ -44,8 +50,9 @@ A text's title opens its editor:
   empty lines), and turns red past the limit. A wording the customer would see nothing of counts 0.
 - **Under the field**, as you type, comes the first thing a save would refuse (the save still checks the wording
   itself, and refuses with the same words). [What Telegram refuses](#what-telegram-refuses) lists them.
-- **«پیش‌نمایش»** shows the text in Telegram's dark look, the variables filled with examples — and, while
-  «ایموجی پرمیوم متن‌ها» is on, its emoji premium ([below](#premium-emoji-in-every-text)).
+- **«پیش‌نمایش»** shows the text in Telegram's dark look, the variables filled with examples — their amounts as
+  customers read them ([below](#amounts-in-a-text)) — and, while «ایموجی پرمیوم متن‌ها» is on, its emoji premium
+  ([below](#premium-emoji-in-every-text)).
 - **«متن پیش‌فرض»** puts the shop's own wording in the editor — asking first when you typed something unsaved, which it
   would replace —, and **«ذخیره متن»** keeps it.
 
@@ -66,10 +73,26 @@ A number, a command or a handle you type yourself after Persian words needs the 
 it from a default text, where it stands before `#%order%`, `/menu` or `@BotFather`; «متن پیش‌فرض» puts the default
 wording back with its marks. The search ignores the marks: «سفارش #» finds the texts with an order's number.
 
-A name in English — a plan's, a category's, a location's or an «آموزش» device's — would turn a line around the same
-way: a line that starts with «Atom» is laid out left to right, and the digits after it join the name. So the bot puts
-invisible right-to-left marks around such a name wherever it fills one in, in your own wording too: the line stays right
-to left and the name keeps its own order. A name's premium emoji stays the button's icon. A Persian name goes in as it is.
+A name in English — a plan's, a category's, a location's, an «آموزش» device's or a config's — would turn a line around
+the same way: a line that starts with «Atom» is laid out left to right, and the digits after it join the name — its size
+shows after the price. So the bot sets such a name apart with invisible direction marks wherever it fills one in, in your own
+wording too: the line stays right to left and the name keeps its own order. A flag before a Persian name gets a mark as
+well, since a flag's letters are left to right. A name's premium emoji stays the button's icon. Any other Persian name
+goes in as it is.
+
+### Amounts in a text
+
+An amount the bot fills in — `%price%`, `%amount%`, `%balance%`, `%min%`… — brings its own unit, written as the shop's
+«نمایش قیمت» says ([Bot settings](Bot-Settings.md#prices)): a button's («دکمه» texts) in the display of «دکمه‌های
+ربات», any other text's in that of «پیام‌های ربات». Two kinds say the full Toman whatever is set: **a sum to pay to the
+digit** — a card-to-card transfer's, a gateway's and its fee, a payment reminder's — is written in full Toman alone, and
+**an amount about to move** — a top-up's checkout, a transfer's question — has the full Toman beside it while the
+display is not full Toman. The previews, in the panel and in the bot, fill their examples the same way, so they show
+what customers read; saving «نمایش قیمت» shows them anew.
+
+So a text needs no unit of its own beside an amount, and a prompt for one names no currency. While the bot's messages or
+buttons show other than full Toman, «نمایش قیمت» lists under «متن‌هایی که شاید باید عوض شوند» each text you reworded that
+says «تومان», «تومن» or «ریال» where that display shows, a link to its editor: the unit may be said twice, or wrongly.
 
 ### What Telegram refuses
 
@@ -129,8 +152,8 @@ other reason — goes again once with their plain emoji (and buttons without the
 its place). The bot also learns from what Telegram keeps: a message it sends with premium emoji comes back with them, or
 with them dropped, which is how Telegram treats a bot that may not send them. Kept in any — to a customer or a group —,
 it is able. A refusal over the emoji, or emoji dropped from a new message in a private chat, says the bot is not able:
-for ten minutes every message goes plain from the start, then they are tried again. The picker and «ایموجی پرمیوم متن‌ها» warn while the bot was last found not able — by
-`/emoji`, by «بررسی دوباره» or by a message.
+for ten minutes every message goes plain from the start, then they are tried again. The picker and «ایموجی پرمیوم
+متن‌ها» warn while the bot was last found not able — by `/emoji`, by «بررسی دوباره» or by a message.
 
 #### Premium emoji in every text
 

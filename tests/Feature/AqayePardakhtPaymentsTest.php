@@ -76,7 +76,7 @@ final class AqayePardakhtPaymentsTest extends HttpTestCase
         $invoices = $this->service(OnlineInvoices::class);
         self::assertSame($invoices->callbackUrl($payment) . '?go=1', $result->payLink()->url, 'the shop\'s own page, leading on to the bank\'s');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 20 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(20)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
         self::assertSame([
             'pin' => FakeAqayePardakht::PIN,
             'amount' => 50000,
@@ -119,6 +119,35 @@ final class AqayePardakhtPaymentsTest extends HttpTestCase
         // Its old «💳 پرداخت» tapped again: the page of what came of it, not the bank's.
         self::assertStringContainsString('پرداخت شما تایید شد', (string) $this->browse($payment, '?go=1')->getBody());
         self::assertSame('50000.00', $this->customer->balance());
+    }
+
+    /** The return's `transid` is anyone's to write: another payment's paid one is never verified for this payment. */
+    public function testAReturnNamingAnotherPaidTransactionPaysNothingAndAForgedAddressIsNone(): void
+    {
+        $paid = $this->topUp('50000')->payment()->refresh();
+        $unpaid = $this->topUp('50000', $this->aqayePardakhtMethod('آقای پرداخت ۲'))->payment()->refresh();
+        self::assertNotSame($paid->reference, $unpaid->reference);
+        $this->aqaye->pay((string) $paid->reference);
+
+        self::assertStringContainsString('هنوز تایید نشده است', (string) $this->browse($unpaid, "?transid={$paid->reference}&status=1")->getBody());
+        self::assertSame([$unpaid->reference], array_column(array_column($this->aqaye->callsTo('/verify'), 'body'), 'transid'), 'its own transaction asked');
+        self::assertSame([PaymentStatus::Pending, PaymentStatus::Pending, '0.00'], [$unpaid->refresh()->status, $paid->refresh()->status, $this->customer->balance()]);
+
+        $path = (string) parse_url($this->service(OnlineInvoices::class)->callbackUrl($paid), PHP_URL_PATH);
+        self::assertSame(404, $this->send('GET', substr($path, 0, -4) . 'beef' . "?transid={$paid->reference}&status=1", null, ['Accept' => 'text/html'])->getStatusCode());
+        self::assertSame(PaymentStatus::Pending, $paid->refresh()->status, 'the secret in the address opens it, nothing else');
+    }
+
+    /** Paid at the last moment, the browser never back: a page closed is asked about still, and its payment settles once. */
+    public function testMoneyPaidAsThePageClosedIsStillFoundAndCreditedOnce(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $this->aqaye->pay($this->aqaye->onlyTransaction());
+        Carbon::setTestNow(now()->addMinutes(AqayePardakhtGateway::PAGE_MINUTES + 1));
+
+        self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
+        self::assertStringContainsString('پرداخت شما تایید شد', (string) $this->browse($payment, "?transid={$payment->reference}&status=1")->getBody(), 'back at last');
+        self::assertSame([PaymentStatus::Paid, '50000.00'], [$payment->refresh()->status, $this->customer->balance()]);
     }
 
     public function testVerifiedBeforeIsPaidAndAnotherAmountIsHeld(): void

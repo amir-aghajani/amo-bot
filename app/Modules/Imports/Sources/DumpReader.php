@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Imports\Sources;
 
 use App\Core\Exceptions\ValidationException;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
+use App\Support\Requirements;
 
 /**
  * Reads a SQL dump — mysqldump's, phpMyAdmin's, a bot's own PHP writer's — a statement at a time from any byte offset,
@@ -71,8 +72,8 @@ final class DumpReader
     ) {
         fseek($file, $offset);
         $this->base = $offset;
-        $memory = self::memoryLimit();
-        $this->valueMost = $memory === null ? self::VALUE_MOST : max(self::PIECE, min(self::VALUE_MOST, intdiv($memory, 8)));
+        $memory = Requirements::memoryLimit();
+        $this->valueMost = $memory <= 0 ? self::VALUE_MOST : max(self::PIECE, min(self::VALUE_MOST, intdiv($memory, 8)));
         // A byte order mark some editors put first.
         if ($offset === 0 && $this->fill(3) && str_starts_with($this->buffer, "\u{FEFF}")) {
             $this->at = 3;
@@ -762,25 +763,8 @@ final class DumpReader
         return true;
     }
 
-    /** PHP's memory limit, bytes; null for none. */
-    private static function memoryLimit(): ?int
-    {
-        $limit = trim((string) ini_get('memory_limit'));
-        $bytes = (int) $limit;
-        if ($bytes <= 0) {
-            return null;
-        }
-
-        return match (strtolower(substr($limit, -1))) {
-            'g' => $bytes * 1024 ** 3,
-            'm' => $bytes * 1024 ** 2,
-            'k' => $bytes * 1024,
-            default => $bytes,
-        };
-    }
-
     private static function broken(): ValidationException
     {
-        return ImportRefusedException::on('file', ImportRefusedException::BROKEN);
+        return ImportRefusals::on('file', ImportRefusals::BROKEN);
     }
 }

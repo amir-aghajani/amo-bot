@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Core\Scheduling;
 
+use App\Core\Database\Unreachable;
+use App\Core\Installation;
 use App\Core\Support\FileLock;
 use App\Core\Support\Files;
 use App\Support\LocalTime;
@@ -29,7 +31,7 @@ final class Scheduler
     public const RUN_SECONDS = 45;
 
     /** A time of day as the owner types and reads it, "HH:MM" from 00:00 to 23:59, its hour and minute captured. */
-    public const CLOCK_PATTERN = '/^([01]\d|2[0-3]):([0-5]\d)$/';
+    public const CLOCK_PATTERN = '/^([01]\d|2[0-3]):([0-5]\d)\z/';
 
     private const LAST_RUN_KEY = '_last_run';
 
@@ -51,6 +53,12 @@ final class Scheduler
     /** @var array<string, array{task: class-string<Task>, key: string, interval: int, start: int, eachBot: bool}> */
     private array $tasks = [];
 
+    /** @var list<class-string<Task>> What every run begins with (first()) */
+    private array $first = [];
+
+    /** The owner's intervals and starts could not be read: not asked for again until the next run, the defaults meanwhile. */
+    private bool $onDefaults = false;
+
     public function __construct(
         private readonly ContainerInterface $container,
         private readonly Shops $shops,
@@ -59,6 +67,12 @@ final class Scheduler
         private readonly string $stateFile,
         /** The owner's intervals; none: each task's default */
         private readonly ?Intervals $intervals = null,
+        /** Asked whether the shop is open: no task runs before it is installed, nor while its database is behind the app's files */
+        private readonly ?Installation $installation = null,
+        /** Told of a hold as a run finds it, and of its end */
+        private readonly ?HeldTime $held = null,
+        /** Told how each task went */
+        private readonly ?Outcomes $outcomes = null,
     ) {}
 
     /**
@@ -71,6 +85,19 @@ final class Scheduler
     {
         $start = self::minuteOf($at) ?? throw new \LogicException("{$task} starts at \"{$at}\", which is no time of day.");
         $this->tasks[$task] = ['task' => $task, 'key' => self::key($task), 'interval' => max(1, $minutes) * 60, 'start' => $start, 'eachBot' => $eachBot];
+
+        return $this;
+    }
+
+    /**
+     * What every run begins with, across all shops, before a task is due or not: no interval, and none of the owner's to
+     * set. Nothing on most runs, so it is no task of tasks().
+     *
+     * @param class-string<Task> $task
+     */
+    public function first(string $task): self
+    {
+        $this->first[] = $task;
 
         return $this;
     }
@@ -94,7 +121,7 @@ final class Scheduler
      */
     public static function key(string $task): string
     {
-        $name = (string) preg_replace('/Task$/', '', substr($task, (int) strrpos('\\' . $task, '\\')));
+        $name = (string) preg_replace('/Task\z/', '', substr($task, (int) strrpos('\\' . $task, '\\')));
 
         return strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $name));
     }
@@ -108,17 +135,9 @@ final class Scheduler
     public function interval(string $task): int
     {
         $definition = $this->tasks[$task] ?? throw new \LogicException("{$task} is not scheduled.");
-        if ($this->intervals === null) {
-            return $definition['interval'];
-        }
+        $minutes = intdiv($definition['interval'], 60);
 
-        try {
-            return max(1, $this->intervals->minutes($definition['key'], intdiv($definition['interval'], 60))) * 60;
-        } catch (\Throwable $e) {
-            $this->logger->warning('The interval of {task} cannot be read, so it runs at its default: {message}', ['task' => $task, 'message' => $e->getMessage()]);
-
-            return $definition['interval'];
-        }
+        return max(1, $this->owners(static fn(Intervals $intervals): int => $intervals->minutes($definition['key'], $minutes), $minutes)) * 60;
     }
 
     /**
@@ -130,18 +149,30 @@ final class Scheduler
     public function start(string $task): int
     {
         $definition = $this->tasks[$task] ?? throw new \LogicException("{$task} is not scheduled.");
-        if ($this->intervals === null) {
-            return $definition['start'];
+        $start = $this->owners(static fn(Intervals $intervals): int => $intervals->start($definition['key'], $definition['start']), $definition['start']);
+
+        return $start >= 0 && $start < self::DAY ? $start : $definition['start'];
+    }
+
+    /**
+     * What the owner set, read by `$read`; `$default` with no Intervals, or once they cannot be read — said once and not
+     * asked for again until the next run: a database that is down would be tried, and logged, twice for every task.
+     *
+     * @param \Closure(Intervals): int $read
+     */
+    private function owners(\Closure $read, int $default): int
+    {
+        if ($this->intervals === null || $this->onDefaults) {
+            return $default;
         }
 
         try {
-            $start = $this->intervals->start($definition['key'], $definition['start']);
-
-            return $start >= 0 && $start < self::DAY ? $start : $definition['start'];
+            return $read($this->intervals);
         } catch (\Throwable $e) {
-            $this->logger->warning('The start of {task} cannot be read, so it runs from its default: {message}', ['task' => $task, 'message' => $e->getMessage()]);
+            $this->onDefaults = true;
+            $this->logger->warning('The schedule the owner set cannot be read, so the tasks run at their defaults: {message}', ['message' => $e->getMessage()]);
 
-            return $definition['start'];
+            return $default;
         }
     }
 
@@ -251,7 +282,7 @@ final class Scheduler
         // Persian::latinDigits() has made «٫» a "." already.
         $latin = Persian::latinDigits(trim($typed));
         $typed = str_replace(['.', '：', ',', '،'], ':', preg_replace('/\s+/u', '', $latin) ?? $latin);
-        if (preg_match('/^(\d{1,2})(?::(\d{1,2}))?$/', $typed, $parts) === 1) {
+        if (preg_match('/^(\d{1,2})(?::(\d{1,2}))?\z/', $typed, $parts) === 1) {
             return sprintf('%02d:%02d', (int) $parts[1], (int) ($parts[2] ?? 0));
         }
 
@@ -295,7 +326,8 @@ final class Scheduler
      * Run every task that is due — its grid's latest moment came since it last ran (slot(), due()) — or all with
      * `$force`. A failure is logged and stops nothing else. One run at a time: a second caller returns at once. A task's
      * time is written before it runs, so one that kills the process waits for its next moment instead of running again
-     * every minute.
+     * every minute. None runs, forced or not, before the shop is installed, nor while its database waits for its upgrades:
+     * what is due waits with them.
      *
      * @return list<string> The tasks that ran.
      */
@@ -307,6 +339,16 @@ final class Scheduler
         }
 
         try {
+            // Asked behind the lock an install holds: never between its look at the version and its upgrades.
+            if ($this->installation?->isOpen() === false) {
+                if ($this->installation->isBehind()) {
+                    $this->held?->begin();
+                }
+
+                return [];
+            }
+            $this->held?->end();
+
             return $this->runDue($force);
         } finally {
             $this->budget->turn(null);
@@ -317,6 +359,7 @@ final class Scheduler
     /** @return list<string> */
     private function runDue(bool $force): array
     {
+        $this->onDefaults = false;
         $now = self::now();
         // A last run ahead of the clock (it was put back) counts as now, kept so: the task waits for its next moment,
         // neither for the clock to catch up nor running at once.
@@ -340,6 +383,11 @@ final class Scheduler
         $deadline = microtime(true) + self::RUN_SECONDS;
         $turns = array_sum(array_map(static fn(array $task): int => $task['eachBot'] ? count($shops) : 1, $due));
         $ran = [];
+        foreach ($this->first as $class) {
+            $task = $this->task($class, $class);
+            $this->budget->turn(self::RUN_SECONDS / 3);
+            $this->tell($class, $task !== null && $this->attempt($class, null, fn() => $this->shops->everywhere(static fn() => $task->run())));
+        }
 
         foreach ($due as $name => $definition) {
             // The tick's time it was found due at, not its turn's: a turn after a fall-back's change would read as the
@@ -350,26 +398,33 @@ final class Scheduler
             $task = $this->task($name, $definition['task']);
             if ($task === null) {
                 $turns -= $definition['eachBot'] ? count($shops) : 1;
+                $this->tell($name, false);
                 continue;
             }
 
             if (!$definition['eachBot']) {
                 $this->budget->turn(($deadline - microtime(true)) / max(1, $turns--));
-                if ($this->attempt($name, null, fn() => $this->shops->everywhere(static fn() => $task->run()))) {
+                $clean = $this->attempt($name, null, fn() => $this->shops->everywhere(static fn() => $task->run()));
+                if ($clean) {
                     $ran[] = $name;
                 }
+                $this->tell($name, $clean);
                 continue;
             }
 
             // A shop's task ran once it went through in a shop; one that failed in every shop did not.
             $wentThrough = false;
+            $clean = true;
             foreach ($shops as $shop) {
                 $this->budget->turn(($deadline - microtime(true)) / max(1, $turns--));
-                $wentThrough = $this->attempt($name, $shop, fn() => $this->shops->in($shop, static fn() => $task->run())) || $wentThrough;
+                $done = $this->attempt($name, $shop, fn() => $this->shops->in($shop, static fn() => $task->run()));
+                $wentThrough = $done || $wentThrough;
+                $clean = $done && $clean;
             }
             if ($wentThrough) {
                 $ran[] = $name;
             }
+            $this->tell($name, $clean);
         }
 
         $state[self::LAST_RUN_KEY] = self::now();
@@ -535,6 +590,23 @@ final class Scheduler
             ]);
 
             return false;
+        }
+    }
+
+    /**
+     * How the task went, told (Outcomes); a failure of that stops nothing, and is logged — not a database out of reach,
+     * which the tasks' own failures say.
+     *
+     * @param class-string<Task> $task
+     */
+    private function tell(string $task, bool $clean): void
+    {
+        try {
+            $this->outcomes?->ran(self::key($task), $clean);
+        } catch (\Throwable $e) {
+            if (!Unreachable::is($e)) {
+                $this->logger->error('How scheduled task {task} went could not be told: {message}', ['task' => $task, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
         }
     }
 

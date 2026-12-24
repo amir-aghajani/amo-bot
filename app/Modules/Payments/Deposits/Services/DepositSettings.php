@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Deposits\Services;
 
+use App\Core\Security\DecryptionException;
 use App\Core\Security\Encrypter;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Payments\Models\Payment;
@@ -26,7 +27,7 @@ final class DepositSettings
     private const RIKHTAM_KEY = 'deposits.rikhtam_key';
     private const RIKHTAM_HOOK = 'deposits.rikhtam_hook';
 
-    /** A key's length: 32 random bytes, hex. */
+    /** A key's random bytes, kept as hex: 64 characters. */
     private const KEY_BYTES = 32;
 
     public function __construct(
@@ -66,7 +67,7 @@ final class DepositSettings
         if (is_string($kept) && $kept !== '') {
             try {
                 return $this->encrypter->decrypt($kept);
-            } catch (\Throwable $e) {
+            } catch (DecryptionException $e) {
                 // Kept under another APP_KEY: no app can know it any more — a new one, below, which the app must be given.
                 $this->logger->warning('The deposits key of shop {shop} cannot be decrypted (was APP_KEY changed?), so a new one is made: the phone app must be given it, or its SMS are refused: {message}', [
                     'shop' => CurrentBot::id(),
@@ -99,7 +100,7 @@ final class DepositSettings
         }
         try {
             return hash_equals($this->encrypter->decrypt($kept), $given);
-        } catch (\Throwable $e) {
+        } catch (DecryptionException $e) {
             $this->logger->warning('A deposit was refused: the deposits key of shop {shop} cannot be decrypted (was APP_KEY changed?); the panel\'s «تایید خودکار واریز» makes a new one, which the phone app must be given: {message}', [
                 'shop' => CurrentBot::id(),
                 'message' => $e->getMessage(),
@@ -118,7 +119,7 @@ final class DepositSettings
         }
         try {
             $key = $this->encrypter->decrypt($kept);
-        } catch (\Throwable) {
+        } catch (DecryptionException) {
             return null;
         }
 
@@ -152,7 +153,7 @@ final class DepositSettings
                 if (is_string($encrypted) && $encrypted !== '' && hash_equals($this->encrypter->decrypt($encrypted), $key)) {
                     return true;
                 }
-            } catch (\Throwable) {
+            } catch (DecryptionException) {
                 // Kept under another APP_KEY: that shop no longer hears it.
             }
         }

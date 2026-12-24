@@ -6,11 +6,13 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\FileResponder;
 use App\Core\Http\LongRunning;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Principal;
 use App\Modules\Backups\Backups;
 use App\Modules\Backups\BackupScope;
+use App\Support\Input;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Psr\Http\Message\StreamFactoryInterface;
@@ -86,7 +88,7 @@ final class BackupsController extends ApiController
         LongRunning::keepGoing(self::TIME_LIMIT);
         $principal = Principal::of($request);
 
-        return $this->json($response, ['restore' => $this->backups->restore((string) ($input['token'] ?? ''), BackupScope::for($principal), self::oldFiles($principal))]);
+        return $this->json($response, ['restore' => $this->backups->restore(Input::text($input, 'token'), BackupScope::for($principal), self::oldFiles($principal))]);
     }
 
     /**
@@ -104,10 +106,8 @@ final class BackupsController extends ApiController
     }
 
     /**
-     * Whether a file made before 0.11.0 is theirs too: the owner's themselves (Principal::isTheOwner()), and an agent's
-     * themselves, of their own shop (its webhook's secret is theirs) — never an admin working a bot's management with its
-     * seat, a customer account beside it: one of the main shop's admins with the owner's (in the main shop or another),
-     * nor one of an agent's bot's admins with the agent's.
+     * Whether a file made before 0.11.0, a webhook's secret in it, is theirs too: the owner's or the agent's themselves —
+     * never one of a bot's admins working its management with their seat (a customer account beside the principal).
      */
     private static function oldFiles(Principal $principal): bool
     {
@@ -122,6 +122,6 @@ final class BackupsController extends ApiController
             ->withHeader('Content-Type', 'application/gzip')
             ->withHeader('Content-Length', (string) filesize($path))
             ->withHeader('Cache-Control', 'no-store')
-            ->withHeader('Content-Disposition', 'attachment; filename="' . $name . '"');
+            ->withHeader('Content-Disposition', FileResponder::disposition($name));
     }
 }

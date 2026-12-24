@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Markdown;
 
 /**
  * «به‌روزرسانی» (the owner's): the running version, the newest release and its notes, and the one-press update — a step
@@ -23,8 +24,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * start and the rollback are asked first, in the panel's words.
  *
  * Actions: `check`, `start` (asks), `go` (version: begins, and takes the first step — the version asked of, as the panel
- * sends the one on its screen: a newer one out meanwhile is refused, never installed unasked), `step`, `cancel`, `back`
- * (asks), `rollback`.
+ * sends the one on its screen: a newer one out meanwhile is refused, and a yes naming none asks again: nothing is
+ * installed unasked), `step` and `rollback` (the mark of where the run stood: standing()), `cancel`, `back` (asks).
  */
 final class UpdateScreen extends BaseScreen
 {
@@ -43,11 +44,14 @@ final class UpdateScreen extends BaseScreen
         'install' => 'نصب',
     ];
 
-    /** The most of a release's notes shown: the rest is on GitHub. */
-    private const NOTES_MOST = 1500;
+    /**
+     * The most of a release's notes a window shows, in Telegram's units: what is left of a message (Limits::MESSAGE) beside
+     * the screen's own lines and an update under way. The rest is on the release's page, and the window says so.
+     */
+    private const NOTES_MOST = 2500;
 
     /** A release's version as a button carries it (Release: a tag's three numbers). */
-    private const VERSION = '/^\d+\.\d+\.\d+$/';
+    private const VERSION = '/^\d+\.\d+\.\d+$/D';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -56,7 +60,7 @@ final class UpdateScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        return $this->view($admin, (array) ($admin->api->get('/system/update')['update'] ?? []));
+        return $this->view($admin, $this->update($admin));
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -69,43 +73,64 @@ final class UpdateScreen extends BaseScreen
         }
         switch ($action) {
             case 'check':
-                $update = (array) ($admin->api->post('/system/update/check')['update'] ?? []);
+                $update = Json::part($admin->api->post('/system/update/check'), 'update');
                 $admin->notice('✅ بررسی شد.');
 
                 return $this->view($admin, $update);
             case 'start':
-                $version = self::latest($admin);
+                $version = (string) ($this->update($admin)['latest']['version'] ?? '');
+                if (preg_match(self::VERSION, $version) !== 1) {
+                    return $this->show($admin, []);
+                }
 
                 return $admin->confirm(
                     'به‌روزرسانی به نسخه ' . $version . '؟',
-                    Button::to(Words::yes('به‌روز شود'), self::ID, 'go', ...(preg_match(self::VERSION, $version) === 1 ? [$version] : [])),
+                    Button::to(Words::yes('به‌روز شود'), self::ID, 'go', $version),
                     Button::to(Words::CANCEL, self::ID),
-                    "پیش از به‌روزرسانی از دیتابیس نسخه پشتیبان بگیرید («💾 پشتیبان‌گیری»). فایل‌های نسخه تازه از \u{2068}GitHub\u{2069} دانلود و امضایشان بررسی می‌شود، بعد فایل‌های برنامه عوض می‌شوند؛ در این چند لحظه فروشگاه به همه درخواست‌ها جواب «در حال به‌روزرسانی» می‌دهد. تنظیمات (\u{2068}config.php\u{2069}) و فایل‌های پوشه \u{2068}storage\u{2069} دست نمی‌خورند.",
+                    "پیش از به‌روزرسانی از دیتابیس نسخه پشتیبان بگیرید («💾 پشتیبان‌گیری»). فایل‌های نسخه تازه از \u{2068}GitHub\u{2069} دانلود و امضایشان بررسی می‌شود، بعد فایل‌های برنامه عوض می‌شوند؛ در این چند لحظه فروشگاه به همه درخواست‌ها جواب «در حال به‌روزرسانی» می‌دهد. تنظیمات (\u{2068}config.php\u{2069}) و فایل‌های پوشه \u{2068}storage\u{2069} دست نمی‌خورند.\n\n⚠️ اگر هاست نصب را وسط کار قطع کند، ربات هم تا پایان به‌روزرسانی جواب نمی‌دهد و فقط مالک می‌تواند آن را تمام کند: با ورود به پنل در مرورگر و زدن «ادامه به‌روزرسانی». پس وقتی به‌روزرسانی کنید که مالک بتواند وارد پنل شود.",
                 );
             case 'go':
-                // An older window's yes names no version: the newest, as it was asked of then.
-                $admin->api->post('/system/update/start', ['version' => isset($args[0]) && preg_match(self::VERSION, $args[0]) === 1 ? $args[0] : self::latest($admin)]);
+                if (preg_match(self::VERSION, $args[0] ?? '') !== 1) {
+                    return $this->act($admin, 'start', []);
+                }
+                $admin->api->post('/system/update/start', ['version' => $args[0]]);
 
                 return $this->step($admin);
             case 'step':
+                // A tap is one step, the install among them: a second tap of the same button takes no other.
+                $update = $this->update($admin);
+                if (!Button::isAbout($args, ...self::standing(Json::part($update, 'run')))) {
+                    $admin->notice('این مرحله انجام شده است؛ برای ادامه دوباره بزنید.');
+
+                    return $this->view($admin, $update);
+                }
+
                 return $this->step($admin);
             case 'cancel':
-                $update = (array) ($admin->api->post('/system/update/cancel')['update'] ?? []);
+                $update = Json::part($admin->api->post('/system/update/cancel'), 'update');
                 $admin->notice('✅ به‌روزرسانی لغو شد.');
 
                 return $this->view($admin, $update);
             case 'back':
-                $run = (array) (((array) ($admin->api->get('/system/update')['update'] ?? []))['run'] ?? []);
+                $run = Json::part($this->update($admin), 'run');
+                if (!Json::on($run, 'rollback')) {
+                    // An older window's button: rolled back already, or nothing kept to go back to.
+                    return $this->show($admin, []);
+                }
 
                 return $admin->confirm(
                     'بازگرداندن نسخه ' . (string) ($run['from'] ?? '') . '؟',
-                    Button::to(Words::yes('نسخه قبلی برگردد'), self::ID, 'rollback'),
+                    Button::to(Words::yes('نسخه قبلی برگردد'), self::ID, 'rollback')->about(...self::standing($run)),
                     Button::to(Words::CANCEL, self::ID),
                     'نسخه ' . Fmt::ltr((string) ($run['version'] ?? '')) . ' برداشته می‌شود و نسخه ' . Fmt::ltr((string) ($run['from'] ?? '')) . ' که پیش از به‌روزرسانی روی فروشگاه بود برمی‌گردد؛ در این چند لحظه فروشگاه به همه درخواست‌ها جواب «در حال به‌روزرسانی» می‌دهد.',
                     danger: true,
                 );
             case 'rollback':
-                $update = (array) ($admin->api->post('/system/update/rollback')['update'] ?? []);
+                $update = $this->update($admin);
+                if (!$admin->stillAbout($args, ...self::standing(Json::part($update, 'run')))) {
+                    return $this->view($admin, $update);
+                }
+                $update = Json::part($admin->api->post('/system/update/rollback'), 'update');
                 $admin->notice('✅ نسخه قبلی برگشت.');
 
                 return $this->view($admin, $update);
@@ -114,24 +139,39 @@ final class UpdateScreen extends BaseScreen
         return $this->show($admin, $args);
     }
 
-    /** The newest release's version as GET /system/update has it now; '' for none. */
-    private static function latest(Admin $admin): string
+    /**
+     * GET /system/update's `update`.
+     *
+     * @return array<string, mixed>
+     */
+    private function update(Admin $admin): array
     {
-        return (string) (((array) (((array) ($admin->api->get('/system/update')['update'] ?? []))['latest'] ?? []))['version'] ?? '');
+        return Json::part($admin->api->get('/system/update'), 'update');
+    }
+
+    /**
+     * Where a run stands, for the buttons that move it on or take it back to be about: its versions, its step, how far
+     * that got and why it stopped.
+     *
+     * @param array<string, mixed> $run
+     * @return list<string>
+     */
+    private static function standing(array $run): array
+    {
+        return array_map(static fn(string $key): string => (string) ($run[$key] ?? ''), ['version', 'from', 'step', 'progress', 'error']);
     }
 
     /** One step of the run under way; a refused one is said, and the screen shows where it stopped. */
     private function step(Admin $admin): View
     {
         try {
-            $update = (array) ($admin->api->post('/system/update/step')['update'] ?? []);
+            $update = Json::part($admin->api->post('/system/update/step'), 'update');
         } catch (ApiRefusal $refusal) {
             $admin->alert($refusal->lines());
 
             return $this->show($admin, []);
         }
-        $run = (array) ($update['run'] ?? []);
-        if (($run['step'] ?? null) === 'done') {
+        if ((Json::part($update, 'run')['step'] ?? null) === 'done') {
             $admin->notice('✅ به‌روزرسانی تمام شد.');
         }
 
@@ -142,8 +182,8 @@ final class UpdateScreen extends BaseScreen
     private function view(Admin $admin, array $update): View
     {
         $current = (string) ($update['current'] ?? '');
-        $latest = is_array($update['latest'] ?? null) ? $update['latest'] : null;
-        $run = is_array($update['run'] ?? null) ? $update['run'] : null;
+        $latest = Json::object($update, 'latest');
+        $run = Json::object($update, 'run');
         $view = View::make(self::TITLE, ...PanelSettingsScreen::under())
             ->card([
                 'نسخه فعلی' => Fmt::ltr($current),
@@ -152,13 +192,20 @@ final class UpdateScreen extends BaseScreen
 
         $buttons = [];
         if ($latest === null) {
-            $view->line('نسخه‌ای منتشر نشده است.');
+            // Before the first check no release was read: that is not "none published".
+            if (is_string($update['checked_at'] ?? null)) {
+                $view->line('نسخه‌ای منتشر نشده است.');
+            }
         } elseif (!version_compare((string) ($latest['version'] ?? '0'), $current, '>')) {
             $view->line('✅ این تازه‌ترین نسخه است.');
         } else {
             $view->line('🆕 نسخه ' . Fmt::ltr((string) ($latest['version'] ?? '')) . ' منتشر شده است' . (is_string($latest['published_at'] ?? null) ? ' · ' . Fmt::date($latest['published_at']) : '') . '.');
             if (is_string($latest['notes'] ?? null) && trim($latest['notes']) !== '') {
-                $view->line('<blockquote expandable>' . Fmt::e(mb_strlen($latest['notes']) > self::NOTES_MOST ? mb_substr($latest['notes'], 0, self::NOTES_MOST) . '…' : $latest['notes']) . '</blockquote>');
+                $notes = Markdown::start($latest['notes'], self::NOTES_MOST);
+                $view->line('<blockquote expandable>' . Fmt::e($notes) . '</blockquote>');
+                if ($notes !== $latest['notes'] || Json::on($latest, 'notes_cut')) {
+                    $view->line('📖 یادداشت‌های این نسخه ادامه دارد؛ <a href="' . Fmt::e((string) ($latest['url'] ?? '')) . "\">بقیه‌اش را در صفحه نسخه در \u{2068}GitHub\u{2069} بخوانید</a>.");
+                }
             }
             if (is_string($latest['url'] ?? null)) {
                 $buttons[] = Button::url("🔗 این نسخه در \u{2068}GitHub\u{2069}", $latest['url']);
@@ -169,6 +216,12 @@ final class UpdateScreen extends BaseScreen
             $view->line()->line('⚠️ ' . Fmt::e($blocker));
             $buttons[] = Button::url('📖 راهنمای به‌روزرسانی دستی', self::BY_HAND);
         }
+        if (is_string($update['mismatch'] ?? null)) {
+            $view->line()->line('⚠️ ' . Fmt::e($update['mismatch']));
+        }
+        if (is_string($update['missing_keys'] ?? null)) {
+            $view->line()->line('⚠️ <b>بعضی محافظ‌های دیتابیس ساخته نشد</b>')->line(Fmt::e($update['missing_keys']));
+        }
         $view->grid(1, ...$buttons);
         if (Json::on($update, 'available') && $latest !== null && $blocker === null) {
             $view->row(Button::to('⬇️ به‌روزرسانی به نسخه ' . (string) ($latest['version'] ?? ''), self::ID, 'start')->primary());
@@ -178,7 +231,7 @@ final class UpdateScreen extends BaseScreen
         }
 
         return $view->row(Button::to('🔍 بررسی نسخه تازه', self::ID, 'check'))
-            ->help("نسخه تازه AmoBot از \u{2068}GitHub\u{2069}، با یک دکمه. فقط نسخه‌ای نصب می‌شود که امضای سازنده AmoBot را دارد؛ تنظیمات و فایل‌های فروشگاه دست نمی‌خورند. هر بار که «ادامه» را بزنید، یک مرحله انجام می‌شود؛ اگر کار را نیمه رها کنید، از همان‌جا ادامه می‌دهید.")
+            ->help("نسخه تازه AmoBot از \u{2068}GitHub\u{2069}، با یک دکمه. فقط نسخه‌ای نصب می‌شود که امضای سازنده AmoBot را دارد؛ تنظیمات و فایل‌های فروشگاه دست نمی‌خورند. هر بار که «ادامه» را بزنید، یک مرحله انجام می‌شود و تا پیش از «نصب» می‌شود کار را نیمه رها کرد. ولی اگر خود «نصب» وسط کار قطع شود، ربات تا پایان به‌روزرسانی جواب نمی‌دهد و مالک باید آن را در پنل تمام کند.")
             ->back(PanelSettingsScreen::ID);
     }
 
@@ -230,7 +283,7 @@ final class UpdateScreen extends BaseScreen
             $view->line('⚠️ ' . Fmt::e($error));
         }
         $view->row(
-            Button::to($error !== null ? '🔁 تلاش دوباره' : '▶️ ادامه به‌روزرسانی', self::ID, 'step')->primary(),
+            Button::to($error !== null ? '🔁 تلاش دوباره' : '▶️ ادامه به‌روزرسانی', self::ID, 'step')->about(...self::standing($run))->primary(),
             Json::on($run, 'cancel') ? Button::to('⏹ لغو به‌روزرسانی', self::ID, 'cancel')->danger() : null,
         );
     }

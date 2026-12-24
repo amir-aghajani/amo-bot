@@ -99,6 +99,23 @@ final class TestUsageStageTest extends ImportTestCase
         self::assertSame(100, TestAccount::query()->where('user_id', $ali->id)->count(), 'test.per_user is at most 100: more would never count');
     }
 
+    public function testATestOfADayAheadOrOfTermsBelowZeroStillCountsAsOne(): void
+    {
+        $ali = $this->customer(['telegram_id' => 1001]);
+        $import = $this->reviewed();
+        $this->brought($import, ['ali' => $ali]);
+
+        $this->write($this->runOf($import, []), new ImportedTestUse('u1', 'ali', 2, [
+            new ImportedTest(new \DateTimeImmutable('2095-01-01 00:00:00'), null, null, -5, -1),
+            new ImportedTest(new \DateTimeImmutable('@1')),
+        ]));
+
+        self::assertSame([
+            [1001, null, null, 0, 0, false, '1970-01-01 00:00:01'],
+            [1001, null, null, 0, 0, false, '2026-11-11 20:29:59'],
+        ], $this->tests(), 'the last second of the day before yesterday on the shop\'s clock: no test of a day to come, which every day\'s cap would meet; none lost');
+    }
+
     public function testAResellerBotsCustomerOnlyWhenChosenAndACustomerWhoDidNotComeNone(): void
     {
         $ali = $this->customer(['telegram_id' => 1001]);

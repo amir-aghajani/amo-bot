@@ -27,7 +27,7 @@ use Psr\Http\Message\ServerRequestInterface;
 final class WebsiteCaptcha
 {
     /** An action as a widget names one: Turnstile's `data-action` takes 32 of these characters. */
-    private const ACTION = '/^[A-Za-z0-9_-]{1,32}$/';
+    private const ACTION = '/^[A-Za-z0-9_-]{1,32}$/D';
 
     private const NO_TOKEN = 'توکن تایید امنیتی (token) را بفرستید؛ همان که ویجت به فرم داد.';
     private const BAD_ACTION = 'action باید 1 تا 32 حرف لاتین، عدد، - یا _ باشد.';

@@ -30,7 +30,7 @@ export type FileReading = { recipe: Recipe } | { problem: string }
 export function readRecipeFile(text: string): FileReading {
   let data: unknown
   try {
-    data = JSON.parse(text.replace(/^﻿/, ''))
+    data = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     return { problem: 'این فایل JSON نیست.' }
   }

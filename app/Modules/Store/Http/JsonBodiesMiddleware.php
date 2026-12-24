@@ -36,7 +36,7 @@ final class JsonBodiesMiddleware implements MiddlewareInterface
         if (!in_array($request->getMethod(), self::WRITES, true) || !self::carriesBody($request)) {
             return $handler->handle($request);
         }
-        $type = strtolower(trim(explode(';', $request->getHeaderLine('Content-Type'))[0]));
+        $type = Json::mediaType($request);
         $upload = RouteContext::fromRequest($request)->getRoute()?->getArgument(self::UPLOAD) !== null;
         if ($type === 'application/json' || ($upload && $type === 'multipart/form-data')) {
             return $handler->handle($request);

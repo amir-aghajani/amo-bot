@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { LoaderCircle, MapPin, SlidersHorizontal } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { keys } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
+import { formatPrice, NO_PRICE } from '@/apps/app/lib/prices'
+import { keys, onlyUnanswered, queryClient } from '@/apps/app/lib/query'
+import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
 import { DiscountCodeField, useCarriedCode, type CodeState } from '@/apps/app/parts/checkout/discount-code'
@@ -14,13 +15,14 @@ import { useSettled } from '@/apps/app/parts/checkout/settled'
 import { Quantity } from '@/apps/app/screens/buy/parts/quantity'
 import { asksName, BY_PATTERN, nameReady, nameRequest, ServiceNameField, type ServiceName } from '@/apps/app/screens/buy/parts/service-name'
 import { Button, MainAction } from '@/apps/app/ui/button'
+import { FieldError } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Notice, NotRefreshed } from '@/apps/app/ui/states'
 import { Price } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { PriceTier, StoreCustomOrderRequest, StoreCustomQuoteResponse, StoreCustomServices, StoreCustomServicesResponse } from '@/lib/api-types'
-import { formatDevices, formatGb, formatMoney, formatNumber } from '@/lib/format'
+import { formatDays, formatDevices, formatGb } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /*
@@ -38,17 +40,13 @@ export default function CustomScreen() {
   const navigate = useNavigate()
   const builder = useQuery({ queryKey: keys.customServices, queryFn: () => store.get<StoreCustomServicesResponse>('/custom-services') })
 
-  if (builder.isPending) {
+  // A read again that failed takes no checkout (nor what the customer chose in it) away.
+  if (builder.data === undefined) {
     return (
       <Screen back title="سرویس دلخواه">
-        <LoadingBlocks count={4} />
-      </Screen>
-    )
-  }
-  if (builder.isError) {
-    return (
-      <Screen back title="سرویس دلخواه">
-        <ErrorView error={builder.error} retry={() => void builder.refetch()} />
+        <FirstRead of={builder}>
+          <LoadingBlocks count={4} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -58,7 +56,7 @@ export default function CustomScreen() {
         <Empty
           icon={SlidersHorizontal}
           title="ساخت سرویس دلخواه الان در دسترس نیست"
-          text="از پلن‌های فروشگاه یکی را انتخاب کنید، یا کمی بعد دوباره سر بزنید."
+          text={builder.data.custom_services.paused ?? 'از پلن‌های فروشگاه یکی را انتخاب کنید، یا کمی بعد دوباره سر بزنید.'}
           action={<Button onClick={() => navigate('/buy', { replace: true })}>دیدن پلن‌ها</Button>}
         />
       </Screen>
@@ -91,8 +89,6 @@ function ratesOf(tiers: readonly PriceTier[], value: number): { now: PriceTier |
   return { now, ahead: ahead !== null && now !== null && Number(ahead.price) < Number(now.price) ? ahead : null }
 }
 
-const formatDays = (days: number): string => `${formatNumber(days)} روز`
-
 /** Whether two quotes are asked for the same. */
 const same = (a: Wanted, b: Wanted): boolean => a.gb === b.gb && a.days === b.days && a.serverId === b.serverId && a.code === b.code
 
@@ -105,11 +101,15 @@ function codeOf(answer: Quoted | undefined, code: string | null): Pick<CodeState
 
 function Builder({ offer }: { offer: StoreCustomServices }) {
   const { data: shop } = useShop()
+  const style = useShownPriceStyle()
   const selling = shop?.shop.taking_orders ?? true
   const nameModes = shop?.shop.name_modes ?? []
   const [gb, setGb] = useState(() => offer.traffic.options[0] ?? offer.traffic.min)
   const [days, setDays] = useState(() => offer.days.options[0] ?? offer.days.min)
-  const [serverId, setServerId] = useState<number | null>(offer.servers[0]?.id ?? null)
+  const [pickedServer, setPickedServer] = useState<number | null>(null)
+  // The one picked while the builder still sells on it, else its first — as a plan's checkout.
+  const server = offer.servers.find((candidate) => candidate.id === pickedServer) ?? offer.servers[0] ?? null
+  const serverId = server?.id ?? null
   const [name, setName] = useState<ServiceName>(BY_PATTERN)
   // The order's own code when it is built again («پرداخت دوباره»), quoted again with it.
   const carried = useCarriedCode()
@@ -133,23 +133,29 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
       }
     },
     placeholderData: keepPreviousData,
-    // Each code that does not hold costs a try: asked again only as the customer changes something.
+    // Each code that does not hold costs a try: asked again as the customer changes something, or when no answer came.
     refetchOnWindowFocus: false,
+    refetchOnReconnect: onlyUnanswered,
     staleTime: 60_000,
   })
   const answer = quoted.data
+  /** No price to show: its quote failed (why, and «تلاش دوباره», are said under the choices). */
+  const unpriced = answer === undefined && quoted.isError
   // The quote of what the screen shows now — not the last one's while the next is asked.
   const current = answer !== undefined && !quoted.isPlaceholderData && !quoted.isFetching && same(answer.wanted, now) ? answer : null
   const free = answer !== undefined && Number(answer.quote.amount) === 0
   // The ways to pay the last price quoted: read again as a new price comes, never emptied while a slider moves.
   // A free one asked at 0: every way switched on, whatever the customer's rules on it — the shop settles it with nothing taken.
-  const payment = usePaymentChoice('purchase', answer === undefined ? undefined : answer.quote.amount)
+  // A way in the tiers' currency asks the price as written in it (the quote's `priced`).
+  const payment = usePaymentChoice('purchase', answer === undefined ? undefined : answer.quote.amount, answer?.quote.priced)
   const method = free ? payment.free : payment.method
 
   const ordering = useOrdering(
     (body: StoreCustomOrderRequest, key) => store.post('/custom-services/orders', body, { idempotencyKey: key }),
     (error) => {
       if (repriced(error)) void quoted.refetch()
+      // Its location gone, or its bounds moved, since they were read.
+      else if (['server_id', 'gb', 'days'].some((field) => fieldProblem(error, field) !== undefined)) void queryClient.invalidateQueries({ queryKey: keys.customServices, exact: true })
       else if (fieldProblem(error, 'method_id') !== undefined) void payment.methods.refetch()
     },
   )
@@ -161,14 +167,16 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
     error: quotedCode.error ?? ordering.problem('discount_code'),
     // Checked while it waits for what it goes with to settle and while its quote is asked — not after a quote that failed.
     busy: code !== null && (quoted.isFetching || !same(wanted, now)),
-    apply: changing((typed: string) => setCode(typed)),
+    apply: changing((typed: string) => {
+      if (typed === code) void quoted.refetch()
+      else setCode(typed)
+    }),
     remove: changing(() => setCode(null)),
   }
 
-  const server = offer.servers.find((candidate) => candidate.id === serverId) ?? null
   const traffic = ratesOf(offer.traffic.tiers, gb)
   const term = ratesOf(offer.days.tiers, days)
-  const ready = selling && current !== null && method !== null && (offer.servers.length < 2 || server !== null) && nameReady(name) && (free || payment.ready) && !ordering.held
+  const ready = selling && current !== null && method !== null && nameReady(name) && (free || payment.ready) && !ordering.held
 
   const pay = () => {
     if (current === null || method === null) return
@@ -187,7 +195,9 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
     <Screen back title="سرویس دلخواه" subtitle="حجم و مدت را خودتان انتخاب کنید">
       <section className="card animate-rise flex flex-col items-center gap-1 p-5 text-center" aria-busy={current === null}>
         <span className="text-hint text-footnote">قیمت سرویس شما</span>
-        {answer === undefined ? (
+        {unpriced ? (
+          <span className="text-hint text-display">{NO_PRICE}</span>
+        ) : answer === undefined ? (
           <LoaderCircle aria-hidden className="text-hint my-2 size-6 animate-spin" />
         ) : (
           <Price amount={answer.quote.amount} before={answer.quote.base} className={cn('text-display transition-opacity', current === null && 'opacity-50')} />
@@ -210,7 +220,7 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
         footer={
           traffic.now === null
             ? undefined
-            : `هر گیگابایت ${formatMoney(traffic.now.price)}${traffic.ahead === null ? '' : ` · از ${formatGb(traffic.ahead.from)}، هر گیگابایت ${formatMoney(traffic.ahead.price)}`}`
+            : `هر گیگابایت ${formatPrice(traffic.now.price, style)}${traffic.ahead === null ? '' : ` · از ${formatGb(traffic.ahead.from)}، هر گیگابایت ${formatPrice(traffic.ahead.price, style)}`}`
         }
       />
       <Quantity
@@ -221,7 +231,11 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
         options={offer.days.options}
         format={formatDays}
         onChange={changing(setDays)}
-        footer={term.now === null ? undefined : `هر روز ${formatMoney(term.now.price)}${term.ahead === null ? '' : ` · از ${formatDays(term.ahead.from)}، هر روز ${formatMoney(term.ahead.price)}`}`}
+        footer={
+          term.now === null
+            ? undefined
+            : `هر روز ${formatPrice(term.now.price, style)}${term.ahead === null ? '' : ` · از ${formatDays(term.ahead.from)}، هر روز ${formatPrice(term.ahead.price, style)}`}`
+        }
       />
 
       {offer.servers.length > 1 ? (
@@ -230,14 +244,10 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
             label="لوکیشن"
             columns={2}
             value={serverId}
-            onChange={changing(setServerId)}
+            onChange={changing(setPickedServer)}
             options={offer.servers.map((candidate) => ({ value: candidate.id, title: candidate.name, icon: MapPin }))}
           />
-          {ordering.problem('server_id') !== undefined && (
-            <p className="px-4 text-caption text-danger" role="alert">
-              {ordering.problem('server_id')}
-            </p>
-          )}
+          {ordering.problem('server_id') !== undefined && <FieldError>{ordering.problem('server_id')}</FieldError>}
         </Section>
       ) : (
         server !== null && (
@@ -265,12 +275,18 @@ function Builder({ offer }: { offer: StoreCustomServices }) {
         />
       )}
 
-      {quoted.isError && <ErrorView error={quoted.error} retry={() => void quoted.refetch()} />}
+      {quoted.data === undefined ? <FirstRead of={quoted}>{null}</FirstRead> : quoted.isError && <NotRefreshed of={quoted} />}
 
       <OrderNotice ordering={ordering} fields={purchaseFields({ locations: offer.servers.length, name: asksName(nameModes), free })} />
 
-      {/* The last price quoted, held back until the quote of what is shown comes. */}
-      <MainAction text={answer === undefined ? 'در حال محاسبه قیمت' : free ? 'دریافت رایگان' : `پرداخت ${formatMoney(answer.quote.amount)}`} shine enabled={ready} busy={ordering.busy} onClick={pay} />
+      {/* The last price quoted, held back until the quote of what is shown comes; none while there is no price to pay. */}
+      <MainAction
+        text={unpriced ? null : answer === undefined ? 'در حال محاسبه قیمت' : free ? 'دریافت رایگان' : `پرداخت ${formatPrice(answer.quote.amount, style)}`}
+        shine
+        enabled={ready}
+        busy={ordering.busy}
+        onClick={pay}
+      />
     </Screen>
   )
 }

@@ -18,9 +18,6 @@ use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Tutorials\Services\Tutorials;
 use App\Modules\Tutorials\Support\Limits;
 use GuzzleHttp\Psr7\Response;
-use Illuminate\Database\Events\QueryExecuted;
-use Slim\Psr7\Factory\StreamFactory;
-use Slim\Psr7\UploadedFile;
 use Tests\DatabaseTestCase;
 
 /**
@@ -33,6 +30,8 @@ use Tests\DatabaseTestCase;
  */
 final class TutorialRacesTest extends DatabaseTestCase
 {
+    use TutorialFolder;
+
     private const JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00sixty-bytes-of-a-picture-more-or-less-..........";
 
     /** @var list<string> The other items' files the tests put in the folder (stored()) */
@@ -50,7 +49,7 @@ final class TutorialRacesTest extends DatabaseTestCase
             try {
                 $this->whileTheShopIsHeld(
                     fn() => TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Document, 'path' => $this->stored(), 'size' => 10, 'sort' => 2]),
-                    fn() => $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream(self::JPEG), 'a.jpg', null, strlen(self::JPEG)), []),
+                    fn() => $this->service(GuideMedia::class)->upload($guide, $this->sent('a.jpg', self::JPEG), []),
                 );
                 self::fail('The quota was passed');
             } catch (ValidationException $e) {
@@ -92,7 +91,7 @@ final class TutorialRacesTest extends DatabaseTestCase
         try {
             $this->whileTheShopIsHeld(
                 static fn() => TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Link, 'url' => 'https://example.com/meanwhile', 'sort' => 50]),
-                fn() => $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream(self::JPEG), 'a.jpg', null, strlen(self::JPEG)), []),
+                fn() => $this->service(GuideMedia::class)->upload($guide, $this->sent('a.jpg', self::JPEG), []),
             );
             self::fail('An eleventh item was kept');
         } catch (ValidationException $e) {
@@ -124,9 +123,9 @@ final class TutorialRacesTest extends DatabaseTestCase
      */
     public function testAnItemAddedWhileItsGuideOrDeviceIsDeletedLeavesNoFileBehind(): void
     {
-        $add = fn(TutorialGuide $guide) => fn() => $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream(self::JPEG), 'late.jpg', null, strlen(self::JPEG)), []);
+        $add = fn(TutorialGuide $guide) => fn() => $this->service(GuideMedia::class)->upload($guide, $this->sent('late.jpg', self::JPEG), []);
         $guide = $this->guide();
-        $this->service(GuideMedia::class)->upload($guide, new UploadedFile((new StreamFactory())->createStream(self::JPEG), 'a.jpg', null, strlen(self::JPEG)), []);
+        $this->service(GuideMedia::class)->upload($guide, $this->sent('a.jpg', self::JPEG), []);
 
         $this->whileTheShopIsHeld($add($guide), fn() => $this->service(Tutorials::class)->deleteGuide($guide));
         self::assertSame(0, TutorialMedia::query()->where('guide_id', $guide->id)->count());
@@ -144,39 +143,10 @@ final class TutorialRacesTest extends DatabaseTestCase
         return TutorialGuide::query()->where('title', 'Happ')->orderBy('id')->firstOrFail();
     }
 
-    /**
-     * `$work` done while `$write` lands once, just as `$work` holds the shop's row (RowLocks::shop()'s select).
-     *
-     * @template T
-     * @param \Closure(): T $work
-     * @return T
-     */
-    private function whileTheShopIsHeld(\Closure $write, \Closure $work): mixed
-    {
-        $done = false;
-
-        try {
-            return $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$done, $write): void {
-                if (!$done && preg_match('/^select "id" from "\w*bots" where "\w*bots"\."id" = \? limit 1$/', $query->sql) === 1) {
-                    $done = true;
-                    $write();
-                }
-            }, $work);
-        } finally {
-            self::assertTrue($done, 'the other write landed');
-        }
-    }
-
-    /**
-     * A file of the current shop's other items, there as the quota counts one (usage()): its row says how large it is.
-     * Its name in the folder, as a row's `path` names it.
-     */
+    /** Another item's file (standIn()), left out of filesOf(). */
     private function stored(): string
     {
-        $path = CurrentBot::id() . '/' . bin2hex(random_bytes(16)) . '.zip';
-        $folder = (string) $this->app()->container()->get('tutorials.path');
-        @mkdir($folder . '/' . CurrentBot::id(), 0o777, true);
-        file_put_contents($folder . '/' . $path, 'another item');
+        $path = $this->standIn('zip');
         $this->standIns[] = basename($path);
 
         return $path;
@@ -190,7 +160,7 @@ final class TutorialRacesTest extends DatabaseTestCase
      */
     private function filesOf(Bot $bot): array
     {
-        $folder = (string) $this->app()->container()->get('tutorials.path') . '/' . $bot->id;
+        $folder = $this->tutorialsFolder() . '/' . $bot->id;
 
         return is_dir($folder) ? array_values(array_diff(scandir($folder) ?: [], ['.', '..'], $this->standIns)) : [];
     }

@@ -23,10 +23,13 @@ export function customerList(path: string, id: number, param: 'user' | 'referrer
   return `${path}?${param}=${id}`
 }
 
-/** A customer's id as a list's address carries it, when it is one (anything else narrows nothing, at the API too). */
+/**
+ * A customer's id as a list's address carries it — a whole number, from 1, in Latin digits, as usePagedList reads one —;
+ * null for anything else («1e3», «0x10»), which narrows nothing, at the API too.
+ */
 export function customerId(value: string): number | null {
   const id = Number(value)
-  return value !== '' && Number.isSafeInteger(id) && id > 0 ? id : null
+  return Number.isSafeInteger(id) && id > 0 && String(id) === value ? id : null
 }
 
 /**

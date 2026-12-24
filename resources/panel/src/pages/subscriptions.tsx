@@ -25,6 +25,7 @@ import { useMainShop } from '@/lib/auth'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { SUBSCRIPTION_STATUS, type Status } from '@/lib/statuses'
+import { serviceState } from '@/lib/subscriptions'
 import { useOpenRow } from '@/lib/use-open-row'
 import { usePagedList } from '@/lib/use-paged-list'
 import { useSelection, type Selection } from '@/lib/use-selection'
@@ -78,7 +79,7 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
   const [moving, setMoving] = useState<SubscriptionRow[] | null>(null)
   // Ticks belong to one list: another tab, server, kind, customer or search starts with nothing selected (its pages
   // keep theirs).
-  const selection = useSelection<SubscriptionRow>(`${list.filter}|${list.params.server}|${list.params.user}|${list.params.kind}|${list.typed.trim()}`)
+  const selection = useSelection<SubscriptionRow>(`${list.filter}|${list.params.server}|${list.params.user}|${list.params.kind}|${list.search}`)
   // A ticked service the list read again (ended, moved or deleted meanwhile) is moved as it is now.
   selection.follow(list.rows)
   const days = list.meta?.expiring_days
@@ -141,7 +142,7 @@ export function SubscriptionsPage({ servers: readServers = shopServerChoices, se
           noun="اشتراک‌ها"
           unit="اشتراک"
           skeletonRows={6}
-          empty={<EmptyState framed icon={Radio} title="هنوز سرویسی فروخته نشده است" description="اولین خرید از ربات این‌جا ظاهر می‌شود." />}
+          empty={<EmptyState framed icon={Radio} title="هنوز سرویسی فروخته نشده است" description="اولین خرید از ربات اینجا ظاهر می‌شود." />}
           noMatch={
             <EmptyState
               framed
@@ -202,11 +203,11 @@ function SubscriptionsTable({
       <TableHeader>
         <TableRow>
           <TableHead>
-            <Checkbox {...selection.page(subscriptions)} aria-label="انتخاب همه سرویس‌های این صفحه" />
+            <Checkbox {...selection.page(subscriptions)} aria-label="انتخاب همه سرویس‌های این صفحه" className="touch-target" />
           </TableHead>
-          <TableHead>سرویس</TableHead>
+          <TableHead className="md:min-w-44">سرویس</TableHead>
           <TableHead className="hidden md:table-cell">مشتری</TableHead>
-          <TableHead className="hidden lg:table-cell">سرور</TableHead>
+          <TableHead className="hidden xl:table-cell">سرور</TableHead>
           {/* The widest cell (its bar): with the widest screens — a tablet has a phone's room and a half. */}
           <SortableHead list={sorting} by="used" label="حجم مصرف‌شده" className="hidden xl:table-cell">
             مصرف
@@ -226,7 +227,7 @@ function SubscriptionsTable({
           return (
             <TableRow key={subscription.id} data-state={isSelected ? 'selected' : undefined} className={cn(subscription.status === 'deleted' && 'text-muted-foreground')}>
               <TableCell>
-                <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([subscription], value === true)} aria-label={`انتخاب ${subscription.name}`} />
+                <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([subscription], value === true)} aria-label={`انتخاب ${subscription.name}`} className="touch-target" />
               </TableCell>
               <TableCell>
                 {/* The title column takes what the others leave: its plan's name wraps. */}
@@ -239,22 +240,22 @@ function SubscriptionsTable({
                   <ServicePlan subscription={subscription} />
                 </div>
                 <PhoneFacts>
-                  <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
+                  <StatusBadge status={serviceState(subscription)} />
                   <UserLabel user={subscription.user} />
                 </PhoneFacts>
               </TableCell>
               <TableCell className="hidden md:table-cell">
                 <UserIdentity user={subscription.user} />
               </TableCell>
-              <TableCell className="hidden lg:table-cell">{subscription.server.name}</TableCell>
+              <TableCell className="hidden xl:table-cell">{subscription.server.name}</TableCell>
               <TableCell className="hidden xl:table-cell">
-                <UsageMeter traffic={subscription.traffic} className="w-40" />
+                <UsageMeter traffic={subscription.traffic} meter={subscription.meter} className="w-40" />
               </TableCell>
               <TableCell className="hidden sm:table-cell">
                 <ServiceExpiry subscription={subscription} />
               </TableCell>
               <TableCell className="hidden md:table-cell">
-                <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
+                <StatusBadge status={serviceState(subscription)} />
               </TableCell>
               <TableCell>
                 <div className="flex justify-end">

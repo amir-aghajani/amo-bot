@@ -36,8 +36,6 @@ final class CardReply
     /** The n-th recorded argument, as a whole number; null when missing or not one. */
     public function int(int $index): ?int
     {
-        $arg = $this->args[$index] ?? '';
-
-        return ctype_digit($arg) && strlen($arg) <= 18 ? (int) $arg : null;
+        return CardPress::whole($this->args, $index);
     }
 }

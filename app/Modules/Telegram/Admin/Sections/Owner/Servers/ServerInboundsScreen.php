@@ -31,9 +31,14 @@ final class ServerInboundsScreen extends BaseScreen
 {
     public const ID = 'svi';
 
+    /** Its buttons name an inbound first, not the server. */
+    protected const NAMED = 0;
+
     public const TITLE = '📡 اینباندها';
 
     private const PER_PAGE = 10;
+
+    private const SYNC = '🔄 خواندن دوباره از پنل';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -53,7 +58,7 @@ final class ServerInboundsScreen extends BaseScreen
         }
         $answer = $admin->api->get("/servers/{$id}");
 
-        return $this->view($admin, (array) ($answer['server'] ?? []), (array) ($answer['inbounds'] ?? []));
+        return $this->view($admin, Json::part($answer, 'server'), Json::rows($answer, 'inbounds'));
     }
 
     public function act(Admin $admin, string $action, array $args): View
@@ -74,15 +79,17 @@ final class ServerInboundsScreen extends BaseScreen
         }
         switch ($action) {
             case 'sell':
-                $inbounds = (array) ($admin->api->patch("/servers/{$id}/inbounds/" . self::id($args), ['is_selectable' => self::id($args, 1) === 1])['inbounds'] ?? []);
-                $admin->notice(self::id($args, 1) === 1 ? '✅ برای فروش انتخاب شد' : '⏸ از فروش برداشته شد');
+                $on = self::id($args, 1) === 1;
+                $inbounds = Json::rows($admin->api->patch("/servers/{$id}/inbounds/" . self::id($args), ['is_selectable' => $on]), 'inbounds');
+                $admin->notice($on ? '✅ برای فروش انتخاب شد' : '⏸ از فروش برداشته شد');
 
-                return $this->view($admin, (array) ($admin->api->get("/servers/{$id}")['server'] ?? []), $inbounds);
+                return $this->view($admin, Json::part($admin->api->get("/servers/{$id}"), 'server'), $inbounds);
             case 'sync':
                 $answer = $admin->api->post("/servers/{$id}/inbounds/sync");
-                $admin->notice(ServerWords::sellsPackages(Json::part($answer, 'server')) ? '✅ پکیج‌ها به‌روز شدند' : '✅ اینباندها به‌روز شدند');
+                $server = Json::part($answer, 'server');
+                $admin->notice(ServerWords::sellsPackages($server) ? '✅ پکیج‌ها به‌روز شدند' : '✅ اینباندها به‌روز شدند');
 
-                return $this->view($admin, (array) ($answer['server'] ?? []), (array) ($answer['inbounds'] ?? []));
+                return $this->view($admin, $server, Json::rows($answer, 'inbounds'));
             case 'page':
                 $admin->remember(self::ID, ['server' => $id, 'page' => self::page($args, max(0, count($args) - 1))]);
                 break;
@@ -92,99 +99,59 @@ final class ServerInboundsScreen extends BaseScreen
     }
 
     /**
+     * The server's list, a page of it: its inbounds, or its packages — each of these a line too, its terms and the panel's
+     * price in the panel's own words, which a button has no room for.
+     *
      * @param array<string, mixed> $server
-     * @param array<mixed> $inbounds
+     * @param list<array<string, mixed>> $inbounds
      */
     private function view(Admin $admin, array $server, array $inbounds): View
     {
         $id = (int) ($server['id'] ?? 0);
-        $inbounds = array_values(array_filter($inbounds, is_array(...)));
-        if (ServerWords::sellsPackages($server)) {
-            return $this->packages($admin, $server, $inbounds);
+        $packages = ServerWords::sellsPackages($server);
+        $view = View::make($packages ? ServerWords::PACKAGES : self::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')))
+            ->back(ServerScreen::ID, 'show', $id)
+            ->refresh(self::ID, 'show', $id);
+        if (!$packages && ServerWords::soldWhole(ServerWords::driver($admin, (string) ($server['driver'] ?? '')))) {
+            return $view->line(ServerWords::SOLD_WHOLE);
         }
-        $selling = count(array_filter($inbounds, static fn(array $row): bool => Json::on($row, 'is_selectable') && Json::on($row, 'enabled')));
-        [$shown, $page, $pages] = View::slice($inbounds, (int) ($admin->state(self::ID)['page'] ?? 1), self::PER_PAGE);
-
-        $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')));
-        if (ServerWords::soldWhole(ServerWords::driver($admin, (string) ($server['driver'] ?? '')))) {
-            return $view->line(ServerWords::SOLD_WHOLE)
-                ->back(ServerScreen::ID, 'show', $id)
-                ->refresh(self::ID, 'show', $id);
-        }
+        $noun = $packages ? 'پکیج' : 'اینباند';
         if ($inbounds === []) {
-            $view->line('<b>اینباندی ثبت نشده است.</b> با «🔄 خواندن دوباره از پنل» فهرست اینباندها را بگیرید و آن‌هایی را که می‌خواهید بفروشید روشن کنید.');
+            $view->line("<b>{$noun}ی ثبت نشده است.</b> با «" . self::SYNC . '» فهرست ' . ($packages ? 'پکیج‌هایی را که پنل می‌فروشد' : 'اینباندها را') . ' بگیرید و آن‌هایی را که می‌خواهید بفروشید روشن کنید.');
         } else {
-            $view->total(count($inbounds), 'اینباند', Fmt::plain(Fmt::number($selling)) . ' برای فروش');
+            $selling = count(array_filter($inbounds, static fn(array $row): bool => Json::on($row, 'is_selectable') && Json::on($row, 'enabled')));
+            $view->total(count($inbounds), $noun, Fmt::number($selling) . ' برای فروش');
         }
 
+        [$shown, $page, $pages] = View::slice($inbounds, (int) ($admin->state(self::ID)['page'] ?? 1), self::PER_PAGE);
         $buttons = [];
         foreach ($shown as $inbound) {
             $chosen = Json::on($inbound, 'is_selectable');
             $name = ServerWords::inboundName($inbound);
+            $about = $packages ? Fmt::e(ServerWords::packageTerms($inbound)) : ServerWords::protocol($inbound);
             // A disabled one cannot be chosen: the panel's switch is held for it — said, with no button.
             if (!Json::on($inbound, 'enabled')) {
-                $view->line(Words::INACTIVE . ' <b>' . Fmt::e($name) . '</b> · ' . ServerWords::protocol($inbound) . ' — در پنل خاموش است؛ برای فروش، اول در پنل روشنش کنید.');
+                $view->line(Words::INACTIVE . ' <b>' . Fmt::e($name) . "</b> · {$about} — " . ($packages ? 'دیگر روی پنل فروخته نمی‌شود.' : 'در پنل خاموش است؛ برای فروش، اول در پنل روشنش کنید.'));
 
                 continue;
             }
-            $buttons[] = Button::to(($chosen ? '🟢 ' : '⏸ ') . $name . ' · ' . Fmt::plain(ServerWords::protocol($inbound)) . ' · ' . Fmt::plain(Fmt::number((int) ($inbound['client_count'] ?? 0))) . ' کلاینت', self::ID, 'sell', (int) ($inbound['id'] ?? 0), $chosen ? 0 : 1, $id);
+            $mark = $chosen ? '🟢 ' : '⏸ ';
+            if ($packages) {
+                $price = Json::text(Json::part($inbound, 'package'), 'price');
+                $view->line($mark . '<b>' . Fmt::e($name) . "</b> · {$about}" . ($price === null ? '' : ' · قیمت در پنل: ' . Fmt::ltr($price)));
+            }
+            $clients = $packages ? '' : ' · ' . Fmt::number((int) ($inbound['client_count'] ?? 0)) . ' کلاینت';
+            $buttons[] = Button::to($mark . $name . ' · ' . Fmt::plain($about) . $clients, self::ID, 'sell', (int) ($inbound['id'] ?? 0), $chosen ? 0 : 1, $id);
         }
         $view->grid(1, ...$buttons)
-            ->row(Button::to('🔄 خواندن دوباره از پنل', self::ID, 'sync', $id))
+            ->row(Button::to(self::SYNC, self::ID, 'sync', $id))
             ->pager($page, $pages, self::ID, 'page', $id);
         if ($inbounds !== []) {
-            $view->note('🟢 برای فروش · ⏸ فروخته نمی‌شود؛ دکمه هر اینباند آن را عوض می‌کند.');
+            $view->note("🟢 برای فروش · ⏸ فروخته نمی‌شود؛ با زدن دکمه هر {$noun} عوضش کنید.");
         }
 
-        return $view->help('مشتری فقط روی اینباندهای «برای فروش» سرویس می‌گیرد؛ کلاینت‌های فعلی اینباندی که از فروش برداشته شود دست نمی‌خورند. بعضی پنل‌ها (مثل ' . Fmt::ltr('Rebecca') . ') هر کاربر را فقط در یک سرویس می‌سازند؛ آن‌جا یک اینباند برای فروش است و برای فروش اینباند دیگر، اول علامت فروش اینباند فعلی را بردارید.')
-            ->back(ServerScreen::ID, 'show', $id)
-            ->refresh(self::ID, 'show', $id);
-    }
-
-    /**
-     * A package server's packages as its panel last listed them: a line each — its «فروش» chip, its title and terms, the
-     * panel's price in the panel's own words —, a button each to switch it; one the panel no longer sells is said
-     * without a button.
-     *
-     * @param array<string, mixed> $server
-     * @param list<array<string, mixed>> $packages
-     */
-    private function packages(Admin $admin, array $server, array $packages): View
-    {
-        $id = (int) ($server['id'] ?? 0);
-        $selling = count(array_filter($packages, static fn(array $row): bool => Json::on($row, 'is_selectable') && Json::on($row, 'enabled')));
-        [$shown, $page, $pages] = View::slice($packages, (int) ($admin->state(self::ID)['page'] ?? 1), self::PER_PAGE);
-
-        $view = View::make(ServerWords::PACKAGES, Words::ROOT, Fmt::bare(ServersScreen::TITLE), Fmt::name((string) ($server['name'] ?? '')));
-        if ($packages === []) {
-            $view->line('<b>پکیجی ثبت نشده است.</b> با «🔄 خواندن دوباره از پنل» فهرست پکیج‌هایی را که پنل می‌فروشد بگیرید و آن‌هایی را که می‌خواهید بفروشید روشن کنید.');
-        } else {
-            $view->total(count($packages), 'پکیج', Fmt::plain(Fmt::number($selling)) . ' برای فروش');
-        }
-
-        $buttons = [];
-        foreach ($shown as $package) {
-            $chosen = Json::on($package, 'is_selectable');
-            $name = ServerWords::inboundName($package);
-            $terms = ServerWords::packageTerms($package);
-            $price = Json::text(Json::part($package, 'package'), 'price');
-            if (!Json::on($package, 'enabled')) {
-                $view->line(Words::INACTIVE . ' <b>' . Fmt::e($name) . '</b> · ' . Fmt::e($terms) . ' — دیگر روی پنل فروخته نمی‌شود.');
-
-                continue;
-            }
-            $view->line(($chosen ? '🟢' : '⏸') . ' <b>' . Fmt::e($name) . '</b> · ' . Fmt::e($terms) . ($price === null || $price === '' ? '' : ' · قیمت در پنل: ' . Fmt::ltr($price)));
-            $buttons[] = Button::to(($chosen ? '🟢 ' : '⏸ ') . $name . ' · ' . $terms, self::ID, 'sell', (int) ($package['id'] ?? 0), $chosen ? 0 : 1, $id);
-        }
-        $view->grid(1, ...$buttons)
-            ->row(Button::to('🔄 خواندن دوباره از پنل', self::ID, 'sync', $id))
-            ->pager($page, $pages, self::ID, 'page', $id);
-        if ($packages !== []) {
-            $view->note('🟢 برای فروش · ⏸ فروخته نمی‌شود؛ دکمه هر پکیج آن را عوض می‌کند.');
-        }
-
-        return $view->help('هر پلن روی این سرور یکی از پکیج‌های «برای فروش» را می‌فروشد و حجم، مدت و تعداد کاربرش باید همان پکیج باشد؛ تمدید همان پکیج را دوباره از پنل می‌خرد. قیمت هر پکیج همان است که پنل می‌گوید (با واحد خود پنل) و فقط شما آن را می‌بینید.')
-            ->back(ServerScreen::ID, 'show', $id)
-            ->refresh(self::ID, 'show', $id);
+        return $view->help($packages
+            ? 'هر پلن روی این سرور یکی از پکیج‌های «برای فروش» را می‌فروشد و حجم، مدت و تعداد کاربرش باید همان پکیج باشد؛ تمدید، همان پکیج را دوباره از پنل می‌خرد. قیمت هر پکیج همان است که پنل می‌گوید (با واحد خود پنل) و فقط شما آن را می‌بینید.'
+            : 'مشتری فقط روی اینباندهای «برای فروش» سرویس می‌گیرد؛ کلاینت‌های فعلی اینباندی که از فروش برداشته شود دست نمی‌خورند. بعضی پنل‌ها (مثل ' . Fmt::ltr('Rebecca') . ') هر کاربر را فقط در یک سرویس می‌سازند؛ آنجا هر بار فقط یک اینباند برای فروش است و برای فروش اینباند دیگر، اول علامت فروش اینباند فعلی را بردارید.');
     }
 }

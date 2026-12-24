@@ -9,6 +9,7 @@ use App\Modules\Imports\Migrators\MirzaBot\Config;
 use App\Modules\Imports\Records\ImportedEmoji;
 use App\Modules\Imports\Staging\Staged;
 use App\Modules\Telegram\Emoji\EmojiMap;
+use App\Modules\Telegram\Texts\PremiumText;
 
 /**
  * Faoxima's premium emoji of its texts (`premium_emojis`: a plain emoji, the premium one drawn for it), drawn while its
@@ -35,7 +36,7 @@ final class PremiumEmojis
         foreach ($staged->rows('premium_emojis') as $seq => $row) {
             $emoji = trim((string) ($row['emoji'] ?? ''));
             $id = trim((string) ($row['custom_emoji_id'] ?? ''));
-            if ($id === '' || preg_match('/^\d{1,20}$/D', $id) !== 1 || !EmojiMap::isOne($emoji)) {
+            if (!PremiumText::isId($id) || !EmojiMap::isOne($emoji)) {
                 continue;
             }
             $key = EmojiMap::key($emoji);

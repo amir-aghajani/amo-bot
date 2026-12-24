@@ -30,8 +30,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * asked again, as connecting asks it) and «✂️ قطع اتصال ریختم», asked first (DELETE …/rikhtam). «🔄 تازه‌سازی» reads it
  * again: whether the test message came.
  *
- * Actions: `on` (0/1), `key` (asks), `rotate` (a new key), `rk` (asks Rikhtam's key; its answer `rk`), `rh` (the
- * address registered again), `rx` (asks) → `rxy` (Rikhtam's key forgotten).
+ * Actions: `on` (0/1), `key` (asks), `rotate` (the key's mark: a new one), `rk` (asks Rikhtam's key; its answer `rk`), `rh` (the
+ * address registered again), `rx` (asks) → `rxy` (the connection's mark: Rikhtam's key forgotten).
  */
 final class DepositSettingsScreen extends BaseScreen
 {
@@ -71,12 +71,17 @@ final class DepositSettingsScreen extends BaseScreen
             case 'key':
                 return $admin->confirm(
                     'کلید تازه ساخته شود؟',
-                    Button::to(Words::yes('ساخته شود', '🔑'), self::ID, 'rotate'),
+                    Button::to(Words::yes('ساخته شود', '🔑'), self::ID, 'rotate')->about(self::key($admin->api->get('/deposits/settings'))),
                     Button::to(Words::CANCEL, self::ID),
                     'کلید فعلی همان لحظه از کار می‌افتد و تا کلید تازه را در فوراپ نگذارید، هیچ پیامکی به فروشگاه نمی‌رسد.',
                     danger: true,
                 );
             case 'rotate':
+                // Once: a second tap would stop the key just handed over.
+                $settings = $admin->api->get('/deposits/settings');
+                if (!$admin->stillAbout($args, self::key($settings))) {
+                    return $this->view($admin, $settings);
+                }
                 $settings = $admin->api->post('/deposits/settings/key');
                 $admin->notice('🔑 کلید تازه ساخته شد؛ آن را در فوراپ بگذارید');
 
@@ -94,7 +99,7 @@ final class DepositSettingsScreen extends BaseScreen
                     return $this->view($admin, $settings);
                 }
 
-                return $admin->ask(new Prompt(
+                return $admin->ask((new Prompt(
                     $connected ? 'کلید امنیتی تازه درگاه ریختم' : 'کلید امنیتی درگاه ریختم',
                     self::ID,
                     'rk',
@@ -104,10 +109,10 @@ final class DepositSettingsScreen extends BaseScreen
                             ? 'کلید امنیتی تازه درگاه را از پنل ریختم، بخش «درگاه‌ها»، همین‌جا بفرستید؛ جای کلید فعلی را می‌گیرد و آدرس فروشگاه دوباره در ریختم ثبت می‌شود.'
                             : 'در پنل ریختم، بخش «درگاه‌ها»، درگاهی با دامنه این فروشگاه' . ($domain === null ? '' : ' (' . Fmt::ltr($domain) . ')') . ' بسازید و «کلید امنیتی» آن را همین‌جا بفرستید؛ فروشگاه آدرس خودش را در ریختم ثبت می‌کند.',
                         $on ? null : 'تایید خودکار واریز الان خاموش است و با اتصال ریختم روشن می‌شود.',
-                        'پیامتان بعد از خواندن پاک می‌شود و دیگر نشان داده نمی‌شود.',
+                        Words::SECRET_READ,
                     ])),
                     Button::to(Words::CANCEL, self::ID),
-                ));
+                ))->secret());
             case 'rh':
                 try {
                     $settings = $admin->api->post('/deposits/settings/rikhtam/hook');
@@ -128,12 +133,16 @@ final class DepositSettingsScreen extends BaseScreen
             case 'rx':
                 return $admin->confirm(
                     'اتصال ریختم قطع شود؟',
-                    Button::to(Words::yes('قطع شود', '✂️'), self::ID, 'rxy'),
+                    Button::to(Words::yes('قطع شود', '✂️'), self::ID, 'rxy')->about(self::connection($admin->api->get('/deposits/settings'))),
                     Button::to(Words::CANCEL, self::ID),
                     'کلید امنیتی از فروشگاه پاک می‌شود و واریزهایی که ریختم از این به بعد خبر می‌دهد هیچ پرداختی را تایید نمی‌کنند. درگاه در پنل ریختم سر جایش می‌ماند؛ برای وصل کردن دوباره، کلیدش را دوباره بفرستید.',
                     danger: true,
                 );
             case 'rxy':
+                $settings = $admin->api->get('/deposits/settings');
+                if (!$admin->stillAbout($args, self::connection($settings))) {
+                    return $this->view($admin, $settings);
+                }
                 $settings = $admin->api->delete('/deposits/settings/rikhtam');
                 $admin->notice('✂️ اتصال ریختم قطع شد');
 
@@ -232,11 +241,11 @@ final class DepositSettingsScreen extends BaseScreen
         $domain = is_string($rikhtam['domain'] ?? null) ? $rikhtam['domain'] : self::host($address);
         $view->section('🔗 اتصال ریختم');
 
-        if (($rikhtam['connected'] ?? false) !== true) {
+        if (!Json::on($rikhtam, 'connected')) {
             $view->line('ریختم پیامک‌های واریز حساب بانکی را در برنامه خودش می‌خواند و هر واریز را خبر می‌دهد؛ برای هر واریز تاییدشده کارمزد می‌گیرد (فوراپ رایگان است).');
             $steps = '<b>اتصال ریختم</b>' . "\n"
                 . '۱. در پنل ریختم، بخش «درگاه‌ها»، یک درگاه با دامنه این فروشگاه' . ($domain === null ? '' : ' (' . Fmt::ltr($domain) . ')') . ' بسازید و «کلید امنیتی» آن را کپی کنید.' . "\n"
-                . '۲. «🔌 اتصال ریختم» را بزنید و کلید را بفرستید؛ فروشگاه آدرس خودش را در ریختم ثبت می‌کند و لازم نیست چیزی را آن‌جا بگذارید.' . "\n"
+                . '۲. «🔌 اتصال ریختم» را بزنید و کلید را بفرستید؛ فروشگاه آدرس خودش را در ریختم ثبت می‌کند و لازم نیست چیزی را آنجا بگذارید.' . "\n"
                 . '۳. در برنامه ریختم، حساب بانکی کارت‌هایی را که مشتری‌ها به آن‌ها واریز می‌کنند به همین درگاه وصل کنید.' . "\n"
                 . '۴. با «تست سلامت درگاه» در پنل یا برنامه ریختم، اتصال را بسنجید.';
             // Rikhtam tells only an https address: a shop on another one is told so, not asked a key Rikhtam would refuse.
@@ -263,9 +272,9 @@ final class DepositSettingsScreen extends BaseScreen
             'آدرس فروشگاه در ریختم' => Fmt::code($address),
         ]);
         if (!$on) {
-            $view->line('⚠️ تایید خودکار واریز خاموش است؛ تا روشنش نکنید، واریزهای ریختم خودکار هیچ پرداختی را تایید نمی‌کنند. پیوست دستی یک واریز به پرداخت کار می‌کند.');
+            $view->line('⚠️ تایید خودکار واریز خاموش است؛ تا روشنش نکنید، واریزهای ریختم هیچ پرداختی را خودکار تایید نمی‌کنند، ولی همچنان می‌توانید واریزی را دستی به یک پرداخت پیوست کنید.');
         }
-        $view->help('<b>ریختم</b>' . "\n" . 'آدرس فروشگاه را خود فروشگاه در ریختم ثبت کرده؛ برای مراجعه است و لازم نیست جایی بگذارید. مشتری‌ای که مبلغ را گرد کند خودکار تایید نمی‌شود: واریزش را در برنامه ریختم با شماره پرداخت، یا در صفحه همان پرداخت با «📎 پیوست واریز ریختم» به آن وصل کنید. ریختم پرداخت‌های کمتر از ' . Fmt::money(self::RIKHTAM_MINIMUM) . ' را تایید نمی‌کند. سلامت اتصال را با «تست سلامت درگاه» در پنل یا برنامه ریختم بسنجید؛ ریختم برای هر واریزی که تایید شود کارمزد خودش را می‌گیرد.')
+        $view->help('<b>ریختم</b>' . "\n" . 'فروشگاه آدرسش را خودش در ریختم ثبت کرده است؛ فقط برای اطلاع شماست و لازم نیست آن را جایی بگذارید. پرداختی که مشتری مبلغش را گرد کند خودکار تایید نمی‌شود: واریزش را در برنامه ریختم با شماره پرداخت، یا در صفحه همان پرداخت با «📎 پیوست واریز ریختم» به آن وصل کنید. ریختم پرداخت‌های کمتر از ' . Fmt::money(self::RIKHTAM_MINIMUM) . ' را تایید نمی‌کند. سلامت اتصال را با «تست سلامت درگاه» در پنل یا برنامه ریختم بسنجید؛ ریختم برای هر واریزی که تایید شود کارمزد خودش را می‌گیرد.')
             // Named for Rikhtam: ForApp's address and key are on the same screen, its buttons above.
             ->row($address === null ? null : Button::copy(Words::copy('آدرس ریختم'), $address))
             ->row(Button::to('🔁 ثبت دوباره آدرس در ریختم', self::ID, 'rh'), Button::to(self::NEW_RIKHTAM_KEY, self::ID, 'rk'))
@@ -286,6 +295,28 @@ final class DepositSettingsScreen extends BaseScreen
         }
 
         return '🟢 آخرین پیامک بانک: ' . ($sms === null ? 'هنوز نرسیده' : Fmt::date($sms, true)) . ' · آزمایشی: ' . ($test === null ? 'هنوز نرسیده' : Fmt::date($test, true));
+    }
+
+    /**
+     * ForApp's key in force; '' for none.
+     *
+     * @param array<string, mixed> $settings
+     */
+    private static function key(array $settings): string
+    {
+        return Json::text($settings, 'key') ?? '';
+    }
+
+    /**
+     * Which connection to Rikhtam is in force — its gateway and since when —, for the yes that cuts it; '' for none.
+     *
+     * @param array<string, mixed> $settings
+     */
+    private static function connection(array $settings): string
+    {
+        $rikhtam = self::rikhtam($settings);
+
+        return Json::on($rikhtam, 'connected') ? implode('|', [(int) ($rikhtam['project_id'] ?? 0), (string) Json::text($rikhtam, 'connected_at')]) : '';
     }
 
     /**

@@ -8,11 +8,11 @@ use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
+use App\Modules\Imports\Migrators\MirzaBot\People;
 use App\Modules\Imports\Models\ImportLink;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Writers\CustomerWriter;
 use App\Modules\Imports\Writers\Run;
-use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
@@ -21,6 +21,7 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use Tests\Fakes\ArrayStaged;
 use Tests\Fakes\FakeMigrator;
 
 /**
@@ -72,10 +73,7 @@ final class CustomersStageTest extends ImportTestCase
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $owner = $this->customer(['telegram_id' => 7001, 'first_name' => null]);
         foreach ([7001, 7003, 7004] as $telegramId) {
-            $links = $this->service(OwnerLinks::class);
-            $link = $links->link();
-            self::assertNotNull($link);
-            self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), $telegramId));
+            $this->linkOwner($telegramId);
         }
         $this->migrator->customers = [
             new ImportedCustomer('o1', 7001, firstName: 'امیر', phone: '09121234567', banned: true, discountPercent: 10, admin: true, balance: '5000'),
@@ -115,6 +113,46 @@ final class CustomersStageTest extends ImportTestCase
         $user = User::query()->where('telegram_id', 1001)->sole();
         self::assertSame(['ali', '5000.00'], [$user->username, $user->balance()]);
         self::assertSame(['created' => 0, 'linked' => 1, 'skipped' => 0], self::counts($import)['customers']);
+    }
+
+    /** «150» in the other bot — a slip, or Toman — never makes the shop free for its customer: no discount, and named. */
+    public function testADiscountThatIsNoPercentIsLeftOutAndNamed(): void
+    {
+        $this->customer(['telegram_id' => 4002]);
+        $this->migrator->customers = [
+            new ImportedCustomer('1', 4001, discountPercent: 150),
+            new ImportedCustomer('2', 4002, discountRefused: '15%'),
+            new ImportedCustomer('3', 4003, discountPercent: 100),
+            new ImportedCustomer('5', 4005, discountPercent: -20),
+        ];
+
+        $import = $this->importAll();
+
+        self::assertSame([4001 => 0, 4002 => 0, 4003 => 100, 4005 => 0], User::query()->orderBy('telegram_id')->pluck('discount_percent', 'telegram_id')->all());
+        self::assertSame([
+            ['kind' => 'customers', 'key' => '1', 'reason' => 'refused', 'detail' => sprintf(CustomerWriter::NO_PERCENT, "\u{2068}150\u{2069}", 1, 100)],
+            ['kind' => 'customers', 'key' => '2', 'reason' => 'refused', 'detail' => sprintf(CustomerWriter::NO_PERCENT, "\u{2068}15%\u{2069}", 1, 100)],
+            ['kind' => 'customers', 'key' => '5', 'reason' => 'refused', 'detail' => sprintf(CustomerWriter::NO_PERCENT, "\u{2068}-20\u{2069}", 1, 100)],
+        ], self::problemRows($import));
+        self::assertSame([], self::problemRows($this->importAll()), 'an import run again names nobody twice');
+        $this->migrator->customers = [new ImportedCustomer('4', 4004, discountPercent: 150)];
+        self::assertSame([], self::problemRows($this->importAll(['discounts' => false])), 'nor one whose discount was not to come');
+    }
+
+    public function testAWalletThatIsNoNumberComesEmptyAndItsCustomerIsNamed(): void
+    {
+        $rows = ['user' => [
+            ['id' => '4001', 'Balance' => '12x'],
+            ['id' => '4002', 'Balance' => '9000'],
+            ['id' => '4003', 'Balance' => ''],
+        ]];
+        $this->migrator->customers = array_values(iterator_to_array(People::of(new ArrayStaged($rows))->customers()));
+
+        self::assertSame([], self::problemRows($this->importAll(['balances' => false])), 'nobody while the wallets are not to come');
+        $import = $this->importAll();
+
+        self::assertSame(['0.00', '9000.00'], [User::query()->where('telegram_id', 4001)->sole()->balance(), User::query()->where('telegram_id', 4002)->sole()->balance()]);
+        self::assertSame([['kind' => 'customers', 'key' => '4001', 'reason' => 'unreadable', 'detail' => 'موجودی کیف پول این مشتری در ربات قبلی «' . "\u{2068}12x\u{2069}" . '» است که عدد درستی نیست؛ برای همین موجودی‌اش نیامد. اگر موجودی دارد، آن را در صفحه مشتری به کیف پولش اضافه کنید.']], self::problemRows($import), 'brought without their wallet before, named once it was to come');
     }
 
     public function testTheOwnersSwitchesKeepBansPhonesDiscountsAndAdminsBack(): void
@@ -186,6 +224,32 @@ final class CustomersStageTest extends ImportTestCase
         $this->importAll();
         self::assertSame('12000.00', $user->balance(), 'and never twice');
         self::assertSame(1, WalletTransaction::query()->where('user_id', $user->id)->count());
+    }
+
+    /** A customer is their Telegram account alone: a username (which passes from one person to another) or a phone matches nobody. */
+    public function testAnotherPersonOfTheSameUsernameOrPhoneIsNotTheShopsCustomer(): void
+    {
+        $known = $this->customer(['telegram_id' => 2001, 'username' => 'ali', 'phone' => '+989121234567']);
+        $this->migrator->customers = [new ImportedCustomer('x', 2002, username: 'ali', phone: '09121234567', banned: true, balance: '9000', discountPercent: 40)];
+
+        $import = $this->importAll();
+
+        $known->refresh();
+        self::assertSame([UserStatus::Active, 0, '0.00'], [$known->status, $known->discount_percent, $known->balance()], 'nothing of the other came to them');
+        $other = User::query()->where('telegram_id', 2002)->sole();
+        self::assertSame([UserStatus::Banned, 40, '9000.00'], [$other->status, $other->discount_percent, $other->balance()]);
+        self::assertSame(['created' => 1, 'linked' => 0, 'skipped' => 0], self::counts($import)['customers']);
+    }
+
+    public function testACustomerTheDataHoldsTwiceIsBroughtOnceTheirBalanceToo(): void
+    {
+        $this->migrator->customers = [new ImportedCustomer('1', 1001, balance: '5000'), new ImportedCustomer('1', 1001, balance: '5000')];
+
+        $import = $this->importAll();
+
+        self::assertSame('5000.00', User::query()->sole()->balance());
+        self::assertSame(1, WalletTransaction::query()->count());
+        self::assertSame([['created' => 1, 'linked' => 1, 'skipped' => 0], ['created' => 1, 'linked' => 0, 'skipped' => 0]], [self::counts($import)['customers'], self::counts($import)['balances']]);
     }
 
     public function testCustomersJoinTheirGroupFoundOrMadeByName(): void
@@ -330,6 +394,28 @@ final class CustomersStageTest extends ImportTestCase
         self::assertNull(User::query()->where('telegram_id', 2424)->value('referred_by'));
     }
 
+    /** The shop knows the two the other way round, or the other bot had them bring each other: no loop is made of them. */
+    public function testNobodyIsBroughtByOneTheyBroughtThemselves(): void
+    {
+        $first = $this->customer(['telegram_id' => 5050]);
+        $second = $this->customer(['telegram_id' => 5151, 'referred_by' => $first->id]);
+        $this->migrator->customers = [
+            new ImportedCustomer('30', 5050, referrerKey: '32'),
+            new ImportedCustomer('31', 5151),
+            new ImportedCustomer('32', 5252, referrerKey: '31'),
+            new ImportedCustomer('33', 5353, referrerKey: '34'),
+            new ImportedCustomer('34', 5454, referrerKey: '33'),
+        ];
+
+        $this->importAll();
+
+        $ties = User::query()->orderBy('telegram_id')->pluck('referred_by', 'telegram_id')->all();
+        $third = User::query()->where('telegram_id', 5252)->value('id');
+        $fifth = User::query()->where('telegram_id', 5454)->value('id');
+        self::assertSame([5050 => $third, 5151 => $first->id, 5252 => null, 5353 => $fifth, 5454 => null], $ties, 'the tie that would close a loop is left out');
+        self::assertNotNull($second->refresh()->referred_by);
+    }
+
     public function testWithoutReferralsNobodysReferrerIsSet(): void
     {
         $this->migrator->customers = [new ImportedCustomer('20', 2020, referrerKey: '21'), new ImportedCustomer('21', 2121)];
@@ -341,7 +427,7 @@ final class CustomersStageTest extends ImportTestCase
 
     public function testAJoinDayThatIsNoDateIsToday(): void
     {
-        $this->migrator->customers = [new ImportedCustomer('30', 3030, joinedAt: new \DateTimeImmutable('2001-01-01')), new ImportedCustomer('31', 3131, joinedAt: new \DateTimeImmutable('+3 days'))];
+        $this->migrator->customers = [new ImportedCustomer('30', 3030, joinedAt: new \DateTimeImmutable('2001-01-01')), new ImportedCustomer('31', 3131, joinedAt: now()->addDays(3)->toImmutable())];
 
         $this->importAll();
 
@@ -372,7 +458,7 @@ final class CustomersStageTest extends ImportTestCase
         self::assertSame([
             'total' => 0,
             'by_reason' => [],
-            'notes' => [['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2]],
+            'notes' => [['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2, 'counted' => true]],
         ], $this->imports()->present($import)['problems'], 'a clean import: done, with no problems');
         self::assertSame(['created' => 3, 'linked' => 1, 'skipped' => 0], self::counts($import)['customers']);
         self::assertTrue($known->refresh()->created_at?->isToday());

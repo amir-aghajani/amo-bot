@@ -210,11 +210,8 @@ final class PaymentCardGroupsTest extends DatabaseTestCase
             $this->db()->enableQueryLog();
             $methods->all();
             $this->db()->disableQueryLog();
-            $selects = count(array_filter($this->db()->getQueryLog(), static fn(array $query): bool => str_starts_with($query['query'], 'select')));
-            // The connection outlives the test: a log left behind would be the next test's.
-            $this->db()->flushQueryLog();
 
-            return $selects;
+            return count(array_filter($this->db()->getQueryLog(), static fn(array $query): bool => str_starts_with($query['query'], 'select')));
         };
         // The shop's settings are read once, then kept.
         $count();

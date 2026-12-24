@@ -21,7 +21,7 @@ export function KeyStep({ refusal, tried, checking, recheck }: { refusal: string
   return (
     <PublicPanel
       title="کلید نصب"
-      description="برای این‌که فقط صاحب هاست بتواند فروشگاه را نصب کند، نصب با یک کلید باز می‌شود: متن فایل storage/install-key.txt روی هاست. آن را از File Manager هاست باز کنید و این‌جا بنویسید."
+      description="برای این‌که فقط صاحب هاست بتواند فروشگاه را نصب کند، نصب با یک کلید باز می‌شود: متن فایل storage/install-key.txt روی هاست. آن را از File Manager هاست باز کنید و اینجا بنویسید."
     >
       <form onSubmit={enter} noValidate className="grid gap-4">
         <Field id="install_key" label="کلید نصب" error={tried && !checking ? refusal : undefined}>

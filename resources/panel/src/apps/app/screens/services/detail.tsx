@@ -1,45 +1,62 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { ArrowLeftRight, BatteryCharging, Download, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, WifiOff } from 'lucide-react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { ArrowLeftRight, BatteryCharging, Gift, KeyRound, LifeBuoy, Pencil, RefreshCw, Repeat, Trash2, WifiOff } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
+import { backTo } from '@/apps/app/lib/back'
+import { earlyGifts } from '@/apps/app/lib/gifts'
+import { useHold } from '@/apps/app/lib/hold'
+import { formatPrice, priceBalance } from '@/apps/app/lib/prices'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
+import { withRecentSignIn } from '@/apps/app/lib/recent'
+import { useAccount, useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { fieldProblem, pictureUrl, problemOf, store } from '@/apps/app/lib/store'
+import { coveredWords, DELETE_WORDS, gbPriceWords, meterNotice, USAGE, USAGE_SHORT } from '@/apps/app/lib/usage'
 import { serviceTitle, statusOf, useService } from '@/apps/app/parts/service'
-import { ConfigsSection } from '@/apps/app/screens/services/parts/configs'
+import { ConfigsSection, readConfigsAgain } from '@/apps/app/screens/services/parts/configs'
 import { QuickConnect } from '@/apps/app/screens/services/parts/connect'
 import { CredentialsSection } from '@/apps/app/screens/services/parts/credentials'
+import { QrPicture } from '@/apps/app/screens/services/parts/qr-picture'
 import { ServiceRings } from '@/apps/app/screens/services/parts/rings'
 import { devicesWords, leftoverWords, removalWords, serviceId, windowWords } from '@/apps/app/screens/services/parts/service'
-import { backTo } from '@/apps/app/screens/support/parts/words'
-import { confirmBox, inPreview, onPhone } from '@/apps/app/telegram/webapp'
+import { result } from '@/apps/app/telegram/haptics'
+import { confirmBox, inPreview } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { CopyValue, Field, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Fact, Row, Section, SwitchRow } from '@/apps/app/ui/section'
 import { Sheet } from '@/apps/app/ui/sheet'
-import { Empty, ErrorView, LoadingBlocks, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Notice, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { Badge, Bar, toneLeft } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
-import type { StoreSubscription, StoreSubscriptionResponse } from '@/lib/api-types'
+import type { StoreServiceMeter, StoreSubscription, StoreSubscriptionResponse, StoreWalletResponse } from '@/lib/api-types'
 import type { Delivery } from '@/lib/config-links'
+import { isolate } from '@/lib/direction'
 import { formatBytes, formatDate, formatDeadline, formatDuration, formatNumber, timeAgo, UNLIMITED } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /*
  * A service's own page: its card — name, state, whether it is connected, a ring for its traffic and one for its term —,
- * the shop's word on what comes (its removal, its renewal window, a period queued), its numbers, its link with the
- * shop's QR card and the apps to add it to — and its configs or its username and password, on a server that hands them
- * over (parts/configs, parts/credentials) —, and
- * what may be done with it now — read it from its server again, name it, renew it by itself, change its link, renew it
- * (the main button), buy it extras, hand it on, ask support about it. Each
- * action is offered only while the service and the shop allow it — but a renewal by itself left on may always be
- * switched off. Opening the page reads the service from its server
- * once (`POST …/refresh`), which also says whether it is connected — not in a panel's preview, which shows the last copy.
+ * the shop's word on what comes (its removal, a renewal bought ahead, its renewal window, a period queued), its numbers,
+ * its link with the shop's QR card and the apps to add it to — and its configs (handed over, or the ones inside its
+ * link, read when the customer opens them) or its username and password, on a server that gives them (parts/configs, parts/credentials) —,
+ * and what may be done with it now — read it from its server again, name it, renew it by itself, change its link, renew
+ * it (the main button), buy it extras, hand it on, ask support about it. Each action is offered only while the service
+ * and the shop allow it — but a renewal by itself left on may always be switched off. Opening the page reads the service
+ * from its server once (`POST …/refresh`), which also says whether it is connected — not in a panel's preview, which
+ * shows the last copy.
+ *
+ * One the wallet pays as it is used («پرداخت به ازای مصرف», `meter`) has no quota nor term: its card shows what it used
+ * and cost, its page its meter — its price per GB, its last charge, the wallet's balance and about how much more it pays
+ * for — and why it is off; it is never renewed, given extras or handed on: the main button tops the wallet up instead,
+ * and the customer may delete it (`POST …/delete`, once they proved it is them again: lib/recent) — what it used last is
+ * charged first, nothing comes back. Its copy is read again every minute while the page is open (the meter moves).
  */
 
 type Presence = NonNullable<StoreSubscription['presence']>
+
+/** How often a metered service's page reads its copy and the wallet again: the meter's own minute. */
+const METER_EVERY = 60_000
 
 /**
  * What «تغییر لینک» changes, by what the service hands over (its server's «تحویل سرویس»): the link, the configs, both,
@@ -47,11 +64,11 @@ type Presence = NonNullable<StoreSubscription['presence']>
  * is done with it in the apps; and what a service gone from its panel has none of.
  */
 const ROTATED: Record<Delivery, { title: string; what: string; current: string; fresh: string; put: string; none: string }> = {
-  subscription: { title: 'تغییر لینک', what: 'لینک سرویس', current: 'لینک فعلی', fresh: 'لینک تازه', put: 'اضافه کنید', none: 'لینکی' },
-  configs: { title: 'تغییر لینک', what: 'کانفیگ‌های سرویس', current: 'کانفیگ‌های فعلی', fresh: 'کانفیگ‌های تازه', put: 'اضافه کنید', none: 'کانفیگی' },
-  both: { title: 'تغییر لینک', what: 'لینک و کانفیگ‌های سرویس', current: 'لینک و کانفیگ‌های فعلی', fresh: 'لینک و کانفیگ‌های تازه', put: 'اضافه کنید', none: 'لینک و کانفیگی' },
-  credentials: { title: 'تغییر رمز', what: 'رمز سرویس', current: 'رمز فعلی', fresh: 'رمز تازه', put: 'وارد کنید', none: 'نام کاربری و رمزی' },
-  subscription_credentials: { title: 'تغییر لینک', what: 'لینک و رمز سرویس', current: 'لینک و رمز فعلی', fresh: 'لینک و رمز تازه', put: 'وارد کنید', none: 'لینک و نام کاربری و رمزی' },
+  subscription: { title: 'تغییر لینک', what: 'لینک سرویس', current: 'لینک فعلی', fresh: 'لینک تازه', put: 'به برنامه‌ها اضافه کنید', none: 'لینکی' },
+  configs: { title: 'تغییر لینک', what: 'کانفیگ‌های سرویس', current: 'کانفیگ‌های فعلی', fresh: 'کانفیگ‌های تازه', put: 'به برنامه‌ها اضافه کنید', none: 'کانفیگی' },
+  both: { title: 'تغییر لینک', what: 'لینک و کانفیگ‌های سرویس', current: 'لینک و کانفیگ‌های فعلی', fresh: 'لینک و کانفیگ‌های تازه', put: 'به برنامه‌ها اضافه کنید', none: 'لینک و کانفیگی' },
+  credentials: { title: 'تغییر رمز', what: 'رمز سرویس', current: 'رمز فعلی', fresh: 'رمز تازه', put: 'در برنامه‌ها وارد کنید', none: 'نام کاربری و رمزی' },
+  subscription_credentials: { title: 'تغییر لینک', what: 'لینک و رمز سرویس', current: 'لینک و رمز فعلی', fresh: 'لینک و رمز تازه', put: 'در برنامه‌ها وارد کنید', none: 'لینک و نام کاربری و رمزی' },
 }
 
 /** The extras a service may be bought now, named in the row that opens them: «خرید زمان اضافه», «خرید حجم، زمان یا کاربر اضافه». */
@@ -79,13 +96,11 @@ export default function ServiceScreen() {
       ) : query.data !== undefined ? (
         // Shown while there is a copy: a read again that failed must not open the page anew (and read its server again).
         <ServicePage service={query.data.subscription} />
-      ) : query.isError ? (
-        <ErrorView error={query.error} retry={() => void query.refetch()} />
       ) : (
-        <>
+        <FirstRead of={query}>
           <Skeleton className="h-72" />
           <LoadingBlocks count={3} />
-        </>
+        </FirstRead>
       )}
     </Screen>
   )
@@ -101,13 +116,21 @@ function Gone() {
 function ServicePage({ service }: { service: StoreSubscription }) {
   const navigate = useNavigate()
   const { data: shop } = useShop()
+  const style = useShownPriceStyle()
   const id = service.id
   const [presence, setPresence] = useState<Presence | null>(service.presence)
   /** Why the service could not be read from its server now: the numbers below are its last copy. */
   const [unread, setUnread] = useState<string | null>(null)
-  /** The server may not be asked again yet: a 429, for its Retry-After. */
-  const [resting, setResting] = useState(false)
+  /** The server may not be asked again yet: a 429 (a refresh's or the configs' — one window), for its Retry-After. */
+  const { held: resting, hold: rest } = useHold()
+  /** Each «تغییر لینک» settled, done or failed: the configs inside its link read before it are closed. */
+  const [rotations, setRotations] = useState(0)
   const [naming, setNaming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const meter = service.meter
+  const deleted = service.status === 'deleted'
+  // A metered service's meter moves every minute: its copy is read again while its page is open.
+  useService(id, meter !== null && !deleted, METER_EVERY)
 
   const read = (manual: boolean) => ({
     mutationFn: () => store.post(`/subscriptions/${id}/refresh`),
@@ -116,13 +139,17 @@ function ServicePage({ service }: { service: StoreSubscription }) {
       keep(id, answer)
       setPresence(answer.subscription.presence)
       setUnread(null)
-      if (manual) told('اطلاعات سرویس به‌روز شد.')
+      // What it used since is metered: its wallet may be charged for it meanwhile.
+      if (answer.subscription.metered) void queryClient.invalidateQueries({ queryKey: keys.wallet })
+      if (manual) {
+        // The configs inside its link, when open, are read from the server again with it — under the same link only.
+        readConfigsAgain(answer.subscription)
+        told('اطلاعات سرویس به‌روز شد.')
+      }
     },
     onError: (error: unknown) => {
-      if (error instanceof ApiError && error.status === 429) {
-        setResting(true)
-        window.setTimeout(() => setResting(false), (error.facts.retryAfter ?? 60) * 1000)
-      } else if (error instanceof ApiError && error.status === 502) {
+      rest(error)
+      if (error instanceof ApiError && error.status === 502) {
         setUnread(problemOf(error))
       } else if (error instanceof ApiError && error.status === 404) {
         // Not theirs any more (handed on from the bot meanwhile): read again, the page says so.
@@ -134,7 +161,6 @@ function ServicePage({ service }: { service: StoreSubscription }) {
   const refresh = useMutation(read(true))
   const { mutate: readOnOpen } = opening
   const asked = useRef(false)
-  const deleted = service.status === 'deleted'
   useEffect(() => {
     // A panel's preview shows the last copy the shop read: asking the server is the customer's to do.
     if (asked.current || deleted || inPreview()) return
@@ -153,22 +179,35 @@ function ServicePage({ service }: { service: StoreSubscription }) {
     mutationFn: () => store.post(`/subscriptions/${id}/rotate-link`),
     onSuccess: (answer) => {
       keep(id, answer)
+      setRotations((count) => count + 1)
       const words = ROTATED[answer.subscription.delivery]
-      told(`${words.what} عوض شد؛ ${words.fresh} را در برنامه‌ها ${words.put}.`)
+      told(`${words.what} عوض شد؛ ${words.fresh} را ${words.put}.`)
     },
-    // A server that failed the change may have made it: its link is read again before it is shown.
-    onError: () => void queryClient.invalidateQueries({ queryKey: keys.subscription(id) }),
+    // A server that failed the change may have made it: its link is read again before it is shown, and the configs read
+    // inside the old one are closed all the same.
+    onError: () => {
+      setRotations((count) => count + 1)
+      void queryClient.invalidateQueries({ queryKey: keys.subscription(id) })
+    },
   })
 
   const status = statusOf(service)
   const title = serviceTitle(service)
-  const renewable = service.renewable || service.picks_plan
+  const renewable = service.renewable || service.picks_plan || service.plan_change
   const opens = renewable ? windowWords(service.renewal_window) : null
+  const early = earlyGifts(service.early_renewal)
   const removal = removalWords(service)
   const leftover = leftoverWords(service.traffic.remaining_bytes, service.next_period)
   const extras = service.extras.traffic || service.extras.time || service.extras.devices
-  const transferable = (shop?.shop.service_transfers ?? false) && !service.is_test && !deleted
+  // A metered service is never handed on (its customer's wallet pays it).
+  const transferable = (shop?.shop.service_transfers ?? false) && !service.is_test && !deleted && !service.metered
+  const notice = meter === null || deleted ? null : meterNotice(meter, style)
+  // A metered service's main button tops the wallet up — while that is what switches it on: not once support switched it
+  // off, nor while it is off for a while by itself (an agent's traffic out, or a top-up the meter is about to see).
+  const topUp = meter !== null && !deleted && meter.state !== 'disabled' && meter.state !== 'paused'
   const rotated = ROTATED[service.delivery]
+  // Why the configs inside its link wait to be opened, said on their button.
+  const configsHeld = rotate.isPending ? 'در حال تغییر لینک…' : opening.isPending || refresh.isPending ? 'در حال خواندن سرویس…' : resting ? 'کمی بعد دوباره امتحان کنید' : null
 
   return (
     <>
@@ -178,16 +217,20 @@ function ServicePage({ service }: { service: StoreSubscription }) {
         {/* The badges' first line is the title's centre line: a 24px pill 4px down a 32px line. */}
         <div className="flex items-start gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h1 className="truncate text-title font-extrabold">{title}</h1>
+            {/* A Latin name reads from its own start: cut at its end, never at its beginning. */}
+            <h1 dir="auto" className="line-clamp-2 text-right text-title font-extrabold [overflow-wrap:anywhere]">
+              {title}
+            </h1>
             {title !== service.name && (
-              <p className="text-hint truncate text-footnote">
-                <span className="ltr">{service.name}</span>
+              <p dir="ltr" className="text-hint truncate text-right text-footnote">
+                {service.name}
               </p>
             )}
           </div>
           <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
             <Badge tone={status.tone}>{status.label}</Badge>
             {service.is_test && <Badge tone="warning">اکانت تست</Badge>}
+            {service.metered && <Badge tone="accent">{USAGE_SHORT}</Badge>}
           </div>
         </div>
         <ServiceRings service={service} />
@@ -195,17 +238,32 @@ function ServicePage({ service }: { service: StoreSubscription }) {
       </section>
 
       {removal !== null && <Notice tone="danger">{removal}</Notice>}
-      {service.status === 'disabled' && <Notice tone="danger">این سرویس را پشتیبانی غیرفعال کرده است؛ برای اطلاعات بیشتر با پشتیبانی در تماس باشید.</Notice>}
+      {notice !== null && <Notice tone={notice.tone}>{notice.text}</Notice>}
+      {service.status === 'disabled' && <Notice tone="danger">این سرویس را پشتیبانی غیرفعال کرده است؛ برای اطلاعات بیشتر به پشتیبانی پیام بدهید.</Notice>}
       {deleted && <Notice tone="warning">{`این سرویس دیگر روی سرور نیست و ${rotated.none} ندارد.`}</Notice>}
       {unread !== null && <Notice tone="warning">{`${unread} اطلاعات زیر مربوط به ${timeAgo(service.synced_at)} است.`}</Notice>}
+      {service.renewal_ahead !== null && <AheadNotice ahead={service.renewal_ahead} />}
       {opens !== null && <Notice>{opens}</Notice>}
+      {early !== null && (
+        <Notice tone="success" icon={Gift}>
+          <p className="font-semibold">{early.title}</p>
+          <p className="mt-1">{early.text}</p>
+        </Notice>
+      )}
       {leftover !== null && <Notice>{leftover}</Notice>}
 
-      <Usage service={service} />
+      {meter !== null ? (
+        <>
+          <MeterSection meter={meter} covers={topUp} />
+          <Specs service={service} />
+        </>
+      ) : (
+        <Usage service={service} />
+      )}
 
       {service.link !== null && (
         <>
-          <Section title="لینک اشتراک" footer="این لینک را در برنامه اتصال اضافه کنید و به کسی ندهید.">
+          <Section title="لینک اشتراک" footer="این لینک را به برنامه اتصال اضافه کنید و به کسی ندهید.">
             {/* The QR card and the link's field are one height (64px), side by side. */}
             <div className="flex items-center gap-3 p-4">
               <QrCard id={id} link={service.link} />
@@ -218,7 +276,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
         </>
       )}
       <CredentialsSection service={service} />
-      <ConfigsSection service={service} />
+      <ConfigsSection service={service} held={configsHeld} rotations={rotations} onRest={rest} />
 
       <Section title="مدیریت سرویس">
         {!deleted && (
@@ -254,9 +312,7 @@ function ServicePage({ service }: { service: StoreSubscription }) {
             subtitle={rotate.isPending ? 'در حال تغییر…' : `${rotated.fresh}؛ دستگاه‌های قبلی قطع می‌شوند`}
             disabled={rotate.isPending}
             onClick={() => {
-              void confirmBox(
-                `${rotated.what} عوض می‌شود و همه دستگاه‌هایی که با ${rotated.current} وصل‌اند قطع می‌شوند؛ بعد باید ${rotated.fresh} را در برنامه‌ها ${rotated.put}. ادامه می‌دهید؟`,
-              ).then((sure) => {
+              void confirmBox(`${rotated.what} عوض می‌شود و همه دستگاه‌هایی که با ${rotated.current} وصل‌اند قطع می‌شوند؛ بعد باید ${rotated.fresh} را ${rotated.put}. ادامه می‌دهید؟`).then((sure) => {
                 if (sure) rotate.mutate()
               })
             }}
@@ -265,12 +321,35 @@ function ServicePage({ service }: { service: StoreSubscription }) {
         {extras && <Row icon={BatteryCharging} tint="#ff2d55" title={extrasTitle(service.extras)} to={`/services/${id}/extras`} />}
         {transferable && <Row icon={ArrowLeftRight} tint="#af52de" title="انتقال سرویس" subtitle="به یک مشتری دیگر فروشگاه" to={`/services/${id}/transfer`} />}
         <Row icon={LifeBuoy} tint="#8e8e93" title="پشتیبانی این سرویس" to={`/support/new?subscription=${id}`} />
+        {service.deletable && <Row icon={Trash2} tint="#ff3b30" title="حذف سرویس" subtitle="مصرف آخرش حساب می‌شود؛ چیزی برنمی‌گردد" danger onClick={() => setDeleting(true)} />}
       </Section>
 
       <RenameSheet open={naming} onClose={() => setNaming(false)} service={service} />
+      {service.metered && <DeleteSheet open={deleting} onClose={() => setDeleting(false)} service={service} />}
 
-      <MainAction text={renewable ? 'تمدید سرویس' : null} onClick={() => navigate(`/services/${id}/renew`)} />
+      <MainAction text={renewable ? 'تمدید سرویس' : topUp ? 'شارژ کیف پول' : null} onClick={() => navigate(renewable ? `/services/${id}/renew` : '/wallet/top-up')} />
     </>
+  )
+}
+
+/**
+ * A renewal bought whose period has not begun: that the service is renewed, from when the renewed period runs and on
+ * what plan — so nobody renews it again by mistake: a renewal before then replaces it, its money not given back.
+ */
+function AheadNotice({ ahead }: { ahead: NonNullable<StoreSubscription['renewal_ahead']> }) {
+  const when = ahead.starts_at === null ? 'دوره تمدیدشده بعد از پایان دوره اول شروع می‌شود' : `دوره تمدیدشده از ${formatDeadline(ahead.starts_at)} شروع می‌شود`
+
+  return (
+    <Notice tone="success">
+      {ahead.count > 1 ? `این سرویس ${formatNumber(ahead.count)} بار تمدید شده است` : 'این سرویس تمدید شده است'}
+      {ahead.plan_name !== null && (
+        <>
+          {' '}
+          (پلن <bdi>{ahead.plan_name}</bdi>)
+        </>
+      )}
+      {`؛ ${when}. تمدید دوباره پیش از آن جایگزین این تمدید می‌شود و مبلغش برنمی‌گردد.`}
+    </Notice>
   )
 }
 
@@ -310,7 +389,7 @@ function Usage({ service }: { service: StoreSubscription }) {
     <Section title="مصرف و مشخصات">
       {limit > 0 && (
         <div className="px-4 pt-4 pb-2">
-          <Bar value={used / limit} tone={service.status === 'active' ? toneLeft(used / limit) : 'hint'} />
+          <Bar label="حجم مصرف‌شده" value={used / limit} tone={service.status === 'active' ? toneLeft(used / limit) : 'hint'} />
         </div>
       )}
       <Fact label="حجم کل">{limit > 0 ? formatBytes(limit) : UNLIMITED}</Fact>
@@ -322,6 +401,114 @@ function Usage({ service }: { service: StoreSubscription }) {
       {service.plan !== null && <Fact label="پلن">{service.plan.name}</Fact>}
       <Fact label="لوکیشن">{service.server.name}</Fact>
     </Section>
+  )
+}
+
+/**
+ * «پرداخت به ازای مصرف»: a metered service's meter — its price per GB, what it used and cost, its last charge, since
+ * when it is off — beside the wallet that pays it (`GET /wallet`, read again each minute with the meter): its balance,
+ * and — while the wallet decides whether it runs (`covers`: not once support switched it off) — about how much more it
+ * pays for. The page's main button tops it up.
+ */
+function MeterSection({ meter, covers }: { meter: StoreServiceMeter; covers: boolean }) {
+  const style = useShownPriceStyle()
+  const { data: account } = useAccount()
+  const wallet = useQuery({ queryKey: keys.wallet, queryFn: () => store.get<StoreWalletResponse>('/wallet'), refetchInterval: METER_EVERY })
+  const balance = wallet.data?.balance ?? account?.customer.balance
+  const covered = covers ? coveredWords(meter) : null
+
+  return (
+    <Section title={USAGE} footer="هزینه مصرف هر چند وقت یک بار از کیف پول برداشته می‌شود و در تاریخچه کیف پول می‌آید.">
+      <Fact label="قیمت هر گیگابایت">{gbPriceWords(meter.gb_price, style)}</Fact>
+      <Fact label="مصرف تا الان">{formatBytes(meter.used_bytes)}</Fact>
+      <Fact label="هزینه تا الان">{formatPrice(meter.spent, style)}</Fact>
+      {meter.last_charge !== null && (
+        <Fact label="آخرین برداشت">{`${formatPrice(meter.last_charge.amount, style)} برای ${formatBytes(meter.last_charge.bytes)} · ${timeAgo(meter.last_charge.at)}`}</Fact>
+      )}
+      {meter.off_at !== null && <Fact label="خاموش از">{formatDate(meter.off_at)}</Fact>}
+      <Fact label="موجودی کیف پول">{balance === undefined ? '—' : priceBalance(balance, style)}</Fact>
+      {covered !== null && <Fact label="کافی برای">{covered}</Fact>}
+    </Section>
+  )
+}
+
+/** A metered service's other facts: its devices, when it was made, its plan and server. */
+function Specs({ service }: { service: StoreSubscription }) {
+  return (
+    <Section title="مشخصات">
+      <Fact label="تعداد کاربر">{devicesWords(service.devices, service.next_devices)}</Fact>
+      {service.created_at !== null && <Fact label="ساخته شده">{formatDate(service.created_at)}</Fact>}
+      {service.plan !== null && <Fact label="پلن">{service.plan.name}</Fact>}
+      <Fact label="لوکیشن">{service.server.name}</Fact>
+    </Section>
+  )
+}
+
+/** The service is in the customer's account no more: the API's 404. */
+const isGone = (error: unknown): boolean => error instanceof ApiError && error.status === 404
+
+/**
+ * «حذف سرویس» of a metered service, confirmed in a sheet that says what it does: once the customer proved it is them
+ * again (lib/recent), what it used last is read and charged and the service goes — the customer back to their services,
+ * the wallet and the orders read again (its charges may make its usage order at once). A refusal is said in the sheet
+ * in the shop's words (its panel not answering among them); one already gone counts as deleted; a failure with no answer
+ * may have deleted it: the service is read again.
+ */
+function DeleteSheet({ open, onClose, service }: { open: boolean; onClose: () => void; service: StoreSubscription }) {
+  const navigate = useNavigate()
+  const title = serviceTitle(service)
+  const gone = (words: string) => {
+    told(words)
+    queryClient.removeQueries({ queryKey: keys.subscription(service.id) })
+    void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
+    void queryClient.invalidateQueries({ queryKey: keys.wallet })
+    void queryClient.invalidateQueries({ queryKey: keys.me })
+    void queryClient.invalidateQueries({ queryKey: keys.orders })
+  }
+  // Back to the services from this page alone: a customer who left it meanwhile stays where they are.
+  const leave = () => navigate('/services', { replace: true })
+  const remove = useMutation({
+    mutationFn: () => withRecentSignIn('تایید حذف سرویس', () => store.post(`/subscriptions/${service.id}/delete`)),
+    meta: { quiet: true },
+    onSuccess: () => {
+      result('success')
+      gone(`سرویس ${isolate(title)} حذف شد.`)
+    },
+    onError: (error) => {
+      result('error')
+      if (isGone(error)) gone('این سرویس دیگر در حساب شما نیست.')
+      else if (!(error instanceof ApiError) || error.status === 0 || error.status >= 500) void queryClient.invalidateQueries({ queryKey: keys.subscription(service.id), exact: true })
+    },
+  })
+  const problem = remove.isError ? (fieldProblem(remove.error, 'status') ?? problemOf(remove.error)) : null
+  const close = () => {
+    // A refusal is forgotten; a delete under way is not (it goes on, and leaves the page when it is done).
+    if (remove.isError) remove.reset()
+    onClose()
+  }
+
+  return (
+    <Sheet open={open} onClose={close} title="حذف سرویس">
+      <div className="flex flex-col gap-4">
+        <p className="text-body">
+          سرویس <bdi className="font-semibold">{title}</bdi> حذف شود؟
+        </p>
+        <ul className="text-hint flex list-disc flex-col gap-1.5 ps-5 text-footnote">
+          {DELETE_WORDS.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {problem !== null && <Refusal>{problem}</Refusal>}
+        <div className="flex flex-col gap-3">
+          <Button variant="danger" block busy={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: leave, onError: (error) => isGone(error) && leave() })}>
+            حذف سرویس
+          </Button>
+          <Button variant="secondary" block disabled={remove.isPending} onClick={close}>
+            انصراف
+          </Button>
+        </div>
+      </div>
+    </Sheet>
   )
 }
 
@@ -360,22 +547,8 @@ function QrCard({ id, link }: { id: number; link: string }) {
       <button type="button" onClick={() => setOpen(true)} className="press rounded-control size-16 shrink-0 overflow-hidden bg-white shadow-card" aria-label="نمایش بزرگ QR">
         <img src={picture.url} alt="QR لینک اشتراک" className="size-16 object-cover" />
       </button>
-      {/* Kept as the invoice's picture is: a long press on a phone, a download on a computer. */}
       <Sheet open={open} onClose={() => setOpen(false)} title="QR لینک اشتراک">
-        <div className="flex flex-col items-center gap-3">
-          <img src={picture.url} alt="QR لینک اشتراک" className="rounded-card w-full max-w-sm bg-white" />
-          <p className="text-hint text-center text-footnote">{onPhone() ? 'برای ذخیره، انگشت را روی تصویر نگه دارید؛ یا آن را با دستگاه دیگری اسکن کنید.' : 'آن را با دستگاه دیگری اسکن کنید.'}</p>
-          {!onPhone() && (
-            <a
-              href={picture.url}
-              download="qr.jpg"
-              className="press rounded-control bg-accent text-on-accent flex h-12 w-full max-w-sm items-center justify-center gap-2 px-5 text-body leading-none font-semibold"
-            >
-              <Download aria-hidden className="size-5 shrink-0" />
-              دانلود تصویر
-            </a>
-          )}
-        </div>
+        <QrPicture url={picture.url} alt="QR لینک اشتراک" file="qr.jpg" />
       </Sheet>
     </>
   )

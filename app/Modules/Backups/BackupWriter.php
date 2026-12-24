@@ -82,7 +82,7 @@ final class BackupWriter
             $rows = $this->atOnce(function () use ($scope, $line): array {
                 $rows = [];
                 foreach (BackupTables::of($scope, $this->schema->tables()) as $table) {
-                    $columns = $this->db->getSchemaBuilder()->getColumnListing($table);
+                    $columns = $this->schema->writable($table);
                     $line(['table' => $table, 'columns' => $columns]);
                     $rows[$table] = 0;
                     $shown = $this->shown($table, $scope);
@@ -229,7 +229,7 @@ final class BackupWriter
      */
     private function rows(string $table, BackupScope $scope, array $columns): iterable
     {
-        $query = $this->query($table, $scope);
+        $query = BackupTables::rows($this->db, $table, $scope);
         if (in_array('id', $columns, true)) {
             return $query->lazyById(self::BATCH, 'id');
         }
@@ -284,20 +284,5 @@ final class BackupWriter
         }
 
         return [];
-    }
-
-    /** A table's rows of `$scope`: all of them for the installation; a shop's by its `bot_id`, or its parent's (CHILDREN). */
-    private function query(string $table, BackupScope $scope): Builder
-    {
-        $query = $this->db->table($table);
-        if ($scope->shop === null) {
-            return $query;
-        }
-        if (in_array($table, BackupTables::SHOP, true)) {
-            return $query->where('bot_id', $scope->shop);
-        }
-        [$column, $parent] = BackupTables::CHILDREN[$table] ?? throw new \LogicException("{$table} is no table of a shop's.");
-
-        return $query->whereIn($column, $this->query($parent, $scope)->select('id'));
     }
 }

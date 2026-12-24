@@ -69,6 +69,17 @@ final class ApiControllerTest extends TestCase
                 self::assertSame(422, $e->status());
             }
         }
+
+        $none = 'لیست شناسه‌ها خالی است.';
+        $garbled = 'یکی از شناسه‌ها درست نیست؛ صفحه را دوباره باز کنید.';
+        foreach ([[[], $none], [['ids' => []], $none], [['ids' => '1,2'], $none], [['ids' => [3, '2abc']], $garbled], [['ids' => [3, true]], $garbled], [['ids' => [3, 0]], $garbled], [['ids' => [3, [4]]], $garbled]] as [$body, $why]) {
+            try {
+                $action->read($this->patch($body));
+                self::fail('read ' . json_encode($body) . ' as a reorder');
+            } catch (ValidationException $e) {
+                self::assertSame(['ids' => [$why]], $e->errors(), (string) json_encode($body));
+            }
+        }
     }
 
     public function testAPictureIsShownAsItIs(): void

@@ -55,7 +55,6 @@ final class DailyReportTest extends DatabaseTestCase
     {
         parent::setUp();
 
-        LocalTime::use('Asia/Tehran');
         $this->tehran('1405-09-06', '00:05');
         $this->server = $this->sellingServer('آلمان');
         $this->plan = $this->plan(['name' => 'یک‌ماهه', 'price' => '100000.00'], $this->server);
@@ -63,30 +62,25 @@ final class DailyReportTest extends DatabaseTestCase
         $this->card = $this->cardMethod();
     }
 
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
-    }
-
     public function testTheDayBeforeGoesToItsTopicOnceWithItsIncomeApartFromItsSales(): void
     {
         $this->reportGroup();
         $monthly = $this->plan(['name' => 'دوماهه', 'price' => '180000.00'], $this->server);
-        // The day is the shop's: 00:15 of it is still the evening before in UTC.
-        $this->paid(OrderType::Purchase, '100000', '00:15');
+        // The day is the shop's, from its first second to its last: midnight of it is still the evening before in UTC.
+        $this->paid(OrderType::Purchase, '100000', '00:00:00');
         $this->paid(OrderType::Purchase, '100000', '10:00');
         $this->paid(OrderType::Purchase, '180000', '11:00', order: ['plan_id' => $monthly->id]);
         $this->paid(OrderType::Renewal, '100000', '12:00', method: $this->walletMethod());
         $this->paid(OrderType::ExtraTime, '7000', '13:00', order: ['plan_id' => $this->plan->id]);
-        $this->paid(OrderType::WalletTopUp, '200000', '14:00', order: ['plan_id' => null, 'server_id' => null]);
+        $this->paid(OrderType::WalletTopUp, '200000', '23:59:59', order: ['plan_id' => null, 'server_id' => null]);
         // Refunded: no sale — but its money stayed in the shop (the customer's wallet), as the dashboard counts it.
         $this->paid(OrderType::Purchase, '50000', '15:00', status: PaymentStatus::Refunded, orderStatus: OrderStatus::Refunded);
         // The days around it count for neither.
-        $this->paid(OrderType::Purchase, '70000', '23:59', day: '1405-09-04');
-        $this->paid(OrderType::Purchase, '90000', '00:01', day: '1405-09-06');
-        $this->customer(['username' => 'newcomer', 'telegram_id' => 5501])->forceFill(['created_at' => $this->at('1405-09-05', '09:00')])->save();
+        $this->paid(OrderType::Purchase, '70000', '23:59:59', day: '1405-09-04');
+        $this->paid(OrderType::Purchase, '90000', '00:00:00', day: '1405-09-06');
+        foreach ([['1405-09-04', '23:59:59'], ['1405-09-05', '00:00:00'], ['1405-09-06', '00:00:00']] as $n => [$day, $time]) {
+            $this->customer(['username' => "newcomer_{$n}", 'telegram_id' => 5501 + $n])->forceFill(['created_at' => $this->at($day, $time)])->save();
+        }
 
         self::assertTrue($this->daily()->sendIfDue());
         self::assertFalse($this->daily()->sendIfDue(), 'once a day, however many runs ask');

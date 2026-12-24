@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Installer\Services;
 
+use App\Core\Application;
 use App\Core\Config\ConfigFile;
 use App\Core\Config\ConfigValues;
+use App\Core\Database\DatabaseManager;
+use App\Core\Database\DatabaseVersion;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Schema;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\FieldType;
+use App\Core\Http\LongRunning;
 use App\Core\Installation;
+use App\Core\Scheduling\Budget;
 use App\Core\Security\Encrypter;
 use App\Modules\Auth\Credentials;
 use App\Modules\Auth\Services\AdminAccount;
@@ -28,6 +33,9 @@ use Psr\Log\LoggerInterface;
  */
 final class Installer
 {
+    /** Seconds a request makes tables for before it leaves the rest to the next: well within a web server's half minute. */
+    private const TABLES_SECONDS = 15;
+
     public function __construct(
         private readonly ConfigFile $file,
         private readonly ConfigSettings $settings,
@@ -37,6 +45,7 @@ final class Installer
         private readonly Requirements $requirements,
         private readonly Installation $installation,
         private readonly InstallKey $key,
+        private readonly DatabaseVersion $tables,
         private readonly LoggerInterface $logger,
     ) {}
 
@@ -76,19 +85,24 @@ final class Installer
     }
 
     /**
-     * Make the tables the database lacks — in a request after the one that wrote config.php, so it runs on the new one.
+     * Make the tables the database lacks, and finish the one an earlier request was cut short in — in a request after the one
+     * that wrote config.php, so it runs on the new one. What takes longer than TABLES_SECONDS is left for the next request
+     * (the status says not every table is there). A database of an older version of the shop's gets none: its upgrades make
+     * them, and what its rows need with them.
      *
-     * @return list<string> The tables made now
      * @throws ValidationException
      */
-    public function createTables(): array
+    public function createTables(): void
     {
         if (!$this->database((new ConfigValues($this->file->all()))->prefixed('DB_'))['connected']) {
             throw ValidationException::on('tables', 'اول دیتابیس را وصل کنید.');
         }
 
         try {
-            return $this->schema->create();
+            if ($this->older() === null) {
+                $until = Budget::now() + LongRunning::share(self::TABLES_SECONDS);
+                $this->schema->create(static fn(): bool => Budget::now() >= $until);
+            }
         } catch (\PDOException $e) {
             // The database's own words (a missing privilege, a full disk) are what the owner fixes it by.
             $this->logger->error('The tables could not be made: {message}', ['message' => $e->getMessage(), 'exception' => $e]);
@@ -130,7 +144,8 @@ final class Installer
 
     /**
      * Write the lock and delete the key: the installer is gone and the panel signs in from now on. A config.php that came
-     * by hand with its database already set gets its APP_KEY here at the latest: no shop is left without one.
+     * by hand with its database already set gets its APP_KEY here at the latest: no shop is left without one. The lock says
+     * the version the database is really at: an older one's upgrades wait for the owner's first sign-in, the shop held.
      *
      * @throws ValidationException when a step the shop cannot run without is not done
      */
@@ -152,7 +167,7 @@ final class Installer
         ValidationException::ifAny($errors);
 
         try {
-            $this->installation->markInstalled();
+            $this->installation->markInstalled($status['database']['older'] ?? Application::VERSION);
         } catch (\RuntimeException $e) {
             $this->logger->error('The installation lock could not be written: {message}', ['message' => $e->getMessage()]);
 
@@ -183,16 +198,17 @@ final class Installer
     }
 
     /**
-     * The database step: its settings, whether a database answers and whether every table is there. Nothing is probed
-     * before config.php names a driver.
+     * The database step: its settings, whether a database answers, whether every table is there — or an older version's,
+     * which one (older()). Nothing is probed before config.php names a driver and a database: until then the settings are
+     * what the form suggests, and the step is to do.
      *
      * @param array<string, string> $config config.php's DB_* settings
      * @return array<string, mixed>
      */
     private function database(array $config): array
     {
-        $state = $this->database->present() + ['connected' => false, 'tables' => false, 'error' => null];
-        if (!isset($config['DB_CONNECTION'])) {
+        $state = $this->database->present() + ['connected' => false, 'tables' => false, 'older' => null, 'error' => null];
+        if (!isset($config['DB_CONNECTION']) || ($this->database->knows($config['DB_CONNECTION']) && !DatabaseManager::names($config))) {
             return $state;
         }
 
@@ -204,12 +220,25 @@ final class Installer
 
         $state['connected'] = true;
         try {
-            $state['tables'] = $this->schema->missing() === [];
+            $state['older'] = $this->older();
+            $state['tables'] = $state['older'] !== null || $this->schema->isWhole();
         } catch (\PDOException) {
             // This process still runs on the database it started with, which may not answer; the next request reads
             // the one config.php names now.
         }
 
         return $state;
+    }
+
+    /**
+     * The version of the shop's the database holds already, when it is older than the app's (storage/ lost, or not copied to
+     * a new host): no fresh installation. Null for an empty database, one an installation was cut short on, or one at the
+     * app's version.
+     */
+    private function older(): ?string
+    {
+        $version = $this->tables->isShop() ? $this->tables->read() : Application::VERSION;
+
+        return $version === Application::VERSION ? null : $version;
     }
 }

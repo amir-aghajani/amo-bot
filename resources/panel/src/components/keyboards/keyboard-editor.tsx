@@ -1,10 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Plus, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import type { EmojiLookup } from '@/components/bot-texts/emoji-map'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ChangedElsewhere, FormError, SaveFooter } from '@/components/form-footer'
+import { FormError, SaveFooter, SettingsFields } from '@/components/form-footer'
 import { ButtonModal, type ButtonMoves } from '@/components/keyboards/button-modal'
 import { KeyboardPreview } from '@/components/keyboards/keyboard-preview'
 import { KeyboardRow } from '@/components/keyboards/keyboard-row'
@@ -16,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { api } from '@/lib/api'
 import type { KeyboardAction, KeyboardLayoutData, KeyboardsResponse, KeyboardType } from '@/lib/api-types'
+import type { EmojiLookup } from '@/lib/bot-texts/emoji-map'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -58,6 +58,18 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
   const exhausted = actions.every((action) => taken.includes(action.key))
   const [editing, setEditing] = useState<Editing>(null)
   const [confirmReset, setConfirmReset] = useState(false)
+  const list = useRef<HTMLOListElement>(null)
+  const addRow = useRef<HTMLButtonElement>(null)
+
+  // A button moved to another row from its dialog is another chip there, the one that opened the dialog gone: closed, the
+  // dialog leaves the focus to the chip where it landed.
+  const landedAt = useRef<Position | null>(null)
+  useEffect(() => {
+    if (editing !== null || landedAt.current === null) return
+    const { row, index } = landedAt.current
+    landedAt.current = null
+    list.current?.children[row]?.querySelectorAll<HTMLElement>('[data-chip]')[index]?.focus()
+  }, [editing])
 
   const resetToDefault = useMutation({
     mutationFn: () => api.post(`/keyboards/${keyboard.name}/reset`),
@@ -91,7 +103,9 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
     const last = from.row === rows.length - 1
     const go = (to: Position) => () => {
       const landed = draft.moveButton(from, to)
-      if (landed) setEditing({ mode: 'edit', at: landed })
+      if (landed === null) return
+      landedAt.current = landed
+      setEditing({ mode: 'edit', at: landed })
     }
     return {
       place: `ردیف ${formatNumber(from.row + 1)}، دکمه ${formatNumber(from.index + 1)} از ${formatNumber(length)}`,
@@ -127,51 +141,56 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
 
       <CardContent className="grid gap-6 pb-5 lg:grid-cols-[1fr_320px]">
         <div className="grid content-start gap-4">
-          <div className="grid gap-2">
-            <PageTabs as="choice" value={type} onChange={(value) => form.set('type', value)} tabs={TYPES} aria-label="نوع کیبورد" />
-            <p className="text-footnote leading-relaxed text-muted-foreground">{TYPE_HINT[type]}</p>
-          </div>
-
-          <ChangedElsewhere shown={form.elsewhere} onTake={form.revert} />
-          <FormError message={form.formError ?? (topErrors.length > 0 ? topErrors.join(' ') : null)} />
-
-          <ol className="grid gap-3">
-            {form.values.rows.map((row, r) => (
-              <KeyboardRow
-                key={row.id}
-                row={row.buttons}
-                index={r}
-                count={rows.length}
-                canAdd={!full(r) && !exhausted}
-                problems={rowErrors(r)}
-                drag={drag}
-                onMove={(delta) => draft.moveRow(r, delta)}
-                onRemove={() => draft.removeRow(r)}
-                onAdd={() => setEditing({ mode: 'add', row: r })}
-                onEdit={(index) => setEditing({ mode: 'edit', at: { row: r, index } })}
-              />
-            ))}
-          </ol>
-
-          {/* While a button is dragged: under the last row, a row of its own (when the keyboard has room for one). */}
-          {drag.dragging && rows.length < limits.rows && (
-            <div
-              {...drag.row(rows.length)}
-              className={cn(
-                'grid min-h-14 place-items-center rounded-xl border border-dashed p-3 text-footnote transition-colors',
-                drag.insertAt(rows.length) === null ? 'border-border-strong text-muted-foreground' : 'border-selected bg-info-soft/40 text-foreground',
-              )}
-            >
-              برای ساختن ردیف تازه اینجا رها کنید
+          <SettingsFields form={form} onSaveOver={() => void draft.save()}>
+            <div className="grid gap-2">
+              <PageTabs as="choice" value={type} onChange={(value) => form.set('type', value)} tabs={TYPES} aria-label="نوع کیبورد" />
+              <p className="text-footnote leading-relaxed text-muted-foreground">{TYPE_HINT[type]}</p>
             </div>
-          )}
 
-          {exhausted && <p className="text-footnote text-muted-foreground">همه دکمه‌های ربات روی کیبورد هستند؛ هر دکمه یک بار می‌آید، پس برای دکمه تازه اول یکی را بردارید.</p>}
+            <FormError message={form.formError ?? (topErrors.length > 0 ? topErrors.join(' ') : null)} failure={form.failure} />
 
-          {/* Held, not disabled: the row it adds may be the last one there is room for, and the focus stays on it. */}
-          <Button variant="secondary" icon={Plus} className="w-fit" onClick={draft.addRow} aria-disabled={rows.length >= limits.rows}>
-            افزودن ردیف
-          </Button>
+            <ol ref={list} className="grid gap-3">
+              {form.values.rows.map((row, r) => (
+                <KeyboardRow
+                  key={row.id}
+                  row={row.buttons}
+                  index={r}
+                  count={rows.length}
+                  canAdd={!full(r) && !exhausted}
+                  problems={rowErrors(r)}
+                  drag={drag}
+                  onMove={(delta) => draft.moveRow(r, delta)}
+                  onRemove={() => {
+                    draft.removeRow(r)
+                    // The row's own button goes with it: the focus stays in the editor.
+                    addRow.current?.focus()
+                  }}
+                  onAdd={() => setEditing({ mode: 'add', row: r })}
+                  onEdit={(index) => setEditing({ mode: 'edit', at: { row: r, index } })}
+                />
+              ))}
+            </ol>
+
+            {/* While a button is dragged: under the last row, a row of its own (when the keyboard has room for one). */}
+            {drag.dragging && rows.length < limits.rows && (
+              <div
+                {...drag.row(rows.length)}
+                className={cn(
+                  'grid min-h-14 place-items-center rounded-xl border border-dashed p-3 text-footnote transition-colors',
+                  drag.insertAt(rows.length) === null ? 'border-border-strong text-muted-foreground' : 'border-selected bg-info-soft/40 text-foreground',
+                )}
+              >
+                برای ساختن ردیف تازه اینجا رها کنید
+              </div>
+            )}
+
+            {exhausted && <p className="text-footnote text-muted-foreground">همه دکمه‌های ربات روی کیبورد هستند؛ هر دکمه یک بار می‌آید، پس برای دکمه تازه اول یکی را بردارید.</p>}
+
+            {/* Held, not disabled: the row it adds may be the last one there is room for, and the focus stays on it. */}
+            <Button ref={addRow} variant="secondary" icon={Plus} className="w-fit" onClick={draft.addRow} aria-disabled={rows.length >= limits.rows}>
+              افزودن ردیف
+            </Button>
+          </SettingsFields>
         </div>
 
         <div className="lg:sticky lg:top-20 lg:self-start">
@@ -184,6 +203,7 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
         saving={form.busy}
         dirty={form.dirty}
         onRevert={form.revert}
+        disabled={form.theirs?.shown}
         onSave={() => void draft.save()}
         start={
           // Held: the dialog that reset the keyboard hands the focus back to it as it closes.
@@ -211,6 +231,7 @@ export function KeyboardEditor({ keyboard, actions, styles, limits, welcome, ico
           at
             ? () => {
                 draft.removeButton(at)
+                landedAt.current = null
                 setEditing(null)
               }
             : undefined

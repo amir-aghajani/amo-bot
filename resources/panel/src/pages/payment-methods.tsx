@@ -2,15 +2,14 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Plus, TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Dash, ListView, RowTitleButton } from '@/components/list-view'
-import { Page, PageSection, useReadFailure } from '@/components/page'
+import { Page, PageSection, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { accessLine, offButAllowed } from '@/components/payments/access-rules'
 import { AddMethodModal } from '@/components/payments/add-method-modal'
 import { DepositSettings } from '@/components/payments/deposits/deposit-settings-card'
 import { gatewayIcon, hasNote, MethodNote } from '@/components/payments/gateways'
-import { MethodForm } from '@/components/payments/gateways/method-form'
+import { METHOD_CHANGES, MethodForm } from '@/components/payments/gateways/method-form'
 import { kindLabel } from '@/components/payments/kinds'
 import { boundsLine, CardLines, MethodSummary } from '@/components/payments/method-summary'
 import { EditorModal, useEditor } from '@/components/row-editor'
@@ -55,6 +54,7 @@ export function PaymentMethodsPage() {
     reorder: (ids) => api.post('/payment-methods/reorder', { ids }),
     remove: (method) => api.delete(`/payment-methods/${method.id}`),
     patch: (method, changes: PaymentMethodSwitchRequest) => api.patch(`/payment-methods/${method.id}`, changes).then((answer) => answer.method),
+    invalidates: METHOD_CHANGES,
   })
   const methods = list.rows
   const drivers = useQuery({ ...paymentDriversQuery, enabled: editor.open })
@@ -194,6 +194,7 @@ export function PaymentMethodsPage() {
 
       <EditorModal
         editor={editor}
+        rows={methods}
         size="md"
         // A method that takes rules opens in two parts (its settings, «دسترسی»): as tall as the screen, whichever is shown.
         tall={editor.row !== null && !editor.row.builtin}
@@ -233,11 +234,7 @@ export function PaymentMethodsPage() {
               </Callout>
             )
           }
-          return driversFailure.error ? (
-            <ErrorState what="درایورهای پرداخت" error={driversFailure.error} onRetry={() => void drivers.refetch()} retrying={driversFailure.retrying} />
-          ) : (
-            <Skeleton className="h-64 w-full" />
-          )
+          return driversFailure.error ? <ReadFailure what="درایورهای پرداخت" failure={driversFailure} /> : <Skeleton className="h-64 w-full" />
         }}
       </EditorModal>
 

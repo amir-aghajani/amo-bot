@@ -23,6 +23,13 @@ final class SystemStatus
     /** A poller that has not written its heartbeat for this long is taken as gone. */
     private const HEARTBEAT_MINUTES = 2;
 
+    /**
+     * A scheduler whose last run ended this long ago is taken as stopped. Far more than the minute between two runs: some
+     * shared hosts run a cron only every quarter of an hour or once an hour, and a run writes its time as it ends, which
+     * a large upload puts off by minutes.
+     */
+    private const SCHEDULER_MINUTES = 90;
+
     public function __construct(
         private readonly Scheduler $scheduler,
         private readonly BotSettings $botSettings,
@@ -35,6 +42,7 @@ final class SystemStatus
     {
         $shop = CurrentBot::get();
         $php = PhpVersion::host();
+        $ran = $this->scheduler->lastRunAt();
 
         return [
             'version' => Application::VERSION,
@@ -45,7 +53,8 @@ final class SystemStatus
             'bot' => ['id' => $shop->id] + $this->bot(),
             'main_bot' => CurrentBot::run(Bot::MAIN, fn(): array => $this->bot()),
             'cron' => [
-                'last_run_at' => $this->scheduler->lastRunAt()?->format(DATE_ATOM),
+                'last_run_at' => $ran?->format(DATE_ATOM),
+                'running' => $ran !== null && $ran > now()->subMinutes(self::SCHEDULER_MINUTES),
                 'tasks' => count($this->scheduler->tasks()),
             ],
         ];

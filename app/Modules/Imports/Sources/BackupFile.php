@@ -7,7 +7,7 @@ namespace App\Modules\Imports\Sources;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Support\Files;
 use App\Modules\Imports\Budget;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Telegram\Messages;
 
 /**
@@ -54,11 +54,11 @@ final class BackupFile
             try {
                 $entry = self::entry($zip);
                 if ($entry === null) {
-                    throw ImportRefusedException::on('file', ImportRefusedException::NO_SQL_IN_ZIP);
+                    throw ImportRefusals::on('file', ImportRefusals::NO_SQL_IN_ZIP);
                 }
                 // A dump behind a password (MirzaBot's own backups before 0.1.6): the owner opens it, the shop never guesses.
                 if (($zip->statName($entry)['encryption_method'] ?? \ZipArchive::EM_NONE) !== \ZipArchive::EM_NONE) {
-                    throw ImportRefusedException::on('file', ImportRefusedException::ENCRYPTED_ZIP);
+                    throw ImportRefusals::on('file', ImportRefusals::ENCRYPTED_ZIP);
                 }
                 $stream = $zip->getStream($entry);
                 $head = $stream === false ? '' : (string) @stream_get_contents($stream, self::HEAD);
@@ -81,7 +81,7 @@ final class BackupFile
         }
 
         if (!DumpReader::opensLikeSql($head)) {
-            throw ImportRefusedException::on('file', ImportRefusedException::NOT_A_DUMP);
+            throw ImportRefusals::on('file', ImportRefusals::NOT_A_DUMP);
         }
 
         return [$kind, $entry];
@@ -114,7 +114,7 @@ final class BackupFile
                 default => false,
             };
             if ($in === false) {
-                throw ImportRefusedException::on('file', ImportRefusedException::BROKEN);
+                throw ImportRefusals::on('file', ImportRefusals::BROKEN);
             }
             $out = @fopen($part, 'ab');
             if ($out === false) {
@@ -126,13 +126,13 @@ final class BackupFile
             for ($left = $written; $left > 0; $left -= strlen($piece)) {
                 $piece = @stream_get_contents($in, min(self::PIECE, $left));
                 if ($piece === false || $piece === '') {
-                    throw ImportRefusedException::on('file', ImportRefusedException::BROKEN);
+                    throw ImportRefusals::on('file', ImportRefusals::BROKEN);
                 }
             }
             while (($piece = @stream_get_contents($in, self::PIECE)) !== '') {
                 // A zip's piece fails its checksum, a gzip's its inflating.
                 if ($piece === false) {
-                    throw ImportRefusedException::on('file', ImportRefusedException::BROKEN);
+                    throw ImportRefusals::on('file', ImportRefusals::BROKEN);
                 }
                 $written += strlen($piece);
                 if ($written > $most) {
@@ -140,7 +140,7 @@ final class BackupFile
                 }
                 $free = Files::freeSpace($part);
                 if (($free !== null && $free - strlen($piece) < $keepFree) || @fwrite($out, $piece) !== strlen($piece)) {
-                    throw ImportRefusedException::on('file', ImportRefusedException::NO_SPACE);
+                    throw ImportRefusals::on('file', ImportRefusals::NO_SPACE);
                 }
                 if ($budget->spent()) {
                     @fflush($out);
@@ -149,8 +149,11 @@ final class BackupFile
                     return false;
                 }
             }
+            if ($kind === self::GZIP && self::cutShort($path, $written)) {
+                throw ImportRefusals::on('file', ImportRefusals::BROKEN);
+            }
             if (!@fflush($out)) {
-                throw ImportRefusedException::on('file', ImportRefusedException::NO_SPACE);
+                throw ImportRefusals::on('file', ImportRefusals::NO_SPACE);
             }
         } catch (\Throwable $e) {
             self::close($in, $out, $zip);
@@ -168,20 +171,33 @@ final class BackupFile
         return true;
     }
 
+    /**
+     * Whether the gzip at `$path` ends before its data does: PHP reads one cut short as though it were whole, and a dump
+     * that breaks off between two statements would pass for the whole of it. A gzip's last four bytes say its size
+     * unpacked (its last member's, at most `$unpacked`); one cut short ends in bytes of its data, which read as a number
+     * far larger.
+     */
+    private static function cutShort(string $path, int $unpacked): bool
+    {
+        $size = unpack('V', (string) file_get_contents($path, false, null, max(0, (int) filesize($path) - 4)));
+
+        return $size === false || $size[1] > $unpacked;
+    }
+
     private static function tooLarge(int $most): ValidationException
     {
-        return ImportRefusedException::on('file', sprintf(ImportRefusedException::UNPACKS_TOO_LARGE, Messages::bytes($most)));
+        return ImportRefusals::on('file', sprintf(ImportRefusals::UNPACKS_TOO_LARGE, Messages::bytes($most)));
     }
 
     /** @throws ValidationException under `file`: the host cannot open a zip, or this one is broken */
     private static function zip(string $path): \ZipArchive
     {
         if (!extension_loaded('zip')) {
-            throw ImportRefusedException::on('file', ImportRefusedException::NO_ZIP);
+            throw ImportRefusals::on('file', ImportRefusals::NO_ZIP);
         }
         $zip = new \ZipArchive();
         if ($zip->open($path) !== true) {
-            throw ImportRefusedException::on('file', ImportRefusedException::BROKEN);
+            throw ImportRefusals::on('file', ImportRefusals::BROKEN);
         }
 
         return $zip;

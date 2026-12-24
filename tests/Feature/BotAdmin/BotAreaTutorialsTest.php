@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Sections\Panel\Search\SettingsIndex;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Session\SessionStore;
+use App\Modules\Telegram\Update\ReceivedUpdates;
 use App\Modules\Tutorials\Enums\MediaKind;
 use App\Modules\Tutorials\Enums\PlatformKind;
 use App\Modules\Tutorials\Models\TutorialGuide;
@@ -24,6 +25,7 @@ use App\Modules\Tutorials\Support\Limits;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
 
@@ -163,10 +165,16 @@ final class BotAreaTutorialsTest extends BotTestCase
         $this->tapAs(Nav::to('tup', 'del', $android->id));
         self::assertStringContainsString('این دستگاه حذف شود؟', $this->said()[0]);
         self::assertStringContainsString('۳ آموزش آن هم حذف می‌شوند', $this->said()[0], 'what goes with it');
-        $this->tapAs(Nav::to('tup', 'gone', $android->id));
+        $yes = $this->marked(Nav::to('tup', 'gone', $android->id));
+        $this->tapAs($yes);
         self::assertNull(TutorialPlatform::query()->find($android->id));
         self::assertSame(0, TutorialGuide::query()->where('platform_id', $android->id)->count(), 'its guides with it');
         self::assertStringContainsString('دستگاه حذف شد', (string) $this->popup());
+        $left = TutorialPlatform::query()->count();
+        Carbon::setTestNow(now()->addSeconds(ReceivedUpdates::FLOOD_SECONDS + 1));
+        $this->tapAs($yes);
+        self::assertSame('این دستگاه دیگر نیست.', $this->popup(), 'a second «yes»: gone already');
+        self::assertSame($left, TutorialPlatform::query()->count(), 'and no other with it');
     }
 
     public function testTheDefaultsComeBackWithoutTouchingTheShopsOwn(): void
@@ -221,6 +229,9 @@ final class BotAreaTutorialsTest extends BotTestCase
         $this->sayAs('<b>open');
         self::assertSame("<b>۱.</b> برنامه را نصب کنید.\n۲. وصل شوید.", $guide->refresh()->body, 'HTML Telegram would not read refused');
         self::assertSame(Admin::INPUT_ANY, $this->service(SessionStore::class)->load(self::OWNER)->state(), 'the question still waits');
+        $this->sayAs(str_repeat('نصب ', 1250));
+        self::assertStringStartsWith('<b>⚠️ ', $this->said()[0], 'past the most a guide takes: refused whole, never cut');
+        self::assertSame("<b>۱.</b> برنامه را نصب کنید.\n۲. وصل شوید.", $guide->refresh()->body);
         $this->sayAs('<i>نصب</i> و اتصال');
         self::assertSame('<i>نصب</i> و اتصال', $guide->refresh()->body);
 
@@ -252,7 +263,7 @@ final class BotAreaTutorialsTest extends BotTestCase
 
         $this->tapAs(Nav::to('tug', 'del', $guide->id));
         self::assertStringContainsString('این آموزش حذف شود؟', $this->said()[0]);
-        $this->tapAs(Nav::to('tug', 'gone', $guide->id));
+        $this->tapAs($this->marked(Nav::to('tug', 'gone', $guide->id)));
         self::assertNull(TutorialGuide::query()->find($guide->id));
         self::assertStringContainsString('🍏 آیفون و آیپد', $this->said()[0], 'its device\'s page after');
     }
@@ -274,12 +285,11 @@ final class BotAreaTutorialsTest extends BotTestCase
         self::assertSame(['Google Play', 'GitHub', 'F-Droid'], array_column($guide->refresh()->links ?? [], 'label'));
         self::assertStringContainsString('لینک اضافه شد', $this->said()[0]);
 
-        $hash = substr(md5("Google Play\nhttps://play.google.com/store/apps/details?id=com.v2ray.ang"), 0, 8);
         $this->tapAs(Nav::to('tug', 'lkd', $guide->id, 0, 'deadbeef'));
         self::assertCount(3, $guide->refresh()->links ?? [], 'a stale button deletes nothing');
-        $this->tapAs(Nav::to('tug', 'lkx', $guide->id, 0, $hash));
+        $this->tapAs($this->marked(Nav::to('tug', 'lkx', $guide->id, 0)));
         self::assertStringContainsString('این لینک حذف شود؟', $this->said()[0]);
-        $this->tapAs(Nav::to('tug', 'lkd', $guide->id, 0, $hash));
+        $this->tapAs($this->marked(Nav::to('tug', 'lkd', $guide->id, 0)));
         self::assertSame(['GitHub', 'F-Droid'], array_column($guide->refresh()->links ?? [], 'label'));
 
         $guide->forceFill(['links' => array_map(static fn(int $n): array => ['label' => "L{$n}", 'url' => "https://example.com/{$n}"], range(1, Limits::LINKS))])->save();
@@ -470,7 +480,7 @@ final class BotAreaTutorialsTest extends BotTestCase
         $this->tapAs(Nav::to('tug', 'del', $guide->id));
         self::assertStringContainsString("«\u{2068}v2rayNG\u{2069}»", $this->said()[0]);
         $this->tapAs(Nav::to('tug', 'lk', $guide->id));
-        $this->tapAs(Nav::to('tug', 'lkx', $guide->id, 0, substr(md5("Google Play\nhttps://play.google.com/store/apps/details?id=com.v2ray.ang"), 0, 8)));
+        $this->tapAs($this->marked(Nav::to('tug', 'lkx', $guide->id, 0)));
         self::assertStringContainsString("«\u{2068}Google Play\u{2069}»", $this->said()[0]);
     }
 
@@ -538,10 +548,10 @@ final class BotAreaTutorialsTest extends BotTestCase
         self::assertStringStartsWith('<b>v2rayNG</b>', $this->params($text)['text']);
         $buttons = array_merge(...$this->inlineKeyboard($text));
         self::assertSame(['Google Play', 'GitHub', '🎬 ویدیو'], array_values(array_filter(array_map(static fn(array $button): ?string => isset($button['url']) ? $button['text'] : null, $buttons))), 'its install links and its link, as buttons');
-        self::assertContains(Nav::to('tug', 'pvd', $guide->id, 77), array_column($buttons, 'callback_data'), 'and the way back to this page');
+        self::assertContains(Nav::to('tug', 'show', $guide->id), array_column($buttons, 'callback_data'), 'and the way back to this page');
         self::assertStringContainsString('پیش‌نمایش', (string) $this->popup());
 
-        $this->send($this->tap(Nav::to('tug', 'pvd', $guide->id, 77), chat: self::OWNER, message: ['message_id' => 300]));
+        $this->send($this->tap(Nav::to('tug', 'show', $guide->id), chat: self::OWNER, message: ['message_id' => 300]));
         self::assertContains('deleteMessage', $this->calls(), 'the window it was asked from goes');
         self::assertContains('editMessageText', $this->calls(), 'the preview\'s words become the window');
     }
@@ -644,6 +654,31 @@ final class BotAreaTutorialsTest extends BotTestCase
 
         $this->sendTo($bot, $this->tap(Nav::to('tu'), chat: self::AGENT_ADMIN));
         self::assertMatchesRegularExpression('/💾 فایل‌های آموزش: [۰-۹٫]+ مگابایت از ۳۰۰ مگابایت/u', $this->said()[0], 'what their file takes of the quota');
+    }
+
+    public function testAnAgentsButtonNamingTheMainShopsTutorialsChangesNothing(): void
+    {
+        $android = $this->platform('🤖 اندروید');
+        $guide = $this->guide($android, 'v2rayNG');
+        $link = $this->service(GuideMedia::class)->addLink($guide, ['url' => 'https://youtu.be/abc']);
+        $before = [TutorialPlatform::query()->count(), TutorialGuide::query()->count(), TutorialMedia::query()->count()];
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, fn(): array => $this->service(DefaultTutorials::class)->seed());
+        $theirs = CurrentBot::run($bot, static fn(): TutorialPlatform => TutorialPlatform::query()->oldest('id')->firstOrFail());
+
+        foreach ([
+            Nav::to('tup', 'tog', $android->id, 0), Nav::to('tup', 'gone', $android->id), Nav::to('tup', 'gnew', $android->id),
+            Nav::to('tug', 'tog', $guide->id, 0), Nav::to('tug', 'gone', $guide->id), Nav::to('tug', 'cpt', $guide->id, $theirs->id), Nav::to('tug', 'mvt', $guide->id, $theirs->id),
+            Nav::to('tum', 'capx', $link->id), Nav::to('tum', 'gone', $link->id),
+        ] as $forged) {
+            $this->sendTo($bot, $this->tap($forged, chat: self::AGENT_TELEGRAM_ID));
+            self::assertStringNotContainsString('v2rayNG</b>', $this->said()[0] ?? '', "{$forged}: not theirs to read");
+            self::assertNotSame(Admin::INPUT, CurrentBot::run($bot, fn(): ?string => $this->service(SessionStore::class)->load(self::AGENT_TELEGRAM_ID)->state()), "{$forged}: nothing asked");
+        }
+
+        self::assertSame($before, [TutorialPlatform::query()->count(), TutorialGuide::query()->count(), TutorialMedia::query()->count()], 'nothing deleted');
+        self::assertSame([true, true, $android->id], [$android->refresh()->is_active, $guide->refresh()->is_active, $guide->platform_id], 'switched or moved');
+        self::assertSame(12, CurrentBot::run($bot, static fn(): int => TutorialGuide::query()->count()), 'nor copied to their shop');
     }
 
     public function testTheSettingsSearchFindsTheArea(): void

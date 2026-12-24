@@ -102,6 +102,12 @@ final class UpdateRun
         return new self($this->version, $this->from, $this->step, $progress, null, $entry, $this->installing, $this->paths, $this->upgraded, $this->finishedAt);
     }
 
+    /** `$progress` percent into its install's database upgrades, the rest of them left for the next request. */
+    public function upgradedTo(int $progress): self
+    {
+        return new self($this->version, $this->from, $this->step, $progress, null, $this->entry, $this->installing, $this->paths, $this->upgraded, $this->finishedAt);
+    }
+
     /** Its step refused, `$error` saying why. */
     public function refused(string $error): self
     {

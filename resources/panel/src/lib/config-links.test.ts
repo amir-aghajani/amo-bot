@@ -76,6 +76,8 @@ describe("a config's protocol and title", () => {
       'NAIVE+HTTPS',
     ])
     expect(configProtocol('not a config')).toBe('')
+    // A word every object knows is a scheme like any other.
+    expect(configProtocol('constructor://a@b:1')).toBe('CONSTRUCTOR')
   })
 
   it('is its own name, else its place counted from one', () => {

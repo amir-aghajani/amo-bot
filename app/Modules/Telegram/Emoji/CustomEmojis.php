@@ -72,8 +72,11 @@ final class CustomEmojis
             $row->save();
         }
 
-        $keep = CustomEmoji::query()->latest('updated_at')->latest('id')->limit(self::MAX)->pluck('id')->all();
-        CustomEmoji::query()->whereNotIn('id', $keep)->delete();
+        // The oldest past MAX go: at most as many as this message brought.
+        $over = CustomEmoji::query()->count() - self::MAX;
+        if ($over > 0) {
+            CustomEmoji::query()->whereKey(CustomEmoji::query()->oldest('updated_at')->oldest('id')->limit($over)->pluck('id')->all())->delete();
+        }
 
         return $new;
     }

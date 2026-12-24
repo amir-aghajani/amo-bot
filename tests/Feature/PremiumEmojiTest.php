@@ -129,6 +129,20 @@ final class PremiumEmojiTest extends DatabaseTestCase
         self::assertSame(Limits::CUSTOM_EMOJI + 5, substr_count($sent, '🔥'), 'the rest their plain emoji');
     }
 
+    /** A wording kept with an id Telegram does not read: that one plain, the message sent once, the others premium. */
+    public function testOneWhoseIdTelegramDoesNotReadGoesPlainAloneInItsMessage(): void
+    {
+        $this->api()->sendMessage(42, '<tg-emoji emoji-id="007">⭐</tg-emoji> ' . self::PREMIUM . " <tg-emoji emoji-id='9223372036854775808'>⚡</tg-emoji>");
+
+        self::assertSame(['sendMessage'], $this->telegram()->calls());
+        self::assertSame('⭐ ' . self::PREMIUM . ' ⚡', $this->telegram()->params(0)['text']);
+
+        $this->telegram()->reply(['message_id' => 7, 'chat' => ['id' => 42, 'type' => 'private'], 'text' => '⭐ سلام']);
+        $this->api()->sendMessage(42, '<tg-emoji emoji-id="0">⭐</tg-emoji> سلام');
+        self::assertSame('⭐ سلام', $this->telegram()->params(1)['text']);
+        self::assertNull($this->service(PremiumEmojiStatus::class)->current(), 'none went out, so none was dropped: nothing about the bot being allowed');
+    }
+
     /** A picture taking a message's place carries its caption inside the media: capped, and learned from, the same. */
     public function testAnEditedPicturesCaptionIsCappedAndLearnedFromToo(): void
     {

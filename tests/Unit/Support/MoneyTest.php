@@ -30,11 +30,13 @@ final class MoneyTest extends TestCase
 
     public function testNormalizeRefusesTextThatIsNotAnAmount(): void
     {
-        try {
-            $normalised = Money::normalize('abc');
-            self::fail("'abc' is not an amount, yet it became {$normalised}");
-        } catch (\ValueError) {
-            $this->addToAssertionCount(1);
+        foreach (['abc', '۱٬۵', '۱٬۲۰۰۰'] as $text) {
+            try {
+                $normalised = Money::normalize($text);
+                self::fail("'{$text}' is not an amount, yet it became {$normalised}");
+            } catch (\ValueError) {
+                $this->addToAssertionCount(1);
+            }
         }
     }
 
@@ -77,6 +79,21 @@ final class MoneyTest extends TestCase
         self::assertSame('0', Money::rials(0));
     }
 
+    public function testDollarsAreRoundedUpToACentAndNeverNothing(): void
+    {
+        self::assertSame('10.00', Money::dollars(1_000_000, 100_000), 'exact');
+        self::assertSame('10.01', Money::dollars(1_000_001, 100_000), 'a Toman more is a cent more');
+        self::assertSame('3.44', Money::dollars(1_000_000, 290_700), '3.4399…');
+        self::assertSame('0.01', Money::dollars(1, 290_700), 'never asked for nothing');
+    }
+
+    public function testADecimalKeptAsTextIsLatinDigitsAndAFractionAlone(): void
+    {
+        $decimals = ['0', '5', '3.00', '0.00012345', '007'];
+        $others = ['', '.5', '5.', '-1', '+1', '1e5', '1,000', ' 1', "1\n", '۱۲', '1.2.3'];
+        self::assertSame($decimals, array_values(array_filter([...$others, ...$decimals], Money::isDecimal(...))));
+    }
+
     public function testWhatIsLeftIsNeverBelowZero(): void
     {
         self::assertSame('120.50', Money::atLeastZero('120.5'));
@@ -97,6 +114,18 @@ final class MoneyTest extends TestCase
         self::assertSame('8399.00', Money::percentOf('119999', 7), '8,399.93 — the shop never pays a fraction');
         self::assertSame('0.00', Money::percentOf('9', 10));
         self::assertSame('120000.00', Money::percentOf('120000', 100));
+    }
+
+    /** The contract the panels' lib/money is held to as well: tests/Fixtures/amounts.json. */
+    public function testArithmeticIsWhatTheContractSharedWithThePanelsSays(): void
+    {
+        $contract = json_decode((string) file_get_contents(__DIR__ . '/../../Fixtures/amounts.json'), true, flags: JSON_THROW_ON_ERROR);
+        foreach (['add' => Money::add(...), 'subtract' => Money::subtract(...), 'times' => Money::times(...), 'percent' => Money::percentOf(...)] as $name => $sum) {
+            self::assertNotEmpty($contract[$name]);
+            foreach ($contract[$name] as [$amount, $by, $comes]) {
+                self::assertSame($comes, $sum($amount, $by), "{$name}: {$amount}, {$by}");
+            }
+        }
     }
 
     public function testAShareOfAPeriodsPriceIsWholeTomanRoundedUp(): void

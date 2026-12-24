@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, type QueryKey, type UseQueryOptions } from '@tanstack/react-query'
 import { ArrowRight, ChevronLeft } from 'lucide-react'
-import { ErrorState } from '@/components/error-state'
 import { Creating } from '@/components/form-footer'
 import { IconButton } from '@/components/icon-button'
 import { Modal, useHeld } from '@/components/modal'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useConfirmDiscard } from '@/lib/use-unsaved-guard'
@@ -138,16 +137,16 @@ export function PickerModal<Option extends Pickable, Q extends QueryKey>({ open,
         <Creating value>{form.render(picked)}</Creating>
       ) : (
         <div className="grid gap-2.5">
-          {failure.error ? (
-            <ErrorState what="لیست" error={failure.error} onRetry={() => void options.refetch()} retrying={failure.retrying} />
-          ) : options.data === undefined ? (
-            <>
-              <Skeleton className="h-28 w-full rounded-xl" />
-              <Skeleton className="h-28 w-full rounded-xl" />
-            </>
-          ) : (
-            options.data.map((option) => <PickerCard key={option.key} {...card(option)} description={option.description} notes={option.notes} onPick={() => setPicked(option)} />)
-          )}
+          {/* Options read before stay under a later read's failure. */}
+          <ReadFailure what="لیست" failure={failure} />
+          {options.data === undefined
+            ? !failure.error && (
+                <>
+                  <Skeleton className="h-28 w-full rounded-xl" />
+                  <Skeleton className="h-28 w-full rounded-xl" />
+                </>
+              )
+            : options.data.map((option) => <PickerCard key={option.key} {...card(option)} description={option.description} notes={option.notes} onPick={() => setPicked(option)} />)}
         </div>
       )}
     </Modal>

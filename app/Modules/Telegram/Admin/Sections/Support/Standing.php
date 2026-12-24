@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Support\Money;
@@ -17,13 +18,6 @@ final class Standing
 {
     /** What a shop whose selling is suspended takes no more of (the panel's SUSPENDED_SALES). */
     public const SUSPENDED_SALES = 'خرید، تمدید، حجم، زمان و کاربر اضافه، شارژ کیف پول و اکانت تست';
-
-    /** Why an agent's selling is suspended (SellingSuspension::words()). */
-    private const SUSPENSION = [
-        'expired' => 'تاریخ نمایندگی گذشته است',
-        'minimum' => 'خرید حجم ماه قبل به کف خرید ماهانه نرسید',
-        'manual' => 'فروشگاه اصلی فروش را متوقف کرده است',
-    ];
 
     /** Where an agent buys traffic (the agent panel's BUY_TRAFFIC). */
     public const BUY_TRAFFIC = 'خرید حجم: ربات اصلی، «نمایندگی» ← «خرید حجم»';
@@ -40,7 +34,7 @@ final class Standing
             return null;
         }
         $warn = (int) ($standing['warn_days'] ?? 0);
-        $expires = is_string($standing['expires_at'] ?? null) ? $standing['expires_at'] : null;
+        $expires = Json::text($standing, 'expires_at');
 
         return match (true) {
             is_array($standing['suspension'] ?? null) => 'suspended',
@@ -60,7 +54,7 @@ final class Standing
     {
         return match (self::concern($standing)) {
             'expiring' => true,
-            'suspended' => self::reason($standing ?? []) === 'expired',
+            'suspended' => self::reason($standing ?? []) === SellingSuspension::Expired,
             default => false,
         };
     }
@@ -82,11 +76,11 @@ final class Standing
         if ($concern === 'suspended') {
             $reason = self::reason($standing);
 
-            return '⛔️ <b>فروش ربات شما متوقف است: ' . Fmt::e(self::SUSPENSION[$reason] ?? $reason) . '.</b> ربات، پنل و سرویس‌های فعلی مشتری‌ها کار می‌کنند، ولی ' . self::SUSPENDED_SALES . ' تازه انجام نمی‌شود. '
+            return '⛔️ <b>فروش ربات شما متوقف است: ' . Fmt::e($reason->words()) . '.</b> ربات، پنل و سرویس‌های فعلی مشتری‌ها کار می‌کنند، ولی ' . self::SUSPENDED_SALES . ' تازه انجام نمی‌شود. '
                 . match ($reason) {
-                    'minimum' => 'با خرید حجم در ربات اصلی تا رسیدن خرید ' . Fmt::e($month['name']) . ' به کف (' . self::monthWords($standing) . ')، فروش خودکار باز می‌شود.',
-                    'expired' => $renew,
-                    default => 'فقط پشتیبانی فروشگاه اصلی آن را دوباره باز می‌کند.',
+                    SellingSuspension::Minimum => 'با خرید حجم در ربات اصلی تا رسیدن خرید ' . Fmt::e($month['name']) . ' به کف (' . self::monthWords($standing) . ')، فروش خودکار باز می‌شود.',
+                    SellingSuspension::Expired => $renew,
+                    SellingSuspension::Manual => 'فقط پشتیبانی فروشگاه اصلی آن را دوباره باز می‌کند.',
                 };
         }
         if ($concern === 'expiring') {
@@ -113,9 +107,7 @@ final class Standing
         $month = self::month($standing);
         $help = ' از «نمایندگان» به آن رسیدگی کنید.';
         if ($concern === 'suspended') {
-            $reason = self::reason($standing);
-
-            return '⛔️ <b>فروش ربات این نماینده متوقف است:</b> ' . Fmt::e(self::SUSPENSION[$reason] ?? $reason) . '. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند.' . $help;
+            return '⛔️ <b>فروش ربات این نماینده متوقف است:</b> ' . Fmt::e(self::reason($standing)->words()) . '. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند.' . $help;
         }
         if ($concern === 'expiring') {
             return '📅 <b>پایان نمایندگی این نماینده نزدیک است.</b> نمایندگی ' . Fmt::date((string) $standing['expires_at']) . ' به پایان می‌رسد؛ بعد از آن فروش رباتش متوقف می‌شود.' . $help;
@@ -135,7 +127,7 @@ final class Standing
         $smallest = is_int($shortage['smallest_plan'] ?? null) ? $shortage['smallest_plan'] : null;
         $lead = $balance > 0 && $smallest !== null
             ? 'حجم باقی‌مانده ربات (' . Fmt::bytes($balance) . ') برای کوچک‌ترین پلن فروشی (' . Fmt::bytes($smallest) . ') کافی نیست.'
-            : 'حجم ربات تمام شده است.';
+            : 'حجم ربات تمام شده است' . ($balance < 0 ? ' (' . Fmt::trafficBalance($balance) . ')' : '') . '.';
 
         return '🪫 <b>' . $lead . '</b> تا حجم تازه نرسد، ربات هیچ پلنی نمی‌فروشد و سرویسی را تمدید نمی‌کند.' . ($help === '' ? '' : ' ' . $help);
     }
@@ -148,7 +140,7 @@ final class Standing
      */
     public static function facts(array $standing): array
     {
-        $expires = is_string($standing['expires_at'] ?? null) ? $standing['expires_at'] : null;
+        $expires = Json::text($standing, 'expires_at');
         $month = self::month($standing);
 
         return [
@@ -156,7 +148,7 @@ final class Standing
             'خرید حجم ' . $month['name'] => is_numeric($standing['monthly_minimum'] ?? null)
                 ? self::monthWords($standing) . ($month['judged'] ? '' : ' (این ماه سنجیده نمی‌شود)')
                 : Fmt::money($month['purchased']) . ' · بدون کف ماهانه',
-            'فروش' => is_array($standing['suspension'] ?? null) ? 'متوقف: ' . Fmt::e(self::SUSPENSION[self::reason($standing)] ?? self::reason($standing)) : 'باز',
+            'فروش' => is_array($standing['suspension'] ?? null) ? 'متوقف: ' . Fmt::e(self::reason($standing)->words()) : 'باز',
         ];
     }
 
@@ -196,16 +188,18 @@ final class Standing
         return [
             'name' => is_string($month['name'] ?? null) ? $month['name'] : '',
             'purchased' => is_numeric($month['purchased'] ?? null) ? (string) $month['purchased'] : '0',
-            'ends_at' => is_string($month['ends_at'] ?? null) ? $month['ends_at'] : null,
+            'ends_at' => Json::text($month, 'ends_at'),
             'judged' => Json::on($month, 'judged'),
         ];
     }
 
-    /** @param array<string, mixed> $standing */
-    private static function reason(array $standing): string
+    /**
+     * Why the selling is suspended.
+     *
+     * @param array<string, mixed> $standing
+     */
+    private static function reason(array $standing): SellingSuspension
     {
-        $suspension = Json::part($standing, 'suspension');
-
-        return is_string($suspension['reason'] ?? null) ? $suspension['reason'] : 'manual';
+        return SellingSuspension::tryFrom(Json::text(Json::part($standing, 'suspension'), 'reason') ?? '') ?? SellingSuspension::Manual;
     }
 }

@@ -9,7 +9,6 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Subscriptions\Enums\TestRefusal;
 use App\Modules\Subscriptions\Exceptions\TestAccountRefusedException;
 use App\Modules\Subscriptions\Services\TestAccounts;
-use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Gates\PhoneAsk;
 use App\Modules\Telegram\Gates\PhoneMoment;
@@ -18,6 +17,8 @@ use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
@@ -30,10 +31,8 @@ use Psr\Log\LoggerInterface;
 /**
  * «🧪 اکانت تست»: home() — from the menu, /free or the `?start=usertest` link — lists the servers giving a free test now,
  * each with its traffic and term, and a button for each (`menu:test:{page}` past one page). `test:{server}` takes one
- * there (TestAccounts) and sends it
- * like a delivery, in place of the screen. Whatever the quota refuses is said in its own words, with «خرید اشتراک» under
- * it where buying is the way on, and a refused tap redraws the screen as it is now. A panel that fails is logged and
- * said in a word; a test Telegram would not take still counts, and a word with a button to its screen says so.
+ * there (TestAccounts) and sends it like a delivery, in place of the screen. Whatever the quota refuses is said in its
+ * own words, with «خرید اشتراک» under it where buying is the way on, and a refused tap redraws the screen as it is now.
  */
 final class TestAccountHandler implements Handler
 {
@@ -59,6 +58,7 @@ final class TestAccountHandler implements Handler
         private readonly BotTexts $texts,
         private readonly LoggerInterface $logger,
         private readonly PhoneAsk $phone,
+        private readonly OwedMessages $owed,
     ) {}
 
     public function handle(Context $ctx): void
@@ -117,7 +117,8 @@ final class TestAccountHandler implements Handler
      * configs or its username and password, or the card and them) in place of the screen, with a button to its own screen.
      * A refusal — the quota, or a server that gives no test now (an old screen's, a forged one) — redraws the screen
      * as home() judges it now. A panel's failure is logged, and nothing of the quota is spent; a test made that
-     * Telegram would not take still counts, and the customer gets a word with the same button. A customer the shop asks
+     * Telegram would not take still counts, and the customer gets a word with the same button, or the test itself once
+     * Telegram takes it (OwedMessages). A customer the shop asks
      * their number before a test is asked it instead (PhoneAsk::before()), and nothing is made.
      */
     private function take(Context $ctx, int $serverId): void
@@ -139,14 +140,16 @@ final class TestAccountHandler implements Handler
             return;
         }
 
+        $ctx->done();
         $ctx->delete();
         $open = $this->buttons->serviceOnly($subscription->id);
-        try {
-            $this->card->deliver($ctx->chatId(), $subscription, BotText::TestDelivered, ['reply_markup' => $open]);
-        } catch (TelegramApiException $e) {
-            $this->logger->warning('Made test account {id} but could not send it: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
-            $ctx->reply($this->texts->get(BotText::TestUnsent), ['reply_markup' => $open]);
-        }
+        $this->owed->tell(
+            $ctx,
+            OwedMessage::test($subscription),
+            fn(): array => $this->card->deliver($ctx->chatId(), $subscription, BotText::TestDelivered, ['reply_markup' => $open]),
+            $this->texts->get(BotText::TestUnsent),
+            ['reply_markup' => $open],
+        );
     }
 
     /** Why no test now, with «خرید اشتراک» under it where buying is the way on. */

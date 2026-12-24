@@ -20,45 +20,58 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   suspended) it says so; services and the wallet stay open.
 - **Buying** — the plans the shop can deliver now, by category, narrowed by term or location; each plan's card wears
   its label («پرفروش‌ترین», «پیشنهاد ما», «VIP», [Plans](Plans.md#a-plan)) and the customer's own price, a sale's before
-  it struck through. The checkout takes the location, the service's name where the shop lets buyers choose one, a
-  discount code and the way to pay. A service the customer builds ([Custom services](Custom-Services.md)) and a free
-  test account ([Test accounts](Test-Accounts.md)) are beside the plans.
+  it struck through; a plan that brings a gift says «هدیه همراه خرید», and its page and its checkout list the gifts, to
+  pick one where the shop lets the customer ([Gifts with a purchase](Purchase-Gifts.md)). The checkout takes the
+  location, the service's name where the shop lets buyers choose one, a discount code and the way to pay. A service the
+  customer builds ([Custom services](Custom-Services.md)) and a free test account ([Test accounts](Test-Accounts.md))
+  are beside the plans.
 - **Paying** — the shop's own ways, as in the bot: the wallet, card-to-card — the card and the amount to copy (the
   amount in Rial), then a photo of the receipt sent from the phone — or one of the shop's online gateways, whose page
-  opens in Telegram and whose outcome the app follows by itself ([Payment methods](Payment-Methods.md)) — for a gateway
-  the shop could not ask, BitPay.ir with no return from its page, it says so, even once the page timed out, never that
-  no payment was made, and sends a customer who paid to support; its «پرداخت دوباره» stays, with a line that it is only
-  for someone who has not paid. So does a waiting payment whose page the shop no longer shows — opened in the other
-  mode, or under a merchant code or key changed since —, beside «بررسی پرداخت». The mini app adds no way to pay, and
-  offers each customer the methods the bot would ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
-  While an unpaid order would expire within a day, its pay screen says until when — «مهلت پرداخت: تا ساعت ۱۴:۳۰», «فردا»
-  before the hour for tomorrow; a receipt for an order that expired, or from a customer on the method's block list, is
-  refused in the same words as on the website. Ordering again («پرداخت دوباره») opens the checkout with the order's
-  discount code, checked again there. A payment held for support says so in the payment's own words, on the pay screen
-  and the invoice — one its gateway gives the money back for says that, in place of «دوباره پرداخت نکنید».
-- **Services** — each service's page: its usage, end and devices, its subscription link to copy and the shop's QR card
-  (enlarged with a tap, kept with a long press on a phone, or downloaded on a computer), and «اتصال سریع», which adds
-  the link with one tap to each app whose guide in «آموزش» has an import address — v2rayNG, Happ, Hiddify and Streisand
-  by default, those of the customer's device first ([Tutorials](Tutorials.md#quick-connect-addresses)) —; Telegram opens
-  only web addresses, so the tap goes through a small page of the shop's that hands the link to the app at a tap on its
-  button, and says to install the app and tap again when it did not open. All of it while the service has a link: on a
-  server that delivers configs ([what customers get](Servers.md#what-customers-get)), «کانفیگ‌ها» lists each config
-  under its name and protocol, a tap copies it, its QR card shown beside it at a tap — kept while the page is open, and
-  downloadable on a computer —, and «کپی همه» copies them all; «اتصال سریع» is for the link alone. Configs not read yet
-  say they are not available now. On a server that hands over a username and password, «نام کاربری و رمز» shows each
-  with a tap to copy, and a word to sign in with them in the connection app and give them to nobody; not read yet:
-  «نام کاربری و رمز این سرویس الان در دسترس نیست؛ کمی بعد «به‌روزرسانی از سرور» را بزنید.». The pay outcome and a free
-  test just taken show the configs, or the username and password, too, when the service delivered has them. Then
-  renewing — early too, within the shop's renewal window; on a server that sells packages, the plan's package bought
-  again ([Services](Services.md#a-service-on-a-server-that-sells-packages)) —, extra traffic, time and devices (the row
-  naming only what the service may buy: «خرید زمان اضافه»),
-  «تمدید خودکار» (while on, always to turn off), a new link («تغییر رمز» where the server hands over a username and
-  password alone), the customer's own name for the service
-  ([Services](Services.md#a-customers-own-name-for-a-service)), handing it to another customer, a ticket about it, and
-  adding a service by its link ([Services added by their link](Service-Claims.md)).
-- **Wallet** — the balance, a top-up, the history of the wallet and of the orders — each order's invoice, which
-  «ذخیره تصویر» draws as a picture to keep —, gift codes, and sending money to another customer
-  ([Bot settings](Bot-Settings.md#wallet-transfers)).
+  opens in Telegram and whose outcome the app follows by itself ([Payment methods](Payment-Methods.md)). The mini app adds
+  no way to pay, and offers each customer the methods the bot would
+  ([who may use a method](Payment-Methods.md#who-may-use-a-method)).
+  - While an unpaid order would expire within a day, its pay screen says until when: «مهلت پرداخت: تا ساعت ۱۴:۳۰».
+  - «پرداخت دوباره» opens the checkout again with the order's discount code, checked again there.
+  - Where the shop could not learn from the gateway whether the customer paid (BitPay.ir with no return from its page, or a
+    page opened under a merchant code or key changed since), the app never says that no payment was made: it sends a
+    customer who paid to support, and offers «پرداخت دوباره» only to someone who has not.
+  - A payment held for support says so, on the pay screen and the invoice.
+- **Services** — each service's page: its usage, end and devices, and what its server hands over
+  ([what customers get](Servers.md#what-customers-get)):
+  - **the link**, to copy, with the shop's QR card (enlarged with a tap, kept with a long press on a phone, or downloaded on
+    a computer), and «اتصال سریع», which adds it with one tap to each app whose guide in «آموزش» has an import address —
+    v2rayNG, Happ, Hiddify and Streisand by default, those of the customer's device first
+    ([Tutorials](Tutorials.md#quick-connect-addresses)). Telegram opens only web addresses, so the tap goes through a small
+    page of the shop's, whose button opens the app;
+  - **«کانفیگ‌ها»**: each config under its name and protocol, a tap copies it, another shows its QR card, and «کپی همه»
+    copies them all;
+  - **«کانفیگ‌های داخل لینک»**, where [the server's switch](Servers.md#the-configs-inside-the-link) is on: closed until
+    «نمایش کانفیگ‌ها» is pressed, which reads them from the panel. «تغییر لینک» closes the list, the old configs gone with the
+    old link;
+  - **«نام کاربری و رمز»**, each with a tap to copy.
+
+  What was not read yet says it is not available now, and to press «به‌روزرسانی از سرور» a little later.
+- **What a customer does with a service** — on the same page:
+  - **renews it**, within the shop's renewal window, on its own plan or on
+    [another](Services.md#renewing-on-another-plan), its own marked «پلن فعلی». A renewal that replaces one bought whose
+    period has not begun says so in a warning, and the pay tap asks once more («… ادامه می‌دهید؟»)
+    ([renewals](Services.md#renewals)). What renewing early brings is said on the page, and «هدیه همراه تمدید» lists a
+    renewal's gifts. A renewal paid but not made, another having come first, says its money is in the wallet;
+  - **buys extra traffic, time or devices** — the row names only what the service may buy («خرید زمان اضافه») —, and
+    switches «تمدید خودکار»;
+  - **changes its link** («تغییر رمز» where the server hands over a username and password alone), gives it
+    [a name of their own](Services.md#a-customers-own-name-for-a-service), hands it to another customer, or opens a ticket
+    about it.
+
+  A service made by hand on a panel is added [by its link](Service-Claims.md).
+- **«پرداخت به ازای مصرف»** — a plan the wallet pays by the GB ([Pay as you go](Pay-As-You-Go.md)) has a chip of its own
+  among the terms, «مصرفی», and its price per GB on its card; its page says how it is paid, and before the purchase whether
+  the wallet keeps it from being bought (a debt, another such service off) or would have it made switched off. Its
+  service's page shows «مصرف تا الان» and «هزینه تا الان» in place of the rings, its state, about how much more the wallet
+  pays for, the least top-up that switches it back on, and «حذف سرویس», which asks the customer to confirm it is them.
+- **Wallet** — the balance, a top-up, the history of the wallet and of the orders — each order's invoice, with the
+  gifts it brought and what became of each, which «ذخیره تصویر» draws as a picture to keep —, gift codes, and sending
+  money to another customer ([Bot settings](Bot-Settings.md#wallet-transfers)).
 - **The club** («باشگاه مشتریان») — the loyalty tier and how far the next one is, cashback, the lucky wheel (the shop
   draws where it stops; the app only turns it there), the nightly draw — the time left, the customer's own entries, the
   last winners —, and the invite link, copied or sent to a chat through Telegram's share sheet
@@ -84,6 +97,25 @@ Each part shows only while the shop offers it, as the bot's buttons do.
   another country's is told so and offered «ثبت شماره ایرانی» — Telegram can only send their Telegram account's number,
   which the bot takes only if it is Iranian, so the app sends them to support otherwise. The bot's admins and a
   customer you excused from the number see none of it.
+
+**Prices** read as the shop's «نمایش قیمت» sets for «مینی‌اپ و وب‌سایت» ([Bot settings](Bot-Settings.md#prices)) —
+everywhere but a sum to pay to the digit: the card-to-card amount and a gateway's sum and fee are full Toman. The
+notices under the bell keep the words the bot sent, in the display of the bot's messages. An amount typed — a top-up,
+money sent — is read in the unit the app shows ([what customers type](Bot-Settings.md#what-customers-type)), and its
+confirmation says the full Toman beside it while that display is not full Toman; what the app sends the shop is whole
+Toman.
+
+**A way to pay asked in another currency** — NOWPayments, in dollars ([Payment
+methods](Payment-Methods.md#a-method-that-asks-in-another-currency)) — shows what it asks at the end of its row on the
+checkout, «5.00 USD»: a price written exactly in its currency as it is, after the discounts, the rest converted. Where
+the sum is not known yet — a top-up before its amount is typed, an amount of an extra typed under a discount or of
+devices — the row says
+only in what («… به دلار آمریکا»), and the pay screen says the sum («مبلغ در درگاه: 5.00 USD»). An order's invoice
+gives it beside the Toman paid, «مبلغ پرداخت: ۵۰۰٬۰۰۰ تومان (3.00 USD)». **While a currency's rate is not usable**
+([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)), its plans are not in «خرید», a plan opened from
+before says «این پلن الان فروخته نمی‌شود» with why, a renewal on such a plan says why in place of its checkout, the
+extras and the builder in it say they are not offered now, and a way to pay in it without a rate of its own is not on
+the checkout — all in the bot's words.
 
 ## How it signs customers in
 
@@ -155,6 +187,8 @@ Telegram draws it — before you switch it on, too: it works while the app is of
   as it opens in their Telegram.
 - **Only to look** — nothing done in the preview goes through: no order, payment, ticket, spin or change of any kind,
   not even a notice marked read. The customer is told nothing, and the preview is not one of their devices.
+- **The configs inside a link** show as the customer last opened them: the preview asks no panel and spends none of
+  their reads. A customer who never opened them shows a line saying the preview shows only configs already read.
 - **30 minutes** — each preview lasts 30 minutes, and the card says until when. Then a cover over the phone says it
   ended, with **«باز کردن دوباره»**, which opens a new one; the same button on the card does it at any time.
 - **«تم تلگرام»** — Telegram's own light or dark theme (the panel's to start with), and **«اندازه گوشی»** — a small

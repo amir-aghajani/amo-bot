@@ -1,5 +1,5 @@
 import { under, underItem } from '@/lib/custom-panel/paths'
-import type { PackagesMap, Recipe, RecipeFlag, RecipeValue, Scalar } from '@/lib/custom-panel/recipe'
+import { isObject, isScalar, type PackagesMap, type Recipe, type RecipeFlag, type RecipeValue, type Scalar } from '@/lib/custom-panel/recipe'
 
 /*
  * The places of a panel's answers a recipe reads, in the owner's words: a user's fields (from get's answer, each item
@@ -63,6 +63,17 @@ export const VALUE_FIELDS: Record<ValueField, { label: string; units: Unit[]; re
 
 export const VALUE_FIELD_ORDER: ValueField[] = ['used', 'upload', 'download', 'limit', 'expire', 'on_hold', 'online', 'ip_limit']
 
+/** A user's other fields in the owner's words. */
+export const USER_LABELS = {
+  name: 'نام کاربر',
+  id: 'شناسه کاربر',
+  second_id: 'شناسه دوم',
+  enabled: 'روشن بودن',
+  ended: 'تمام شده',
+  link: 'لینک اشتراک',
+  configs: 'کانفیگ‌ها',
+} as const
+
 /** A package's value in the «خواندن پکیج‌ها» answer (PackagesMap). */
 export type PackageField = 'key' | 'title' | 'traffic' | 'days' | 'devices' | 'price'
 
@@ -123,14 +134,6 @@ function isList(value: unknown): value is unknown[] {
   return Array.isArray(value)
 }
 
-function isRecord(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isScalarValue(value: unknown): value is Scalar {
-  return value === null || ['string', 'number', 'boolean'].includes(typeof value)
-}
-
 /** A count as a panel writes one: a number, or digits. */
 function countLike(value: unknown): boolean {
   return typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))
@@ -141,25 +144,29 @@ function linesLike(value: unknown): boolean {
   return typeof value === 'string' || (isList(value) && value.every((item) => typeof item === 'string'))
 }
 
-/** The places of a user a credential reads, by their words. */
+/** A credential's place in the owner's words, under its group's. */
 const credentialLabel = (part: 'username' | 'password') => `نام کاربری و رمز › ${CREDENTIAL_LABELS[part]}`
 
 /** The user's own fields, for a node at `path` (relative to the user) holding `value`. */
 function userChoices(path: string, value: unknown): Choice[] {
   const choices: Choice[] = []
   if (path === '') return choices
-  if (!isRecord(value) && !isList(value)) {
-    choices.push({ target: { kind: 'name' }, label: 'نام کاربر', path }, { target: { kind: 'id' }, label: 'شناسه کاربر', path }, { target: { kind: 'second_id' }, label: 'شناسه دوم', path })
+  if (!isObject(value) && !isList(value)) {
+    choices.push(
+      { target: { kind: 'name' }, label: USER_LABELS.name, path },
+      { target: { kind: 'id' }, label: USER_LABELS.id, path },
+      { target: { kind: 'second_id' }, label: USER_LABELS.second_id, path },
+    )
     for (const field of VALUE_FIELD_ORDER) choices.push({ target: { kind: 'value', field }, label: VALUE_FIELDS[field].label, path })
     choices.push(
-      { target: { kind: 'enabled' }, label: 'روشن بودن', path },
-      { target: { kind: 'ended' }, label: 'تمام شده', path },
-      { target: { kind: 'link' }, label: 'لینک اشتراک', path },
+      { target: { kind: 'enabled' }, label: USER_LABELS.enabled, path },
+      { target: { kind: 'ended' }, label: USER_LABELS.ended, path },
+      { target: { kind: 'link' }, label: USER_LABELS.link, path },
       { target: { kind: 'credentials', part: 'username' }, label: credentialLabel('username'), path },
       { target: { kind: 'credentials', part: 'password' }, label: credentialLabel('password'), path },
     )
   }
-  if (linesLike(value)) choices.push({ target: { kind: 'configs' }, label: 'کانفیگ‌ها', path })
+  if (linesLike(value)) choices.push({ target: { kind: 'configs' }, label: USER_LABELS.configs, path })
   return choices
 }
 
@@ -170,7 +177,7 @@ function userPath(recipe: Recipe, path: string): string | null {
 
 /** A package's own values, for a scalar node at `path` (relative to the package). */
 function packageChoices(path: string, value: unknown): Choice[] {
-  if (path === '' || isRecord(value) || isList(value)) return []
+  if (path === '' || isObject(value) || isList(value)) return []
   return PACKAGE_FIELD_ORDER.map((field) => ({ target: { kind: 'package', field }, label: PACKAGE_FIELDS[field], path }))
 }
 
@@ -185,8 +192,8 @@ export function choicesFor(recipe: Recipe, kind: AnswerKind, path: string | null
   switch (kind) {
     case 'get': {
       const choices: Choice[] = []
-      if (isRecord(value)) choices.push({ target: { kind: 'root', many: false }, label: 'خود کاربر اینجاست', path })
-      if (isList(value) && value.some(isRecord)) choices.push({ target: { kind: 'root', many: true }, label: 'لیست کاربرها؛ کاربر با نامش پیدا می‌شود', path })
+      if (isObject(value)) choices.push({ target: { kind: 'root', many: false }, label: 'خود کاربر اینجاست', path })
+      if (isList(value) && value.some(isObject)) choices.push({ target: { kind: 'root', many: true }, label: 'لیست کاربرها؛ کاربر با نامش پیدا می‌شود', path })
       const inUser = userPath(recipe, path)
       // A search's count stands beside its list of users, never in one.
       if (recipe.user.many && inUser === null && countLike(value)) choices.push({ target: { kind: 'user_total' }, label: 'تعداد کل در جواب', path })
@@ -207,7 +214,7 @@ export function choicesFor(recipe: Recipe, kind: AnswerKind, path: string | null
       return inItem === null ? choices : [...choices, ...packageChoices(inItem, value)]
     }
     case 'balance':
-      return isScalarValue(value) && path !== ''
+      return isScalar(value) && path !== ''
         ? [
             { target: { kind: 'balance_available' }, label: 'اعتبار مانده', path },
             { target: { kind: 'balance_blocked' }, label: 'مسدود بودن', path },
@@ -223,14 +230,14 @@ function userFieldsAt(recipe: Recipe, path: string): string[] {
   if (path === '') return []
   const user = recipe.user
   const labels: string[] = []
-  if (user.name === path) labels.push('نام کاربر')
-  if (user.id === path) labels.push('شناسه کاربر')
-  if (user.second_id === path) labels.push('شناسه دوم')
+  if (user.name === path) labels.push(USER_LABELS.name)
+  if (user.id === path) labels.push(USER_LABELS.id)
+  if (user.second_id === path) labels.push(USER_LABELS.second_id)
   for (const field of VALUE_FIELD_ORDER) if (user[field]?.path === path) labels.push(VALUE_FIELDS[field].label)
-  if (user.enabled.path === path) labels.push('روشن بودن')
-  if (user.ended?.path === path) labels.push('تمام شده')
-  if (user.link?.path === path) labels.push('لینک اشتراک')
-  if (user.configs?.path === path) labels.push('کانفیگ‌ها')
+  if (user.enabled.path === path) labels.push(USER_LABELS.enabled)
+  if (user.ended?.path === path) labels.push(USER_LABELS.ended)
+  if (user.link?.path === path) labels.push(USER_LABELS.link)
+  if (user.configs?.path === path) labels.push(USER_LABELS.configs)
   if (user.credentials?.username === path) labels.push(CREDENTIAL_LABELS.username)
   if (user.credentials?.password === path) labels.push(CREDENTIAL_LABELS.password)
   return labels
@@ -281,7 +288,7 @@ export function mappedAt(recipe: Recipe, kind: AnswerKind, path: string | null):
 /** A flag pointed at a node: its values as they were, or the node's value as the one meaning yes while none is said. */
 function flagAt(flag: RecipeFlag | undefined, path: string, value: unknown): RecipeFlag {
   const values = flag?.values ?? []
-  return { path, values: values.length > 0 || !isScalarValue(value) ? values : [value] }
+  return { path, values: values.length > 0 || !isScalar(value) ? values : [value] }
 }
 
 /**
@@ -306,7 +313,7 @@ export function applyChoice(recipe: Recipe, choice: Choice, value: unknown): Rec
       return { ...recipe, user: { ...user, [target.field]: kept ? { ...kept, path } : newValue(target.field, path) } }
     }
     case 'enabled': {
-      const on: Scalar[] = user.enabled.on.length > 0 || !isScalarValue(value) ? user.enabled.on : [value]
+      const on: Scalar[] = user.enabled.on.length > 0 || !isScalar(value) ? user.enabled.on : [value]
       return { ...recipe, user: { ...user, enabled: { path, on } } }
     }
     case 'ended':

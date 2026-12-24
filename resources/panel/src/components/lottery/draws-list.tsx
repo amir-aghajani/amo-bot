@@ -1,7 +1,8 @@
 import { Dices } from 'lucide-react'
 import { Link } from 'react-router'
 import { EmptyState } from '@/components/empty-state'
-import { ListView } from '@/components/list-view'
+import { ListView, PhoneFacts } from '@/components/list-view'
+import { StatusBadge } from '@/components/status-badge'
 import { searchLink, TextLink } from '@/components/text-link'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { UserLabel, userPage } from '@/components/user-identity'
@@ -9,9 +10,13 @@ import { api } from '@/lib/api'
 import type { LotteryDrawRow, LotteryDrawsResponse } from '@/lib/api-types'
 import { formatDay, formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { PRIZE_STATE } from '@/lib/statuses'
 import { usePagedList } from '@/lib/use-paged-list'
 
-/** A draw's winners, each linked to their page (and to the service the prize went to), or why there are none. */
+/**
+ * A draw's winners, each linked to their page (and to the service the prize went to) — one whose prize was not given, or may
+ * not have been, said so with what is known of it —, or why there are none.
+ */
 function Winners({ draw }: { draw: LotteryDrawRow }) {
   if (draw.winners.length === 0) {
     return <span className="text-muted-foreground">{draw.entries === 0 ? 'بدون شرکت‌کننده' : 'جایزه به کسی داده نشد'}</span>
@@ -28,6 +33,12 @@ function Winners({ draw }: { draw: LotteryDrawRow }) {
             <TextLink to={searchLink('/subscriptions', winner.subscription_id)} className="text-footnote">
               سرویس
             </TextLink>
+          )}
+          {winner.state !== 'given' && (
+            <>
+              <StatusBadge status={PRIZE_STATE[winner.state]} />
+              {winner.outcome && <span className="w-full max-w-xs text-footnote text-muted-foreground">{winner.outcome}</span>}
+            </>
           )}
         </li>
       ))}
@@ -63,7 +74,10 @@ export function DrawsList() {
         <TableBody>
           {list.rows.map((draw) => (
             <TableRow key={draw.id}>
-              <TableCell className="tabular">{formatDay(draw.day, { year: 'numeric', month: 'long', day: 'numeric' })}</TableCell>
+              <TableCell className="tabular">
+                {formatDay(draw.day, { year: 'numeric', month: 'long', day: 'numeric' })}
+                <PhoneFacts>{draw.prize.words}</PhoneFacts>
+              </TableCell>
               <TableCell className="tabular">{formatNumber(draw.entries)}</TableCell>
               <TableCell className="hidden md:table-cell">{draw.prize.words}</TableCell>
               <TableCell className="whitespace-normal">

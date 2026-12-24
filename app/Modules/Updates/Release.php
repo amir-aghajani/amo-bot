@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Updates;
 
 use App\Core\Application;
+use App\Support\Markdown;
 
 /**
  * A release as GitHub lists it: version (from the tag), publish date, notes and attached files. Only informational —
@@ -16,15 +17,22 @@ final class Release
     public const MANIFEST = 'release.json';
     public const SIGNATURE = 'release.json.sig';
 
-    /** The most of its notes kept. */
-    private const NOTES_MAX = 20000;
+    /**
+     * The most of its notes kept, and shown in the panel (the bot shows fewer: UpdateScreen): all GitHub takes in a
+     * release's notes.
+     */
+    public const NOTES_MAX = 125_000;
 
-    /** @param list<string> $files The files attached to it, by name */
+    /**
+     * @param list<string> $files The files attached to it, by name
+     * @param bool $notesCut Whether `$notes` are only the start of its notes: the rest is on its page (url())
+     */
     public function __construct(
         public readonly string $version,
         public readonly ?string $publishedAt,
         public readonly string $notes,
         public readonly array $files,
+        public readonly bool $notesCut = false,
     ) {}
 
     /**
@@ -35,7 +43,7 @@ final class Release
     public static function fromApi(array $answer): ?self
     {
         $tag = is_string($answer['tag_name'] ?? null) ? $answer['tag_name'] : '';
-        if (($answer['draft'] ?? false) !== false || ($answer['prerelease'] ?? false) !== false || preg_match('/^v?(\d+\.\d+\.\d+)$/', $tag, $version) !== 1) {
+        if (($answer['draft'] ?? false) !== false || ($answer['prerelease'] ?? false) !== false || preg_match('/^v?(\d+\.\d+\.\d+)$/D', $tag, $version) !== 1) {
             return null;
         }
 
@@ -45,19 +53,20 @@ final class Release
                 $files[] = $asset['name'];
             }
         }
-        $notes = is_string($answer['body'] ?? null) ? str_replace("\r\n", "\n", $answer['body']) : '';
+        $notes = is_string($answer['body'] ?? null) ? trim(str_replace("\r\n", "\n", $answer['body'])) : '';
+        $shown = Markdown::start($notes, self::NOTES_MAX);
 
-        return new self($version[1], self::moment($answer['published_at'] ?? null), mb_substr(trim($notes), 0, self::NOTES_MAX), $files);
+        return new self($version[1], self::moment($answer['published_at'] ?? null), $shown, $files, $shown !== $notes);
     }
 
     /**
      * The release as kept between reads.
      *
-     * @return array{version: string, published_at: string|null, notes: string, files: list<string>}
+     * @return array{version: string, published_at: string|null, notes: string, notes_cut: bool, files: list<string>}
      */
     public function kept(): array
     {
-        return ['version' => $this->version, 'published_at' => $this->publishedAt, 'notes' => $this->notes, 'files' => $this->files];
+        return ['version' => $this->version, 'published_at' => $this->publishedAt, 'notes' => $this->notes, 'notes_cut' => $this->notesCut, 'files' => $this->files];
     }
 
     /** The release kept() made; null for anything else. */
@@ -67,7 +76,7 @@ final class Release
             return null;
         }
 
-        return new self($kept['version'], self::moment($kept['published_at'] ?? null), $kept['notes'], array_values(array_filter($kept['files'], is_string(...))));
+        return new self($kept['version'], self::moment($kept['published_at'] ?? null), $kept['notes'], array_values(array_filter($kept['files'], is_string(...))), ($kept['notes_cut'] ?? false) === true);
     }
 
     /** Whether it is newer than the version the shop runs. */
@@ -94,10 +103,10 @@ final class Release
         return 'https://github.com/' . Releases::REPOSITORY . "/releases/tag/v{$this->version}";
     }
 
-    /** @return array{version: string, published_at: string|null, notes: string, url: string} As the update screen shows it */
+    /** @return array{version: string, published_at: string|null, notes: string, notes_cut: bool, url: string} As the update screen shows it */
     public function present(): array
     {
-        return ['version' => $this->version, 'published_at' => $this->publishedAt, 'notes' => $this->notes, 'url' => $this->url()];
+        return ['version' => $this->version, 'published_at' => $this->publishedAt, 'notes' => $this->notes, 'notes_cut' => $this->notesCut, 'url' => $this->url()];
     }
 
     /** A moment as the API says one (ISO 8601, UTC); null for anything that is none. */

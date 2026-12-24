@@ -13,18 +13,17 @@ use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The Remnawave transport: an API token as the bearer of every call, what an HTTPS reverse proxy would add on a plain
@@ -35,6 +34,8 @@ use Tests\Support\FakePanel;
  */
 final class RemnawaveClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://rw.test';
 
     /** A made-up API token shaped as Remnawave mints one: an HS256 JWT whose claims say `role: API`. */
@@ -189,7 +190,7 @@ final class RemnawaveClientTest extends TestCase
             'reset, on the panel\'s own port' => ['http://10.0.0.5:3000', 'cURL error 56: Recv failure: Connection reset by peer (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for http://10.0.0.5:3000/api/users', ConnectionFailure::Other, true],
             'TLS to its plain port' => ['https://panel.example.com:3000', 'cURL error 35: OpenSSL/3.0.13: error:0A00010B:SSL routines::wrong version number (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://panel.example.com:3000/api/users', ConnectionFailure::Tls, false],
         ] as $case => [$address, $message, $failureKind, $mayBeDone]) {
-            $this->panel->refuse(new ConnectException($message, new Request('GET', 'x')));
+            $this->panel->refuse(PanelFailures::curl($message));
             $client = new RemnawaveClient(new PanelHttp($this->panel->client(), $this->logger()), new PanelConnection($address), new PanelCredentials(AuthMode::Token, token: self::TOKEN));
             $failure = self::failure(fn() => $client->post('/api/users', ['username' => 'amir_1']));
 
@@ -208,10 +209,10 @@ final class RemnawaveClientTest extends TestCase
         foreach ([
             'cURL error 6: Could not resolve host: rw.test' => ConnectionFailure::Dns,
             'cURL error 7: Failed to connect to rw.test port 443 after 3 ms: Connection refused' => ConnectionFailure::Refused,
-            'cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received' => ConnectionFailure::Timeout,
+            PanelFailures::TIMEOUT => ConnectionFailure::Timeout,
             'cURL error 97: Can\'t complete SOCKS5 connection to rw.test. (4)' => ConnectionFailure::Proxy,
         ] as $message => $failureKind) {
-            $this->panel->refuse(new ConnectException($message, new Request('GET', 'x')));
+            $this->panel->refuse(PanelFailures::curl($message));
             $failure = self::failure(fn() => $this->client()->get('/api/users'));
 
             self::assertInstanceOf(ConnectionException::class, $failure, $message);
@@ -226,7 +227,7 @@ final class RemnawaveClientTest extends TestCase
     public function testATlsFailureOnTheUsualHttpsPortIsTheCertificatesAlone(): void
     {
         // A certificate refused on a port of its own is a real proxy's too: only a failed handshake is the plain port's.
-        $this->panel->refuse(new ConnectException('cURL error 60: SSL certificate problem: certificate has expired (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://rw.test:8443/api/users', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 60: SSL certificate problem: certificate has expired (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for https://rw.test:8443/api/users'));
         $client = new RemnawaveClient(new PanelHttp($this->panel->client(), $this->logger()), new PanelConnection('https://rw.test:8443'), new PanelCredentials(AuthMode::Token, token: self::TOKEN));
         $failure = self::failure(fn() => $client->get('/api/users'));
         self::assertInstanceOf(ConnectionException::class, $failure);
@@ -234,7 +235,7 @@ final class RemnawaveClientTest extends TestCase
 
         foreach (['https://rw.test', 'https://rw.test:443', 'https://rw.test/rw'] as $address) {
             foreach (['cURL error 60: SSL certificate problem: self-signed certificate', 'cURL error 35: OpenSSL/3.0.13: error:0A000410:SSL routines::sslv3 alert handshake failure'] as $message) {
-                $this->panel->refuse(new ConnectException("{$message} (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}/api/users", new Request('GET', 'x')));
+                $this->panel->refuse(PanelFailures::curl("{$message} (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}/api/users"));
                 $client = new RemnawaveClient(new PanelHttp($this->panel->client(), $this->logger()), new PanelConnection($address), new PanelCredentials(AuthMode::Token, token: self::TOKEN));
                 $failure = self::failure(fn() => $client->get('/api/users'));
 
@@ -502,10 +503,10 @@ final class RemnawaveClientTest extends TestCase
             new Response(502, ['Content-Type' => 'text/html'], '<html><body>Bad Gateway</body></html>'),
             new Response(200, ['Content-Type' => 'text/html'], '<html><body>Remnawave</body></html>'),
             new Response(302, ['Location' => 'https://rw.test/auth/login']),
-            new ConnectException('cURL error 52: Empty reply from server for https://rw.test/api/users', new Request('PATCH', 'x')),
+            PanelFailures::curl('cURL error 52: Empty reply from server for https://rw.test/api/users'),
         ];
         foreach ($answers as $answer) {
-            $answer instanceof Response ? $this->panel->raw($answer) : $this->panel->refuse($answer);
+            PanelFailures::queue($this->panel, $answer);
             $failure = self::failure(fn() => $this->client(self::GATE)->patch('/api/users', ['id' => 7, 'status' => 'DISABLED']));
 
             $said = ProviderErrorPresenter::explain($failure);
@@ -629,6 +630,19 @@ final class RemnawaveClientTest extends TestCase
         }
     }
 
+    /** The panel's own answer cut short on its way: never quoted (a user's credentials are in it), and a write may be done. */
+    public function testJsonCutShortIsNotQuotedAndAWriteMayBeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"username": "amir_1", "secret": "Tr0jan-Pa'));
+            $failure = self::failure(fn() => $method === 'GET' ? $this->client()->get('/api/users') : $this->client()->post('/api/users', ['username' => 'amir_1']));
+
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+            self::assertStringNotContainsString('Tr0jan', $failure->getMessage() . $failure->excerpt, $method);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
+        }
+    }
+
     private function client(?string $gate = null): RemnawaveClient
     {
         return new RemnawaveClient(new PanelHttp($this->panel->client(), $this->logger()), new PanelConnection(self::BASE), new PanelCredentials(AuthMode::Token, token: self::TOKEN), $gate);
@@ -672,17 +686,5 @@ final class RemnawaveClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json; charset=utf-8'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

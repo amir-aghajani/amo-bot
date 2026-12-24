@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CircleCheckBig, FlaskConical, Hourglass, MapPin, ServerOff } from 'lucide-react'
 import { useNavigate } from 'react-router'
+import { judged } from '@/apps/app/lib/attempt'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
+import { problemOf, store } from '@/apps/app/lib/store'
 import { Choices } from '@/apps/app/parts/checkout/choice'
 import { Outcome } from '@/apps/app/screens/pay/parts/outcome'
 import { HandedOver } from '@/apps/app/screens/services/parts/configs'
@@ -11,7 +12,7 @@ import { result } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
 import { Fact, Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Refusal } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreSubscription, StoreTestAccountResponse } from '@/lib/api-types'
@@ -48,8 +49,9 @@ export default function TestAccountScreen() {
     },
     onError: (error) => {
       result('error')
-      // The quota refused, or that server gives none now: the offers say what is left.
-      if (fieldProblem(error, 'status') !== undefined || fieldProblem(error, 'server_id') !== undefined) void offers.refetch()
+      // The quota refused, that server gives none now, or no answer came and it may have been made: the offers say what is left.
+      void offers.refetch()
+      if (!judged(error)) void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
     },
   })
 
@@ -64,19 +66,19 @@ export default function TestAccountScreen() {
     <Screen back title="اکانت تست رایگان">
       {closed ? (
         <Empty icon={FlaskConical} title="اکانت تست در این فروشگاه فعال نیست" action={<Button onClick={() => navigate('/buy', { replace: true })}>دیدن پلن‌ها</Button>} />
-      ) : offers.isPending ? (
-        <LoadingBlocks count={3} />
-      ) : offers.isError ? (
-        <ErrorView error={offers.error} retry={() => void offers.refetch()} />
+      ) : offers.data === undefined ? (
+        <FirstRead of={offers}>
+          <LoadingBlocks count={3} />
+        </FirstRead>
       ) : data !== undefined && data.refusal !== null ? (
-        <Empty icon={Hourglass} title="الان اکانت تست نمی‌گیرید" text={data.refusal} action={<Button onClick={() => navigate('/buy', { replace: true })}>دیدن پلن‌ها</Button>} />
+        <Empty icon={Hourglass} title="الان نمی‌توانید اکانت تست بگیرید" text={data.refusal} action={<Button onClick={() => navigate('/buy', { replace: true })}>دیدن پلن‌ها</Button>} />
       ) : !open ? (
         <Empty icon={ServerOff} title="فعلا سروری اکانت تست نمی‌دهد" text="کمی بعد دوباره سر بزنید." />
       ) : (
         <>
           <section className="animate-rise flex flex-col items-center gap-3 px-6 pt-2 text-center">
             <IconTile icon={FlaskConical} size="2xl" color="var(--app-success)" look="soft" round />
-            <p className="text-hint max-w-xs text-footnote">پیش از خرید، سرویس را رایگان امتحان کنید. سروری که می‌خواهید را انتخاب کنید.</p>
+            <p className="text-hint max-w-xs text-footnote">پیش از خرید، سرویس را رایگان امتحان کنید. سروری را که می‌خواهید انتخاب کنید.</p>
           </section>
           <Section title="سرور" bare>
             <Choices
@@ -89,11 +91,7 @@ export default function TestAccountScreen() {
               options={data.offers.map((candidate) => ({ value: candidate.server.id, title: candidate.server.name, detail: offerLine(candidate), icon: MapPin }))}
             />
           </Section>
-          {take.isError && (
-            <div role="alert" className="animate-rise">
-              <Notice tone="danger">{problemOf(take.error)}</Notice>
-            </div>
-          )}
+          {take.isError && <Refusal>{problemOf(take.error)}</Refusal>}
           <MainAction text="دریافت اکانت تست" enabled={!take.isPending} busy={take.isPending} onClick={() => take.mutate(offer.server.id)} />
         </>
       )}
@@ -108,7 +106,7 @@ function Taken({ subscription }: { subscription: StoreSubscription }) {
 
   return (
     <Screen back="/">
-      <Outcome tone="success" icon={CircleCheckBig} title="اکانت تست شما آماده است" text={`${HANDED_WORDS[subscription.delivery]} را از اینجا یا صفحه سرویس بردارید و در برنامه خود وارد کنید.`} />
+      <Outcome tone="success" icon={CircleCheckBig} title="اکانت تست شما آماده است" text={`${HANDED_WORDS[subscription.delivery]} را از اینجا یا صفحه سرویس بردارید و در برنامه‌تان وارد کنید.`} />
       <HandedOver service={subscription} />
       <Section>
         <Fact label="نام سرویس">

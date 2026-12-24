@@ -42,6 +42,8 @@ final class ProviderErrorPresenterTest extends TestCase
         yield 'redirect' => [new UnexpectedResponseException(301, location: 'https://panel.test/abc/'), ['https://panel.test/abc/', 'HTTP 301', 'اصلاح کنید']];
         yield 'proxy error page' => [new UnexpectedResponseException(502, 'Bad gateway'), ['خطای سرور', 'HTTP 502', '(Bad gateway)']];
         yield 'html instead of the api' => [new UnexpectedResponseException(200, 'Welcome to nginx!'), ['قابل خواندن نبود', '(Welcome to nginx!)']];
+        yield 'an address that is none' => [new ConnectionException(ConnectionFailure::Address, ''), ['آدرس پنل این سرور درست نیست', 'اصلاح کنید']];
+        yield 'a client it may have made' => [(new ConnectionException(ConnectionFailure::Timeout, 'cURL error 28'))->maybeLeft('ali_1'), ["تنظیمات اتصال سرور بیشتر کنید. شاید کلاینت \u{2068}ali_1\u{2069} روی پنل", '(cURL error 28)']];
         yield 'dns' => [new ConnectionException(ConnectionFailure::Dns, 'cURL error 6: Could not resolve host'), ['دامنه', '(cURL error 6: Could not resolve host)']];
         yield 'refused' => [new ConnectionException(ConnectionFailure::Refused, 'Connection refused'), ['پورت', 'فایروال']];
         yield 'timeout' => [new ConnectionException(ConnectionFailure::Timeout, 'cURL error 28'), ['تایم‌اوت اتصال']];
@@ -51,6 +53,7 @@ final class ProviderErrorPresenterTest extends TestCase
         yield 'panel refusal' => [new ThreeXuiApiException('POST', '/panel/api/clients/add', 400, 'Duplicate email: amir_1'), ['پنل درخواست را رد کرد', 'Duplicate email: amir_1']];
         yield 'panel refusal with the driver\'s remedy' => [new PanelApiException('The panel refused it.', 400, 'Client limit reached. Maximum allowed: 500', 'سقف کاربرهای ادمین را در پنل بالا ببرید.'), ['پنل درخواست را رد کرد. سقف کاربرهای ادمین', '(Client limit reached. Maximum allowed: 500)']];
         yield 'an answer past the cap' => [new ResponseTooLargeException(PanelHttp::ANSWER_MOST), ['بزرگ‌تر از ۶۴ مگابایت', 'آدرس پنل']];
+        yield 'an answer past what the host\'s memory holds' => [new ResponseTooLargeException(4 * 1024 * 1024), ['بزرگ‌تر از ۴ مگابایت', 'memory_limit', 'هاست']];
         yield 'not found' => [new NotFoundException('3x-ui has no client "amir_1".'), ['روی پنل پیدا نشد', '(3x-ui has no client "amir_1".)']];
         yield 'unsupported' => [new UnsupportedOperationException('No host statistics.'), ['چنین امکانی ندارد', '(No host statistics.)']];
         yield 'anything else' => [new ProviderException('custom failure'), ['ارتباط با پنل به مشکل خورد', '(custom failure)']];
@@ -129,6 +132,18 @@ final class ProviderErrorPresenterTest extends TestCase
         self::assertStringNotContainsString('فایروال', $text, 'nor its port');
         self::assertDoesNotMatchRegularExpression('/[\x{064B}-\x{0655}]/u', $text, 'no diacritics');
         self::assertSame('سرور در دسترس نبود.', ProviderErrorPresenter::summary(new ConnectionException(ConnectionFailure::Proxy, '')), 'anyone else: out of reach, nothing of the proxy');
+    }
+
+    public function testWhatAPanelSaysIsOneBoundedLineOfValidText(): void
+    {
+        $said = ProviderErrorPresenter::explain(AuthenticationException::loginFailed("Invalid\r\n  login \xE9 " . str_repeat('x', 70000), false));
+        $moved = ProviderErrorPresenter::describe(new UnexpectedResponseException(302, location: 'https://panel.test/' . str_repeat("a\xFF", 40000)));
+
+        self::assertStringStartsWith('Invalid login ? xxx', $said['detail']);
+        self::assertSame(500, mb_strlen($said['detail']));
+        self::assertTrue(mb_check_encoding($moved, 'UTF-8'));
+        self::assertLessThan(1000, mb_strlen($moved), 'what a server keeps as its last error fits its column');
+        self::assertStringContainsString('https://panel.test/a', $moved);
     }
 
     public function testIdentifiersKeepLatinDigitsAndTheSentenceHasNoDiacritics(): void

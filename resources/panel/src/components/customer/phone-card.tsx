@@ -1,11 +1,11 @@
-import { useMutation, useQuery, type QueryKey } from '@tanstack/react-query'
+import { useMutation, type QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { SwitchRow } from '@/components/switch-row'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { userLabel } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { UserRow } from '@/lib/api-types'
-import { botSettingsQuery } from '@/lib/queries'
+import { usePressHold } from '@/lib/use-press-hold'
 
 interface PhoneCardProps {
   customer: UserRow
@@ -17,8 +17,8 @@ interface PhoneCardProps {
 /**
  * «شماره موبایل»: whether the customer verified their number, and whether they are excused from the shop's phone rule
  * — switched at once, held while it saves, whether the shop asks numbers now or not (the rule may be switched on later).
- * A bot admin is never asked anyway: their switch is held, saying so. Another country's number, while the bot takes
- * Iranian ones alone (its settings read only for such a number), is said to be asked again.
+ * A bot admin is never asked anyway: their switch is held, saying so. A number the shop does not take now — another
+ * country's, while the bot takes Iranian ones alone (the row's `phone_refused`) — is said to be asked again.
  */
 export function PhoneCard({ customer, invalidates, onSaved }: PhoneCardProps) {
   const exempt = useMutation({
@@ -30,11 +30,11 @@ export function PhoneCard({ customer, invalidates, onSaved }: PhoneCardProps) {
       toast.success(user.phone_exempt ? `${name} از ارسال شماره موبایل معاف شد` : `${name} دیگر از ارسال شماره موبایل معاف نیست`)
     },
   })
+  const { held, press } = usePressHold()
   const admin = customer.role === 'admin'
   const checked = exempt.isPending ? (exempt.variables ?? customer.phone_exempt) : customer.phone_exempt
-  const outside = Boolean(customer.phone) && !customer.phone?.startsWith('+98')
-  const settings = useQuery({ ...botSettingsQuery, enabled: outside }).data?.settings
-  const askedAgain = outside && !admin && !checked && settings?.phone_required === true && settings.phone_iran_only
+  // The server's word on the number; excused as this saves, they are asked no more.
+  const askedAgain = customer.phone_refused && !checked
 
   return (
     <Card>
@@ -56,8 +56,8 @@ export function PhoneCard({ customer, invalidates, onSaved }: PhoneCardProps) {
           label="معاف از ارسال شماره موبایل"
           hint={admin ? 'مدیر ربات است و مدیرهای ربات هیچ‌وقت برای شماره موبایل نگه داشته نمی‌شوند.' : 'این کاربر هیچ‌وقت برای شماره موبایل نگه داشته نمی‌شود، حتی وقتی ربات شماره را لازم دارد.'}
           checked={checked}
-          held={admin || exempt.isPending}
-          onCheckedChange={(on) => exempt.mutate(on)}
+          held={admin || exempt.isPending || held}
+          onCheckedChange={(on) => press(() => exempt.mutate(on))}
         />
       </CardContent>
     </Card>

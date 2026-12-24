@@ -8,9 +8,11 @@ use App\Core\Security\Totp;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\Raw;
 use GuzzleHttp\Cookie\CookieJar;
 use Psr\Http\Message\ResponseInterface;
 
@@ -33,10 +35,10 @@ final class ThreeXuiClient
     /** What to do about a refused token, in 3x-ui's own terms — appended to the generic explanation. */
     private const HINT_TOKEN = 'توکن را از مسیر Settings → Security → API Token دوباره کپی کنید یا اگر منقضی یا غیرفعال شده، توکن جدیدی بسازید.';
     private const HINT_SCOPE = 'توکنی با دسترسی Admin بسازید؛ توکن‌های Monitor و Node فقط وضعیت را می‌خوانند.';
-    private const HINT_TWO_FACTOR = 'به‌جای رمز می‌توانید از توکن API استفاده کنید.';
+    private const HINT_TWO_FACTOR = 'به جای رمز می‌توانید از توکن API استفاده کنید.';
     /** A 404 from a 3x-ui host is almost always the web base path missing from the URL, or a panel before v3. */
     private const HINT_BASE_PATH = 'آدرس باید شامل مسیر پایه وب باشد (مثل https://host:2053/AbCdEf) و پنل باید نسخه 3 یا بالاتر باشد.';
-    private const HINT_REDIRECT = 'معمولا https به‌جای http، یا آدرس با مسیر پایه وب.';
+    private const HINT_REDIRECT = 'معمولا https به جای http، یا آدرس با مسیر پایه وب.';
     private const HINT_NOT_API = 'احتمالا آدرس پایه اشتباه است یا نسخه پنل قدیمی است.';
 
     private readonly CookieJar $cookies;
@@ -54,42 +56,67 @@ final class ThreeXuiClient
     }
 
     /**
-     * The `obj` of an envelope endpoint, read with GET.
+     * The `obj` of an envelope endpoint, read with GET. `$carried`: a customer's secret in the path, which no failure names.
      *
      * @throws ProviderException
      */
-    public function get(string $path): mixed
+    public function get(string $path, #[\SensitiveParameter] ?string $carried = null): mixed
     {
-        return $this->request('GET', $path, []);
+        return self::content($this->request('GET', $path, $carried === null ? [] : [PanelHttp::CARRIES => [$carried]]));
     }
 
     /**
-     * The `obj` of an envelope endpoint, POSTed a JSON body (none when null).
+     * The `obj` of one of the few reads 3x-ui takes as a POST (its settings, who is online).
+     *
+     * @throws ProviderException
+     */
+    public function getByPost(string $path): mixed
+    {
+        return self::content($this->request('POST', $path, []));
+    }
+
+    /**
+     * The `obj` of a write, POSTed a JSON body (none when null); null when the panel says no more than that it was done.
      *
      * @param array<string, mixed>|list<mixed>|null $json
      * @throws ProviderException
      */
     public function post(string $path, ?array $json = null): mixed
     {
-        return $this->request('POST', $path, $json === null ? [] : ['json' => $json]);
+        return $this->request('POST', $path, $json === null ? [] : ['json' => $json])['obj'] ?? null;
     }
 
     /**
-     * Send an authenticated request and unwrap the envelope's `obj`.
+     * What a read's envelope carries. The panel always writes its `obj`, null for nothing: a success without one is
+     * something else's.
+     *
+     * @param array<string, mixed> $body
+     * @throws UnexpectedResponseException
+     */
+    private static function content(array $body): mixed
+    {
+        return array_key_exists('obj', $body) ? $body['obj'] : throw new UnexpectedResponseException(200, 'an answer without its content', hint: self::HINT_NOT_API);
+    }
+
+    /**
+     * Send an authenticated request: the envelope of its success.
      *
      * @param array<string, mixed> $options
+     * @return array<string, mixed>
      * @throws ProviderException
      */
-    private function request(string $method, string $path, array $options): mixed
+    private function request(string $method, string $path, array $options): array
     {
         $response = $this->authenticated($method, $path, $options);
-        $body = $this->decode($response);
+        $body = self::decode($response, write: $method !== 'GET');
 
-        if (!($body['success'] ?? false)) {
-            throw new ThreeXuiApiException($method, $path, $response->getStatusCode(), (string) ($body['msg'] ?? ''));
+        if (!Raw::bool($body, 'success')) {
+            $said = Raw::string($body, 'msg');
+
+            throw new ThreeXuiApiException($method, $path, $response->getStatusCode(), $said, write: $method !== 'GET' && $said === '');
         }
 
-        return $body['obj'] ?? null;
+        return $body;
     }
 
     /**
@@ -104,14 +131,15 @@ final class ThreeXuiClient
             return $this->guard($this->send($method, $path, PanelHttp::withHeaders($options, ['Authorization' => 'Bearer ' . $this->credentials->token])));
         }
 
+        // A login that fails sent nothing of the call it was for, a write say.
         if (!$this->sessionReady) {
-            $this->login();
+            ProviderException::readBefore($this->login(...));
         }
         $response = $this->send($method, $path, $this->sessionOptions($method, $options));
 
         if ($this->sessionExpired($method, $response)) {
             $this->http->logger->info('The 3x-ui session at {host} expired; signing in again', ['host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
-            $this->login();
+            ProviderException::readBefore($this->login(...));
             $response = $this->send($method, $path, $this->sessionOptions($method, $options));
 
             if ($this->sessionExpired($method, $response)) {
@@ -148,11 +176,11 @@ final class ThreeXuiClient
             throw AuthenticationException::csrfRejected();
         }
 
-        $body = $this->decode($response);
-        if (!($body['success'] ?? false)) {
+        $body = self::decode($response);
+        if (!Raw::bool($body, 'success')) {
             $twoFactor = !isset($payload['twoFactorCode']) && $this->twoFactorEnabled();
 
-            throw AuthenticationException::loginFailed((string) ($body['msg'] ?? ''), $twoFactor, $twoFactor ? self::HINT_TWO_FACTOR : '');
+            throw AuthenticationException::loginFailed(Raw::string($body, 'msg'), $twoFactor, $twoFactor ? self::HINT_TWO_FACTOR : '');
         }
 
         $this->sessionReady = true;
@@ -165,12 +193,10 @@ final class ThreeXuiClient
     private function twoFactorEnabled(): bool
     {
         try {
-            $body = $this->decode($this->send('POST', '/getTwoFactorEnable', $this->sessionOptions('POST')));
+            return Raw::bool(self::decode($this->send('POST', '/getTwoFactorEnable', $this->sessionOptions('POST'))), 'obj');
         } catch (ProviderException) {
             return false;
         }
-
-        return (bool) ($body['obj'] ?? false);
     }
 
     /**
@@ -186,9 +212,7 @@ final class ThreeXuiClient
             return '';
         }
 
-        $token = $this->decode($response)['obj'] ?? null;
-
-        return is_string($token) ? $token : '';
+        return Raw::string(self::decode($response), 'obj');
     }
 
     /**
@@ -229,19 +253,19 @@ final class ThreeXuiClient
             throw AuthenticationException::insufficientScope(self::panelMessage($response), self::HINT_SCOPE);
         }
         if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
+            throw PanelHttp::redirected($response, self::hints());
         }
         if (str_contains($response->getHeaderLine('Content-Type'), 'text/html')) {
-            throw self::notTheApi($response);
+            throw PanelHttp::notTheApi($response, self::hints());
         }
 
         return $response;
     }
 
-    /** An answer that is not the API, with 3x-ui's likely cause: a 404 is a missing web base path, or a panel before v3. */
-    private static function notTheApi(ResponseInterface $response): UnexpectedResponseException
+    /** 3x-ui's likely causes of an answer that is not its API: a 404 is a missing web base path, or a panel before v3. */
+    private static function hints(): AnswerHints
     {
-        return PanelHttp::notTheApi($response, self::HINT_BASE_PATH, self::HINT_NOT_API);
+        return new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_BASE_PATH, notApi: self::HINT_NOT_API);
     }
 
     /**
@@ -267,20 +291,25 @@ final class ThreeXuiClient
     }
 
     /**
-     * The JSON body, or the failure of an answer that is not JSON — a redirect with where it points (the sign-in's
-     * requests reach here unguarded: an http address of an https panel).
+     * The envelope, or the failure of an answer that is none: a redirect with where it points (the sign-in's requests
+     * reach here unguarded: an http address of an https panel), a page, or JSON of something else — a proxy's error, a
+     * 404 of a route no 3x-ui answers —, which is never the panel's word on a client. A `$write` answered with a success so,
+     * or with an envelope cut short, may have been done (PanelHttp::unreadable()).
      *
      * @return array<string, mixed>
      * @throws UnexpectedResponseException
      */
-    private function decode(ResponseInterface $response): array
+    private static function decode(ResponseInterface $response, bool $write = false): array
     {
         if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
+            throw PanelHttp::redirected($response, self::hints());
         }
         $decoded = json_decode((string) $response->getBody(), true);
+        if (is_array($decoded) && array_key_exists('success', $decoded)) {
+            return $decoded;
+        }
 
-        return is_array($decoded) ? $decoded : throw self::notTheApi($response);
+        throw PanelHttp::unreadable($response, $write, self::hints());
     }
 
     /** The panel's own words in a refusal's body, when it gave some. */
@@ -288,6 +317,6 @@ final class ThreeXuiClient
     {
         $decoded = json_decode((string) $response->getBody(), true);
 
-        return is_array($decoded) && is_scalar($decoded['msg'] ?? null) ? (string) $decoded['msg'] : '';
+        return Raw::string(Raw::objectOf($decoded), 'msg');
     }
 }

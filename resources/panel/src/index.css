@@ -259,12 +259,21 @@
   box-shadow:
     0 0 0 1px var(--focus),
     0 0 0 4px color-mix(in srgb, var(--focus) 22%, transparent);
+
+  /* A forced palette (Windows' high contrast) draws no shadow: an outline stands in for the ring. */
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* The same ring for a field, whose own hairline turns blue. */
 @utility focus-field {
   border-color: var(--focus);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent);
+
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+  }
 }
 
 /* A small control's finger-sized press on a phone (below `md`): 44px around its middle, its look and its place unchanged. */

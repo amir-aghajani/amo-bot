@@ -7,13 +7,13 @@ import { MenuButtonNotice } from '@/components/bot/menu-button-notice'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { CustomerFilter, customerList } from '@/components/customer-filter'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { Dash, ListView, PhoneFacts, SortableHead } from '@/components/list-view'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { ProgramOff } from '@/components/program-off'
 import { SearchBox } from '@/components/search-box'
 import { SectionedPage } from '@/components/sectioned-page'
 import { REFERRAL_SECTIONS } from '@/components/shell/nav'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatCard, StatGrid } from '@/components/stat-card'
 import { searchLink, TextLink } from '@/components/text-link'
 import { Badge } from '@/components/ui/badge'
@@ -34,7 +34,6 @@ import type {
   ReferrerSort,
   ReferrersResponse,
 } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { formatAmount, formatMoney, formatNumber, formatPercent, MONEY_UNIT, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { usePagedList } from '@/lib/use-paged-list'
@@ -57,7 +56,7 @@ const HEADERS: Record<Section, { title: string; description: string }> = {
   alerts: {
     title: 'هشدارها',
     description:
-      'معرف‌هایی که زیرمجموعه‌هایشان ساختگی به نظر می‌رسد، تازه‌ترین اول. تا هشدار رفع نشود هدیه شروع و جایزه دعوت به معرف داده نمی‌شود — و بعد از رفع هم آنچه نگه داشته شد داده نمی‌شود؛ پورسانت‌ها مثل قبل است.',
+      'معرف‌هایی که زیرمجموعه‌هایشان ساختگی به نظر می‌رسد، تازه‌ترین اول. تا هشدار رفع نشود هدیه شروع و جایزه دعوت به معرف داده نمی‌شود — و بعد از رفع هم آنچه نگه داشته شد داده نمی‌شود؛ پورسانت‌ها مثل قبل پرداخت می‌شود.',
   },
 }
 
@@ -107,8 +106,8 @@ export function ReferralsPage() {
               زیرمجموعه‌گیری خاموش است: لینک‌های دعوت کسی را زیرمجموعه نمی‌کنند و پرداختی پورسانت ندارد. زیرمجموعه‌ها و پورسانت‌های قبلی سر جایشان می‌مانند.
             </ProgramOff>
           )}
-          {summary?.enabled && <MenuButtonNotice action="affiliates" label="زیرمجموعه‌گیری" screen="صفحه لینک دعوتشان" />}
-          {failure.error && <ErrorState what="آمار زیرمجموعه‌گیری" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
+          {summary?.enabled && <MenuButtonNotice action="affiliates" label="زیرمجموعه‌گیری" what="لینک دعوتشان را ببینند" />}
+          <ReadFailure what="آمار زیرمجموعه‌گیری" failure={failure} />
 
           <StatGrid label="آمار زیرمجموعه‌گیری">
             <StatCard label="معرف‌ها" value={summary && formatNumber(summary.referrers)} hint="مشتری‌هایی که لینکشان کسی را آورده" loading={read.isPending} />
@@ -142,7 +141,7 @@ function ReferrersList() {
         noun="معرف‌ها"
         unit="معرف"
         skeletonRows={5}
-        empty={<EmptyState framed icon={Users} title="هنوز لینکی کسی را نیاورده است" description="اولین مشتری‌ای که با لینک دعوت یک نفر وارد ربات شود، معرفش این‌جا می‌آید." />}
+        empty={<EmptyState framed icon={Users} title="هنوز لینکی کسی را نیاورده است" description="اولین مشتری‌ای که با لینک دعوت یک نفر وارد ربات شود، معرفش اینجا می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="معرفی پیدا نشد" description="با این جستجو کسی نیست." />}
       >
         <Table>
@@ -214,7 +213,7 @@ function InviteesList() {
         noun="زیرمجموعه‌ها"
         unit="زیرمجموعه"
         skeletonRows={5}
-        empty={<EmptyState framed icon={UserPlus} title="هنوز کسی با لینک دعوت نیامده است" description="کسی که اولین بار با لینک دعوت یک نفر وارد ربات شود، این‌جا می‌آید." />}
+        empty={<EmptyState framed icon={UserPlus} title="هنوز کسی با لینک دعوت نیامده است" description="کسی که اولین بار با لینک دعوت یک نفر وارد ربات شود، اینجا می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="زیرمجموعه‌ای پیدا نشد" description="با این جستجو یا فیلتر کسی نیست." />}
       >
         <Table>
@@ -273,7 +272,7 @@ function CommissionsList() {
         noun="پورسانت‌ها"
         unit="پورسانت"
         skeletonRows={5}
-        empty={<EmptyState framed icon={Coins} title="هنوز پورسانتی پرداخت نشده است" description="اولین پرداخت موفق یک زیرمجموعه، پورسانت معرفش را این‌جا می‌آورد." />}
+        empty={<EmptyState framed icon={Coins} title="هنوز پورسانتی پرداخت نشده است" description="اولین پرداخت موفق یک زیرمجموعه، پورسانت معرفش را اینجا می‌آورد." />}
         noMatch={<EmptyState framed icon={Search} title="پورسانتی پیدا نشد" description="با این جستجو چیزی نیست." />}
       >
         <Table>
@@ -368,7 +367,7 @@ function AlertsList() {
         noun="هشدارها"
         unit="هشدار"
         skeletonRows={4}
-        empty={<EmptyState framed icon={ShieldCheck} title="هشداری نیست" description="معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، این‌جا و در گروه گزارش‌ها می‌آید." />}
+        empty={<EmptyState framed icon={ShieldCheck} title="هشداری نیست" description="معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، اینجا و در گروه گزارش‌ها می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="هشداری پیدا نشد" description="با این جستجو چیزی نیست." />}
       >
         <Table>
@@ -377,9 +376,7 @@ function AlertsList() {
               <TableHead>معرف</TableHead>
               <TableHead className="hidden md:table-cell">دلیل</TableHead>
               <TableHead className="hidden md:table-cell">زمان</TableHead>
-              <TableHead>
-                <span className="sr-only">عملیات</span>
-              </TableHead>
+              <ActionsHead className="w-auto" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -412,7 +409,7 @@ function AlertsList() {
         description={clearing ? distinctUserLabel(clearing.referrer) : undefined}
         confirmLabel="رفع هشدار"
         pending={clear.isPending}
-        error={clear.error ? messageOf(clear.error) : null}
+        failure={clear.error}
         onConfirm={() => clearing && clear.mutate(clearing)}
       >
         از این پس هدیه شروع و جایزه دعوت دوباره به این معرف داده می‌شود؛ آنچه تا حالا نگه داشته شد داده نمی‌شود. اگر هشدار دیگری هم روی او باشد، تا رفع آن هم چیزی داده نمی‌شود.

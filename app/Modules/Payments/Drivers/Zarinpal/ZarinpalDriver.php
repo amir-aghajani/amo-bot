@@ -9,8 +9,10 @@ use App\Core\Forms\Fields\Secret;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
+use App\Core\Security\Encrypter;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use GuzzleHttp\ClientInterface;
 
@@ -21,7 +23,12 @@ use GuzzleHttp\ClientInterface;
  */
 final class ZarinpalDriver implements GatewayDriver
 {
-    public function __construct(private readonly ClientInterface $http) {}
+    use InToman;
+
+    public function __construct(
+        private readonly ClientInterface $http,
+        private readonly Encrypter $encrypter,
+    ) {}
 
     public function key(): string
     {
@@ -40,7 +47,7 @@ final class ZarinpalDriver implements GatewayDriver
                     'merchant_id',
                     '',
                     pattern: '/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/D',
-                    mismatch: 'مرچنت کد ۳۶ کاراکتر است، مثل xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx؛ آن را همان‌طور که پنل زرین‌پال نشان می‌دهد کپی کنید.',
+                    mismatch: "مرچنت کد ۳۶ کاراکتر است، مثل \u{2068}xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx\u{2069}؛ آن را همان‌طور که پنل زرین‌پال نشان می‌دهد کپی کنید.",
                     missing: 'مرچنت کد زرین‌پال را وارد کنید.',
                     spec: new FieldSpec('مرچنت کد', hint: 'کد ۳۶ کاراکتری درگاه در پنل زرین‌پال. فقط فروشگاه آن را دارد و رمزنگاری‌شده نگه داشته می‌شود.', placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', ltr: true),
                 ),
@@ -68,6 +75,6 @@ final class ZarinpalDriver implements GatewayDriver
 
     public function gateway(array $settings): GatewayInterface
     {
-        return new ZarinpalGateway(is_string($settings['merchant_id'] ?? null) ? $settings['merchant_id'] : '', ($settings['sandbox'] ?? false) === true, $this->http);
+        return new ZarinpalGateway(is_string($settings['merchant_id'] ?? null) ? $settings['merchant_id'] : '', ($settings['sandbox'] ?? false) === true, $this->http, $this->encrypter);
     }
 }

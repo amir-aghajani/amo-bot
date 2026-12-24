@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
+use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
 use App\Modules\Payments\DTO\CheckoutResult;
 use App\Modules\Payments\DTO\OnlineInvoice;
@@ -35,13 +37,14 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 use Tests\HttpTestCase;
+use Tests\Support\FakeTelegram;
 
 /**
  * The online payments' engine through the gateways OnlinePaymentsTest's CubePay does not show it on: one page per
  * payment — Zarinpal makes a new authority for every request, so two openings of one payment at once both show the one
  * the shop kept —, a page's end past what the shop keeps held to its last moment, and money a gateway holds on a payment
  * still under way (AtlasPay's review, Aban's part paid) marked on it once, its payment never given up on while the
- * gateway may still settle it.
+ * gateway may still settle it — and a payment of an agent's shop settled in that shop alone.
  */
 final class OnlineGatewaysEngineTest extends HttpTestCase
 {
@@ -228,10 +231,58 @@ final class OnlineGatewaysEngineTest extends HttpTestCase
         self::assertSame('50000.00', $this->customer->balance());
     }
 
-    private function topUp(PaymentMethod $method, ?string $key = null): CheckoutResult
+    /**
+     * A payment made in an agent's bot, on that shop's own method: its callback comes to the one address every shop has,
+     * and settles it in its own shop — its customer's wallet, told by its bot. The secret of another shop's payment opens
+     * nothing, and each shop's task asks about its own payments alone.
+     */
+    public function testAPaymentOfAnAgentsShopIsSettledInThatShopAlone(): void
+    {
+        $cubePay = $this->cubePay();
+        $mine = $this->topUp($this->cubePayMethod())->payment()->refresh();
+        $bot = $this->agentBot();
+        [$reza, $theirs, $lost] = CurrentBot::run($bot, function (): array {
+            $reza = $this->customer(['telegram_id' => 7003]);
+            $method = $this->cubePayMethod();
+
+            return [$reza, $this->topUp($method, customer: $reza)->payment()->refresh(), $this->topUp($method, customer: $reza, amount: 70000)->payment()->refresh()];
+        });
+        self::assertSame([1, $bot->id, $bot->id], [$mine->bot_id, $theirs->bot_id, $lost->bot_id]);
+        $asked = fn(): array => array_column(array_column($cubePay->callsTo(CubePayGateway::VERIFY), 'body'), 'authority');
+
+        foreach ([[$mine, $theirs], [$theirs, $mine]] as [$payment, $other]) {
+            self::assertSame(404, $this->send('POST', "/payments/callback/{$payment->id}/" . basename($this->callbackPath($other)))->getStatusCode(), 'another payment\'s secret');
+        }
+        self::assertSame([], $asked());
+
+        // Paid both in the agent's shop; one calls back, the other's callback is lost.
+        $cubePay->pay((string) $theirs->reference);
+        $cubePay->pay((string) $lost->reference);
+        $this->telegram()->reset();
+        self::assertSame(['paid' => true], $this->decode($this->send('POST', $this->callbackPath($theirs))));
+        self::assertSame([PaymentStatus::Paid, '50000.00', '0.00'], [$theirs->refresh()->status, $reza->balance(), $this->customer->balance()]);
+        self::assertSame([FakeTelegram::AGENT_TOKEN, '7003'], [$this->telegram()->tokenOf(0), $this->telegram()->params(0)['chat_id']], 'told by the bot they pay in');
+        self::assertCount(1, $this->telegram()->calls());
+
+        $this->service(OnlinePaymentsTask::class)->run();
+        self::assertSame([$theirs->invoice['authority'], $mine->reference], $asked(), 'the main shop\'s run asks about its own');
+        self::assertSame([PaymentStatus::Pending, PaymentStatus::Pending], [$mine->refresh()->status, $lost->refresh()->status]);
+
+        CurrentBot::run($bot, fn() => $this->service(OnlinePaymentsTask::class)->run());
+        self::assertSame([PaymentStatus::Paid, '120000.00', '0.00', PaymentStatus::Pending], [$lost->refresh()->status, $reza->balance(), $this->customer->balance(), $mine->refresh()->status]);
+        self::assertCount(3, $asked());
+    }
+
+    private function topUp(PaymentMethod $method, ?string $key = null, ?User $customer = null, int $amount = 50000): CheckoutResult
     {
         $orders = $this->service(OrderService::class);
+        $customer ??= $this->customer;
 
-        return $this->service(Checkout::class)->pay($this->customer, $method, OrderType::WalletTopUp, '50000', fn(?OrderKey $key): Order => $orders->openTopUp($this->customer, 50000, $key), $key);
+        return $this->service(Checkout::class)->pay($customer, $method, OrderType::WalletTopUp, (string) $amount, static fn(?OrderKey $key): Order => $orders->openTopUp($customer, $amount, $key), $key);
+    }
+
+    private function callbackPath(Payment $payment): string
+    {
+        return (string) parse_url($this->service(OnlineInvoices::class)->callbackUrl($payment), PHP_URL_PATH);
     }
 }

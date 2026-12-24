@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
@@ -107,9 +108,10 @@ final class BotServiceTransferTest extends BotTestCase
     {
         $this->transfersOn();
         $this->customer(['telegram_id' => 7171, 'status' => UserStatus::Banned]);
+        CurrentBot::run($this->agentBot(), fn() => $this->customer(['telegram_id' => 7373]));
         $this->send($this->tap(ServiceTransferHandler::askCallback($this->service->id)));
 
-        foreach (['sara' => CustomerLookup::NOT_AN_ID, '9999' => CustomerLookup::UNKNOWN, (string) self::CHAT => ServiceTransfers::SAME, '7171' => ServiceTransfers::BANNED] as $typed => $reason) {
+        foreach (['@sara' => CustomerLookup::NOT_AN_ID, '-7070' => CustomerLookup::NOT_AN_ID, '7,070' => CustomerLookup::NOT_AN_ID, '9999' => CustomerLookup::UNKNOWN, '7373' => CustomerLookup::UNKNOWN, (string) self::CHAT => ServiceTransfers::SAME, '7171' => ServiceTransfers::BANNED] as $typed => $reason) {
             $this->send($this->message((string) $typed));
             self::assertSame([self::text(BotText::TransferRecipientRefused, ['reason' => $reason])], $this->said(), (string) $typed);
             self::assertSame([SubscriptionHandler::serviceCallback($this->service->id)], $this->callbacks(0));
@@ -117,6 +119,34 @@ final class BotServiceTransferTest extends BotTestCase
 
         $this->send($this->message((string) self::SARA));
         self::assertSame([self::text(BotText::TransferConfirm, ['client' => 'ali_1', 'name' => "Sara Ahmadi (\u{200E}@sara)"])], $this->said(), 'still awaited');
+    }
+
+    public function testTwoYesesServedInTheSameMomentHandItOverOnceAndTellTheRecipientOnce(): void
+    {
+        $this->transfersOn();
+        $this->send($this->tap(ServiceTransferHandler::askCallback($this->service->id)));
+        $this->send($this->message((string) self::SARA));
+        $yes = ServiceTransferHandler::PREFIX . $this->service->id . ':' . $this->sara->id;
+
+        $this->whileAnotherUpdateArrives('telegram_sessions', fn() => $this->bot()->dispatch($this->tap($yes)), fn() => $this->send($this->tap($yes)));
+
+        self::assertSame($this->sara->id, $this->service->fresh()?->user_id);
+        self::assertCount(1, $this->telegram()->sentTo(self::SARA));
+        self::assertNotContains(self::text(BotText::ServiceNotFound), $this->said(), 'the answer of the first stays on screen');
+    }
+
+    /** Its screen has no such button: one made by hand, or left from when it was a paid service. */
+    public function testAFreeTestIsNotHandedOnWhateverButtonAsks(): void
+    {
+        $this->transfersOn();
+        $test = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'test_ali_1', ['is_test' => true, 'plan_id' => null]));
+
+        $this->send($this->tap(ServiceTransferHandler::askCallback($test->id)));
+        self::assertStringStartsWith('⚠️ این سرویس را الان نمی‌شود منتقل کرد', $this->said()[0]);
+        $this->send($this->message((string) self::SARA));
+        $this->send($this->tap(ServiceTransferHandler::PREFIX . $test->id . ':' . $this->sara->id));
+
+        self::assertSame($this->ali->id, $test->fresh()?->user_id);
     }
 
     public function testAnotherIdTypedAtTheQuestionAsksAboutThatOneInstead(): void
@@ -202,7 +232,7 @@ final class BotServiceTransferTest extends BotTestCase
 
         $this->send($this->message((string) self::SARA));
 
-        self::assertStringStartsWith('⚠️ این سرویس الان منتقل نمی‌شود: شناسه‌های زیادی را بررسی کرده‌اید؛ ', $this->said()[0]);
+        self::assertStringStartsWith('⚠️ این سرویس را الان نمی‌شود منتقل کرد: شناسه‌های زیادی را بررسی کرده‌اید؛ ', $this->said()[0]);
         $this->send($this->message((string) self::SARA));
         self::assertNotContains(self::text(BotText::TransferConfirm, ['client' => 'ali_1', 'name' => "Sara Ahmadi (\u{200E}@sara)"]), $this->said(), 'the step is over');
     }

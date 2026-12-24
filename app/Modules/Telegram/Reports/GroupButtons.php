@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Reports;
 
+use App\Modules\Bots\Services\Bots;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\Refusal;
@@ -23,10 +24,15 @@ final class GroupButtons
     /** To an admin who wrote as the group itself (anonymously): there is no account to authorise. */
     public const ANONYMOUS = 'پیام ناشناس پذیرفته نمی‌شود؛ حالت ناشناس (Remain anonymous) خود را در این گروه خاموش کنید و دوباره بنویسید.';
 
+    /** To an admin who pressed or wrote in a group the shop reports to no more (another was connected, or none is). */
+    public const FORMER_GROUP = 'این گروه دیگر گروه گزارش‌های فروشگاه نیست و از اینجا کاری انجام نمی‌شود؛ از گروه فعلی، پنل یا «⚙️ مدیریت» ربات انجامش دهید.';
+
     public function __construct(
         private readonly BotApi $api,
         private readonly LoggerInterface $logger,
         private readonly AdminSeats $seats,
+        private readonly Bots $bots,
+        private readonly ReportGroupState $state,
     ) {}
 
     /**
@@ -53,7 +59,7 @@ final class GroupButtons
 
         $user = User::query()->where('telegram_id', (int) $from['id'])->first();
 
-        return $user !== null && !$user->isBanned() && $this->seats->exempt($user) ? $user : null;
+        return $user !== null && $this->seats->exempt($user) ? $user : null;
     }
 
     /**
@@ -67,17 +73,29 @@ final class GroupButtons
     }
 
     /**
-     * Whoever pressed the button, when they manage the shop (admin()); null after telling anyone else why in a popup
-     * (`$notAdmin`).
+     * Whoever pressed the button, when they manage the shop (admin()) and the group it is in is the one connected now; null
+     * after telling anyone else why in a popup (`$notAdmin`, FORMER_GROUP).
      */
     public function presser(Update $update, string $notAdmin): ?User
     {
         $admin = $this->admin($update->from());
-        if ($admin === null) {
-            $this->answer($update, $notAdmin, alert: true);
+        $connected = (int) $update->chatId() === $this->state->chatId();
+        if ($admin === null || !$connected) {
+            $this->answer($update, $admin === null ? $notAdmin : self::FORMER_GROUP, alert: true);
+
+            return null;
         }
 
         return $admin;
+    }
+
+    /** A command with no "@bot", or "@" this bot: in a group with several bots, another's command is not ours. */
+    public function addressed(Update $update): bool
+    {
+        $to = $update->commandTarget();
+        $bot = $this->bots->username();
+
+        return $to === null || $bot === '' || strcasecmp($to, $bot) === 0;
     }
 
     /** Answer the press: stop its spinner, with a toast or (`$alert`) a popup. */
@@ -145,8 +163,9 @@ final class GroupButtons
     }
 
     /**
-     * Whoever wrote `$message`, when they manage the shop (admin()); null after telling the writer why their message does
-     * nothing — written anonymously (no account to authorise), or by anyone else (`$notAdmin`).
+     * Whoever wrote `$message`, when they manage the shop (admin()) and the group is the one connected now; null after
+     * telling the writer why their message does nothing — written anonymously (no account to authorise), by anyone else
+     * (`$notAdmin`), or in a former group (FORMER_GROUP).
      *
      * @param array<string, mixed> $message
      */
@@ -159,8 +178,11 @@ final class GroupButtons
         }
 
         $admin = $this->admin(is_array($message['from'] ?? null) ? $message['from'] : null);
-        if ($admin === null) {
-            $this->sayUnder($chatId, $message, $notAdmin);
+        $connected = $chatId === $this->state->chatId();
+        if ($admin === null || !$connected) {
+            $this->sayUnder($chatId, $message, $admin === null ? $notAdmin : self::FORMER_GROUP);
+
+            return null;
         }
 
         return $admin;
@@ -266,6 +288,27 @@ final class GroupButtons
             $this->logger->warning('Could not write in group {chat}: {message}', ['chat' => $chatId, 'message' => $e->getMessage()]);
 
             return null;
+        }
+    }
+
+    /**
+     * Ask the admin who pressed for something typed: `$question` (plain text) under the pressed message, naming them when
+     * they have a @username — after a left-to-right mark, or the Persian words before it would show it «sara@» —, with
+     * Telegram's reply field open: theirs alone when it names them, anyone's when it does not (Telegram's `selective`
+     * would open it for no one). Recorded as `$ref` of `$topic`, so a reply is known by the message it answers.
+     */
+    public function ask(Update $update, User $admin, Topic $topic, string $ref, string $question, string $placeholder): void
+    {
+        $chatId = (int) $update->chatId();
+        $handle = $admin->handle();
+        $text = $question . ($handle === null ? '' : " \u{200E}@" . $handle);
+        $promptId = $this->say($chatId, (int) $update->messageId(), self::threadOf($update->message() ?? []), $text, [
+            'force_reply' => true,
+            ...($handle === null ? [] : ['selective' => true]),
+            'input_field_placeholder' => $placeholder,
+        ]);
+        if ($promptId !== null) {
+            ReportMessage::posted($topic, $text, $ref, $chatId, $promptId);
         }
     }
 

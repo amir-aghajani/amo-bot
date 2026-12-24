@@ -23,10 +23,10 @@
     Header set X-Frame-Options "DENY"
     Header set Referrer-Policy "same-origin"
 
-    # A panel's page must always be asked for again (it names the build's files); the files themselves never change —
+    # A page of the build must always be asked for again (it names the build's files); the files themselves never change —
     # the build writes assets/.htaccess, which lets a browser keep them for good. The mini app's folder lets Telegram's
     # web client frame it (app/.htaccess, written by the build too).
-    <FilesMatch "^index\.html$">
+    <FilesMatch "\.html$">
         Header set Cache-Control "no-cache"
     </FilesMatch>
 </IfModule>

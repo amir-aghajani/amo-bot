@@ -128,6 +128,27 @@ final class RateLimiter
         }
     }
 
+    /**
+     * Keep the key's window open for `$seconds` from now, its count as it stands (one for a window that closed meanwhile):
+     * how whoever holds a window of one attempt holds it longer. One locked write, so no attempt gets in between.
+     *
+     * @throws ThrottleUnavailableException
+     */
+    public function renew(string $key, int $seconds): void
+    {
+        $this->assertWritable();
+
+        try {
+            Files::rewrite($this->file($key), static fn(string $content): string => (string) json_encode([
+                'count' => max(1, self::open(self::decode($content))['count'] ?? 0),
+                'until' => now()->getTimestamp() + $seconds,
+            ]));
+        } catch (\RuntimeException) {
+            throw new ThrottleUnavailableException($this->directory);
+        }
+    }
+
+    /** Forget the key's window: its next attempt opens a new one. */
     public function clear(string $key): void
     {
         Files::delete($this->file($key));
@@ -143,7 +164,7 @@ final class RateLimiter
 
     private function prune(): void
     {
-        foreach (glob($this->directory . '/*.json') ?: [] as $file) {
+        foreach (Files::in($this->directory, '.json') as $file) {
             if ((Files::modifiedAt($file) ?? PHP_INT_MAX) < time() - self::PRUNE_AFTER) {
                 Files::delete($file);
             }

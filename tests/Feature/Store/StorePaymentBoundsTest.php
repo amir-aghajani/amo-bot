@@ -145,8 +145,7 @@ final class StorePaymentBoundsTest extends HttpTestCase
         $response = $this->placeTopUp($this->website, 100000, $this->card);
 
         $checkout = $this->decode($response)['checkout'];
-        $paid = (float) $checkout['transfer']['amount'];
-        self::assertTrue($paid >= 100001 && $paid <= 100099, "1 to 99 Toman more: {$paid}");
+        self::assertMatchesRegularExpression('/^1000(?!00)\d\d\.00\z/', $checkout['transfer']['amount'], '1 to 99 Toman more');
         self::assertSame('100000.00', $checkout['order']['amount'], 'the order is the top-up asked for');
         self::assertSame($checkout['transfer']['amount'], $checkout['order']['payments'][0]['amount']);
     }

@@ -14,16 +14,18 @@ use App\Modules\Store\Services\CustomerSubscriptions;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Qr\QrBackground;
+use App\Modules\Telegram\Qr\QrCard;
 use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psr\Http\Message\ResponseInterface;
+use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 
 /**
  * A service's QR card, as the bot sends it with a delivery: the customer's own service with a link alone, never cached;
- * a config's card for a server delivering configs; a 503 when the server cannot draw it (or has no such config), and 30
- * a minute at most.
+ * a config's card among those the customer opened — handed over, or inside the link as `GET …/configs` last read them —;
+ * a 503 when the server cannot draw it (or has no such config), and 30 a minute at most.
  */
 #[RequiresPhpExtension('gd')]
 final class StoreQrTest extends HttpTestCase
@@ -107,13 +109,17 @@ final class StoreQrTest extends HttpTestCase
         $long = 'vless://0d1f-uuid@de.example.com:443?type=xhttp&extra=' . str_repeat('a', 3000) . '#long';
         $subscription = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_1', ['subscription_url' => null, 'configs' => ['trojan://secret@de.example.com:8443#Paris', $long]]);
         $unread = $this->subscription($this->customer, $this->plan, $configsServer, 'ali_2', ['subscription_url' => null]);
-        $linkOnly = $this->subscription($this->customer, $this->plan, $this->server, 'ali_3', ['configs' => ['trojan://secret@de.example.com:8443#Berlin']]);
-        $refused = function (Subscription $service, string $query): void {
+        // The configs inside its link switched off by the owner: what it keeps of them is offered no more.
+        $linkOnly = $this->subscription($this->customer, $this->plan, $this->sellingServer('Berlin', ['meta' => ['link_configs' => false]]), 'ali_3', ['configs' => ['trojan://secret@de.example.com:8443#Berlin']]);
+        // None at the place: said under `config`, for a client to read the configs again — one too long is no such word.
+        $refused = function (Subscription $service, string $query, string $message = QrCardUnavailableException::CONFIG_GONE): void {
             $response = $this->get($this->storeApi($this->website, "/subscriptions/{$service->id}/qr{$query}"));
-            self::assertSame([503, QrCardUnavailableException::CONFIG], [$response->getStatusCode(), $this->decode($response)['message']], "{$service->remote_name}{$query}");
+            $body = $this->decode($response);
+            $field = $message === QrCardUnavailableException::CONFIG_GONE ? ['config' => [$message]] : null;
+            self::assertSame([503, $message, $field], [$response->getStatusCode(), $body['message'], $body['errors'] ?? null], "{$service->remote_name}{$query}");
         };
 
-        $refused($subscription, '?config=1');
+        $refused($subscription, '?config=1', QrCardUnavailableException::CONFIG);
         $refused($subscription, '?config=2');
         $refused($unread, '?config=0');
         $refused($linkOnly, '?config=0');
@@ -125,6 +131,38 @@ final class StoreQrTest extends HttpTestCase
         }
         $response = $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=0"));
         self::assertSame([429, '60'], [$response->getStatusCode(), $response->getHeaderLine('Retry-After')], 'every card asked counts, a config the service has not among them');
+    }
+
+    public function testAConfigInsideTheLinkIsDrawnFromTheListTheCustomerOpened(): void
+    {
+        $trojan = 'trojan://secret@de.example.com:8443#Berlin%20Trojan';
+        $subscription = $this->mirrored($this->subscription($this->customer, $this->plan, $this->server, 'ali_1'));
+        FakeProvider::$configs[$this->server->id]['ali_1'] = ['vless://0d1f-uuid@de.example.com:443#Berlin', $trojan];
+        $card = fn(): ResponseInterface => $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/qr?config=1"));
+
+        $none = $card();
+        self::assertSame([503, QrCardUnavailableException::CONFIG_GONE], [$none->getStatusCode(), $this->decode($none)['message']], 'none opened yet: none to draw');
+
+        self::assertSame(200, $this->get($this->storeApi($this->website, "/subscriptions/{$subscription->id}/configs"))->getStatusCode());
+        FakeProvider::$configs[$this->server->id]['ali_1'] = ['vless://0d1f-uuid@de.example.com:443#Berlin'];
+        $response = $card();
+
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame($this->service(QrCard::class)->render($trojan), (string) $response->getBody(), 'the second of the list shown, though its panel has one config now');
+        self::assertSame(['ali_1'], FakeProvider::$configsAsked, 'a card asks the panel nothing');
+    }
+
+    public function testANewLinkLeavesNoConfigInsideTheOldOneToDraw(): void
+    {
+        $subscription = $this->mirrored($this->subscription($this->customer, $this->plan, $this->server, 'ali_1'));
+        $path = $this->storeApi($this->website, "/subscriptions/{$subscription->id}");
+        self::assertSame(200, $this->get("{$path}/configs")->getStatusCode());
+        self::assertSame(200, $this->get("{$path}/qr?config=0")->getStatusCode(), 'drawn from the list opened');
+
+        self::assertSame(200, $this->postJson("{$path}/rotate-link")->getStatusCode());
+        $response = $this->get("{$path}/qr?config=0");
+
+        self::assertSame([503, ['config' => [QrCardUnavailableException::CONFIG_GONE]]], [$response->getStatusCode(), $this->decode($response)['errors'] ?? null], 'the old link\'s configs dropped with it: read them again');
     }
 
     public function testTheLinksCardOfAServiceHandedNoLinkIsA404ItsConfigsCardsAreNot(): void

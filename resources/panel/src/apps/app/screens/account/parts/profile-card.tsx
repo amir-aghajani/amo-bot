@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronLeft, Copy, Crown } from 'lucide-react'
 import { Link } from 'react-router'
+import { customerName } from '@/apps/app/lib/customer'
 import { tap } from '@/apps/app/telegram/haptics'
 import { telegram } from '@/apps/app/telegram/webapp'
 import { copyText } from '@/apps/app/ui/toaster'
@@ -65,7 +66,7 @@ interface ProfileCardProps {
 }
 
 export function ProfileCard({ customer, tier }: ProfileCardProps) {
-  const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ') || 'کاربر بدون نام'
+  const name = customerName(customer) ?? 'کاربر بدون نام'
   const telegramId = customer.telegram?.id
   const handle = customer.telegram?.username ?? null
 

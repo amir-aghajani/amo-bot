@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
+use App\Core\Support\Files;
 use App\Modules\Backups\Backups;
 use App\Modules\Backups\BackupScope;
 use App\Modules\Backups\Tasks\SendBackupsTask;
@@ -51,7 +52,9 @@ final class SendBackupsTaskTest extends DatabaseTestCase
         $auto = $this->service(Backups::class)->status(BackupScope::installation(), true)['auto'];
         self::assertNotNull($auto['last_sent_at']);
         self::assertNull($auto['last_problem']);
-        self::assertSame([], glob(sys_get_temp_dir() . '/amobot-tests-' . getmypid() . '-*/backups/made/*') ?: [], 'the made file is gone');
+        $made = $this->app()->container()->get('backups.path') . '/made';
+        self::assertDirectoryExists($made);
+        self::assertSame([], Files::in($made), 'the made file is gone');
     }
 
     /**
@@ -125,6 +128,34 @@ final class SendBackupsTaskTest extends DatabaseTestCase
         self::assertNull($this->service(Backups::class)->status(BackupScope::installation(), true)['auto']['last_problem'], 'the next one went');
     }
 
+    public function testABackupThatCouldNotBeMadeIsSaidInThePanel(): void
+    {
+        $this->reportGroup();
+        $agents = $this->agentBot();
+        CurrentBot::run($agents, fn(): array => $this->reportGroup(-1009876543210));
+        $logs = $this->logs();
+        $send = fn() => $this->service(SendBackupsTask::class)->run();
+        $problem = fn(BackupScope $scope): ?string => $this->service(Backups::class)->status($scope, true)['auto']['last_problem'];
+
+        // Where its folder goes, the host gives no room for one: a file is in the way.
+        $folder = (string) $this->app()->container()->get('backups.path');
+        is_dir($folder . '/made') ? rmdir($folder . '/made') : (is_dir($folder) || mkdir($folder, 0o777, true));
+        file_put_contents($folder . '/made', '');
+
+        $send();
+        CurrentBot::run($agents, $send);
+        unlink($folder . '/made');
+
+        self::assertSame([], $this->telegram()->calls());
+        self::assertTrue($logs->hasErrorThatContains('The backup could not be made'));
+        self::assertStringContainsString('فضای خالی هاست', (string) $problem(BackupScope::installation()));
+        self::assertStringContainsString('به مالک فروشگاه خبر دهید', (string) CurrentBot::run($agents, fn(): ?string => $problem(BackupScope::shop($agents->id))), 'an agent has no way to the host');
+
+        $send();
+        self::assertSame(['sendDocument'], $this->telegram()->calls());
+        self::assertNull($problem(BackupScope::installation()), 'the next one went');
+    }
+
     /** A run whose time is over begins no backup: the shop waits for its turn, and its backup goes at the next run. */
     public function testARunOutOfTimeBeginsNoBackupAndTheShopGoesAtTheNext(): void
     {
@@ -136,7 +167,8 @@ final class SendBackupsTaskTest extends DatabaseTestCase
 
         $this->service(SendBackupsTask::class)->run();
         self::assertSame(['sendDocument'], $this->telegram()->calls());
-        self::assertEqualsWithDelta(time(), $this->begun()[Bot::MAIN], 5);
+        // Kept in real time, as the backups' files are dated.
+        self::assertEqualsWithDelta(time(), $this->begun()[Bot::MAIN], 60);
     }
 
     /**

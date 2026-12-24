@@ -8,6 +8,7 @@ use App\Core\Config\ConfigFile;
 use App\Core\Config\Repository as Config;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Choice;
@@ -19,6 +20,7 @@ use App\Core\Forms\Fields\Text;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Fields\Url;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Core\Http\Urls;
 use App\Core\Mail\MailBody;
 use App\Core\Mail\Mailer;
@@ -38,7 +40,7 @@ use App\Modules\Telegram\Api\BotToken;
 use App\Modules\Telegram\Api\BotTokenException;
 use App\Support\Email;
 use App\Support\Input;
-use App\Support\Persian;
+use App\Support\Mobile;
 use App\Support\Timezones;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
@@ -46,8 +48,9 @@ use Psr\Log\LoggerInterface;
 /**
  * The owner's «تنظیمات پنل» and the installer's view of config.php — never the settings table, since these are needed
  * before a database answers. Groups `app`, `telegram` and `advanced` are declared here; `database` is
- * DatabaseSettings' (written only once a database answers), `mail` MailSettings', `sms` SmsSettings'. Moving the Bot API's address to
- * another origin would send every bot's token there — agents' too — so that save asks the owner's current password.
+ * DatabaseSettings' (written only once a database answers), `mail` MailSettings', `sms` SmsSettings'. Moving the Bot
+ * API's address to another origin would send every bot's token there — agents' too — so that save asks the owner's
+ * current password.
  * What hands over the main bot or the owner's seat is the owner's themselves alone (refuseOwnersOnly()): one of the main
  * shop's admins, working the bot's management with the owner's seat, saves the rest of these groups but not that — nor
  * the database, nor how email and SMS go out (saved or tried), which carry every sign-in code the shop sends. The
@@ -84,10 +87,10 @@ final class ConfigSettings
      */
     public function present(bool $owner = true): array
     {
-        $file = $this->file->all();
+        $kept = $this->kept();
         $groups = [];
         foreach ($this->groups() as $group) {
-            $groups[$group->key] = $group->present(static fn(Field $field): mixed => $file[$field->key] ?? null);
+            $groups[$group->key] = $group->present($kept);
         }
         $groups['database'] = $this->database->present();
         if (!$owner) {
@@ -126,23 +129,27 @@ final class ConfigSettings
      * @throws ValidationException|UnknownGroupException
      * @throws TooManyAttemptsException 429: the owner's password tried too often, from this address or for the account
      * @throws ActorRefusedException 403: one of the main shop's admins changing what is the owner's alone
+     * @throws SettingsChangedException the group changed since its form was opened (OpenedSettings)
      */
     public function update(string $group, array $input, ServerRequestInterface $request): array
     {
         if ($group === 'database') {
             self::theOwner($request, ActorRefusedException::ownersDatabase(...));
+            $this->database->askOpened($input);
             $this->saveDatabase($input);
 
             return $this->present(true);
         }
         if ($group === 'mail') {
             self::theOwner($request, ActorRefusedException::ownersMail(...));
+            $this->mail->askOpened($input);
             $this->write($this->mail->validate($input));
 
             return $this->present(true);
         }
         if ($group === 'sms') {
             self::theOwner($request, ActorRefusedException::ownersSms(...));
+            $this->sms->askOpened($input);
             $this->write($this->sms->validate($input));
 
             return $this->present(true);
@@ -151,6 +158,7 @@ final class ConfigSettings
         $errors = [];
         $settings = [];
         $form = $this->group($group);
+        OpenedSettings::askForm($form, $input, $this->kept());
         try {
             $settings = $this->check($form, $input);
         } catch (ValidationException $e) {
@@ -284,17 +292,15 @@ final class ConfigSettings
      *
      * @return array{code: string} The code sent, for the owner to match against the SMS
      * @throws ActorRefusedException 403: one of the main shop's admins
-     * @throws ValidationException 422 on `to`: no number a phone has
+     * @throws ValidationException 422 on `to`: no Iranian mobile number
      * @throws SmsNotReadyException 422: no driver, or not its settings, saved
      * @throws SmsFailedException 502: the provider did not take it — its reason said
      */
     public function testSms(string $to, ServerRequestInterface $request): array
     {
         self::theOwner($request, ActorRefusedException::ownersSms(...));
-        $phone = self::phone($to);
-        if ($phone === null) {
-            throw ValidationException::on('to', trim($to) === '' ? 'شماره موبایل گیرنده را وارد کنید.' : 'شماره موبایل گیرنده درست نیست؛ آن را مثل 09121234567 یا +989121234567 بنویسید.');
-        }
+        // Read as the sign-in reads it: a number the test reaches is one a customer's code reaches.
+        $phone = Mobile::of($to) ?? throw ValidationException::on('to', (string) Mobile::problem($to));
         if (!$this->smsSender->available()) {
             throw new SmsNotReadyException();
         }
@@ -346,14 +352,14 @@ final class ConfigSettings
                     (string) $this->config->get('telegram.username'),
                     label: 'نام کاربری ربات',
                     max: 32,
-                    pattern: '/^[A-Za-z][A-Za-z0-9_]{3,31}$/',
-                    mismatch: 'نام کاربری ربات فقط می‌تواند حروف انگلیسی، عدد و _ داشته باشد (بدون @).',
+                    pattern: '/^[A-Za-z][A-Za-z0-9_]{3,31}$/D',
+                    mismatch: 'نام کاربری ربات را بدون @ بنویسید: دست‌کم 4 کاراکتر، فقط حروف انگلیسی، عدد و _، و با یک حرف شروع شود.',
                     normalize: static fn(string $username): string => ltrim($username, '@'),
                 ),
                 $this->apiUrl(),
                 new Number('poll_timeout', 'TELEGRAM_POLL_TIMEOUT', (int) $this->config->get('telegram.poll_timeout'), label: 'تایم‌اوت long polling', min: 1, max: 60, unit: 'ثانیه'),
                 // The secret is the whole lock on the bot's door (whoever knows the address can post updates): long enough.
-                new Secret('webhook_secret', 'TELEGRAM_WEBHOOK_SECRET', (string) $this->config->get('telegram.webhook_secret'), pattern: '/^[A-Za-z0-9_-]{16,256}$/', mismatch: 'رمز Webhook باید دست‌کم 16 کاراکتر باشد و فقط حروف انگلیسی، عدد، _ و - داشته باشد.'),
+                new Secret('webhook_secret', 'TELEGRAM_WEBHOOK_SECRET', (string) $this->config->get('telegram.webhook_secret'), pattern: '/^[A-Za-z0-9_-]{16,256}$/D', mismatch: 'رمز Webhook باید دست‌کم 16 کاراکتر باشد و فقط حروف انگلیسی، عدد، _ و - داشته باشد.'),
             ]),
             new Form('advanced', [
                 new Choice('log_level', 'LOG_LEVEL', (string) $this->config->get('logging.level'), self::LOG_LEVELS, refusal: 'سطح لاگ معتبر نیست.'),
@@ -498,31 +504,9 @@ final class ConfigSettings
         return $to !== null && $to !== $origin($this->apiUrl()->cast($this->file->get('TELEGRAM_API_URL')));
     }
 
-    /**
-     * A phone number as typed — «09121234567», «۹۱۲ ۱۲۳ ۴۵۶۷», «+98 912…», «0098…» — in E.164; null for none a phone has.
-     */
-    private static function phone(string $typed): ?string
-    {
-        $text = Persian::latinDigits(trim($typed));
-        $plus = str_starts_with($text, '+');
-        $digits = (string) preg_replace('/[\s\-().]+/u', '', ltrim($text, '+'));
-        if ($digits === '' || !ctype_digit($digits)) {
-            return null;
-        }
-        $e164 = match (true) {
-            $plus => '+' . $digits,
-            str_starts_with($digits, '00') => '+' . substr($digits, 2),
-            str_starts_with($digits, '09') && strlen($digits) === 11 => '+98' . substr($digits, 1),
-            str_starts_with($digits, '9') && strlen($digits) === 10 => '+98' . $digits,
-            default => '+' . $digits,
-        };
-
-        return preg_match('/^\+[1-9][0-9]{7,14}$/', $e164) === 1 ? $e164 : null;
-    }
-
     private function cronToken(): Secret
     {
-        return new Secret('cron_token', 'CRON_TOKEN', (string) $this->config->get('shop.cron_token'), pattern: '/^[A-Za-z0-9_-]{16,128}$/', mismatch: 'توکن Cron باید دست‌کم 16 کاراکتر از حروف انگلیسی، عدد، _ و - باشد.');
+        return new Secret('cron_token', 'CRON_TOKEN', (string) $this->config->get('shop.cron_token'), pattern: '/^[A-Za-z0-9_-]{16,128}$/D', mismatch: 'توکن Cron باید دست‌کم 16 کاراکتر از حروف انگلیسی، عدد، _ و - باشد.');
     }
 
     /**
@@ -534,9 +518,15 @@ final class ConfigSettings
      */
     private function check(Form $group, array $input): array
     {
+        return $group->check($input, $this->kept());
+    }
+
+    /** @return \Closure(Field<mixed>): mixed What config.php holds under a field's key */
+    private function kept(): \Closure
+    {
         $file = $this->file->all();
 
-        return $group->check($input, static fn(Field $field): mixed => $file[$field->key] ?? null);
+        return static fn(Field $field): mixed => $file[$field->key] ?? null;
     }
 
     /**

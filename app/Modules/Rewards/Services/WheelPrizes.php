@@ -4,15 +4,21 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
-use App\Modules\Catalog\Models\Plan;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Enums\RewardKind;
+use App\Modules\Rewards\Forms\PrizePlan;
 use App\Modules\Rewards\Models\WheelPrize;
 use App\Modules\Users\Services\WalletSettings;
 use App\Support\Input;
 use App\Support\Money;
+use App\Support\Text;
 use App\Support\Validation;
 
 /**
@@ -30,6 +36,8 @@ final class WheelPrizes
 
     public const DAYS_MAX = 3650;
 
+    public function __construct(private readonly KeyedRequests $requests) {}
+
     /** @return list<array<string, mixed>> Every slice in the admin's order. */
     public function all(): array
     {
@@ -37,24 +45,34 @@ final class WheelPrizes
     }
 
     /**
+     * A new slice, last on the wheel — under the request's Idempotency-Key `$key`, when it sent one, made once (a second
+     * would double its odds): the same request again answers the slice the key made, as it is now.
+     *
      * @param array<string, mixed> $input {label, kind, amount?, plan_id?, weight, enabled?}
      * @throws ValidationException
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      */
-    public function create(array $input): WheelPrize
+    public function create(array $input, ?string $key = null): WheelPrize
     {
-        $prize = new WheelPrize(self::validate($input, null) + ['sort' => Sorting::next(WheelPrize::class)]);
-        $prize->save();
+        $fields = self::validate($input, null);
+        $request = KeyedRequest::of($key, CurrentBot::forNewRow(), 'wheel prize', ['prize' => json_encode($fields, JSON_THROW_ON_ERROR)]);
+        $prize = null;
+        $earlier = $this->requests->record($request, static function () use ($fields, &$prize): int {
+            $prize = WheelPrize::query()->create($fields + ['sort' => Sorting::next(WheelPrize::class)]);
 
-        return $prize->load('plan');
+            return $prize->id;
+        });
+
+        return ($prize ?? WheelPrize::query()->findOrFail((int) $earlier))->load('plan');
     }
 
     /**
-     * @param array<string, mixed> $input
+     * @param array<string, mixed> $input The whole form, saved on the slice as it was opened (OpenedRow)
      * @throws ValidationException
      */
     public function update(WheelPrize $prize, array $input): WheelPrize
     {
-        $prize->fill(self::validate($input, $prize))->save();
+        OpenedRow::save($prize, $input, static fn() => $prize->fill(self::validate($input, $prize))->save());
 
         return $prize->load('plan');
     }
@@ -86,9 +104,12 @@ final class WheelPrizes
             'kind' => $prize->kind->value,
             'amount' => $prize->amount,
             'plan' => $prize->plan === null ? null : ['id' => $prize->plan->id, 'name' => $prize->plan->name],
+            // One picked before the owner hid it stays on the slice (PrizePlan::refusal()), which nobody wins meanwhile.
+            'plan_hidden' => $prize->plan?->hidden_by_owner === true,
             'weight' => $prize->weight,
             'enabled' => $prize->enabled,
             'sort' => $prize->sort,
+            'updated_at' => $prize->updated_at?->toIso8601String(),
         ];
     }
 
@@ -105,7 +126,7 @@ final class WheelPrizes
 
         $label = Input::text($input, 'label');
         $message = match (true) {
-            $label === '' => 'متنی که گردونه نشان می‌دهد را بنویسید؛ مثلا «۱۰ گیگ حجم».',
+            Text::blank($label) => 'متنی را که گردونه نشان می‌دهد بنویسید؛ مثلا «۱۰ گیگ حجم».',
             mb_strlen($label) > self::LABEL_MAX => Validation::tooLong('متن جایزه', self::LABEL_MAX),
             default => null,
         };
@@ -121,7 +142,7 @@ final class WheelPrizes
         } elseif ($kind === RewardKind::Wallet) {
             $value = Input::amount($input, 'amount');
             if ($value === null || $value < Reward::WALLET_MIN || $value > WalletSettings::TOPUP_MAX) {
-                $errors['amount'][] = sprintf('مبلغ جایزه باید مبلغی بین %s تا %s باشد.', Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX));
+                $errors['amount'][] = sprintf('مبلغ جایزه باید بین %s تا %s باشد.', Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX));
             } else {
                 $amount = Money::normalize($value);
             }
@@ -140,12 +161,10 @@ final class WheelPrizes
                 $amount = (string) $value;
             }
         } elseif ($kind === RewardKind::Plan) {
-            $id = Input::integer($input, 'plan_id');
-            $plan = $id === null ? null : Plan::query()->find($id);
-            if ($plan === null) {
-                $errors['plan_id'][] = 'پلنی را انتخاب کنید که سرویسش جایزه داده می‌شود.';
-            } else {
-                $planId = $plan->id;
+            $planId = Input::integer($input, 'plan_id');
+            $refusal = $planId === null ? 'پلنی را انتخاب کنید که سرویسش جایزه داده می‌شود.' : PrizePlan::refusal($planId, $prize?->plan_id);
+            if ($refusal !== null) {
+                $errors['plan_id'][] = $refusal;
             }
         }
 

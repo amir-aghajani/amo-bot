@@ -53,6 +53,8 @@ final class FormTest extends TestCase
         self::assertSame('تعداد روز باید عددی بین 1 تا 30 باشد.', self::refusal($days, ['days' => 'two']));
         self::assertSame('تایم‌اوت باید عددی بین 5 تا 120 ثانیه باشد.', self::refusal($timeout, []));
         self::assertSame([12, 3, 3], [$days->cast('12'), $days->cast(45), $days->cast(null)], 'kept out of bounds reads as the default');
+        self::assertSame([1, 30, 1, 30], [$days->read(['days' => 1], null), $days->read(['days' => 30], null), $days->cast(1), $days->cast(30)], 'its bounds are within them');
+        self::assertSame(['تعداد روز باید عددی بین 1 تا 30 باشد.', 3, 3], [self::refusal($days, ['days' => 0]), $days->cast(0), $days->cast(31)]);
     }
 
     public function testANumberMayBeHeldToAnotherAsItsFloor(): void
@@ -71,9 +73,13 @@ final class FormTest extends TestCase
         $credit = new Amount('credit', 'agency.default_credit', default: '0', label: 'اعتبار اولیه', min: '0', max: '1000000');
 
         self::assertSame('250000.00', $credit->read(['credit' => '۲۵۰٬۰۰۰'], null));
-        self::assertSame('اعتبار اولیه باید مبلغی بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '2000000']));
-        self::assertSame('اعتبار اولیه باید مبلغی بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '5.5']), 'whole Toman, the only unit');
+        self::assertSame('اعتبار اولیه باید بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '2000000']));
+        self::assertSame('اعتبار اولیه باید بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '5.5']), 'whole Toman, the only unit');
         self::assertSame(['5000.00', '0.00', '0.00'], [$credit->cast('5000.00'), $credit->cast('5.5'), $credit->cast('-1')], 'kept: whole Toman, else the default');
+        self::assertSame(['0.00', '1000000.00'], [$credit->read(['credit' => '0'], null), $credit->read(['credit' => '1000000'], null)], 'its bounds are within them');
+        self::assertSame('اعتبار اولیه باید بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '1000001']));
+        self::assertSame('اعتبار اولیه باید بین ۰ تومان تا ۱٬۰۰۰٬۰۰۰ تومان باشد.', self::refusal($credit, ['credit' => '-1']));
+        self::assertSame(['1000000.00', '0.00'], [$credit->cast('1000000.00'), $credit->cast('1000001')]);
     }
 
     public function testNumbersAreReadFromAListOrAsTypedSortedWithoutRepeats(): void
@@ -92,16 +98,22 @@ final class FormTest extends TestCase
         self::assertSame('هیچ‌کدام از مبلغ‌های پیشنهادی نمی‌تواند از حداقل شارژ کمتر باشد.', $presets->conflict(['min' => 30, 'presets' => [20, 50]]));
         self::assertNull($presets->conflict(['presets' => [20]]), 'nothing to compare with a minimum that was refused');
         self::assertSame([[10, 20], [50]], [$presets->cast([20, 10]), $presets->cast([10, 'x'])]);
+        self::assertSame([1, 1000], $presets->read(['presets' => '1000 1'], null), 'each may be a bound');
+        foreach (['0', '1001'] as $past) {
+            self::assertSame('مبلغ‌های پیشنهادی باید عددهایی بین 1 تا 1000 تومان باشند.', self::refusal($presets, ['presets' => "20 {$past}"]));
+        }
+        self::assertNull($presets->conflict(['min' => 20, 'presets' => [20, 50]]), 'as much as the minimum');
     }
 
     public function testTextIsTrimmedRequiredWhenItMustBeAndOfItsShape(): void
     {
         $contact = new Text('contact', 'bot.support_contact', default: '', label: 'راه ارتباط', max: 5);
-        $username = new Text('username', 'TELEGRAM_BOT_USERNAME', default: '', label: 'نام کاربری', max: 32, pattern: '/^[a-z_]{4,32}$/', mismatch: 'نام کاربری درست نیست.', normalize: static fn(string $value): string => ltrim($value, '@'));
+        $username = new Text('username', 'TELEGRAM_BOT_USERNAME', default: '', label: 'نام کاربری', max: 32, pattern: '/^[a-z_]{4,32}\z/', mismatch: 'نام کاربری درست نیست.', normalize: static fn(string $value): string => ltrim($value, '@'));
         $name = new Text('name', 'APP_NAME', default: 'AmoBot', label: 'نام برنامه', max: 64, required: true);
 
         self::assertSame(['@amo', ''], [$contact->read(['contact' => ' @amo '], null), $contact->read([], null)]);
-        self::assertSame(Validation::tooLong('راه ارتباط', 5), self::refusal($contact, ['contact' => '@amo_support']));
+        self::assertSame('سلامت', $contact->read(['contact' => 'سلامت'], null), 'as long as it may be, in characters');
+        self::assertSame(Validation::tooLong('راه ارتباط', 5), self::refusal($contact, ['contact' => 'سلامتی']));
         self::assertSame('amo_bot', $username->read(['username' => '@amo_bot'], null));
         self::assertSame('نام کاربری درست نیست.', self::refusal($username, ['username' => 'a b']));
         self::assertSame('نام برنامه را وارد کنید.', self::refusal($name, ['name' => '  ']));
@@ -115,7 +127,7 @@ final class FormTest extends TestCase
     {
         $name = new Text('name', 'APP_NAME', default: '', label: 'نام برنامه', max: 64);
         $server = new Text('name', 'name', '', label: 'نام سرور', max: 64, pattern: '/^(?!.*<tg-emoji)/is', mismatch: 'ایموجی پرمیوم نه.');
-        $proxy = new Text('proxy_username', 'proxy_username', '', label: 'نام کاربری پراکسی', max: 64, pattern: '/^[^\x00-\x1f\x7f]*$/', mismatch: 'نام کاربری پراکسی نباید کاراکتر کنترلی داشته باشد.');
+        $proxy = new Text('proxy_username', 'proxy_username', '', label: 'نام کاربری پراکسی', max: 64, pattern: '/^[^\x00-\x1f\x7f]*\z/', mismatch: 'نام کاربری پراکسی نباید کاراکتر کنترلی داشته باشد.');
         $notes = new Text('notes', 'notes', '', label: 'یادداشت', max: 200, type: FieldType::Textarea);
         $path = new Text('save_path', 'SESSION_SAVE_PATH', '', label: 'پوشه', max: 200, type: FieldType::Path);
 
@@ -142,8 +154,8 @@ final class FormTest extends TestCase
         self::assertSame('آدرس درست نیست.', self::refusal($url, ['url' => 'shop.example.com']));
         self::assertSame('آدرس سایت را وارد کنید.', self::refusal($url, ['url' => ' ']));
         self::assertSame('آدرس درست نیست.', self::refusal($url, ['url' => 'https://user:pass@shop.example.com']), 'no credentials in an address');
-        self::assertSame('آدرس سایت نباید شامل پارامتر (?) یا قطعه (#) باشد.', self::refusal($url, ['url' => 'https://shop.example.com/?ref=1']));
-        self::assertSame('آدرس سایت نباید شامل پارامتر (?) یا قطعه (#) باشد.', self::refusal($url, ['url' => 'https://shop.example.com/#top']));
+        self::assertSame('آدرس سایت نباید علامت ? یا # داشته باشد.', self::refusal($url, ['url' => 'https://shop.example.com/?ref=1']));
+        self::assertSame('آدرس سایت نباید علامت ? یا # داشته باشد.', self::refusal($url, ['url' => 'https://shop.example.com/#top']));
 
         $panel = new Url('base_url', 'base_url', '', label: 'آدرس پنل', refusal: 'x', required: false, max: 40, credentials: 'رمز را در فیلد خودش بنویسید.', pages: '#/panel(/|$)#', pagesRefusal: 'آدرس پایه پنل را بنویسید.');
         self::assertSame('', $panel->read(['base_url' => ''], null), 'blank while not required');
@@ -157,7 +169,7 @@ final class FormTest extends TestCase
 
     public function testASecretIsNeverShownKeptWhenLeftBlankAndClearedOnRequest(): void
     {
-        $secret = new Secret('token', 'CRON_TOKEN', default: '', pattern: '/^[a-z0-9]{8,}$/', mismatch: 'کوتاه است.');
+        $secret = new Secret('token', 'CRON_TOKEN', default: '', pattern: '/^[a-z0-9]{8,}\z/', mismatch: 'کوتاه است.');
 
         self::assertSame('keptsecret', $secret->read([], 'keptsecret'));
         self::assertSame('newsecret1', $secret->read(['token' => 'newsecret1'], 'keptsecret'));
@@ -202,7 +214,7 @@ final class FormTest extends TestCase
 
     public function testASecretThatMustBeThereIsRefusedWhenNoneEndsUpKept(): void
     {
-        $key = new Secret('key', 'RESEND_KEY', '', pattern: '/^re_\w+$/', mismatch: 'کلید درست نیست.', missing: 'کلید را وارد کنید.');
+        $key = new Secret('key', 'RESEND_KEY', '', pattern: '/^re_\w+\z/', mismatch: 'کلید درست نیست.', missing: 'کلید را وارد کنید.');
 
         self::assertSame('re_kept', $key->read([], 're_kept'), 'one kept is there');
         self::assertSame(['کلید را وارد کنید.', 'کلید را وارد کنید.'], [self::refusal($key, []), self::refusal($key, ['key' => '', 'clear_key' => true])], 'none kept, or the one kept cleared');
@@ -216,7 +228,7 @@ final class FormTest extends TestCase
             new Toggle('on', 'bot.on', default: true),
             $min,
             new Numbers('presets', 'bot.presets', default: [], label: 'مبلغ‌های پیشنهادی', min: 1, max: 1000, most: 8, atLeast: $min),
-            new Secret('token', 'bot.token', '', pattern: '/^\w+$/', mismatch: 'x'),
+            new Secret('token', 'bot.token', '', pattern: '/^\w+\z/', mismatch: 'x'),
         ]);
         $kept = static fn(Field $field): mixed => ['bot.on' => true, 'bot.topup_min' => 40, 'bot.presets' => [50], 'bot.token' => 'kept'][$field->key];
 
@@ -295,7 +307,7 @@ final class FormTest extends TestCase
             new Text('host', 'MAIL_HOST', '', label: 'سرور', max: 255, required: true),
             new Number('port', 'MAIL_PORT', 587, label: 'پورت', min: 1, max: 65535),
             new Text('from_name', 'MAIL_FROM_NAME', '', label: 'نام', max: 64),
-            new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+$/', mismatch: 'x', boundTo: ['host' => null, 'port' => null], moved: $moved),
+            new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['host' => null, 'port' => null], moved: $moved),
         ]);
         $kept = static fn(Field $field): mixed => ['MAIL_HOST' => 'mail.example.com', 'MAIL_PORT' => '587', 'MAIL_PASSWORD' => 'kept p@ss'][$field->key] ?? null;
         $smtp = ['host' => 'mail.example.com', 'port' => '587', 'from_name' => 'امو'];
@@ -332,7 +344,7 @@ final class FormTest extends TestCase
     /** What one driver keeps stands in for a field left blank while that driver stays chosen; another starts with nothing kept. */
     public function testADriversKeptValuesAreItsOwnAlone(): void
     {
-        $form = new Form('captcha', [new Secret('secret_key', 'secret_key', '', pattern: '/^.+$/', mismatch: 'x', missing: 'کلید را وارد کنید.')]);
+        $form = new Form('captcha', [new Secret('secret_key', 'secret_key', '', pattern: '/^.+\z/', mismatch: 'x', missing: 'کلید را وارد کنید.')]);
         $kept = ['secret_key' => 'kept-for-turnstile'];
 
         self::assertSame(['secret_key' => 'kept-for-turnstile'], $form->check([], Form::keptFor('turnstile', 'turnstile', $kept)), 'the same driver: kept');
@@ -348,7 +360,7 @@ final class FormTest extends TestCase
     {
         $form = new Form('telegram', [
             new Url('api_url', 'TELEGRAM_API_URL', 'https://api.telegram.org', label: 'آدرس API تلگرام', refusal: 'x'),
-            new Secret('token', 'TELEGRAM_BOT_TOKEN', '', pattern: '/^.+$/', mismatch: 'x', boundTo: ['api_url' => Secret::byOrigin()], moved: 'توکن را دوباره وارد کنید.'),
+            new Secret('token', 'TELEGRAM_BOT_TOKEN', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['api_url' => Secret::byOrigin()], moved: 'توکن را دوباره وارد کنید.'),
         ]);
         $kept = static fn(Field $field): mixed => ['TELEGRAM_API_URL' => 'https://api.telegram.org', 'TELEGRAM_BOT_TOKEN' => '123:kept'][$field->key];
 
@@ -364,14 +376,14 @@ final class FormTest extends TestCase
         $this->expectException(\LogicException::class);
         $this->expectExceptionMessage('"host"');
 
-        new Form('smtp', [new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+$/', mismatch: 'x', boundTo: ['host' => null], moved: 'x')]);
+        new Form('smtp', [new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['host' => null], moved: 'x')]);
     }
 
     public function testASecretBoundToFieldsSaysWhatMovingThemMeans(): void
     {
         $this->expectException(\LogicException::class);
 
-        new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+$/', mismatch: 'x', boundTo: ['host' => null]);
+        new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+\z/', mismatch: 'x', boundTo: ['host' => null]);
     }
 
     /**

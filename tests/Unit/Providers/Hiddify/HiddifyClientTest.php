@@ -13,18 +13,17 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The Hiddify transport: an admin's UUID, in lower case, as the `Hiddify-API-Key` of every call under the admin path, a
@@ -33,6 +32,8 @@ use Tests\Support\FakePanel;
  */
 final class HiddifyClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://hd.test/Ad7Pq2Lm9Xc';
     private const KEY = '6F1C2A3B-4D5E-4F60-8A1B-2C3D4E5F6A7B';
     private const USER = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
@@ -200,6 +201,10 @@ final class HiddifyClientTest extends TestCase
         self::assertSame('an answer that is not whole JSON', $failure->excerpt);
         self::assertStringNotContainsString('c2VjcmV0', $failure->getMessage());
         self::assertStringNotContainsString('PRIVATE', $failure->getMessage());
+        self::assertFalse($failure->mayHaveBeenDone(), 'a read changes nothing');
+
+        $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"uuid": "' . self::USER . '", "wg_pk": "c2Vj'));
+        self::assertTrue(self::failure(fn() => $this->client()->post(HiddifyClient::ADMIN . '/user/', []))->mayHaveBeenDone(), 'a write answered as done');
     }
 
     public function testARedirectIsUnexpectedAndItsAddressKeepsNoUsersUuid(): void
@@ -296,7 +301,7 @@ final class HiddifyClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to hd.test port 443: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to hd.test port 443: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get(HiddifyClient::ADMIN . '/me/'));
 
@@ -326,17 +331,5 @@ final class HiddifyClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

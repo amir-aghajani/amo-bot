@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { UNSAFE_ErrorResponseImpl as RouteErrorResponse } from 'react-router'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +7,7 @@ import { idLabel } from '@/lib/direction'
 import { describeFailure, FAILURE_KINDS, failureFacts, failureReport, messageOf, notFoundReason, toastFailure, type FailureKind } from '@/lib/failure'
 import { setShopTimeZone } from '@/lib/format'
 import { STORAGE_KEYS } from '@/lib/storage'
+import { phpSource } from '@/test/php'
 
 /*
  * The one reading of a failure (lib/failure): which kind it is, by the status and what the transport knows of it; the
@@ -110,8 +109,7 @@ describe('reading a failure', () => {
 
 /** The text of a constant of the server's error handler — what it answers a 404 with —, read from its source. */
 function serverWords(pattern: RegExp): string {
-  const source = fs.readFileSync(path.join(import.meta.dirname, '../../../../app/Core/Http/ErrorHandler.php'), 'utf8')
-  const found = pattern.exec(source)?.[1]
+  const found = pattern.exec(phpSource('Core/Http/ErrorHandler'))?.[1]
   if (found === undefined) throw new Error(`ErrorHandler.php no longer has ${pattern}`)
   return found
 }

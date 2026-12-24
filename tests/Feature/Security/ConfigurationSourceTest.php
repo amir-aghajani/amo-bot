@@ -18,6 +18,9 @@ use Tests\TestCase;
  */
 final class ConfigurationSourceTest extends TestCase
 {
+    /** Every way PHP has to read the environment (its functions' names in any case). */
+    private const READS_IT = '/\b(?:apache_)?getenv\s*\(|\$_ENV\b|\bINPUT_ENV\b|(?<![\w>$:])env\s*\(/i';
+
     public function testWhatTheEnvironmentHoldsNeverReachesTheConfiguration(): void
     {
         [$server, $env] = [$_SERVER, $_ENV];
@@ -42,17 +45,27 @@ final class ConfigurationSourceTest extends TestCase
     public function testNoCodeReadsTheEnvironmentForWhatItRunsWith(): void
     {
         $root = dirname(__DIR__, 3);
-        $files = glob($root . '/config/*.php') ?: [];
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root . '/app', \FilesystemIterator::SKIP_DOTS)) as $file) {
-            /** @var \SplFileInfo $file */
-            if ($file->getExtension() === 'php') {
-                $files[] = $file->getPathname();
+        foreach (['app', 'bootstrap', 'config', 'public', 'routes'] as $folder) {
+            $read = 0;
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("{$root}/{$folder}", \FilesystemIterator::SKIP_DOTS)) as $file) {
+                /** @var \SplFileInfo $file */
+                if ($file->getExtension() === 'php') {
+                    $read++;
+                    self::assertDoesNotMatchRegularExpression(self::READS_IT, (string) file_get_contents($file->getPathname()), "{$file->getPathname()} reads the environment");
+                }
             }
+            self::assertGreaterThan(0, $read, "{$folder}/ was read");
         }
-        self::assertNotEmpty($files);
+    }
 
-        foreach ($files as $file) {
-            self::assertDoesNotMatchRegularExpression('/\bgetenv\s*\(|\$_ENV\b|(?<![\w>$:])env\s*\(/', (string) file_get_contents($file), "{$file} reads the environment");
+    /** The guard above sees every way PHP has to read it, and none in what only looks like one. */
+    public function testTheGuardKnowsEveryWayToReadTheEnvironment(): void
+    {
+        foreach (['getenv("APP_KEY")', '\getenv ( )', 'GetEnv("X")', '$_ENV["X"]', 'env("X")', 'return env( "X" );', 'filter_input(INPUT_ENV, "X")', 'apache_getenv("X")'] as $code) {
+            self::assertMatchesRegularExpression(self::READS_IT, $code);
+        }
+        foreach (['$this->env("X")', 'Loader::env("X")', '$env("X")', 'HINT_ENV_ADMIN'] as $code) {
+            self::assertDoesNotMatchRegularExpression(self::READS_IT, $code);
         }
     }
 }

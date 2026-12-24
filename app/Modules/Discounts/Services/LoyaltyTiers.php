@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Discounts\Services;
 
-use App\Core\Database\Sorting;
+use App\Core\Database\OpenedRow;
 use App\Core\Database\UniqueName;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Discounts\Models\LoyaltyTier;
-use App\Modules\Orders\Models\Order;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -38,7 +38,7 @@ final class LoyaltyTiers
     /**
      * Every tier, lowest threshold first, with its customers counted.
      *
-     * @return list<array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int}>
+     * @return list<array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int, updated_at: string|null}>
      */
     public function all(): array
     {
@@ -54,19 +54,19 @@ final class LoyaltyTiers
      */
     public function create(array $input): LoyaltyTier
     {
-        $tier = new LoyaltyTier(self::validate($input, new LoyaltyTier()) + ['sort' => Sorting::next(LoyaltyTier::class)]);
+        $tier = new LoyaltyTier(self::validate($input, new LoyaltyTier()));
         UniqueName::save($tier, self::TAKEN);
 
         return $tier;
     }
 
     /**
-     * @param array<string, mixed> $input {name, min_spent, discount_percent, cashback_percent}
+     * @param array<string, mixed> $input {name, min_spent, discount_percent, cashback_percent}, saved on the tier as it was opened (OpenedRow)
      * @throws ValidationException
      */
     public function update(LoyaltyTier $tier, array $input): LoyaltyTier
     {
-        UniqueName::save($tier->fill(self::validate($input, $tier)), self::TAKEN);
+        OpenedRow::save($tier, $input, static fn() => UniqueName::save($tier->fill(self::validate($input, $tier)), self::TAKEN));
 
         return $tier;
     }
@@ -80,14 +80,14 @@ final class LoyaltyTiers
     /**
      * One tier as the list shows it — every tier is read to count its customers, since each customer is on one.
      *
-     * @return array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int}
+     * @return array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int, updated_at: string|null}
      */
     public function presentOne(LoyaltyTier $tier): array
     {
         return self::present($tier, $this->population($this->loyalty->tiers())[$tier->id] ?? 0);
     }
 
-    /** @return array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int} */
+    /** @return array{id: int, name: string, min_spent: string, discount_percent: int, cashback_percent: int, customers: int, updated_at: string|null} */
     private static function present(LoyaltyTier $tier, int $customers): array
     {
         return [
@@ -97,6 +97,7 @@ final class LoyaltyTiers
             'discount_percent' => $tier->discount_percent,
             'cashback_percent' => $tier->cashback_percent,
             'customers' => $customers,
+            'updated_at' => $tier->updated_at?->toIso8601String(),
         ];
     }
 
@@ -116,9 +117,7 @@ final class LoyaltyTiers
         }
 
         $counts = [];
-        $orders = Order::spending()->toBase();
-        // Each order at what it kept (Order::keptAmount()), as Loyalty::spent() counts it.
-        $spent = $orders->selectRaw('user_id, SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->groupBy('user_id')->pluck('spent', 'user_id');
+        $spent = Loyalty::spentBy();
         $withheld = $this->settings->agentsWithoutPerks()
             ? array_flip(User::query()->where(static fn(Builder $agents) => LoyaltyStandings::wherePaysAgentPrices($agents))->pluck('id')->all())
             : [];
@@ -126,15 +125,15 @@ final class LoyaltyTiers
             if (isset($withheld[$user])) {
                 continue;
             }
-            $tier = Loyalty::tierFor(Money::normalize(is_numeric($sum) ? (string) $sum : '0'), $tiers);
+            $tier = Loyalty::tierFor($sum, $tiers);
             if ($tier !== null) {
                 $counts[$tier->id] = ($counts[$tier->id] ?? 0) + 1;
             }
         }
-        $zero = Loyalty::tierFor(Money::normalize(0), $tiers);
+        $zero = Loyalty::tierFor('0', $tiers);
         if ($zero !== null) {
-            $idle = count(array_diff_key($withheld, $spent->all()));
-            $counts[$zero->id] = ($counts[$zero->id] ?? 0) + max(0, User::query()->count() - $spent->count() - $idle);
+            $idle = count(array_diff_key($withheld, $spent));
+            $counts[$zero->id] = ($counts[$zero->id] ?? 0) + max(0, User::query()->count() - count($spent) - $idle);
         }
 
         return $counts;
@@ -150,7 +149,7 @@ final class LoyaltyTiers
         $errors = [];
 
         $name = Input::text($input, 'name');
-        if ($name === '') {
+        if (Text::blank($name)) {
             $errors['name'][] = 'نام سطح را وارد کنید؛ مثلا «برنزی» یا «طلایی».';
         } elseif (mb_strlen($name) > self::NAME_MAX) {
             $errors['name'][] = Validation::tooLong('نام سطح', self::NAME_MAX);
@@ -168,8 +167,8 @@ final class LoyaltyTiers
         $percents = [];
         foreach (['discount_percent' => 'درصد تخفیف', 'cashback_percent' => 'درصد کش‌بک'] as $field => $label) {
             $percent = Input::wholeOf($input[$field] ?? null);
-            if ($percent === null || $percent > 100) {
-                $errors[$field][] = "{$label} باید عددی بین 0 تا 100 باشد.";
+            if ($percent === null || $percent > Validation::PERCENT_MAX) {
+                $errors[$field][] = Validation::percentRange($label, least: 0);
             }
             $percents[$field] = (int) $percent;
         }

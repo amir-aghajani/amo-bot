@@ -7,11 +7,16 @@ namespace App\Modules\Store\Services;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Models\PlanServer;
+use App\Modules\Catalog\Services\ExactPrices;
 use App\Modules\Catalog\Services\PlanCategoryService;
+use App\Modules\Discounts\DTO\AutomaticDiscounts;
 use App\Modules\Orders\DTO\Buyer;
+use App\Modules\Orders\DTO\Quote;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\Services\ServerReadiness;
+use App\Modules\Rewards\Services\GiftPromises;
 use App\Modules\Store\Presenters\PlanPresenter;
 use App\Modules\Store\Presenters\ServerPresenter;
 use App\Modules\Users\Models\User;
@@ -21,8 +26,9 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 /**
  * What the website sells: exactly what the bot's «خرید اشتراک» offers now (PlanCategoryService::catalogue(), in a few
  * queries however many plans and servers), each plan with the servers it may be picked on and the prices the reader pays
- * (Pricing: a first-purchase or agent price when theirs, less their largest automatic discount); and how those servers
- * stand.
+ * (Pricing: a first-purchase or agent price when theirs, less their largest automatic discount) — and what that comes
+ * to where the plan's price is written exactly in other currencies (ExactPrices), and the gifts that come with it on each
+ * of those servers («هدیه همراه خرید», GiftPromises); and how those servers stand.
  */
 final class StoreCatalog
 {
@@ -30,25 +36,22 @@ final class StoreCatalog
         private readonly PlanCategoryService $categories,
         private readonly Pricing $pricing,
         private readonly ServerReadiness $readiness,
+        private readonly ExactPrices $exact,
+        private readonly GiftPromises $gifts,
     ) {}
 
     /**
      * Every active category in order (an empty one too, as the bot offers it), then the plans of none or of a switched-off
      * one as a last group without a category. A plan is listed only while it can be delivered now. Priced for `$customer`
-     * (null: a guest), who is looked up once for the whole catalogue.
+     * (null: a guest), who is looked up once for the whole catalogue — as are the gifts that come with its plans.
      *
      * @return list<array{category: array{id: int, name: string}|null, plans: list<array<string, mixed>>}>
      */
     public function groups(?User $customer): array
     {
         ['groups' => $groups, 'choices' => $choices] = $this->categories->catalogue();
-        $buyer = $this->buyer($customer, $groups);
-        $automatic = $this->pricing->automatic($customer);
 
-        return array_map(static fn(array $group): array => [
-            'category' => PlanPresenter::category($group['category']),
-            'plans' => array_values($group['plans']->map(static fn(Plan $plan): array => PlanPresenter::present($plan, $group['category'], $choices[$plan->id], $buyer, Pricing::offer($buyer, $automatic, $plan)))->all()),
-        ], $groups);
+        return $this->offered($customer, $groups, $choices);
     }
 
     /**
@@ -63,9 +66,7 @@ final class StoreCatalog
         foreach ($groups as $group) {
             $plan = $group['plans']->first(static fn(Plan $plan): bool => $plan->id === $id);
             if ($plan !== null) {
-                $buyer = $this->pricing->buyer($customer, $plan);
-
-                return PlanPresenter::present($plan, $group['category'], $choices[$plan->id], $buyer, Pricing::offer($buyer, $this->pricing->automatic($customer), $plan));
+                return $this->offered($customer, [['category' => $group['category'], 'plans' => new Collection([$plan])]], $choices)[0]['plans'][0];
             }
         }
 
@@ -73,24 +74,48 @@ final class StoreCatalog
     }
 
     /**
-     * The reader as the plans' prices see them (Pricing::buyer(), asked once — and not at all while no plan has another price).
+     * Groups of plans as the reader is offered them: each at what they pay for it today, with the gifts it brings them on
+     * each of its servers (GiftPromises::browse()) — the reader, their discounts and the shop's gifts read once for all.
      *
      * @param list<array{category: PlanCategory|null, plans: Collection<int, Plan>}> $groups
+     * @param array<int, list<array{server: Server, inbounds: Collection<int, ServerInbound>}>> $choices By plan id
+     * @return list<array{category: array{id: int, name: string}|null, plans: list<array<string, mixed>>}>
      */
-    private function buyer(?User $customer, array $groups): Buyer
+    private function offered(?User $customer, array $groups, array $choices): array
     {
         $plans = [];
         foreach ($groups as $group) {
             array_push($plans, ...$group['plans']->all());
         }
+        $buyer = $this->pricing->buyer($customer, ...$plans);
+        $automatic = $this->pricing->automatic($customer);
+        $offers = [];
+        foreach ($plans as $plan) {
+            $offers[$plan->id] = $this->offer($buyer, $automatic, $plan);
+        }
+        $promises = $this->gifts->browse($customer, $plans, $offers, $choices);
 
-        return $this->pricing->buyer($customer, ...$plans);
+        return array_map(static fn(array $group): array => [
+            'category' => PlanPresenter::category($group['category']),
+            'plans' => array_values($group['plans']->map(static fn(Plan $plan): array => PlanPresenter::present($plan, $group['category'], $choices[$plan->id], $buyer, $offers[$plan->id], $promises[$plan->id]))->all()),
+        ], $groups);
     }
 
     /**
-     * The servers of the plans switched on — but those the owner keeps from an agent's shop —, in the servers' order:
-     * whether each takes a new customer now (ServerReadiness) and when the shop last reached its panel. Their room is
-     * counted in the same query.
+     * What the reader pays for the plan today (Pricing::offer(), the reader read once for the list), with its price as
+     * written exactly in other currencies for that tier (ExactPrices::plan()): what the quote's `priced` comes to.
+     */
+    private function offer(Buyer $buyer, AutomaticDiscounts $automatic, Plan $plan): Quote
+    {
+        $offer = Pricing::offer($buyer, $automatic, $plan);
+
+        return $offer->withExact($this->exact->plan($plan, $offer->pricing));
+    }
+
+    /**
+     * The servers of the plans switched on (Plan::active(): those only renewed too — their customers use them) — but
+     * those the owner keeps from an agent's shop —, in the servers' order: whether each takes a new customer now
+     * (ServerReadiness) and when the shop last reached its panel. Their room is counted in the same query.
      *
      * @return list<array{id: int, name: string, available: bool, checked_at: string|null}>
      */

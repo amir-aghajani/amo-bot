@@ -10,7 +10,9 @@ goes to their Telegram chat when they have a Telegram account; a customer withou
 is signed in to goes to both ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). Every notice is in one
 wording: the shop's own bot text, as the bot sent it (or would have) — but a service's username and password, which the
 kept words replace with a pointer to the service's page («نام کاربری و رمز ورود را در صفحه همین سرویس ببینید.»): read
-them there (`credentials`, [services](Store-API-After-Buying.md#services)). What is not a notice is not in the feed: a
+them there (`credentials`, [services](Store-API-After-Buying.md#services)). Its amounts are in the display of the
+shop's bot messages as it was sent ([«نمایش قیمت» › «پیام‌های ربات»](Bot-Settings.md#prices)), not `GET /`'s
+`price_display` — but a sum still to pay exactly, which is full Toman. What is not a notice is not in the feed: a
 broadcast to many customers, and the answers of a conversation the customer is having — the bot's screens, a wallet
 purchase's or renewal's own confirmation (the website's checkout answers it). Paths are under the [base
 address](Store-API.md#the-base-address); every one here takes the customer's bearer token.
@@ -62,11 +64,11 @@ address](Store-API.md#the-base-address); every one here takes the customer's bea
 | `type` | About | `subject` |
 |---|---|---|
 | `payment_settled` | a payment approved — a receipt by support, an online payment by its gateway: the service delivered, the wallet charged — or the order not delivered: a failed delivery support finishes, or one never delivered (its `failure` `first_purchase_used` or `service_changed_hands`: [why an order failed](Store-API-Buying.md#why-an-order-failed)) whose payment support settles with them | order |
-| `payment_credited` | an online payment that came in once its order had closed (paid another way, cancelled or expired): its money put in the wallet | order |
+| `payment_credited` | an online payment that came in once its order had closed (paid another way, cancelled or expired): its money put in the wallet — or a renewal paid and not delivered, another renewal of the service its checkout did not show having come first: its money in the wallet (a free one: no word of money) ([a renewal](Store-API-Buying.md#a-renewal)) — or an order paid that was no longer a first purchase, or whose service was handed to another customer: its money in the wallet | order |
 | `payment_held` | an online payment held for support once its order had closed (dropped unpaid, or paid another way) — its gateway reported money: not to pay again, support is checking it (never one opened under a merchant code or key changed since, which the shop never asked about, nor one its gateway gives the money back on) | order |
 | `payment_rejected` | a receipt refused, with the reason | order |
 | `order_cancelled` | an order cancelled by support | order |
-| `payment_refunded` | a payment back in the wallet | order |
+| `payment_refunded` | a payment back in the wallet — and what came with its order as a gift, taken back with it | order |
 | `topup_refunded` | a wallet top-up given back, its amount taken out of the wallet | order |
 | `wallet_sent`, `wallet_received` | money they sent another customer from their wallet, or money another customer sent them («انتقال موجودی», [sending money](Store-API-After-Buying.md#sending-money-to-another-customer)) | `null` |
 | `payment_reminder` | a reminder of a card payment never finished | order |
@@ -76,7 +78,9 @@ address](Store-API.md#the-base-address); every one here takes the customer's bea
 | `service_transferred` | a service of theirs support handed to another customer ([handing a service on](Store-API-After-Buying.md#handing-a-service-to-another-customer)) | `null` |
 | `service_received` | a service handed to them, by its previous owner or by support — who keeps its link until they change it | subscription |
 | `service_granted` | days or traffic added to a service | subscription |
-| `expiry_reminder`, `traffic_reminder` | a service ending soon, or its traffic running low | subscription |
+| `expiry_reminder`, `traffic_reminder` | a service ending soon — with what renewing it early brings, while something does ([renewing early](Store-API-After-Buying.md#renewing-early)) —, or its traffic running low | subscription |
+| `usage_low`, `usage_off`, `usage_on` | a service paid as it is used ([there](Store-API-After-Buying.md#a-service-paid-as-it-is-used)): the wallet pays for little more of it; it was switched off; it is on again. `usage_off` covers two cases: the wallet cannot pay, or the shop paused it for a while with nothing for the customer to pay (an agent's shop out of the agent's traffic). The type does not say which: show its text, and read the service's `meter.state` (`off_for_balance` or `paused`) before offering a top-up | subscription |
+| `usage_deleted` | such a service deleted by itself: its wallet kept it off for longer than the shop keeps one ([Pay as you go](Pay-As-You-Go.md#deleted-by-itself)) | `null` |
 | `auto_renewed` | a service renewed from the wallet | order (the renewal) |
 | `auto_renew_short` | the wallet short of an automatic renewal | subscription |
 | `renewal_failed` | an automatic renewal paid but not delivered: a failed delivery support finishes — or, its service handed to another customer meanwhile (`service_changed_hands`), never delivered, support settling the payment with them | order |
@@ -86,7 +90,7 @@ address](Store-API.md#the-base-address); every one here takes the customer's bea
 | `agency_traffic_short` | an order their bot could not deliver: its traffic does not cover it | `null` |
 | `agency_renewed`, `agency_renewal_rejected` | an agent's request for their agency's end to be moved on approved, with the new end, or rejected ([renewing an agency](Agency.md#renewing-an-agency)) | `null` |
 | `agency_expiring`, `agency_minimum_short`, `agency_suspended`, `agency_resumed` | their agency's end is near; a month nears its end with their traffic bought below their monthly minimum; their bot's selling suspended, or open again ([the terms of selling](Agency.md#the-terms-of-selling-an-end-and-a-monthly-minimum)) | `null` |
-| `way_in_added`, `way_in_removed` | a Telegram account, a Google account or an email added to their account, or taken off it | `null` |
+| `way_in_added`, `way_in_removed` | a Telegram account, a Google account, an email or a mobile number added to their account, or taken off it | `null` |
 | `password_changed` | their password set or changed (`PUT /me/password`), reset, or set by a merge ([the merge offer](Store-API-Account.md#the-merge-offer)); an email added with its password is told as `way_in_added` | `null` |
 | `two_factor_enabled`, `two_factor_disabled` | their two-factor sign-in turned on, or off — by them, or by support | `null` |
 | `account_merged` | another account of theirs made one with this one | `null` |
@@ -96,7 +100,10 @@ address](Store-API.md#the-base-address); every one here takes the customer's bea
 | `ticket_closed` | support closed their ticket | ticket |
 | `loyalty_tier_up` | a delivered order moved them up to a higher loyalty tier, with its perks ([loyalty tiers](Loyalty-Cashback-And-Draws.md#loyalty-tiers)) | `null` |
 | `cashback_earned` | a delivered order earned them cashback in their wallet ([cashback](Loyalty-Cashback-And-Draws.md#cashback)) | order |
-| `lottery_won` | they won the shop's nightly draw among its buyers, and were given its prize ([the nightly draw](Loyalty-Cashback-And-Draws.md#the-nightly-draw)) | `null` |
+| `purchase_gifts` | gifts that came with an order, given after its own message — a free service's comes as a `payment_settled` of its own ([what came with an order](Store-API-After-Buying.md#what-came-with-an-order)) | order |
+| `lottery_won` | they won the shop's nightly draw among its buyers, and were given its prize — or it is being checked, when the server gave no answer ([the nightly draw](Loyalty-Cashback-And-Draws.md#the-nightly-draw)) | `null` |
+| `wheel_won` | wallet credit or a free service they won on the lucky wheel, given some minutes later because the shop stopped half-way through their spin | `null` |
+| `prize_not_added` | a prize of the wheel or the draw that was being checked is not on their service, or a spin's that was cut short could not be given: a spin's cost is back and they may spin again; a draw's is for support to add. One found there comes as a `service_granted` | `null` |
 | `support_message` | a message support wrote to them by hand («ارسال پیام»), in its words — under «📩 پیام از طرف پشتیبانی:» while the shop's bot puts it there ([writing to a customer](Customers.md#writing-to-a-customer)) | `null` |
 
 The notices of how the account is signed in to — `way_in_added`, `way_in_removed`, `password_changed`,

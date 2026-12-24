@@ -9,12 +9,12 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { TutorialPlatform, TutorialPlatformKind, TutorialsResponse } from '@/lib/api-types'
-import { useForm } from '@/lib/use-form'
-
-/** The most characters a device's note shows (the server's limit, as Telegram counts them). */
-const NOTE_LIMIT = 1024
+import { TUTORIALS } from '@/lib/limits'
+import { queryKeys } from '@/lib/query-keys'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface PlatformFormProps {
+  /** The device as the tree holds it now (useRowForm). */
   platform: TutorialPlatform | null
   /** The kinds the server offers, each with its name. */
   kinds: TutorialsResponse['kinds']
@@ -25,18 +25,18 @@ interface PlatformFormProps {
 /**
  * A device («دستگاه») to add or edit: its name as customers pick it (a plain emoji may lead it, drawn premium in the bot
  * when one is picked), which kind of device it is — the mini app shows the customer's own first, with its icon —, a note
- * above its guides, and whether it is shown. An edit follows the server's copy (the caller passes the device as the tree
- * holds it now): one changed elsewhere meanwhile — its switch flipped in another tab — is said over a draft. The caller
- * puts it in a dialog.
+ * above its guides, and whether it is shown. One changed elsewhere meanwhile — its switch flipped in another tab — is said
+ * over a draft. The caller puts it in a dialog.
  */
 export function PlatformForm({ platform, kinds, onSaved, onCancel }: PlatformFormProps) {
-  const { values, set, patch, revert, error, formError, busy, dirty, elsewhere, submit, handleSubmit } = useForm<{
+  const { values, set, patch, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<{
     name: string
     emoji_id: string | null
     kind: TutorialPlatformKind
     note: string
     is_active: boolean
   }>(
+    platform,
     {
       name: platform?.name ?? '',
       emoji_id: platform?.emoji_id ?? null,
@@ -44,13 +44,13 @@ export function PlatformForm({ platform, kinds, onSaved, onCancel }: PlatformFor
       note: platform?.note ?? '',
       is_active: platform?.is_active ?? true,
     },
-    { follow: true },
+    { list: queryKeys.tutorials },
   )
 
   const save = handleSubmit(async () => {
     // A note cleared is sent as none: left out, the server would keep the one it has.
     const body = { ...values, note: values.note.trim() === '' ? null : values.note }
-    const data = await submit(() => (platform ? api.put(`/tutorials/platforms/${platform.id}`, body) : api.post('/tutorials/platforms', body)))
+    const data = await submit(() => (platform ? api.put(`/tutorials/platforms/${platform.id}`, { ...body, ...opened }) : api.post('/tutorials/platforms', body)))
     if (data) {
       toast.success(platform ? 'دستگاه ذخیره شد' : 'دستگاه اضافه شد')
       onSaved(data.platform)
@@ -92,7 +92,7 @@ export function PlatformForm({ platform, kinds, onSaved, onCancel }: PlatformFor
         label="یادداشت بالای آموزش‌ها"
         optional
         rows={3}
-        limit={NOTE_LIMIT}
+        limit={TUTORIALS.NOTE_MAX}
         value={values.note}
         onChange={(note) => set('note', note)}
         error={error('note')}
@@ -108,7 +108,7 @@ export function PlatformForm({ platform, kinds, onSaved, onCancel }: PlatformFor
         bordered={false}
       />
 
-      <FormActions error={formError} onCancel={onCancel} submitLabel={platform ? 'ذخیره تغییرات' : 'افزودن دستگاه'} busy={busy} dirty={dirty} onRevert={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={platform ? 'ذخیره تغییرات' : 'افزودن دستگاه'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

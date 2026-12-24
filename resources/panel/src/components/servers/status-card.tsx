@@ -3,7 +3,7 @@ import { Callout } from '@/components/callout'
 import { isSecretState } from '@/components/driver-form/draft'
 import { Fact, FactList } from '@/components/fact-list'
 import { noLinksAdvice, ProbeResult } from '@/components/servers/probe-result'
-import { LastError, ServerStatus } from '@/components/servers/server-status'
+import { LastError, ServerStatus, UntriedNote } from '@/components/servers/server-status'
 import { TextLink } from '@/components/text-link'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import type { DriverDescription, DriverValues, Probe, ServerRow } from '@/lib/api-types'
@@ -47,12 +47,10 @@ function wayIn(driver: DriverDescription | undefined, mode: string): string | un
   return driver?.fields.find((field) => field.name === 'auth_mode')?.options.find((option) => option.value === mode)?.label
 }
 
-/** Why a package panel's server sells nothing while it blocks the shop's account (ServerReadiness::BLOCKED). */
-const BLOCKED = 'حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).'
-
 /**
- * A server's status card: its connection and last check, whether it can sell, and its facts in its connector's words —
- * what its customers get («تحویل سرویس») and, on a package panel, the shop's credit there among them.
+ * A server's status card: its connection and last check, whether it can sell — or that a «پنل سفارشی» sells without a
+ * full test run —, and its facts in its connector's words — what its customers get («تحویل سرویس») and, on a package
+ * panel, the shop's credit there among them.
  */
 export function StatusCard({ server, probe, driver }: { server: ServerRow; probe: Probe | null; driver?: DriverDescription }) {
   // None while this installation has not its connector: nothing of its connection to say.
@@ -80,10 +78,12 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
             </Callout>
           )
         )}
-        {server.unsellable_reason && (
+        {server.unsellable_reason ? (
           <Callout tone="warning" icon={TriangleAlert} className="text-footnote">
             فعلا چیزی روی این سرور فروخته یا به آن منتقل نمی‌شود: {server.unsellable_reason}
           </Callout>
+        ) : (
+          <UntriedNote server={server} />
         )}
         <FactList className="grid-cols-[minmax(5.5rem,auto)_1fr] gap-x-4 gap-y-2 text-footnote">
           {/* The way in is named by the connector's own label, shown once its description is read. */}
@@ -109,7 +109,7 @@ export function StatusCard({ server, probe, driver }: { server: ServerRow; probe
           <Fact label="تحویل سرویس">{DELIVERY_LABELS[server.delivery]}</Fact>
           {server.panel_balance && (
             <Fact label="اعتبار پنل">
-              <PanelBalance balance={server.panel_balance} said={server.unsellable_reason?.includes(BLOCKED) === true} />
+              <PanelBalance balance={server.panel_balance} said={server.unsellable_code === 'blocked'} />
             </Fact>
           )}
           {/* Whether its panel serves links matters while its customers get one: a server delivering configs alone needs none. */}
@@ -165,7 +165,7 @@ function PanelBalance({ balance, said }: { balance: NonNullable<ServerRow['panel
         )}
         {balance.blocked && <span className="text-danger"> · مسدود</span>}
       </span>
-      {balance.blocked && !said && <span className="text-danger">{BLOCKED}</span>}
+      {balance.blocked && !said && <span className="text-danger">حساب فروشگاه در پنل مسدود است (صورتحساب پرداخت‌نشده).</span>}
       <span className="text-muted-foreground">خوانده‌شده {timeAgo(balance.read_at)}</span>
     </span>
   )
@@ -189,7 +189,7 @@ function SubscriptionLinks({ server, subscriptionUrl, advice }: { server: Server
     return (
       <span>
         <span className="text-danger">ساخته نمی‌شود</span>
-        {advice && !server.unsellable_reason?.includes(advice) && ` — ${advice}`}
+        {advice && server.unsellable_code !== 'no_links' && ` — ${advice}`}
       </span>
     )
   }

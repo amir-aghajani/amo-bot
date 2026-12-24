@@ -4,6 +4,7 @@ import type {
   BotChannelsResponse,
   BotSettingsResponse,
   BotTextsResponse,
+  CurrenciesResponse,
   CustomerGroupsResponse,
   KeyboardsResponse,
   PaymentDriversResponse,
@@ -12,6 +13,7 @@ import type {
   PlanOptions,
   PlansResponse,
   PremiumTextsResponse,
+  PurchaseGiftsResponse,
   SystemResponse,
   UpdateResponse,
   UserDetailResponse,
@@ -30,7 +32,19 @@ export const planCategoriesQuery = queryOptions({ queryKey: queryKeys.planCatego
 /** The servers and inbounds the plan form builds entries from, the categories it files a plan under. */
 export const planOptionsQuery = queryOptions({ queryKey: queryKeys.planOptions, queryFn: () => api.get<PlanOptions>('/plans/options'), staleTime: 60_000 })
 
+/**
+ * The currencies a price may be written in, with whether each is usable now and its pricing rate: the plan form, the
+ * extras list's and the builder's currency. They move with the rates (every few minutes at most).
+ */
+export const currenciesQuery = queryOptions({ queryKey: queryKeys.currencies, queryFn: () => api.get<CurrenciesResponse>('/currencies'), staleTime: 30_000 })
+
 export const paymentMethodsQuery = queryOptions({ queryKey: queryKeys.paymentMethods, queryFn: () => api.get<PaymentMethodsResponse>('/payment-methods') })
+
+/**
+ * Whether the shop's wallet is switched off as a way to pay: it pays for the use of a «پرداخت به ازای مصرف» plan's
+ * service, so none is sold then (ServerSelector::USAGE_WALLET_OFF).
+ */
+export const walletOffQuery = queryOptions({ ...paymentMethodsQuery, select: ({ methods }) => !methods.some((method) => method.driver === 'wallet' && method.enabled) })
 
 /** The gateway drivers the API knows: the add-method picker, the edit form. They change only with an upgrade. */
 export const paymentDriversQuery = queryOptions({
@@ -43,6 +57,9 @@ export const customerGroupsQuery = queryOptions({ queryKey: queryKeys.customerGr
 
 /** One customer as their page shows them: the page itself, and the pill of a list narrowed to them (its name). */
 export const customerQuery = (id: number) => queryOptions({ queryKey: queryKeys.user(id), queryFn: () => api.get<UserDetailResponse>(`/users/${id}`) })
+
+/** The shop's offers of gifts that come with a purchase: their page, a plan's form (those that reach it). */
+export const purchaseGiftsQuery = queryOptions({ queryKey: queryKeys.purchaseGifts, queryFn: () => api.get<PurchaseGiftsResponse>('/purchase-gifts') })
 
 export const keyboardsQuery = queryOptions({ queryKey: queryKeys.keyboards, queryFn: () => api.get<KeyboardsResponse>('/keyboards') })
 

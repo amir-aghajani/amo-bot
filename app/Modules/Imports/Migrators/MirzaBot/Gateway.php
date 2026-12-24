@@ -39,5 +39,7 @@ final class Gateway
         public readonly ?string $cashback = null,
         public readonly ?\Closure $more = null,
         public readonly array $unkept = [],
+        /** The setting of the fee it added to a payment, CubePay's alone; null while it added none. */
+        public readonly ?string $fee = null,
     ) {}
 }

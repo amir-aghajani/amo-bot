@@ -20,6 +20,7 @@ use App\Modules\Payments\Enums\CheckoutOutcome;
 use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
+use App\Modules\Payments\Exceptions\MethodUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\Checkout;
@@ -27,6 +28,7 @@ use App\Modules\Payments\Services\OnlineInvoices;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Payments\Tasks\OnlinePaymentsTask;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
@@ -42,14 +44,14 @@ use Tests\HttpTestCase;
 use Tests\Support\FakeNowPayments;
 
 /**
- * NOWPayments, an online gateway for crypto: a checkout opens an invoice in US dollars — the order's Toman at the owner's
- * rate, a cent rounded up —, its notices (IPN) sent to the shop's one address for it and the customer's browser back to
- * the payment's own; the key alone asks only about a payment by its id, which only a notice signed with the method's
- * IPN secret names — kept on the payment, each payment of the invoice once —, and the shop then asks NOWPayments about
- * it, never taking the notice's word: finished in full is paid; confirming, confirmed and sending are money in;
- * partially_paid, finished short, a deposit sent again, or an answer for another invoice, order, currency or fewer
- * dollars is held; expired or failed with money on it is held, without it — or refunded — waits while the page is open
- * and closes after; a late notice still settles it.
+ * NOWPayments, an online gateway for crypto: a checkout opens an invoice in US dollars — here the order's Toman at the
+ * method's own rate, a cent rounded up (the shop's rate and an exact dollar price: NowPaymentsRatesTest) —, its notices
+ * (IPN) sent to the shop's one address for it and the customer's browser back to the payment's own; the key alone asks
+ * only about a payment by its id, which only a notice signed with the method's IPN secret names — kept on the payment,
+ * each payment of the invoice once —, and the shop then asks NOWPayments about it, never taking the notice's word:
+ * finished in full is paid; confirming, confirmed and sending are money in; partially_paid, finished short, a deposit sent
+ * again, or an answer for another invoice, order, currency or fewer dollars is held; expired or failed with money on it is
+ * held, without it — or refunded — waits while the page is open and closes after; a late notice still settles it.
  */
 final class NowPaymentsPaymentsTest extends HttpTestCase
 {
@@ -100,7 +102,7 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $id = $this->now->onlyInvoice();
         self::assertSame("https://nowpayments.io/payment/?iid={$id}", $result->payLink()->url);
         self::assertSame(['123456.00', null, null], [$result->payLink()->amount, $result->payLink()->fee, $result->payLink()->card], 'the order\'s own sum: the coin\'s is NOWPayments\' to show');
-        self::assertEqualsWithDelta(time() + 60 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(60)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         $invoices = $this->service(OnlineInvoices::class);
@@ -116,7 +118,8 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         ], $this->now->invoices[$id], 'in dollars at the owner\'s rate, a cent rounded up; its description in Latin letters alone');
         self::assertSame(FakeNowPayments::KEY, $this->now->calls[0]['key'], 'the key in x-api-key');
         self::assertSame([$id, PaymentStatus::Pending], [$payment->reference, $payment->status]);
-        self::assertSame(['invoice_id' => $id, 'ref' => $invoices->orderId($payment), 'usd' => '1.24', 'rate' => 100_000, 'coin' => null], $payment->invoice);
+        self::assertSame(['invoice_id' => $id, 'ref' => $invoices->orderId($payment), 'usd' => '1.24', 'rate' => '100000', 'coin' => null], $payment->invoice);
+        self::assertSame(['123456.00', Currency::USD, '1.24', '100000'], [$payment->amount, $payment->currency, $payment->currency_amount, $payment->currency_rate], 'the order\'s Toman, and the dollars asked beside it at the method\'s own rate');
 
         // A coin the owner set: the only one its page asks for.
         $this->topUp('50000', $this->nowPaymentsMethod('NOWPayments USDT', coin: 'usdttrc20'));
@@ -283,7 +286,6 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
             $state = $this->now->payments[(int) $payment->invoice['heard'][0]['payment_id']]['payment_status'];
             self::assertSame($state === 'waiting' ? OnlineState::Waiting : OnlineState::Closed, $this->service(OnlinePayments::class)->check($payment), $state);
         }
-        Carbon::setTestNow();
 
         // A state NOWPayments has that the shop does not know: not answered, and nothing changes.
         $payment = $this->topUp((string) (50_000 + 1_000 * ++$n), $this->nowPaymentsMethod('NOWPayments ' . $n))->payment()->refresh();
@@ -494,8 +496,15 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         self::assertSame(CheckoutOutcome::Refused, $this->topUp('50000', $this->nowPaymentsMethod('NOWPayments', key: 'NPWRONG-WRONGWR-ONGWRON-GWRONGW'))->outcome);
         self::assertTrue($logs->hasWarningThatContains('NOWPayments would not open an invoice (HTTP 403, INVALID_API_KEY): Invalid api key — the API key is wrong'));
 
-        self::assertSame(CheckoutOutcome::Refused, $this->topUp('50000', $this->nowPaymentsMethod('NOWPayments 2', rate: 0))->outcome);
-        self::assertTrue($logs->hasWarningThatContains('has no dollar rate'));
+        // No rate of its own and none of the shop's («دلار آمریکا» off in «نرخ ارز»): refused before anything is ordered.
+        $orders = Order::query()->count();
+        try {
+            $this->topUp('50000', $this->nowPaymentsMethod('NOWPayments 2', rate: 0));
+            self::fail('A method with no dollar rate took an order.');
+        } catch (MethodUnavailableException $e) {
+            self::assertSame('«NOWPayments 2» به دلار آمریکا پرداخت می‌شود و نرخ آن فعلا در دسترس نیست؛ روش دیگری انتخاب کنید.', $e->getMessage());
+        }
+        self::assertSame($orders, Order::query()->count(), 'nothing ordered');
 
         self::assertSame(CheckoutOutcome::Refused, $this->topUp('50000', $this->nowPaymentsMethod('NOWPayments 3', secret: ''))->outcome);
         self::assertTrue($logs->hasWarningThatContains('has no IPN secret'));
@@ -760,7 +769,6 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
 
         Carbon::setTestNow(now()->addDays(10));
         $this->service(OnlinePaymentsTask::class)->run();
-        Carbon::setTestNow();
         $alone->refresh();
         self::assertSame([PaymentStatus::Pending, true], [$alone->status, OnlinePayments::awaitsSupport($alone)]);
         self::assertStringContainsString("the gateway could not say what came of what its signed webhooks named on payment #{$alone->id} by the time the shop gives up on it: NOWPayments did not say what came of payment {$lost}", (string) $alone->invoice['held']);
@@ -912,7 +920,6 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         $sent = count($this->telegram()->sentTo((int) $this->customer->telegram_id));
 
         self::assertFalse($this->service(OnlinePayments::class)->close($payment->refresh(), ScheduleSettings::REVIEW_HOURS));
-        Carbon::setTestNow();
 
         self::assertSame([PaymentStatus::Paid, '50000.00'], [$payment->refresh()->status, $this->customer->balance()]);
         self::assertGreaterThan($sent, count($this->telegram()->sentTo((int) $this->customer->telegram_id)), 'told, as check() tells');
@@ -938,7 +945,6 @@ final class NowPaymentsPaymentsTest extends HttpTestCase
         Carbon::setTestNow(now()->addMinutes(ScheduleSettings::LATE_CHECK_MINUTES + 1));
         $this->now->up();
         $this->service(OnlinePaymentsTask::class)->run();
-        Carbon::setTestNow();
         self::assertSame([PaymentStatus::Failed, false], [$payment->refresh()->status, OnlinePayments::isHeld($payment)]);
     }
 

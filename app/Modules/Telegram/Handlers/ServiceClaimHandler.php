@@ -9,6 +9,7 @@ use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Subscriptions\Enums\ClaimRefusal;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\ServiceClaimRefusedException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ServiceClaims;
@@ -133,19 +134,30 @@ final class ServiceClaimHandler implements Handler
 
     /**
      * The hosts the shop's subscription links are on: each server's panel address (where 3x-ui serves them unless set
-     * otherwise), the prefix set on it for them, and the link of its newest service that has one — any shop's (a service
-     * on a server delivering configs may have none).
+     * otherwise), the prefix set on it for them, and the link of its newest service of each state that has one — any
+     * shop's (a service on a server delivering configs may have none). By state, the server's index (server_id, status)
+     * hands each over from its end: the services are never all read for it.
      *
      * @return list<string>
      */
     private static function linkHosts(): array
     {
-        $urls = [];
-        foreach (Server::query()->get(['base_url', 'meta']) as $server) {
-            array_push($urls, ...PanelConnection::addresses($server));
+        $newest = [];
+        foreach (SubscriptionStatus::cases() as $status) {
+            $newest['link_' . $status->value] = Subscription::acrossShops()->select('subscription_url')
+                ->whereColumn('server_id', 'servers.id')
+                ->where('status', $status->value)
+                ->whereNotNull('subscription_url')
+                ->latest('id')
+                ->limit(1);
         }
-        $newest = Subscription::acrossShops()->whereNotNull('subscription_url')->selectRaw('MAX(id)')->groupBy('server_id');
-        array_push($urls, ...Subscription::acrossShops()->whereIn('id', $newest)->pluck('subscription_url')->all());
+        $urls = [];
+        foreach (Server::query()->select(['base_url', 'meta'])->addSelect($newest)->get() as $server) {
+            array_push($urls, ...PanelConnection::addresses($server));
+            foreach (array_keys($newest) as $link) {
+                $urls[] = (string) $server->getAttribute($link);
+            }
+        }
 
         return array_values(array_filter(array_unique(array_map(self::host(...), $urls))));
     }
@@ -166,6 +178,8 @@ final class ServiceClaimHandler implements Handler
             ClaimRefusal::Yours => BotText::ClaimYours,
             ClaimRefusal::NoLink => BotText::ClaimNoLink,
             ClaimRefusal::Unavailable => BotText::ClaimUnavailable,
+            ClaimRefusal::Metered => BotText::ClaimMetered,
+            ClaimRefusal::NameClash => BotText::ClaimNameClash,
         };
     }
 

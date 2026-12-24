@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -69,7 +70,7 @@ final class CommissionsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'هنوز پورسانتی پرداخت نشده است. اولین پرداخت موفق یک زیرمجموعه، پورسانت معرفش را این‌جا می‌آورد.';
+        return 'هنوز پورسانتی پرداخت نشده است. اولین پرداخت موفق یک زیرمجموعه، پورسانت معرفش را اینجا می‌آورد.';
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -89,11 +90,11 @@ final class CommissionsScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $referrer = is_array($row['referrer'] ?? null) ? $row['referrer'] : null;
+        $referrer = Json::object($row, 'referrer');
         $payment = Json::part($row, 'payment');
 
         return Button::to(
-            Fmt::plain(Fmt::money(Words::figure($row['commission'] ?? null))) . ' · ' . Fmt::cut(Words::name($referrer), 20) . ' · پرداخت ' . Fmt::id(is_int($payment['id'] ?? null) ? $payment['id'] : null),
+            Fmt::plain(Fmt::money(Words::figure($row['commission'] ?? null))) . ' · ' . Customer::short($referrer, 20) . ' · پرداخت ' . Fmt::id(is_int($payment['id'] ?? null) ? $payment['id'] : null),
             CommissionScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),

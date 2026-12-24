@@ -19,13 +19,14 @@ final class BotHealth
     public const TOKEN_REFUSED = "تلگرام توکن این ربات را نمی‌پذیرد؛ توکن تازه را از \u{200E}@BotFather بگیرید و از ربات اصلی، بخش «ربات من»، بفرستید.";
 
     /** Another program takes the bot's updates: a second poller, or a webhook set for it elsewhere. */
-    public const TOKEN_IN_USE = 'این ربات جای دیگری هم اجرا می‌شود (برنامه دیگری با همین توکن به‌روزرسانی‌ها را می‌گیرد)؛ آن را متوقف کنید.';
+    public const TOKEN_IN_USE = 'این ربات جای دیگری هم اجرا می‌شود (برنامه دیگری با همین توکن پیام‌هایش را می‌گیرد)؛ آن را متوقف کنید.';
 
     public function __construct(private readonly LoggerInterface $logger) {}
 
     /**
      * A refusal that means the bot cannot run (token refused, updates taken elsewhere) is logged and kept on an agent's
-     * row; true then. Anything else (out of reach, a flood) is the caller's to wait out: false.
+     * row; true then. One already on the row is not logged again: the poller asks a refused bot every minute. Anything
+     * else (out of reach, a flood) is the caller's to wait out: false.
      */
     public function refused(Bot $bot, TelegramApiException $e): bool
     {
@@ -38,8 +39,11 @@ final class BotHealth
             return false;
         }
 
+        if (!$bot->isMain() && $bot->problem === $problem) {
+            return true;
+        }
         $this->logger->warning('Bot #{bot} cannot run: {message}', ['bot' => $bot->id, 'message' => $e->getMessage()]);
-        if (!$bot->isMain() && $bot->problem !== $problem) {
+        if (!$bot->isMain()) {
             $bot->forceFill(['problem' => $problem])->save();
         }
 

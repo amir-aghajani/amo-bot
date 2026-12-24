@@ -55,7 +55,7 @@ final class ClientNameHandler implements Handler
         $checkout = implode(':', $args);
         $server = $this->checkouts->server($checkout);
         if ($mode === null || $server === null) {
-            $ctx->edit($this->texts->get(BotText::Unknown));
+            $ctx->notUnderstood($this->texts->get(BotText::Unknown));
 
             return;
         }

@@ -41,6 +41,7 @@ final class ResendTransportTest extends TestCase
             'text' => 'کد شما ۱۲۳۴۵۶',
         ], $resend->params(0), 'the name as written, quoted — not MIME-encoded as a header would carry it');
         self::assertFalse($resend->options(0)['allow_redirects'] ?? null, 'the key goes to Resend and nowhere else');
+        self::assertSame(15, $resend->options(0)['timeout'] ?? null, 'a customer waits for it no longer than for SMTP');
         self::assertSame('49a3999c-0ce1-4ea6-ab68-afcd6dc2e794', $sent?->getMessageId(), "Resend's id is the message's");
     }
 

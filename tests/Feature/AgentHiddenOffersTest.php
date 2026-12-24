@@ -16,6 +16,7 @@ use App\Modules\Orders\Services\OrderService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
+use App\Modules\Rewards\Forms\PrizePlan;
 use App\Modules\Rewards\Services\Rewards;
 use App\Modules\Store\Services\StoreCatalog;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -24,6 +25,7 @@ use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\TestAccountDirectory;
 use App\Modules\Subscriptions\Services\TestServers;
 use App\Modules\Users\Models\User;
+use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 
@@ -197,6 +199,38 @@ final class AgentHiddenOffersTest extends HttpTestCase
             $given = $rewards->give($customer, Reward::plan($this->dutch), 'جایزه گردونه');
             self::assertSame(OrderStatus::Fulfilled, $given->order?->status, 'a plan of theirs on sale is given');
         });
+    }
+
+    public function testAHiddenPlanIsNotPickedAsAPrizeAnywhereAndOnePickedBeforeStands(): void
+    {
+        $this->loginAsAgent($this->bot);
+        $slice = $this->decode($this->postJson('/api/agent/wheel/prizes', ['label' => 'یک ماه', 'kind' => 'plan', 'plan_id' => $this->dutch->id, 'weight' => 1]))['prize'];
+        $lottery = fn(int $plan, int $winners): ResponseInterface => $this->putJson('/api/agent/bot/settings/lottery', ['lottery_enabled' => true, 'lottery_time' => '21:30', 'lottery_winners' => $winners, 'lottery_prize' => 'plan', 'lottery_plan_id' => $plan, 'lottery_entries' => 'buyer', 'lottery_exclude_agents' => false]);
+        self::assertSame(200, $lottery($this->dutch->id, 1)->getStatusCode());
+        Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey([$this->both->id, $this->dutch->id])->update(['hidden_by_owner' => true]);
+
+        $this->assertRefusedUnder('plan_id', PrizePlan::HIDDEN, $this->postJson('/api/agent/gift-codes', ['count' => 1, 'kind' => 'plan', 'plan_id' => $this->both->id, 'batch' => 'نوروز']));
+        $this->assertRefusedUnder('plan_id', PrizePlan::HIDDEN, $this->postJson('/api/agent/wheel/prizes', ['label' => 'سرویس', 'kind' => 'plan', 'plan_id' => $this->both->id, 'weight' => 1]));
+        $this->assertRefusedUnder('plan_id', PrizePlan::HIDDEN, $this->putJson("/api/agent/wheel/prizes/{$slice['id']}", ['label' => 'یک ماه', 'kind' => 'plan', 'plan_id' => $this->both->id, 'weight' => 1]));
+        $this->assertRefusedUnder('lottery_plan_id', PrizePlan::HIDDEN, $lottery($this->both->id, 1));
+
+        // Hidden since it was picked: the rest of the form is still saved, the draw switched off with it.
+        self::assertSame(200, $this->putJson("/api/agent/wheel/prizes/{$slice['id']}", ['label' => 'یک ماه', 'kind' => 'plan', 'plan_id' => $this->dutch->id, 'weight' => 3])->getStatusCode());
+        self::assertSame(200, $lottery($this->dutch->id, 2)->getStatusCode());
+        self::assertSame([[$slice['id'], true]], array_map(static fn(array $prize): array => [$prize['id'], $prize['plan_hidden']], $this->decode($this->get('/api/agent/wheel/prizes'))['prizes']), 'the slice says why nobody wins it');
+    }
+
+    /** A gift of a plan hidden since it was picked, and an offer for hidden plans alone, say they reach nobody. */
+    public function testAGiftOfferSaysItsPlanWasHiddenSinceItWasPicked(): void
+    {
+        $this->loginAsAgent($this->bot);
+        $offer = fn(array $fields): array => $this->decode($this->postJson('/api/agent/purchase-gifts', $fields + ['name' => 'هدیه', 'enabled' => true, 'on_purchase' => true, 'on_renewal' => false, 'mode' => 'all', 'first_purchase_only' => false]));
+        $given = $offer(['items' => [['kind' => 'service', 'plan_id' => $this->dutch->id]]])['offer'];
+        self::assertSame([], $given['warnings']);
+        Plan::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey($this->dutch->id)->update(['hidden_by_owner' => true]);
+
+        $warnings = $this->decode($this->get('/api/agent/purchase-gifts'))['offers'][0]['warnings'];
+        self::assertSame(['«سرویس رایگان فقط هلند» به کسی داده نمی‌شود: پلن آن حذف یا از فروش پنهان شده است.'], $warnings);
     }
 
     public function testTheAgentSeesAHiddenPlanAndCannotShowItAgain(): void

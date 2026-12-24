@@ -16,7 +16,7 @@ use App\Modules\Providers\Support\PanelHttp;
  * A connector whose panels sell fixed packages (Capabilities::$packages) as the shop's gates see one, driver
  * "fake-packages": its panels are FakeProviders (TestCase::fakePanel() first), so a server on it is made and read as on
  * the fake panel, beside the fake panel's terms servers. It claims a device limit, so a gate is seen to refuse on the
- * packages alone; `$addDays` plays a panel that adds days. A test registers it and unregisters it after.
+ * packages alone; `$addDays` plays a panel that adds days. A test registers it; it goes with the test's registry.
  */
 final class FakePackageDriver implements PanelDriver
 {

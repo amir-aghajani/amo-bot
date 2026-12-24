@@ -1,15 +1,16 @@
 import { useId } from 'react'
-import type { QueryKey } from '@tanstack/react-query'
+import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { Gift } from 'lucide-react'
 import { Field } from '@/components/field'
 import { FormActions } from '@/components/form-footer'
 import { GrantAmountFields, GrantOption, type GrantAmountHint } from '@/components/grants/grant-terms'
 import { NoteInput } from '@/components/note-input'
-import { api } from '@/lib/api'
+import { api, unanswered } from '@/lib/api'
 import type { SubscriptionExtensionRequest, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
-import { decimalOf, formatBytes } from '@/lib/format'
+import { decimalOf, formatTrafficBalance } from '@/lib/format'
 import { useForm } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 /** The form as the admin fills it in: the request whole, the amounts as typed. */
 const EXTENSION: Required<SubscriptionExtensionRequest> & { days: string; traffic_gb: string } = { days: '', traffic_gb: '', note: '', notify: true }
@@ -23,28 +24,47 @@ interface ExtendFormProps {
   onCancel: () => void
   /** It went through: the service as it is now, and what it got in a word («زمان و حجم», «حجم»). */
   onExtended: (subscription: SubscriptionRow, gift: string) => void
-  /** The service moved on meanwhile (refused on its state): the list behind it is read again. */
+  /** The service may have moved on (refused on its state, or no answer to say whether it was extended): it and the list behind it are read again. */
   onStale: () => void
 }
 
 /**
  * «افزایش زمان و حجم» for one service: days and GB on top of what it has (each field off when the service cannot take it
  * — no end date, no quota), a note for the customer and whether to tell them. In an agent's shop the GB come out of the
- * bot's traffic; days cost nothing.
+ * bot's traffic; days cost nothing. With no answer to say whether it went through, the service is read again and the form
+ * says to send it again: the same extension goes under the same `Idempotency-Key`, so the server adds it once.
  */
 export function ExtendForm({ subscription, traffic, invalidates, onCancel, onExtended, onStale }: ExtendFormProps) {
   const agentShop = !useMainShop()
   const id = useId()
-  const { values, patch, error, formError, busy, dirty, submit, handleSubmit } = useForm(EXTENSION)
+  const queryClient = useQueryClient()
+  const { values, patch, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm(EXTENSION)
+  const requestKey = useRequestKey()
 
   const extend = handleSubmit(async () => {
-    const result = await submit(() => api.post(`/subscriptions/${subscription.id}/extend`, values), {
-      onInvalid: (errors) => {
-        if (errors.status) onStale()
+    const idempotencyKey = requestKey.keyFor(requestParts(values))
+    const result = await submit(
+      async () => {
+        try {
+          return await api.post(`/subscriptions/${subscription.id}/extend`, values, { idempotencyKey })
+        } catch (failed) {
+          if (unanswered(failed)) {
+            onStale()
+            for (const queryKey of invalidates) void queryClient.invalidateQueries({ queryKey })
+          }
+          throw failed
+        }
       },
-      invalidates,
-    })
-    if (result) onExtended(result.subscription, giftWords(values))
+      {
+        onInvalid: (errors) => {
+          if (errors.status) onStale()
+        },
+        invalidates,
+      },
+    )
+    if (!result) return
+    requestKey.done()
+    onExtended(result.subscription, giftWords(values))
   })
 
   return (
@@ -54,7 +74,7 @@ export function ExtendForm({ subscription, traffic, invalidates, onCancel, onExt
         <NoteInput rows={2} value={values.note} onChange={(e) => patch({ note: e.target.value })} placeholder="مثلا: جبران قطعی دیروز" />
       </Field>
       <GrantOption label="پیام به مشتری" hint="مشتری در تلگرام یا با ایمیل می‌بیند چه چیزی به سرویسش اضافه شد." checked={values.notify} onCheckedChange={(notify) => patch({ notify })} />
-      <FormActions error={formError} onCancel={onCancel} submitLabel="افزایش زمان و حجم" busy={busy} icon={Gift} dirty={dirty} />
+      <FormActions error={formError} failure={failure} keyed onCancel={onCancel} submitLabel="افزایش زمان و حجم" busy={busy} icon={Gift} dirty={dirty} />
     </form>
   )
 }
@@ -80,5 +100,5 @@ function daysHint(subscription: SubscriptionRow): GrantAmountHint {
 function trafficHint(subscription: SubscriptionRow, agentShop: boolean, left: number | undefined): GrantAmountHint {
   if (subscription.traffic.limit === 0) return { hint: 'حجم این سرویس نامحدود است.', off: true }
   if (!agentShop) return { hint: 'روی حجم سرویس اضافه می‌شود.' }
-  return { hint: `روی حجم سرویس اضافه و از حجم ربات این فروشگاه کم می‌شود${left === undefined ? '' : ` (${formatBytes(left)} مانده)`}.` }
+  return { hint: `روی حجم سرویس اضافه و از حجم ربات این فروشگاه کم می‌شود${left === undefined ? '' : ` (${formatTrafficBalance(left)} مانده)`}.` }
 }

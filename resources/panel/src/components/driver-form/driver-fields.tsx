@@ -18,10 +18,10 @@ import { digitsOnly, formatCardNumber } from '@/lib/format'
 import { lazyPage } from '@/lib/lazy-page'
 
 /** The kinds whose content is Latin whatever the field says: drawn left to right. */
-const LTR: ReadonlySet<FieldType> = new Set(['number', 'amount', 'list', 'email', 'url', 'path'])
+const LTR: ReadonlySet<FieldType> = new Set(['number', 'amount', 'list', 'email', 'url', 'host', 'path'])
 
 /** The keyboard a phone offers for a kind. */
-const INPUT_MODES: Partial<Record<FieldType, 'numeric' | 'decimal' | 'email' | 'url'>> = { number: 'numeric', amount: 'decimal', email: 'email', url: 'url' }
+const INPUT_MODES: Partial<Record<FieldType, 'numeric' | 'decimal' | 'email' | 'url'>> = { number: 'numeric', amount: 'decimal', email: 'email', url: 'url', host: 'url' }
 
 /** The most choices drawn side by side (a mode, an encryption); more go in a list. */
 const SIDE_BY_SIDE = 3

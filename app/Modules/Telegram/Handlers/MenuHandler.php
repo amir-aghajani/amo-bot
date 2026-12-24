@@ -8,11 +8,14 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Services\PlanCategoryService;
-use App\Modules\Discounts\DTO\AutomaticDiscounts;
 use App\Modules\Discounts\Services\Loyalty;
 use App\Modules\Orders\Services\Pricing;
+use App\Modules\Providers\Models\Server;
 use App\Modules\Referrals\Services\ReferralService;
 use App\Modules\Referrals\Services\ReferralSettings;
+use App\Modules\Rewards\DTO\GiftPromise;
+use App\Modules\Rewards\Services\GiftPromises;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ServiceClaims;
@@ -32,6 +35,7 @@ use App\Modules\Users\Enums\WalletTransactionType;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\PriceStyle;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -70,6 +74,8 @@ final class MenuHandler implements Handler
         private readonly Loyalty $loyalty,
         private readonly ServiceClaims $claims,
         private readonly MiniAppAddress $miniApp,
+        private readonly PriceDisplay $prices,
+        private readonly GiftPromises $promises,
     ) {}
 
     /** The plan list of a category, or of the uncategorised plans ("سایر پلن‌ها") for null — at that page. */
@@ -173,13 +179,13 @@ final class MenuHandler implements Handler
             return;
         }
 
-        $groups = $this->categories->groups();
+        ['groups' => $groups, 'choices' => $choices] = $this->categories->catalogue();
         $custom = $this->customScreens->button();
         if (!self::isGrouped($groups)) {
             if ($groups === []) {
                 $this->menu->screen($ctx, $this->texts->get(BotText::PlansEmpty), $custom === [] ? null : InlineKeyboard::make()->row(...$custom));
             } else {
-                $this->planList($ctx, $groups[0]['plans'], null, $page, grouped: false, below: $custom);
+                $this->planList($ctx, $groups[0]['plans'], $choices, null, $page, grouped: false, below: $custom);
             }
 
             return;
@@ -211,7 +217,7 @@ final class MenuHandler implements Handler
             return;
         }
 
-        $groups = $this->categories->groups();
+        ['groups' => $groups, 'choices' => $choices] = $this->categories->catalogue();
         foreach ($groups as $group) {
             if (($group['category']->id ?? 0) !== $categoryId) {
                 continue;
@@ -222,7 +228,7 @@ final class MenuHandler implements Handler
 
                 return;
             }
-            $this->planList($ctx, $group['plans'], $group['category'], $page, self::isGrouped($groups));
+            $this->planList($ctx, $group['plans'], $choices, $group['category'], $page, self::isGrouped($groups));
 
             return;
         }
@@ -234,16 +240,26 @@ final class MenuHandler implements Handler
     /**
      * The plans to pick from at `$page` — a category's (with «بازگشت» to the categories) or the whole shop's, paged past
      * one keyboard's worth — each at the customer's price (Pricing::offers(), asked once for the page), in the plan's own
-     * button colour and row, then the row `$below`.
+     * button colour and row, marked when it brings them a gift whichever of its servers they pick (GiftPromises::browse(),
+     * once for the page too), then the row `$below`.
      *
      * @param Collection<int, Plan> $plans
+     * @param array<int, list<array{server: Server, inbounds: mixed}>> $choices Each plan's servers (PlanCategoryService::catalogue())
      * @param list<array<string, mixed>> $below
      */
-    private function planList(Context $ctx, Collection $plans, ?PlanCategory $category, int $page, bool $grouped, array $below = []): void
+    private function planList(Context $ctx, Collection $plans, array $choices, ?PlanCategory $category, int $page, bool $grouped, array $below = []): void
     {
         [$shown, $page, $pages] = Buttons::slice($plans->all(), $page);
         $prices = $this->pricing->offers($ctx->user, ...$shown);
-        $buttons = array_map(fn(Plan $plan): array => $this->buttons->plan($plan, $prices[$plan->id]->amount(), PurchaseHandler::planCallback($plan->id)), $shown);
+        $promises = $this->promises->browse($ctx->user, $shown, $prices, $choices);
+        $style = $this->prices->buttons();
+        $buttons = array_map(fn(Plan $plan): array => $this->buttons->plan(
+            $plan,
+            $prices[$plan->id]->amount(),
+            PurchaseHandler::planCallback($plan->id),
+            $style,
+            gifts: self::surelyGives($promises[$plan->id]),
+        ), $shown);
         $keyboard = InlineKeyboard::make()->flow($buttons);
 
         $title = $this->buttons->paged(
@@ -262,9 +278,25 @@ final class MenuHandler implements Handler
     }
 
     /**
+     * Whether buying a plan brings the customer a gift whichever of its servers they pick — what its mark says.
+     *
+     * @param array<int, GiftPromise> $promises The plan's, by server id (GiftPromises::browse())
+     */
+    private static function surelyGives(array $promises): bool
+    {
+        foreach ($promises as $promise) {
+            if ($promise->isEmpty()) {
+                return false;
+            }
+        }
+
+        return $promises !== [];
+    }
+
+    /**
      * Whether the shop files its plans under categories (any active one, empty or not): the customer picks one first.
      *
-     * @param list<array{category: PlanCategory|null, plans: Collection<int, Plan>}> $groups PlanCategoryService::groups()
+     * @param list<array{category: PlanCategory|null, plans: Collection<int, Plan>}> $groups PlanCategoryService::catalogue()
      */
     private static function isGrouped(array $groups): bool
     {
@@ -315,7 +347,8 @@ final class MenuHandler implements Handler
 
     /**
      * A page of the customer's services: a button per service under its name as they know it (Subscription::shownAs():
-     * their own name for it beside its client name), «بعدی» / «قبلی» and the page number when there is more than one page,
+     * their own name for it beside its client name) — one the wallet pays as it is used saying so (ServiceUsageButton) —,
+     * «بعدی» / «قبلی» and the page number when there is more than one page,
      * the row `$below` (on the empty screen too), and a red «بازگشت».
      *
      * @param Builder<Subscription> $services
@@ -336,7 +369,7 @@ final class MenuHandler implements Handler
 
         $keyboard = InlineKeyboard::make();
         foreach ($services->forPage($page, self::SUBSCRIPTIONS_PER_PAGE)->get() as $subscription) {
-            $label = $this->texts->render(BotText::ServiceButton, ['client' => $subscription->shownAs()]);
+            $label = $this->texts->render($subscription->isMetered() ? BotText::ServiceUsageButton : BotText::ServiceButton, ['client' => $subscription->shownAs()]);
             $keyboard->row(InlineKeyboard::callback($label, $open($subscription, $page)));
         }
 
@@ -347,17 +380,24 @@ final class MenuHandler implements Handler
     }
 
     /**
-     * «کیف پول»: the balance (or debt), an agent's credit, the loyalty tier, the last ledger lines, the top-up (not in an
-     * agent's shop whose selling is suspended) and — while the shop offers it — «انتقال موجودی».
+     * «کیف پول»: the balance (or debt), an agent's credit, how many of their services the wallet pays as they are used
+     * («پرداخت به ازای مصرف»: their charges are among the ledger lines, «مصرف سرویس …»), the loyalty tier, the last ledger
+     * lines, the top-up (not in an agent's shop whose selling is suspended) and — while the shop offers it — «انتقال
+     * موجودی».
      */
     private function wallet(Context $ctx): void
     {
-        $text = $this->texts->render(BotText::WalletBalance, ['balance' => Messages::balance($ctx->user->balance())]);
+        $style = $this->prices->messages();
+        $text = $this->texts->render(BotText::WalletBalance, ['balance' => Messages::balance($ctx->user->balance(), $style)]);
         $credit = $ctx->user->credit();
         if (Money::isPositive($credit)) {
-            $text .= $this->texts->part(BotText::WalletCredit, ['credit' => Messages::credit($credit)]);
+            $text .= $this->texts->part(BotText::WalletCredit, ['credit' => Messages::credit($credit, $style)]);
         }
-        $text .= $this->loyaltyLine($ctx);
+        $metered = CustomerServices::of($ctx->user)->where('metered', true)->count();
+        if ($metered > 0) {
+            $text .= $this->texts->part(BotText::WalletUsageLine, ['count' => Persian::number($metered)]);
+        }
+        $text .= $this->loyaltyLine($ctx, $style);
 
         $lines = WalletTransaction::query()
             ->where('user_id', $ctx->user->id)
@@ -365,7 +405,7 @@ final class MenuHandler implements Handler
             ->limit(self::WALLET_HISTORY_LINES)
             ->get()
             ->map(fn(WalletTransaction $line): Html => $this->texts->part($line->type === WalletTransactionType::Credit ? BotText::WalletHistoryCredit : BotText::WalletHistoryDebit, [
-                'amount' => Money::format($line->amount),
+                'amount' => $style->format($line->amount),
                 'entry' => Messages::rowNumbers((string) $line->description),
                 'when' => Persian::date($line->created_at),
             ]))
@@ -382,7 +422,7 @@ final class MenuHandler implements Handler
      * nor for one without the customers' perks (Loyalty::tiersFor()). The tiers are read first so a shop without any
      * never asks what the customer spent (Loyalty::standing() always does, which would cost every wallet screen a query).
      */
-    private function loyaltyLine(Context $ctx): Html|string
+    private function loyaltyLine(Context $ctx, PriceStyle $style): Html|string
     {
         $tiers = $this->loyalty->tiersFor($ctx->user);
         if ($tiers === []) {
@@ -391,7 +431,7 @@ final class MenuHandler implements Handler
         $spent = $this->loyalty->spent($ctx->user);
         $tier = Loyalty::tierFor($spent, $tiers);
         $next = Loyalty::nextFor($spent, $tiers);
-        $climb = $next === null ? null : ['to_next_tier' => Money::format(Money::subtract($next->min_spent, $spent)), 'next_tier' => $next->name];
+        $climb = $next === null ? null : ['to_next_tier' => $style->format(Money::subtract($next->min_spent, $spent)), 'next_tier' => $next->name];
         if ($tier === null) {
             return $climb === null ? '' : $this->texts->part(BotText::LoyaltyNoTier, $climb);
         }
@@ -399,8 +439,8 @@ final class MenuHandler implements Handler
         return $this->texts->part(BotText::LoyaltyTierLine, [
             'loyalty_tier' => $tier->name,
             'tier_climb' => $climb === null ? '' : $this->texts->part(BotText::LoyaltyTierClimb, $climb),
-            'tier_discount' => AutomaticDiscounts::percent($tier->discount_percent),
-            'tier_cashback' => AutomaticDiscounts::percent($tier->cashback_percent),
+            'tier_discount' => Persian::percent($tier->discount_percent),
+            'tier_cashback' => Persian::percent($tier->cashback_percent),
         ]);
     }
 
@@ -422,7 +462,7 @@ final class MenuHandler implements Handler
             'terms' => $this->referralTerms(),
             'link' => $link,
             'referrals' => Persian::number($referrals),
-            'earned' => Money::format($earned),
+            'earned' => $this->prices->messages()->format($earned),
         ]);
 
         $share = InlineKeyboard::url($this->texts->get(BotText::ReferralShare), 'https://t.me/share/url?url=' . rawurlencode($link));
@@ -433,19 +473,20 @@ final class MenuHandler implements Handler
     private function referralTerms(): Html
     {
         $settings = $this->referralSettings;
-        $parts = [$this->texts->part($settings->firstOnly() ? BotText::ReferralTermsFirst : BotText::ReferralTermsEvery, ['rate' => AutomaticDiscounts::percent($settings->rate())])];
+        $parts = [$this->texts->part($settings->firstOnly() ? BotText::ReferralTermsFirst : BotText::ReferralTermsEvery, ['rate' => Persian::percent($settings->rate())])];
         // With only the first payment earning, a renewal (never someone's first) needs no line of its own.
         if (!$settings->firstOnly() && $settings->renewalRate() !== $settings->rate()) {
-            $parts[] = $settings->renewalRate() === 0 ? $this->texts->part(BotText::ReferralTermsNoRenewal) : $this->texts->part(BotText::ReferralTermsRenewal, ['rate' => AutomaticDiscounts::percent($settings->renewalRate())]);
+            $parts[] = $settings->renewalRate() === 0 ? $this->texts->part(BotText::ReferralTermsNoRenewal) : $this->texts->part(BotText::ReferralTermsRenewal, ['rate' => Persian::percent($settings->renewalRate())]);
         }
 
         $you = $settings->startReferrer();
         $friend = $settings->startInvitee();
         $trigger = $settings->startWhen()->words();
+        $style = $this->prices->messages();
         $parts[] = match (true) {
-            Money::isPositive($you) && Money::isPositive($friend) => $this->texts->part(BotText::ReferralTermsGiftBoth, ['trigger' => $trigger, 'you' => Money::format($you), 'friend' => Money::format($friend)]),
-            Money::isPositive($you) => $this->texts->part(BotText::ReferralTermsGiftYou, ['trigger' => $trigger, 'you' => Money::format($you)]),
-            Money::isPositive($friend) => $this->texts->part(BotText::ReferralTermsGiftFriend, ['trigger' => $trigger, 'friend' => Money::format($friend)]),
+            Money::isPositive($you) && Money::isPositive($friend) => $this->texts->part(BotText::ReferralTermsGiftBoth, ['trigger' => $trigger, 'you' => $style->format($you), 'friend' => $style->format($friend)]),
+            Money::isPositive($you) => $this->texts->part(BotText::ReferralTermsGiftYou, ['trigger' => $trigger, 'you' => $style->format($you)]),
+            Money::isPositive($friend) => $this->texts->part(BotText::ReferralTermsGiftFriend, ['trigger' => $trigger, 'friend' => $style->format($friend)]),
             default => null,
         };
 
@@ -454,7 +495,6 @@ final class MenuHandler implements Handler
             $parts[] = $this->texts->part(BotText::ReferralTermsReward, ['invites' => Persian::number($settings->rewardEvery()), 'plan' => PremiumText::plan($plan)]);
         }
 
-        // A part the admin emptied leaves no line behind.
-        return Html::lines(...array_filter($parts, static fn(?Html $part): bool => $part !== null && (string) $part !== ''));
+        return Html::lines(...array_filter($parts));
     }
 }

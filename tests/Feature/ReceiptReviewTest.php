@@ -14,6 +14,7 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Services\ReceiptsInReview;
 use App\Modules\Support\Enums\TicketAuthor;
 use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Models\TicketMessage;
@@ -22,17 +23,22 @@ use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Reports\ReceiptReview;
+use App\Modules\Telegram\Reports\ReportGroupState;
 use App\Modules\Telegram\Reports\ReportSender;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Update\Update;
+use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
 use App\Support\Input;
 use App\Support\Validation;
+use Illuminate\Database\ConnectionInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 use Tests\Support\FakeTelegram;
 
 /**
@@ -44,6 +50,8 @@ use Tests\Support\FakeTelegram;
  */
 final class ReceiptReviewTest extends BotTestCase
 {
+    use Deadlocks;
+
     /** The receipt's copy in the group, as the buttons' message. */
     private const RECEIPT_POST = 3030;
 
@@ -99,6 +107,41 @@ final class ReceiptReviewTest extends BotTestCase
         $this->admin(['telegram_id' => 7070, 'username' => 'reza']);
         $this->send($this->groupTap("rv:ok:{$own->id}", self::RECEIPT_POST, $this->threads['receipts'], 7070));
         self::assertSame([PaymentStatus::Paid, '@reza'], [$own->refresh()->status, $own->reviewer]);
+    }
+
+    /**
+     * The group's buttons are of a receipt waiting for review: one decided since, by anyone and either way, stays as it was
+     * decided — turning a rejection round is done by hand, on the payment's own screen.
+     */
+    #[TestWith(['ok', PaymentStatus::Failed])]
+    #[TestWith(['ok', PaymentStatus::Refunded])]
+    #[TestWith(['ok', PaymentStatus::Cancelled])]
+    #[TestWith(['nx', PaymentStatus::Paid])]
+    #[TestWith(['nx', PaymentStatus::Refunded])]
+    #[TestWith(['nx', PaymentStatus::Cancelled])]
+    public function testAStaleButtonNeverTurnsADecidedReceiptRound(string $action, PaymentStatus $decided): void
+    {
+        $this->payment->forceFill(['status' => $decided, 'reviewer' => '@reza'])->save();
+
+        $this->send($this->press($action));
+
+        self::assertSame([$decided, '@reza', OrderStatus::Pending], [$this->payment->refresh()->status, $this->payment->reviewer, $this->payment->order->status]);
+        self::assertNotSame('', (string) $this->popup(), 'what became of it');
+        self::assertSame([], $this->telegram()->sentTo(self::CHAT), 'the customer hears nothing');
+    }
+
+    /** A group the shop no longer reports to keeps its messages, and their buttons: none of them acts, nor does a reply. */
+    public function testAFormerReportGroupDecidesNothing(): void
+    {
+        $id = $this->payment->order->user_id;
+        $this->service(ReportGroupState::class)->connected(-1009999999999, 'گروه تازه');
+
+        foreach (["rv:ok:{$this->payment->id}", "rv:nx:{$this->payment->id}", "um:bs:{$id}:banned", "uw:c:{$id}", "rt:{$this->payment->order_id}"] as $data) {
+            $this->send($this->groupTap($data, self::RECEIPT_POST, $this->threads['receipts']));
+            self::assertSame(GroupButtons::FORMER_GROUP, $this->popup(), $data);
+        }
+        self::assertSame(PaymentStatus::AwaitingReview, $this->payment->refresh()->status);
+        self::assertSame(UserStatus::Active, User::query()->findOrFail($id)->status);
     }
 
     public function testAnAdminWithoutAUsernameDecidesUnderTheirTelegramId(): void
@@ -280,6 +323,21 @@ final class ReceiptReviewTest extends BotTestCase
         self::assertTrue($this->promptDeleted());
     }
 
+    /** A button's payment is looked for in the shop whose bot was pressed: another shop's is not there, whoever presses. */
+    public function testAnotherShopsReceiptIsNotFoundInThisShopsGroup(): void
+    {
+        $bot = $this->agentBot();
+        $theirs = CurrentBot::run($bot, fn(): Payment => $this->receipt($this->cardPayment($this->topUpOrder($this->customer(['telegram_id' => 7003]), '10000.00'), $this->cardMethod())));
+
+        foreach (['ok', 'nx', 'nw'] as $action) {
+            $this->send($this->groupTap("rv:{$action}:{$theirs->id}", self::RECEIPT_POST, $this->threads['receipts']));
+
+            self::assertSame('این پرداخت پیدا نشد.', $this->popup(), $action);
+            self::assertSame([], $this->telegram()->sentTo(self::REPORT_GROUP), "{$action}: no reason asked");
+        }
+        self::assertSame([PaymentStatus::AwaitingReview, null], CurrentBot::run($bot, static fn(): array => [$theirs->refresh()->status, $theirs->reviewer]));
+    }
+
     public function testOfDecisionsMadeAtOnceTheOnesThatLostAreRefusedSoTheCustomerHearsOnlyTheOneThatStands(): void
     {
         // Three admins read the receipt as waiting — in the group, on the screen — before one of them decided.
@@ -323,6 +381,20 @@ final class ReceiptReviewTest extends BotTestCase
         $popup = (string) $this->popup();
         self::assertStringStartsWith('رسید تایید شد ولی تحویل ناموفق بود؛ «تلاش دوباره برای تحویل» در تاپیک «خطاها» است. علت: ', $popup, 'the retry first');
         self::assertLessThanOrEqual(200, mb_strlen($popup), "Telegram's cap on a popup");
+    }
+
+    /** One receipt at a time is asked in the outermost transaction, the one tried again (Ledger::ATTEMPTS). */
+    public function testAReceiptWhoseTakingADeadlockAbortedIsTakenAgain(): void
+    {
+        $customer = $this->customer(['telegram_id' => 8080]);
+        $payment = $this->cardPayment($this->topUpOrder($customer, '10000.00'), $this->cardMethod('کارت دیگر'));
+        $this->swap(ConnectionInterface::class, $this->outermost(), ReceiptsInReview::class);
+        $payments = $this->service(PaymentService::class);
+        $met = $this->deadlockOn('update ' . self::sqlTable('payments') . ' set "status" = ?');
+
+        $taken = $this->service(ReceiptsInReview::class)->submit($customer, $payment, static fn(): bool => $payments->submitReceipt($payment, 'file', null, null, 55));
+
+        self::assertSame([1, true, PaymentStatus::AwaitingReview, 'file'], [$met(), $taken, $payment->refresh()->status, $payment->receipt_file_id]);
     }
 
     public function testRepliesToTheBotsOtherMessagesAreNotReasons(): void

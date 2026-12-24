@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import type { Tone } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
@@ -19,6 +19,7 @@ interface CalloutProps {
   /** Announced to assistive tech; a danger callout is an alert unless told otherwise. */
   role?: 'alert' | 'status'
   className?: string
+  ref?: Ref<HTMLDivElement>
   children: ReactNode
 }
 
@@ -27,9 +28,13 @@ interface CalloutProps {
  * it says may carry an address or a key with no place to break: it breaks anywhere, or it would push the strip — and
  * the card and the page around it — wider than the screen.
  */
-export function Callout({ tone, icon: Icon, role, className, children }: CalloutProps) {
+export function Callout({ tone, icon: Icon, role, className, ref, children }: CalloutProps) {
   return (
-    <div role={role ?? (tone === 'danger' ? 'alert' : undefined)} className={cn('flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-body wrap-anywhere', TONES[tone].box, className)}>
+    <div
+      ref={ref}
+      role={role ?? (tone === 'danger' ? 'alert' : undefined)}
+      className={cn('flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-body wrap-anywhere', TONES[tone].box, className)}
+    >
       {Icon && <Icon className={cn('mt-[3px] size-4 shrink-0', TONES[tone].icon)} aria-hidden />}
       <div className="min-w-0 flex-1">{children}</div>
     </div>

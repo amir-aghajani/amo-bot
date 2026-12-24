@@ -1,4 +1,4 @@
-import { Handshake, Server } from 'lucide-react'
+import { CircleDollarSign, Handshake, Server } from 'lucide-react'
 import {
   APPEARANCE_SECTION,
   BACKUPS_SECTION,
@@ -11,6 +11,7 @@ import {
   MINI_APP_SETTINGS,
   panelSettings,
   PAYMENT_SECTIONS,
+  PURCHASE_GIFT_SECTIONS,
   REFERRAL_SECTIONS,
   REVIEWS,
   SALES_GROUP,
@@ -27,10 +28,14 @@ import {
 import type { ConfigGroup } from '@/lib/api-types'
 
 /*
- * The owner's menu: the shared shop pages plus what only the owner has — the servers, the agency (requests, agents,
- * levels, rules), the mass gift beside the broadcasts, and the panel's own settings (config.php, the login, the look,
- * the update, the schedule, the backups).
+ * The owner's menu: the shared shop pages plus what only the owner has — the servers, the exchange rates beside the
+ * shop's payment methods (the main shop's: one set for the whole installation), the agency (requests, agents, levels,
+ * rules), the mass gift beside the broadcasts, and the panel's own settings (config.php, the login, the look, the
+ * update, the schedule, the backups).
  */
+
+/** «نرخ ارز»: the rates every price written in a currency comes to Toman at — the main shop's, for every shop. */
+const RATES_ITEM = { id: 'rates', title: 'نرخ ارز', to: '/rates', icon: CircleDollarSign, mainShop: true } as const
 
 export const AGENCY_SECTIONS: NavSection<'requests' | 'agents' | 'levels' | 'settings'>[] = [
   { value: 'requests', title: 'درخواست‌ها', to: '/agents' },
@@ -44,10 +49,10 @@ export const GIFTS_SECTION: NavSection<'gifts'> = { value: 'gifts', title: 'هد
 
 /**
  * «تنظیمات پنل»: config.php's groups — the shop's email among them, which the websites' sign-up codes go by, and its
- * SMS, which their sign-in codes by phone number go by —, the owner's login — config.php keeps it too —, the panel's look in this browser, AmoBot's own update, the scheduled
- * tasks' timings (the database's, for the whole installation), the backups (the whole installation's in the main
- * shop, an agent's shop's alone in theirs) and another bot's data brought into the main shop (its own); the advanced
- * settings last.
+ * SMS, which their sign-in codes by phone number go by —, the owner's login — config.php keeps it too —, the panel's
+ * look in this browser, AmoBot's own update, the scheduled tasks' timings (the database's, for the whole installation),
+ * the backups (the whole installation's in the main shop, an agent's shop's alone in theirs) and another bot's data
+ * brought into the main shop (its own); the advanced settings last.
  */
 export const PANEL_SETTINGS_SECTIONS: NavSection<ConfigGroup | 'login' | 'appearance' | 'update' | 'schedule' | 'backups' | 'import'>[] = [
   { value: 'telegram', title: 'ربات تلگرام', to: '/settings/telegram' },
@@ -70,7 +75,7 @@ export const ADMIN_NAV: PanelNav = {
     SUPPORT,
     REVIEWS,
     { id: 'servers', title: 'سرورها', to: '/servers', icon: Server },
-    SHOP_GROUP,
+    { ...SHOP_GROUP, items: [...SHOP_GROUP.items, RATES_ITEM] },
     { ...SALES_GROUP, items: [...SALES_GROUP.items, { id: 'agents', title: 'نمایندگان', to: '/agents', icon: Handshake }] },
     MARKETING_GROUP,
     BOT_GROUP,
@@ -83,6 +88,7 @@ export const ADMIN_NAV: PanelNav = {
     broadcasts: [BROADCAST_MESSAGES, GIFTS_SECTION],
     wheel: WHEEL_SECTIONS,
     discounts: DISCOUNT_SECTIONS,
+    'purchase-gifts': PURCHASE_GIFT_SECTIONS,
     tests: TEST_SECTIONS,
   },
   settings: {

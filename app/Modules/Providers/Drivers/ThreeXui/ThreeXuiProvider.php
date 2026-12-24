@@ -19,6 +19,8 @@ use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
+use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
@@ -181,10 +183,19 @@ final class ThreeXuiProvider implements ProviderInterface
         return $this->clientOf($record, $presence ? in_array($name, $this->api->onlines(), true) : null);
     }
 
-    /** /clients/list: every row with its counters, and one read of the settings for all the links. */
+    /**
+     * /clients/list: every row with its counters, and one read of the settings for all the links. The list has no pages:
+     * one too large for the host's memory is left to be asked for client by client.
+     */
     public function listClients(): array
     {
-        return array_map(fn(ClientRecord $record): ClientInfo => $this->clientOf($record, null), $this->api->clients());
+        try {
+            $records = $this->api->clients();
+        } catch (ResponseTooLargeException $e) {
+            throw new UnsupportedOperationException("{$e->getMessage()} The 3x-ui panel's clients are read one by one.", 0, $e);
+        }
+
+        return array_map(fn(ClientRecord $record): ClientInfo => $this->clientOf($record, null), $records);
     }
 
     /**

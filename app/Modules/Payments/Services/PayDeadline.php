@@ -8,6 +8,8 @@ use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
+use App\Modules\Rewards\Models\OrderGift;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Support\LocalTime;
 use App\Support\Persian;
@@ -16,12 +18,12 @@ use Illuminate\Support\Carbon;
 /**
  * Until when an unpaid order may still be paid: the moment the idle checkout's expiry may drop it (Orders\Tasks\
  * ExpireOrdersTask) — the shop's «مهلت سفارش پرداخت‌نشده» (ScheduleSettings::orderMinutes()) after it or one of its open
- * payments was last touched, as PaymentService::expire() judges idleness, or a discount code's hold sooner. None while
- * nothing drops it: while one of its payments may still settle (Payment::keepsOrder() — a receipt in review, a transfer
- * taken in support's private chat, an online payment held for support, with money in at its gateway, or whose page the
- * shop still asks about). The task runs every few minutes, so the drop comes up to that much later. The Store API
- * presents it (`pay_until`, while still ahead); the bot's card invoice and «یادآوری پرداخت» show it while it is within a
- * day.
+ * payments was last touched, as PaymentService::expire() judges idleness, or a discount code's or a limited gift's hold
+ * sooner. None while nothing drops it: while one of its payments may still settle (Payment::keepsOrder() — a receipt in
+ * review, a transfer taken in support's private chat, an online payment held for support, with money in at its gateway,
+ * or whose page the shop still asks about). The task runs every few minutes, so the drop comes up to that much later. The
+ * Store API presents it (`pay_until`, while still ahead); the bot's card invoice and «یادآوری پرداخت» show it while it is
+ * within a day.
  */
 final class PayDeadline
 {
@@ -51,11 +53,21 @@ final class PayDeadline
         }
         $minutes = $this->schedule->orderMinutes();
         $hold = $this->discounts->holdMinutes();
-        if ($order->discount_code_id !== null && $hold > 0) {
-            $minutes = min($minutes, $hold);
+        if ($hold > 0 && $hold < $minutes && self::holdsUse($order)) {
+            $minutes = $hold;
         }
 
         return $idle->copy()->addMinutes($minutes);
+    }
+
+    /** Whether the unpaid order holds a use others may take: its discount code's, or that of a gift only so many orders in all may have. */
+    private static function holdsUse(Order $order): bool
+    {
+        return $order->discount_code_id !== null
+            || $order->loadMissing('gifts')->gifts
+                ->filter(static fn(OrderGift $gift): bool => $gift->capped && $gift->status === OrderGiftStatus::Promised)
+                ->loadMissing('offer')
+                ->contains(static fn(OrderGift $gift): bool => $gift->offer?->max_uses !== null);
     }
 
     /**
@@ -77,12 +89,11 @@ final class PayDeadline
     public static function words(\DateTimeInterface $until): string
     {
         $day = LocalTime::midnight($until);
-        $today = LocalTime::of(now())->setTime(0, 0);
         $time = 'ساعت ' . Persian::digits(LocalTime::of($until)->format('H:i'));
 
         return match (true) {
-            $day->lte($today) => $time,
-            $day->lte($today->modify('+1 day')) => 'فردا ' . $time,
+            $day->lte(LocalTime::midnight()) => $time,
+            $day->lte(LocalTime::midnight(days: 1)) => 'فردا ' . $time,
             default => Persian::date($until) . '، ' . $time,
         };
     }

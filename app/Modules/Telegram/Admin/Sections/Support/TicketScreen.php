@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
+use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -20,6 +22,7 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
+use App\Modules\Telegram\Api\Limits;
 
 /**
  * One support ticket (GET /tickets/{id} — opening it reads the customer's messages as read): its facts in one card, the
@@ -40,12 +43,12 @@ final class TicketScreen extends BaseScreen
     /** Messages a page of the conversation. */
     public const PER_PAGE = 5;
 
-    /** The most of a message a page shows; a longer one is cut, «📄 پیام کامل» showing it whole. */
+    /** The most of a message a page shows (start()); a longer one is cut, «📄 پیام کامل» showing it whole. */
     public const CUT = 500;
 
     /**
-     * The most of a message «📄 پیام کامل» shows at once: a message may run to the panel's 4000 characters, more once
-     * escaped, past what Telegram shows — the rest a page away.
+     * The most of a message «📄 پیام کامل» shows at once (start()): a message may run to the panel's 4000 characters,
+     * more once escaped, past what Telegram shows — the rest a page away.
      */
     public const PART = 3000;
 
@@ -58,9 +61,6 @@ final class TicketScreen extends BaseScreen
         ['✅ برطرف شد', 'مشکل برطرف شد؛ لطفا دوباره امتحان کنید و اگر هنوز مشکلی بود، همین‌جا بنویسید.'],
         ['📸 توضیح بیشتر', 'لطفا توضیح بیشتری بدهید یا تصویری از خطا بفرستید تا دقیق‌تر بررسی کنیم.'],
     ];
-
-    /** Where a message was written (the panel's TICKET_CHANNEL). */
-    private const CHANNEL = ['web' => 'وب‌سایت', 'bot' => 'ربات', 'panel' => 'پنل', 'staff' => 'مدیریت وب‌سایت', 'group' => 'گروه گزارش‌ها', 'manage' => 'مدیریت ربات'];
 
     /** Support's word for itself (Auth\Services\Reviewers::SUPPORT). */
     private const SUPPORT = 'پشتیبانی';
@@ -100,13 +100,18 @@ final class TicketScreen extends BaseScreen
                 return $this->answer($admin, $id, $quick[1]);
             case 'cls':
                 return $admin->confirm(
-                    'تیکت ' . Fmt::plain(Fmt::id($id)) . ' بسته شود؟',
-                    Button::to(UiWords::yes('بسته شود'), self::ID, 'clsd', $id),
+                    'تیکت ' . Fmt::id($id) . ' بسته شود؟',
+                    Button::to(UiWords::yes('بسته شود'), self::ID, 'clsd', $id)->about(self::messages($this->read($admin, $id))),
                     Button::to(UiWords::CANCEL, self::ID, Nav::SHOW, $id),
                     'تیکت بسته می‌شود و مشتری خبردار می‌شود.' . "\n" . 'اگر مشتری دوباره پیامی بفرستد، تیکت خودبه‌خود باز می‌شود.',
                     danger: true,
                 );
             case 'clsd':
+                // The customer wrote while it was asked: their message is shown, never closed over unread.
+                $ticket = $this->read($admin, $id);
+                if (!$admin->stillAbout($args, self::messages($ticket))) {
+                    return $this->view($admin, $ticket, 1);
+                }
                 $ticket = (array) ($admin->api->post("/tickets/{$id}/close")['ticket'] ?? []);
                 $admin->notice('✅ تیکت بسته شد');
 
@@ -115,7 +120,7 @@ final class TicketScreen extends BaseScreen
                 $ticket = $this->read($admin, $id);
                 if (($ticket['rating'] ?? null) !== null) {
                     return $admin->confirm(
-                        'تیکت ' . Fmt::plain(Fmt::id($id)) . ' دوباره باز شود؟',
+                        'تیکت ' . Fmt::id($id) . ' دوباره باز شود؟',
                         Button::to(UiWords::yes('باز شود'), self::ID, 'ropd', $id),
                         Button::to(UiWords::CANCEL, self::ID, Nav::SHOW, $id),
                         'باز کردن دوباره امتیاز مشتری را پاک می‌کند.' . "\n" . 'تیکت در وضعیت «در انتظار پاسخ» قرار می‌گیرد و مشتری از آن خبردار نمی‌شود. اگر تیکت دوباره بسته شود، مشتری می‌تواند باز هم امتیاز بدهد.',
@@ -148,15 +153,16 @@ final class TicketScreen extends BaseScreen
     }
 
     /**
-     * Support's answer `$body` to ticket `$id` — with `$picture` as a picture sent with it —, under the question's key:
-     * sent again after no answer, the same words find the one the key wrote. The ticket as the panel then has it.
+     * Support's answer `$body` to ticket `$id` — with `$picture` as a picture sent with it —, under the question's key and
+     * these very words (Customer::requestKey()): sent again after no answer, they find the one written, and other words
+     * are another answer, never refused for the first's key. The ticket as the panel then has it.
      *
      * @param array{name: string, bytes: string, mime: string}|null $picture
      * @throws ApiRefusal
      */
     private function answer(Admin $admin, int $id, string $body, ?array $picture = null): View
     {
-        $headers = ['Idempotency-Key' => $this->key($admin, $id)];
+        $headers = ['Idempotency-Key' => Customer::requestKey(['nonce' => $this->key($admin, $id)], ['body' => $body, 'file' => $picture['name'] ?? null])];
         $ticket = $picture === null
             ? $admin->api->post("/tickets/{$id}/messages", ['body' => $body], $headers)
             : $admin->api->upload("/tickets/{$id}/messages", 'file', $picture['name'], $picture['bytes'], $picture['mime'], ['body' => $body], $headers);
@@ -175,6 +181,16 @@ final class TicketScreen extends BaseScreen
     private function read(Admin $admin, int $id): array
     {
         return (array) ($admin->api->get("/tickets/{$id}")['ticket'] ?? []);
+    }
+
+    /**
+     * How many messages the ticket holds: what a yes to closing it has read.
+     *
+     * @param array<string, mixed> $ticket
+     */
+    private static function messages(array $ticket): int
+    {
+        return (int) ($ticket['messages_count'] ?? 0);
     }
 
     /**
@@ -202,12 +218,11 @@ final class TicketScreen extends BaseScreen
         }
         $this->key($admin, $id);
 
-        return $admin->ask((new Prompt('پاسخ به مشتری · تیکت ' . Fmt::plain(Fmt::id($id)), self::ID, 'ans', [$id], implode("\n", $hint), file: true))->choices(...$choices));
+        return $admin->ask((new Prompt('پاسخ به مشتری · تیکت ' . Fmt::id($id), self::ID, 'ans', [$id], implode("\n", $hint), file: true))->choices(...$choices));
     }
 
     /**
-     * The key the answer to ticket `$id` goes under: one a question, kept until the answer went — sent again after no
-     * answer, the same words and picture find the one the key wrote.
+     * The question's part of the key the answer to ticket `$id` goes under: one a question, kept until the answer went.
      */
     private function key(Admin $admin, int $id): string
     {
@@ -239,8 +254,8 @@ final class TicketScreen extends BaseScreen
     {
         $id = (int) ($ticket['id'] ?? 0);
         $status = (string) ($ticket['status'] ?? '');
-        $customer = is_array($ticket['customer'] ?? null) ? $ticket['customer'] : null;
-        $service = is_array($ticket['subscription'] ?? null) ? $ticket['subscription'] : null;
+        $customer = Json::object($ticket, 'customer');
+        $service = Json::object($ticket, 'subscription');
         $closed = $status === 'closed';
         $rated = ($ticket['rating'] ?? null) !== null;
         $messages = Json::rows($ticket, 'messages');
@@ -251,10 +266,10 @@ final class TicketScreen extends BaseScreen
         $view = View::make(Icons::SUPPORT . ' تیکت ' . Fmt::id($id), UiWords::ROOT, Fmt::bare(TicketsScreen::TITLE))
             ->card([
                 'موضوع' => Fmt::e((string) ($ticket['subject'] ?? '')),
-                'وضعیت' => Fmt::e(TicketsScreen::STATUSES[$status] ?? $status),
+                'وضعیت' => Fmt::e(TicketsScreen::statuses()[$status] ?? $status),
                 'مشتری' => Words::account($customer),
-                'سرویس' => $service !== null ? Fmt::ltr(is_string($service['name'] ?? null) ? $service['name'] : null) : 'بدون سرویس',
-                'باز شده' => Fmt::date(is_string($ticket['created_at'] ?? null) ? $ticket['created_at'] : null),
+                'سرویس' => $service !== null ? Fmt::ltr(Json::text($service, 'name')) : 'بدون سرویس',
+                'باز شده' => Fmt::date(Json::text($ticket, 'created_at')),
                 'بسته شده' => $closed && is_string($ticket['closed_at'] ?? null) ? Fmt::date($ticket['closed_at']) : null,
                 'امتیاز مشتری' => $rated ? Words::stars($ticket['rating']) : null,
             ]);
@@ -288,7 +303,7 @@ final class TicketScreen extends BaseScreen
         $view->row(
             Links::customer($admin, $customer, 'مشتری'),
             // The service's «⬅️ بازگشت» comes back here (CustomerRowsScreen::origin()).
-            $service !== null && is_int($service['id'] ?? null) ? Links::to($admin, Icons::SERVICES . ' سرویس', Links::SERVICE, Nav::SHOW, $service['id'], ...CustomerRowsScreen::origin($admin, self::ID, $id, Links::SERVICE, $service['id'])) : null,
+            $service !== null && is_int($service['id'] ?? null) ? $admin->link(Icons::SERVICES . ' سرویس', SubscriptionScreen::ID, Nav::SHOW, $service['id'], ...CustomerRowsScreen::origin($admin, self::ID, $id, SubscriptionScreen::ID, $service['id'])) : null,
         );
         $view->row($closed ? null : Button::to('🔒 بستن تیکت', self::ID, 'cls', $id)->danger());
 
@@ -310,15 +325,16 @@ final class TicketScreen extends BaseScreen
         $id = (int) ($ticket['id'] ?? 0);
         $messageId = (int) ($message['id'] ?? 0);
         $body = (string) ($message['body'] ?? '');
-        $cut = mb_strlen($body) > self::CUT;
+        $start = self::start($body, self::CUT);
+        $cut = $start !== $body;
         $view->line(Fmt::number($number) . '. ' . self::author($ticket, $message))
-            ->line('<blockquote>' . Fmt::e($cut ? rtrim(mb_substr($body, 0, self::CUT - 1)) . '…' : $body) . '</blockquote>');
+            ->line('<blockquote>' . Fmt::e($cut ? rtrim($start) . '…' : $body) . '</blockquote>');
 
         $tools = [];
-        $attachment = is_array($message['attachment'] ?? null) ? $message['attachment'] : null;
+        $attachment = Json::object($message, 'attachment');
         if ($attachment !== null) {
             if (Json::on($attachment, 'kept')) {
-                $view->line('🖼 تصویر: ' . Fmt::ltr(is_string($attachment['name'] ?? null) ? $attachment['name'] : null));
+                $view->line('🖼 تصویر: ' . Fmt::ltr(Json::text($attachment, 'name')));
                 $tools[] = Button::to('🖼 تصویر پیام ' . Fmt::number($number), self::ID, 'pic', $id, $messageId, $page);
             } else {
                 $view->line('🖼 <i>تصویر این پیام دیگر نگه داشته نمی‌شود؛ تصویرهای آپلودشده به‌طور پیش‌فرض ۳۰ روز بعد از بسته شدن تیکت پاک می‌شوند.</i>');
@@ -347,7 +363,7 @@ final class TicketScreen extends BaseScreen
             $parts = self::parts((string) ($message['body'] ?? ''));
             $count = count($parts);
             $part = min($part, $count);
-            $view = View::make('📄 پیام ' . Fmt::number($index + 1) . ' از ' . Fmt::number(count($messages)), UiWords::ROOT, Fmt::bare(TicketsScreen::TITLE), 'تیکت ' . Fmt::plain(Fmt::id($id)))
+            $view = View::make('📄 پیام ' . Fmt::number($index + 1) . ' از ' . Fmt::number(count($messages)), UiWords::ROOT, Fmt::bare(TicketsScreen::TITLE), 'تیکت ' . Fmt::id($id))
                 ->line(self::author($ticket, $message) . ($count > 1 ? ' · بخش ' . Fmt::number($part) . ' از ' . Fmt::number($count) : ''))
                 ->line('<blockquote>' . Fmt::e($parts[$part - 1]) . '</blockquote>');
             $view->pager($part, $count, self::ID, 'm', $id, $messageId);
@@ -359,20 +375,14 @@ final class TicketScreen extends BaseScreen
     }
 
     /**
-     * A message's words in parts of PART characters at most once escaped, each cut after a line or a word where one is
-     * near its end.
+     * A message's words in parts of PART at most (start()), each cut after a line or a word where one is near its end.
      *
      * @return non-empty-list<string>
      */
     private static function parts(string $body): array
     {
         $parts = [];
-        while (mb_strlen(Fmt::e($body)) > self::PART) {
-            $piece = mb_substr($body, 0, self::PART);
-            // Quotes and ampersands grow when escaped: fewer of them a part.
-            while (mb_strlen(Fmt::e($piece)) > self::PART) {
-                $piece = mb_substr($piece, 0, intdiv(mb_strlen($piece) * 4, 5));
-            }
+        while (($piece = self::start($body, self::PART)) !== $body) {
             $length = mb_strlen($piece);
             $at = max((int) mb_strrpos($piece, "\n"), (int) mb_strrpos($piece, ' '));
             $piece = $at > $length / 2 ? mb_substr($piece, 0, $at + 1) : $piece;
@@ -381,6 +391,20 @@ final class TicketScreen extends BaseScreen
         }
 
         return $body === '' && $parts !== [] ? $parts : [...$parts, $body];
+    }
+
+    /**
+     * The start of `$text` a screen has room for: `$most` at most once escaped (quotes and ampersands grow), counted as
+     * View counts it (an emoji is two) — the text itself when it fits whole.
+     */
+    private static function start(string $text, int $most): string
+    {
+        $start = Limits::cut($text, $most);
+        while (Limits::length(Fmt::e($start)) > $most) {
+            $start = mb_substr($start, 0, intdiv(mb_strlen($start) * 4, 5));
+        }
+
+        return $start;
     }
 
     /**
@@ -398,10 +422,9 @@ final class TicketScreen extends BaseScreen
             $reviewer = Json::text($message, 'reviewer');
             $who = Icons::SUPPORT . ' <b>' . self::SUPPORT . '</b>' . ($reviewer === null || $reviewer === self::SUPPORT ? '' : ' · ' . Sales::reviewer($reviewer, Json::text($message, 'reviewer_name')));
         } else {
-            // Isolated: a Latin name first in the line would lay the whole line out left to right.
-            $who = Icons::CUSTOMER . ' <b>' . Fmt::e(Customer::isolate(Words::name(is_array($ticket['customer'] ?? null) ? $ticket['customer'] : null))) . '</b>';
+            $who = Icons::CUSTOMER . ' <b>' . Fmt::e(Customer::name(Json::object($ticket, 'customer'))) . '</b>';
         }
 
-        return $who . ' · ' . Fmt::e(self::CHANNEL[$channel] ?? $channel) . ' · ' . Fmt::date(is_string($message['created_at'] ?? null) ? $message['created_at'] : null, true);
+        return $who . ' · ' . Fmt::e(TicketChannel::tryFrom($channel)?->label() ?? $channel) . ' · ' . Fmt::date(Json::text($message, 'created_at'), true);
     }
 }

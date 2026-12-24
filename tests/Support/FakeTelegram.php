@@ -6,6 +6,9 @@ namespace Tests\Support;
 
 use App\Core\Support\Sleeper;
 use App\Modules\Telegram\Api\BotApi;
+use App\Modules\Telegram\Api\Limits;
+use App\Modules\Telegram\Texts\TelegramHtml;
+use App\Modules\Telegram\Update\CallbackData;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ResponseException;
 use GuzzleHttp\HandlerStack;
@@ -37,6 +40,21 @@ final class FakeTelegram
     /** @var list<array{method: string, params: array<string, string>, files: array<string, string>, request: RequestInterface, options: array<string, mixed>}> */
     public array $history = [];
 
+    /**
+     * The calls this fake took and Telegram would not have, or not as sent (judge()): each the method, what is wrong and
+     * the words or the button — a test with any fails (TestCase::tearDown()).
+     *
+     * @var list<string>
+     */
+    public array $faults = [];
+
+    /**
+     * Marks Telegram does not keep as sent (tdlib's clean_input_string()): two or more LRM/RLM side by side, all but the
+     * last of which it turns into a zero-width non-joiner — the mark does nothing —, and the embeddings and overrides
+     * (U+202A–U+202E), the line and paragraph separators (U+2028, U+2029), which it drops.
+     */
+    private const MANGLED = '/[\x{200E}\x{200F}]{2,}|[\x{202A}-\x{202E}\x{2028}\x{2029}]/u';
+
     /** @var list<Response> */
     private array $queue = [];
 
@@ -65,11 +83,16 @@ final class FakeTelegram
 
         if (isset($this->answers[$method])) {
             $answer = ($this->answers[$method])($params, self::tokenIn($request));
-
-            return self::delivered($request, $options, $answer instanceof Response ? $answer : self::ok($answer));
+            $answer = $answer instanceof Response ? $answer : self::ok($answer);
+        } else {
+            $answer = array_shift($this->queue) ?? self::ok(['message_id' => ++$this->messageId]);
+        }
+        // What the test has Telegram refuse is refused: only a call it takes is held to what Telegram takes.
+        if ($answer->getStatusCode() === 200) {
+            $this->judge($method, $params);
         }
 
-        return self::delivered($request, $options, array_shift($this->queue) ?? self::ok(['message_id' => ++$this->messageId]));
+        return self::delivered($request, $options, $answer);
     }
 
     /**
@@ -181,6 +204,105 @@ final class FakeTelegram
         }
 
         return ['params' => $params, 'files' => $files];
+    }
+
+    /**
+     * Keep in `faults` what Telegram would not take of a call, or not show as sent: words its HTML parser refuses, none
+     * where it wants some, more than it takes (Limits, counted as it counts them); too many buttons, or one it refuses
+     * (button()); marks it does not keep (direction()).
+     *
+     * @param array<array-key, mixed> $params
+     */
+    private function judge(string $method, array $params): void
+    {
+        $this->direction($method, $params);
+
+        match (true) {
+            $method === 'sendMessage', $method === 'editMessageText' => $this->words($method, $params['text'] ?? '', $params['parse_mode'] ?? null, Limits::MESSAGE, needed: true),
+            $method === 'answerCallbackQuery' => $this->words($method, $params['text'] ?? '', null, Limits::POPUP),
+            default => $this->words($method, $params['caption'] ?? '', $params['parse_mode'] ?? null, Limits::CAPTION),
+        };
+        // An edit's one media, or each of an album's.
+        $media = json_decode((string) ($params['media'] ?? '[]'), true);
+        foreach (is_array($media) && !array_is_list($media) ? [$media] : (array) $media as $item) {
+            $this->words($method, $item['caption'] ?? '', $item['parse_mode'] ?? null, Limits::CAPTION);
+        }
+
+        $markup = self::markupOf($params);
+        $inline = array_merge(...$markup['inline_keyboard'] ?? []);
+        if (count($inline) > Limits::KEYBOARD_BUTTONS) {
+            $this->faults[] = sprintf('%s: %d buttons under one message, of %d at most', $method, count($inline), Limits::KEYBOARD_BUTTONS);
+        }
+        foreach ([[$inline, true], [array_merge(...$markup['keyboard'] ?? []), false]] as [$buttons, $isInline]) {
+            foreach ($buttons as $button) {
+                $wrong = self::button((array) $button, $isInline);
+                if ($wrong !== null) {
+                    $this->faults[] = "{$method}: {$wrong}: " . self::quoted($button);
+                }
+            }
+        }
+    }
+
+    /** Keep in `faults` what is wrong with the words of a call, read as `$mode` says (HTML, or as they are). */
+    private function words(string $method, mixed $words, mixed $mode, int $most, bool $needed = false): void
+    {
+        $words = (string) $words;
+        $html = $mode === 'HTML';
+        $length = $html ? TelegramHtml::visibleLength($words) : Limits::length($words);
+        $wrong = ($html ? TelegramHtml::problem($words) : null) ?? match (true) {
+            $length > $most => "{$length} characters, of {$most} at most",
+            $needed && trim($html ? TelegramHtml::visible($words) : $words) === '' => 'no words',
+            default => null,
+        };
+        if ($wrong !== null) {
+            $this->faults[] = "{$method}: {$wrong}: " . self::quoted(mb_substr($words, 0, 300));
+        }
+    }
+
+    /**
+     * What Telegram refuses a button for: no label, an inline one that does nothing or two things, callback data past its
+     * 64 bytes, a mini app off https, a link that is no address; null for one it takes.
+     *
+     * @param array<array-key, mixed> $button
+     */
+    private static function button(array $button, bool $inline): ?string
+    {
+        $data = $button['callback_data'] ?? null;
+
+        return match (true) {
+            trim((string) ($button['text'] ?? '')) === '' => 'a button without a label',
+            $inline && count(array_diff(array_keys($button), ['text', 'style', 'icon_custom_emoji_id'])) !== 1 => 'a button that does not do one thing',
+            $data !== null && ($data === '' || strlen((string) $data) > CallbackData::MAX_BYTES) => 'callback data past its bytes, or none',
+            isset($button['web_app']) && !str_starts_with((string) ($button['web_app']['url'] ?? ''), 'https://') => 'a mini app off https',
+            isset($button['url']) && preg_match('~^(?:https?|tg)://\S+\z~', (string) $button['url']) !== 1 => 'a link that is no address',
+            default => null,
+        };
+    }
+
+    private static function quoted(mixed $value): string
+    {
+        return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Keep in `faults` each text of a call — a parameter, or a string inside one sent as JSON (a keyboard's labels, a
+     * popup's) — that Telegram would not show as sent (MANGLED).
+     *
+     * @param array<array-key, mixed> $params
+     */
+    private function direction(string $method, array $params): void
+    {
+        array_walk_recursive($params, function (mixed $value) use ($method): void {
+            if (!is_string($value)) {
+                return;
+            }
+            $decoded = str_starts_with($value, '{') || str_starts_with($value, '[') ? json_decode($value, true) : null;
+            if (is_array($decoded)) {
+                $this->direction($method, $decoded);
+            } elseif (preg_match(self::MANGLED, $value) === 1) {
+                $this->faults[] = "{$method}: marks Telegram does not keep: " . json_encode($value, JSON_UNESCAPED_SLASHES);
+            }
+        });
     }
 
     /** Forget the calls so far (the queue stays). */

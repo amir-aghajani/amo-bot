@@ -58,6 +58,11 @@ final class Ruled extends Field
         return ($this->rule)($values) ?? $this->field->conflict($values);
     }
 
+    public function boundTo(): array
+    {
+        return $this->field->boundTo();
+    }
+
     public function leftBehind(array $input, array $values, array $before): ?string
     {
         return $this->field->leftBehind($input, $values, $before);

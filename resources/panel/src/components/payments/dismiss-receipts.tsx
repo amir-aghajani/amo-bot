@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { ConfirmModal, type NoteSpec } from '@/components/confirm-modal'
@@ -8,8 +9,11 @@ import { formatNumber } from '@/lib/format'
 import { RECEIPT_DISMISSALS } from '@/lib/limits'
 import { queryKeys } from '@/lib/query-keys'
 
-/** What a dismissal takes: the receipts ticked, or every one waiting for review (`waiting`: how many the list counts). */
-export type DismissScope = { ids: number[] } | { waiting: number }
+/**
+ * What a dismissal takes: the receipts ticked, or every one waiting for review (`waiting`: how many the list counts; `asOf`:
+ * when it was read, by the server's clock) — of those the list counted, none sent since.
+ */
+export type DismissScope = { ids: number[] } | { waiting: number; asOf: string }
 
 /** The most rounds of a hundred «همه» goes through: a queue that keeps filling is not chased for ever. */
 const ROUNDS_MOST = 50
@@ -25,23 +29,36 @@ const summed = (total: DismissReceiptsResponse, answer: DismissReceiptsResponse)
   until: answer.until,
 })
 
-const NONE: DismissReceiptsResponse = { dismissed: 0, skipped: 0, left: 0, until: null }
+/** How far a dismissal got: what its answered requests came to, and how many of the ticked receipts they named. */
+interface Progress {
+  total: DismissReceiptsResponse
+  named: number
+}
 
-/** The receipts ticked, sent a hundred a request (the most one names): ticks kept across a list's pages may be more. */
-async function dismissTicked(ids: readonly number[], note: string): Promise<DismissReceiptsResponse> {
-  let total = NONE
-  for (let start = 0; start < ids.length; start += RECEIPT_DISMISSALS.MOST) {
-    total = summed(total, await api.post('/payments/dismiss', { ids: ids.slice(start, start + RECEIPT_DISMISSALS.MOST), note }))
+const NOTHING: Progress = { total: { dismissed: 0, skipped: 0, left: 0, until: null }, named: 0 }
+
+/**
+ * The receipts ticked, sent a hundred a request (the most one names): ticks kept across a list's pages may be more. It
+ * goes on from `from`, and `answered` is told after each request: the first one refused ends it.
+ */
+async function dismissTicked(ids: readonly number[], note: string, from: Progress, answered: (progress: Progress) => void): Promise<DismissReceiptsResponse> {
+  let { total, named } = from
+  while (named < ids.length) {
+    const batch = ids.slice(named, named + RECEIPT_DISMISSALS.MOST)
+    total = summed(total, await api.post('/payments/dismiss', { ids: batch, note }))
+    named += batch.length
+    answered({ total, named })
   }
   return total
 }
 
-/** Every receipt waiting, a hundred a round, until none is left of those that had come when it began. */
-async function dismissAll(note: string): Promise<DismissReceiptsResponse> {
-  let total = NONE
+/** Every receipt waiting, a hundred a round, until none is left of those that had come by `asOf` — from `from` on, as dismissTicked(). */
+async function dismissAll(asOf: string, note: string, from: Progress, answered: (progress: Progress) => void): Promise<DismissReceiptsResponse> {
+  let { total } = from
   for (let round = 0; round < ROUNDS_MOST; round++) {
-    const answer: DismissReceiptsResponse = await api.post('/payments/dismiss', { all: true, note, ...(total.until ? { until: total.until } : {}) })
+    const answer: DismissReceiptsResponse = await api.post('/payments/dismiss', { all: true, note, until: total.until ?? asOf })
     total = summed(total, answer)
+    answered({ total, named: 0 })
     if (answer.left === 0 || answer.dismissed === 0) break
   }
   return total
@@ -57,15 +74,19 @@ const DOES =
 /**
  * «رد رسیدها»: the receipts waiting for review that the list's selection ticked — or every one waiting — rejected at
  * once (POST /payments/dismiss), with a note for their customers, after a confirmation; both a hundred a request. «همه»
- * goes until none is left of those that had come when it began (each round sends back the first answer's `until`): a
- * receipt sent meanwhile is left to be seen. What it changed elsewhere is read again — after a failure too, which may
- * come once some went through; `onDone` once it all went through.
+ * goes until none is left of those the list had when it was asked (its `meta.as_of`, then each answer's `until`): a
+ * receipt sent since is left to be seen. A refusal part way (too many requests, the connection) stops it there: the
+ * dialog says how many were rejected before it, with why, and pressed again it goes on from there. What it changed
+ * elsewhere is read again — after such a failure too; `onDone` once it all went through.
  */
 export function DismissReceiptsModal({ scope, onClose, onDone }: { scope: DismissScope | null; onClose: () => void; onDone: () => void }) {
   const queryClient = useQueryClient()
+  const [progress, setProgress] = useState(NOTHING)
   const dismiss = useMutation({
-    mutationFn: ({ taken, note }: { taken: DismissScope; note: string }) => ('ids' in taken ? dismissTicked(taken.ids, note) : dismissAll(note)),
+    mutationFn: ({ taken, note }: { taken: DismissScope; note: string }) =>
+      'ids' in taken ? dismissTicked(taken.ids, note, progress, setProgress) : dismissAll(taken.asOf, note, progress, setProgress),
     onSuccess: ({ dismissed, skipped }) => {
+      setProgress(NOTHING)
       const decided = skipped > 0 ? `${formatNumber(skipped)} رسید پیش‌تر تعیین تکلیف شده بود.` : undefined
       if (dismissed > 0) toast.success(`${formatNumber(dismissed)} رسید رد شد`, { description: decided })
       else toast.warning('رسیدی رد نشد', { description: decided })
@@ -78,12 +99,15 @@ export function DismissReceiptsModal({ scope, onClose, onDone }: { scope: Dismis
   })
 
   const all = scope !== null && 'waiting' in scope
+  const refusal = dismiss.error && messageOf(dismiss.error, 'ids', 'note')
+  const before = progress.total.dismissed
 
   return (
     <ConfirmModal
       open={scope !== null}
       onClose={() => {
         dismiss.reset()
+        setProgress(NOTHING)
         onClose()
       }}
       title={scope === null ? '' : all ? 'رد همه رسیدهای در انتظار' : `رد ${formatNumber(scope.ids.length)} رسید`}
@@ -92,7 +116,8 @@ export function DismissReceiptsModal({ scope, onClose, onDone }: { scope: Dismis
       destructive
       pending={dismiss.isPending}
       note={REASON}
-      error={dismiss.error && messageOf(dismiss.error, 'ids', 'note')}
+      failure={dismiss.error}
+      error={refusal && before > 0 ? `${formatNumber(before)} رسید رد شد ولی کار تمام نشد: ${refusal}` : refusal}
       onConfirm={(note) => scope && dismiss.mutate({ taken: scope, note })}
     >
       {DOES}

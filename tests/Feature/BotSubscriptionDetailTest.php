@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -17,12 +18,16 @@ use App\Modules\Support\Enums\TicketChannel;
 use App\Modules\Support\Models\Ticket;
 use App\Modules\Telegram\Handlers\MenuHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
+use App\Modules\Telegram\Handlers\TopUpHandler;
+use App\Modules\Telegram\Handlers\TutorialHandler;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
+use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
 
@@ -52,7 +57,8 @@ final class BotSubscriptionDetailTest extends BotTestCase
         Carbon::setTestNow('2026-09-19 12:00:00');
         $this->fakePanel();
         $this->withoutQr();
-        $this->inlineStartMenu();
+        // «📚 آموزش» on it: the service's screen offers «📚 آموزش اتصال» too.
+        $this->inlineStartMenu([[['action' => 'services', 'label' => 'سرویس‌های من'], ['action' => 'tutorial', 'label' => 'آموزش']]]);
 
         $this->user = $this->customer(['username' => 'ali']);
         $this->server = $this->fakeServer();
@@ -83,12 +89,15 @@ final class BotSubscriptionDetailTest extends BotTestCase
         $keyboard = $this->inlineKeyboard(0);
         $id = $this->subscription->id;
         self::assertSame([['text' => self::text(BotText::ServiceRefresh), 'callback_data' => "sub:{$id}:refresh", 'style' => 'primary']], $keyboard[0], 'the wire format of a service button');
-        self::assertSame([self::text(BotText::ServiceLink), self::text(BotText::ServiceRenew)], array_column($keyboard[1], 'text'), 'renew on the right, link on the left');
-        self::assertSame(['success', 'primary'], [$keyboard[1][1]['style'], $keyboard[1][0]['style']]);
-        self::assertSame([['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $this->screenButton('autorenew', 'on')]], $keyboard[2], 'off, as the shop starts new services');
-        self::assertSame([self::text(BotText::ServiceRotate), self::text(BotText::ServiceReport)], array_column($keyboard[3], 'text'));
-        self::assertSame($this->screenButton('rotate'), $keyboard[3][0]['callback_data']);
-        self::assertSame(['text' => self::text(BotText::ServiceBack), 'callback_data' => MenuHandler::subscriptionsCallback(1), 'style' => 'danger'], $keyboard[4][0]);
+        // The configs inside the link beside it («کانفیگ‌های داخل لینک», on by default), renew on a row of its own.
+        self::assertSame([self::text(BotText::ServiceLink), self::text(BotText::ServiceConfigsButton)], array_column($keyboard[1], 'text'), 'the configs on the right, the link on the left');
+        self::assertSame([self::text(BotText::ServiceRenew)], array_column($keyboard[2], 'text'));
+        self::assertSame(['success', 'primary', 'primary'], [$keyboard[2][0]['style'], $keyboard[1][0]['style'], $keyboard[1][1]['style']]);
+        self::assertSame([['text' => self::text(BotText::ServiceAutoRenewOff), 'callback_data' => $this->screenButton('autorenew', 'on')]], $keyboard[3], 'off, as the shop starts new services');
+        self::assertSame([self::text(BotText::ServiceRotate), self::text(BotText::ServiceReport)], array_column($keyboard[4], 'text'));
+        self::assertSame($this->screenButton('rotate'), $keyboard[4][0]['callback_data']);
+        self::assertSame([['text' => self::text(BotText::ServiceTutorial), 'callback_data' => TutorialHandler::freshCallback()]], $keyboard[5], 'the shop\'s default devices: the tutorial on a row of its own under them');
+        self::assertSame(['text' => self::text(BotText::ServiceBack), 'callback_data' => MenuHandler::subscriptionsCallback(1), 'style' => 'danger'], $keyboard[6][0]);
 
         // The row learned the counters on the way.
         self::assertSame(Traffic::GIGABYTE, $this->subscription->refresh()->download_bytes);
@@ -113,7 +122,7 @@ final class BotSubscriptionDetailTest extends BotTestCase
         $this->send($this->tap($this->screenButton()));
 
         $keyboard = $this->inlineKeyboard(0);
-        self::assertSame([self::text(BotText::ServiceReport)], array_column($keyboard[3], 'text'), 'the report button stands alone');
+        self::assertSame([self::text(BotText::ServiceTutorial), self::text(BotText::ServiceReport)], array_column($keyboard[3], 'text'), 'the tutorial in the change link\'s place, beside the report');
         self::assertNotContains($this->screenButton('rotate'), $this->callbacks(0));
         self::assertCount(5, $keyboard);
         self::assertSame($this->screen($this->asThePanelSays(online: false), rotates: false), $this->params(0)['text'], 'nor the hint that points at it');
@@ -257,6 +266,38 @@ final class BotSubscriptionDetailTest extends BotTestCase
 
         self::assertSame(self::text(BotText::ServiceNotFound), $this->params(0)['text']);
         self::assertSame(MenuHandler::subscriptionsCallback(1), $this->inlineKeyboard(0)[0][0]['callback_data']);
+    }
+
+    /** @return iterable<string, array{list<string>|null}> */
+    public static function screensOfAService(): iterable
+    {
+        yield 'its link' => [['link']];
+        yield 'its configs' => [['configs']];
+        yield 'one of its configs' => [['cfg', '0', 'none']];
+        yield 'a service not theirs any more' => [null];
+    }
+
+    /** @param list<string>|null $action */
+    #[DataProvider('screensOfAService')]
+    public function testAnyScreenOfAServiceLeavesTheStepTheChatWasAt(?array $action): void
+    {
+        $this->send($this->tap(TopUpHandler::START));
+
+        // A button of an older message, while an amount is awaited.
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($action === null ? 999 : $this->subscription->id, ...$action ?? [])));
+        $this->send($this->message('50000'));
+
+        self::assertSame([self::text(BotText::Unknown)], $this->said(), 'not taken as the amount');
+    }
+
+    public function testAPopupOfAServiceLeavesTheStepTheChatIsAt(): void
+    {
+        $this->send($this->tap(TopUpHandler::START));
+
+        $this->send($this->tap($this->screenButton('autorenew', 'on')));
+        $this->send($this->message('50000'));
+
+        self::assertStringStartsWith(self::text(BotText::TopupCheckout, ['amount' => Money::format(50000)]), $this->lastSaid(), 'only a switch was set: the amount is still awaited');
     }
 
     public function testAServiceGoneFromItsPanelIsNotFoundEither(): void
@@ -456,16 +497,19 @@ final class BotSubscriptionDetailTest extends BotTestCase
         self::assertSame(['answerCallbackQuery', 'deleteMessage', 'sendMessage', 'sendMessage'], $this->calls());
         self::assertSame(self::text(BotText::ServiceRotatedUnsent), $this->params(3)['text']);
         self::assertSame(
-            [[['text' => self::text(BotText::ServiceLink), 'callback_data' => $this->screenButton('link'), 'style' => 'primary']]],
+            [[
+                ['text' => self::text(BotText::ServiceLink), 'callback_data' => $this->screenButton('link'), 'style' => 'primary'],
+                ['text' => self::text(BotText::ServiceConfigsButton), 'callback_data' => $this->screenButton('configs'), 'style' => 'primary'],
+            ]],
             $this->inlineKeyboard(3),
-            'the button that sends the new link again',
+            'the button that sends the new link again, and the configs inside it',
         );
     }
 
     public function testAPanelThatCannotBeReachedLeavesTheLinkAsItWas(): void
     {
         $this->send($this->tap($this->screenButton('rotate')));
-        FakeProvider::$unreachable = true;
+        FakeProvider::$failing = [$this->server->id => ['rotateClientCredentials' => ConnectionFailure::Refused]];
 
         $this->send($this->tap($this->screenButton('rotate', 'yes')));
 
@@ -475,7 +519,47 @@ final class BotSubscriptionDetailTest extends BotTestCase
         self::assertSame(self::LINK, $this->subscription->refresh()->subscription_url);
     }
 
-    public function testAPanelThatRotatesButServesNoNewLinkIsAFailedChange(): void
+    public function testALinkThePanelChangedWithoutAnAnswerIsSentAsAnyOther(): void
+    {
+        $this->send($this->tap($this->screenButton('rotate')));
+        FakeProvider::$unanswered = [$this->server->id => ['rotateClientCredentials']];
+
+        $this->send($this->tap($this->screenButton('rotate', 'yes')));
+
+        self::assertSame(['ali_1'], FakeProvider::$rotated, 'changed once');
+        self::assertSame('https://fake.test/sub/sub-rotated-1', $this->subscription->refresh()->subscription_url);
+        self::assertStringContainsString('https://fake.test/sub/sub-rotated-1', implode("\n", $this->said()), 'the new link sent');
+    }
+
+    public function testALinkThePanelTookTheChangeOfAndNeverMadeIsAFailedChange(): void
+    {
+        $this->send($this->tap($this->screenButton('rotate')));
+        FakeProvider::$failing = [$this->server->id => ['rotateClientCredentials' => ConnectionFailure::Timeout]];
+
+        $this->send($this->tap($this->screenButton('rotate', 'yes')));
+
+        self::assertSame(self::text(BotText::ServiceRotateFailed), $this->params(0)['text']);
+        self::assertSame(self::LINK, $this->subscription->refresh()->subscription_url);
+    }
+
+    public function testALinkNobodyCanSayOfWhetherItChangedIsSaidSoAndTheScreenShowsTheRightOneLater(): void
+    {
+        $this->send($this->tap($this->screenButton('rotate')));
+        FakeProvider::$unanswered = [$this->server->id => ['rotateClientCredentials']];
+        FakeProvider::$failing = [$this->server->id => ['findClient' => ConnectionFailure::Timeout]];
+
+        $this->send($this->tap($this->screenButton('rotate', 'yes')));
+
+        self::assertSame(self::text(BotText::ServiceRotateUnsure), $this->params(0)['text']);
+        self::assertSame($this->screenButton(), $this->inlineKeyboard(0)[0][0]['callback_data'], 'back to the service');
+
+        FakeProvider::$unanswered = FakeProvider::$failing = [];
+        Carbon::setTestNow(now()->addMinutes(11)); // past the server's backoff
+        $this->send($this->tap($this->screenButton()));
+        self::assertSame('https://fake.test/sub/sub-rotated-1', $this->subscription->refresh()->subscription_url);
+    }
+
+    public function testAPanelThatRotatesButServesNoNewLinkMayHaveChangedIt(): void
     {
         $this->send($this->tap($this->screenButton('rotate')));
         FakeProvider::$subscriptionBase = null; // the panel's subscription server went off: no link for the new credentials
@@ -483,7 +567,7 @@ final class BotSubscriptionDetailTest extends BotTestCase
         $this->send($this->tap($this->screenButton('rotate', 'yes')));
 
         self::assertSame(['ali_1'], FakeProvider::$rotated);
-        self::assertSame(self::text(BotText::ServiceRotateFailed), $this->params(0)['text'], 'without a new link there is nothing to hand over');
+        self::assertSame(self::text(BotText::ServiceRotateUnsure), $this->params(0)['text'], 'nothing to hand over, but never "not changed": the old link is dead');
         self::assertSame(self::LINK, $this->subscription->refresh()->subscription_url);
     }
 

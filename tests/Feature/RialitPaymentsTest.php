@@ -29,6 +29,7 @@ use App\Modules\Payments\Services\OnlineInvoices;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Tasks\OnlinePaymentsTask;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
@@ -91,7 +92,7 @@ final class RialitPaymentsTest extends HttpTestCase
         $token = $this->rialit->onlyPayment();
         self::assertSame(RialitGateway::PAGE . $token, $result->payLink()->url);
         self::assertSame(['113650.00', '13650.00'], [$result->payLink()->amount, $result->payLink()->fee], '12% grossed up and rounded to 50 Toman, apart');
-        self::assertEqualsWithDelta(time() + 30 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(30)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         $orderId = $this->service(OnlineInvoices::class)->orderId($payment);
@@ -154,12 +155,15 @@ final class RialitPaymentsTest extends HttpTestCase
 
     public function testAWebhookNamingAPaymentOfAnotherGatewayAsksNothing(): void
     {
-        $variza = $this->variza();
-        $this->topUp('50000', $this->varizaMethod());
-        $this->outgoingFake(FakeRialit::class);
+        // A gateway that is asked about its payments, its invoices' ids of the shape of Rialit's tokens.
+        $rikhtam = $this->rikhtam();
+        $rikhtam->numbered = true;
+        $this->topUp('50000', $this->rikhtamMethod());
+        // Whatever the shop asks from here on, of Rialit too, reaches the fake made last.
+        $asked = count($rikhtam->calls);
 
-        self::assertSame(200, $this->webhook($this->rialit->webhook('payment.paid', $variza->onlyLink()))->getStatusCode());
-        self::assertSame([], $this->rialit->statusCalls());
+        self::assertSame(200, $this->webhook($this->rialit->webhook('payment.paid', $rikhtam->onlyInvoice()))->getStatusCode());
+        self::assertCount($asked, $rikhtam->calls);
     }
 
     public function testAWebhookActsInItsPaymentsOwnShopWithItsOwnMethodsKey(): void
@@ -198,6 +202,22 @@ final class RialitPaymentsTest extends HttpTestCase
         }
 
         self::assertCount(6, $this->rialit->statusCalls());
+    }
+
+    public function testAWebhookWhoseAsksCannotBeCountedIsAnsweredAndTheTaskAsksInstead(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $this->rialit->pay((string) $payment->reference);
+        // A file stands where the throttle keeps its count, so it cannot write there.
+        file_put_contents((string) $this->app()->container()->get('throttle.path'), '');
+        $logs = $this->logs();
+
+        self::assertSame(200, $this->webhook($this->rialit->webhook('payment.paid', (string) $payment->reference))->getStatusCode());
+        self::assertSame([PaymentStatus::Pending, []], [$payment->refresh()->status, $this->rialit->statusCalls()]);
+        self::assertTrue($logs->hasErrorThatContains("Payment {$payment->id}'s webhook came, but its gateway was not asked"));
+
+        $this->service(OnlinePaymentsTask::class)->run();
+        self::assertSame(PaymentStatus::Paid, $payment->refresh()->status);
     }
 
     public function testABodyThatIsNotRialitsIsA400AndAnAddressWithNoMethodA404(): void
@@ -278,17 +298,20 @@ final class RialitPaymentsTest extends HttpTestCase
         self::assertSame(200, $this->webhook($this->rialit->webhook('payment.paid', $token))->getStatusCode());
         self::assertCount(1, $this->rialit->statusCalls());
 
-        $other = $this->topUp('60000', $this->rialitMethod('ریالیت ۲'))->payment()->refresh();
-        $this->rialit->pay((string) $other->reference);
-        $this->rialit->payments[(string) $other->reference]['order_id'] = 'amo-1-another';
-        try {
-            $online->check($other);
-            self::fail('another order is never this payment');
-        } catch (GatewayUnavailableException $e) {
-            self::assertTrue($e->held);
-            self::assertStringContainsString('was paid for order "amo-1-another"', $e->detail);
+        foreach ([['order_id', 'amo-1-another', 'was paid for order "amo-1-another"'], ['amount', 70000, 'and 70000 Toman']] as $i => [$field, $value, $said]) {
+            $payer = $this->customer(['telegram_id' => 7100 + $i]);
+            $other = $this->topUp('60000', customer: $payer)->payment()->refresh();
+            $this->rialit->pay((string) $other->reference);
+            $this->rialit->payments[(string) $other->reference][$field] = $value;
+            try {
+                $online->check($other);
+                self::fail("another {$field} is never this payment");
+            } catch (GatewayUnavailableException $e) {
+                self::assertTrue($e->held);
+                self::assertStringContainsString($said, $e->detail);
+            }
+            self::assertSame([PaymentStatus::Pending, '0.00'], [$other->refresh()->status, $payer->balance()]);
         }
-        self::assertSame(PaymentStatus::Pending, $other->refresh()->status);
     }
 
     public function testAnswersUnderDataAreReadAlike(): void

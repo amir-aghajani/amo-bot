@@ -1,10 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { ArrowLeftRight, Check, Circle, CircleSlash, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
 import { Modal, useHoldOpen } from '@/components/modal'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { useServerChoices, type ServerChoices } from '@/components/subscriptions/server-choices'
 import { SkipServerPrompt } from '@/components/subscriptions/skip-server-prompt'
 import { useMoveBatch, type MoveBatch, type Outcome } from '@/components/subscriptions/use-move-batch'
@@ -54,29 +53,43 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
   useEffect(() => {
     if (running && !asking) way.current?.focus()
   }, [running, asking])
-  const inactive = subscriptions.length - movable.length
+  // What stays, by why: no longer running, or — running — on a server that sells packages.
+  const staying = subscriptions.filter((s) => !s.actions.move)
+  const inactive = staying.filter((s) => s.status !== 'active').length
+  const packaged = staying.length - inactive
   const already = movable.length - queue.length
-  // A server every service is on already is no target.
-  const options = (servers.data ?? []).filter((server) => !movable.every((s) => s.server.id === server.id))
+  // A server every service is on already is no target — but one whose last move was cut short may be made anew there.
+  const cutShort = movable.filter((s) => s.move_cut_short)
+  const options = (servers.data ?? []).filter((server) => !movable.every((s) => s.server.id === server.id) || cutShort.some((s) => s.server.id === server.id))
 
   const summary = running
     ? `در حال انتقال… ${formatNumber(batch.moved + batch.failed)} از ${formatNumber(queue.length)}`
     : started
-      ? [`${formatNumber(batch.moved)} منتقل شد`, batch.failed > 0 && `${formatNumber(batch.failed)} ناموفق`, batch.cancelled && 'انتقال لغو شد'].filter(Boolean).join(' · ')
+      ? [`${formatNumber(batch.moved)} منتقل شد`, batch.failed > 0 && `${formatNumber(batch.failed)} ناموفق`, batch.unknown && 'یکی نامعلوم', batch.cancelled && 'انتقال لغو شد']
+          .filter(Boolean)
+          .join(' · ')
       : ''
 
   return (
     <div className="grid gap-4">
       <div className="grid gap-1 text-body text-muted-foreground">
         <p>
-          هر سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینکش عوض می‌شود و لینک جدید در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم
-          بدون حذف از آن ادامه دهیم یا انتقال لغو شود.
+          هر سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینک، کانفیگ‌ها و نام کاربری و رمزش عوض می‌شود و آنچه سرور مقصد تحویل می‌دهد (لینک اشتراک، کانفیگ‌ها یا
+          نام کاربری و رمز) در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.
         </p>
         {inactive > 0 && <p>{formatNumber(inactive)} سرویس انتخاب‌شده فعال نیست و منتقل نمی‌شود.</p>}
-        {already > 0 && <p>{formatNumber(already)} سرویس همین حالا روی این سرور است.</p>}
+        {packaged > 0 && <p>{formatNumber(packaged)} سرویس انتخاب‌شده روی سرور پکیجی است و منتقل نمی‌شود.</p>}
+        {already > 0 && <p>{formatNumber(already)} سرویس از قبل روی این سرور است.</p>}
       </div>
 
-      {serversFailure.error && <ErrorState what="لیست سرورها" error={serversFailure.error} onRetry={() => void servers.refetch()} retrying={serversFailure.retrying} />}
+      {cutShort.length > 0 && !started && (
+        <Callout tone="warning" icon={TriangleAlert}>
+          انتقال قبلی {movable.length === 1 ? 'این سرویس' : `${formatNumber(cutShort.length)} سرویس`} نیمه‌کاره مانده است. اگر سرور مقصد آن انتقال دیگر جواب نمی‌دهد، می‌توانید همان سرور فعلی را هم
+          انتخاب کنید تا سرویس همان‌جا دوباره ساخته شود. لینک مشتری عوض می‌شود و مصرفی که بعد از آخرین همگام‌سازی داشته حساب نمی‌شود.
+        </Callout>
+      )}
+
+      <ReadFailure what="لیست سرورها" failure={serversFailure} />
 
       <Field id="move_target" label="سرور مقصد">
         {(control) => (
@@ -119,7 +132,9 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
           question={
             question.others > 0
               ? `این سرویس و ${formatNumber(question.others)} سرویس دیگر همین سرور بدون حذف از «${isolate(question.subscription.server.name)}» منتقل شوند؟ کلاینت‌های قبلی روی آن سرور می‌مانند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شوند.`
-              : `بدون حذف از «${isolate(question.subscription.server.name)}» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.`
+              : String(question.subscription.server.id) === batch.target
+                ? `سرویس روی همین سرور «${isolate(question.subscription.server.name)}» دوباره ساخته شود؟ کلاینت‌های قبلی، هر وقت پنلشان جواب بدهد، خودکار حذف می‌شوند.`
+                : `بدون حذف از «${isolate(question.subscription.server.name)}» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.`
           }
           skipLabel="انتقال بدون حذف از سرور قبلی"
           cancelLabel="لغو انتقال"
@@ -132,6 +147,12 @@ function MoveBody({ subscriptions, batch, servers: readServers, onClose }: { sub
       {batch.stopped && (
         <Callout tone="danger" icon={CircleSlash}>
           انتقال بعد از خطای <bdi dir="ltr">{batch.stopped.name}</bdi> متوقف شد: سرویس‌های بعدی هم به همین دلیل منتقل نمی‌شدند.
+        </Callout>
+      )}
+      {batch.unknown && (
+        <Callout tone="warning" icon={TriangleAlert} role="status">
+          جوابی نرسید و معلوم نیست <bdi dir="ltr">{batch.unknown.name}</bdi> منتقل شد یا نه. انتقال همین‌جا متوقف شد و سرویس‌های بعدی همان‌جا که بودند ماندند. چند لحظه دیگر در لیست سرویس‌ها ببینید این
+          سرویس روی کدام سرور است، بعد بقیه را منتقل کنید.
         </Callout>
       )}
 
@@ -189,6 +210,8 @@ function describe(outcome: Outcome | undefined, from: string): { icon: ReactNode
         icon: <Check className="size-4 text-success" aria-hidden />,
         status: outcome.left ? `منتقل شد به ${isolate(outcome.server)} · کلاینت قبلی روی ${isolate(from)} ماند` : `منتقل شد به ${isolate(outcome.server)}`,
       }
+    case 'unknown':
+      return { icon: <TriangleAlert className="size-4 text-warning" aria-hidden />, status: 'معلوم نیست منتقل شد یا نه' }
     case 'cancelled':
       return { icon: <CircleSlash className="size-4 text-muted-foreground" aria-hidden />, status: `لغو شد؛ روی ${isolate(from)} ماند` }
     case 'failed':

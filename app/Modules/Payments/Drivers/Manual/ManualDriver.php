@@ -11,6 +11,7 @@ use App\Core\Forms\FieldType;
 use App\Core\Forms\Form;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 
 /**
@@ -21,6 +22,8 @@ use App\Modules\Payments\Enums\GatewayKind;
  */
 final class ManualDriver implements GatewayDriver
 {
+    use InToman;
+
     private const INSTRUCTIONS_MAX = 1000;
 
     public function key(): string

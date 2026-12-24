@@ -53,11 +53,21 @@ final class Origin
         }
         $scheme = strtolower($parts['scheme'] ?? '');
         $host = strtolower($parts['host'] ?? '');
-        if (!isset(self::DEFAULT_PORTS[$scheme]) || $host === '') {
+        if (!isset(self::DEFAULT_PORTS[$scheme]) || !self::isHost($host)) {
             return null;
         }
 
         return ['scheme' => $scheme, 'host' => $host] + array_intersect_key($parts, array_flip(['port', 'path', 'query', 'fragment']));
+    }
+
+    /**
+     * Whether parse_url()'s host is one the HTTP client calls: a name, or an IPv6 address in brackets — a second port, an
+     * IPv6 address without them and a backslash are read into the name by parse_url(), and thrown at by the client.
+     */
+    private static function isHost(string $host): bool
+    {
+        return $host !== '' && (strpbrk($host, ':[]\\') === false
+            || (str_starts_with($host, '[') && str_ends_with($host, ']') && filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false));
     }
 
     /** @param array{scheme: string, host: string, port?: int} $parts */

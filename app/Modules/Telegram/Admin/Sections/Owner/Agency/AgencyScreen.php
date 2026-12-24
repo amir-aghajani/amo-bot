@@ -14,6 +14,7 @@ use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Money;
 
 /**
  * «🤝 نمایندگان» (the owner's, the panel's agents page): what keeps the program from working said first (switched off, no
@@ -49,7 +50,7 @@ final class AgencyScreen extends BaseScreen
         $rules = (array) ($admin->api->get('/agency/settings')['settings'] ?? []);
         $pending = (int) ($summary['pending'] ?? 0);
         // Of those waiting (both kinds), the agents' renewals: said beside them once there is one.
-        $renewals = $pending > 0 ? (int) (((array) ($admin->api->get('/agency/requests', ['status' => 'pending', 'kind' => 'renewal'])['meta'] ?? []))['total'] ?? 0) : 0;
+        $renewals = $pending > 0 ? (int) ($admin->api->get('/agency/requests', ['status' => 'pending', 'kind' => 'renewal'])['meta']['total'] ?? 0) : 0;
         $on = ($rules['enabled'] ?? false) === true;
 
         $view = View::make(self::TITLE, Words::ROOT);
@@ -57,20 +58,20 @@ final class AgencyScreen extends BaseScreen
         if (!$on) {
             $view->line('⏸ نمایندگی خاموش است: درخواست تازه‌ای ثبت نمی‌شود و دکمه نمایندگی برای مشتری‌ها دیده نمی‌شود. نماینده‌ها، ربات‌ها و حسابشان سر جایشان می‌مانند.');
         } elseif ($admin->seat->shop()->isMain() && !KeyboardScreen::hasButton($admin, 'agency')) {
-            $view->line('⚠️ دکمه «نمایندگی» در منوی ربات نیست، پس مشتری‌ها به درخواست نمایندگی و حساب نماینده‌ها راهی ندارند.');
+            $view->line('⚠️ ' . KeyboardScreen::missing('نمایندگی', 'درخواست نمایندگی بدهند و نماینده‌ها به حسابشان دسترسی ندارند'));
             $fix = $admin->opens(KeyboardScreen::ID) ? Button::to(Icons::KEYBOARDS . ' افزودن دکمه در منوی شروع', KeyboardScreen::ID, 'show', 'start')->primary() : null;
         }
         if ((int) ($summary['levels'] ?? 0) === 0) {
             $view->line('ℹ️ هنوز سطحی تعریف نشده است؛ درخواست‌ها روی یک سطح تایید می‌شوند.');
         }
-        $credit = (int) round((float) ($rules['default_credit'] ?? 0));
+        $credit = (string) ($rules['default_credit'] ?? '0');
         $view->card([
             'نمایندگی' => Fmt::onOff($on),
             'نماینده‌ها' => Fmt::number((int) ($summary['agents'] ?? 0)),
             'ربات‌های فعال' => Fmt::number((int) ($summary['bots'] ?? 0)),
             'درخواست‌های در انتظار' => Fmt::number($pending) . ($renewals > 0 ? ' (' . Fmt::number($renewals) . ' تمدید)' : ''),
             'سطح‌ها' => Fmt::number((int) ($summary['levels'] ?? 0)),
-            'اعتبار اولیه' => $credit > 0 ? Fmt::money((string) $credit) : 'ندارد',
+            'اعتبار اولیه' => Money::isPositive($credit) ? Fmt::money($credit) : 'ندارد',
         ]);
 
         return $view

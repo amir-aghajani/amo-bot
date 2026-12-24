@@ -9,12 +9,9 @@ use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Exceptions\OwnersRuleException;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
-use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
-use Tests\BotTestCase;
 
 /**
  * «💳 روش‌های پرداخت» on a customer's card in the report group: the account's age and each method but the built-ins with
@@ -22,16 +19,8 @@ use Tests\BotTestCase;
  * (asked first: with a note typed under the card, or without one) and resets them, as the customer's page does, under
  * the admin's name. Never the admin's own account nor an agent's: those read only.
  */
-final class CustomerPaymentMethodsTest extends BotTestCase
+final class CustomerPaymentMethodsTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5353;
-
-    /** @var array<string, int> */
-    private array $threads;
-
-    private User $boss;
-
     private User $ali;
 
     private PaymentMethod $card;
@@ -42,9 +31,6 @@ final class CustomerPaymentMethodsTest extends BotTestCase
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
-        $this->boss = $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
         $this->ali->forceFill(['created_at' => now()->subDays(45)])->save();
         $this->walletMethod();
@@ -107,7 +93,7 @@ final class CustomerPaymentMethodsTest extends BotTestCase
 
         $this->send($this->press("up:bn:{$id}:{$method}"));
         self::assertSame(['sendMessage', 'answerCallbackQuery'], $this->calls());
-        self::assertSame("🚫 چرا «کارت به کارت (ملت)» برای او مسدود می‌شود؟ دلیل را در پاسخ همین پیام بنویسید (تا ۲۵۵ حرف)، مثلا: رسید جعلی \u{200E}@boss", $this->params(0)['text']);
+        self::assertSame("🚫 چرا «کارت به کارت (ملت)» برای او مسدود می‌شود؟ دلیل را در پاسخ همین پیام بنویسید (حداکثر ۲۵۵ کاراکتر)، مثلا: رسید جعلی \u{200E}@boss", $this->params(0)['text']);
         self::assertTrue($this->markup(0)['force_reply']);
         self::assertSame(CustomerCards::WRITE_REPLY, $this->popup());
         $prompt = $this->prompt();
@@ -145,7 +131,7 @@ final class CustomerPaymentMethodsTest extends BotTestCase
         $method = $this->card->id;
         // A copy of the card drawn while the method was the default; another admin blocks him meanwhile, with why.
         PaymentMethodUser::query()->create(['payment_method_id' => $method, 'user_id' => $id, 'rule' => MethodRule::Block, 'note' => 'رسید جعلی', 'created_by' => '@other']);
-        $changed = 'وضعیت این روش برای او بعد از کشیده شدن این دکمه‌ها عوض شده است؛ وضعیت فعلی را ببینید و دوباره انتخاب کنید.';
+        $changed = 'این دکمه قدیمی است و وضعیت این روش برای او از آن موقع عوض شده است؛ وضعیت فعلی را ببینید و دوباره انتخاب کنید.';
 
         foreach (["up:a:{$id}:{$method}:n", "up:r:{$id}:{$method}:a", "up:a:{$id}:{$method}"] as $stale) {
             $this->send($this->press($stale));
@@ -158,7 +144,7 @@ final class CustomerPaymentMethodsTest extends BotTestCase
         // «🚫 بدون توضیح» on a stale «🚫 مسدود» question keeps the note it was blocked with.
         $this->send($this->press("up:bs:{$id}:{$method}"));
         self::assertSame([MethodRule::Block, 'رسید جعلی', '@other'], [$this->rule()?->rule, $this->rule()?->note, $this->rule()?->created_by]);
-        self::assertSame('🚫 «کارت به کارت (ملت)» همین حالا برای او مسدود است؛ دلیل ثبت‌شده‌اش ماند.', $this->popup());
+        self::assertSame('🚫 «کارت به کارت (ملت)» از قبل برای او مسدود است؛ دلیلی که ثبت شده بود تغییری نکرد.', $this->popup());
 
         // Pressed on what it now is, it is asked first (a block lifted), then done.
         $this->send($this->press("up:a:{$id}:{$method}:b"));
@@ -318,35 +304,11 @@ final class CustomerPaymentMethodsTest extends BotTestCase
             }
         }
         self::assertSame(0, PaymentMethodUser::query()->count());
-        self::assertSame(0, ReportMessage::query()->where('ref', 'like', 'ask:up:%')->count());
+        self::assertNull($this->question());
     }
 
     private function rule(): ?PaymentMethodUser
     {
         return PaymentMethodUser::query()->where(['payment_method_id' => $this->card->id, 'user_id' => $this->ali->id])->first();
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
-    /** A reply to the bot's question `$prompt`, by the report group's bot admin. */
-    private function reply(int $prompt, string $text): Update
-    {
-        return $this->groupReply('…', $text, $this->threads['users'], $prompt);
-    }
-
-    /** The message id of the section's latest question. */
-    private function prompt(): int
-    {
-        return (int) ReportMessage::query()->where('ref', 'like', 'ask:up:%')->latest('id')->value('message_id');
-    }
-
-    /** @return list<list<string>> The labels of the n-th call's inline buttons, row by row. */
-    private function labels(int $call): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard($call));
     }
 }

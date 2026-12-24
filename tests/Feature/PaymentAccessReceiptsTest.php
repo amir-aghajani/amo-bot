@@ -96,7 +96,7 @@ final class PaymentAccessReceiptsTest extends BotTestCase
 
         $this->send($this->tap($this->payButton($this->plan, $this->server, $this->card)));
 
-        self::assertSame([BotTexts::paragraphs($this->cardInstructions('120000'), self::text(BotText::OrderDeadline, ['until' => 'ساعت ۱۰:۳۰']))], $this->said());
+        self::assertSame([BotTexts::paragraphs($this->cardInstructions('120000'), self::text(BotText::OrderDeadline, ['until' => 'ساعت ۱۴:۰۰']))], $this->said());
     }
 
     public function testADeadlineFurtherThanADayIsNotSaid(): void
@@ -126,13 +126,27 @@ final class PaymentAccessReceiptsTest extends BotTestCase
     public function testTheDeadlineIsWordedOnTheShopsClock(): void
     {
         LocalTime::use('Asia/Tehran');
-        try {
-            // 10:00 UTC is 13:30 in Tehran.
-            self::assertSame('ساعت ۱۴:۰۰', PayDeadline::words(now()->addMinutes(30)));
-            self::assertSame('فردا ساعت ۰۹:۳۰', PayDeadline::words(now()->addHours(20)));
-        } finally {
-            LocalTime::use('UTC');
-        }
+        // 10:00 UTC is 13:30 in Tehran: its day has ten hours and a half left.
+        self::assertSame('ساعت ۱۴:۰۰', PayDeadline::words(now()->addMinutes(30)));
+        self::assertSame('ساعت ۲۳:۵۹', PayDeadline::words(now()->addMinutes(10 * 60 + 29)));
+        self::assertSame('فردا ساعت ۰۰:۰۰', PayDeadline::words(now()->addMinutes(10 * 60 + 30)));
+        self::assertSame('فردا ساعت ۰۹:۳۰', PayDeadline::words(now()->addHours(20)));
+    }
+
+    /** The deadline's last moments: said while it is ahead, to the second, and only from a day before it. */
+    public function testTheDeadlineIsSaidFromADayBeforeItUntilItComes(): void
+    {
+        $this->service(Settings::class)->set('schedule.expire_orders_after_minutes', PayDeadline::SOON_MINUTES + 1, Bot::MAIN);
+        $order = $this->cardPayment($this->purchaseOrder($this->ali, $this->plan, $this->server), $this->card)->order;
+        $deadline = $this->service(PayDeadline::class);
+
+        self::assertNull($deadline->soon($order->refresh()), 'a day and a minute away');
+        Carbon::setTestNow(now()->addMinute());
+        self::assertNotNull($deadline->soon($order), 'a day away');
+        Carbon::setTestNow(now()->addDay()->subSecond());
+        self::assertNotNull($deadline->soon($order), 'a second away');
+        Carbon::setTestNow(now()->addSecond());
+        self::assertNull($deadline->soon($order), 'come');
     }
 
     /** A purchase of the customer's paid by card, its receipt in review. */

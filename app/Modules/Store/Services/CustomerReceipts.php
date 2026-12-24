@@ -65,7 +65,7 @@ final class CustomerReceipts
         $this->checkout->takingOrders();
         $payment = Payment::query()->whereRelation('order', 'user_id', $customer->id)->findOrFail($paymentId);
         if (!$this->payments->awaitsReceipt($payment)) {
-            throw ValidationException::on('status', PaymentService::expiredUnpaid($payment) ? PaymentService::RECEIPT_ORDER_EXPIRED : $this->actions->refusal($payment, 'receipt'));
+            throw $this->notAwaited($payment);
         }
         $this->payments->allowReceipt($payment);
         $this->inReview->allowReceipt($customer, $payment);
@@ -91,7 +91,7 @@ final class CustomerReceipts
         $path = $this->receipts->keep($payment, $picture['bytes'], $picture['extension']);
         try {
             // One receipt at a time is asked again as it is taken: another of theirs may have come from the bot meanwhile.
-            $submitted = $this->inReview->submit($customer, $payment, fn(): bool => $this->payments->submitUpload($payment, $path, $note, $file?->getClientFilename()));
+            $submitted = $this->inReview->submit($customer, $payment, fn(): bool => $this->payments->submitUpload($payment, $path, $note, $file?->getClientFilename(), Receipts::fingerprint($picture['bytes'])));
         } catch (\Throwable $e) {
             // Refused so, or the save failed (its report refused by the database, say): no receipt, so no file either.
             $this->receipts->discard($path);
@@ -104,9 +104,15 @@ final class CustomerReceipts
             $this->receipts->discard($path);
             $payment->refresh();
 
-            throw ValidationException::on('status', PaymentService::expiredUnpaid($payment) ? PaymentService::RECEIPT_ORDER_EXPIRED : $this->actions->refusal($payment, 'receipt'));
+            throw $this->notAwaited($payment);
         }
 
         return $this->orders->find($customer, $payment->order_id);
+    }
+
+    /** Why the payment, as it stands, awaits no receipt: its order dropped unpaid in time, or what became of it. */
+    private function notAwaited(Payment $payment): ValidationException
+    {
+        return ValidationException::on('status', PaymentService::expiredUnpaid($payment) ? PaymentService::RECEIPT_ORDER_EXPIRED : $this->actions->refusal($payment, 'receipt'));
     }
 }

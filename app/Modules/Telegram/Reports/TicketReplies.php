@@ -35,30 +35,29 @@ final class TicketReplies
     ) {}
 
     /**
-     * Answer the ticket a group message replies to; false when it replies to nothing of a ticket's (not this class's
-     * business). The answer is a text, or a photo with a caption.
+     * Answer the ticket a group message replies to, with a text or a photo with a caption; one that replies to nothing of
+     * a ticket's is left alone.
      */
-    public function answer(Update $update): bool
+    public function answer(Update $update): void
     {
         $message = $update->raw['message'] ?? null;
         $replied = $this->groupButtons->botReplied($update);
         if (!is_array($message) || $replied === null) {
-            return false;
+            return;
         }
         $chatId = (int) $update->chatId();
         $ticketId = ReportMessage::query()->where('chat_id', $chatId)->where('message_id', (int) ($replied['message_id'] ?? 0))->latest('id')->value('ticket_id');
         if ($ticketId === null) {
-            if (!$this->inTicketsTopic($chatId, $message)) {
-                return false;
+            if ($this->inTicketsTopic($chatId, $message)) {
+                $this->groupButtons->sayUnder($chatId, $message, self::NO_TICKET);
             }
-            $this->groupButtons->sayUnder($chatId, $message, self::NO_TICKET);
 
-            return true;
+            return;
         }
 
         $admin = $this->groupButtons->writer($chatId, $message, GroupButtons::onlyAdmins('به تیکت پاسخ دهند'));
         if ($admin === null) {
-            return true;
+            return;
         }
 
         $photo = $update->photo();
@@ -67,14 +66,14 @@ final class TicketReplies
             // An answer needs words, and only a picture may come with them: a file or a voice, caption or not, is refused.
             $this->groupButtons->sayUnder($chatId, $message, $photo !== null ? self::NO_CAPTION : self::NO_WORDS);
 
-            return true;
+            return;
         }
 
         $ticket = Ticket::query()->with(['user', 'subscription'])->find((int) $ticketId);
         if ($ticket === null) {
             $this->groupButtons->sayUnder($chatId, $message, self::NOT_FOUND);
 
-            return true;
+            return;
         }
 
         try {
@@ -82,11 +81,9 @@ final class TicketReplies
         } catch (ValidationException $e) {
             $this->groupButtons->sayUnder($chatId, $message, array_values($e->errors())[0][0] ?? $e->getMessage());
 
-            return true;
+            return;
         }
         $this->groupButtons->sayUnder($chatId, $message, self::SENT);
-
-        return true;
     }
 
     /**

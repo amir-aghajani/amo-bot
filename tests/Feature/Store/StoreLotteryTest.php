@@ -15,7 +15,6 @@ use App\Modules\Rewards\Services\Lottery;
 use App\Modules\Store\Exceptions\ProgramOffException;
 use App\Modules\Store\Models\Website;
 use App\Modules\Users\Models\User;
-use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 
@@ -39,7 +38,7 @@ final class StoreLotteryTest extends HttpTestCase
     {
         parent::setUp();
 
-        Carbon::setTestNow('2026-10-10 20:00:00');
+        self::clockShows('2026-10-10 20:00:00');
         $this->withoutQr();
         $this->telegram();
         $this->website = $this->website();
@@ -48,13 +47,6 @@ final class StoreLotteryTest extends HttpTestCase
         $this->ali = $this->customer(['username' => 'ali']);
         $this->lotteryOn();
         $this->bearer($this->customerSession($this->ali));
-    }
-
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
     }
 
     public function testTheNextDrawItsPrizeAndTheirEntriesSoFar(): void
@@ -67,7 +59,7 @@ final class StoreLotteryTest extends HttpTestCase
         $this->entry($this->customer(['telegram_id' => 7272]), '2026-10-10 12:00:00');
 
         self::assertSame([
-            'next_draw_at' => '2026-10-10T22:00:00+00:00',
+            'next_draw_at' => '2026-10-10T18:30:00+00:00',
             'winners' => 1,
             'prize' => '۵۰٬۰۰۰ تومان شارژ کیف پول',
             'per_buyer' => false,
@@ -82,16 +74,16 @@ final class StoreLotteryTest extends HttpTestCase
     public function testOnceTodaysIsDrawnTheNextIsTomorrowsAndTheEntriesStartAgain(): void
     {
         $this->entry($this->ali, '2026-10-10 12:00:00');
-        Carbon::setTestNow('2026-10-10 22:30:00');
-        self::assertSame(['2026-10-10T22:00:00+00:00', 1], [$this->board()['next_draw_at'], $this->board()['entries']], 'due and not drawn yet: the hour today');
+        self::clockShows('2026-10-10 22:30:00');
+        self::assertSame(['2026-10-10T18:30:00+00:00', 1], [$this->board()['next_draw_at'], $this->board()['entries']], 'due and not drawn yet: the hour today');
 
         $this->service(Lottery::class)->drawIfDue() ?? self::fail('the draw was due');
 
         $board = $this->board();
-        self::assertSame(['2026-10-11T22:00:00+00:00', 0], [$board['next_draw_at'], $board['entries']]);
-        self::assertSame(['drawn_at' => '2026-10-10T22:30:00+00:00', 'winners' => [['name' => 'Ali ***', 'me' => true]]], $board['last_draw']);
+        self::assertSame(['2026-10-11T18:30:00+00:00', 0], [$board['next_draw_at'], $board['entries']]);
+        self::assertSame(['drawn_at' => '2026-10-10T19:00:00+00:00','winners' => [['name' => 'Ali ***', 'me' => true]]], $board['last_draw']);
 
-        Carbon::setTestNow('2026-10-10 23:00:00');
+        self::clockShows('2026-10-10 23:00:00');
         $this->entry($this->ali, '2026-10-10 22:40:00');
         self::assertSame(1, $this->board()['entries'], 'paid since the last draw');
 
@@ -139,7 +131,6 @@ final class StoreLotteryTest extends HttpTestCase
 
     public function testTheHourIsOnTheShopsClock(): void
     {
-        LocalTime::use('Asia/Tehran');
         Carbon::setTestNow('2026-10-10 17:00:00');
         self::assertSame('2026-10-10T18:30:00+00:00', $this->board()['next_draw_at'], '22:00 in Tehran');
 
@@ -152,7 +143,6 @@ final class StoreLotteryTest extends HttpTestCase
 
     public function testTheNextDrawIsAtTheMinuteSet(): void
     {
-        LocalTime::use('Asia/Tehran');
         $this->lotteryOn(['lottery_time' => '21:45']);
         Carbon::setTestNow('2026-10-10 17:00:00');
         self::assertSame('2026-10-10T18:15:00+00:00', $this->board()['next_draw_at'], '21:45 in Tehran');
@@ -165,28 +155,27 @@ final class StoreLotteryTest extends HttpTestCase
     public function testTheNextDrawFollowsTheRuleThatMakesItPastMidnightAndAfterATimeMissed(): void
     {
         $this->lotteryOn(['lottery_time' => '23:55']);
-        Carbon::setTestNow('2026-10-11 00:00:00');
-        self::assertSame('2026-10-10T23:55:00+00:00', $this->board()['next_draw_at'], "the 10th's, still due past midnight");
+        self::clockShows('2026-10-11 00:00:00');
+        self::assertSame('2026-10-10T20:25:00+00:00', $this->board()['next_draw_at'], "the 10th's, still due past midnight");
         $this->service(Lottery::class)->drawIfDue() ?? self::fail('the draw was due');
-        self::assertSame('2026-10-11T23:55:00+00:00', $this->board()['next_draw_at'], "drawn: the 11th's");
+        self::assertSame('2026-10-11T20:25:00+00:00', $this->board()['next_draw_at'], "drawn: the 11th's");
 
         // Not drawn: still due an hour after it and five minutes' slack, to the minute — and the 12th's once past that.
-        Carbon::setTestNow('2026-10-12 01:00:59');
-        self::assertSame('2026-10-11T23:55:00+00:00', $this->board()['next_draw_at'], "the 11th's, an hour and five minutes after it: still due");
-        Carbon::setTestNow('2026-10-12 01:01:00');
-        self::assertSame('2026-10-12T23:55:00+00:00', $this->board()['next_draw_at'], "the 11th's missed by more than an hour and five minutes: the 12th's");
+        self::clockShows('2026-10-12 01:00:59');
+        self::assertSame('2026-10-11T20:25:00+00:00', $this->board()['next_draw_at'], "the 11th's, an hour and five minutes after it: still due");
+        self::clockShows('2026-10-12 01:01:00');
+        self::assertSame('2026-10-12T20:25:00+00:00', $this->board()['next_draw_at'], "the 11th's missed by more than an hour and five minutes: the 12th's");
 
         // Switched on long after today's time: today's is still due.
         $this->lotteryOn(['lottery_time' => '09:00']);
-        Carbon::setTestNow('2026-10-12 15:00:00');
-        self::assertSame('2026-10-12T09:00:00+00:00', $this->board()['next_draw_at'], "today's, hours late: due at the next run");
+        self::clockShows('2026-10-12 15:00:00');
+        self::assertSame('2026-10-12T05:30:00+00:00', $this->board()['next_draw_at'], "today's, hours late: due at the next run");
         $this->service(Lottery::class)->drawIfDue() ?? self::fail('the draw was due');
-        self::assertSame('2026-10-13T09:00:00+00:00', $this->board()['next_draw_at']);
+        self::assertSame('2026-10-13T05:30:00+00:00', $this->board()['next_draw_at']);
     }
 
     public function testADrawWithoutATimeWasDrawnAtTheShopsHourOnItsDay(): void
     {
-        LocalTime::use('Asia/Tehran');
         $draw = LotteryDraw::query()->create(['day' => '2026-10-09', 'entries' => 0, 'prize_kind' => RewardKind::Wallet, 'prize_amount' => '50000']);
         LotteryDraw::query()->whereKey($draw->id)->update(['created_at' => null]);
 
@@ -228,13 +217,21 @@ final class StoreLotteryTest extends HttpTestCase
         return $this->decode($response);
     }
 
+    /** The shop's clock shows `$local` (the draw's hour is on it); the API's own times are UTC. */
+    private static function clockShows(string $local): void
+    {
+        Carbon::setTestNow(self::shopTime($local));
+    }
+
     /**
-     * A purchase the customer paid at `$paidAt` (UTC) and was delivered — `$overrides` the order's columns.
+     * A purchase the customer paid when the shop's clock showed `$paidAt` and was delivered — `$overrides` the order's
+     * columns.
      *
      * @param array<string, mixed> $overrides
      */
     private function entry(User $user, string $paidAt, array $overrides = []): void
     {
+        $paidAt = self::shopTime($paidAt);
         $order = $this->purchaseOrder($user, $this->plan, $this->server, $overrides + ['status' => OrderStatus::Fulfilled, 'fulfilled_at' => $paidAt]);
         $this->cardPayment($order, $this->cardMethod(), ['status' => PaymentStatus::Paid, 'paid_at' => $paidAt]);
     }

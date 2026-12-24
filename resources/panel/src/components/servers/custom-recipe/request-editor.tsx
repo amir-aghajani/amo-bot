@@ -159,17 +159,7 @@ function OkTest({ id, request, set, hints }: OkTestProps) {
   return (
     <div className="grid gap-2">
       <div className="flex items-center gap-2">
-        <Checkbox
-          id={`${id}-ok`}
-          checked={ok !== undefined}
-          onCheckedChange={(checked) => {
-            if (checked === true) {
-              set({ ok: { path: 'success', equals: true } })
-            } else {
-              set({ ok: undefined })
-            }
-          }}
-        />
+        <Checkbox id={`${id}-ok`} checked={ok !== undefined} onCheckedChange={(checked) => set({ ok: checked === true ? { path: 'success', equals: true } : undefined })} />
         <Label htmlFor={`${id}-ok`} className="font-normal">
           آزمون موفقیت روی جواب ۲xx (برای پنلی که خطا را هم با ۲۰۰ جواب می‌دهد)
         </Label>

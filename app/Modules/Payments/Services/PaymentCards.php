@@ -24,6 +24,7 @@ use App\Support\Input;
 use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -231,7 +232,7 @@ final class PaymentCards
             throw ValidationException::on('cards', 'کارت‌های این روش را به صورت فهرست بفرستید.');
         }
         if ($rows === []) {
-            throw ValidationException::on('cards', 'دست کم یک کارت وارد کنید.');
+            throw ValidationException::on('cards', 'دست‌کم یک کارت وارد کنید.');
         }
         if (count($rows) > self::MOST) {
             throw ValidationException::on('cards', 'یک روش حداکثر ' . Persian::number(self::MOST) . ' کارت دارد.');
@@ -281,7 +282,7 @@ final class PaymentCards
             }
 
             $holder = Input::text($row, 'holder');
-            if ($holder === '') {
+            if (Text::blank($holder)) {
                 $errors[] = $place . 'نام صاحب کارت را بنویسید.';
             } elseif (mb_strlen($holder) > self::HOLDER_MAX) {
                 $errors[] = $place . Validation::tooLong('نام صاحب کارت', self::HOLDER_MAX);

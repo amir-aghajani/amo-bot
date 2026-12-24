@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Rewards\Services;
 
 use App\Core\Scheduling\Scheduler;
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
+use App\Support\Prices\PriceStyle;
 use App\Support\Text;
 use Illuminate\Support\Carbon;
 
@@ -28,11 +30,12 @@ final class LotteryBoard
     ) {}
 
     /**
-     * The draw as `$customer` finds it; null while the shop runs none.
+     * The draw as `$customer` finds it, its prize in `$style` (their screen's; full Toman by default); null while the shop
+     * runs none.
      *
      * @return array{next_draw_at: string, winners: int, prize: string|null, per_buyer: bool, entries: int, last_draw: array{drawn_at: string, winners: list<array{name: string, me: bool}>}|null}|null
      */
-    public function for(User $customer): ?array
+    public function for(User $customer, ?PriceStyle $style = null): ?array
     {
         if (!$this->settings->enabled()) {
             return null;
@@ -44,12 +47,12 @@ final class LotteryBoard
         return [
             'next_draw_at' => $next->toIso8601String(),
             'winners' => $this->settings->winners(),
-            'prize' => $this->settings->prize()?->words(),
+            'prize' => $this->settings->prize()?->words($style),
             'per_buyer' => $this->settings->perBuyer(),
             'entries' => $this->lottery->entries(Lottery::opens($next, $last), now(), $customer)[$customer->id] ?? 0,
             'last_draw' => $last === null ? null : [
                 'drawn_at' => $this->drawnAt($last)->toIso8601String(),
-                'winners' => array_values($last->winners->map(static fn(LotteryWinner $winner): array => [
+                'winners' => array_values($last->winners->filter(static fn(LotteryWinner $winner): bool => $winner->state() !== PrizeState::NotGiven)->map(static fn(LotteryWinner $winner): array => [
                     'name' => self::masked($winner->user),
                     'me' => $winner->user_id === $customer->id,
                 ])->all()),

@@ -14,6 +14,9 @@ use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Auth\PanelAuthMiddleware;
 use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Payments\Enums\MethodRule;
+use App\Modules\Payments\Models\PaymentMethodUser;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
 use App\Modules\Store\Contracts\Door;
 use App\Modules\Store\Http\StaffMiddleware;
 use App\Modules\Store\Http\StoreMiddleware;
@@ -31,6 +34,8 @@ use Psr\Http\Message\ResponseInterface;
 use Slim\Interfaces\RouteInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Tests\HttpTestCase;
+use Tests\Support\GiftRows;
+use Tests\Support\RowKinds;
 
 /**
  * Every route behind the guards its group gives it — walked over the router itself, so a route added later is held to
@@ -44,7 +49,27 @@ use Tests\HttpTestCase;
  */
 final class RouteGuardsTest extends HttpTestCase
 {
+    use GiftRows;
+    use RowKinds;
+
     private const STATE_CHANGING = ['POST', 'PUT', 'PATCH', 'DELETE'];
+
+    /**
+     * The routes behind no group of the walks below — neither a panel's, the installer's, the Store API's nor the bot's
+     * management —: what anyone may ask, and what machines call, each checking its caller by itself.
+     */
+    private const OPEN = [
+        '/',
+        '/health',
+        '/api/app',
+        Urls::TELEGRAM_WEBHOOK,
+        Urls::AGENT_WEBHOOK,
+        Urls::CRON,
+        Urls::PAYMENT_CALLBACK,
+        Urls::PAYMENT_WEBHOOK,
+        Urls::DEPOSIT_WEBHOOK,
+        Urls::RIKHTAM_WEBHOOK,
+    ];
 
     /** What a walk asks every route with: a field no operation takes — the guards answer before anything reads a body. */
     private const STRAY_BODY = ['stray' => true];
@@ -54,39 +79,6 @@ final class RouteGuardsTest extends HttpTestCase
         '/api/admin' => ['/api/admin/auth/login', '/api/admin/auth/recovery/key', '/api/admin/auth/recovery'],
         '/api/agent' => ['/api/agent/auth/link'],
     ];
-
-    /**
-     * What each route of the shop's screens that names a row (`{id}`) names, by the address before it: the row's kind,
-     * which testOneShopsRowIsNoOtherShops() makes in the main bot's shop. A route of a kind not here fails the walk.
-     */
-    private const ROW_KINDS = [
-        '/broadcasts' => 'broadcast',
-        '/plans/categories' => 'category',
-        '/plans' => 'plan',
-        '/users' => 'customer',
-        '/customer-groups' => 'group',
-        '/orders' => 'order',
-        '/payments' => 'payment',
-        '/tickets' => 'ticket',
-        '/reviews' => 'review',
-        '/subscriptions' => 'subscription',
-        '/payment-methods' => 'method',
-        '/bot/channels' => 'channel',
-        '/bot/custom-emojis' => 'emoji',
-        '/gift-codes' => 'gift_code',
-        '/wheel/prizes' => 'wheel_prize',
-        '/referrals/alerts' => 'referral_alert',
-        '/loyalty/tiers' => 'loyalty_tier',
-        '/cashback/rules' => 'cashback_rule',
-        '/discount-codes' => 'discount_code',
-        '/sales' => 'sale',
-        '/tutorials/platforms' => 'tutorial_platform',
-        '/tutorials/guides' => 'tutorial_guide',
-        '/tutorials/media' => 'tutorial_media',
-    ];
-
-    /** A premium emoji's picture and animation are no row of a shop's: any a text carries is drawn, kept or not. */
-    private const NOT_A_ROW = ['/bot/custom-emojis/{id}/image', '/bot/custom-emojis/{id}/animation'];
 
     /**
      * What the row walk asks with: the stray field — no request of its is held to the API description —, and a switch a
@@ -144,8 +136,9 @@ final class RouteGuardsTest extends HttpTestCase
     private const STORE_MINI_APP_ONLY = ['PUT /me/biometric', 'DELETE /me/biometric'];
 
     /**
-     * What changes how a customer's account is signed in to — a fingerprint secret set in the mini app among it —, and a
-     * service or money handed away: a recent sign-in's alone (Accounts\Http\RecentSignInMiddleware).
+     * What changes how a customer's account is signed in to — a fingerprint secret set in the mini app among it —, a
+     * service or money handed away, and a service its customer deletes: a recent sign-in's alone
+     * (Accounts\Http\RecentSignInMiddleware).
      */
     private const STORE_CREDENTIALS = [
         'PUT /me/password',
@@ -163,7 +156,23 @@ final class RouteGuardsTest extends HttpTestCase
         'POST /me/merge',
         'POST /wallet/transfer',
         'POST /subscriptions/1/transfer',
+        'POST /subscriptions/1/delete',
     ];
+
+    /** The walks go by a route's address: one registered under none of theirs would be guarded by nothing, and seen by none. */
+    public function testEveryRouteIsBehindADoorTheseTestsWalkOrNamedAsOpen(): void
+    {
+        $walked = ['/api/admin/', '/api/agent/', '/api/install/', '/api/install', Urls::STORE, BotAdminDoor::PATH . '/'];
+        $open = [];
+        foreach ($this->app()->http()->getRouteCollector()->getRoutes() as $route) {
+            $pattern = $route->getPattern();
+            if (array_filter($walked, static fn(string $door): bool => str_ends_with($door, '/') ? str_starts_with($pattern, $door) : $pattern === $door || str_starts_with($pattern, $door . '/')) === []) {
+                $open[] = $pattern;
+            }
+        }
+
+        self::assertEqualsCanonicalizing(self::OPEN, $open, 'a route of no door: move it behind one, or name it here');
+    }
 
     public function testAPanelsApiNeedsThatPanelsSession(): void
     {
@@ -224,9 +233,15 @@ final class RouteGuardsTest extends HttpTestCase
         // The rows are what their routes name: in their own shop, the reads find them.
         $this->openShop(CurrentBot::main());
         foreach ($routes as [$method, $path]) {
-            // A file, or a look-up that needs what it looks up (a transfer's recipient), is no row read as it is.
-            if ($method === 'GET' && !str_ends_with($path, '/receipt') && !str_ends_with($path, '/attachment') && !str_ends_with($path, '/transfer') && !str_ends_with($path, '/file')) {
+            // A file, or a look-up that needs what it looks up (a transfer's recipient, an order's plan), is no row read as it is.
+            if ($method === 'GET' && !str_ends_with($path, '/receipt') && !str_ends_with($path, '/attachment') && !str_ends_with($path, '/transfer') && !str_ends_with($path, '/orders/gifts') && !str_ends_with($path, '/file')) {
                 self::assertSame(200, $this->get('/api/admin' . $path)->getStatusCode(), "the owner in the main shop on GET {$path}");
+            } elseif ($method !== 'GET') {
+                // …and the changes too: whatever each makes of this body, it is no 404 there. What it wrote is taken back.
+                $this->db()->beginTransaction();
+                $status = $this->unchecked()->json($method, '/api/admin' . $path, self::ROW_BODY)->getStatusCode();
+                $this->db()->rollBack();
+                self::assertNotContains($status, [404, 500], "the owner in the main shop on {$method} {$path}");
             }
         }
 
@@ -398,14 +413,14 @@ final class RouteGuardsTest extends HttpTestCase
 
         $this->loginAsStaff($website, $sara);
         $granted = array_values(array_filter($routes, static fn(array $route): bool => $route[2] !== null));
-        self::assertCount(30, $granted, 'the operations a grant opens');
+        self::assertCount(31, $granted, 'the operations a grant opens');
         foreach ($granted as [$method, $path]) {
             self::assertSame([403, StaffMiddleware::NOT_GRANTED], [$this->ask($method, $path)->getStatusCode(), $this->decode($this->ask($method, $path))['message'] ?? null], "{$method} {$path}");
         }
 
         $website->forceFill(['staff_grants' => array_map(static fn(StaffGrant $grant): string => $grant->value, StaffGrant::cases())])->save();
         $this->bearer($this->customerSession($sara, ['method' => SignInMethod::Telegram, 'authenticated_at' => now()->subSeconds(CustomerSessions::RECENT_SECONDS + 1)]));
-        self::assertCount(33, array_filter($routes, static fn(array $route): bool => $route[3]), 'the operations a grant opens, approving a payment, and a Rikhtam deposit attached to one (its list too)');
+        self::assertCount(34, array_filter($routes, static fn(array $route): bool => $route[3]), 'the operations a grant opens, approving a payment, and a Rikhtam deposit attached to one (its list too)');
         foreach ($routes as [$method, $path, , $recent]) {
             $response = $this->ask($method, $path);
             $asked = $response->getStatusCode() === 403 && $response->getHeaderLine('WWW-Authenticate') === RecentSignInMiddleware::CHALLENGE;
@@ -446,6 +461,15 @@ final class RouteGuardsTest extends HttpTestCase
                 self::assertNotSame(403, $this->ask($method, $path, csrfHeader: false)->getStatusCode(), "{$method} {$path}");
             }
         }
+
+        // Nor once their customer is signed in, just now (the shop's admins' routes refuse a customer with a 403 of their own).
+        $sara = $this->webCustomer();
+        foreach ($this->customersOwn($website) as [$method, $path]) {
+            if (in_array($method, self::STATE_CHANGING, true) && !str_contains($path, '/admin/')) {
+                $this->bearer($this->customerSession($sara));
+                self::assertNotContains($this->ask($method, $path, csrfHeader: false)->getStatusCode(), [401, 403], "signed in: {$method} {$path}");
+            }
+        }
     }
 
     public function testAShopInASubFolderIsGuardedUnderIt(): void
@@ -468,7 +492,8 @@ final class RouteGuardsTest extends HttpTestCase
     }
 
     /**
-     * A row of every kind ROW_KINDS names, in the main bot's shop: its id by its kind, and the ticket's first message's.
+     * A row of every kind ROW_KINDS names, in the main bot's shop: its id by its kind, the ticket's first message's and
+     * the order's gift's.
      *
      * @return array<string, string>
      */
@@ -483,8 +508,13 @@ final class RouteGuardsTest extends HttpTestCase
         $ticket = $this->ticket($customer);
         $this->service(CustomEmojis::class)->remember([['id' => '111', 'emoji' => '🔥']]);
         $broadcast = $this->service(BroadcastService::class)->start($this->admin(), ['message_id' => 5, 'mode' => BroadcastMode::Copy, 'audience' => Audience::ALL, 'pin' => false], 77);
+        // Rialit's: its gateway's webhook address is a read of its own (out of reach here: «unknown», still a 200) — with
+        // the customer on its list.
+        $method = $this->rialitMethod();
+        PaymentMethodUser::query()->create(['payment_method_id' => $method->id, 'user_id' => $customer->id, 'rule' => MethodRule::Block]);
         // «آموزش»: the main shop's default devices and guides, and a link of one of them.
         $guide = TutorialGuide::query()->oldest('id')->firstOrFail();
+        $offer = $this->giftOfferRow();
         $link = TutorialMedia::query()->create(['guide_id' => $guide->id, 'kind' => MediaKind::Link, 'url' => 'https://example.com/video', 'label' => 'ویدیو']);
 
         return [
@@ -499,8 +529,7 @@ final class RouteGuardsTest extends HttpTestCase
             'message' => (string) $ticket->messages()->value('id'),
             'review' => (string) $this->review($customer)->id,
             'subscription' => (string) $this->subscription($customer, $plan, $server, 'main_1')->id,
-            // Rialit's: its gateway's webhook address is a read of its own (out of reach here: «unknown», still a 200).
-            'method' => (string) $this->rialitMethod()->id,
+            'method' => (string) $method->id,
             'channel' => (string) $this->channel(-1001234, 'کانال اصلی')->id,
             'emoji' => '111',
             'gift_code' => (string) $this->giftCode()->id,
@@ -510,6 +539,8 @@ final class RouteGuardsTest extends HttpTestCase
             'cashback_rule' => (string) $this->cashbackRule()->id,
             'discount_code' => (string) $this->discountCode()->id,
             'sale' => (string) $this->sale()->id,
+            'gift_offer' => (string) $offer->id,
+            'gift' => (string) $this->orderGiftRow($order, $offer->items->first(), OrderGiftStatus::Promised)->id,
             'tutorial_platform' => (string) $guide->platform_id,
             'tutorial_guide' => (string) $guide->id,
             'tutorial_media' => (string) $link->id,
@@ -519,7 +550,8 @@ final class RouteGuardsTest extends HttpTestCase
     /**
      * The routes of the shop's screens that name a row, as requests under an API of them — an agent's panel's, unless
      * another route prefix is given (the websites' admin API's): [method, path] after the prefix, each `{id}` the row of
-     * its kind (ROW_KINDS) and a ticket's `{message}` its first message.
+     * its kind (ROW_KINDS), a ticket's `{message}` its first message, an order's `{gift}` its gift, and the `{method}` or
+     * `{user}` of a payment method's list that shop's too.
      *
      * @param array<string, string> $rows
      * @return list<array{string, string}>
@@ -538,7 +570,9 @@ final class RouteGuardsTest extends HttpTestCase
                 continue;
             }
             $kind = self::ROW_KINDS[strstr($template, '/{id}', true)] ?? self::fail("{$template} names a row of a kind the walk does not make: add it to ROW_KINDS");
-            $path = strtr($template, ['{id}' => $rows[$kind], '{message}' => $rows['message']]);
+            $path = strtr($template, ['{id}' => $rows[$kind], '{message}' => $rows['message'], '{gift}' => $rows['gift'], '{method}' => $rows['method'], '{user}' => $rows['customer']]);
+            // One left in is no address of the route at all: a 404 of the router's, which would prove nothing.
+            self::assertStringNotContainsString('{', $path, 'a row the walk does not name: fill it here');
             foreach ($route->getMethods() as $method) {
                 $routes[] = [$method, $path];
             }

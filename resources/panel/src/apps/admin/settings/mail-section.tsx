@@ -47,10 +47,11 @@ function requestOf(settings: ConfigMailSettings, values: DriverDraft): ConfigMai
  * change those and it must be typed again.
  */
 export function MailSection({ settings, disabled }: { settings: ConfigMailSettings; disabled: boolean }) {
-  const group = useConfigGroup<DriverDraft>(
+  const group = useConfigGroup<DriverDraft, ConfigMailRequest>(
     { ...formOf(settings, settings.transport), from_address: settings.from_address, from_name: settings.from_name },
     {
-      save: (values) => api.put('/settings/config/mail', requestOf(settings, values)),
+      save: (body) => api.put('/settings/config/mail', body),
+      request: (values) => requestOf(settings, values),
       saved: 'تنظیمات ایمیل ذخیره شد',
       // Whether email goes out is what the website's email sign-up waits for (its `email.mail_ready`).
       invalidates: [queryKeys.website],
@@ -66,7 +67,7 @@ export function MailSection({ settings, disabled }: { settings: ConfigMailSettin
     <SectionCard
       form={group}
       title="ارسال ایمیل"
-      description="کدهای ثبت‌نام و بازیابی رمز عبور وب‌سایت‌ها، وب‌سایت فروشگاه اصلی و نماینده‌ها، و اعلان‌های فروشگاه به مشتری‌هایی که تلگرام ندارند یا ربات را بسته‌اند، با این تنظیمات فرستاده می‌شوند."
+      description="کدهای ثبت‌نام و بازیابی رمز عبور وب‌سایت‌ها (فروشگاه اصلی و نماینده‌ها) و اعلان‌های فروشگاه به مشتری‌هایی که تلگرام ندارند یا ربات را بسته‌اند، با این تنظیمات فرستاده می‌شوند."
       disabled={disabled}
     >
       <DriverPicker

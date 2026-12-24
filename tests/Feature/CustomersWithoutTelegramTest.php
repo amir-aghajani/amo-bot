@@ -45,7 +45,7 @@ final class CustomersWithoutTelegramTest extends HttpTestCase
 
         self::assertSame([$ali->id], $everyone->users()->pluck('id')->all());
         self::assertSame(['total' => 1, 'blocked' => 0], $everyone->size());
-        self::assertSame([], (Audience::of(Audience::NON_BUYERS) ?? self::fail('No audience.'))->users()->where('telegram_id', null)->pluck('id')->all());
+        self::assertSame([$ali->id], (Audience::of(Audience::NON_BUYERS) ?? self::fail('No audience.'))->users()->pluck('id')->all(), 'neither bought anything');
     }
 
     public function testTheirServicesClientPointsBackAtTheirAccountByTheirNumber(): void

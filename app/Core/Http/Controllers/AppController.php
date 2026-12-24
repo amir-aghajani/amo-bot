@@ -13,7 +13,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * GET /api/app — a panel's first question: the shop's name, whether it is installed (if not, the owner's panel opens
- * the installer) and the shop's time zone, which the panels show every date in. Public, and answered before installation.
+ * the installer), whether its database waits for its upgrades (then the owner's panel opens the update screen alone) and
+ * the shop's time zone, which the panels show every date in. Public, and answered before installation.
  */
 final class AppController extends ApiController
 {
@@ -27,6 +28,7 @@ final class AppController extends ApiController
         return $this->json($response, [
             'name' => (string) $this->config->get('app.name', 'AmoBot'),
             'installed' => $this->installation->isInstalled(),
+            'updating' => $this->installation->isBehind(),
             'timezone' => LocalTime::zone()->getName(),
         ]);
     }

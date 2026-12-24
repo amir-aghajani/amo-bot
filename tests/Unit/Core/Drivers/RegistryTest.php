@@ -79,7 +79,7 @@ final class RegistryTest extends TestCase
             {
                 return new Descriptor($this->key, strtoupper($this->key), 'یک حساب ایمیل.', new Form($this->key, [
                     new Text('host', 'MAIL_HOST', '', label: 'سرور', max: 255, required: true, spec: new FieldSpec('سرور')),
-                    new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+$/', mismatch: 'x', spec: new FieldSpec('رمز')),
+                    new Secret('password', 'MAIL_PASSWORD', '', pattern: '/^.+\z/', mismatch: 'x', spec: new FieldSpec('رمز')),
                 ]), notes: ['پورت 587'], traits: ['sender' => 'یکی از حساب‌های همان سرور.']);
             }
         };

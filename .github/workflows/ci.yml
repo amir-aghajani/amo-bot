@@ -2,6 +2,16 @@
 # checked against resources/api/openapi.yaml — and the documentation's check) on the PHP versions shops run, and the
 # panels (`pnpm check`: API types and the settings index current, types, lint, unused code, format, the lib tests — then
 # a production build).
+#
+# Then, in the same run, the release — of a push to main alone: no pull request, no other branch and no tag ever
+# releases, and nobody pushes a tag. Once every check above has passed, the run asks whether its commit is a version to
+# release: its Application::VERSION has its section in docs/Releases.md (## Version 1.2.3) and no tag v1.2.3 yet. If
+# so, scripts/release.php builds the zip a shop owner uploads (the app, vendor/ without development packages, the built
+# panels, the release key, an empty storage/) and its manifest, release.json, signed with the RELEASE_SIGNING_KEY
+# secret — the shops' updater installs nothing else — and the release v1.2.3 is published with that section as its
+# notes, GitHub making the tag with it, on the commit the checks passed on. Any other commit of main (its notes still
+# under Unreleased, or its version out already) releases nothing, which the run says. No unsigned release is ever
+# published.
 name: CI
 
 on:
@@ -10,10 +20,12 @@ on:
   pull_request:
     branches: [main]
 
+# What each job may do with the repository is its own: only the one that publishes may write.
 permissions:
   contents: read
 
-# A pull request's run gives way to the one its next push starts; every run of main goes to its end.
+# A pull request's run gives way to the one its next push starts. A run of main is never cut once it began, so a
+# release under way goes to its end; the next push's run waits for it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,7 +40,10 @@ jobs:
         # Every version a shop may run is held to the whole suite, which fails on any deprecation.
         php: ['8.3', '8.4', '8.5']
     steps:
+      # The job's token is not left in the checkout for the packages the checks run.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # What composer.json requires and suggests (gd the QR card; sodium and zip the updater), and pdo_sqlite for the tests.
       - uses: shivammathur/setup-php@v2
@@ -54,6 +69,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The pnpm package.json names (packageManager): the action takes it from there, and refuses a version of its own.
       - uses: pnpm/action-setup@v6
@@ -66,3 +83,121 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
+
+  plan:
+    name: Is there a version to release?
+    # After every check, on every PHP version, has passed — and for a push to main alone, in the project's own
+    # repository (VersionTest holds this line and the release job's to it).
+    needs: [php, panels]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      # With the tags, to see which versions are out.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The version is read from its declaration's line alone (VersionTest holds the two together): the file names the
+      # constant in other lines too.
+      - name: The version, its notes and its tag
+        id: plan
+        run: |
+          version=$(sed -n "/^ *public const VERSION = '/{s/[^']*'\([^']*\)'.*/\1/p;q}" app/Core/Application.php)
+          grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' <<< "${version}" || { echo "Could not read Application::VERSION: '${version}'"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v${version}" > /dev/null; then
+            echo "::notice title=Nothing to release::Version ${version} is out: the tag v${version} is there."
+          elif ! grep -qxF "## Version ${version}" docs/Releases.md; then
+            echo "::notice title=Nothing to release::docs/Releases.md has no section \"## Version ${version}\": the notes of ${version} are still under Unreleased."
+          else
+            echo "::notice title=Releasing ${version}::The checks passed on ${GITHUB_SHA}, docs/Releases.md has the notes of ${version}, and no tag v${version} is there yet."
+            echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          fi
+
+  release:
+    name: Build, sign and publish
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork && needs.plan.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      # The whole history: the last release's tag names the key the shops trust now. The job's token (it may write the
+      # repository) is not left in the checkout for the packages the build runs: only the release step below uses it,
+      # through its own input.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: bcmath, curl, fileinfo, gd, mbstring, openssl, pdo_mysql, pdo_sqlite, sodium, zip
+          coverage: none
+
+      # The pnpm package.json names (packageManager): the action takes it from there, and refuses a version of its own.
+      - uses: pnpm/action-setup@v6
+
+      # No cache here: what a release is built from is downloaded anew and held to pnpm-lock.yaml, never another run's.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: The version's notes, and the signing key is there
+        env:
+          # Only whether it is there: the key itself is given to the step that signs, and to no other.
+          HAS_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY != '' }}
+        run: |
+          mkdir -p build
+          # The version's section: from its heading (## Version 1.2.3) to the next one.
+          awk -v heading="## Version ${VERSION}" '
+            /^## / { if (found) exit; found = ($0 == heading); next }
+            found { print }
+          ' docs/Releases.md > build/notes.md
+          test -s build/notes.md || { echo "docs/Releases.md has no section for ${VERSION}"; exit 1; }
+          # Its links lead to the pages as this tag has them: relative ones would lead nowhere on the release's page or
+          # in the shops' updater. A link to a heading of the notes themselves goes to docs/Releases.md.
+          DOCS="https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs" perl -pi -e '
+            s{\]\((#[^)\s]*)\)}{]($ENV{DOCS}/Releases.md$1)}g;
+            s{\]\((?![a-z][a-z0-9+.-]*:|#|/)([^)\s]+)\)}{]($ENV{DOCS}/$1)}gi;
+          ' build/notes.md
+          test "${HAS_SIGNING_KEY}" = true || { echo "The RELEASE_SIGNING_KEY secret is not set: no unsigned release is published (docs/Releasing.md)"; exit 1; }
+
+      # The checks are not run again: this run's own jobs passed them on this commit, or this job would not have begun.
+      - run: composer install --no-interaction --no-progress
+      - run: pnpm install --frozen-lockfile
+      # The panels built in a step of their own, which the signing key is no part of: vite and every package it loads run
+      # here, and the release step below takes what they built (--no-build).
+      - run: pnpm build
+
+      # The key the shops trust now: the last release's, which a release bringing a new key is still signed with.
+      - name: Build and sign the release
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+          trusted=()
+          if [ -n "${previous}" ] && git show "${previous}:resources/release-key.pub" > build/trusted-key.pub 2>/dev/null && [ -s build/trusted-key.pub ]; then
+            trusted=(--trusted-key=build/trusted-key.pub)
+          fi
+          php scripts/release.php --no-build "${trusted[@]}"
+          test -s "build/amobot-${VERSION}.zip" || { echo "The zip built is not of ${VERSION}"; exit 1; }
+          test -s build/release.json.sig || { echo "The release was not signed"; exit 1; }
+
+      # The last step, and the one that makes the tag: a run that failed before it left neither a release nor a tag.
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          body_path: build/notes.md
+          fail_on_unmatched_files: true
+          files: |
+            build/amobot-*.zip
+            build/release.json
+            build/release.json.sig

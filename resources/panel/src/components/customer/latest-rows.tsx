@@ -44,8 +44,11 @@ export function useLatestRows<K extends string, R extends { meta: PageMeta } & R
     queryKey: key,
     /** A row an operation handed back, in its place. */
     replace: (row: Row) => edit((current) => ({ ...current, [list]: current[list].map((r) => (r.id === row.id ? row : r)) }) as R),
-    /** A row that is gone (deleted), out of the card and its count. */
-    remove: (id: number) => edit((current) => ({ ...current, [list]: current[list].filter((r) => r.id !== id), meta: { ...current.meta, total: current.meta.total - 1 } }) as R),
+    /** A row that is gone (deleted, another customer's now), out of the card and its count — counted out once, however often it is said. */
+    remove: (id: number) =>
+      edit((current) =>
+        current[list].some((r) => r.id === id) ? ({ ...current, [list]: current[list].filter((r) => r.id !== id), meta: { ...current.meta, total: current.meta.total - 1 } } as R) : current,
+      ),
   }
 }
 

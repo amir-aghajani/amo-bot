@@ -32,10 +32,20 @@ final class ManifestTest extends TestCase
         $this->key = new ReleaseKey($file);
     }
 
+    /** The version being replaced swaps in the manifest's order: its own index.php answers until public/ has had its turn. */
+    public function testAReleaseIsSwappedWithItsFrontControllerFirst(): void
+    {
+        $paths = FakeRelease::PATHS;
+        sort($paths);
+
+        self::assertSame(FakeRelease::PATHS, Manifest::inSwapOrder($paths));
+        self::assertStringContainsString("'paths' => Manifest::inSwapOrder(", (string) file_get_contents(dirname(__DIR__, 3) . '/scripts/release.php'));
+    }
+
     public function testASignedManifestIsTheReleasesWord(): void
     {
         $zip = 'the zip';
-        $json = FakeRelease::manifest('0.2.0', $zip, ['php' => '8.3', 'extensions' => ['bcmath', 'pdo_mysql']]);
+        $json = FakeRelease::manifest('0.2.0', $zip, ['php' => '8.3', 'extensions' => ['bcmath', 'pdo_mysql'], 'php_minimums' => null]);
 
         $manifest = Manifest::verified($json, $this->release->sign($json), $this->key, '0.2.0');
 
@@ -56,10 +66,35 @@ final class ManifestTest extends TestCase
         $this->assertRefused(Manifest::UNSIGNED, str_replace('8.3', '8.4', $json), $this->release->sign($json), 'a byte of it changed after it was signed');
         $this->assertRefused(Manifest::UNSIGNED, $json, 'bm90IGEgc2lnbmF0dXJl', 'no signature at all');
         $this->assertRefused(Manifest::UNSIGNED, $json, '', 'an empty one');
+        $raw = (string) base64_decode($this->release->sign($json));
+        $this->assertRefused(Manifest::UNSIGNED, $json, base64_encode(substr($raw, 0, -1)), 'one cut short');
+        $this->assertRefused(Manifest::UNSIGNED, $json, base64_encode($raw . "\0"), 'one with a byte more');
+        $this->assertRefused(Manifest::UNSIGNED, $json, base64_encode(str_repeat("\0", 64)), 'one of nothing but zeros');
+        $this->assertRefused(Manifest::UNSIGNED, rtrim($json), $this->release->sign($json), 'the same words, a line break less');
+        $this->assertRefused(Manifest::UNSIGNED, '', $this->release->sign($json), 'a manifest that never came');
+    }
 
-        file_put_contents($empty = $this->scratchDir() . '/release-key.pub', '');
-        $this->expectExceptionObject(UpdateRefusedException::refused(Manifest::UNSIGNED));
-        Manifest::verified($json, $this->release->sign($json), new ReleaseKey($empty), '0.2.0');
+    /** A shop whose key file is missing, empty or no key trusts nothing — not even what the release's key did sign. */
+    public function testWithoutAKeyNothingIsBelieved(): void
+    {
+        $json = FakeRelease::manifest('0.2.0', 'the zip');
+        $folder = $this->scratchDir();
+        foreach (['missing' => null, 'empty' => '', 'no key' => 'not base64!', 'cut short' => base64_encode(str_repeat('k', 31)), 'all zeros' => base64_encode(str_repeat("\0", 32))] as $case => $content) {
+            $file = "{$folder}/{$case}.pub";
+            if ($content !== null) {
+                file_put_contents($file, $content);
+            }
+            $key = new ReleaseKey($file);
+
+            self::assertSame($case === 'all zeros', $key->exists(), $case);
+            self::assertFalse($key->signed($json, $this->release->sign($json)), $case);
+            try {
+                Manifest::verified($json, $this->release->sign($json), $key, '0.2.0');
+                self::fail("Believed: {$case}.");
+            } catch (UpdateRefusedException $e) {
+                self::assertSame(Manifest::UNSIGNED, $e->getMessage(), $case);
+            }
+        }
     }
 
     public function testASignedManifestOfAnotherReleaseIsNoUpdate(): void
@@ -77,6 +112,21 @@ final class ManifestTest extends TestCase
             'storage/ among them' => ['paths' => [...FakeRelease::PATHS, 'storage']],
             'a path climbing out' => ['paths' => [...FakeRelease::PATHS, '..']],
             'a path deeper than the top' => ['paths' => [...FakeRelease::PATHS, 'app/Core']],
+            'an absolute one' => ['paths' => [...FakeRelease::PATHS, '/etc']],
+            'another drive' => ['paths' => [...FakeRelease::PATHS, 'C:']],
+            'a backslash' => ['paths' => [...FakeRelease::PATHS, 'app\\..\\..']],
+            'one with a line break after it' => ['paths' => [...FakeRelease::PATHS, "docs\n"]],
+            'an empty one' => ['paths' => [...FakeRelease::PATHS, '']],
+            'one that is no text' => ['paths' => [...FakeRelease::PATHS, 7]],
+            'the same path twice' => ['paths' => [...FakeRelease::PATHS, 'app']],
+            'paths by name' => ['paths' => ['a' => 'app'] + FakeRelease::PATHS],
+            'no paths at all' => ['paths' => null],
+            'no version' => ['version' => null],
+            'no size' => ['size' => null],
+            'a size in words' => ['size' => '7'],
+            'no sha256' => ['sha256' => null],
+            'no PHP' => ['php' => null],
+            'no extensions' => ['extensions' => null],
             'a hidden one' => ['paths' => [...FakeRelease::PATHS, '.git']],
             'no vendor/' => ['paths' => array_values(array_diff(FakeRelease::PATHS, ['vendor']))],
             'a zip of another name' => ['file' => 'amobot-0.2.0-patched.zip'],
@@ -93,6 +143,9 @@ final class ManifestTest extends TestCase
             $json = FakeRelease::manifest('0.2.0', 'the zip', $overrides);
 
             $this->assertRefused(Manifest::NOT_THIS_RELEASE, $json, $this->release->sign($json), $why);
+        }
+        foreach (['null', '[]', '"0.2.0"', '{"version": "0.2.0"', ''] as $json) {
+            $this->assertRefused(Manifest::NOT_THIS_RELEASE, $json, $this->release->sign($json), "signed, but no manifest: {$json}");
         }
     }
 

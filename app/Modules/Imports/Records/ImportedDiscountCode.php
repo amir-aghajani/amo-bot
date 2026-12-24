@@ -40,6 +40,8 @@ final class ImportedDiscountCode
         public readonly bool $enabled = true,
         public readonly ?string $note = null,
         public readonly ?array $categoryKeys = null,
+        /** Its uses, its limit for one customer and its end can be told: one whose cannot is named, never brought without the limit. */
+        public readonly bool $readable = true,
     ) {}
 
     /** It has no use left: the core does not bring it. */

@@ -2,13 +2,16 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { useMainButton } from '@/apps/app/telegram/buttons'
 import { tap } from '@/apps/app/telegram/haptics'
+import { usePressHold } from '@/lib/use-press-hold'
 import { cn } from '@/lib/utils'
 
 /*
  * The app's buttons: a filled one in the accent for the action a card is for, a tinted one beside it, a plain one in
- * the accent's text, and one that warns. A tap gives the phone a light touch. `busy` shows a spinner and takes no tap. A
- * small one (36px) is tapped over 44px all the same (app.css's tap-target). An icon given takes the button's icon size.
- * MainAction is the one action a whole screen is for: Telegram's own main button at the bottom of its screen.
+ * the accent's text, and one that warns. A tap gives the phone a light touch. `busy` shows a spinner and takes no tap, nor
+ * does a `disabled` one: both are held (aria-disabled), so the keyboard's focus stays on the button pressed. A small one
+ * (36px) is tapped over 44px all the same (app.css's tap-target). An icon given takes the button's icon size.
+ * MainAction is the one action a whole screen is for: Telegram's own main button at the bottom of its screen. Either one
+ * whose tap starts a write takes no other until it settles (lib/use-press-hold): `busy` shows only a moment after.
  */
 
 const VARIANTS = {
@@ -33,17 +36,26 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode
 }
 
-export function Button({ variant = 'primary', size = 'md', busy = false, block = false, icon, className, children, disabled, onClick, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'primary', size = 'md', busy = false, block = false, icon, className, children, disabled = false, onClick, type = 'button', ...rest }: ButtonProps) {
+  const { press } = usePressHold()
+  const held = disabled || busy
+
   return (
     <button
       type={type}
-      disabled={disabled || busy}
+      aria-disabled={held || undefined}
+      aria-busy={busy || undefined}
       onClick={(event) => {
-        tap(variant === 'primary' ? 'medium' : 'light')
-        onClick?.(event)
+        // A submit's too: Enter in a field presses it.
+        if (held) event.preventDefault()
+        else
+          press(() => {
+            tap(variant === 'primary' ? 'medium' : 'light')
+            onClick?.(event)
+          })
       }}
       className={cn(
-        'press tap-target relative inline-flex items-center justify-center gap-2 leading-none whitespace-nowrap select-none disabled:opacity-45 [&_svg]:shrink-0',
+        'press tap-target relative inline-flex items-center justify-center gap-2 leading-none whitespace-nowrap select-none aria-disabled:pointer-events-none aria-disabled:opacity-45 [&_svg]:shrink-0',
         VARIANTS[variant],
         SIZES[size],
         block && 'w-full',
@@ -69,7 +81,8 @@ interface MainActionProps {
 
 /** The screen's one action at the bottom: Telegram's main button, drawn by Telegram below the page (nothing of the page's own). */
 export function MainAction({ text, onClick, enabled = true, busy = false, shine = false }: MainActionProps) {
-  useMainButton({ text, onClick, enabled, busy, shine })
+  const { press } = usePressHold()
+  useMainButton({ text, onClick: () => press(onClick), enabled, busy, shine })
 
   return null
 }

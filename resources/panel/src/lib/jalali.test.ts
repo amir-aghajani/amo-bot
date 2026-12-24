@@ -35,13 +35,13 @@ describe('today', () => {
 })
 
 describe('the shop’s clock', () => {
-  it('reads a moment as the shop’s day and hour, whatever the browser’s zone — midnight as hour 0', () => {
+  it('reads a moment as the shop’s day, hour and minute, whatever the browser’s zone — midnight as hour 0', () => {
     setShopTimeZone('Asia/Tehran')
-    expect(shopClock('2026-10-06T20:35:00Z')).toEqual({ day: '2026-10-07', hour: 0 })
-    expect(shopClock(new Date('2026-10-06T14:30:00Z'))).toEqual({ day: '2026-10-06', hour: 18 })
+    expect(shopClock('2026-10-06T20:35:00Z')).toEqual({ day: '2026-10-07', hour: 0, minute: 5 })
+    expect(shopClock(new Date('2026-10-06T14:30:00Z'))).toEqual({ day: '2026-10-06', hour: 18, minute: 0 })
 
     setShopTimeZone('America/Los_Angeles')
-    expect(shopClock('2026-10-07T02:00:00Z')).toEqual({ day: '2026-10-06', hour: 19 })
+    expect(shopClock('2026-10-07T02:00:00Z')).toEqual({ day: '2026-10-06', hour: 19, minute: 0 })
   })
 })
 
@@ -58,6 +58,22 @@ describe('a day in the Persian calendar', () => {
     for (let day = '2024-01-01'; day < '2027-01-01'; day = addDays(day, 1)) {
       expect(fromJalali(toJalali(day)), day).toBe(day)
     }
+  })
+
+  it('turns the year over on the day Iran does, before 1970 and at the last day the shop keeps', () => {
+    // 1399 and 1403 are leap years; 1404 is not.
+    expect([toJalali('2021-03-20'), toJalali('2021-03-21')]).toEqual([
+      { year: 1399, month: 12, day: 30 },
+      { year: 1400, month: 1, day: 1 },
+    ])
+    expect([toJalali('2026-03-20'), toJalali('2026-03-21')]).toEqual([
+      { year: 1404, month: 12, day: 29 },
+      { year: 1405, month: 1, day: 1 },
+    ])
+    expect(toJalali('1969-12-31')).toEqual({ year: 1348, month: 10, day: 10 })
+    expect(fromJalali({ year: 1348, month: 10, day: 10 })).toBe('1969-12-31')
+    expect(fromJalali(toJalali('2038-01-17'))).toBe('2038-01-17')
+    expect(toJalali('2038-01-17')).toEqual({ year: 1416, month: 10, day: 28 })
   })
 
   it('knows each month’s length — اسفند has its 30th day in a leap year alone', () => {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Metering\Services\UsageRollup;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -15,6 +16,7 @@ use App\Modules\Subscriptions\Services\TestAccounts;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
+use Tests\Feature\Metering\MeteredServices;
 use Tests\HttpTestCase;
 
 /**
@@ -26,6 +28,8 @@ use Tests\HttpTestCase;
  */
 final class AdminTestAccountsApiTest extends HttpTestCase
 {
+    use MeteredServices;
+
     private Server $germany;
     private Server $holland;
 
@@ -193,6 +197,31 @@ final class AdminTestAccountsApiTest extends HttpTestCase
         $tests = $this->decode($this->get('/api/admin/tests'))['tests'];
 
         self::assertSame(['sara' => false, 'ali' => true], array_combine(array_column(array_column($tests, 'customer'), 'username'), array_column($tests, 'bought_after')));
+    }
+
+    public function testAGigabyteOfUsagePaidForAfterTheTestCountsAsAPurchase(): void
+    {
+        $this->testsOn();
+        // Each a GB of usage charged: Ali's since the test, Sara's before it, Reza's since it but a byte short.
+        foreach (['ali' => [5001, 30, 0], 'sara' => [5002, -30, 0], 'reza' => [5003, 30, 1]] as $username => [$telegramId, $minutes, $short]) {
+            $customer = $this->customer(['telegram_id' => $telegramId, 'username' => $username]);
+            $this->take($customer);
+            $this->openCharge($customer)->forceFill(['created_at' => now()->addMinutes($minutes), 'bytes' => Traffic::GIGABYTE - $short])->save();
+        }
+        $bought = function (): array {
+            $tests = $this->decode($this->get('/api/admin/tests'))['tests'];
+
+            return array_combine(array_column(array_column($tests, 'customer'), 'username'), array_column($tests, 'bought_after'));
+        };
+
+        self::assertSame(['reza' => false, 'sara' => false, 'ali' => true], $bought());
+
+        // Gathered into the month's orders, made after every test: the usage is as old as it was.
+        Carbon::setTestNow(now()->addHour());
+        foreach (User::query()->whereIn('username', ['ali', 'sara', 'reza'])->get() as $customer) {
+            self::assertCount(1, $this->service(UsageRollup::class)->closeFor($customer));
+        }
+        self::assertSame(['reza' => false, 'sara' => false, 'ali' => true], $bought());
     }
 
     public function testATestWhoseServerWasDeletedNamesNone(): void

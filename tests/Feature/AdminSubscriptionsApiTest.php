@@ -29,6 +29,7 @@ use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Traffic;
+use App\Support\Validation;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
@@ -702,6 +703,16 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
         );
     }
 
+    public function testLeavingAPanelOutIsAYesOrANoNeverGuessed(): void
+    {
+        $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $path = "/api/admin/subscriptions/{$subscription->id}";
+
+        $this->assertRefusedUnder('leave_panel', Validation::NOT_A_SWITCH, $this->unchecked()->postJson("{$path}/delete", ['leave_panel' => 'maybe']));
+        $this->assertRefusedUnder('leave_previous', Validation::NOT_A_SWITCH, $this->unchecked()->postJson("{$path}/move", ['server_id' => $this->movingTarget()->id, 'leave_previous' => 'maybe']));
+        self::assertSame([[], $this->server->id], [FakeProvider::$deleted, $subscription->refresh()->server_id], 'nothing was touched');
+    }
+
     public function testATooLongNoteIsRefusedBeforeThePanelIsTouched(): void
     {
         $subscription = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
@@ -1202,7 +1213,7 @@ final class AdminSubscriptionsApiTest extends HttpTestCase
 
         $this->unchecked(); // no target at all
         self::assertSame(['سرور مقصد را انتخاب کنید.'], $error([])['server_id']);
-        self::assertSame(['این سرویس همین حالا روی این سرور است.'], $error(['server_id' => $this->server->id])['status'], 'about this service, not the target');
+        self::assertSame(['این سرویس از قبل روی همین سرور است.'], $error(['server_id' => $this->server->id])['status'], 'about this service, not the target');
         self::assertSame(['«هلند»: سرور غیرفعال است.'], $error(['server_id' => $this->movingTarget(['is_active' => false])->id])['server_id'], 'the reason the servers screen shows too');
         self::assertSame(['«فرانسه»: اینباند قابل فروشی ندارد؛ در صفحه سرور اینباندی را برای فروش علامت بزنید.'], $error(['server_id' => $this->fakeServer('فرانسه')->id])['server_id']);
         self::assertSame([], FakeProvider::$created);

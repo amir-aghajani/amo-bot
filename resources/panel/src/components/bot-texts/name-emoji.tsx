@@ -1,5 +1,5 @@
-import { leadingEmoji, withLeadingEmoji } from '@/components/bot-texts/button-icon'
 import { PremiumIconField } from '@/components/bot-texts/premium-icon-field'
+import { leadingEmoji, withLeadingEmoji } from '@/lib/bot-texts/button-icon'
 
 /** The server's word for a premium emoji with no emoji at the name's start to stand for (PremiumText::NO_EMOJI). */
 const NO_EMOJI = 'ایموجی پرمیوم جای ایموجی اول نام می‌نشیند؛ نام را با یک ایموجی شروع کنید، یا ایموجی پرمیوم را بردارید.'
@@ -33,7 +33,8 @@ export function NameEmoji({ id, name, emojiId, error, onChange }: NameEmojiProps
       onRemove={() => onChange({ emoji_id: null })}
       chosen="ربات آن را جای ایموجی اول نام نشان می‌دهد؛ روی دکمه به شکل آیکون."
       none="اختیاری: ایموجی اول نام، در ربات به شکل پرمیوم."
-      warning={emojiId !== null && leading === null ? NO_EMOJI : (error ?? null)}
+      warning={emojiId !== null && leading === null ? NO_EMOJI : null}
+      error={error}
       note={
         <>
           فقط در ربات، و فقط وقتی دیده می‌شود که حسابی که ربات را در <bdi dir="ltr">@BotFather</bdi> ساخته تلگرام پرمیوم داشته باشد؛ مینی‌اپ، وب‌سایت و جاهای دیگر همان ایموجی معمولی اول نام را نشان

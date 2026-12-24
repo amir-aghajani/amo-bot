@@ -1,3 +1,4 @@
+import { CustomerPriceHint } from '@/components/customer-price-hint'
 import { Field } from '@/components/field'
 import { Input } from '@/components/ui/input'
 import { formatMoney, tomanOf } from '@/lib/format'
@@ -38,15 +39,35 @@ interface MoneyFieldProps extends AmountWords {
    * whole number, as Input::wholeOf() (`wholeNumberOf`).
    */
   reads?: (typed: string) => number | null
+  /** A price customers are shown: also say, a line under it, what they see of it in the shop's «نمایش قیمت». */
+  customerSees?: boolean
 }
 
 /**
  * An amount of Toman in a form: its label, a numeric input written left to right, and under it what the typed amount
- * comes to — or what 0 means, or the field's hint (amountHint).
+ * comes to — or what 0 means, or the field's hint (amountHint) —, for a price customers are shown with what they see of it.
  */
-export function MoneyField({ id, label, value, onChange, error, optional, disabled, placeholder, autoFocus, inputClassName, reads = tomanOf, ...words }: MoneyFieldProps) {
+export function MoneyField({ id, label, value, onChange, error, optional, disabled, placeholder, autoFocus, inputClassName, reads = tomanOf, customerSees, ...words }: MoneyFieldProps) {
+  const amount = reads(value)
+  const said = amountHint(amount, words)
+
   return (
-    <Field id={id} label={label} optional={optional} error={error} hint={amountHint(reads(value), words)}>
+    <Field
+      id={id}
+      label={label}
+      optional={optional}
+      error={error}
+      hint={
+        customerSees && amount !== null && amount > 0 ? (
+          <>
+            {said}
+            <CustomerPriceHint amounts={[amount]} />
+          </>
+        ) : (
+          said
+        )
+      }
+    >
       <Input
         dir="ltr"
         inputMode="numeric"

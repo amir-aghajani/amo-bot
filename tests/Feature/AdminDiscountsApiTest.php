@@ -10,6 +10,7 @@ use App\Modules\Discounts\Enums\DiscountSource;
 use App\Modules\Discounts\Exceptions\DiscountInUseException;
 use App\Modules\Discounts\Models\DiscountCode;
 use App\Modules\Discounts\Models\Sale;
+use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Discounts\Services\DiscountForm;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
@@ -29,16 +30,7 @@ final class AdminDiscountsApiTest extends HttpTestCase
         parent::setUp();
 
         Carbon::setTestNow('2026-10-08 12:00:00');
-        // The shop's clock: a window is typed as its day and time.
-        LocalTime::use('Asia/Tehran');
         $this->loginAsAdmin();
-    }
-
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
     }
 
     public function testACodeIsMadeWithEveryFieldAndListedWithItsUses(): void
@@ -86,7 +78,10 @@ final class AdminDiscountsApiTest extends HttpTestCase
             'uses' => 0,
             'deletable' => true,
             'state' => 'active',
-        ], array_diff_key($code, ['id' => 0, 'created_at' => 0]), 'kept in upper case, the window read in the shop\'s zone');
+            'gifted' => false,
+            'user' => null,
+            'giver' => null,
+        ], array_diff_key($code, ['id' => 0, 'created_at' => 0, 'updated_at' => 0]), 'kept in upper case, the window read in the shop\'s zone');
 
         $order = $this->purchaseOrder($this->customer(), $plan, $server, ['discount_code_id' => $code['id']]);
         $this->purchaseOrder($this->customer(['telegram_id' => 7001]), $plan, $server, ['discount_code_id' => $code['id'], 'status' => OrderStatus::Cancelled]);
@@ -105,6 +100,28 @@ final class AdminDiscountsApiTest extends HttpTestCase
         self::assertTrue($this->decode($this->get('/api/admin/discount-codes'))['codes'][0]['deletable'], 'only cancelled orders name it');
         self::assertSame(204, $this->deleteJson("/api/admin/discount-codes/{$code['id']}")->getStatusCode(), 'nothing uses it now');
         self::assertNull($order->refresh()->discount_code_id);
+    }
+
+    public function testTheListLeavesTheCodesOrdersGaveOutUnlessAskedAndSaysWhoseEachIs(): void
+    {
+        $ali = $this->customer(['username' => 'ali', 'first_name' => 'Ali']);
+        $this->discountCode('NOWRUZ', 10);
+        $codes = $this->service(DiscountCodes::class);
+        $own = $codes->gift($ali, 12, true, '20', '50000', 14, forFriend: false);
+        $friends = $codes->gift($ali, 12, false, '15000', null, 7, forFriend: true);
+
+        self::assertSame(['NOWRUZ'], array_column($this->decode($this->get('/api/admin/discount-codes'))['codes'], 'code'));
+
+        $gifted = $this->decode($this->get('/api/admin/discount-codes?gifted=1'))['codes'];
+        self::assertSame([$friends->code, $own->code], array_column($gifted, 'code'), 'newest first');
+        self::assertSame([[null, $ali->id], [$ali->id, null]], array_map(static fn(array $row): array => [$row['user']['id'] ?? null, $row['giver']['id'] ?? null], $gifted));
+        self::assertSame([true, 'هدیه سفارش #12', '20.00', '50000.00', false], [$gifted[1]['gifted'], $gifted[1]['note'], $gifted[1]['value'], $gifted[1]['max_discount'], $gifted[1]['first_purchase_only']]);
+        self::assertSame([true, ['purchase'], 1], [$gifted[0]['first_purchase_only'], $gifted[0]['order_types'], $gifted[0]['max_uses']], 'a friend\'s first purchase');
+
+        self::assertSame([$own->code], array_column($this->decode($this->get('/api/admin/discount-codes?search=' . rawurlencode("#{$own->id}")))['codes'], 'code'), 'named by its number');
+        $found = $this->decode($this->get('/api/admin/discount-codes?search=' . mb_strtolower($own->code)))['codes'];
+        self::assertSame([[$own->code, true]], array_map(static fn(array $row): array => [$row['code'], $row['gifted']], $found), 'and by its text, as a customer reads it out');
+        self::assertSame([], $this->decode($this->get('/api/admin/discount-codes?gifted=1&search=nowruz'))['codes'], 'the gifts\' own list searches them alone');
     }
 
     public function testACodeOnlyRefundedOrdersNamedCountsNoUseButIsKeptAndTheListSaysSo(): void
@@ -212,6 +229,29 @@ final class AdminDiscountsApiTest extends HttpTestCase
         $saved = $this->decode($this->putJson("/api/admin/discount-codes/{$code->id}", ['code' => 'NEW', 'type' => 'fixed', 'value' => '۱۰٬۰۰۰', 'first_purchase_only' => false, 'enabled' => true]))['code'];
 
         self::assertSame(['NEW', 'fixed', '10000.00', null], [$saved['code'], $saved['type'], $saved['value'], $saved['max_uses']]);
+    }
+
+    /** An end already past would make a code, a sale or a gift that never works: refused, but for the one it has already. */
+    public function testANewEndInThePastIsRefusedAndAnOldOneKept(): void
+    {
+        $form = ['type' => 'percent', 'value' => 10, 'first_purchase_only' => false, 'enabled' => true];
+        $gift = ['name' => 'هدیه', 'mode' => 'all', 'on_purchase' => true, 'on_renewal' => false, 'first_purchase_only' => false, 'enabled' => true, 'items' => [['kind' => 'days', 'amount' => 5]]];
+        // The shop's clock says 15:30.
+        foreach (['2026-10-08T15:29', '2026-10-08T15:30', '2025-10-08T23:00'] as $past) {
+            foreach ([['discount-codes', $form + ['code' => 'LATE']], ['sales', ['name' => 'حراج', 'percent' => 10, 'enabled' => true]], ['purchase-gifts', $gift]] as [$path, $body]) {
+                $refused = $this->postJson("/api/admin/{$path}", ['ends_at' => $past] + $body);
+                self::assertSame([422, ['ends_at' => [DiscountForm::PAST_END]]], [$refused->getStatusCode(), $this->decode($refused)['errors'] ?? null], "{$path}: {$past}");
+            }
+        }
+        self::assertSame(201, $this->postJson('/api/admin/discount-codes', ['ends_at' => '2026-10-08T15:31'] + $form + ['code' => 'SOON'])->getStatusCode(), 'a minute from now is an end');
+
+        // One ended yesterday, opened for its percent alone; the panel sends its end to the minute.
+        $code = $this->discountCode('OLD', 10, ['ends_at' => '2026-10-07 11:00:30']);
+        $sale = $this->sale('گذشته', overrides: ['ends_at' => '2026-10-07 11:00:00']);
+        self::assertSame(200, $this->putJson("/api/admin/discount-codes/{$code->id}", ['code' => 'OLD', 'value' => 15, 'ends_at' => '2026-10-07T14:30'] + $form)->getStatusCode());
+        self::assertSame(200, $this->putJson("/api/admin/sales/{$sale->id}", ['name' => 'گذشته', 'percent' => 15, 'ends_at' => '2026-10-07T14:30', 'enabled' => true])->getStatusCode());
+        $moved = $this->putJson("/api/admin/sales/{$sale->id}", ['name' => 'گذشته', 'percent' => 15, 'ends_at' => '2026-10-07T18:00', 'enabled' => true]);
+        self::assertSame(['ends_at' => [DiscountForm::PAST_END]], $this->decode($moved)['errors'] ?? null, 'moved to another moment past');
     }
 
     public function testSalesAreMadeSwitchedAndDeleted(): void

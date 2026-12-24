@@ -8,13 +8,13 @@ use App\Core\Exceptions\ValidationException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Telegram\Admin\AdminSeats;
-use App\Modules\Telegram\Api\TelegramApiException;
-use App\Modules\Telegram\Api\TelegramUnreachableException;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Broadcasts\Audience;
 use App\Modules\Telegram\Broadcasts\BroadcastControl;
 use App\Modules\Telegram\Broadcasts\BroadcastMode;
 use App\Modules\Telegram\Broadcasts\BroadcastService;
 use App\Modules\Telegram\Context;
+use App\Modules\Telegram\ForAdmins;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
@@ -37,11 +37,15 @@ use App\Support\Persian;
  *                             list paged: broadcast:aud:{key}:p:{page})
  *   broadcast:pin             pin each message in its chat
  *   broadcast:btn[:clear]     link buttons typed a row a line (state broadcast.buttons), or removed
- *   broadcast:send / drop     start it (the draft claimed once, so a double tap sends once) / drop it
+ *   broadcast:ask             asked once more, saying what goes and to how many
+ *   broadcast:send:{mark}     start it (the draft claimed once, so a double tap sends once), while the draft is still what
+ *                             the question said, whole (CallbackData::mark() of its message and every setting: subject());
+ *                             otherwise nothing goes and the card comes as it is now
+ *   broadcast:drop            drop it
  * Once sent, the card is the run's live progress message with its controls (pause, resume, cancel, and «لغو پین» once a
  * pinned run is over). The first INLINE_LIMIT customers are sent here; SendBroadcastsTask carries on.
  */
-final class BroadcastHandler implements Handler
+final class BroadcastHandler implements Handler, ForAdmins
 {
     public const COMMAND = 'broadcast';
     public const STATE = 'broadcast';
@@ -54,9 +58,8 @@ final class BroadcastHandler implements Handler
     private const DRAFT = 'broadcast.draft';
     private const BUTTONS = 'broadcast.buttons';
 
-    /** The management's window the message was asked from, and its way back (compose()), as the step keeps them. */
-    private const WINDOW = 'broadcast_window';
-    private const BACK = 'broadcast_back';
+    /** Said in the management's window the message was asked from, once it is in. */
+    private const ARRIVED = "<b>📣 پیام همگانی تازه</b>\n✅ پیام رسید؛ پیش‌نویسش زیر همین پیام است. مخاطب، کپی یا فوروارد، پین و دکمه‌ها را همان‌جا انتخاب کنید و بعد بفرستید.\n\n<i>اگر پیش از ارسال به مدیریت برگردید، پیش‌نویس کنار گذاشته می‌شود.</i>";
 
     /** The draft, as the session keeps it. */
     private const KEY = 'broadcast';
@@ -130,7 +133,7 @@ final class BroadcastHandler implements Handler
             'btn' => fn(array $draft) => ($args[1] ?? '') === 'clear' ? $this->redraw($ctx, ['buttons' => []] + $draft) : $this->askButtons($ctx, $draft),
             'card' => fn(array $draft) => $this->redraw($ctx, $draft),
             'ask' => fn(array $draft) => $this->ask($ctx, $draft),
-            'send' => fn(array $draft) => $this->send($ctx, $draft),
+            'send' => fn(array $draft) => $this->confirmed($ctx, $draft, $args),
         ];
         if (isset($steps[$action])) {
             $this->withDraft($ctx, $steps[$action]);
@@ -150,7 +153,7 @@ final class BroadcastHandler implements Handler
      */
     public function compose(Context $ctx, ?int $window = null, ?string $back = null): void
     {
-        $ctx->session->enter(self::COMPOSE, $window !== null && $back !== null ? [self::WINDOW => $window, self::BACK => $back] : []);
+        $ctx->session->enter(self::COMPOSE, $window !== null && $back !== null ? AskingWindow::scratch($window, $back) : []);
     }
 
     /** The admin sent the message to broadcast (or a new one in place of the draft's, keeping its settings): a fresh card. */
@@ -166,11 +169,7 @@ final class BroadcastHandler implements Handler
 
         $text = $message['text'] ?? $message['caption'] ?? null;
         $previous = $this->draft($ctx);
-        $window = $ctx->session->get(self::WINDOW);
-        $back = $ctx->session->get(self::BACK);
-        if (is_int($window) && is_string($back)) {
-            self::draftedIn($ctx, $window, $back);
-        }
+        AskingWindow::answered($ctx, self::ARRIVED);
 
         $this->freshCard($ctx, [
             'message_id' => $messageId,
@@ -293,11 +292,11 @@ final class BroadcastHandler implements Handler
         }
 
         [$shown, $page, $pages] = Buttons::slice($choices, $page);
-        $keyboard = InlineKeyboard::make()->grid(array_map(function (CustomerGroup|Server $named) use ($key): array {
-            $audience = Audience::ofOne($named);
-
-            return InlineKeyboard::callback(self::option($audience->name(), $audience->users()->count()), $this->audienceCallback($key, $named->id));
-        }, $shown), 1);
+        $sizes = Audience::sizes($key, array_map(static fn(CustomerGroup|Server $named): int => $named->id, $shown));
+        $keyboard = InlineKeyboard::make()->grid(array_map(
+            fn(CustomerGroup|Server $named): array => InlineKeyboard::callback(self::option($named->name, $sizes[$named->id]), $this->audienceCallback($key, $named->id)),
+            $shown,
+        ), 1);
         $text = $this->buttons->paged(
             $keyboard,
             $key === Audience::GROUP ? Messages::BROADCAST_GROUP_ASK : Messages::BROADCAST_SERVER_ASK,
@@ -346,13 +345,43 @@ final class BroadcastHandler implements Handler
         ]);
         $ctx->edit($text, ['reply_markup' => InlineKeyboard::make()->row(
             InlineKeyboard::callback(Messages::BROADCAST_CONFIRM_NO, self::callback('card')),
-            InlineKeyboard::callback(Messages::BROADCAST_CONFIRM_YES, self::callback('send'), 'success'),
+            InlineKeyboard::callback(Messages::BROADCAST_CONFIRM_YES, self::callback('send', CallbackData::mark(...self::subject($draft))), 'success'),
         )->build()]);
     }
 
     /**
-     * «✔️ بله، ارسال شود» (and an older card's «ارسال»): the draft becomes a run — once, though pressed twice — and the
-     * card its progress message; the first INLINE_LIMIT customers get it now.
+     * «✔️ بله، ارسال شود»: the draft sent (send()) while it is what the question asked about. One changed since — another
+     * message, another audience picked on a card further up —, or a button that does not say (an older version's), sends
+     * nothing: it is said so, over the card as it is now.
+     *
+     * @param array<string, mixed> $draft
+     * @param list<string> $args The button's
+     */
+    private function confirmed(Context $ctx, array $draft, array $args): void
+    {
+        if (CallbackData::isAbout($args, ...self::subject($draft))) {
+            $this->send($ctx, $draft);
+
+            return;
+        }
+        $ctx->answer(Words::CHANGED_SINCE, alert: true);
+        $this->redraw($ctx, $draft);
+    }
+
+    /**
+     * What a send of the draft does, whole: its message, how it goes, to whom, pinned or not, with which buttons.
+     *
+     * @param array<string, mixed> $draft
+     * @return list<string|int>
+     */
+    private static function subject(array $draft): array
+    {
+        return [(int) $draft['message_id'], (string) $draft['mode'], (string) $draft['audience'], (int) $draft['audience_id'], (int) $draft['pin'], (string) json_encode($draft['buttons'])];
+    }
+
+    /**
+     * The draft becomes a run — once, though pressed twice — and the card its progress message; the first INLINE_LIMIT
+     * customers get it now.
      *
      * @param array<string, mixed> $draft
      */
@@ -398,7 +427,10 @@ final class BroadcastHandler implements Handler
 
     private function drop(Context $ctx): void
     {
-        $ctx->session->clear();
+        // A card left further up the chat, tapped at another flow's step, leaves that one alone.
+        if ($ctx->session->inState(self::STATE)) {
+            $ctx->session->clear();
+        }
         $ctx->edit(Messages::BROADCAST_CANCELLED);
     }
 
@@ -455,7 +487,9 @@ final class BroadcastHandler implements Handler
     }
 
     /**
-     * Run a step of the draft card, or say the draft is gone (the chat left it, or it was sent or dropped).
+     * Run a step of the draft card, or say the draft is gone (the chat left it, or it was dropped) — on the card a run was
+     * started from (a double tap's second), the run's progress stays there: told the draft is gone, the admin would send
+     * the message again.
      *
      * @param \Closure(array<string, mixed>): void $step
      */
@@ -463,7 +497,12 @@ final class BroadcastHandler implements Handler
     {
         $draft = $this->draft($ctx);
         if ($draft === null || !($ctx->session->inState(self::DRAFT) || $ctx->session->inState(self::BUTTONS))) {
-            $ctx->edit(Messages::BROADCAST_EXPIRED);
+            $run = Broadcast::query()->where('user_id', $ctx->user->id)->where('progress_message_id', $ctx->update->messageId())->latest('id')->first();
+            if ($run !== null) {
+                $this->broadcasts->showProgress($run);
+            } else {
+                $ctx->edit(Messages::BROADCAST_EXPIRED);
+            }
 
             return;
         }
@@ -540,21 +579,6 @@ final class BroadcastHandler implements Handler
     private static function blocked(int $blocked): string
     {
         return $blocked > 0 ? Messages::fill(Messages::BROADCAST_DRAFT_BLOCKED, ['count' => Persian::number($blocked)]) : '';
-    }
-
-    /**
-     * The management's window the message was asked from, the message in: a word that the draft is below and
-     * «⚙️ بازگشت به مدیریت» in place of «✖️ انصراف» (best effort: one too old to edit stays as it was).
-     */
-    private static function draftedIn(Context $ctx, int $window, string $back): void
-    {
-        try {
-            $ctx->api->editMessageText($ctx->chatId(), $window, "<b>📣 پیام همگانی تازه</b>\n✅ پیام رسید؛ پیش‌نویس زیر همین پیام است: مخاطب، کپی یا فوروارد، پین و دکمه‌ها را همان‌جا انتخاب و ارسال کنید.\n\n<i>بازگشت به مدیریت پیش‌نویسی را که هنوز ارسال نشده کنار می‌گذارد.</i>", [
-                'reply_markup' => ['inline_keyboard' => [[['text' => '⚙️ بازگشت به مدیریت', 'callback_data' => $back]]]],
-            ]);
-        } catch (TelegramApiException | TelegramUnreachableException) {
-            // The window is gone or past editing: the draft card below says it all.
-        }
     }
 
     /** @return array<string, mixed> «❌ انصراف»: the draft dropped. */

@@ -6,6 +6,7 @@ namespace App\Modules\Rewards\Services;
 
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
 use App\Modules\Users\Services\UserDirectory;
@@ -13,6 +14,9 @@ use App\Modules\Users\Services\UserDirectory;
 /** The nightly draws as the «قرعه‌کشی» page lists them: newest first, each with its prize and winners, eager-loaded. */
 final class LotteryDraws
 {
+    /** A winner whose prize was looked for and not found (HeldPrizes), for the admin. */
+    private const NOT_GIVEN = 'جایزه به سرویس این مشتری اضافه نشد؛ می‌توانید از صفحه سرویسش اضافه کنید.';
+
     public function page(PageRequest $request): Page
     {
         $query = LotteryDraw::query()->with(['prizePlan', 'winners.user'])->orderByDesc('day')->orderByDesc('id');
@@ -39,7 +43,12 @@ final class LotteryDraws
             'winners' => $draw->winners->map(static fn(LotteryWinner $winner): array => [
                 'id' => $winner->id,
                 'customer' => UserDirectory::presentRef($winner->user),
-                'outcome' => $winner->outcome,
+                'state' => $winner->state()->value,
+                'outcome' => match ($winner->state()) {
+                    PrizeState::Given => $winner->outcome,
+                    PrizeState::Unsure => WheelSpins::UNSURE,
+                    PrizeState::NotGiven => self::NOT_GIVEN,
+                },
                 'order_id' => $winner->order_id,
                 'subscription_id' => $winner->subscription_id,
             ])->values()->all(),

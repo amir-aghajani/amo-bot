@@ -24,12 +24,10 @@ final class ImportUrl
     /**
      * Schemes that are no VPN app's, never one whatever the shop writes — the panels', the mini app's and its bridge
      * page's own list too (resources/panel/src/lib/import-address.ts, which ImportUrlTest holds this to, and
-     * lib/import-address.test the bridge page's copy): what runs a script, reads the device's files or is no app's
-     * address (a browser's own pages, Java's and Windows' archives and help files); what starts or installs any app (an Android intent or app link, iOS's app
-     * installs, App Store and shortcuts, Java's jnlp, a shell); the system's searches, help, manual pages and settings;
-     * network shares and file servers, remote logins; the system's own handlers — mail, texts, calls, Telegram, the app
-     * store, calendars; a proxy's own config (vless, vmess, ss, trojan…), which is no app's address but the server it would
-     * connect to.
+     * lib/import-address.test the bridge page's copy). A line each: what runs a script, reads the device's files or is a
+     * browser's or an archive's own page (two lines); what starts or installs another app; the system's searches, help
+     * and settings; network shares and remote logins; the system's own handlers; a proxy's own config, which is no app's
+     * address but the server it would connect to (two lines).
      */
     private const REFUSED_SCHEMES = [
         'javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'view-source',
@@ -57,8 +55,8 @@ final class ImportUrl
         if (mb_strlen($template) > self::MAX) {
             return Validation::tooLong('آدرس اتصال سریع', self::MAX);
         }
-        if (preg_match('/[\s\p{Cc}]/u', $template) === 1) {
-            return 'آدرس اتصال سریع فاصله یا نویسه نامرئی ندارد؛ آن را بدون فاصله بنویسید.';
+        if (preg_match('/[\s\p{Cc}\p{Cf}]/u', $template) === 1) {
+            return 'آدرس اتصال سریع فاصله یا کاراکتر نامرئی ندارد؛ آن را بدون فاصله بنویسید.';
         }
         if (preg_match(self::SCHEME, $template, $scheme) !== 1 || self::refused($scheme[1])) {
             return 'آدرس اتصال سریع با نام برنامه شروع می‌شود؛ مثلا v2rayng://install-sub?url={link_encoded}#{name} یا happ://add/{link}.';
@@ -66,7 +64,7 @@ final class ImportUrl
         preg_match_all('/\{([^{}]*)\}/', $template, $placeholders);
         foreach ($placeholders[1] as $placeholder) {
             if (!in_array($placeholder, self::PLACEHOLDERS, true)) {
-                return "{{$placeholder}} در آدرس اتصال سریع شناخته نیست؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.";
+                return "{{$placeholder}} در آدرس اتصال سریع معنایی ندارد؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.";
             }
         }
         if (!in_array('link', $placeholders[1], true) && !in_array('link_encoded', $placeholders[1], true)) {

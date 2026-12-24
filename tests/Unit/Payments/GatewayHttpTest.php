@@ -6,24 +6,32 @@ namespace Tests\Unit\Payments;
 
 use App\Core\Security\Encrypter;
 use App\Modules\Payments\Contracts\CredentialBound;
+use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtGateway;
 use App\Modules\Payments\Drivers\GatewayHttp;
+use App\Modules\Payments\Drivers\Vandar\VandarGateway;
+use App\Modules\Payments\Drivers\Zarinpal\ZarinpalGateway;
+use App\Modules\Payments\Drivers\Zibal\ZibalGateway;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use GuzzleHttp\Client;
+use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\RequestInterface;
+use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
 use Tests\TestCase;
 
 /**
  * A gateway's answer is read up to GatewayHttp::ANSWER_MOST: cURL stops one past it as soon as its size or what came of
  * it passes the cap, and a transport that cannot stop it has it refused once it came — the gateway out of reach, its
- * answer never read.
+ * answer never read. What it says is read alike for every driver: a code, an id, and a server's error never as its word.
  */
 final class GatewayHttpTest extends TestCase
 {
@@ -38,6 +46,68 @@ final class GatewayHttpTest extends TestCase
     {
         parent::setUp();
         $this->app();
+    }
+
+    public function testACodeAndAnIdAreReadAsTextOrANumber(): void
+    {
+        self::assertSame([100, -10, 0, 201], array_map(GatewayHttp::code(...), [100, '-10', '0', ' 201 ']));
+        self::assertSame([null, null, null, null], array_map(GatewayHttp::code(...), ['', '1.0', 1.0, true]));
+
+        $reference = static fn(mixed $value): ?string => GatewayHttp::id($value, GatewayHttp::REFERENCE);
+        self::assertSame(['201', '0141196584609'], array_map($reference, [201, '0141196584609']));
+        self::assertSame([null, null, null, null], array_map($reference, [0, '', "12\n", str_repeat('9', 300)]), 'nothing payments.reference could not keep');
+    }
+
+    /** The key a gateway was sent is out of what it says back, as it is, in a URL, in JSON, in HTML or in base64 — its public test one is no secret. */
+    public function testTheCredentialAGatewayWasSentIsMaskedInItsWords(): void
+    {
+        $sent = static function (array $options, array $headers): void {
+            GatewayHttp::call(new Client(['handler' => HandlerStack::create(new MockHandler([new Response(200, [], '{}')]))]), 'Gateway', 'POST', self::API, $options, $headers);
+        };
+        $key = 'sk/live+"7c41&e9a2';
+        foreach ([[['json' => ['api_key' => $key]], []], [['form_params' => ['api' => $key]], []], [[], ['Authorization' => "Bearer {$key}"]], [[], ['X-API-Key' => $key]]] as [$options, $headers]) {
+            $sent($options, $headers);
+            foreach ([$key, strtoupper($key), rawurlencode($key), urlencode($key), trim((string) json_encode($key), '"'), htmlspecialchars($key), base64_encode($key)] as $written) {
+                self::assertSame('bad key ••••, try another', GatewayHttp::said("bad key {$written}, try another"));
+                self::assertSame('bad key ••••, try another', (new GatewayUnavailableException("bad key {$written}, try another"))->detail);
+            }
+        }
+
+        $sent(['json' => ['merchant' => 'zibal', 'amount' => 500000]], []);
+        self::assertSame('Zibal knows no such track id of 500000', GatewayHttp::said('Zibal knows no such track id of 500000'));
+    }
+
+    /** A server's error whose body says "paid" — or "unknown", "expired" — settles and closes nothing: it is asked again. */
+    public function testAServersErrorIsNeverAGatewaysWord(): void
+    {
+        $encrypter = new Encrypter(str_repeat('k', 32));
+        $inquired = new Response(200, [], '{"data":{"status":"PAID","code":100}}');
+        $track = ['track_id' => 77, 'amount' => 500000, 'sandbox' => false];
+        $token = ['token' => 'abcd1234', 'amount' => 500000, 'order' => 'amo-1-abc'];
+        $authority = ['authority' => 'A00000000000001', 'amount' => 500000, 'sandbox' => false];
+        $zarinpal = static fn(ClientInterface $http): OnlineGateway => new ZarinpalGateway('merchant', false, $http, $encrypter);
+        $zibal = static fn(ClientInterface $http): OnlineGateway => new ZibalGateway('merchant', false, $http, $encrypter);
+        $vandar = static fn(ClientInterface $http): OnlineGateway => new VandarGateway('api-key', $http, new NullLogger());
+        $cases = [
+            'AqayePardakht' => [static fn(ClientInterface $http): OnlineGateway => new AqayePardakhtGateway('live-pin', $http), ['transid' => 'ABC12', 'amount' => 50000, 'sandbox' => false], [new Response(500, [], '{"status":"success","code":"1"}')]],
+            'Zarinpal, inquiry' => [$zarinpal, $authority, [new Response(502, [], '{"data":[],"errors":{"code":-54}}')]],
+            'Zarinpal, verify' => [$zarinpal, $authority, [$inquired, new Response(502, [], '{"data":{"code":100,"ref_id":201}}')]],
+            'Zibal, inquiry' => [$zibal, $track, [new Response(500, [], '{"result":203}')]],
+            'Zibal, verify' => [$zibal, $track, [new Response(200, [], '{"result":100,"status":2,"amount":500000}'), new Response(500, [], '{"result":100,"amount":500000}')]],
+            'Vandar, transaction' => [$vandar, $token, [new Response(500, [], '{"status":1,"code":2,"amount":500000}')]],
+            'Vandar, verify' => [$vandar, $token, [new Response(200, [], '{"status":1,"code":1,"amount":500000}'), new Response(500, [], '{"status":1,"amount":500000}')]],
+        ];
+
+        foreach ($cases as $case => [$gateway, $invoice, $answers]) {
+            $panel = new FakePanel();
+            $panel->raw(...$answers);
+            try {
+                $verdict = $gateway($panel->client())->check((new Payment())->forceFill(['id' => 1, 'amount' => '50000.00', 'invoice' => $invoice]));
+                self::fail("{$case}: taken for {$verdict->state->value}");
+            } catch (GatewayUnavailableException $e) {
+                self::assertFalse($e->held, "{$case}: asked again, never held");
+            }
+        }
     }
 
     public function testAnAnswerPastTheCapIsNeverRead(): void

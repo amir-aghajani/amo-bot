@@ -9,19 +9,23 @@ use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Ruled;
 use App\Core\Forms\Fields\Toggle;
+use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Settings\DeclaresSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
+use App\Support\Validation;
 
 /**
  * The admin's renewal rules («تمدید سرویس» in the bot settings, two groups). `renewal`: whether the traffic a period
  * leaves unused carries into the renewed one or is lost when the paid period ends (the days left always carry); when a
- * customer may renew — only within so many days of the end, or with so little of the traffic (an unlimited service's: of
- * its term) left (0: either way off) —;
+ * customer may renew — only within so many days of the end of the period in use, or with so little of its traffic (an
+ * unlimited service's: of its term) left (0: either way off), a renewal ahead of it no part of it (the next replaces
+ * it, CustomerRenewal::window()) —;
  * and how a renewal adds its package (Enums\RenewalMethod): the methods offered (one at least), the customer picking among
- * them when there is more than one, and the one automatic renewal uses (one of those on). `auto_renew` («تمدید خودکار»):
+ * them when there is more than one, and the one automatic renewal uses (one of those on); and whether a customer may
+ * renew onto another plan of their service's server (CustomerRenewal::choices()). `auto_renew` («تمدید خودکار»):
  * how many days before its deadline a service is renewed from the wallet, and whether a new service starts with the
  * switch on.
  */
@@ -45,6 +49,7 @@ final class RenewalSettings implements DeclaresSettings
     private readonly array $methods;
     /** @var Field<string> */
     private readonly Field $defaultMethod;
+    private readonly Toggle $planChange;
     private readonly Number $autoRenewDays;
     private readonly Toggle $autoRenewDefault;
 
@@ -52,7 +57,7 @@ final class RenewalSettings implements DeclaresSettings
     {
         $this->carryTraffic = new Toggle('carry_traffic', 'renewal.carry_traffic', default: false);
         $this->windowDays = new Number('renew_window_days', 'renewal.window_days', default: 0, label: 'بازه تمدید', min: 0, max: 365, unit: 'روز');
-        $this->windowPercent = new Number('renew_window_percent', 'renewal.window_percent', default: 0, label: 'حجم باقی‌مانده برای تمدید', min: 0, max: 100, unit: 'درصد');
+        $this->windowPercent = new Number('renew_window_percent', 'renewal.window_percent', default: 0, label: 'حجم باقی‌مانده برای تمدید', min: 0, max: Validation::PERCENT_MAX, unit: 'درصد');
         $this->methods = [
             // The first switch says so when a save leaves none on.
             RenewalMethod::Extend->value => new Ruled(
@@ -74,6 +79,11 @@ final class RenewalSettings implements DeclaresSettings
 
             return $on !== [] && !in_array($default, $on, true) ? self::DEFAULT_OFF : null;
         });
+        // Added after the group was saved without it: left out, a save keeps what the shop holds (on by default).
+        $this->planChange = new Toggle('renewal_plan_change', 'renewal.plan_change', default: true, spec: new FieldSpec(
+            'تغییر پلن در تمدید',
+            hint: 'روشن: مشتری هنگام تمدید (ربات و سایت) می‌تواند به جای پلن فعلی، پلن دیگری از همان سرور را انتخاب کند و قیمت تمدید همان پلن را بپردازد؛ سرویس از آن به بعد روی پلن تازه است و تمدید خودکار هم با آن انجام می‌شود. فقط پلن‌هایی پیشنهاد می‌شوند که روی همان اینباندهای سرویس او فروخته می‌شوند، چون سرویس جابه‌جا نمی‌شود. خاموش: تمدید فقط با پلن فعلی سرویس.',
+        ), required: false);
         $this->autoRenewDays = new Number('auto_renew_days', 'auto_renew.days_before', default: 2, label: 'تعداد روز', min: 1, max: 30);
         $this->autoRenewDefault = new Toggle('auto_renew_default', 'auto_renew.default', default: false);
     }
@@ -81,7 +91,7 @@ final class RenewalSettings implements DeclaresSettings
     public function groups(): array
     {
         return [
-            new Form('renewal', [$this->carryTraffic, $this->windowDays, $this->windowPercent, ...array_values($this->methods), $this->defaultMethod]),
+            new Form('renewal', [$this->carryTraffic, $this->windowDays, $this->windowPercent, ...array_values($this->methods), $this->defaultMethod, $this->planChange]),
             new Form('auto_renew', [$this->autoRenewDays, $this->autoRenewDefault]),
         ];
     }
@@ -92,15 +102,18 @@ final class RenewalSettings implements DeclaresSettings
         return $this->settings->read($this->carryTraffic);
     }
 
-    /** Within how many days of its deadline a customer may renew a running service; 0 — any time. */
+    /**
+     * Within how many days of the end of its period in use a customer may renew a running service
+     * (CustomerRenewal::periodInUseEnd()); 0 — any time.
+     */
     public function windowDays(): int
     {
         return $this->settings->read($this->windowDays);
     }
 
     /**
-     * With at most what percent of its traffic left a customer may renew a running service — of its term, for unlimited
-     * traffic while no days are set (CustomerRenewal::window()); 0 — however much is left.
+     * With at most what percent of its period in use's traffic left a customer may renew a running service — of that
+     * period's term, for unlimited traffic while no days are set (CustomerRenewal::window()); 0 — however much is left.
      */
     public function windowPercent(): int
     {
@@ -128,6 +141,15 @@ final class RenewalSettings implements DeclaresSettings
         return in_array($chosen, $offered, true) ? $chosen : $offered[0];
     }
 
+    /**
+     * Whether a customer may renew a service with a plan onto another plan of its server that is sold on the same
+     * inbounds («تغییر پلن در تمدید», CustomerRenewal::choices()).
+     */
+    public function planChange(): bool
+    {
+        return $this->settings->read($this->planChange);
+    }
+
     /** How many days before its deadline a service is renewed automatically. */
     public function autoRenewDays(): int
     {
@@ -147,13 +169,14 @@ final class RenewalSettings implements DeclaresSettings
     }
 
     /**
-     * Whether a service of `$plan` may renew itself: its term is at least the window. A shorter term (an hourly plan's)
-     * would leave the service still due after renewing, renewed again and again within one window; a plan that never
-     * ends (0) needs no renewal.
+     * Whether a service of `$plan` may renew itself: the plan is offered in renewals («در تمدید»: one taken out of them
+     * renews nothing, its customers pick another by hand) and its term is at least the window. A shorter term (an hourly
+     * plan's) would leave the service still due after renewing, renewed again and again within one window; a plan that
+     * never ends (0) needs no renewal.
      */
     public function autoRenews(Plan $plan): bool
     {
-        return $plan->duration_hours >= $this->autoRenewHours();
+        return $plan->for_renewal && $plan->duration_hours >= $this->autoRenewHours();
     }
 
     /**

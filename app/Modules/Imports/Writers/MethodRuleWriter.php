@@ -9,13 +9,13 @@ use App\Modules\Auth\Actor;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedMethodRule;
-use App\Modules\Imports\Records\ImportedPaymentMethod;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Exceptions\RuleChangedException;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Payments\Services\PaymentCards;
 use App\Modules\Payments\Services\PaymentMethodRules;
+use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -51,21 +51,14 @@ final class MethodRuleWriter
         if ($run->broughtBefore(Links::METHOD_RULE, self::KIND, $rule->key, PaymentMethodUser::class)) {
             return;
         }
-        if ($rule->methodKey === ImportedPaymentMethod::CARDS && !$run->choices->on('cards')) {
-            // «کارت‌های بانکی» off: the owner's choice, only counted — even where an earlier import linked a card method.
+        if ($run->cardsLeft($rule->methodKey)) {
             $run->skipped(self::KIND, $rule->key, ProblemReason::NotChosen);
 
             return;
         }
         $customer = $this->links->customer($run->import, $rule->customerKey);
         if ($customer === null) {
-            // A customer brought and deleted by the owner since takes their rules with them (brought once); a reseller
-            // bot's, not chosen, theirs.
-            $run->skipped(self::KIND, $rule->key, match (true) {
-                $this->links->brought($run->import, Links::CUSTOMER, $rule->customerKey) => ProblemReason::Removed,
-                $rule->reseller !== null && !$run->choices->on('resellers') => ProblemReason::Reseller,
-                default => ProblemReason::NoCustomer,
-            });
+            $run->skipped(self::KIND, $rule->key, $run->withoutCustomer($rule->customerKey, $rule->reseller));
 
             return;
         }
@@ -85,8 +78,7 @@ final class MethodRuleWriter
         }
         $kept = PaymentMethodUser::query()->where(['payment_method_id' => $method->id, 'user_id' => $customer])->value('id');
         if ($kept !== null) {
-            $this->links->add($run->import, Links::METHOD_RULE, $rule->key, (int) $kept);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::METHOD_RULE, self::KIND, $rule->key, (int) $kept);
 
             return;
         }
@@ -95,7 +87,7 @@ final class MethodRuleWriter
         $input = [
             'user_id' => $customer,
             'rule' => ($rule->allow ? MethodRule::Allow : MethodRule::Block)->value,
-            'note' => sprintf($rule->allow ? self::ALLOWED : self::BLOCKED, Run::isolate($run->label)),
+            'note' => sprintf($rule->allow ? self::ALLOWED : self::BLOCKED, Text::isolated($run->label)),
             // On no list now, or nothing is changed: a rule set meanwhile is never moved.
             PaymentMethodRules::EXPECTED => null,
         ];
@@ -108,8 +100,7 @@ final class MethodRuleWriter
         } catch (RuleChangedException) {
             // Put on a list meanwhile: theirs stays.
             $row = PaymentMethodUser::query()->where(['payment_method_id' => $method->id, 'user_id' => $customer])->value('id');
-            $this->links->add($run->import, Links::METHOD_RULE, $rule->key, $row === null ? null : (int) $row);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::METHOD_RULE, self::KIND, $rule->key, $row === null ? null : (int) $row);
 
             return;
         } catch (DomainRuleException $e) {

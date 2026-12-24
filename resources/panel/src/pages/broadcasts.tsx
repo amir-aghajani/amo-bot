@@ -23,13 +23,13 @@ export interface BroadcastsSection {
  * (`more` — the owner's mass gift). With sections the header names the one on screen; alone it is titled by the page.
  */
 export function BroadcastsPage({ more = [] }: { more?: BroadcastsSection[] }) {
-  // The main bot's shop also has its agents and its servers' customers among its audiences; an agent's bot neither.
+  // The main bot's shop also has its agents among its audiences.
   const mainShop = useMainShop()
   const messages = {
     title: more.length === 0 ? PAGE_TITLE : BROADCAST_MESSAGES.title,
     description: mainShop
       ? 'پیام به گروهی از مشتری‌ها — همه، خریداران، غیرفعال‌ها، یک گروه، نماینده‌ها یا مشتری‌های یک سرور.'
-      : 'پیام به گروهی از مشتری‌های ربات — همه، خریداران، غیرفعال‌ها یا یک گروه.',
+      : 'پیام به گروهی از مشتری‌های ربات — همه، خریداران، غیرفعال‌ها، یک گروه یا مشتری‌های یک سرور.',
   }
 
   return (

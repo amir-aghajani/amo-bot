@@ -23,15 +23,12 @@ final class Discounts
     /** The customer's automatic discounts; a visitor who has not signed in (null) has only the sales. */
     public function for(?User $user): AutomaticDiscounts
     {
-        if ($user === null) {
-            return new AutomaticDiscounts(Sale::running()->orderBy('id')->get()->all(), 0, null);
-        }
         $withheld = $this->perks->withheld($user);
 
         return new AutomaticDiscounts(
             $withheld ? [] : Sale::running()->orderBy('id')->get()->all(),
-            (int) $user->discount_percent,
-            $withheld ? null : $this->loyalty->tierOf($user, $this->loyalty->tiers()),
+            (int) $user?->discount_percent,
+            $user === null || $withheld ? null : $this->loyalty->tierOf($user, $this->loyalty->tiers()),
         );
     }
 }

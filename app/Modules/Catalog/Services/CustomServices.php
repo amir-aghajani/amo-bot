@@ -10,8 +10,11 @@ use App\Modules\Catalog\DTO\CustomPrice;
 use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\DTO\PriceTiers;
 use App\Modules\Catalog\Enums\CustomQuantity;
+use App\Modules\Catalog\Support\Amounts;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Rates\Enums\Currency;
+use App\Support\Money;
 use App\Support\Persian;
 
 /**
@@ -23,12 +26,22 @@ use App\Support\Persian;
  * The main shop's alone, off by default (CustomServiceSettings). It is offered while it is switched on, both price lists
  * sell, and a server of the builder's can take a client now. A quantity may be built from its least to its most — the
  * least never below its first tier, where its prices start —, and the buttons offer the amounts set within those bounds:
- * each quantity (Enums\CustomQuantity) by the same methods (tiers(), bounds(), options(), allowed(), price()).
+ * each quantity (Enums\CustomQuantity) by the same methods (tiers(), bounds(), options(), allowed(), exact()).
+ *
+ * Tiers written in a currency other than Toman (CustomServiceSettings::currency()) sell in Toman at its pricing rate,
+ * to whole Toman — never the owner's step, a plan's —: a built service's price in the currency (exact(): each quantity
+ * at its tier's rate, the two added) comes to Toman once, rounded up (quote()); the tiers shown are each unit's Toman
+ * (tiers()). The builder is not offered while that rate is not usable, and a price asked then is refused in the
+ * customer's words; one past the most a price may be (a unit past Package::PRICE_MAX Toman at the rate now, a total
+ * past what an order keeps) is refused, never ordered.
  */
 final class CustomServices
 {
     /** The builder not offered now: the website's refusal, and the bot's default words (BotText::CustomUnavailable). */
     public const OFF = 'ساخت سرویس دلخواه الان در دسترس نیست.';
+
+    /** A price past the most a price may be at the rate now: never ordered. */
+    public const TOO_MUCH = 'قیمت این سرویس به نرخ الان بیشتر از حد مجاز می‌شود و فروخته نمی‌شود؛ به پشتیبانی پیام بدهید.';
 
     /** An amount outside its bounds: the quantity's noun, its least, its most, its unit (outside()). */
     public const OUTSIDE = '%s را عددی بین %s تا %s %s بنویسید.';
@@ -42,7 +55,14 @@ final class CustomServices
         private readonly CustomServiceSettings $settings,
         private readonly ServerSelector $selector,
         private readonly ProviderRegistry $providers,
+        private readonly SellingCurrencies $currencies,
     ) {}
+
+    /** What the tiers are written in (CustomServiceSettings::currency()). */
+    public function currency(): Currency
+    {
+        return $this->settings->currency();
+    }
 
     /** Whether customers may build a service now: switched on in the main shop, both lists priced, a server able to take it. */
     public function offered(): bool
@@ -92,10 +112,19 @@ final class CustomServices
         throw ValidationException::on('server_id', $picked !== null && $this->providers->sellsPackages($picked) ? self::PACKAGE : self::SERVER_UNAVAILABLE);
     }
 
-    /** The quantity's tiers as a customer meets them (tiersWithin()): within bounds(), each from where it starts there. */
+    /**
+     * The quantity's tiers as a customer meets them (tiersWithin()): within bounds(), each from where it starts there —
+     * each unit price in whole Toman. None while the tiers' currency is not usable.
+     */
     public function tiers(CustomQuantity $quantity): PriceTiers
     {
-        return self::tiersWithin($this->settings->tiers($quantity), $this->bounds($quantity));
+        $currency = $this->currency();
+        if (!$this->currencies->usable($currency)) {
+            return new PriceTiers([]);
+        }
+        $within = self::tiersWithin($this->settings->tiers($quantity), $this->bounds($quantity));
+
+        return $currency->isBase() ? $within : new PriceTiers(array_map(fn(array $tier): array => ['from' => $tier['from'], 'price' => $this->currencies->wholeToman($tier['price'], $currency)], $within->tiers));
     }
 
     /** @return array{int, int} The least and the most of the quantity a customer may build: the bounds set, from the first tier on. */
@@ -121,25 +150,45 @@ final class CustomServices
     }
 
     /**
-     * What `$amount` of the quantity costs, whole at its tier's rate, while it is allowed().
+     * What `$amount` of the quantity costs in the tiers' currency, whole at its tier's rate, while it is allowed().
      *
-     * @throws ValidationException 422 on the quantity's field (`gb`, `days`), saying the bounds (outside())
+     * @throws ValidationException as quote()
      */
-    public function price(CustomQuantity $quantity, int $amount): string
+    public function exact(CustomQuantity $quantity, int $amount): string
     {
-        $price = $this->allowed($quantity, $amount) ? $this->settings->tiers($quantity)->priceOf($amount) : null;
-
-        return $price ?? throw ValidationException::on($quantity->field(), $this->outside($quantity));
+        return Amounts::times($this->unit($quantity, $amount), $amount, $this->currency());
     }
 
     /**
-     * What `$gb` GB for `$days` days cost before any discount: each within its bounds, priced whole at its tier's rate.
+     * What `$gb` GB for `$days` days cost in Toman before any discount: each within its bounds, priced whole at its
+     * tier's rate. Tiers in another currency: the two added there (exact()) and come to whole Toman once, the days' line
+     * what is left of it after the gigabytes' — so the lines add up to what is charged.
      *
-     * @throws ValidationException 422 on `gb` or `days`, saying the bounds
+     * @throws ValidationException 422 on `status` while the tiers' currency is not usable (the customer's words) or the
+     *                             price passes the most a price may be (TOO_MUCH); on `gb` or `days`, saying the bounds
      */
     public function quote(int $gb, int $days): CustomPrice
     {
-        return new CustomPrice($gb, $days, $this->price(CustomQuantity::Traffic, $gb), $this->price(CustomQuantity::Days, $days));
+        $currency = $this->currency();
+        $units = [$this->unit(CustomQuantity::Traffic, $gb), $this->unit(CustomQuantity::Days, $days)];
+        if (!$currency->isBase()) {
+            foreach ($units as $unit) {
+                if (Money::compare($this->currencies->wholeToman($unit, $currency), (string) Package::PRICE_MAX) > 0) {
+                    throw ValidationException::on('status', self::TOO_MUCH);
+                }
+            }
+        }
+        [$traffic, $time] = [Amounts::times($units[0], $gb, $currency), Amounts::times($units[1], $days, $currency)];
+        if (!$currency->isBase()) {
+            $total = $this->currencies->wholeToman(Amounts::add($traffic, $time, $currency), $currency);
+            $traffic = $this->currencies->wholeToman($traffic, $currency);
+            $time = Money::subtract($total, $traffic);
+        }
+        if (Money::compare(Money::add($traffic, $time), PlanRepricer::PRICE_MAX) > 0) {
+            throw ValidationException::on('status', self::TOO_MUCH);
+        }
+
+        return new CustomPrice($gb, $days, $traffic, $time);
     }
 
     /** Devices at once on a built service; 0 = unlimited. */
@@ -154,10 +203,29 @@ final class CustomServices
         return Package::built($gb, $days, $this->settings->devices());
     }
 
-    /** Switched on in the main shop, with both lists priced and something to build in each — servers not yet asked. */
+    /**
+     * The unit price, in the tiers' currency, `$amount` of the quantity is priced at, while it is allowed().
+     *
+     * @throws ValidationException as quote()
+     */
+    private function unit(CustomQuantity $quantity, int $amount): string
+    {
+        $paused = $this->currencies->refusal($this->currency());
+        if ($paused !== null) {
+            throw ValidationException::on('status', $paused->getMessage());
+        }
+        $unit = $this->allowed($quantity, $amount) ? $this->settings->tiers($quantity)->unitPrice($amount) : null;
+
+        return $unit ?? throw ValidationException::on($quantity->field(), $this->outside($quantity));
+    }
+
+    /**
+     * Switched on in the main shop, with both lists priced and something to build in each, in a currency usable now —
+     * servers not yet asked.
+     */
     private function open(): bool
     {
-        if (!CurrentBot::isMain() || !$this->settings->enabled()) {
+        if (!CurrentBot::isMain() || !$this->settings->enabled() || !$this->currencies->usable($this->currency())) {
             return false;
         }
         foreach (CustomQuantity::cases() as $quantity) {

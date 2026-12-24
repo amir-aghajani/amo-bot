@@ -20,9 +20,9 @@ final class WebTextTest extends TestCase
     public static function texts(): iterable
     {
         yield 'a notice as the bot words it' => [
-            "✅ سرویس با موفقیت ایجاد شد\n\n👤 نام کاربری سرویس: <code>ali_1</code>\n🔗 https://x.test/sub?a=1&amp;b=2",
-            "✅ سرویس با موفقیت ایجاد شد\n\n👤 نام کاربری سرویس: ali_1\n🔗 https://x.test/sub?a=1&b=2",
-            '✅ سرویس با موفقیت ایجاد شد<br><br>👤 نام کاربری سرویس: <code>ali_1</code><br>🔗 https://x.test/sub?a=1&amp;b=2',
+            "✅ سرویس شما آماده است\n\n👤 نام کاربری سرویس: <code>ali_1</code>\n🔗 https://x.test/sub?a=1&amp;b=2",
+            "✅ سرویس شما آماده است\n\n👤 نام کاربری سرویس: ali_1\n🔗 https://x.test/sub?a=1&b=2",
+            '✅ سرویس شما آماده است<br><br>👤 نام کاربری سرویس: <code>ali_1</code><br>🔗 https://x.test/sub?a=1&amp;b=2',
         ];
         yield "Telegram's formatting, kept" => [
             '<b>b</b><strong>s</strong><i>i</i><em>e</em><u>u</u><ins>n</ins><s>s</s><strike>k</strike><del>d</del><code>c</code><blockquote>q</blockquote>',
@@ -87,7 +87,7 @@ final class WebTextTest extends TestCase
         $safe = WebText::html($source);
 
         self::assertSame($html, $safe);
-        self::assertSame(1, preg_match('~^(?:[^<>]|<(?:/?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|span)|span class="tg-spoiler"|a href="https?://[^"<>]+"|/a|br)>)*$~u', $safe), "only the kept tags: {$safe}");
+        self::assertSame(1, preg_match('~^(?:[^<>]|<(?:/?(?:b|strong|i|em|u|ins|s|strike|del|code|pre|blockquote|span)|span class="tg-spoiler"|a href="https?://[^"<>]+"|/a|br)>)*\z~u', $safe), "only the kept tags: {$safe}");
         self::assertStringNotContainsStringIgnoringCase('javascript', $safe);
     }
 }

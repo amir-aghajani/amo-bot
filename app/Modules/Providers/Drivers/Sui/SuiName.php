@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Sui;
 
+use Random\Randomizer;
+
 /**
  * A client's name on S-UI beside the shop's. S-UI's name is also the client's subscription link and its sing-box user,
  * so a client the shop makes there is named `<shop name>~<tail>`: a secret tail of TAIL_LENGTH lower-case letters and
@@ -21,17 +23,12 @@ final class SuiName
     private const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
     /** A tail at the end of a name, its `~` included. */
-    private const TAIL = '~[a-z0-9]{12}';
+    private const TAIL = '~[a-z0-9]{' . self::TAIL_LENGTH . '}';
 
-    /** A new S-UI name for the shop's client `$name`: it with a fresh tail, each character drawn by the system's secure generator. */
+    /** A new S-UI name for the shop's client `$name`: it with a fresh tail, drawn by the system's secure generator. */
     public static function fresh(string $name): string
     {
-        $tail = '';
-        for ($i = 0; $i < self::TAIL_LENGTH; $i++) {
-            $tail .= self::ALPHABET[random_int(0, strlen(self::ALPHABET) - 1)];
-        }
-
-        return "{$name}~{$tail}";
+        return $name . '~' . (new Randomizer())->getBytesFromString(self::ALPHABET, self::TAIL_LENGTH);
     }
 
     /** The shop's name for an S-UI name: without the `~`-tail it ends with, if any (once). */

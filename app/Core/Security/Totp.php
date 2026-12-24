@@ -33,7 +33,7 @@ final class Totp
      */
     public static function verify(string $base32Secret, string $code, ?int $after = null, ?int $timestamp = null): ?int
     {
-        if (preg_match('/^\d{' . self::DIGITS . '}$/', $code) !== 1) {
+        if (preg_match('/^\d{' . self::DIGITS . '}\z/', $code) !== 1) {
             return null;
         }
 

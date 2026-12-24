@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Models\TestAccount;
+use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
 use App\Modules\Telegram\Channels\JoinPrompt;
 use App\Modules\Telegram\Handlers\ExtrasHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
@@ -368,7 +370,7 @@ final class BotTestAccountsTest extends BotTestCase
         self::assertSame(['deleteMessage', 'sendMessage', 'sendMessage', 'answerCallbackQuery'], $this->calls());
         self::assertSame(self::text(BotText::TestUnsent), $this->params(2)['text']);
         self::assertSame([SubscriptionHandler::serviceCallback($test->id)], $this->callbacks(2), 'the button to its screen');
-        self::assertTrue($logs->hasWarningThatContains('could not send it'));
+        self::assertTrue($logs->hasWarningThatContains('was not told of what was done for them'));
     }
 
     /** @return iterable<string, array{\Closure(): void}> */
@@ -396,7 +398,76 @@ final class BotTestAccountsTest extends BotTestCase
         self::assertSame([self::text(BotText::TestFailed)], $this->said());
         self::assertSame([MainMenu::TEST], $this->callbacks(0));
         self::assertSame([0, 0], [TestAccount::query()->count(), Subscription::query()->count()], 'the claim given back');
+        self::assertSame([], FakeProvider::$clients[$server->id] ?? [], 'and no client left on the panel');
         self::assertTrue($logs->hasWarningThatContains('Could not make a test account'));
+
+        FakeProvider::$unreachable = false;
+        FakeProvider::$subscriptionBase = 'https://fake.test/sub/';
+        $server->refresh()->forceFill(['last_error' => null])->save();
+        $this->send($this->tap(self::serverTap($server)));
+        self::assertSame(1, Subscription::query()->count(), 'the panel well again, the test is still theirs to take');
+    }
+
+    public function testTwoTapsServedInTheSameMomentTakeOneTest(): void
+    {
+        $this->testsOn();
+        $server = $this->testServer();
+
+        $this->whileAnotherUpdateArrives('test_accounts', fn() => $this->bot()->dispatch($this->tap(self::serverTap($server))), fn() => $this->send($this->tap(self::serverTap($server))));
+
+        self::assertCount(1, FakeProvider::$created);
+        self::assertSame([1, 1], [TestAccount::query()->count(), Subscription::query()->count()]);
+    }
+
+    /** A test is one customer's, not one account's: theirs taken from another account counts once the two are one. */
+    public function testATestTakenFromAnAccountMergedIntoThisOneIsTheirs(): void
+    {
+        $this->testsOn();
+        $server = $this->testServer();
+        Carbon::setTestNow(now()->addDay());
+        $other = $this->webCustomer();
+        TestAccount::query()->create(['user_id' => $other->id, 'server_id' => $server->id, 'traffic_bytes' => 1, 'duration_hours' => 1, 'on_hold' => true, 'issued_at' => now()]);
+        self::assertSame($this->ali->id, $this->service(AccountMerger::class)->merge($this->ali, $other, AccountMerger::BY_CUSTOMER)->id);
+
+        $this->send($this->tap(self::serverTap($server)));
+
+        self::assertSame([self::text(BotText::TestUsed)], $this->said());
+        self::assertSame([], FakeProvider::$created);
+    }
+
+    /** Their account merged into another of theirs while the panel makes the test's client: it is the account's that stays. */
+    public function testATestMadeAsItsAccountIsMergedIsTheAccountsThatStays(): void
+    {
+        $this->testsOn();
+        $server = $this->testServer();
+        $older = $this->webCustomer();
+        $older->forceFill(['created_at' => now()->subYear()])->save();
+        FakeProvider::$onCall = function (int $id, string $call) use ($older): void {
+            if ($call === 'createClient') {
+                FakeProvider::$onCall = null;
+                $this->service(AccountMerger::class)->merge($this->ali, $older, AccountMerger::BY_CUSTOMER);
+            }
+        };
+
+        $this->send($this->tap(self::serverTap($server)));
+
+        self::assertSame([$older->id, $older->id], [Subscription::query()->sole()->user_id, TestAccount::query()->sole()->user_id]);
+        self::assertSame([1, []], [count(FakeProvider::$created), FakeProvider::$deleted]);
+    }
+
+    public function testATestThatEndedAndWasRemovedIsStillTheOneTheyTook(): void
+    {
+        $this->testsOn();
+        $server = $this->testServer('آلمان', ['test_on_hold' => false]);
+        $this->send($this->tap(self::serverTap($server)));
+        Carbon::setTestNow(now()->addDays(3));
+        $this->service(CleanupServicesTask::class)->run();
+        self::assertSame(0, Subscription::query()->count(), 'gone with its client');
+
+        $this->send($this->tap(self::serverTap($server)));
+
+        self::assertSame([self::text(BotText::TestUsed)], $this->said());
+        self::assertCount(1, FakeProvider::$created);
     }
 
     /**

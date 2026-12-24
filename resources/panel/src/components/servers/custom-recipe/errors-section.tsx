@@ -30,7 +30,10 @@ export function ErrorsSection({ recipe, onChange, hints, id }: ErrorsSectionProp
         شروع می‌شود) هیچ‌وقت حرف پنل نیست، با هر کد و متنی: یعنی پنل در دسترس نیست.
       </SectionIntro>
 
-      <FieldGroup label="کاربر پیدا نشد" description="جواب درخواست خواندن کاربر وقتی چنین کاربری نیست؛ فروشگاه با آن می‌فهمد کاربر حذف شده است.">
+      <FieldGroup
+        label="کاربر پیدا نشد"
+        description="جواب درخواست خواندن کاربر وقتی چنین کاربری نیست؛ فروشگاه با آن می‌فهمد کاربر حذف شده است. کنار کد وضعیت، متن پنل را هم بنویسید؛ وگرنه اگر مسیر درخواست در پنل نباشد و همان کد برگردد، فروشگاه کاربر را حذف‌شده حساب می‌کند."
+      >
         <MatchEditor id={`${id}-not-found`} match={errors.not_found} onChange={(not_found) => set({ not_found })} />
         <Hints hints={hintsOf('errors.not_found')} />
       </FieldGroup>

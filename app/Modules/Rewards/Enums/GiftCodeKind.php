@@ -18,4 +18,10 @@ enum GiftCodeKind: string
             self::Plan => RewardKind::Plan,
         };
     }
+
+    /** What it gives, by name: its reward's («شارژ کیف پول», «سرویس رایگان»). */
+    public function label(): string
+    {
+        return $this->reward()->label();
+    }
 }

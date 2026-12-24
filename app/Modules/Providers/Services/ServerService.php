@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Services;
 
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Sorting;
 use App\Core\Drivers\Descriptor;
 use App\Core\Exceptions\ValidationException;
@@ -15,8 +16,11 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\FieldType;
 use App\Core\Forms\Form;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Providers\Contracts\EndsInTime;
 use App\Modules\Providers\Contracts\KeepsBesideItsForm;
 use App\Modules\Providers\Contracts\PanelDriver;
+use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Contracts\SoldOnceTried;
 use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PackageTerms;
 use App\Modules\Providers\DTO\PanelStatus;
@@ -31,8 +35,10 @@ use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Subscriptions\Models\GrantPart;
+use App\Modules\Subscriptions\Models\GrantShare;
 use App\Modules\Subscriptions\Models\ServerMigration;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Telegram\Emoji\PremiumEmojiField;
 use App\Modules\Telegram\Keyboard\KeyboardLayout;
 use App\Modules\Telegram\Texts\PremiumText;
@@ -40,7 +46,6 @@ use App\Support\Input;
 use App\Support\Persian;
 use App\Support\Text as Words;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -51,7 +56,7 @@ use Psr\Log\LoggerInterface;
  */
 final class ServerService
 {
-    private const NAME_MAX = 100;
+    public const NAME_MAX = 100;
 
     /** The owner's notes on a server: a few lines. */
     private const NOTES_MAX = 1000;
@@ -68,14 +73,29 @@ final class ServerService
     /** A second inbound for sale on a panel whose client lives in one only (Rebecca's services). */
     public const ONE_INBOUND = 'پنل این سرور هر کاربر را فقط در یک سرویس می‌سازد؛ برای فروش این سرویس، اول علامت «فروش» سرویس دیگر این سرور را بردارید.';
 
-    /** The longest words of an inbound the shop's copy keeps (server_inbounds), as the panel's admin typed them. */
-    private const INBOUND_WORDS = ['tag' => 128, 'remark' => 255];
+    /** Why a server is not deleted while a service's move to it has not landed (%s: the service's client name). */
+    public const MOVING_HERE = 'انتقال سرویس %s به این سرور هنوز تمام نشده است و شاید کلاینت مشتری فقط روی همین سرور باشد. چند دقیقه دیگر دوباره امتحان کنید؛ اگر این سرور دیگر جواب نمی‌دهد، اول سرویس را با «انتقال بدون حذف از سرور قبلی» به سرور دیگری ببرید.';
+
+    /** …nor while a gift that began on it has services to reach, wherever they went since (%s: how many). */
+    public const GIFT_HERE = 'هدیه‌ای که روی این سرور شروع شده هنوز به %s سرویس نرسیده است، حتی اگر آن سرویس‌ها به سرور دیگری رفته باشند. چند دقیقه دیگر دوباره امتحان کنید؛ اگر هدیه را نمی‌خواهید، در «افزودن زمان و حجم» همین صفحه لغوش کنید.';
+
+    /** The longest words of an inbound the shop's copy keeps (server_inbounds), as the panel gives them. */
+    private const INBOUND_WORDS = ['tag' => 128, 'remark' => 255, 'protocol' => 32, 'network' => 32, 'security' => 32];
 
     /** The longest price of a package the copy keeps (`package_price`), as its panel writes it. */
     private const PRICE_WORDS = 64;
 
     /** A server delivering the username and password on a connector, or a recipe, that gives none. */
     public const NO_CREDENTIALS = 'این اتصال نام کاربری و رمز مشتری را نمی‌دهد؛ «تحویل سرویس» را «لینک اشتراک» یا «کانفیگ» انتخاب کنید.';
+
+    /** The longest a «پنل سفارشی»'s probe takes, its every request together. */
+    public const PROBE_SECONDS = 45;
+
+    /** The least a «پنل سفارشی»'s probe is given, however little is left of a server added's time. */
+    private const PROBE_LEAST = 10;
+
+    /** A «پنل سفارشی»'s connection test its probe's time cut short: the time of its requests together ran out. */
+    public const PROBE_TIME_UP = 'زمان بررسی اتصال تمام شد: درخواست‌های بررسی این پنل روی هم بیش از %s ثانیه طول کشید و پنل در این مدت جواب نداد؛ کند بودن پنل یا راه سرور تا پنل را بررسی کنید.';
 
     /** What a probe reports when the connection itself failed: nothing beyond the error (and, as ever, its capabilities). */
     private const NOT_PROBED = ['ok' => false, 'status' => null, 'inbounds' => null, 'serves_subscriptions' => null, 'subscription_probed' => false];
@@ -118,7 +138,11 @@ final class ServerService
         if (!$server->hasAttribute('inbounds_count')) {
             $server = self::withCounts(Server::query())->findOrFail($server->id);
         }
-        $about = $this->providers->find($server->driver)?->describe();
+        $driver = $this->providers->find($server->driver);
+        $about = $driver?->describe();
+        $tried = $driver instanceof SoldOnceTried ? $driver : null;
+        $untried = $tried?->soldUntriedSince($server);
+        $unsellable = $this->readiness->verdict($server);
         // Kept on one line (ProviderErrorPresenter::join()), shown on two: the diagnosis, and the panel's or cURL's words.
         $lastError = $server->last_error === null ? null : ProviderErrorPresenter::split($server->last_error);
 
@@ -141,8 +165,13 @@ final class ServerService
             // What its customers get for a service, and what its panel can do (its own, for a connector shaped per server).
             'delivery' => $server->delivery()->value,
             'capabilities' => $this->providers->capabilities($server)->traits(),
-            'unsellable_reason' => $this->readiness->problem($server),
-            'panel_balance' => self::panelBalance($server),
+            'unsellable_reason' => $unsellable[1] ?? null,
+            'unsellable_code' => ($unsellable[0] ?? null)?->value,
+            // «پنل سفارشی» (SoldOnceTried): whether a pass of a full test run of what it holds sells it, or else its owner's
+            // choice to sell it without one (when it was made).
+            'recipe_passed' => $tried?->passed($server) ?? false,
+            'sold_untried' => $untried === null ? null : ['at' => $untried],
+            'panel_balance' => PanelBalances::of($server),
             'counts' => [
                 'inbounds' => (int) $server->getAttribute('inbounds_count'),
                 'selectable_inbounds' => (int) $server->getAttribute('selectable_inbounds_count'),
@@ -168,16 +197,16 @@ final class ServerService
 
     /**
      * Check the whole form of the connector it names — every refusal at once — and store the server, last in the owner's
-     * order. It cannot be sold until its first check().
+     * order. It cannot be sold until its first check(). `$by`: who adds it (the name decisions are recorded under).
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
      */
-    public function create(array $input): Server
+    public function create(array $input, ?string $by = null): Server
     {
         $driver = $this->driverOf($input, null);
         $form = self::form($driver->describe()->form);
-        $columns = $this->delivered($driver, self::beside($driver, $input, self::columns($form, $form->check($input, static fn(): mixed => null)), null));
+        $columns = $this->beside($driver, $input, $this->delivered($driver, self::columns($form, $form->check($input, static fn(): mixed => null))), null, $by);
 
         return Server::query()->create($columns + ['driver' => $driver->key(), 'sort' => Sorting::next(Server::class)]);
     }
@@ -185,25 +214,34 @@ final class ServerService
     /**
      * Same check as create(), on the server's own connector (another one is refused); a blank secret keeps the stored one
      * while the address stays on its host. What the shop keeps of the panel beside the form — its credit on a package
-     * panel (PanelBalances), which decides whether it sells — stays until the sync reads it again.
+     * panel (PanelBalances), which decides whether it sells — stays until the sync reads it again. Saved on the server as
+     * its form was opened (OpenedRow), asked before a custom panel's checks too: they take a while.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
      */
-    public function update(Server $server, array $input): Server
+    public function update(Server $server, array $input, ?string $by = null): Server
     {
+        OpenedRow::ask($server, $input);
         $driver = $this->driverOf($input, $server);
         $form = self::form($driver->describe()->form);
-        $columns = $this->delivered($driver, self::beside($driver, $input, self::columns($form, $form->check($input, self::kept($server))), $server));
-        $columns['meta'] = (is_array($columns['meta'] ?? null) ? $columns['meta'] : []) + array_intersect_key($server->meta ?? [], [PanelBalances::META => true]);
-        $server->fill($columns)->save();
+        $columns = $this->beside($driver, $input, $this->delivered($driver, self::columns($form, $form->check($input, self::kept($server)))), $server, $by);
+        // What the form did not read stays: the panel's balance, and «کانفیگ‌های داخل لینک» while another delivery hides it
+        // (switched off, it is still off when the server hands the link again) — as the row has them now, under its lock:
+        // the sync may have kept a balance (PanelBalances) since the server was loaded, a custom panel's checks ago.
+        OpenedRow::save($server, $input, static function () use ($server, $columns): void {
+            $columns['meta'] = self::metaOf($columns) + array_intersect_key($server->meta ?? [], [PanelBalances::META => true, 'link_configs' => true]);
+            $server->fill($columns)->save();
+        });
 
         return $server;
     }
 
     /**
      * Delete the server; refused while a move of services from or to it is open (queued, running or paused: it would
-     * go with it), or while any bot's services are on it (move or delete them first, or switch the server off instead).
+     * go with it), or while any bot's services are on it (move or delete them first, or switch the server off instead) —
+     * or something of a service that is elsewhere would go with it: its new client here, its move not landed yet
+     * (ProvisioningService::movingOnto()), or its share of a gift that began here (GrantShare).
      * Its grant parts and the moves of services from or to it go with it here: MySQL allows no cascading foreign key on a
      * column a generated column is computed from (grant_parts.running_server_id, server_migrations.open_source_id).
      *
@@ -221,12 +259,23 @@ final class ServerService
         $services = $server->subscriptions()->count();
         if ($services > 0) {
             throw new ServerInUseException(sprintf(
-                '%s اشتراک روی این سرور است؛ اول آن‌ها را به سرور دیگری منتقل یا حذف کنید، یا به‌جای حذف، سرور را غیرفعال کنید.',
+                '%s اشتراک روی این سرور است؛ اول آن‌ها را به سرور دیگری منتقل یا حذف کنید، یا به جای حذف، سرور را غیرفعال کنید.',
                 Persian::number($services),
             ));
         }
 
         $server->getConnection()->transaction(static function () use ($server): void {
+            // Locked first: a move about to make its client here, or a gift about to begin, waits, then finds no server — the
+            // move before its panel is asked.
+            Server::query()->whereKey($server->id)->lockForUpdate()->value('id');
+            $moving = ProvisioningService::movingOnto($server);
+            if ($moving !== null) {
+                throw new ServerInUseException(sprintf(self::MOVING_HERE, Words::isolated($moving->remote_name)));
+            }
+            $due = GrantShare::query()->whereNull('reached_at')->whereIn('grant_part_id', GrantPart::running()->where('server_id', $server->id)->select('id'))->count();
+            if ($due > 0) {
+                throw new ServerInUseException(sprintf(self::GIFT_HERE, Persian::number($due)));
+            }
             GrantPart::query()->where('server_id', $server->id)->delete();
             // Its moves' history, either way (no cascade: open_source_id); the clients they left on another panel stay
             // listed there, those on its own go with it.
@@ -261,25 +310,38 @@ final class ServerService
      * before anything is saved. Once the connection is good each further question is asked on its own, so one flaky
      * endpoint loses only its answer: `status` null (or a panel without host statistics), `inbounds` null when they could
      * not be listed, `serves_subscriptions` null (`subscription_probed` false) when that could not be asked. With it,
-     * what the server's panel can do (capabilitiesOf()), whatever the connection did.
+     * what the server's panel can do (capabilitiesOf()), whatever the connection did. The probe of a panel whose requests
+     * can share one time (EndsInTime: «پنل سفارشی») ends within `$seconds` (PROBE_SECONDS at most), its every request
+     * together (a package panel's catalogue pages among them): a server added waits on it, after what its save asked of the
+     * panel — a connection test its time cut short says so (PROBE_TIME_UP), not the panel's own timeout to raise.
      *
      * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
      */
-    public function probe(Server $server): array
+    public function probe(Server $server, int $seconds = self::PROBE_SECONDS): array
     {
         $provider = $this->providers->forServer($server);
+        $timed = $provider instanceof EndsInTime ? $provider : null;
+        $seconds = max(self::PROBE_LEAST, min(self::PROBE_SECONDS, $seconds));
+        $timed?->within($seconds);
 
         try {
-            $provider->testConnection();
-        } catch (ProviderException $e) {
-            ['message' => $message, 'detail' => $detail] = ProviderErrorPresenter::explain($e);
+            try {
+                $provider->testConnection();
+            } catch (ProviderException $e) {
+                ['message' => $message, 'detail' => $detail] = $timed?->ranOutOfTime($e) === true
+                    ? ['message' => sprintf(self::PROBE_TIME_UP, Persian::digits((string) $seconds)), 'detail' => '']
+                    : ProviderErrorPresenter::explain($e);
 
-            return ['error' => $message, 'error_detail' => $detail !== '' ? $detail : null] + self::NOT_PROBED + ['capabilities' => $this->capabilitiesOf($server, null)];
+                return ['error' => $message, 'error_detail' => $detail !== '' ? $detail : null] + self::NOT_PROBED + ['capabilities' => $this->capabilitiesOf($server, null)];
+            }
+
+            $status = $this->ask($server, 'status', static fn(): array => self::presentStatus($provider->status()));
+            $inbounds = $this->ask($server, 'inbounds', static fn(): array => array_map(self::presentInbound(...), $provider->listInbounds()));
+            $servesSubscriptions = $this->ask($server, 'subscription server', static fn(): bool => $provider->servesSubscriptions());
+        } finally {
+            // The client stays kept for the server (ProviderRegistry): its later requests have their own time again.
+            $timed?->within(null);
         }
-
-        $status = $this->ask($server, 'status', static fn(): array => self::presentStatus($provider->status()));
-        $inbounds = $this->ask($server, 'inbounds', static fn(): array => array_map(self::presentInbound(...), $provider->listInbounds()));
-        $servesSubscriptions = $this->ask($server, 'subscription server', static fn(): bool => $provider->servesSubscriptions());
 
         return [
             'ok' => true,
@@ -334,19 +396,21 @@ final class ServerService
     /**
      * Probe a stored server and keep what it found: how the contact went, whether the panel serves subscription links
      * (which decides whether it can be sold; a probe that could not ask leaves the last answer), and its inbounds — only
-     * when they were listed, so a failed listing changes nothing.
+     * when they were listed, so a failed listing changes nothing. `$seconds`: what is left of the time a server added is
+     * given (a «پنل سفارشی»'s probe is cut to it: probe()).
      *
      * @return array{ok: bool, error: string|null, error_detail: string|null, status: array<string, mixed>|null, inbounds: list<array<string, mixed>>|null, serves_subscriptions: bool|null, subscription_probed: bool, capabilities: array{inbounds: bool, link_rotation: bool, configs: bool, no_links?: string, packages?: true, add_days?: true, credentials?: true}}
      * @throws ValidationException on `driver`: this installation lacks its connector
      */
-    public function check(Server $server): array
+    public function check(Server $server, int $seconds = self::PROBE_SECONDS): array
     {
         $this->connectorOf($server);
-        $probe = $this->probe($server);
+        $probe = $this->probe($server, $seconds);
 
         $this->health->record($server, $probe['error'] === null ? null : ProviderErrorPresenter::join($probe['error'], (string) $probe['error_detail']));
         if ($probe['serves_subscriptions'] !== null) {
-            $server->forceFill(['serves_subscriptions' => $probe['serves_subscriptions']])->save();
+            // What the panel said, no save of the server's form (OpenedRow).
+            Server::withoutTimestamps(static fn() => $server->forceFill(['serves_subscriptions' => $probe['serves_subscriptions']])->save());
         }
         if ($probe['inbounds'] !== null) {
             $this->storeInbounds($server, $probe['inbounds']);
@@ -422,17 +486,18 @@ final class ServerService
                 hint: 'اختیاری: ربات ایموجی اول نام را به شکل پرمیوم نشان می‌دهد؛ روی دکمه لوکیشن به شکل آیکون. جاهای دیگر همان ایموجی معمولی دیده می‌شود.',
             )),
             ...$connection->fields,
-            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, array_map(static fn(Delivery $delivery): string => $delivery->value, Delivery::cases()), 'تحویل سرویس یکی از گزینه‌ها است.', required: false, spec: new FieldSpec(
+            new Choice('delivery', self::META . 'delivery', Delivery::Subscription->value, array_keys(Delivery::options()), 'یکی از گزینه‌های «تحویل سرویس» را انتخاب کنید.', required: false, spec: new FieldSpec(
                 'تحویل سرویس',
                 hint: 'مشتری بعد از خرید چه می‌گیرد: لینک اشتراک (همه کانفیگ‌ها در یک لینک که با تغییرات پنل به‌روز می‌شود)، کانفیگ‌ها (هر کانفیگ جدا، همان‌طور که پنل می‌دهد)، هر دو، یا نام کاربری و رمز ورود (برای پنلی که آن‌ها را می‌دهد؛ تنها یا کنار لینک اشتراک).',
                 advanced: true,
-                options: [
-                    Delivery::Subscription->value => Delivery::Subscription->label(),
-                    Delivery::Configs->value => Delivery::Configs->label(),
-                    Delivery::Both->value => Delivery::Both->label(),
-                    Delivery::Credentials->value => Delivery::Credentials->label(),
-                    Delivery::SubscriptionCredentials->value => Delivery::SubscriptionCredentials->label(),
-                ],
+                options: Delivery::options(),
+            )),
+            // Added after servers were saved without it: left out, a form keeps what the server holds (on for a new one).
+            new Toggle('link_configs', self::META . 'link_configs', true, required: false, spec: new FieldSpec(
+                'کانفیگ‌های داخل لینک',
+                hint: 'مشتری کانفیگ‌های داخل لینک اشتراک را هم یکی‌یکی می‌بیند و لینک و کد QR هر کدام را جدا می‌گیرد. فقط برای پنلی که کانفیگ‌ها را می‌دهد.',
+                advanced: true,
+                when: ['delivery' => [Delivery::Subscription->value, Delivery::SubscriptionCredentials->value]],
             )),
             new Capacity('capacity', 'capacity', spec: new FieldSpec('ظرفیت', hint: 'حداکثر اشتراک فعال روی این سرور؛ خالی = نامحدود.', placeholder: '200', advanced: true)),
             new Text('notes', 'notes', '', label: 'یادداشت', max: self::NOTES_MAX, type: FieldType::Textarea, spec: new FieldSpec('یادداشت', placeholder: 'مثلا محل دیتاسنتر، تاریخ تمدید، …', advanced: true)),
@@ -481,20 +546,34 @@ final class ServerService
     }
 
     /**
-     * `$columns` with what a connector keeps beside its form's fields (KeepsBesideItsForm: «پنل سفارشی»'s pass) added to
-     * their `meta`; for any other connector, as they are.
+     * The `meta` among columns()' answer.
+     *
+     * @param array<string, mixed> $columns
+     * @return array<string, mixed>
+     */
+    private static function metaOf(array $columns): array
+    {
+        return is_array($columns['meta'] ?? null) ? $columns['meta'] : [];
+    }
+
+    /**
+     * `$columns` with what a connector keeps beside its form's fields (KeepsBesideItsForm: «پنل سفارشی»'s pass, or the
+     * choice to sell without one) added to their `meta`; for any other connector, as they are. Asked once the form is
+     * checked whole, so what it asks the panel — through the provider of the server the form describes — is never asked
+     * for a form refused.
      *
      * @param array<string, mixed> $input
      * @param array<string, mixed> $columns columns()'
      * @return array<string, mixed>
      * @throws ValidationException
      */
-    private static function beside(PanelDriver $driver, array $input, array $columns, ?Server $saved): array
+    private function beside(PanelDriver $driver, array $input, array $columns, ?Server $saved, ?string $by): array
     {
         if (!$driver instanceof KeepsBesideItsForm) {
             return $columns;
         }
-        $columns['meta'] = $driver->besideForm($input, $columns, $saved) + (is_array($columns['meta'] ?? null) ? $columns['meta'] : []);
+        $reach = fn(Server $draft): ProviderInterface => $this->providers->forServer($draft);
+        $columns['meta'] = $driver->besideForm($input, $columns, $saved, $reach, $by) + self::metaOf($columns);
         $serves = $driver->servesSubscriptionsBy($columns);
         if ($serves !== null) {
             $columns['serves_subscriptions'] = $serves;
@@ -514,7 +593,7 @@ final class ServerService
      */
     private function delivered(PanelDriver $driver, array $columns): array
     {
-        $delivery = Delivery::of(is_array($columns['meta'] ?? null) ? $columns['meta']['delivery'] ?? null : null);
+        $delivery = Delivery::of(self::metaOf($columns)['delivery'] ?? null);
         if ($delivery->credentials() && !$this->providers->capabilities(new Server($columns + ['driver' => $driver->key()]))->credentials) {
             throw ValidationException::on('delivery', self::NO_CREDENTIALS);
         }
@@ -590,7 +669,7 @@ final class ServerService
         $now = now();
         foreach ($inbounds as $inbound) {
             foreach (self::INBOUND_WORDS as $column => $max) {
-                $inbound[$column] = Words::fit((string) $inbound[$column], $max);
+                $inbound[$column] = $inbound[$column] === null ? null : Words::fit((string) $inbound[$column], $max);
             }
             $package = is_array($inbound['package'] ?? null) ? $inbound['package'] : [];
             ServerInbound::query()->updateOrCreate(
@@ -672,26 +751,6 @@ final class ServerService
             clientCount: $row->client_count,
             package: $row->packageTerms(),
         );
-    }
-
-    /**
-     * The shop's credit on a package panel as the sync last read it (`meta.panel_balance`, PanelBalances): what is left in
-     * the panel's own words, and whether an unpaid invoice blocks the account; null for none kept.
-     *
-     * @return array{available: string|null, blocked: bool, read_at: string}|null
-     */
-    private static function panelBalance(Server $server): ?array
-    {
-        $kept = is_array($server->meta[PanelBalances::META] ?? null) ? $server->meta[PanelBalances::META] : null;
-        if ($kept === null || !is_string($kept['read_at'] ?? null)) {
-            return null;
-        }
-
-        return [
-            'available' => is_string($kept['available'] ?? null) ? $kept['available'] : null,
-            'blocked' => ($kept['blocked'] ?? false) === true,
-            'read_at' => Carbon::parse($kept['read_at'])->toIso8601String(),
-        ];
     }
 
     /** @return array<string, mixed> */

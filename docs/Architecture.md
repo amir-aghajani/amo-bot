@@ -49,7 +49,10 @@ Then `Application::http()` builds the Slim app (`Core\Http\HttpKernel`) and `App
 
 The global middleware, outermost first: the request id, security headers, CORS (the websites' API only), the output
 guard (stray output never reaches an answer), the error handler, routing, and the JSON body reader (1 MiB at most,
-read before it is decoded).
+read before it is decoded — or what a route's `JsonBodyMiddleware::MOST_ARGUMENT` argument takes, when more: 3 MiB for
+`POST /api/admin/servers/custom/detect`, whose JSON carries a panel's API description; such a body is held to its size
+there and decoded only by the route's own `LargeJsonBodyMiddleware`, once its group's session, CSRF header and sign-in
+let the request in).
 
 Everything else a request needs is its **route group's middleware**, in `routes/api.php`, `routes/web.php` and
 `routes/webhooks.php`. No middleware matches paths, so the router decides what a request is and an address spelled
@@ -89,14 +92,18 @@ Around that:
   script either);
 - the app takes secrets out of every line it writes to its log and of every failure's details (`Core\Logging\Redact`):
   bot tokens, the secret part of the machine addresses (the webhooks, the cron, the payment callbacks), a login written
-  into an address (a proxy's) and a key in an address's query. PHP's own warnings and fatal errors, which PHP itself
-  writes to `storage/logs/php-errors.log`, are not cleaned;
+  into an address (a proxy's) and a key in an address's query. `bin/console` prints a failure through the same
+  (`Console\Console`), and a log line names a customer's email masked (`Support\Email::masked()`). PHP's own warnings
+  and fatal errors, which PHP itself writes to `storage/logs/php-errors.log`, are not cleaned
+  ([Conventions](Conventions.md#secrets));
 - an online gateway's callback is never believed — it only makes the shop ask the gateway itself
   (`Payments\Services\OnlinePayments`) —, a gateway's webhook is believed only when a method's secret signs it, and a
   forwarded bank SMS only with the shop's key;
 - every sign-in is throttled, and the throttle fails closed;
 - the panels' session cookie goes only under the app's own path (`Session::cookiePath()`: `/shop` for a shop in that
-  folder), so another app in a folder beside it is never sent it;
+  folder), so another app in a folder beside it is never sent it; its file is locked only until who is signed in is known
+  (`Auth\PanelAuthMiddleware`), so a change that waits on a VPN panel or a gateway holds up no other request of the
+  browser — a route that writes the session names `PanelAuthMiddleware::HOLDS_SESSION`;
 - a fresh upload's installer needs a key from the host's files;
 - uploaded pictures are judged by their bytes and written again;
 - every file the app writes is owner-only where PHP runs as the account that owns the app (`Core\Support\Files`).
@@ -108,8 +115,8 @@ side.
 
 Domain code lives in `app/Modules/<Module>/` (models, services, controllers, enums, tasks). `app/Core` (HTTP,
 database, drivers and forms, mail, captcha, scheduling, security, sessions, logging, configuration, files) and
-`app/Support` (input, money, time, Persian, traffic) name no module. What Core needs from a module is an interface the
-module implements: `Core\Scheduling\Shops` is the Bots module's `BotShops`.
+`app/Support` (input, money, prices as a customer reads them, time, Persian, traffic) name no module. What Core needs
+from a module is an interface the module implements: `Core\Scheduling\Shops` is the Bots module's `BotShops`.
 
 | Module | What it is |
 |---|---|
@@ -117,7 +124,9 @@ module implements: `Core\Scheduling\Shops` is the Bots module's `BotShops`.
 | Catalog | Plans, categories, and which servers can sell a plan today |
 | Subscriptions | A customer's service on a panel: provisioning, sync, renewal, moves, grants, extras, reminders |
 | Orders, Payments | The order's lifecycle; payment methods, the checkout the bot and the website share, the settlement |
-| Discounts, Rewards | Codes, sales, loyalty tiers; cashback, gift codes, the lucky wheel, the nightly draw |
+| Rates | «نرخ ارز»: the currencies, the rate sources (`rates.drivers`), the rates read and kept, the task that reads them, and what turns a price in a currency into Toman ([Internals: exchange rates](Internals-Rates.md)) |
+| Metering | «پرداخت به ازای مصرف»: the usage of such services turned into wallet lines, their switching off and on, their monthly orders, its two tasks ([Internals: commerce](Internals-Commerce.md#pay-as-you-go)) |
+| Discounts, Rewards | Codes, sales, loyalty tiers; the gifts that come with a plan, cashback, gift codes, the lucky wheel, the nightly draw |
 | Users, Referrals | Customers, wallets, groups and pictures; invite links and commissions |
 | Agency, Bots | Agents, their levels and traffic; the bots, and whose shop the code works in |
 | Telegram | The bots: update dispatch, handlers, gates, texts, keyboards, broadcasts, the report group, the shop's management in the private chat |
@@ -152,7 +161,8 @@ installation as a whole.
 - Everything per shop follows: `BotApi` speaks as the current bot, `Settings` reads its rows, a notification runs in
   its recipient's shop, a report goes to the group of the bot it is about.
 - The owner's panel keeps the shop it shows in its address (`/admin/s/<id>/…`) and names it on every request in the
-  `X-Shop` header (`Auth\NamedShop`) — never in the session, which every tab of a browser shares.
+  `X-Shop` header (`Auth\NamedShop`) — never in the session, which every tab of a browser shares. An agent's panel
+  names the shop its session was opened in, so a tab left open under another agent's session is refused.
 
 ## Principals and actors
 
@@ -169,8 +179,8 @@ the request's log lines, and an admin acting as themselves is refused decisions 
 (`ActorRefusedException`). Anywhere else the name is read through `Auth\Services\Reviewers`: the owner themselves
 reads it as kept (`Principal::isTheOwner()`), everyone else — an agent, a website's admins, a bot admin working with the
 owner's seat, a report group (`ShopReports::bySupport()`, «🎧 توسط پشتیبانی») — reads the owner's login as «پشتیبانی».
-Where a screen shows who wrote something (a ticket's answer),
-`Reviewers::names()` reads a shop admin's first and last name beside it — every name a screen needs in one query.
+Where a screen shows who wrote something (a ticket's answer), `Reviewers::names()` reads a shop admin's first and last
+name beside it — every name a screen needs in one query.
 
 ## The bots at work
 
@@ -205,9 +215,19 @@ list's minutes and `at` the defaults — and the defaults while the database can
 minute by `bin/console schedule:run` from a cron, by the `/cron/{token}` address for a host whose cron can only call a
 URL, or by `bot:poll` (in a process of its own, so the polls go on). One run at a time (a file lock); a task's time is
 written before it runs, so one that kills the process does not run again every minute. A shop's task runs once in
-every shop; the servers' tasks run once across all of them. A run's 45 seconds are shared over its turns
+every shop; the servers' tasks run once across all of them — `MeterUsageTask` last of a run, with at least 10 seconds of its
+own ([the meter](Internals-Commerce.md#pay-as-you-go)). A run's 45 seconds are shared over its turns
 (`Core\Scheduling\Budget`), and a task working through a queue stops at its share, so a run does not grow with the
 number of agents. [Running in production](Running-In-Production.md#the-task-schedule) lists the tasks.
+
+**One long work on the whole shop at a time** (`Core\Scheduling\ShopWorks`): an update's install or rollback, a backup's
+restore and an import's request (its data kept, a step of reading or writing) each hold the shop (`take()`) while they
+work, by a lock file of their own (`ShopWork`), taken only while no other's is held — so the one refused says which one
+runs (`ShopBusyException`, a 503; the updater and the backups word it as their own refusals). An install and a restore
+hold the scheduler's lock too, after waiting up to a minute for its run to end; an import's steps, a second apart for as
+long as it takes, run beside the tasks. Between two steps nothing is held: an install or a restore may then go, and the
+import goes on from there, or says why it cannot. On a disk that keeps no locks a restore goes ahead, a warning in the
+log, its token alone letting one in; an update and an import need locks of their own and do not start there.
 
 ## The change feed
 
@@ -215,8 +235,9 @@ The panels follow the shop without a reload. `Core\Database\ChangeFeed` reads ev
 connection's own events — whoever made it: a panel request, the bot, a task — and bumps a version number per area
 (`change_versions`, `ChangeFeed::AREAS` maps each table to its area). A panel polls `GET /api/{panel}/changes` (the
 website's admins `…/admin/changes`) every few seconds and refetches what the moved areas show. No service has to
-report its writes; a write a screen need not follow (a customer's last-seen time) is made inside
-`ChangeFeed::quietly()`.
+report its writes — but `config.php`'s, which no table keeps, is told by the request that saves it
+(`configWritten()`, the `settings` area) —; a write a screen need not follow (a customer's last-seen time, the poller's
+heartbeat) is made inside `ChangeFeed::quietly()`.
 
 Each write counts twice: for the installation, and for the shop it was made in (`Core\Scheduling\Shops::current()`).
 
@@ -240,10 +261,12 @@ The Backups module saves the database to a file and puts it back (the owner's si
 of a **scope** (`BackupScope::for()`): the whole installation for the owner in the main shop, one shop in any other
 panel. `BackupTables` says whose each table of `schema.php` is, one of four kinds: a shop's own (`SHOP`, found by its
 `bot_id`), a shop's by its parent (`CHILDREN`: a plan's servers, a ticket's messages), the owner's (`OWNER`: the bots,
-the servers, the agency, grants, moves, the agents' traffic — in the whole installation's backup alone), and what is
-true only now (`TRANSIENT`: sessions, sign-in challenges, chat states, the report queue, request keys, the bots' update
-dedupe, the change feed — never in a backup). **A new table joins one of them**: `BackupTablesTest` fails until it does,
-and holds a shop's own to a `bot_id` and a child to a parent that reaches one.
+the servers, the agency, grants, moves, the agents' traffic, imports, the exchange rates — in the whole installation's
+backup alone), and what is
+true only now (`TRANSIENT`: sessions, sign-in challenges, chat states, the report queue, request keys, the gifts on their
+way to a panel, the bots' update dedupe, the change feed, an import's staged rows, the rates' history — never in a
+backup). **A new table joins one of them**: `BackupTablesTest` fails until it does, and holds a shop's own to a `bot_id`
+and a child to a parent that reaches one.
 
 - **The file** (`BackupWriter`) is gzip of JSON lines: a header (the format and its version, the app's version, the
   scope and its shop, when), each table as a line of its name and columns followed by its rows as arrays, the rows each
@@ -257,20 +280,31 @@ and holds a shop's own to a `bot_id` and a child to a parent that reaches one.
   signs a file its restore takes, so nobody writes rows of another shop's, or of the owner's, into one —, the row
   counts, a version no newer than the code's, only the tables its scope holds and, a shop's, only that shop's rows
   (`ShopRows`: each own row under its `bot_id`, each child under a parent row read before it).
-- **Restoring** (`Restorer`) is one transaction with the foreign keys out of the way (`ForeignKeys::without()`): the
-  scope's rows deleted in the reverse of the schema's order and inserted in its order, a batch at a time, in the columns
-  the table has now (a dropped column left out, an added one at its default). It also empties the transient tables but
+- **Restoring** (`Restorer`), one at a time in the whole installation ([above](#background-work)), is one transaction
+  with the foreign keys out of the way (`ForeignKeys::without()`): the scope's rows deleted in the reverse of the
+  schema's order and inserted in its order, a batch at a time, in the columns the table has now (a dropped column left
+  out, an added one at its default). It also empties the transient tables but
   `KEPT_ON_RESTORE` (the change feed's counters, the update dedupe) — every row for the whole installation, the shop's
   own (by `bot_id`) for a shop: its customers sign in again on its website and mini app. The panels' sign-ins are files,
-  never in the database: no restore signs anyone out of a panel. A shop's keeps the owner's part: `OWNERS_COLUMNS` read
-  first and written back (a plan's `hidden_by_owner`), `OWNERS_REFERENCES` pointed again at the rows the file brought
-  back, or at none; `SHOP_REFERENCES` say what becomes of a shop's row naming an owner's row gone since — `drop` it,
-  `null` the column, or `refuse` the file (`analyse()`, whose `BackupAnalysis` words the warnings shown before the
-  restore). The owner's part is repaired by a few statements over sets of rows, so a shop of any size restores. A
-  shop's restore also puts back the owner's own values where the file holds them empty or «پشتیبانی». A file of an
-  older version then goes through `Core\Database\Upgrades` from its version, after the restore's commit (not one with
-  it); one older than `BackupTables::OLDEST_RESTORABLE` is refused — an upgrade that moves data from one column to
-  another raises it, since the restore cuts rows to today's columns before the upgrades run.
+  never in the database: no restore signs anyone out of a panel.
+- **What a shop's restore keeps of the owner's**: `OWNERS_COLUMNS` are read first and written back (a plan's
+  `hidden_by_owner`), as are the owner's own values where the file holds them empty or «پشتیبانی»; `OWNERS_REFERENCES`
+  are pointed again at the rows the file brought back, or at none; `SHOP_REFERENCES` say what becomes of a shop's row
+  naming an owner's row gone since — `drop` it, `null` the column, or `refuse` the file (`analyse()`, whose
+  `BackupAnalysis` words the warnings shown before the restore). It is done by a few statements over sets of rows, so a
+  shop of any size restores.
+- **Services the wallet pays**: `ShopMeters` reads the shop's, locked, before its rows go. One the file brings back keeps
+  the place it has now (server, client, link, last reading), and its counter goes to what the agent's traffic — the
+  owner's, kept — gave up to, so no byte is drawn twice; what was drawn since of the bytes open at the backup is written
+  on a charge of no money. One it does not bring back is written to `migration_leftovers`, so its client is removed, and
+  its open bytes are drawn in one line (`AgentTraffic`, which `Agency\Services\TrafficPool` implements); a row of the
+  file whose client waits there, or is another service's now, comes back `deleted`. `Backups::restore()` refuses to
+  remove more of them than `inspect()` said. Either restore starts `meter_off_at` again from now.
+- **A file of an older version** goes through `Core\Database\Upgrades` from its version, after the restore's commit (not
+  one with it); one older than `BackupTables::OLDEST_RESTORABLE` is refused — an upgrade that moves data from one column
+  to another raises it, since the restore cuts rows to today's columns before the upgrades run. What such a file does
+  not hold stays as it is now where it can (made before 0.13.0, the gift offers: `Restorer::beforeGifts()`), and the
+  warnings say so first.
 - **The service** (`Backups`) keeps its files in `storage/backups/`: `made/` for a download (an hour), `uploads/` for a
   checked file waiting under a random token beside its description (30 minutes), `kept/<scope>/` for the states written
   just before a restore (the last `KEEP`, 3, pruned only once the restore succeeded). `SendBackupsTask` (`send_backups`,
@@ -374,25 +408,31 @@ container entry so the test suite points it at a folder of its own:
 | The installation lock and the database's version | `storage/installed.lock` (`installation.lock`) |
 | The installer's and the recovery's one-time keys | `storage/install-key.txt`, `storage/recovery-key.txt` |
 | The scheduler's state and lock; the poller's lock | `storage/cache/schedule.json` and `schedule.json.lock`, `storage/cache/bot-poll.lock` |
+| The locks that let one install, restore or import work at a time | `storage/cache/works/` (`shop.works`) |
 | Throttle counts, and the channel memberships confirmed a moment ago (`ChannelMembership`) | `storage/cache/throttle/` (`throttle.path`) |
 | The locks that let one process at a time ask a gateway about an online payment: 32 lock files, a payment's picked by its id | `storage/cache/payment-turns/` (`payments.turns`) |
 | The locks that let a chat's updates to the shop's management («⚙️ مدیریت») take turns: a lock file a chat | `storage/cache/bot-admin-turns/` (`bot_admin.turns`) |
+| The locks that let a chat's messages in a support ticket take turns: 32 lock files, a chat's picked by its id | `storage/cache/ticket-turns/` (`tickets.turns`) |
+| The lock that lets one reading of the exchange rates, or one save or acceptance of the owner's, run at a time | `storage/cache/rates.lock` (`rates.lock`) |
 | Short-lived copies of pictures Telegram keeps | `storage/cache/files/` (`files.cache`) |
 | The OpenID providers' keys; the router's table | `storage/cache/jwks/`, `storage/cache/routes/` |
 | Uploaded receipts, tickets' pictures, QR backgrounds, the mini apps' logos, the tutorials' media | `storage/uploads/{receipts,tickets,qr,logos,tutorials}` (`receipts.path`, `tickets.path`, `qr.backgrounds`, `miniapp.logos`, `tutorials.path`) |
 | Sessions, logs | `storage/sessions/`, `storage/logs/` |
 | The updater's work and the maintenance flag | `storage/updates/`, `storage/updating.flag` |
+| What the payment gateways sent while an update held the shop, encrypted; how long it did | `storage/held-requests/` (`held.requests`), `storage/held-time.json` (`held.time`) |
 | Backups made for a download, uploaded to restore, kept from before a restore | `storage/backups/{made,uploads,kept}` |
 | An import's uploaded file and the dump unpacked of it; its step's lock, and the one a new import begins under | `storage/imports/<id>/`, `storage/imports/<id>.lock`, `storage/imports/begin.lock` (`imports.path`) |
 | The tokens Marzban panels signed the shop in with, the API keys or tokens Guard panels gave it, the tokens or session cookies «پنل سفارشی» panels' sign-ins gave it, and the user paths Hiddify panels told it, kept across requests | `storage/cache/panel-tokens/` (`panel.tokens`) |
 
 Writes are atomic (a temporary file renamed over the real one) or done under a file lock (`Core\Support\Files`,
-`FileLock`), so a reader never sees half a file. `storage/` is refused to the web by its `.htaccess`.
+`FileLock`), so a reader never sees half a file. A folder is listed with `Files::in()`, never `glob()`, which finds
+nothing in a shop installed under a path holding `[ ]`. `storage/` is refused to the web by its `.htaccess`.
 
 ## Drivers
 
-What the shop does through someone else — a VPN panel, a payment gateway, the database, email, a captcha, the other bot
-an import reads — is a driver of a family on one small kernel (`Core\Drivers`, `Core\Forms`). A driver describes its own form, and the panels draw
-it from that description alone. See [Drivers](Drivers.md). Where a bank's deposits come from
+What the shop does through someone else — a VPN panel, a payment gateway, a source of exchange rates, the database,
+email, SMS, a captcha, the other bot an import reads — is a driver of a family on one small kernel (`Core\Drivers`,
+`Core\Forms`). A driver describes its own form, and the panels draw it from that description alone. See
+[Drivers](Drivers.md). Where a bank's deposits come from
 («تایید خودکار واریز») stands beside the kernel, with no form: each is a `Payments\Deposits\Contracts\DepositSource` that
 reads its sender's body — ForApp's forwarded SMS, Rikhtam's word —, listed in `Payments\Deposits\DepositSources`.

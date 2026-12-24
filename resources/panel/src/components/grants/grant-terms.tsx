@@ -64,7 +64,7 @@ export function GrantTermsFields({
           ? choose
           : total > 0
             ? `${active > total ? `از ${formatNumber(active)} سرویس فعال${place}، به ${formatNumber(total)} سرویس` : `به ${formatNumber(total)} سرویس${place}`} اضافه می‌شود؛ ${untouched}`
-            : `فعلا سرویسی${place} نیست که این به آن اضافه شود؛ ${untouched}${known.unstarted > 0 ? ' سرویس‌های در انتظار اولین اتصال را پایین‌تر می‌شود شامل کرد.' : ''}`}
+            : `فعلا سرویسی${place} نیست که چیزی به آن اضافه شود؛ ${untouched}${known.unstarted > 0 ? ' می‌توانید پایین‌تر سرویس‌های در انتظار اولین اتصال را هم انتخاب کنید.' : ''}`}
       </p>
       <GrantAmountFields values={values} change={change} error={error} days={{ hint: 'به تاریخ پایان هر سرویس اضافه می‌شود.' }} traffic={traffic} />
       <Field id={`${id}-reason`} label="دلیل" optional error={error('reason')} hint="در پیامی که مشتری در تلگرام یا با ایمیل می‌گیرد نشان داده می‌شود.">

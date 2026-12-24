@@ -105,8 +105,7 @@ final class PayPingGateway implements NamingReturn
     /** Its page, and the sum it asks: the payment's, and PayPing's fee when the customer pays it. */
     public function initiate(Payment $payment): PaymentInitiation
     {
-        $fee = $payment->invoice['fee'] ?? null;
-        $fee = is_int($fee) && $fee > 0 ? Money::normalize($fee) : null;
+        $fee = self::sum($payment->invoice['fee'] ?? null);
 
         return $this->page($payment, $fee === null ? null : Money::add($payment->amount, $fee), fee: $fee);
     }
@@ -170,7 +169,7 @@ final class PayPingGateway implements NamingReturn
         [$status, $report] = $this->call('GET', self::REPORT . $code);
         // Its `amount` is in Rial: the report alone names it so, every other answer in Toman.
         $state = $status === 200 ? GatewayHttp::whole($report['paymentStatus'] ?? null) : null;
-        $returned = self::kept($invoice);
+        $returned = self::returned($payment, 'paymentRefId', self::REFERENCE);
         $unread = $state === null ? self::refusal($status === 200 ? "did not say what came of payment code {$code}" : "would not show its report of payment code {$code}", $status, $report, report: true) : null;
 
         return match (true) {
@@ -189,8 +188,8 @@ final class PayPingGateway implements NamingReturn
      * amount asked, with each reference in turn — those returns kept (`$returned`), the latest first, then the report's
      * paid try —, one it refuses giving way to the next. Confirmed now (200) or before (409 of code 110, a 4xx of code
      * 123), the amount and the order id the shop's (confirmed()); being confirmed still (202, 502, code 155) waits with
-     * money in; another amount (137) is held. With no report read, its 121 (no successful payment) is not paid yet, its
-     * 502 no word (PayPing in trouble as likely); and a refusal of every reference is asked again, the log saying why the
+     * money in; another amount (137) is held. With no report read, its 121 (no successful payment), once every
+     * reference was refused, is not paid yet, its 502 no word (PayPing in trouble as likely); and a refusal of every reference is asked again, the log saying why the
      * report was not read too. One the report calls verified that verify plainly refuses is held — the merchant has its
      * money —; one only waiting for the shop's verify is asked again: PayPing gives its money back itself unless it is
      * verified.
@@ -210,10 +209,13 @@ final class PayPingGateway implements NamingReturn
             throw new GatewayUnavailableException(sprintf('PayPing said payment code %s was paid (state %d) but named no reference of a paid try to verify it with, and no return of the customer named one', $code, (int) $state), held: $verified);
         }
 
+        $unpaid = false;
         foreach ($references as $i => $reference) {
             [$status, $answer] = $this->call('POST', self::VERIFY, ['json' => ['paymentRefId' => $reference, 'paymentCode' => $code, 'amount' => $amount]]);
             $error = self::errorCode($answer);
-            if ($status === 200) {
+            // One without a word of PayPing's (nothing, a proxy's page, another site's JSON) is no answer: asked again,
+            // never held for it.
+            if ($status === 200 && self::names($answer)) {
                 return $this->confirmed($payment, $code, $amount, $reference, $answer, $state, $report, now: true);
             }
             if (($status === 409 && $error === self::VERIFIED_BEFORE) || ($status >= 400 && $status < 500 && $error === self::CONFIRMED_BEFORE)) {
@@ -230,13 +232,16 @@ final class PayPingGateway implements NamingReturn
                 // hands its money back.
                 throw new GatewayUnavailableException(self::refusal("would not verify payment code {$code} for payment #{$payment->id}'s amount", $status, $answer), held: true, unverified: $verified ? null : UnverifiedHold::MoneyBack);
             }
-            if ($state === null && $error === self::NOT_PAID && $status >= 400 && $status < 500) {
-                return self::whilePageOpen($payment);
-            }
             // A plain refusal (not PayPing in trouble, nor the token's access): this reference is not verify's — the next one.
+            // «No successful payment» is one of them: a failed try's reference may stand before the paid try's.
             $plain = $error !== null && $status >= 400 && $status < 500 && !in_array($status, [401, 403, 429], true);
+            $unpaid = $unpaid || ($plain && $state === null && $error === self::NOT_PAID);
             if ($plain && $i < count($references) - 1) {
                 continue;
+            }
+            // Each one refused, and of one of them PayPing said there was no successful payment: not paid.
+            if ($plain && $unpaid) {
+                return self::whilePageOpen($payment);
             }
             $refusal = self::refusal("would not verify payment code {$code}" . ($state === null ? " with the reference the customer's return named" : ' it said was paid'), $status, $answer);
 
@@ -245,6 +250,20 @@ final class PayPingGateway implements NamingReturn
         }
 
         throw new \LogicException('No reference was verified.');
+    }
+
+    /**
+     * Whether a verify's answer names a payment as PayPing's does: its sum, its reference, its order id or its code.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private static function names(array $answer): bool
+    {
+        $said = array_change_key_case($answer);
+        $code = $said['code'] ?? null;
+
+        return isset($said['amount']) || isset($said['paymentrefid']) || isset($said['clientrefid'])
+            || (is_string($code) && preg_match(self::CODE, $code) === 1);
     }
 
     /**
@@ -321,27 +340,6 @@ final class PayPingGateway implements NamingReturn
         $id = GatewayHttp::whole($report['refId'] ?? null);
 
         return $id !== null && $id > 0 ? $id : null;
-    }
-
-    /**
-     * The references the payment's returns kept (`invoice.heard`, OnlinePayments::heardReturn()), each once, the
-     * first first.
-     *
-     * @param array<string, mixed> $invoice
-     * @return list<string>
-     */
-    private static function kept(array $invoice): array
-    {
-        $heard = $invoice['heard'] ?? null;
-        $kept = [];
-        foreach (is_array($heard) && array_is_list($heard) ? $heard : [] as $word) {
-            $reference = is_array($word) ? ($word['paymentRefId'] ?? null) : null;
-            if (is_string($reference) && preg_match(self::REFERENCE, $reference) === 1 && !in_array($reference, $kept, true)) {
-                $kept[] = $reference;
-            }
-        }
-
-        return $kept;
     }
 
     /**

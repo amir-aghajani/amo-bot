@@ -46,16 +46,44 @@ final class LocalTime
         return \DateTimeImmutable::createFromInterface($moment)->setTimezone(self::zone());
     }
 
-    /** The zone's offset from UTC now, in seconds (Tehran: 12600). */
-    public static function offset(): int
+    /**
+     * The zone's offsets from UTC in seconds (Tehran: 12600) over `$from` to `$to`, each with the unix second it holds
+     * from: the one at `$from`, then one for every change of the clock on the way (daylight saving).
+     *
+     * @return non-empty-list<array{from: int, offset: int}>
+     */
+    public static function offsets(\DateTimeInterface $from, \DateTimeInterface $to): array
     {
-        return self::zone()->getOffset(new \DateTimeImmutable('now', self::zone()));
+        $offsets = [['from' => $from->getTimestamp(), 'offset' => self::zone()->getOffset($from)]];
+        // PHP's first transition is `$from` itself; a zone written as an offset ("+03:30") has none.
+        foreach (array_slice(self::zone()->getTransitions($from->getTimestamp(), $to->getTimestamp()) ?: [], 1) as $change) {
+            $offsets[] = ['from' => $change['ts'], 'offset' => $change['offset']];
+        }
+
+        return $offsets;
     }
 
-    /** When the day of `$moment` (now when none) began on the shop's clock, in UTC: what a cap of a day counts from. */
-    public static function midnight(?\DateTimeInterface $moment = null): Carbon
+    /**
+     * When the day of `$moment` (now when none) began on the shop's clock, in UTC — or the day `$days` after it, before it
+     * when negative —: what a cap of a day counts from (dayStart()).
+     */
+    public static function midnight(?\DateTimeInterface $moment = null, int $days = 0): Carbon
     {
-        return Carbon::instance(self::of($moment ?? Carbon::now())->setTime(0, 0))->utc();
+        return self::dayStart(self::of($moment ?? Carbon::now())->format('x-m-d'), $days);
+    }
+
+    /**
+     * The first moment, in UTC, of the day `$day` ("Y-m-d" on the shop's clock), or of the one `$days` after it: its first
+     * midnight on a night the clock goes back over it (America/Havana), the moment of the jump where daylight saving
+     * skips midnight (Africa/Cairo). Worked out from the date alone, so a day ends just where the next begins: a time
+     * moved by days, or set to 00:00, keeps the offset it had and may be an hour off.
+     */
+    public static function dayStart(string $day, int $days = 0): Carbon
+    {
+        // x, not Y: the day after 9999-12-31 — the end of a range typed so — reads back only with its sign (+10000-01-01).
+        $date = (new \DateTimeImmutable($day, new \DateTimeZone('UTC')))->modify(sprintf('%+d days', $days))->format('x-m-d');
+
+        return Carbon::instance(new \DateTimeImmutable($date . ' 00:00:00', self::zone()))->utc();
     }
 
     /**
@@ -69,7 +97,7 @@ final class LocalTime
             return null;
         }
         $text = is_string($typed) ? Persian::latinDigits(trim($typed)) : '';
-        $moment = preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/', $text) === 1 ? Carbon::createFromFormat(self::MOMENT, $text, self::zone()) : null;
+        $moment = preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\z/', $text) === 1 ? Carbon::createFromFormat(self::MOMENT, $text, self::zone()) : null;
 
         // A day that does not exist parses into another one: compared back, it is not the text sent.
         return $moment instanceof Carbon && $moment->format(self::MOMENT) === $text ? $moment->utc() : false;

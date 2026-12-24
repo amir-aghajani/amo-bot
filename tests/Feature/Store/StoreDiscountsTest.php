@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Feature\Store;
 
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Discounts\Enums\DiscountType;
 use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\DTO\GiftPromise;
 use App\Modules\Store\Models\Website;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
@@ -126,7 +128,7 @@ final class StoreDiscountsTest extends HttpTestCase
         $this->customer->forceFill(['discount_percent' => 10])->save();
         $service = $this->subscription($this->customer, $this->plan, $this->server, 'ali_1');
         FakeProvider::mirror($service);
-        $this->discountCode('KEEP', 0, ['type' => \App\Modules\Discounts\Enums\DiscountType::Fixed, 'value' => '5000']);
+        $this->discountCode('KEEP', 0, ['type' => DiscountType::Fixed, 'value' => '5000']);
 
         $preview = $this->decode($this->get($this->storeApi($this->website, "/subscriptions/{$service->id}/renewal")))['renewal'];
         self::assertSame('90000.00', $preview['price']);
@@ -145,7 +147,7 @@ final class StoreDiscountsTest extends HttpTestCase
         $this->discountCode('NOWRUZ', 20, ['server_ids' => [$this->server->id]]);
 
         $quote = $this->decode($this->check(['code' => 'nowruz', 'for' => 'purchase', 'plan_id' => $this->plan->id, 'server_id' => $this->server->id]))['quote'];
-        self::assertSame(['base' => '100000.00', 'discounts' => [['source' => 'code', 'label' => 'کد NOWRUZ', 'amount' => '20000.00', 'percent' => 20]], 'amount' => '80000.00'], $quote);
+        self::assertSame(['base' => '100000.00', 'discounts' => [['source' => 'code', 'label' => 'کد NOWRUZ', 'amount' => '20000.00', 'percent' => 20]], 'amount' => '80000.00', 'priced' => [], 'gifts' => [], 'gifts_key' => GiftPromise::none()->key()], $quote, 'priced in Toman alone: in no other currency');
 
         $refused = $this->check(['code' => 'nowruz', 'for' => 'purchase', 'plan_id' => $this->plan->id]);
         self::assertSame([422, ['code' => [DiscountCodes::WRONG_SERVER]]], [$refused->getStatusCode(), $this->decode($refused)['errors']], 'no server picked yet');
@@ -171,6 +173,9 @@ final class StoreDiscountsTest extends HttpTestCase
 
         $purchase = $this->placeOrder($this->website, $this->plan, $this->server, $this->card, ['discount_code' => 'ANOTHER']);
         self::assertSame(429, $purchase->getStatusCode(), "the checkout's code too");
+
+        $this->bearer($this->customerSession($this->customer(['telegram_id' => 7001])));
+        self::assertSame(422, $this->check(['code' => 'GUESS', 'for' => 'purchase', 'plan_id' => $this->plan->id])->getStatusCode(), 'another customer is not held up');
     }
 
     /** @param array<string, mixed> $body */

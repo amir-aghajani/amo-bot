@@ -10,9 +10,10 @@ website alike —, to every customer it may serve ([who may use a method](#who-m
 ## The least and most amount
 
 Every method — the wallet too — has «کمترین مبلغ (تومان)» and «بیشترین مبلغ (تومان)»: whole Toman, blank for no bound.
-The form says back what you typed («= ۵۰٬۰۰۰ تومان؛ مبلغ‌های کمتر این روش را نمی‌بینند.»). A checkout offers the method
-only when the amount to pay — after its discounts — is within them, both ends included: a card for 50,000 Toman and up,
-say, or the wallet up to 5,000,000 Toman. Something free is not held to them: the wallet settles it, whatever is picked.
+The form says back what you typed («= ۵۰٬۰۰۰ تومان؛ برای مبلغ کمتر، این روش به مشتری نشان داده نمی‌شود.»). A checkout
+offers the method only when the amount to pay — after its discounts — is within them, both ends included: a card for
+50,000 Toman and up, say, or the wallet up to 5,000,000 Toman. Something free is not held to them: the wallet settles
+it, whatever is picked.
 
 - When the shop has methods switched on but none takes the amount, the bot says «برای این مبلغ روش پرداختی نیست…» under
   the checkout (its words are a text of the bot, «روش پرداختی برای این مبلغ نیست»), and the website's checkout gets no
@@ -37,7 +38,10 @@ credit —, and the service is delivered there and then. It is never offered to 
 by another method.
 
 Switched off, nothing is paid from any wallet. The balances stay but cannot be spent, «تمدید خودکار» is no longer
-offered (and stops renewing), and in the main shop agents cannot pay for traffic from their wallet or credit.
+offered (and stops renewing), and in the main shop agents cannot pay for traffic from their wallet or credit. Plans of
+«پرداخت به ازای مصرف» leave the sale too, since the wallet pays for what they use; the one exception to «nothing is paid»
+is the services of theirs already sold, which go on and are charged as before
+([when customers do not see it](Pay-As-You-Go.md#when-customers-do-not-see-it)).
 
 ## Paid outside the shop
 
@@ -87,16 +91,16 @@ lists every way switched on or allowed, and the wallet settles it. Each shop kee
 agent's for the methods of its shop —, and every change is logged with who made it.
 
 **A blocked customer** finds the method gone from their checkout. One who taps it anyway — a button of a checkout drawn
-before — gets a popup, «⛔️ این روش پرداخت برای شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.» (a bot
+before — gets a popup, «⛔️ این روش پرداخت برای شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.» (a bot
 text, «روش پرداخت برای مشتری بسته است»), and the checkout again without it; the website is refused under `method_id`.
-A receipt for a payment of it they still have open is not taken: «⛔️ رسید سفارش #… پذیرفته نمی‌شود. لطفا برای پیگیری به
-پشتیبانی پیام دهید.» (the bot text «رسید از مشتری مسدود»), the payment left for you to decide. And a customer on a
+A receipt for a payment of it they still have open is not taken: «⛔️ رسید سفارش #… پذیرفته نمی‌شود؛ برای پیگیری به
+پشتیبانی پیام بدهید.» (the bot text «رسید از مشتری مسدود»), the payment left for you to decide. And a customer on a
 payment method's block list is never approved automatically. Their receipt never passes the review window — a block
-makes their receipts for the method already in review yours to approve by hand, for good: lifting the block later
-does not let the window approve them unseen. A bank SMS or Rikhtam deposit matching their payment is left unmatched and
-reported to the report group, and that payment's order is kept open for you — it never expires unpaid meanwhile.
-Support can still approve the payment by hand or attach the deposit to it from the panel, the bot or Rikhtam, since a
-person who checked the money decides.
+makes their receipts for the method already in review yours to approve by hand, for good: lifting the block later does
+not let the window approve them unseen. A bank SMS or Rikhtam deposit matching their payment is left unmatched and
+reported to the report group, and that payment's order is kept open for you — it never expires unpaid meanwhile. Support
+can still approve the payment by hand or attach the deposit to it from the panel, the bot or Rikhtam, since a person who
+checked the money decides.
 
 The same rules are set from elsewhere too:
 
@@ -194,10 +198,10 @@ makes a group by its name without leaving the form, ticked for that card ([Custo
 - **Nobody outside a card's groups ever sees it**: not when the cards for everyone are full, nor when it is the only card
   with room. Where no customer is known — a visitor of the website, say —, only the cards for everyone count.
 - **When every card switched on is limited to groups**, a customer in none of them is not offered card to card: the
-  method leaves their checkout, as when no card has room. The form warns of it («همه کارت‌های روشن فقط برای گروه‌اند؛ به
+  method leaves their checkout, as when no card has room. The form warns of it («همه کارت‌های روشن مخصوص گروه‌ها هستند؛ به
   مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.»), and so does the list under the cards
-  («همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری بیرون از آن گروه‌ها پیشنهاد نمی‌شود.»). Keep one card for everyone
-  to keep the method open to all.
+  («همه کارت‌های روشن مخصوص گروه‌ها هستند؛ به مشتری بیرون از این گروه‌ها پیشنهاد نمی‌شود.»). Keep one card for
+  everyone to keep the method open to all.
 - A customer on the method's allow list ([above](#who-may-use-a-method)) is held to the cards' groups too, as to their
   daily room.
 - **A payment keeps the card it was shown** ([above](#its-cards-and-their-rotation)): a card's groups changed later, or
@@ -225,6 +229,8 @@ that it is automatic.
 - A receipt **uploaded on the website is approved by itself only when the customer's account is a Telegram account**
   (they signed in with Telegram), as every mini app customer's is. One whose account only an email or a mobile number
   vouches for never is: it may have been made a minute ago. The report group's line says so under it.
+- A receipt whose **picture was sent for another payment too** is never approved by itself, nor is the other one: both
+  wait for you ([receipts](Orders-And-Payments.md#receipts)), and the customer is promised no longest wait.
 - It approves only while the order is still waiting: a receipt whose order was paid another way meanwhile stays with
   support. And it approves only a receipt still in review: one support rejects or cancels in the same moment stays
   rejected or cancelled.
@@ -293,7 +299,7 @@ A payment you or the review window approved before its SMS came is only confirme
 another payment shared that sum in the last three days: then the SMS may be the other's, and it stays «💰 واریز بدون
 پرداخت» for you. Every SMS
 that came — and what came of it — is listed in «پرداخت‌ها» › «واریزهای پیامکی», with its tabs («بدون پرداخت», «چند
-پرداخت», «تایید شده», «نادیده», «آزمایشی») and its text; it is kept 90 days. The same SMS sent twice counts once.
+پرداخت», «تاییدشده», «نادیده», «آزمایشی») and its text; it is kept 90 days. The same SMS sent twice counts once.
 
 A customer's receipt still works as before: one who sent it anyway is approved by the SMS all the same. Only a card
 whose SMS reach the phone is confirmed this way — a payment to another card waits for its receipt as usual.
@@ -303,7 +309,7 @@ whose SMS reach the phone is confirmed this way — a payment to another card wa
 Rikhtam's app on your phone reads the bank's deposit SMS and tells Rikhtam, and Rikhtam tells the shop of each deposit
 at the address the shop registered with it. Rikhtam charges a fee for every deposit it confirms (below); ForApp is
 free. The two may run side by side: a transfer both tell approves its payment once, whichever tells it first — the
-other's word only confirms that payment (listed «تایید شده», nothing for support, Rikhtam told it was taken), never
+other's word only confirms that payment (listed «تاییدشده», nothing for support, Rikhtam told it was taken), never
 another payment that asks the same sum since.
 
 **Setting it up** — the card «اتصال ریختم», under «تایید خودکار واریز», shows the steps:
@@ -376,12 +382,45 @@ was made for; «تست سلامت درگاه» passes (a wrong key fails it); th
 app, its number as the SMS writes it; «تایید خودکار واریز» is on; after the shop's address changed, «ثبت دوباره آدرس»
 was pressed; and after the gateway's key was changed at Rikhtam, the new one was given with «تعویض کلید».
 
+## A method that asks in another currency
+
+A gateway may take its payments in another currency than Toman: NOWPayments asks in US dollars ([below](#nowpayments));
+every other method asks in Toman. The order and its payment stay in Toman, and so do the method's least and most amount,
+judged on the order's Toman. Such a method:
+
+- **Asks a price written exactly in its currency as it is** — a plan priced in dollars, a plan's fixed dollar price
+  («قیمت ثابت ارزی», [Plans](Plans.md#fixed-prices-in-other-currencies)), an extras list or the builder priced in
+  dollars —, after the order's discounts, which take the same share: a plan of 5.00 dollars at a 20% sale asks 4.00. A
+  price in Tether is no dollars: it is converted.
+- **Converts anything else** — a Toman price, a Tether one, a wallet top-up, an agent's traffic — at the currency's
+  rate: the method's own, if it has one, else the shop's in [«نرخ ارز»](Exchange-Rates.md) **without your markup** (the
+  markup raises prices, never lowers what a payment asks), rounded up to the currency's decimals — a 123,456-Toman order
+  at 100,000 Toman a dollar asks 1.24.
+- **Is offered while it can ask** — while its currency's rate is usable, or while it has a rate of its own. Otherwise it
+  is left off the checkout ([Exchange rates](Exchange-Rates.md#while-a-currency-cannot-be-used)); tapped on a checkout
+  drawn before, it says ««…» به دلار آمریکا پرداخت می‌شود و نرخ آن فعلا در دسترس نیست؛ روش دیگری انتخاب کنید.».
+- **Says what it asks before the customer pays** — on the checkout beside it (in the bot a line under the checkout,
+  «💵 NOWPayments: 5.00 USD»; at the end of its row in the mini app), and on its pay page
+  ([Bot guide](Bot-Guide.md#paying-online), [Mini app](Mini-App.md#what-customers-do-in-it)). A converted sum follows
+  the rate until the payment is made: should the rate move between the checkout and the tap, the pay page says the sum
+  then asked. Once the gateway's page is open, its sum stays.
+
+The payment keeps what it asked — the sum, the currency and the rate — and **what it was worth in Toman**: the sum at
+that rate, never more than the order's Toman. Refunds, a late payment's money to the wallet, cashback, a referrer's
+commission and the shop's takings count that worth ([Orders and payments](Orders-And-Payments.md#a-payment-in-another-currency)).
+
 ## Every online gateway
 
 The online gateways are CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza, Bluepal, Rialit,
 Rikhtam's crypto payments, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar and PayPing — each below. The customer pays on the gateway's page (or to the card it gives to show), the
 gateway confirms it, and the order is delivered with no receipt and nobody to approve it. What follows holds for each of
 them.
+
+**Try each one with a small real payment before your customers do.** How the shop judges a gateway's answers follows what
+the gateway publishes of its API and is tested against stand-ins of it, not against live services, so a gateway may
+answer something its documentation does not say. The shop is careful then: what it does not understand delivers nothing —
+it asks again, or the payment is [held for you](#a-payment-held-for-you). Pay an order of your own, see it delivered,
+then refund it.
 
 **Its notes.** The method's form lists the gateway's notes under its fields — when you add the method and when you edit
 it: what the gateway needs of the shop (an address on `https://`, a domain registered with it), how long its page takes
@@ -403,7 +442,7 @@ the page with the exact sum and copy buttons, protected as a card transfer's mes
 two taps at the same moment too: the shop keeps one page a payment. After that, the gateway is first asked about the old
 page, since a bank's text can reach it minutes after the transfer. Paid there, the order is delivered and no new page
 opens; otherwise a new payment opens a new page. A page is never shown again once it was opened in the other mode — test
-or live — than its method is in now, or, for Zibal and BitPay.ir, under a merchant code or key changed since: a new one
+or live — than its method is in now, or, for Zarinpal, Zibal and BitPay.ir, under a merchant code or key changed since: a new one
 opens.
 
 **The gateway's word, never a call's.** A gateway may call the shop's address the moment it confirms a payment. The shop
@@ -462,6 +501,11 @@ webhook only when the signature is one of its methods', keeps what it said on th
 answer — once, however many times it is sent. A webhook no method signs is refused and changes nothing. «🔄 بررسی
 پرداخت», the customer's return, support's «استعلام از درگاه» and the scheduler read what the webhook said.
 
+**While the shop updates**, a gateway's webhook or callback and what a customer's return brings back are kept as they
+came, and heard once the shop is open, checked as on any day; a customer coming back sees a page that opens the result by
+itself. The time the update took is left out of the hours below, so no payment is given up on for it. One that could not
+be heard after ten tries, whose kept file cannot be read, or that had no room, is said in «خطاها» ([Upgrading](Upgrading.md#from-the-panel)).
+
 **A page that closed unpaid** fails its payment («مهلت پرداخت در درگاه تمام شد»), and the customer starts again. Two
 hours after its page closed (by default, «پرسیدن پس از بسته شدن صفحه»; for NextPay, PayPing and Vandar, after their
 window above), the shop stops asking about it. **Until then its
@@ -493,9 +537,10 @@ a service's money goes to the customer's wallet, a top-up comes back out of it.
 
 **A gateway that will not open a page** — out of reach, a secret it does not take, an account not ready — refuses the
 checkout. The customer reads «درگاه پرداخت الان در دسترس نیست؛ …» and picks another way, the order is left open, and the
-log says what the gateway said. A gateway that cannot be asked about a payment changes nothing: the customer is told to
-try again a little later («الان نمی‌شود از درگاه پرسید؛ …»), and the scheduler asks again. A payment opened under a
-[Zibal](#zibal) merchant code or [BitPay.ir](#bitpayir) key changed since is not asked at all: the customer reads that
+log says what the gateway said, your key masked in it. A gateway that cannot be asked about a payment — out of reach, or
+answering a server's error or a page that is not its own — changes nothing: the customer is told to
+try again a little later («درگاه الان جواب نمی‌دهد؛ …»), and the scheduler asks again. A payment opened under a
+[Zarinpal](#zarinpal) or [Zibal](#zibal) merchant code or [BitPay.ir](#bitpayir) key changed since is not asked at all: the customer reads that
 the shop does not get its result from the gateway by itself, and, should they have paid, not to pay again but to write
 to support («فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ …»; in the bot a text you may reword, «پرداخت با کد
 قبلی درگاه»), and it is [held for you](#a-payment-held-for-you) once the shop's asks of it end — unless its gateway had
@@ -505,8 +550,9 @@ already said, under the code or key it was opened with, that it was not paid.
 NextPay, BitPay.ir, Vandar and PayPing — and
 Rikhtam's crypto payments, on a shop whose address begins with `https://` — send the customer's browser back to the
 shop's address, by a link or by a form their page posts (Rialit sends no one back: the customer returns to the bot or
-the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook said; for BitPay.ir and PayPing, keep the id it names and ask with it). The browser is shown a small page of
-what came of it, under the shop's name:
+the website themselves). That visit, too, only makes the shop ask the gateway (or, for Variza, read what its webhook
+said; for BitPay.ir and PayPing, keep the id it names and ask with it). The browser is shown a small page of what came
+of it, under the shop's name:
 
 - «✅ پرداخت شما تایید شد» — the order paid; or «💰 مبلغ به کیف پول شما اضافه شد» — money that came once its order had
   closed, in their wallet;
@@ -528,6 +574,15 @@ A customer with a Telegram account gets «بازگشت به ربات» under it,
 bought on the website, to go back there). A customer of the website alone is never told of the bot: the page says to
 look at their account on the shop's site.
 
+**A gateway that did not answer to the end.** When the shop's last ask gets no answer it can read — the gateway out of
+reach, its key expired or refused, a state the shop does not know —, the payment is closed all the same and the customer
+may pay again, but nobody says it was not paid. Its note reads «مهلت پرداخت در درگاه تمام شد و درگاه جواب نداد؛ معلوم
+نیست پرداخت انجام شده است یا نه. اگر انجام شده است، پشتیبانی آن را در پنل درگاه بررسی و ثبت می‌کند», and the report group's
+«خطاها» hears of it («⚠️ درگاه نتیجه پرداخت آنلاین را نگفت») with what went wrong — the first five of a method
+a day; the rest have the note alone. Look it up in the gateway's panel: if it was paid, «استعلام از درگاه» settles it once
+the gateway answers. A PayPing token without the read permission brings this for every page left unpaid
+([PayPing](#payping)).
+
 ### A payment held for you
 
 A payment the shop cannot take at its gateway's word is **held for support**: one its gateway confirmed for another
@@ -537,7 +592,7 @@ for 48 hours (by default: [«زمان‌بندی کارها»](Running-In-Produc
 gave back after it said money had come in on it (above), one whose gateway's signed notices named payments of its own
 the shop could not follow up — more than it follows, or still unanswered by then ([NOWPayments](#nowpayments)) —, one
 whose customer's returns named transactions the gateway still could not answer about by then ([BitPay.ir](#bitpayir)
-after a key change), one opened under a [Zibal](#zibal) merchant code or BitPay.ir key changed since that the shop could
+after a key change), one opened under a [Zarinpal](#zarinpal) or [Zibal](#zibal) merchant code or BitPay.ir key changed since that the shop could
 not ask about while asking it — whatever became of it meanwhile: waiting, failed, or cancelled as its order was paid on
 a new page —, once its late hours passed (a failed or cancelled one only within a day of that; never one its gateway had
 said was not paid under the code or key it was opened with — closed «مهلت پرداخت در درگاه تمام شد», or cancelled already
@@ -552,7 +607,7 @@ says which, and whether the gateway confirmed it:
   another amount, PayPing giving back a payment it had said was being confirmed): nothing of it is yours to deliver;
 - «درگاه این پرداخت را تایید نکرد یا روشن نگفت که تایید کرده است؛ پشتیبانی تا پولش را در پنل درگاه نبیند نباید آن را
   دستی تایید کند» — the shop never verified it, or the gateway would not say whether it had (Zarinpal, AqayePardakht and
-  Zibal paid another amount, NextPay's «done before» and «repeated», a Zibal or BitPay.ir payment opened under a
+  Zibal paid another amount, NextPay's «done before» and «repeated», a Zarinpal, Zibal or BitPay.ir payment opened under a
   merchant code or key changed since, as above): its panel shows what came of the money.
 
 Whatever its note:
@@ -583,9 +638,9 @@ tell anyone the money arrived, so:
 
 - it is listed with the held payments — the tab «نگه داشته شده», the dashboard's count — until you decide it, and the
   report group's note says its order had closed;
-- the customer is told at once that their payment reached support's review: «🎧 پرداخت شما برای سفارش #… پس از بسته
-  شدن آن سفارش به بررسی پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a bot text,
-  «پرداخت در بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat, and on the website as a notice;
+- the customer is told at once that their payment reached support's review: «🎧 پرداخت شما برای سفارش #… بعد از بسته شدن
+  سفارش، برای بررسی به پشتیبانی رسید؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.» (a bot text, «پرداخت در
+  بررسی پشتیبانی پس از بسته شدن سفارش»), with the way to support's chat, and on the website as a notice;
 - check it at the gateway and give the customer what is theirs by hand — their wallet, or an order you make for them —,
   then press «لغو پرداخت»: on such a payment it cancels and moves nothing and tells nobody — your name and note go on
   it («پرداخت #… تسویه‌شده ثبت شود؟», «ثبت تسویه», «تسویه‌شده ثبت شد») and it leaves the held list.
@@ -653,7 +708,10 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 - CubePay takes its fee from your fee wallet there; when that runs short, when the token is wrong or the account not
   yet approved, CubePay opens no payment and the checkout is refused, the log saying what CubePay said.
 - A payment CubePay confirms for another order or amount than it was asked is [held for you](#a-payment-held-for-you):
-  check it at CubePay.
+  check it at CubePay. A crypto payment's amount is not compared — CubePay's documents do not say in what it is given —,
+  its order is.
+- A crypto payment in a state the shop does not know (a coin paid in part, say) is asked about again, the log naming the
+  state, and closed in the end as [one the gateway did not answer about](#every-online-gateway).
 
 ## Zarinpal
 
@@ -673,7 +731,7 @@ Setting it up:
 |---|---|
 | «نام روش» | What the checkout's button says |
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)) |
-| «مرچنت کد» | Your gateway's code from the Zarinpal panel |
+| «مرچنت کد» | Your gateway's code from the Zarinpal panel. A payment is asked only with the code it was opened with: after you change the code, those opened with the old one are not asked, and once their late hours pass they are [held for you](#a-payment-held-for-you) as never confirmed — put the old code back first to settle them |
 | «حالت آزمایشی (sandbox)» | Zarinpal's test service: any code in its shape is taken and no money moves — but a payment there still delivers its order. Only for trying it out; the list says «حالت آزمایشی: پولی جابه‌جا نمی‌شود» while it is on. A payment opened live is still asked about live while you try the sandbox out; one opened in the sandbox is closed without asking once the switch is off, its note «در حالت آزمایشی باز شده بود» — an old sandbox link "paid" then would deliver for nothing. A page opened in the other mode is not shown again: a new one opens |
 | «فعال» | Whether the checkout offers it |
 
@@ -906,7 +964,7 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   shown [what came of it](#every-online-gateway). A customer who closes the page before coming back loses nothing: the
   scheduler asks Bluepal too, and so can «🔄 بررسی پرداخت».
 - Paid — now, or verified before — for the amount asked, the order is delivered, once; a payment Bluepal verifies for
-  another amount is [held for you](#a-payment-held-for-you).
+  another amount, or without saying for how much, is [held for you](#a-payment-held-for-you).
 - A failed payment took nothing from the customer: they may try again while its page is open, and once it closed, the
   payment closes.
 - A missing merchant id, a merchant not active at Bluepal, a wrong or revoked key, or the shop's domain or server not
@@ -959,7 +1017,8 @@ where its webhooks go:
 The method is saved whatever came of it; a notice says what did, and why when it did not. The method's dialog in the
 panels keeps a **«وب‌هوک ریالیت»** block with where the webhooks go now («آدرس فروشگاه ثبت است», «ثبت نشده», «به آدرس
 دیگری می‌رود» with that address, or «معلوم نیست» with why) and the way on: «ثبت آدرس فروشگاه» while there is none,
-«جایگزین کردن با آدرس فروشگاه» (asked first) for another site's, «دوباره امتحان» when it is not known — and, until the
+«جایگزین کردن با آدرس فروشگاه» (asked first, and only the address you were asked about: if another took its place
+meanwhile, nothing changes and you see the new one) for another site's, «امتحان دوباره» when it is not known — and, until the
 address is the shop's, the shop's address to copy into Rialit's Webhook tab by hand. A save that finds another site's
 address opens the dialog on that block. In the bot's management the method's screen has the same line, «🔗 وب‌هوک
 ریالیت» ([Managing the shop from the bot](Bot-Management.md#the-shop)).
@@ -1062,8 +1121,10 @@ Setting it up:
 1. Open an account at nowpayments.io, set up where your coins go, and switch on the coins you take.
 2. In its dashboard, Settings › Payments: make an API key, and make the IPN secret — the dashboard shows it whole only
    when it is made, so copy it then.
-3. Here: «افزودن روش پرداخت» › «NOWPayments», a label, the API key, the IPN secret, the dollar's rate and, if you wish,
-   one coin.
+3. In [«نرخ ارز»](Exchange-Rates.md), switch «دلار آمریکا» on and see its rate accepted — or give the method a rate of
+   its own below.
+4. Here: «افزودن روش پرداخت» › «NOWPayments», a label, the API key, the IPN secret and, if you wish, a dollar rate of its
+   own and one coin.
 
 The shop's address («آدرس سایت», `APP_URL`, [Panel settings](Panel-Settings.md#the-app)) must start with `https://`:
 NOWPayments tells the shop of each payment by a notice (IPN) it signs with your IPN secret, sent to
@@ -1077,15 +1138,16 @@ the site, let NOWPayments' requests to that address through.
 | «کمترین مبلغ (تومان)» / «بیشترین مبلغ (تومان)» | The amounts it is offered for ([above](#the-least-and-most-amount)); each coin has a least NOWPayments takes — set a least amount, so no customer is refused on its page |
 | «کلید API» | Your API key from NOWPayments' dashboard, Settings › Payments |
 | «کلید IPN (IPN secret)» | The secret NOWPayments signs each notice with, from Settings › Payments › Instant payment notifications: the shop believes only a notice signed with it |
-| «نرخ هر دلار (تومان)» | How many Toman a US dollar is: each order is asked of NOWPayments in dollars at this rate, a cent rounded up (a 123,456-Toman order at 100,000 is $1.24), and NOWPayments turns the dollars into the coin the customer picks. Keep it up with the market; the list shows it («هر دلار ۱۰۰٬۰۰۰ تومان») |
+| «نرخ هر دلار (تومان)» | `0` (the default): an order's Toman is asked in dollars at the shop's rate of «دلار آمریکا» in [«نرخ ارز»](Exchange-Rates.md), without your markup — which must be switched on there, or the method is not offered. Another number, 1,000 to 100,000,000: the method's own rate, Toman a dollar, kept up with the market by you (1 to 999 is refused). Either way the dollars are a cent rounded up (a 123,456-Toman order at 100,000 is $1.24), a price written exactly in dollars is asked as it is ([above](#a-method-that-asks-in-another-currency)), and NOWPayments turns the dollars into the coin the customer picks. The list shows it («هر دلار به نرخ «نرخ ارز»», «هر دلار ۱۰۰٬۰۰۰ تومان») |
 | «رمزارز» | Optional: one coin, by NOWPayments' ticker (`usdttrc20` for Tether on TRON, `btc`…, any case), the only one its page asks for; blank for the customer to pick among the coins switched on at NOWPayments. The list shows it |
 | «فعال» | Whether the checkout offers it |
 
 How a payment goes ([every online gateway](#every-online-gateway) has the rest):
 
 - «💳 پرداخت» opens NOWPayments' invoice page, which the shop keeps for 60 minutes (NOWPayments gives an invoice no end
-  of its own). The customer picks a coin, sees its amount and address, and sends it; the bot and the website show the
-  order's price in Toman, the coin's amount is on NOWPayments' page. Their browser comes back to the shop afterwards
+  of its own). The customer picks a coin, sees its amount and address, and sends it; the bot, the mini app and the
+  website show the order's price in Toman and the dollars NOWPayments is asked — beside the method on the checkout, and
+  on the pay page —, the coin's amount is on NOWPayments' page. Their browser comes back to the shop afterwards
   ([above](#every-online-gateway)).
 - The API key can ask NOWPayments about a payment only by the id NOWPayments gives it once the customer picks a coin,
   and that id reaches the shop only in NOWPayments' notice. The shop believes a notice only when it is signed with the
@@ -1127,8 +1189,9 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   NOWPayments and give the customer what is theirs by hand (the wallet, or a manual order); the customer is told nothing.
   Money still being confirmed on one after is only said in the log: its last word (paid, held) is told when it comes.
 - NOWPayments' fee comes out of what reaches you.
-- A key NOWPayments does not take, a sum below a coin's least, a coin it does not know, a method saved without a rate
-  or IPN secret, or a shop not on `https://` refuses the checkout, the log saying what NOWPayments said.
+- A key NOWPayments does not take, a sum below a coin's least, a coin it does not know, a method saved without an IPN
+  secret, or a shop not on `https://` refuses the checkout, the log saying what NOWPayments said.
+- A method saved before 0.13.0 keeps the rate it had, and asks at it as before; set it to `0` to follow «نرخ ارز».
 
 ## Zibal
 
@@ -1212,8 +1275,8 @@ How a payment goes ([every online gateway](#every-online-gateway) has the rest):
   instead, every such payment is refused at its verify and held as money going back — keep the fee on yourself in
   NextPay's panel until you have tried one with the payer paying.
 - Still at the bank is waited for; refused or cancelled closes the payment. One NextPay says was paid for another order,
-  for less than asked or for more than its highest fee (800 Toman) above it is [held for you](#a-payment-held-for-you)
-  as confirmed; one it will not verify for another amount is held too, its note saying NextPay gives the money back;
+  for less than asked, for more than its highest fee (800 Toman) above it, or without saying for how much is
+  [held for you](#a-payment-held-for-you) as confirmed; one it will not verify for another amount is held too, its note saying NextPay gives the money back;
   and one whose verify answers a code its documentation does not explain («done before», «repeated») is held saying the
   gateway did not confirm it: check the transaction in NextPay's panel. The payment's reference is NextPay's
   transaction id (`trans_id`), then Shaparak's reference once paid.

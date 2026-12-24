@@ -51,7 +51,7 @@ final class Bots
     {
         $bot ??= CurrentBot::get();
 
-        return $bot->isMain() ? BotToken::botId((string) $this->config->get('telegram.token', '')) : $bot->telegram_id;
+        return $bot->isMain() ? BotToken::botId($this->token($bot)) : $bot->telegram_id;
     }
 
     /** Whether the bot has a token to run on. */

@@ -12,19 +12,22 @@ import { BUILT, PLAN_AT_RENEWAL } from '@/components/subscriptions/service-plan'
 import { ServiceExpiry, ServiceRemoval, UsageMeter } from '@/components/subscriptions/service-usage'
 import { SkipServerPrompt } from '@/components/subscriptions/skip-server-prompt'
 import { TransferForm } from '@/components/subscriptions/transfer-form'
+import { UsageCharges } from '@/components/subscriptions/usage-charges'
 import { TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts, userLabel } from '@/components/user-identity'
 import { api, ApiError } from '@/lib/api'
-import type { ServiceCredentials, SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
+import type { ServiceCredentials, SubscriptionMeter, SubscriptionRefundQuoteResponse, SubscriptionRow } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
 import { copyText } from '@/lib/clipboard'
 import { configProtocol, configsText, configTitle, DELIVERY_LABELS, handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
 import { idLabel, isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatBytes, formatDate, formatDevices, formatDuration, formatMoney, formatNumber, timeAgo } from '@/lib/format'
+import { PLAN_KINDS } from '@/lib/plans'
 import { queryKeys } from '@/lib/query-keys'
 import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
+import { enabledStillOff, METER_STATE, meterPending, meterState, type MeterState } from '@/lib/subscriptions'
 import { cn } from '@/lib/utils'
 
 type Action = keyof SubscriptionRow['actions']
@@ -82,9 +85,24 @@ const DELETE_GONE: OperationSpec = {
 /** A gone service's delete that may give money back: the customer is told when it does, so the note is theirs to read. */
 const GONE_NOTE = { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ فقط وقتی مبلغی به کیف پول مشتری برگردد، با خبرش فرستاده می‌شود' }
 
-/** The operations of a service, worded for its state — a gone one's delete with a note when it may give money back. */
+/**
+ * The delete of a service the wallet pays as it is used, its client still on its panel: what it used last is read and
+ * charged first — refused while its panel does not answer (it stays, metered still) —, and nothing goes back to the
+ * wallet (it has no period to take a share of).
+ */
+const DELETE_METERED: OperationSpec = {
+  ...OPERATIONS.delete,
+  confirm:
+    'مصرف آخر سرویس از پنل خوانده و از کیف پول مشتری برداشته می‌شود، بعد کلاینت از پنل و سرویس از فروشگاه کامل حذف می‌شود و لینکش دیگر کار نمی‌کند؛ این کار برگشت ندارد. اگر پنل جواب ندهد، سرویس حذف نمی‌شود و مصرفش مثل قبل حساب می‌شود. اگر سرویس فعال باشد، مشتری در تلگرام یا با ایمیل خبردار می‌شود.',
+  note: { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ با خبر حذف فرستاده می‌شود، برای سرویس هنوز فعال' },
+}
+
+/**
+ * The operations of a service, worded for its state — a gone one's delete with a note when it may give money back, a
+ * metered one's saying its last usage is charged first.
+ */
 function operationsOf(subscription: SubscriptionRow, withNote: boolean): Record<Action, OperationSpec> {
-  if (subscription.status !== 'deleted') return OPERATIONS
+  if (subscription.status !== 'deleted') return subscription.meter === null ? OPERATIONS : { ...OPERATIONS, delete: DELETE_METERED }
   return { ...OPERATIONS, delete: withNote ? { ...DELETE_GONE, note: GONE_NOTE } : DELETE_GONE }
 }
 
@@ -118,26 +136,15 @@ interface SubscriptionModalProps {
 }
 
 /** A service as the admin manages it: its link, configs and username and password, the facts, and every operation its state allows. */
-export function SubscriptionModal({ subscription, gone, onClose, onChanged, onDeleted, onStale, onMove, serverPage, traffic }: SubscriptionModalProps) {
+export function SubscriptionModal({ subscription, gone, ...body }: SubscriptionModalProps) {
   return (
-    <DetailModal subject={subscription} gone={gone} title={(subject) => <bdi dir="ltr">{subject.name}</bdi>} description={(subject) => `اشتراک ${idLabel(subject.id)}`} onClose={onClose}>
-      {(subject) => (
-        <SubscriptionBody subscription={subject} onClose={onClose} onChanged={onChanged} onDeleted={onDeleted} onStale={onStale} onMove={onMove} serverPage={serverPage} traffic={traffic} />
-      )}
+    <DetailModal subject={subscription} gone={gone} title={(subject) => <bdi dir="ltr">{subject.name}</bdi>} description={(subject) => `اشتراک ${idLabel(subject.id)}`} onClose={body.onClose}>
+      {(subject) => <SubscriptionBody subscription={subject} {...body} />}
     </DetailModal>
   )
 }
 
-interface SubscriptionBodyProps {
-  subscription: SubscriptionRow
-  onClose: () => void
-  onChanged: (subscription: SubscriptionRow) => void
-  onDeleted: (subscription: SubscriptionRow) => void
-  onStale: () => void
-  onMove: (subscription: SubscriptionRow) => void
-  serverPage?: (id: number) => string
-  traffic?: number
-}
+type SubscriptionBodyProps = Omit<SubscriptionModalProps, 'subscription' | 'gone'> & { subscription: SubscriptionRow }
 
 /** Reads a service's operation changes besides the service: the servers' counts and room, the dashboard and the customer's page. */
 const CHANGES = [queryKeys.serverChoices, queryKeys.dashboards, queryKeys.everyUser]
@@ -154,8 +161,10 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
   const agentShop = !useMainShop()
   // A delete the panel did not take: what it said, while the admin decides whether to delete without it.
   const [panelDown, setPanelDown] = useState<string | null>(null)
-  // A claimed service may leave the shop alone, its client kept for the customer it belongs to (KEEP_CLIENT).
-  const keeps = subscription.claimed_at !== null && !agentShop
+  // A claimed service may leave the shop alone, its client kept for the customer it belongs to (KEEP_CLIENT) — never a
+  // metered one, whose last usage must be read off its panel.
+  const metered = subscription.meter !== null
+  const keeps = subscription.claimed_at !== null && !agentShop && !metered
   // A gone service's delete takes a note once its quote says money may go back (set from the quote below, during render),
   // kept till the strip closes: its field, focused as it comes, comes once — never as the amount is typed or read again.
   const [goneNote, setGoneNote] = useState(false)
@@ -177,16 +186,19 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
     perform: async ({ action, note, force }) => {
       if (action !== 'delete') return (await api.post(`/subscriptions/${subscription.id}/${action}`, note === undefined ? undefined : { note })).subscription
       const given = force && !leaveRefund ? null : refundToSend()
-      sentRefund.current = given?.amount ?? null
-      // The fingerprint of the quote the amount came from: a quote that counts other orders meanwhile is refused (422).
+      sentRefund.current = given
+      // The fingerprint of the quote on screen, money given back or not: one that counts other orders meanwhile — a
+      // renewal paid for a service that had ended — is refused (422).
       await api.post(`/subscriptions/${subscription.id}/delete`, {
         note,
         leave_panel: force,
-        ...(given === null ? {} : { refund_amount: String(given.amount), refund_fingerprint: given.fingerprint }),
+        ...(given === null ? {} : { refund_amount: String(given) }),
+        ...(quoted === undefined ? {} : { refund_fingerprint: quoted.fingerprint }),
       })
       return null
     },
-    invalidates: CHANGES,
+    // A sync may charge a metered service's usage: its charges are read again.
+    invalidates: metered ? [...CHANGES, queryKeys.usageCharges(subscription.id)] : CHANGES,
     onDone: (fresh, { action, force }) => {
       setPanelDown(null)
       ops.close()
@@ -205,7 +217,9 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
         return
       }
       onChanged(fresh)
+      const stillOff = action === 'enable' ? enabledStillOff(fresh) : null
       if (action === 'sync' && fresh.status === 'deleted') toast.warning(`کلاینت ${isolate(fresh.name)} روی پنل پیدا نشد؛ اشتراک حذف‌شده علامت خورد`)
+      else if (stillOff !== null) toast.warning(`سرویس ${isolate(fresh.name)} ${stillOff}`)
       else toast.success(`سرویس ${isolate(fresh.name)} ${OPERATIONS[action].done}`)
     },
     onStale,
@@ -227,6 +241,8 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
         setPanelDown(null)
         return false
       }
+      // A metered service never leaves its client on its panel (its last usage would go unread): its refusal stands.
+      if (metered) return false
       const panel = error instanceof ApiError ? error.field('panel') : undefined
       if (panel === undefined) return false
       setPanelDown(panel)
@@ -262,21 +278,18 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
   }
   // Only a quote read just now counts — never one kept from before while it is read again, nor one whose next read failed —:
   // what the strip shows is what the delete sends.
-  const reading = quote.isFetching || (quote.isPending && !quote.isError)
+  const reading = quote.isFetching || quote.isPending
   const quoted = quote.isSuccess && !reading ? quote.data.quote : undefined
   const draft = refund ?? (quoted === undefined ? null : refundDefaults(quoted))
   const amount = refundAmount(quoted, draft)
   const refundable = quoted !== undefined && Number(quoted.paid) > 0 && quoted.reason !== 'ended'
   if (subscription.status === 'deleted' && deleting && refundable && !goneNote) setGoneNote(true)
   if (!deleting && goneNote) setGoneNote(false)
-  /**
-   * What the delete gives back now, with the same quote's fingerprint (`refund_fingerprint`): nothing while the quote is
-   * unread, could not be read, or the amount is none.
-   */
-  function refundToSend(): { amount: number; fingerprint: string } | null {
-    return amount === false || amount === null || quoted === undefined ? null : { amount, fingerprint: quoted.fingerprint }
+  /** What the delete gives back now: nothing while the quote is unread, could not be read, or the amount is none. */
+  function refundToSend(): number | null {
+    return amount === false || quoted === undefined ? null : amount
   }
-  const giving = refundToSend()?.amount ?? null
+  const giving = refundToSend()
   const dead = gone || subscription.status === 'deleted'
   // What a link or configs not read yet may point at: «به‌روزرسانی از پنل», where this service offers it.
   const syncable = subscription.actions.sync && !gone
@@ -289,6 +302,14 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
         <CredentialsBox credentials={subscription.credentials} dead={dead} delivery={subscription.delivery} syncable={syncable} />
       )}
       <Facts subscription={subscription} serverPage={serverPage} />
+      {subscription.meter !== null && (
+        <section aria-labelledby={`charges-${subscription.id}`} className="grid gap-2.5">
+          <h3 id={`charges-${subscription.id}`} className="text-body font-medium">
+            {agentShop ? 'برداشت‌ها از کیف پول و حجم نمایندگی' : 'برداشت‌ها از کیف پول'}
+          </h3>
+          <UsageCharges id={subscription.id} />
+        </section>
+      )}
       <OperationsSection
         ops={ops}
         specs={specs}
@@ -345,11 +366,12 @@ function SubscriptionBody({ subscription, onClose, onChanged, onDeleted, onStale
           panelDown && (
             <SkipServerPrompt
               reason={panelDown}
-              question={`سرویس بدون حذف از سرور، فقط در فروشگاه حذف شود؟ کلاینتش روی «${isolate(subscription.server.name)}» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ${agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید'} کار می‌کند.`}
+              question={`سرویس بدون حذف از سرور، فقط از فروشگاه حذف شود؟ کلاینتش روی «${isolate(subscription.server.name)}» می‌ماند و اگر سرور دوباره در دسترس باشد، تا ${agentShop ? 'پشتیبانی حذفش نکند' : 'خودتان حذفش نکنید'} کار می‌کند.`}
               skipLabel="حذف فقط از فروشگاه"
               cancelLabel="لغو حذف"
               destructive
-              busy={ops.running !== null}
+              // The quote read again meanwhile (the connection back): the refund chosen here is never left out unseen.
+              busy={ops.running !== null || reading}
               onSkip={() => ops.run({ action: 'delete', note: ops.note, force: true })}
               onCancel={() => {
                 setPanelDown(null)
@@ -533,24 +555,32 @@ function Facts({ subscription, serverPage }: { subscription: SubscriptionRow; se
   return (
     <FactList>
       <Fact label="وضعیت">
-        <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
-        {subscription.status === 'disabled' && subscription.disabled_at && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(subscription.disabled_at)}</span>}
+        <ServiceState subscription={subscription} />
       </Fact>
       <CustomerFacts user={subscription.user} />
-      <Fact label="پلن">{subscription.is_test ? 'اکانت تست رایگان' : (subscription.plan?.name ?? <NoPlan claimed={subscription.claimed_at !== null} />)}</Fact>
+      <Fact label="پلن">
+        {subscription.is_test ? 'اکانت تست رایگان' : (subscription.plan?.name ?? <NoPlan claimed={subscription.claimed_at !== null} />)}
+        {subscription.meter !== null && <span className="block text-footnote text-muted-foreground">{PLAN_KINDS.usage}</span>}
+      </Fact>
       <Fact label="سرور">{serverPage ? <TextLink to={serverPage(subscription.server.id)}>{subscription.server.name}</TextLink> : subscription.server.name}</Fact>
-      <Fact label="مصرف">
-        <UsageMeter traffic={subscription.traffic} className="max-w-64" />
-      </Fact>
-      <Fact label="پایان">
-        <ServiceExpiry subscription={subscription} />
-      </Fact>
+      {subscription.meter !== null ? (
+        <MeterFacts meter={subscription.meter} />
+      ) : (
+        <>
+          <Fact label="مصرف">
+            <UsageMeter traffic={subscription.traffic} className="max-w-64" />
+          </Fact>
+          <Fact label="پایان">
+            <ServiceExpiry subscription={subscription} />
+          </Fact>
+        </>
+      )}
       {subscription.removes_at && (
         <Fact label="حذف خودکار">
           <ServiceRemoval at={subscription.removes_at} />
         </Fact>
       )}
-      <Fact label="مدت">{formatDuration(subscription.duration_hours)}</Fact>
+      {subscription.meter === null && <Fact label="مدت">{formatDuration(subscription.duration_hours)}</Fact>}
       {subscription.duration_hours > 0 && !subscription.is_test && <Fact label="تمدید خودکار">{subscription.auto_renew ? 'روشن' : 'خاموش'}</Fact>}
       {subscription.next_period && (
         <Fact label="دوره بعدی">
@@ -581,10 +611,72 @@ function Facts({ subscription, serverPage }: { subscription: SubscriptionRow; se
           <span className="text-muted-foreground">{formatDate(subscription.claimed_at)}</span>
         </Fact>
       )}
-      <Fact label="آخرین پرسش از پنل">
-        <span className="text-muted-foreground">{subscription.last_synced_at ? timeAgo(subscription.last_synced_at) : 'هنوز نه'}</span>
-      </Fact>
+      {/* One the shop took off its panel itself has none, and none is to come. */}
+      {(subscription.last_synced_at !== null || subscription.status !== 'deleted') && (
+        <Fact label="آخرین پرسش از پنل">
+          <span className="text-muted-foreground">{subscription.last_synced_at ? timeAgo(subscription.last_synced_at) : 'هنوز نه'}</span>
+        </Fact>
+      )}
     </FactList>
+  )
+}
+
+/** What a metered service's state means for support, under it; '' for a running one. */
+const METER_HINTS: Record<MeterState, string> = {
+  running: '',
+  off_for_balance: 'موجودی کیف پول مشتری تمام شده؛ بعد از شارژ کیف پول دوباره روشن می‌شود.',
+  pool_out: 'کیف پول مشتری کافی است، ولی حجم نمایندگی این فروشگاه تمام شده؛ با خرید حجم نمایندگی خودکار دوباره روشن می‌شود.',
+  paused: 'کیف پول مشتری شارژ شده و سرویس در اجرای بعدی خودکار روشن می‌شود.',
+  disabled: 'با شارژ کیف پول روشن نمی‌شود؛ «فعال کردن دوباره» را بزنید. اگر موجودی کیف پول هم تمام شده باشد، بعد از آن تا شارژ کیف پول خاموش می‌ماند.',
+}
+
+/**
+ * The service's one state line: its status — or, for one the wallet pays as it is used, its meter's state in its place
+ * (its status stays «فعال» while it is off for the wallet), since when it is off, what that means and what its panel has
+ * not taken yet of it.
+ */
+function ServiceState({ subscription }: { subscription: SubscriptionRow }) {
+  const state = meterState(subscription)
+  if (state === null || subscription.meter === null) {
+    return (
+      <>
+        <StatusBadge status={SUBSCRIPTION_STATUS[subscription.status]} />
+        {subscription.status === 'disabled' && subscription.disabled_at && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(subscription.disabled_at)}</span>}
+      </>
+    )
+  }
+
+  const { off_at } = subscription.meter
+  const since = state === 'disabled' ? subscription.disabled_at : state === 'running' ? null : off_at
+  const pending = meterPending(state, subscription.meter)
+  return (
+    <>
+      <StatusBadge status={METER_STATE[state]} />
+      {since && <span className="ms-2 text-footnote text-muted-foreground">از {formatDate(since)}</span>}
+      {METER_HINTS[state] && <span className="block text-footnote text-muted-foreground">{METER_HINTS[state]}</span>}
+      {pending && <span className="block text-footnote text-warning">{pending}</span>}
+    </>
+  )
+}
+
+/**
+ * A service the wallet pays as it is used («پرداخت به ازای مصرف»), in place of its quota and its end (its state is the
+ * «وضعیت» line's: ServiceState): what it used since it was made (what of it is not charged yet), what that cost, the
+ * price per GB it is charged at now, and when the wallet was last charged.
+ */
+function MeterFacts({ meter }: { meter: SubscriptionMeter }) {
+  return (
+    <>
+      <Fact label="مصرف تا الان">
+        <span className="tabular">{formatBytes(meter.used_bytes)}</span>
+        {meter.unbilled_bytes > 0 && <span className="block text-footnote text-muted-foreground">{formatBytes(meter.unbilled_bytes)} از آن هنوز از کیف پول برداشته نشده است.</span>}
+      </Fact>
+      <Fact label="هزینه تا الان">{formatMoney(meter.spent)}</Fact>
+      <Fact label="قیمت هر گیگابایت">{meter.gb_price === null ? <span className="text-faint">—</span> : formatMoney(meter.gb_price)}</Fact>
+      <Fact label="آخرین برداشت">
+        <span className="text-muted-foreground">{meter.charged_at ? timeAgo(meter.charged_at) : 'هنوز نه'}</span>
+      </Fact>
+    </>
   )
 }
 

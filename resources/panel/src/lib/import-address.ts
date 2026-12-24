@@ -127,7 +127,7 @@ function refusedScheme(scheme: string): boolean {
 /** What is wrong with a template, as the server finds it (ImportUrl::problem()), in the order it looks. */
 export type ImportProblem =
   | { kind: 'long' }
-  /** A space or an invisible character in it. */
+  /** A space or an invisible character in it (a zero-width one, a direction mark). */
   | { kind: 'blank' }
   /** It starts with no scheme. */
   | { kind: 'scheme' }
@@ -159,7 +159,7 @@ function holdsAddress(template: string): boolean {
 /** What is wrong with a template as stored (the server trims it before): null when the server takes it. */
 export function importProblem(template: string): ImportProblem | null {
   if ([...template].length > IMPORT_MAX) return { kind: 'long' }
-  if (/[\s\p{Cc}]/u.test(template)) return { kind: 'blank' }
+  if (/[\s\p{Cc}\p{Cf}]/u.test(template)) return { kind: 'blank' }
   const scheme = /^([a-z][a-z0-9+.-]{1,31}):/i.exec(template)?.[1]
   if (scheme === undefined) return { kind: 'scheme' }
   if (scheme !== scheme.toLowerCase()) return { kind: 'case' }

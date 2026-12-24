@@ -7,7 +7,7 @@ namespace Tests\Unit\Imports\Sources;
 use App\Core\Security\Encrypter;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportSource;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Sources\MySqlDialect;
 use App\Modules\Imports\Sources\Stager;
 use App\Modules\Imports\Staging\Table;
@@ -110,7 +110,7 @@ final class MySqlSourceTest extends StagingTestCase
         $errors = $this->refusedWith(fn() => $stager->keepConnection($this->import(ImportSource::Database), ['password' => 'not-' . $this->connection['password']] + $this->connection));
 
         self::assertSame(['username', 'password'], array_keys($errors));
-        self::assertStringStartsWith(ImportRefusedException::DENIED, $errors['password'][0]);
+        self::assertStringStartsWith(ImportRefusals::DENIED, $errors['password'][0]);
     }
 
     private function dropTables(): void

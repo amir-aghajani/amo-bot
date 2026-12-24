@@ -9,4 +9,13 @@ enum UserStatus: string
 {
     case Active = 'active';
     case Banned = 'banned';
+
+    /** Its name on the panels (lib/statuses.ts is held to it), in the report group and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Active => 'فعال',
+            self::Banned => 'مسدود',
+        };
+    }
 }

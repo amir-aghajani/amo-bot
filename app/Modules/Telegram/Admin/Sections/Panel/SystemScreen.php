@@ -49,13 +49,12 @@ final class SystemScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        $system = (array) ($admin->api->get('/system')['system'] ?? []);
+        $system = Json::part($admin->api->get('/system'), 'system');
         $bot = Json::part($system, 'bot');
         $main = Json::part($system, 'main_bot');
         $cron = Json::part($system, 'cron');
         $config = Access::main($admin->seat) ? $admin->api->get('/settings/config') : null;
-        $groups = $config !== null ? Json::part($config, 'groups') : [];
-        $appUrl = $config === null ? null : (is_array($groups['app'] ?? null) && is_string($groups['app']['url'] ?? null) ? $groups['app']['url'] : '');
+        $appUrl = $config === null ? null : (Json::text(Json::part(Json::part($config, 'groups'), 'app'), 'url') ?? '');
 
         $view = View::make(self::TITLE, ...PanelSettingsScreen::under());
         if (($system['php_safe'] ?? true) === false) {
@@ -72,18 +71,22 @@ final class SystemScreen extends BaseScreen
         $mode = is_string($bot['mode'] ?? null) ? $bot['mode'] : 'offline';
         $mainMode = is_string($main['mode'] ?? null) ? $main['mode'] : 'offline';
         $ran = is_string($cron['last_run_at'] ?? null) ? $cron['last_run_at'] : null;
-        $webhook = $config === null ? null : (((array) ($config['meta'] ?? []))['webhook_url'] ?? null);
+        $webhook = $config === null ? null : (Json::part($config, 'meta')['webhook_url'] ?? null);
         // Whether the shop's bot's line says how it gets its messages: not while it has no token, or is off in settings.
         $saysMode = ($bot['configured'] ?? false) === true && !($mode !== 'offline' && ($bot['enabled'] ?? true) === false);
         $view->card([
             'نسخه' => Fmt::ltr((string) ($system['version'] ?? '')) . ' · ' . Fmt::ltr('PHP ' . (string) ($system['php'] ?? '')),
             ($isMain ? 'ربات اصلی' : 'ربات این فروشگاه') . (is_string($bot['username'] ?? null) ? ' ' . Fmt::plain(Fmt::ltr('@' . $bot['username'])) : '') => match (true) {
-                ($bot['configured'] ?? false) !== true => 'وصل نشده — ' . ($isMain ? 'توکن ربات تنظیم نشده است' : 'نماینده هنوز توکن رباتش را از ربات اصلی نفرستاده است'),
+                ($bot['configured'] ?? false) !== true => 'وصل نشده — ' . ($isMain ? 'توکن ربات تنظیم نشده است' : 'نماینده هنوز توکن رباتش را در ربات اصلی نفرستاده است'),
                 $mode !== 'offline' && ($bot['enabled'] ?? true) === false => 'غیرفعال از تنظیمات',
                 $mode === 'offline' => self::MODE['offline'] . ' — Webhook ثبت نشده است',
                 default => (self::MODE[$mode] ?? Fmt::e($mode)) . ' · آخرین پیام: ' . Fmt::date(is_string($bot['last_update_at'] ?? null) ? $bot['last_update_at'] : null, true),
             },
-            'کارهای زمان‌بندی‌شده' => $ran !== null ? 'فعال · آخرین اجرا: ' . Fmt::date($ran, true) . ' · ' . Fmt::number((int) ($cron['tasks'] ?? 0)) . ' وظیفه' : 'هنوز اجرا نشده‌اند؛ Cron را در «پیشرفته» راه بیندازید',
+            'کارهای زمان‌بندی‌شده' => match (true) {
+                Json::on($cron, 'running') => 'فعال · آخرین اجرا: ' . Fmt::date($ran, true) . ' · ' . Fmt::number((int) ($cron['tasks'] ?? 0)) . ' کار',
+                $ran !== null => 'متوقف شده · آخرین اجرا: ' . Fmt::date($ran, true) . '. Cron را در هاست بررسی کنید؛ آدرس و خط آن در «پیشرفته» است.',
+                default => 'هنوز اجرا نشده‌اند؛ Cron را در «پیشرفته» راه بیندازید',
+            },
             // The main bot's way, said once: left out when the line above is the main bot's and says it already.
             'دریافت پیام‌های ربات اصلی' => $isMain && $saysMode ? null : self::MODE[$mainMode] ?? Fmt::e($mainMode),
             "آدرس \u{2068}Webhook\u{2069} ربات اصلی" => $mainMode === 'webhook' && is_string($webhook) ? Fmt::code($webhook) : null,
@@ -130,7 +133,7 @@ final class SystemScreen extends BaseScreen
                 );
             case 'onn':
             case 'offf':
-                $bots = array_values(array_filter((array) (($action === 'onn' ? $admin->api->post('/system/webhook') : $admin->api->delete('/system/webhook'))['bots'] ?? []), is_array(...)));
+                $bots = Json::rows($action === 'onn' ? $admin->api->post('/system/webhook') : $admin->api->delete('/system/webhook'), 'bots');
                 [$this->outcomes, $this->shownFor] = [$bots, $admin];
                 if ($bots !== [] && array_filter($bots, static fn(array $bot): bool => ($bot['done'] ?? false) !== true) === []) {
                     $admin->notice($action === 'onn' ? "✅ \u{2068}Webhook\u{2069} همه ربات‌ها ثبت شد." : "✅ \u{2068}Webhook\u{2069} همه ربات‌ها برداشته شد.");

@@ -95,7 +95,7 @@ export function PlanCategoriesPage() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} title={(category) => (category ? `ویرایش «${category.name}»` : 'افزودن دسته')}>
+      <EditorModal editor={editor} rows={categories} title={(category) => (category ? `ویرایش «${category.name}»` : 'افزودن دسته')}>
         {(category) => (
           <CategoryForm
             category={category}

@@ -64,12 +64,13 @@ final class StoreRenewalTest extends HttpTestCase
     {
         $preview = $this->decode($this->get($this->storeApi($this->website, "/subscriptions/{$this->subscription->id}/renewal")))['renewal'];
 
-        self::assertSame(['id' => $this->plan->id, 'name' => 'یک‌ماهه', 'description' => null, 'checkout_note' => null, 'price' => '120000.00', 'traffic_gb' => 30, 'duration_days' => 30, 'duration_hours' => 720, 'devices' => 1], $preview['plan'], 'the plan as the catalogue says it');
+        self::assertSame(['id' => $this->plan->id, 'name' => 'یک‌ماهه', 'description' => null, 'checkout_note' => null, 'price' => '120000.00', 'traffic_gb' => 30, 'duration_days' => 30, 'duration_hours' => 720, 'devices' => 1, 'billing' => 'term', 'gb_price' => null], $preview['plan'], 'the plan as the catalogue says it');
         self::assertSame('120000.00', $preview['price']);
         self::assertSame([
             'term' => ['duration_days' => 60, 'duration_hours' => 1440, 'starts_at' => '2026-09-19T12:00:00+00:00', 'expires_at' => '2026-11-18T12:00:00+00:00', 'awaits_first_use' => false],
             'traffic' => ['limit_bytes' => Traffic::bytesOfGb(60), 'used_bytes' => Traffic::bytesOfGb(18), 'remaining_bytes' => Traffic::bytesOfGb(42)],
             'next_period' => ['ends_at' => '2026-10-19T12:00:00+00:00', 'bytes' => Traffic::bytesOfGb(30)],
+            'devices' => 1,
             'next_devices' => null,
         ], $preview['after'], "the plan's 30 days on top of the deadline, its 30 GB on top of the quota — and the 12 GB left going when this period ends");
         self::assertSame(0, Order::query()->count(), 'nothing ordered for a preview');
@@ -81,7 +82,7 @@ final class StoreRenewalTest extends HttpTestCase
         self::assertSame(['settled', 'renewal', 'fulfilled'], [$checkout['outcome'], $checkout['order']['type'], $checkout['order']['status']]);
         $renewed = $checkout['subscription'];
         self::assertSame($this->subscription->id, $renewed['id']);
-        self::assertSame($preview['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'next_devices' => $renewed['next_devices']], 'what the preview said');
+        self::assertSame($preview['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'devices' => $renewed['devices'], 'next_devices' => $renewed['next_devices']], 'what the preview said');
         self::assertSame('380000.00', $this->ali->balance());
     }
 
@@ -109,7 +110,7 @@ final class StoreRenewalTest extends HttpTestCase
         self::assertSame(['duration_days' => 30, 'duration_hours' => 720, 'starts_at' => null, 'expires_at' => null, 'awaits_first_use' => true], $preview['after']['term'], 'a new term from its next connection: no start yet — not the old one');
 
         $renewed = $this->decode($this->renewing($this->walletMethod()))['checkout']['subscription'];
-        self::assertSame($preview['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'next_devices' => $renewed['next_devices']], 'what the preview said');
+        self::assertSame($preview['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'devices' => $renewed['devices'], 'next_devices' => $renewed['next_devices']], 'what the preview said');
     }
 
     public function testAServiceItsCustomerMayNotRenewNowIsRefused(): void
@@ -160,16 +161,19 @@ final class StoreRenewalTest extends HttpTestCase
         $this->assertRefusedUnder('status', $underWay, $preview);
         self::assertSame(['plans' => [], 'custom_services' => false], $this->renewalPlans(), 'nothing to renew it on meanwhile');
         $this->assertRefusedUnder('status', $underWay, $another, message: 'never renewed — and paid for — twice');
-        $this->assertRefusedUnder('idempotency_key', RequestKeyReusedException::OTHER_METHOD, $otherWay, message: 'its key, but another way to pay: no request made again');
-        self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
-        $answer = $this->decode($again)['checkout'];
-        self::assertSame(['transfer', $first['order']['id'], $first['transfer']], [$answer['outcome'], $answer['order']['id'], $answer['transfer']], 'its own order: the transfer whose receipt is with support');
-        self::assertSame('awaiting_review', $answer['order']['payments'][0]['status']);
+        foreach (['made again' => $again, 'by another way to pay' => $otherWay] as $case => $response) {
+            self::assertSame(200, $response->getStatusCode(), "{$case}: {$response->getBody()}");
+            $answer = $this->decode($response)['checkout'];
+            self::assertSame(['transfer', $first['order']['id'], $first['transfer']], [$answer['outcome'], $answer['order']['id'], $answer['transfer']], "{$case}: its own order, the transfer whose receipt is with support");
+            self::assertSame('awaiting_review', $answer['order']['payments'][0]['status'], $case);
+        }
         self::assertSame([1, '500000.00'], [Order::query()->count(), $this->ali->balance()]);
     }
 
     public function testAPlanNamedForAServiceWithItsOwnMustBeThatPlan(): void
     {
+        // Plans may not change on renewal here («تغییر پلن در تمدید» off): a service with its plan renews on it alone.
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
         $quarterly = $this->plan(['name' => 'سه‌ماهه', 'price' => '300000.00', 'duration_hours' => 2160, 'traffic_gb' => 90], $this->server);
         $this->discountCode('NOWRUZ', 20);
         $path = $this->storeApi($this->website, "/subscriptions/{$this->subscription->id}/renewal");
@@ -255,7 +259,7 @@ final class StoreRenewalTest extends HttpTestCase
         $response = $this->renewing($this->walletMethod(), 'renew-2', by: 'reset_traffic');
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $renewed = $this->decode($response)['checkout']['subscription'];
-        self::assertSame($reset['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'next_devices' => $renewed['next_devices']], 'what the preview by that method said');
+        self::assertSame($reset['after'], ['term' => $renewed['term'], 'traffic' => $renewed['traffic'], 'next_period' => $renewed['next_period'], 'devices' => $renewed['devices'], 'next_devices' => $renewed['next_devices']], 'what the preview by that method said');
         self::assertSame(RenewalMethod::ResetTraffic, Order::query()->sole()->renewal_method);
     }
 

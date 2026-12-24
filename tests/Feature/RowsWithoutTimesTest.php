@@ -40,7 +40,7 @@ final class RowsWithoutTimesTest extends HttpTestCase
     public function testEveryWebsiteAnswerShowsRowsWithoutTimes(): void
     {
         $customer = $this->shop();
-        $website = $this->website();
+        $website = $this->website(['reviews_enabled' => true]);
         $token = $this->customerSession($customer);
         $this->bearer($token);
 
@@ -58,8 +58,16 @@ final class RowsWithoutTimesTest extends HttpTestCase
      */
     private function assertEveryPageAnswers(array $pages, ?string $token = null): void
     {
-        $answered = array_values(array_filter($pages, fn(string $path): bool => $this->answered($path, $token) < 300));
-        self::assertNotEmpty($answered, 'the shop has pages to show');
+        $answered = [];
+        foreach ($pages as $path) {
+            $status = $this->answered($path, $token);
+            if ($status < 300) {
+                $answered[] = $path;
+            } elseif (!str_ends_with($path, '/receipt')) {
+                self::assertLessThan(500, $status, "GET {$path}: broken before any time is taken away");
+            }
+        }
+        self::assertGreaterThan(count($pages) * 0.7, count($answered), 'the shop has most of the pages to show');
 
         foreach ($this->db()->select("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") as $table) {
             $times = array_values(array_intersect(['created_at', 'updated_at'], array_column($this->db()->select("PRAGMA table_info(\"{$table->name}\")"), 'name')));
@@ -84,8 +92,9 @@ final class RowsWithoutTimesTest extends HttpTestCase
         $ali = $this->wallet($this->customer(['telegram_id' => 1001, 'first_name' => 'Ali', 'username' => 'ali_r', 'phone' => '+989120000001']), '50000.00');
         $nameless = $this->customer(['telegram_id' => 1003, 'first_name' => null]);
         $this->admin();
-        $server = $this->fakeServer();
-        $this->inbound($server, '1');
+        $server = $this->sellingServer();
+        $this->wheelOn();
+        $this->lotteryOn();
         $plan = $this->plan(['category_id' => $this->category()->id], $server);
         $card = $this->cardMethod();
         $this->paymentCard($card);
@@ -94,8 +103,8 @@ final class RowsWithoutTimesTest extends HttpTestCase
         $order = $this->purchaseOrder($ali, $plan, $server);
         $this->receipt($this->cardPayment($order, $card), 'note');
         $this->topUpOrder($ali, '10000.00');
-        $this->subscription($ali, $plan, $server, 'USER_1');
-        $this->claimedSubscription($nameless, $server, 'CLAIMED_1');
+        $this->mirrored($this->subscription($ali, $plan, $server, 'USER_1'));
+        $this->mirrored($this->claimedSubscription($nameless, $server, 'CLAIMED_1'));
         $this->ticketMessages($this->ticket($ali), 2);
         $this->review($ali);
         $this->agentBot($this->agent($this->agencyLevel(), '1000.00', ['telegram_id' => 5252]));

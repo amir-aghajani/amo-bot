@@ -9,27 +9,31 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
+use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Services\TopUpAmounts;
 use App\Modules\Users\Services\WalletSettings;
 use App\Support\Money;
-use App\Support\Unit;
 
 /**
  * «افزایش موجودی», charging the wallet:
  *   topup:start                → the preset amounts, amounts drawn at random and «مبلغ دلخواه»; an amount typed right
  *                                away is taken too
- *   topup:custom               → an amount awaited (state `topup.amount`; «۱۵۰٬۰۰۰ تومان» is fine)
+ *   topup:custom               → an amount awaited (state `topup.amount`), read in the unit the bot's messages show
+ *                                («۸۸۰», «۸۸۰ هزار تومان»: PriceStyle::read())
  *   topup:amt:{toman}[:{method}] → the checkout (every way to pay but the wallet itself), then pay
  * The bounds are the bot settings' (WalletSettings, OrderService::topUpAllowed()). An agent's shop whose selling is
- * suspended takes none: every step, tapped or typed, says so with «بازگشت» to the wallet (paused()).
+ * suspended takes none: every step, tapped or typed, says so with «بازگشت» to the wallet (paused()). Every amount is
+ * shown in the shop's message price style («نمایش قیمت»), the preset buttons' too — the unit an amount typed is read
+ * in —; the checkout states the full Toman too where the style does not show it (Messages::moved()).
  */
 final class TopUpHandler implements Handler
 {
@@ -50,6 +54,7 @@ final class TopUpHandler implements Handler
         private readonly TypedAmounts $amounts,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
     ) {}
 
     /** The checkout of a top-up of `$amount` Toman. */
@@ -71,7 +76,7 @@ final class TopUpHandler implements Handler
             $args === [self::CUSTOM] => $this->askAmount($ctx),
             count($args) === 2 && $args[0] === self::AMOUNT => $this->checkout($ctx, (int) $args[1]),
             count($args) === 3 && $args[0] === self::AMOUNT => $this->buy($ctx, (int) $args[1], (int) $args[2]),
-            default => $ctx->edit($this->texts->get(BotText::Unknown)),
+            default => $ctx->notUnderstood($this->texts->get(BotText::Unknown)),
         };
     }
 
@@ -92,7 +97,7 @@ final class TopUpHandler implements Handler
 
         $this->screen->show(
             $ctx,
-            $this->texts->render(BotText::TopupCheckout, ['amount' => Money::format($amount)]),
+            $this->texts->render(BotText::TopupCheckout, ['amount' => Messages::moved($amount, $this->prices->messages())]),
             OrderType::WalletTopUp,
             Money::normalize($amount),
             static fn(PaymentMethod $method): string => CallbackData::build(self::CALLBACK, self::AMOUNT, $amount, $method->id),
@@ -103,11 +108,13 @@ final class TopUpHandler implements Handler
 
     /**
      * The preset amounts, the amounts drawn at random for this screen (TopUpAmounts) and «مبلغ دلخواه»; as the screen
-     * invites, an amount typed right away is awaited too.
+     * invites, an amount typed right away is awaited too — so its buttons say their amounts in the messages' style, the
+     * one a typed amount is read in: a button's number typed back is the amount it charges.
      */
     private function start(Context $ctx): void
     {
-        $button = static fn(int $amount): array => InlineKeyboard::callback(Money::format($amount), self::checkoutCallback($amount));
+        $style = $this->prices->messages();
+        $button = static fn(int $amount): array => InlineKeyboard::callback($style->format($amount), self::checkoutCallback($amount));
         $keyboard = InlineKeyboard::make()
             ->grid(array_map($button, $this->settings->topUpPresets()), 2)
             ->grid(array_map($button, $this->random->random()), 2)
@@ -127,7 +134,7 @@ final class TopUpHandler implements Handler
     /** State `topup.amount`: the amount typed — its checkout, or why it is refused. */
     private function typed(Context $ctx): void
     {
-        $amount = $this->amounts->read($ctx, Unit::Toman, $this->orders->topUpAllowed(...), $this->texts->render(BotText::TopupInvalid, $this->minimum()), self::START);
+        $amount = $this->amounts->read($ctx, $this->prices->messages(), $this->orders->topUpAllowed(...), $this->texts->render(BotText::TopupInvalid, $this->minimum()), self::START);
         if ($amount !== null) {
             $this->checkout($ctx, $amount);
         }
@@ -166,6 +173,6 @@ final class TopUpHandler implements Handler
     /** @return array{min: string} The smallest charge the bot takes, for the texts that mention it. */
     private function minimum(): array
     {
-        return ['min' => Money::format($this->settings->topUpMin())];
+        return ['min' => $this->prices->messages()->format($this->settings->topUpMin())];
     }
 }

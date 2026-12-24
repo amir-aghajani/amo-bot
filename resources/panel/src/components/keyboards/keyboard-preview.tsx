@@ -1,11 +1,11 @@
 import { CheckCheck, Menu, Mic, MoreVertical, Paperclip, Search, Smile } from 'lucide-react'
-import { leadingEmoji } from '@/components/bot-texts/button-icon'
 import { usePlainEmoji } from '@/components/bot-texts/custom-emojis'
-import { emojiKey, type EmojiLookup } from '@/components/bot-texts/emoji-map'
 import { PremiumEmoji } from '@/components/bot-texts/premium-emoji'
 import { TelegramText } from '@/components/bot-texts/telegram-html'
 import { styleOption } from '@/components/keyboards/styles'
 import type { KeyboardButtonSpec, KeyboardType } from '@/lib/api-types'
+import { leadingEmoji } from '@/lib/bot-texts/button-icon'
+import { emojiKey, type EmojiLookup } from '@/lib/bot-texts/emoji-map'
 import { cn } from '@/lib/utils'
 
 interface KeyboardPreviewProps {

@@ -10,19 +10,10 @@
 
 type Callback = () => void
 
-/** A button at the bottom of Telegram's screen: its main one, and the secondary one beside it (Bot API 7.10). */
+/** Telegram's main button, at the bottom of its screen. */
 interface BottomButton {
-  isVisible: boolean
   isProgressVisible: boolean
-  setParams: (params: {
-    text?: string
-    color?: string
-    text_color?: string
-    is_active?: boolean
-    is_visible?: boolean
-    has_shine_effect?: boolean
-    position?: 'left' | 'right' | 'top' | 'bottom'
-  }) => BottomButton
+  setParams: (params: { text?: string; color?: string; text_color?: string; is_active?: boolean; is_visible?: boolean; has_shine_effect?: boolean }) => BottomButton
   /** Its spinner; it also sets it active only when `leaveActive` is true. */
   showProgress: (leaveActive?: boolean) => BottomButton
   /** The spinner gone — and the button made active again, whatever it was set to (Telegram's script does that). */
@@ -36,7 +27,6 @@ export interface BiometricManager {
   isInited: boolean
   isBiometricAvailable: boolean
   biometricType: 'finger' | 'face' | 'unknown'
-  isAccessRequested: boolean
   isAccessGranted: boolean
   isBiometricTokenSaved: boolean
   init: (callback?: Callback) => BiometricManager
@@ -46,30 +36,20 @@ export interface BiometricManager {
   openSettings: () => BiometricManager
 }
 
-/** The colours of the user's Telegram theme (each #rrggbb, any of them may be missing on an older client). */
+/**
+ * The colours of the user's Telegram theme telegram/theme reads (each #rrggbb, any of them may be missing on an older
+ * client); the rest reach app.css as the --tg-theme-* properties.
+ */
 export interface ThemeParams {
   bg_color?: string
-  text_color?: string
-  hint_color?: string
-  link_color?: string
-  button_color?: string
-  button_text_color?: string
   secondary_bg_color?: string
-  header_bg_color?: string
-  bottom_bar_bg_color?: string
-  accent_text_color?: string
   section_bg_color?: string
-  section_header_text_color?: string
-  section_separator_color?: string
-  subtitle_text_color?: string
-  destructive_text_color?: string
 }
 
 /** The launch data's parts the page may read before the shop has checked them (never trusted for anything else). */
 interface InitDataUnsafe {
-  user?: { id: number; first_name?: string; last_name?: string; username?: string; language_code?: string; photo_url?: string }
+  user?: { id: number; photo_url?: string }
   start_param?: string
-  auth_date?: number
 }
 
 export interface TelegramWebApp {
@@ -79,31 +59,25 @@ export interface TelegramWebApp {
   platform: string
   colorScheme: 'light' | 'dark'
   themeParams: ThemeParams
-  isExpanded: boolean
   isFullscreen?: boolean
   isVersionAtLeast: (version: string) => boolean
   ready: Callback
   expand: Callback
-  close: Callback
   requestFullscreen?: Callback
   disableVerticalSwipes?: Callback
-  enableClosingConfirmation?: Callback
-  disableClosingConfirmation?: Callback
   setHeaderColor: (color: string) => void
   setBackgroundColor: (color: string) => void
   setBottomBarColor?: (color: string) => void
   onEvent: (event: string, callback: (...args: never[]) => void) => void
   offEvent: (event: string, callback: (...args: never[]) => void) => void
-  openLink: (url: string, options?: { try_instant_view?: boolean }) => void
+  openLink: (url: string) => void
   openTelegramLink: (url: string) => void
   /** Bot API 8.0: Telegram's own prompt to save a file from an https address. */
   downloadFile?: (params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => void
   showConfirm: (message: string, callback?: (confirmed: boolean) => void) => void
-  showAlert: (message: string, callback?: Callback) => void
   requestContact?: (callback?: (shared: boolean) => void) => void
-  BackButton: { isVisible: boolean; show: Callback; hide: Callback; onClick: (callback: Callback) => void; offClick: (callback: Callback) => void }
+  BackButton: { show: Callback; hide: Callback; onClick: (callback: Callback) => void }
   MainButton: BottomButton
-  SecondaryButton?: BottomButton
   HapticFeedback: {
     impactOccurred: (style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft') => void
     notificationOccurred: (type: 'error' | 'success' | 'warning') => void
@@ -191,36 +165,27 @@ export function fitText(text: string, most: number): string {
   return `${kept.trimEnd()}…`
 }
 
-/** Whether `url` is a web address: all Telegram's openLink takes. */
-const webAddress = (url: string) => /^https?:\/\//i.test(url)
+/** A Telegram web address's host, however it is written; the script's openTelegramLink takes t.me alone. */
+const TELEGRAM_HOST = /^https?:\/\/(?:www\.)?(?:t|telegram)\.me(?=[/?#]|$)/i
 
 /**
- * Open a web address: inside Telegram in its browser (the app stays open), else in a new tab. Anything but http and https
- * is refused (Telegram's script throws on it): answers whether it opened.
+ * Open a web address, the app staying open: a t.me one (a chat, a bot, a share sheet) inside Telegram, any other in
+ * Telegram's browser — outside Telegram, a new tab. Anything but http and https opens nothing, nor does an address
+ * Telegram's script refuses.
  */
-export function openLink(url: string): boolean {
-  if (!webAddress(url)) return false
+export function openLink(url: string): void {
+  if (!/^https?:\/\//i.test(url)) return
   const app = telegram()
   if (app === null) {
-    window.open(url, '_blank', 'noopener')
-    return true
-  }
-  try {
-    app.openLink(url)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** Open a t.me address inside Telegram (a chat, a bot, a share sheet), keeping the app open; a new tab outside it. */
-export function openTelegramLink(url: string): void {
-  const app = telegram()
-  if (app !== null && url.startsWith('https://t.me/')) {
-    app.openTelegramLink(url)
+    window.open(url, '_blank', 'noopener,noreferrer')
     return
   }
-  openLink(url)
+  try {
+    if (TELEGRAM_HOST.test(url)) app.openTelegramLink(url.replace(TELEGRAM_HOST, 'https://t.me'))
+    else app.openLink(url)
+  } catch {
+    // An address the script will not read as one: the screen goes on.
+  }
 }
 
 /**
@@ -244,23 +209,21 @@ export function downloadFile(url: string, fileName: string): void {
 
 /** Telegram's share sheet for `url` with `text` beside it: the customer picks a chat to send it to. */
 export function shareToChat(url: string, text: string): void {
-  openTelegramLink(`https://t.me/share/url?${new URLSearchParams({ url, text }).toString()}`)
+  openLink(`https://t.me/share/url?${new URLSearchParams({ url, text }).toString()}`)
 }
 
 /**
- * Open an address the shop gave (its support contact, an announcement's link): a t.me one inside Telegram, a web one in
- * Telegram's browser, any other — a phone number (tel:), a tg:// link — handed to the device. An address that is no
- * address (no scheme), or one that runs a script (javascript:, data:), is not followed.
+ * Open an address the shop gave (its support contact, an announcement's link): a phone number (tel:) handed to the
+ * device, a web address as openLink() opens one. Those are all the shop gives: any other scheme is not followed.
  */
 export function openAddress(url: string): void {
   const address = url.trim()
-  if (address.startsWith('https://t.me/')) openTelegramLink(address)
-  else if (webAddress(address)) openLink(address)
-  else if (/^[a-z][a-z\d+.-]*:/i.test(address) && !/^(javascript|data|vbscript|blob|file):/i.test(address)) window.location.href = address
+  if (/^tel:/i.test(address)) window.location.href = address
+  else openLink(address)
 }
 
 /** The most a confirm box's words may be (Telegram's script refuses more). */
-const CONFIRM_MOST = 256
+export const CONFIRM_MOST = 256
 
 /**
  * Ask Telegram's own confirm box (the page's outside Telegram, or on a client older than Bot API 6.2). Words too long

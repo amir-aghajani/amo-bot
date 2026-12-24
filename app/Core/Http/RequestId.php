@@ -39,10 +39,4 @@ final class RequestId
     {
         self::$current = $id;
     }
-
-    /** No request is being answered — between two tests. */
-    public static function reset(): void
-    {
-        self::$current = null;
-    }
 }

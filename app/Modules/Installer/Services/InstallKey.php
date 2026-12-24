@@ -13,10 +13,4 @@ use App\Core\Security\HostKey;
 final class InstallKey extends HostKey
 {
     public const HEADER = 'X-Install-Key';
-
-    /** @param string $path The container's `install.key`: storage/install-key.txt */
-    public function __construct(string $path)
-    {
-        parent::__construct($path);
-    }
 }

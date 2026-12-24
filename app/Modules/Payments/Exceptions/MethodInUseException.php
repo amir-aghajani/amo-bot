@@ -13,7 +13,7 @@ final class MethodInUseException extends DomainRuleException
 {
     public function __construct(PaymentMethod $method, int $payments)
     {
-        parent::__construct(sprintf('با «%s» %s پرداخت انجام شده و برای حفظ تاریخچه قابل حذف نیست؛ به‌جای حذف، آن را غیرفعال کنید.', $method->label, Persian::number($payments)));
+        parent::__construct(sprintf('با «%s» %s پرداخت انجام شده و حذف نمی‌شود تا سابقه آن‌ها بماند؛ به جای حذف، آن را غیرفعال کنید.', $method->label, Persian::number($payments)));
     }
 
     public function status(): int

@@ -23,7 +23,7 @@ final class BotTokenTest extends TestCase
     public function testItsShapeAndTheBotItNames(): void
     {
         self::assertTrue(BotToken::isWellFormed(self::TOKEN));
-        foreach (['', '123456789', '123456789:short', 'abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0', self::TOKEN . ' extra', 'bot' . self::TOKEN] as $token) {
+        foreach (['', '123456789', '123456789:short', 'abc:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0', self::TOKEN . ' extra', self::TOKEN . "\n", 'bot' . self::TOKEN] as $token) {
             self::assertFalse(BotToken::isWellFormed($token), $token);
         }
 

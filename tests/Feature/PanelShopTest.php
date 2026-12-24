@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Http\Urls;
 use App\Modules\Auth\Exceptions\ShopRefusedException;
 use App\Modules\Auth\NamedShop;
 use App\Modules\Auth\Services\SignInThrottle;
@@ -11,6 +12,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Users\Models\CustomerGroup;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Database\Events\QueryExecuted;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
@@ -24,6 +26,9 @@ use Tests\Support\FakeTelegram;
  */
 final class PanelShopTest extends HttpTestCase
 {
+    /** What a panel answers without a session: the ways in. */
+    private const WAYS_IN = ['/api/admin/auth/login', '/api/admin/auth/recovery/key', '/api/admin/auth/recovery', '/api/agent/auth/link'];
+
     private Bot $bot;
 
     protected function setUp(): void
@@ -78,6 +83,56 @@ final class PanelShopTest extends HttpTestCase
         self::assertSame(0, CustomerGroup::query()->withoutGlobalScope(CurrentBot::SCOPE)->count(), 'written nowhere');
     }
 
+    /**
+     * A tab left on a shop that is gone (the owner's), or on another agent's (an agent's): refused on every route behind
+     * the sign-in, a read, a change or a picture's address alike, before anything runs — whatever the route would have
+     * said of the request.
+     */
+    public function testEveryRouteRefusesTheShopOfAStaleTabBeforeAnythingRuns(): void
+    {
+        $ask = function (string $panel, string $shop, int $status): void {
+            // The panels' feed counts what the test itself wrote on the next statement: that one is not a request's.
+            $this->db()->table('users')->count();
+            $written = [];
+            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$written): void {
+                if (preg_match('/^(insert|update|delete)/', $query->sql) === 1) {
+                    $written[] = $query->sql;
+                }
+            }, function () use ($panel, $shop, $status): void {
+                $asked = [];
+                foreach ($this->app()->http()->getRouteCollector()->getRoutes() as $route) {
+                    $path = (string) preg_replace_callback(Urls::PLACEHOLDER, static fn(array $placeholder): string => match (true) {
+                        str_starts_with($placeholder[2] ?? '', '[0-9]') => '1',
+                        str_contains($placeholder[2] ?? '', '|') => explode('|', $placeholder[2])[0],
+                        default => 'x',
+                    }, $route->getPattern());
+                    if (!str_starts_with($path, "{$panel}/") || in_array($path, self::WAYS_IN, true)) {
+                        continue;
+                    }
+                    foreach ($route->getMethods() as $method) {
+                        $named = $this->unchecked()->send($method, $path, ['stray' => true], ['X-Requested-With' => 'XMLHttpRequest', NamedShop::HEADER => $shop]);
+                        self::assertSame([$status, ['shop']], [$named->getStatusCode(), array_keys($this->decode($named)['errors'] ?? [])], "{$method} {$path}");
+                        $asked[$method] = true;
+                        if ($method === 'GET') {
+                            self::assertSame($status, $this->unchecked()->send($method, "{$path}?shop={$shop}", ['stray' => true])->getStatusCode(), "{$path}, the shop in its query");
+                        }
+                    }
+                }
+                self::assertEqualsCanonicalizing(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], array_keys($asked));
+            });
+            self::assertSame([], $written, "{$panel}: nothing written");
+        };
+
+        $ask('/api/admin', '999', 404);
+        self::assertSame(200, $this->get('/api/admin/auth/me')->getStatusCode(), 'the sign-out of a shop that is gone ran neither');
+
+        $_SESSION = [];
+        $this->loginAsAgent($this->bot);
+        $ask('/api/agent', (string) Bot::MAIN, 403);
+        self::assertSame(200, $this->get('/api/agent/auth/me')->getStatusCode(), 'nor did that of the other agent\'s tab');
+        self::assertSame([], $this->telegram()->calls(), 'nothing fetched');
+    }
+
     public function testANameThatIsNoShopsIsRefused(): void
     {
         $refused = fn(ResponseInterface $response): array => [$response->getStatusCode(), $this->decode($response)['errors'] ?? null];
@@ -85,7 +140,7 @@ final class PanelShopTest extends HttpTestCase
         self::assertSame([422, ['shop' => [NamedShop::MALFORMED]]], $refused($this->unchecked()->get('/api/admin/users', [NamedShop::HEADER => 'agent'])));
         self::assertSame([422, ['shop' => [NamedShop::MALFORMED]]], $refused($this->unchecked()->get('/api/admin/users', [NamedShop::HEADER => '0'])));
         self::assertSame([422, ['shop' => [NamedShop::MALFORMED]]], $refused($this->get('/api/admin/bot/qr-background?shop=' . Bot::MAIN, [NamedShop::HEADER => (string) $this->bot->id])), 'two shops named at once');
-        self::assertSame([422, ['shop' => [NamedShop::QUERY_ON_A_CHANGE]]], $refused($this->postJson('/api/admin/customer-groups?shop=' . $this->bot->id, ['name' => 'VIP'])), 'a change names its shop in the header alone');
+        self::assertSame([422, ['shop' => [NamedShop::QUERY_ON_A_CHANGE]]], $refused($this->unchecked()->postJson('/api/admin/customer-groups?shop=' . $this->bot->id, ['name' => 'VIP'])), 'a change names its shop in the header alone');
         self::assertSame(0, CustomerGroup::query()->withoutGlobalScope(CurrentBot::SCOPE)->count());
     }
 

@@ -20,9 +20,8 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * wallet and the methods added —, each a button that is its row (its chip, name and how it settles or its cards) to its
  * own screen (PaymentMethodScreen); over them only what the buttons cannot say: how many are on, why a method switched
  * on is offered to nobody now — or to nobody outside its cards' groups —, and that one switched off is still on for the
- * customers on its allow list
- * (PaymentWords::switch()). «➕ افزودن روش پرداخت» (PaymentDriversScreen) and «⚡️ تایید خودکار واریز» with
- * its state (DepositSettingsScreen); how the list works folded away.
+ * customers on its allow list (PaymentWords::switch()). «➕ افزودن روش پرداخت» (PaymentDriversScreen) and «⚡️ تایید
+ * خودکار واریز» with its state (DepositSettingsScreen); how the list works folded away.
  */
 final class PaymentMethodsScreen extends BaseScreen
 {
@@ -38,16 +37,15 @@ final class PaymentMethodsScreen extends BaseScreen
             ->total(count($methods), 'روش', Fmt::number(count($on)) . ' فعال');
         $buttons = [];
         foreach ($methods as $method) {
-            $why = PaymentWords::unoffered($method);
             // Offered to nobody (its chip says so too), or to nobody outside its cards' groups (its line alone).
-            $warning = $why ?? PaymentWords::groupsOnly($method) ?? PaymentWords::everyoneFull($method);
+            $warning = PaymentWords::warning($method);
             if ($warning !== null) {
                 $view->line('⚠️ ' . Fmt::e((string) ($method['label'] ?? '')) . ': ' . Fmt::e($warning));
             } elseif (!Json::on($method, 'enabled') && PaymentWords::allowed($method) > 0) {
                 // Off, its chip says; still used by the customers on its allow list, which only this line says.
                 $view->line(Fmt::e((string) ($method['label'] ?? '')) . ': ' . Fmt::e(PaymentWords::switch($method)));
             }
-            $buttons[] = Button::to(self::label($method, $why !== null), PaymentMethodScreen::ID, Nav::SHOW, (int) ($method['id'] ?? 0));
+            $buttons[] = Button::to(self::label($method, PaymentWords::unoffered($method) !== null), PaymentMethodScreen::ID, Nav::SHOW, (int) ($method['id'] ?? 0));
         }
 
         return $view->grid(1, ...$buttons)

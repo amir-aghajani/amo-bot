@@ -15,8 +15,8 @@ use Tests\BotTestCase;
 /**
  * How a handler answers in its chat (Telegram\Context): a tap answered once; a screen edited in place of the tapped
  * message — or, where Telegram will not edit it (a picture, a message past editing), the old one replaced, so the chat
- * keeps one message —; only the buttons redrawn when a switch flips; and the customer's own message taken off, never
- * the bot's.
+ * keeps one message —; one that must be sent (a protected one) in the tapped message's place; only the buttons redrawn
+ * when a switch flips; and the customer's own message taken off, never the bot's.
  */
 final class ContextTest extends BotTestCase
 {
@@ -119,6 +119,27 @@ final class ContextTest extends BotTestCase
 
         self::assertSame(['deleteMessage', 'sendMessage'], $this->calls());
         self::assertSame('done', $this->params(1)['text']);
+    }
+
+    public function testAMessageThatMustBeSentTakesTheTappedOnesPlaceOrLeavesItWithoutButtons(): void
+    {
+        $this->context($this->tap('x', message: ['message_id' => self::POST]))->resend('protected', ['protect_content' => true]);
+        self::assertSame(['deleteMessage', 'sendMessage'], $this->calls());
+        self::assertSame(['protected', 'true'], [$this->params(1)['text'], $this->params(1)['protect_content']]);
+
+        // Past Telegram's two days the tapped message stays: its buttons go, so nothing on it is tapped again.
+        $this->telegram()->reset();
+        $this->telegram()->fail(400, "Bad Request: message can't be deleted for everyone");
+        $this->context($this->tap('x', message: ['message_id' => self::POST]))->resend('protected');
+        self::assertSame(['deleteMessage', 'editMessageReplyMarkup', 'sendMessage'], $this->calls());
+        self::assertSame([(string) self::POST, ['inline_keyboard' => []]], [$this->params(1)['message_id'], $this->markup(1)]);
+
+        // Gone altogether: neither can be done, and the text goes all the same.
+        $this->telegram()->reset();
+        $this->telegram()->fail(400, 'Bad Request: message to delete not found');
+        $this->telegram()->fail(400, 'Bad Request: message to edit not found');
+        $this->context($this->tap('x'))->resend('protected');
+        self::assertSame(['deleteMessage', 'editMessageReplyMarkup', 'sendMessage'], $this->calls());
     }
 
     public function testTheCustomersOwnMessageIsTakenOffNeverTheBots(): void

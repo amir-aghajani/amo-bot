@@ -18,7 +18,7 @@ final readonly class Attach
     public const COOKIE = 'cookie';
 
     /** A header's, a query parameter's or a cookie's name: English letters, digits and `_ . -`. */
-    private const NAME = '/^[A-Za-z0-9_.-]{1,100}$/';
+    private const NAME = '/^[A-Za-z0-9_.-]{1,100}\z/';
 
     /** What a query parameter's value is: the token itself. */
     private const TOKEN_ITSELF = '{{token}}';

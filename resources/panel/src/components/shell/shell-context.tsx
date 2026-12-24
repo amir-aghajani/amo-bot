@@ -17,8 +17,11 @@ export interface PanelShell {
   role: string
   /** Under the brand, on the menu's level — the owner's shop picker (it reads the rail from `useRail()`). */
   picker?: ComponentType
-  /** Beside a section's name in a column, what waits there (the agents' pending requests) — drawn by the panel. */
-  sectionBadge?: ComponentType<{ area: string; section: string }>
+  /**
+   * Beside a section's name in a column, what waits there (the agents' pending requests) — drawn by the panel. As `dot`,
+   * where the names are out of sight (the page's icon on the rail): a dot alone, its words for assistive tech.
+   */
+  sectionBadge?: ComponentType<{ area: string; section: string; dot?: boolean }>
   /**
    * A strip over every page the panel wants read wherever its user is (an agent's shop that sells nothing now, the
    * owner's host on a PHP with security holes open).
@@ -77,13 +80,13 @@ export function ShellProvider({ panel, children }: { panel: PanelShell; children
   const collapsed = choice ?? narrow
   const isMobile = useMediaQuery(PHONE)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const { pathname } = useLocation()
+  const { key } = useLocation()
 
-  // Navigating always dismisses the phone drawer — and so does a window grown past a phone's (a phone turned on its
-  // side), whose sidebar takes over: turned back, the drawer stays shut.
-  const [drawerPath, setDrawerPath] = useState(pathname)
-  if (drawerPath !== pathname) {
-    setDrawerPath(pathname)
+  // Navigating always dismisses the phone drawer — to the page already on screen too (its link pressed) — and so does a
+  // window grown past a phone's (a phone turned on its side), whose sidebar takes over: turned back, the drawer stays shut.
+  const [drawerAt, setDrawerAt] = useState(key)
+  if (drawerAt !== key) {
+    setDrawerAt(key)
     setMobileOpen(false)
   }
   if (mobileOpen && !isMobile) setMobileOpen(false)

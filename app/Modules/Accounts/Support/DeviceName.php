@@ -38,17 +38,13 @@ final class DeviceName
         'Linux' => 'Linux',
     ];
 
-    private const MAX = 128;
-
-    /** The device's name, MAX characters at most. */
+    /** The device's name. */
     public static function of(string $userAgent): string
     {
         $browser = self::first(self::BROWSERS, $userAgent);
         $system = self::first(self::SYSTEMS, $userAgent);
 
-        $name = $system === null ? ($browser ?? 'دستگاه ناشناس') : ($browser ?? 'مرورگر') . ' در ' . $system;
-
-        return mb_substr($name, 0, self::MAX);
+        return $system === null ? ($browser ?? 'دستگاه ناشناس') : ($browser ?? 'مرورگر') . ' در ' . $system;
     }
 
     /** @param array<string, string> $names Mark => name, in the order they are tried */

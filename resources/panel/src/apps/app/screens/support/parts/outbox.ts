@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { fieldProblem, problemOf, requestKey, store } from '@/apps/app/lib/store'
 import { keepTicket } from '@/apps/app/screens/support/parts/words'
@@ -14,7 +15,8 @@ import type { StoreTicketDetail, StoreTicketMessage, StoreTicketResponse } from 
  * its picture from the device. One that failed stays with the shop's words for why, to send again or let go; one refused
  * for its picture alone may go without it. A message that got no answer, or met the shop's failure, may have arrived all
  * the same: it goes under an Idempotency-Key of its own, the same each time it goes again, so the shop never writes it
- * twice — and before it goes again the ticket is read, and found there it is taken as it is.
+ * twice — and before it goes again the ticket is read, and found there it is taken as it is. The customer may leave the
+ * screen meanwhile: what waits still goes, and one that fails then, with no bubble left to say so, is a toast.
  */
 
 export interface Outgoing {
@@ -69,6 +71,8 @@ export function useOutbox(ticketId: number) {
   const [adopted, setAdopted] = useState<ReadonlyMap<number, Adopted>>(new Map())
   const taken = useRef(new Map<number, Adopted>())
   const busy = useRef(false)
+  /** The customer left the conversation. */
+  const left = useRef(false)
   const write = useMutation({
     mutationFn: ({ body, file, idempotencyKey }: { body: string; file: Blob | null; idempotencyKey: string }) =>
       store.post(`/tickets/${ticketId}/messages`, file === null ? { body } : { body, file }, { idempotencyKey }),
@@ -122,6 +126,7 @@ export function useOutbox(ticketId: number) {
       // failure (a timeout before PHP finished). Only a refusal (a 4xx) of the write says it did not.
       const unanswered = !absent || isTransportError(error) || (error instanceof ApiError && error.status >= 500)
       change(item.key, { state: 'failed', problem: problemOf(error), pictureRefused: item.file !== null && fieldProblem(error, 'file') !== undefined, unanswered })
+      if (left.current) toast.error(`پیام شما در تیکت فرستاده نشد. ${problemOf(error)}`)
     }
   }
 
@@ -175,13 +180,15 @@ export function useOutbox(ticketId: number) {
   }
 
   // The pictures' addresses on the device go with the screen.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    left.current = false
+
+    return () => {
+      left.current = true
       list.current.forEach((item) => item.preview !== null && URL.revokeObjectURL(item.preview))
       taken.current.forEach((entry) => entry.preview !== null && URL.revokeObjectURL(entry.preview))
-    },
-    [],
-  )
+    }
+  }, [])
 
   return { items, adopted, sending: items.some((item) => item.state !== 'failed'), add, retry, discard }
 }

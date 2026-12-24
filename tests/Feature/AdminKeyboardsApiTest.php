@@ -72,7 +72,7 @@ final class AdminKeyboardsApiTest extends HttpTestCase
         $bad = $this->unchecked()->putJson('/api/admin/keyboards/start', [
             'type' => 'reply',
             'rows' => [
-                [['action' => 'buy', 'label' => 'A', 'style' => 'pink'], ['action' => 'buy', 'label' => 'B'], ['action' => 'nope', 'label' => '']],
+                [['action' => 'buy', 'label' => 'A', 'style' => 'pink'], ['action' => 'buy', 'label' => 'B'], ['action' => 'nope', 'label' => "\u{2800}"]],
                 [['action' => 'support', 'label' => 'A']],
             ],
         ]);

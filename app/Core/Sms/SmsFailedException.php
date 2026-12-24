@@ -19,14 +19,14 @@ final class SmsFailedException extends DomainRuleException
         string $message,
         /** Why, in the provider's words. */
         public readonly string $reason,
-        ?\Throwable $previous,
+        ?\Throwable $previous = null,
     ) {
         parent::__construct($message, 0, $previous);
     }
 
-    public static function because(string $reason, ?\Throwable $previous = null): self
+    public static function because(string $reason): self
     {
-        return new self(self::MESSAGE, $reason, $previous);
+        return new self(self::MESSAGE, $reason);
     }
 
     /** The same failure as the owner reads it: what the provider said. */

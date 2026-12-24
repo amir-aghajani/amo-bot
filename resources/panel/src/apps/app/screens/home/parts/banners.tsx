@@ -111,9 +111,9 @@ function bannersOf(shop: StoreResponse, sales: StoreSale[], perks: boolean): Ban
       key: 'referral',
       icon: UsersRound,
       colors: ['#12b886', '#0b8bb0'],
-      kicker: 'دعوت از دوستان',
+      kicker: 'دعوت دوستان',
       title: shop.referral.first_only ? `${share} از اولین پرداخت هر دوست، برای شما` : `${share} از پرداخت‌های دوستانتان، برای شما`,
-      text: 'لینک دعوت خود را بفرستید',
+      text: 'لینک دعوتتان را برایشان بفرستید',
       to: '/club/referral',
     })
   }

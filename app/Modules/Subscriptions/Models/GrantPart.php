@@ -12,21 +12,21 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * A grant's part on one server, worked through by Services\Grants one service at a time past the `last_subscription_id`
- * cursor, by whoever holds its lease (Core\Database\Lease). An unreachable panel holds it at the service it was on
- * (`waiting_reason`); the grant's other servers go on. The database allows one running part per server
- * (`running_server_id`, a generated unique column set while the part runs).
+ * A grant's part for one server: the services that were on it when the grant was issued (GrantShare), worked through by
+ * Services\Grants one at a time, by whoever holds the part's lease (Core\Database\Lease). Those on an unreachable panel
+ * hold it (`waiting_reason`) once the others have had their turn; the grant's other parts go on. The database allows one
+ * running part per server (`running_server_id`, a generated unique column set while the part runs).
  *
  * @property int $id
  * @property int $grant_id
  * @property int $server_id
  * @property GrantStatus $status
- * @property int $last_subscription_id
- * @property int $total the services it was going to reach when issued
+ * @property int $total its services: granted, skipped and failed together once each had its turn
  * @property int $granted
  * @property int $skipped services the grant was not for when their turn came (gone, switched off, ended, given nothing)
  * @property int $failed
- * @property string|null $waiting_reason why it waits at the service it was on (its panel out of reach), for the owner
+ * @property int $moved of those reached, how many had moved to another server by their turn
+ * @property string|null $waiting_reason why some of its services wait (their panel out of reach), for the owner
  * @property string|null $last_failure the latest service the panel refused, and why
  * @property string|null $lease_token
  * @property Carbon|null $leased_until
@@ -47,11 +47,11 @@ class GrantPart extends Model
         'grant_id' => 'integer',
         'server_id' => 'integer',
         'status' => GrantStatus::class,
-        'last_subscription_id' => 'integer',
         'total' => 'integer',
         'granted' => 'integer',
         'skipped' => 'integer',
         'failed' => 'integer',
+        'moved' => 'integer',
         'leased_until' => 'datetime',
         'finished_at' => 'datetime',
     ];

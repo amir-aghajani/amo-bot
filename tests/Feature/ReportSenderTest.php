@@ -23,7 +23,10 @@ use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Reports\UserManagement;
 use App\Modules\Telegram\Tasks\SendReportsTask;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
@@ -367,6 +370,40 @@ final class ReportSenderTest extends DatabaseTestCase
         self::assertSame(2, ReportMessage::waiting()->count());
     }
 
+    /**
+     * Telegram says nothing to the bot when topics are turned on again: the report that gets through ends the problem. A
+     * right the bot lacks stays the screen's: a member without it may still post.
+     */
+    public function testAReportThatGetsThroughEndsTheProblemThatStoppedThem(): void
+    {
+        $state = $this->service(ReportGroupState::class);
+        foreach ([[GroupProblem::ForumOff, null], [GroupProblem::Removed, null], [GroupProblem::NoTopicsRight, GroupProblem::NoTopicsRight]] as [$problem, $left]) {
+            $state->setProblem($problem);
+            $this->reports()->notice(Topic::Errors, 'یک');
+
+            self::assertSame(1, $this->sender()->flush());
+            self::assertSame($left, $state->problem(), $problem->name);
+        }
+    }
+
+    /** A verdict queued while its receipt is on its way waits for it: sooner, it would answer nothing and leave the buttons. */
+    public function testAFollowUpNeverOvertakesTheReportItAnswers(): void
+    {
+        $payment = $this->cardPayment($this->topUpOrder($this->customer(), '250000'), $this->cardMethod());
+        $this->receipt($payment);
+        ReportMessage::query()->update([Lease::TOKEN => 'another-sender', Lease::UNTIL => now()->addSeconds(30)]);
+        $this->reports()->receiptRejected($payment->refresh(), null);
+        $this->reports()->notice(Topic::Users, 'کاربر');
+
+        self::assertSame(1, $this->sender()->flush(), 'the rest goes on');
+        self::assertSame(['کاربر'], array_column(array_column($this->telegram()->history, 'params'), 'text'));
+
+        Carbon::setTestNow(now()->addSeconds(31));
+        $this->telegram()->reset();
+        self::assertSame(2, $this->sender()->flush());
+        self::assertSame(['copyMessage', 'sendMessage', 'editMessageReplyMarkup'], $this->telegram()->calls(), 'the receipt, its verdict, its buttons off');
+    }
+
     public function testAnUnreachableTelegramHoldsTheReportsBack(): void
     {
         $this->reports()->notice(Topic::Errors, 'یک');
@@ -377,6 +414,40 @@ final class ReportSenderTest extends DatabaseTestCase
         self::assertSame(1, ReportMessage::waiting()->count());
         self::assertNotNull($this->service(ReportGroupState::class)->pausedUntil());
         self::assertNull($this->service(ReportGroupState::class)->problem(), 'nothing is wrong with the group');
+    }
+
+    /** No answer to a send the group may show already: tried three times, then given up on, the next report going. */
+    public function testAReportThatMayHaveArrivedEachTimeIsSentThreeTimesAtMost(): void
+    {
+        $this->reports()->notice(Topic::Errors, 'یک');
+        $this->reports()->notice(Topic::Errors, 'دو');
+        $lost = ReportMessage::query()->oldest('id')->firstOrFail();
+        $this->telegram()->on('sendMessage', static fn(array $params): mixed => $params['text'] === 'یک' ? throw new NetworkTimeoutException('cURL error 28: Operation timed out', new Request('POST', 'https://api.telegram.org')) : ['message_id' => 9]);
+
+        foreach ([1, 2, 3] as $try) {
+            self::assertSame(0, $this->sender()->flush());
+            self::assertSame([$try, $try === 3], [$lost->refresh()->attempts, $lost->failed_at !== null], "try {$try}");
+            Carbon::setTestNow($this->service(ReportGroupState::class)->pausedUntil()?->addSecond());
+        }
+
+        self::assertSame(1, $this->sender()->flush());
+        self::assertSame(['یک', 'یک', 'یک', 'دو'], array_column(array_column($this->telegram()->history, 'params'), 'text'));
+        self::assertStringContainsString('timed out', (string) $lost->error);
+    }
+
+    /** A send that certainly did nothing is no such try: it is made again for as long as the report waits. */
+    public function testAReportThatCertainlyDidNotGoIsTriedForAsLongAsItWaits(): void
+    {
+        $this->reports()->notice(Topic::Errors, 'یک');
+        $this->telegram()->on('sendMessage', static fn(): mixed => FakeTelegram::error(502, 'Bad Gateway'));
+        for ($try = 0; $try < 6; $try++) {
+            self::assertSame(0, $this->sender()->flush());
+            Carbon::setTestNow($this->service(ReportGroupState::class)->pausedUntil()?->addSecond());
+        }
+        $this->telegram()->on('sendMessage', static fn(): array => ['message_id' => 9]);
+
+        self::assertSame(1, $this->sender()->flush());
+        self::assertSame(0, ReportMessage::query()->sole()->attempts);
     }
 
     public function testAReportTelegramRefusesForGoodIsDroppedAndTheNextOneGoes(): void
@@ -527,6 +598,31 @@ final class ReportSenderTest extends DatabaseTestCase
         self::assertSame(3, $row->attempts);
         self::assertNotNull($row->failed_at, 'given up on');
         self::assertSame([], $this->telegram()->calls(), 'not tried a fourth time');
+    }
+
+    /** What fails before Telegram is asked (the shop's files, here a query) is a try of its row: the queue goes on past it. */
+    public function testAReportTheShopItselfFailsToSendIsGivenUpOnAndHoldsUpTheRestNoLonger(): void
+    {
+        $this->reports()->notice(Topic::Errors, 'خراب');
+        $broken = ReportMessage::query()->sole();
+        $broken->forceFill(['reply_ref' => 'receipt:broken'])->save();
+        $this->reports()->notice(Topic::Errors, 'سالم');
+        $logs = $this->logs();
+
+        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query): void {
+            if (in_array('receipt:broken', $query->bindings, true) && str_starts_with($query->sql, 'select')) {
+                throw new \RuntimeException('The picture store cannot be read.');
+            }
+        }, function () use ($broken): void {
+            foreach ([1, 2, 3] as $try) {
+                self::assertSame(0, $this->sender()->flush());
+                self::assertSame([$try, null, $try === 3], [$broken->refresh()->attempts, $broken->lease_token, $broken->failed_at !== null], "try {$try}");
+            }
+            self::assertSame(1, $this->sender()->flush(), 'the one behind it goes');
+        });
+
+        self::assertSame(['سالم'], array_column(array_column($this->telegram()->history, 'params'), 'text'));
+        self::assertTrue($logs->hasErrorThatContains('The picture store cannot be read.'));
     }
 
     public function testTheTaskSendsAndForgetsOldRows(): void

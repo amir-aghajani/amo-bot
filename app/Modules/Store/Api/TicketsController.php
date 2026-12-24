@@ -8,8 +8,8 @@ use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Http\Customer;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Presenters\TicketPresenter;
 use App\Modules\Store\Services\CustomerTickets;
 use App\Modules\Support\Enums\TicketChannel;
@@ -43,15 +43,18 @@ final class TicketsController extends ApiController
     }
 
     /**
-     * POST /tickets — {subject, body, subscription_id?}, and `file` as a form: the ticket opened, 201.
+     * POST /tickets — {subject, body, subscription_id?}, and `file` as a form: the ticket opened, 201. With an
+     * Idempotency-Key if the caller sends one: the same ticket again is answered by the one the key opened.
      *
-     * @throws ValidationException 422
+     * @throws ValidationException 422, on `idempotency_key` too (malformed)
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      * @throws TooManyAttemptsException 429
      */
     public function open(Request $request, Response $response): Response
     {
         $customer = Customer::of($request)->user;
-        $ticket = $this->support->open($customer, $this->input($request), $this->uploadedFile($request), TicketChannel::Web);
+        $key = IdempotencyKey::optional($request);
+        $ticket = $this->support->open($customer, $this->input($request), $this->uploadedFile($request), TicketChannel::Web, $key);
 
         return $this->json($response, ['ticket' => TicketPresenter::detail($this->tickets->find($customer, $ticket->id))], 201);
     }

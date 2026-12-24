@@ -24,6 +24,12 @@ use App\Modules\Imports\Staging\Staged;
  */
 final class Catalog
 {
+    /** Every panel, as `Location` names it. */
+    private const EVERY_PANEL = '/all';
+
+    /** A product's traffic reset that is none (`data_limit_reset`); any other resets it on a schedule. */
+    private const NO_RESET = 'no_reset';
+
     /** Who sees a product, as Faoxima's `agent` lists them: customers (`f`), or everyone. */
     private const FOR_CUSTOMERS = ['f', 'all', 'allusers'];
 
@@ -81,7 +87,7 @@ final class Catalog
             $seen = array_map(strtolower(...), Cell::list($row['agent'] ?? null));
             $listed = self::panelKeys($row, $panels);
             $panelKeys = self::unhidden($row, $listed, $panels);
-            $soldOn = $panelKeys ?? ['/all'];
+            $soldOn = $panelKeys ?? [self::EVERY_PANEL];
             sort($soldOn);
             // Faoxima's codes are four random hex digits: one that repeats is the product's id instead.
             $code = Cell::text($row['code_product'] ?? null);
@@ -96,7 +102,7 @@ final class Catalog
                 'listed' => $listed,
                 'forCustomers' => $seen === [] || array_intersect($seen, self::FOR_CUSTOMERS) !== [],
                 'tier' => array_values(array_intersect(Twins::TIERS, $seen))[0] ?? null,
-                'twin' => implode('|', [Cell::number($row['Volume_constraint'] ?? null) ?? '0', Cell::whole($row['Service_time'] ?? null), implode(',', $soldOn)]),
+                'twin' => PlanTerms::readable($row) ? implode('|', [Cell::number($row['Volume_constraint'] ?? null) ?? '0', Cell::whole($row['Service_time'] ?? null), implode(',', $soldOn)]) : "#{$seq}",
                 'category' => $named[0] ?? null,
                 'categories' => $named,
                 'price' => Cell::amount($row['price_product'] ?? null),
@@ -143,17 +149,18 @@ final class Catalog
                     panelKeys: $product['panels'],
                     agentsOnly: !$product['forCustomers'],
                     categoryShown: $asked,
+                    readable: PlanTerms::readable($row),
                 );
             }
             foreach (array_slice($product['categories'], 1) as $category) {
                 $byCategory[$category][] = $planKey;
             }
             // Bought before it was hidden from a panel, a service there still renews from it.
-            $sold[] = ['key' => $product['key'], 'name' => $name, 'volume' => $traffic, 'days' => $days, 'panels' => $product['listed'], 'plan' => $planKey];
+            $sold[] = ['key' => $product['key'], 'name' => $name, 'volume' => PlanTerms::readable($row) ? $traffic : '', 'days' => $days, 'panels' => $product['listed'], 'plan' => $planKey];
             $seniorPrices = $seniorPrices || (!$product['forCustomers'] && $product['tier'] === 'n2');
             $reset = Cell::text($row['data_limit_reset'] ?? null);
             $devicesLost = $devices === null || ($hwid > 0 && array_intersect($drivers, self::DEVICES_LOST) !== []);
-            $withOptions += $devicesLost || trim((string) ($row['one_buy_status'] ?? '')) === '1' || ($reset !== null && $reset !== 'no_reset') ? 1 : 0;
+            $withOptions += $devicesLost || trim((string) ($row['one_buy_status'] ?? '')) === '1' || ($reset !== null && $reset !== self::NO_RESET) ? 1 : 0;
         }
         // In Faoxima's own order: by position, those without one (0) last, then by id — within their categories' while it asked for one.
         $order = static function (int $seq) use ($products, $plans, $categories, $shown): array {
@@ -223,7 +230,7 @@ final class Catalog
     private static function panelKeys(array $row, Panels $panels): ?array
     {
         $names = Cell::list($row['Location'] ?? null);
-        if ($names === [] || in_array('/all', $names, true)) {
+        if ($names === [] || in_array(self::EVERY_PANEL, $names, true)) {
             return null;
         }
 
@@ -240,8 +247,7 @@ final class Catalog
      */
     private static function unhidden(array $row, ?array $listed, Panels $panels): ?array
     {
-        $hidden = json_decode((string) ($row['hide_panel'] ?? ''), true);
-        $hidden = is_array($hidden) ? array_map(strval(...), array_filter($hidden, 'is_scalar')) : [];
+        $hidden = array_map(strval(...), array_filter(Cell::json($row['hide_panel'] ?? null), 'is_scalar'));
 
         return $hidden === [] ? $listed : array_values(array_diff($listed ?? $panels->panels(), $hidden));
     }

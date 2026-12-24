@@ -34,8 +34,17 @@ abstract class WebsiteCard extends Card
      */
     protected static function part(array $values, string $key): array
     {
-        $website = Json::part($values, 'website');
+        return Json::part(self::website($values), $key);
+    }
 
-        return is_array($website[$key] ?? null) ? $website[$key] : [];
+    /**
+     * The website itself as the API answered it (WebsiteSource::flat()).
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    protected static function website(array $values): array
+    {
+        return Json::part($values, 'website');
     }
 }

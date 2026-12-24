@@ -10,13 +10,18 @@ namespace App\Modules\Imports\Records;
  */
 final class ImportedTicket
 {
+    /**
+     * `$messages` in order, their `at` null where the other bot kept no time. A conversation without a word is none: its
+     * migrator passes it over.
+     *
+     * @param non-empty-list<array{staff: bool, text: string, at: \DateTimeImmutable|null}> $messages
+     */
     public function __construct(
         /** What finds it in the other bot — MirzaBot's line: its code and its customer, `code|customer`. */
         public readonly string $key,
         public readonly string $customerKey,
         public readonly string $subject,
-        /** @var list<array{staff: bool, text: string, at: \DateTimeImmutable|null}> In order; `at` null where the other bot kept no time. */
-        public readonly array $messages = [],
+        public readonly array $messages,
         /** Closed; else answered — support's word was the last. */
         public readonly bool $closed = true,
         /** The reseller bot the customer is of, when they come only with its switch (ImportedCustomer::$reseller). */

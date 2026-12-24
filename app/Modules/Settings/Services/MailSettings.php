@@ -7,6 +7,7 @@ namespace App\Modules\Settings\Services;
 use App\Core\Config\ConfigFile;
 use App\Core\Config\Repository as Config;
 use App\Core\Drivers\Registry;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Choice;
 use App\Core\Forms\Fields\EmailAddress;
@@ -14,8 +15,10 @@ use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\FieldRefused;
 use App\Core\Forms\Fields\Text;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Core\Mail\MailDriver;
 use App\Core\Mail\MailTransport;
+use App\Support\Input;
 
 /**
  * The mail part of config.php (ConfigSettings' `mail` group): the way out (none or a mail driver), that driver's
@@ -72,13 +75,26 @@ final class MailSettings
         return ['MAIL_TRANSPORT' => $key] + (new Form('mail', [...$this->drivers->get($key)->describe()->form->fields, ...$this->sender()]))->check($input, $this->kept());
     }
 
+    /**
+     * Whether the group is still as the form was opened on it (OpenedSettings), by the way out it had then.
+     *
+     * @param array<string, mixed> $input
+     * @throws SettingsChangedException
+     */
+    public function askOpened(array $input): void
+    {
+        $driver = $this->drivers->find(Input::text(OpenedSettings::values($input), 'transport'));
+        $fields = $driver === null ? [] : [...$driver->describe()->form->fields, ...$this->sender()];
+        OpenedSettings::askForm(new Form('mail', [$this->transport(), ...$fields]), $input, $this->kept());
+    }
+
     /** The way out: none or a driver; defaults to the running one (none for a driver it does not have). */
     private function transport(): Choice
     {
         $keys = [MailTransport::NONE, ...array_map(static fn(MailDriver $driver): string => $driver->key(), $this->drivers->all())];
         $running = (string) $this->config->get('mail.transport');
 
-        return new Choice('transport', 'MAIL_TRANSPORT', in_array($running, $keys, true) ? $running : MailTransport::NONE, $keys, refusal: 'روش ارسال ایمیل باید یکی از این‌ها باشد: ' . implode('، ', $keys) . '.');
+        return new Choice('transport', 'MAIL_TRANSPORT', in_array($running, $keys, true) ? $running : MailTransport::NONE, $keys, refusal: 'روش ارسال ایمیل را از فهرست انتخاب کنید.');
     }
 
     /**

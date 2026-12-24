@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\Models\Server;
@@ -13,7 +14,9 @@ use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * A Guard panel through the generic code, against a fake of its API: added and checked on the servers screen with an
@@ -30,6 +33,7 @@ final class GuardConnectorTest extends HttpTestCase
     {
         parent::setUp();
 
+        Carbon::setTestNow('2026-12-06 12:00:00');
         $this->loginAsAdmin();
     }
 
@@ -78,7 +82,7 @@ final class GuardConnectorTest extends HttpTestCase
         $server = Server::query()->findOrFail($data['server']['id']);
         self::assertSame(['seller1', null], [$server->username, $server->api_token], 'one way in kept');
         // The key that sign-in gave is kept for the saved server, encrypted: the next requests' clients send it, signing in no more.
-        $kept = glob($this->app()->container()->get('panel.tokens') . '/*') ?: [];
+        $kept = Files::in($this->app()->container()->get('panel.tokens'));
         self::assertCount(1, $kept);
         self::assertStringNotContainsString(self::ADMIN_KEY, (string) file_get_contents($kept[0]));
         $this->panelHttp()->reset();
@@ -154,6 +158,20 @@ final class GuardConnectorTest extends HttpTestCase
         self::assertSame(['GET /api/subscriptions'], $this->panelHttp()->calls(), 'the server\'s own list, never the link\'s address');
     }
 
+    public function testASaleWhoseCreateGotNoAnswerKeepsTheSubscriptionGuardMade(): void
+    {
+        $server = $this->panelServer('GD', ['driver' => 'guard', 'base_url' => 'https://guard.example', 'api_token' => self::KEY, 'serves_subscriptions' => true]);
+        $this->inbound($server, '3', ['remark' => 'Germany', 'protocol' => null, 'port' => null]);
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(['items' => [self::panelSubscription([])], 'page' => 1, 'limit' => 100, 'total' => 1]));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server);
+
+        self::assertSame(['POST /api/subscriptions', 'GET /api/subscriptions'], $this->panelHttp()->calls(), 'looked for, never made again');
+        $service = $order->refresh()->subscription()->sole();
+        self::assertSame(['amir_1', 'https://sub.example.com/guard/' . self::ACCESS_KEY], [$service->remote_name, $service->subscription_url]);
+    }
+
     /**
      * A server delivering configs («تحویل سرویس» «کانفیگ»): a running service's configs are its links by the admin API,
      * those carrying its server key alone, kept on its row. An older Guard answering that route with its dashboard gives
@@ -183,7 +201,7 @@ final class GuardConnectorTest extends HttpTestCase
     /**
      * Guard's revoke renews the access key alone: on a server whose customers get configs («کانفیگ», or both) «تغییر
      * لینک» is not offered — the old configs would go on working —, and asking for it anyway sends nothing to the panel.
-     * A server handing the link alone renews it.
+     * A server handing the link alone offers it.
      */
     public function testAServerDeliveringConfigsOffersNoNewLink(): void
     {

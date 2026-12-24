@@ -8,6 +8,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use Tests\Fakes\FakeProvider;
@@ -68,6 +69,23 @@ final class AgentLeftClientsTest extends HttpTestCase
 
         self::assertSame(204, $this->postJson("/api/agent/subscriptions/{$this->subscription->id}/delete", [])->getStatusCode(), 'a delete that takes the client off the panel is theirs to make');
         self::assertSame([['server' => $this->server->id, 'name' => 'reza_1']], FakeProvider::$deleted);
+    }
+
+    /** The server a cut move was to is the one out of reach: once seen failing, the agent may make the service anew. */
+    public function testAnAgentMayRescueAServiceWhoseMoveWasCutShort(): void
+    {
+        $this->inbound($this->server, '1');
+        $move = new KeptMove($this->target->id, 'reza_1', 0, 0, null, null, null, 0, null, true);
+        $this->subscription->forceFill(['moving' => $move->toArray()])->save();
+        FakeProvider::$down = [$this->target->id];
+        $rescue = fn(bool $leave) => $this->postJson("/api/agent/subscriptions/{$this->subscription->id}/move", ['server_id' => $this->server->id, 'leave_previous' => $leave]);
+
+        self::assertSame(422, $rescue(true)->getStatusCode(), 'not before that server was seen failing');
+        self::assertArrayHasKey('previous', $this->decode($rescue(false))['errors']);
+        $made = $this->decode($rescue(true))['subscription'];
+
+        self::assertSame([$this->server->id, false], [$made['server']['id'], $made['move_cut_short']]);
+        self::assertNotSame('reza_1', $made['name']);
     }
 
     public function testOnceThePanelWasSeenFailingTheAgentMayLeaveItOut(): void

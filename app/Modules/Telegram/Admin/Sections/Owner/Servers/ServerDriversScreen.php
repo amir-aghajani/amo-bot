@@ -34,10 +34,7 @@ final class ServerDriversScreen extends BaseScreen
             ->line('پنل این سرور با کدام نرم‌افزار مدیریت می‌شود؟')
             ->line();
         $buttons = [];
-        foreach ((array) ($admin->api->get('/servers/drivers')['drivers'] ?? []) as $driver) {
-            if (!is_array($driver) || !is_string($driver['key'] ?? null)) {
-                continue;
-            }
+        foreach (ServerWords::drivers($admin) as $key => $driver) {
             $traits = Json::part($driver, 'traits');
             $mark = is_string($traits['mark'] ?? null) ? $traits['mark'] : mb_substr((string) ($driver['label'] ?? ''), 0, 2);
             $about = array_filter([
@@ -48,7 +45,7 @@ final class ServerDriversScreen extends BaseScreen
                 $about[] = 'از پنل وب اضافه می‌شود';
             }
             $view->line('• <b>' . Fmt::ltr((string) ($driver['label'] ?? '')) . '</b>' . ($about === [] ? '' : ' — ' . implode(' · ', $about)));
-            $buttons[] = Button::to($mark . ' · ' . (string) ($driver['label'] ?? ''), ServerFormScreen::ID, 'new', $driver['key']);
+            $buttons[] = Button::to($mark . ' · ' . (string) ($driver['label'] ?? ''), ServerFormScreen::ID, 'new', $key);
         }
 
         return $view->tiles(...$buttons)->back(ServersScreen::ID);

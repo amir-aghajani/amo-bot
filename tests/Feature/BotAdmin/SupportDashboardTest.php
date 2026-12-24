@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Core\Installation;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Bots\Enums\SellingSuspension;
@@ -63,9 +64,7 @@ final class SupportDashboardTest extends BotTestCase
         self::assertContains(Nav::to('db', 'q', 'open_tickets'), $this->callbacks(0), 'the count leads to its list on its tab');
         self::assertContains(Nav::to('db', 'r', 7), $this->callbacks(0));
 
-        // A search and one customer's narrowing left on the list would hide what the count counted.
-        $sara = $this->customer(['telegram_id' => 9001, 'first_name' => 'Sara']);
-        $this->send($this->tap(Nav::to('tk', 'user', $sara->id), chat: 7001));
+        // A search left on the list would hide what the count counted.
         $this->send($this->tap(Nav::to('tk', 'search'), chat: 7001));
         $this->send($this->message('چیزی که نیست', chat: 7001));
 
@@ -97,6 +96,7 @@ final class SupportDashboardTest extends BotTestCase
     public function testTheSystemIsSaidOnlyWhenSomethingNeedsFixing(): void
     {
         $this->owner();
+        $this->service(Installation::class)->markInstalled();
         $this->service(BotState::class)->webhookSet('https://shop.example/webhooks/telegram/secret');
         $this->service(Scheduler::class)->run(force: true);
         $fixes = [Nav::to('ppw'), Nav::to('ppv'), Nav::to('ppt'), Nav::to('ppu')];
@@ -104,6 +104,18 @@ final class SupportDashboardTest extends BotTestCase
         $this->send($this->tap(Nav::to('db'), chat: 7001));
         self::assertStringNotContainsString('وضعیت سیستم', $this->said()[0], 'all well: nothing said');
         self::assertSame([], array_intersect($fixes, $this->callbacks(0)));
+
+        // The host's cron stopped: said on the dashboard, with the way to its address, and on the system's screen.
+        Carbon::setTestNow(now()->addHours(2));
+        $this->send($this->tap(Nav::to('db'), chat: 7001));
+        self::assertStringContainsString('🔴 کارهای زمان‌بندی‌شده متوقف شده‌اند — آخرین اجرا: ', $this->said()[0]);
+        self::assertSame([Nav::to('ppv')], array_values(array_intersect($fixes, $this->callbacks(0))));
+        $this->send($this->tap(Nav::to('ppw'), chat: 7001));
+        self::assertStringContainsString('متوقف شده · آخرین اجرا: ', $this->said()[0]);
+        self::assertStringNotContainsString('فعال · آخرین اجرا', $this->said()[0]);
+        $this->service(Scheduler::class)->run();
+        $this->send($this->tap(Nav::to('ppw'), chat: 7001));
+        self::assertStringContainsString('فعال · آخرین اجرا: ', $this->said()[0]);
 
         // A host PHP with known holes: said, as the panel says it over every page.
         PhpVersion::setTestHost('8.4.1');
@@ -142,13 +154,13 @@ final class SupportDashboardTest extends BotTestCase
         $this->send($this->tap(Nav::to('dbr', 'show', 'o'), chat: 7001));
         self::assertStringContainsString('آخرین سفارش‌ها', $this->said()[0]);
         self::assertStringContainsString('۱ سفارش آخر، تازه‌ترین اول', $this->said()[0], 'the latest, not how many there are');
-        self::assertContains(Sales::mark(Sales::ORDER_STATUS, 'pending') . ' #' . Persian::digits($order->id) . ' · شارژ کیف پول · ۷۰٬۰۰۰ تومان · Sara', $this->buttonLabels(0), 'a row: its state, number, what, amount and customer');
+        self::assertContains(Sales::mark(Sales::orderStatuses(), 'pending') . ' #' . Persian::digits($order->id) . " · شارژ کیف پول · ۷۰٬۰۰۰ تومان · \u{2068}Sara\u{2069}", $this->buttonLabels(0), 'a row: its state, number, what, amount and customer');
         self::assertContains(Nav::to('orv', 'show', $order->id, 'from.dbr.o'), $this->callbacks(0), 'its way back: the latest orders');
 
         $this->send($this->tap(Nav::to('dbr', 'show', 'u'), chat: 7001));
         self::assertStringContainsString('کاربران جدید', $this->said()[0]);
         self::assertContains(Nav::to('usv', 'show', $sara->id), $this->callbacks(0));
-        self::assertContains('👤 Sara · همین حالا', $this->buttonLabels(0));
+        self::assertContains("👤 \u{2068}Sara\u{2069} · همین حالا", $this->buttonLabels(0));
     }
 
     public function testAShopsAdminSeesTheSystemAsTheOwnerDoes(): void
@@ -200,6 +212,13 @@ final class SupportDashboardTest extends BotTestCase
         self::assertNotNull($this->service(AgencyActions::class)->requestRenewal($bot->agent ?? self::fail('no agent')));
         $this->sendTo($bot, $this->tap(Nav::to('db'), chat: self::AGENT_TELEGRAM_ID));
         self::assertStringContainsString('ربات شما فروش تازه‌ای ندارد؛ ' . $waits, $this->said()[0], 'GET /account read for the end');
+        self::assertStringNotContainsString($press, $this->said()[0]);
+
+        // The end passed and selling suspended for it: it waits still.
+        $bot->forceFill(['selling_suspended_at' => now(), 'suspension_reason' => SellingSuspension::Expired])->save();
+        $this->sendTo($bot, $this->tap(Nav::to('db'), chat: self::AGENT_TELEGRAM_ID));
+        self::assertStringContainsString('تاریخ نمایندگی گذشته است.', $this->said()[0]);
+        self::assertStringContainsString($waits, $this->said()[0]);
         self::assertStringNotContainsString($press, $this->said()[0]);
     }
 }

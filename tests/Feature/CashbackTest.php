@@ -143,9 +143,12 @@ final class CashbackTest extends DatabaseTestCase
         $this->cashbackRule(10, ['order_types' => [OrderType::Purchase->value, OrderType::Renewal->value, OrderType::ExtraTraffic->value, OrderType::ExtraTime->value]]);
         $topUp = $this->topUpOrder($this->ali, '50000');
 
-        $this->paidByCard($topUp);
+        $traffic = $this->service(OrderService::class)->openTraffic($this->agentBot()->agent ?? self::fail('No agent.'), 20);
 
-        self::assertSame(OrderStatus::Fulfilled, $topUp->refresh()->status);
+        $this->paidByCard($topUp);
+        $this->paidByCard($traffic);
+
+        self::assertSame([OrderStatus::Fulfilled, OrderStatus::Fulfilled], [$topUp->refresh()->status, $traffic->refresh()->status]);
         self::assertSame(0, CashbackRow::query()->count());
     }
 

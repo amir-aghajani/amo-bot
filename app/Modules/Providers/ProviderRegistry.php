@@ -139,7 +139,7 @@ final class ProviderRegistry
      */
     private static function fingerprint(Server $server): string
     {
-        return hash('sha256', (string) json_encode([
+        return hash('sha256', serialize([
             $server->driver,
             $server->base_url,
             $server->api_token,

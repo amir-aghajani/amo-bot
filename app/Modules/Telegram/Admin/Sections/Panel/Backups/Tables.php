@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Panel\Backups;
 
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 
 /**
  * What a backup holds, as the panel words it (components/backups/table-names.ts): each table by the name the panel gives
@@ -29,17 +30,21 @@ final class Tables
         'test_accounts' => 'اکانت‌های تست',
         'payment_methods' => 'روش‌های پرداخت',
         'payment_cards' => 'کارت‌های بانکی',
+        'payment_method_users' => 'لیست سفید و سیاه روش‌های پرداخت',
         'discount_codes' => 'کدهای تخفیف',
         'sales' => 'فروش‌های ویژه',
         'loyalty_tiers' => 'سطوح وفاداری',
         'cashback_rules' => 'قوانین کش‌بک',
         'wheel_prizes' => 'جوایز گردونه',
+        'gift_offers' => 'هدیه‌های همراه خرید',
         'orders' => 'سفارش‌ها',
+        'order_gifts' => 'هدیه‌های سفارش‌ها',
         'gift_codes' => 'کدهای هدیه',
         'wheel_spins' => 'چرخش‌های گردونه',
         'cashbacks' => 'کش‌بک‌ها',
         'lottery_draws' => 'قرعه‌کشی‌ها',
         'payments' => 'پرداخت‌ها',
+        'usage_charges' => 'برداشت‌های مصرف',
         'deposits' => 'واریزهای پیامکی',
         'referral_commissions' => 'پورسانت‌ها',
         'referral_bonuses' => 'هدیه‌های شروع',
@@ -47,6 +52,9 @@ final class Tables
         'referral_alerts' => 'هشدارهای زیرمجموعه فیک',
         'tickets' => 'تیکت‌ها',
         'reviews' => 'نظرات',
+        'tutorial_platforms' => 'دستگاه‌های آموزش',
+        'tutorial_guides' => 'آموزش‌ها',
+        'tutorial_media' => 'رسانه‌های آموزش',
         'bot_channels' => 'کانال‌ها',
         'broadcasts' => 'پیام‌های همگانی',
         'report_chats' => 'گروه گزارش‌ها',
@@ -57,6 +65,7 @@ final class Tables
         'payment_card_groups' => 'گروه‌های کارت‌های بانکی',
         'plan_servers' => 'سرورهای پلن‌ها',
         'plan_server_inbounds' => 'اینباندهای پلن‌ها',
+        'gift_items' => 'موارد هدیه‌های همراه خرید',
         'lottery_winners' => 'برنده‌های قرعه‌کشی',
         'ticket_messages' => 'پیام‌های تیکت',
         'broadcast_pins' => 'پین‌های پیام همگانی',
@@ -69,12 +78,14 @@ final class Tables
         'bot_hidden_servers' => 'سرورهای پنهان از نماینده‌ها',
         'grants' => 'هدیه‌های همگانی',
         'grant_parts' => 'بخش‌های هدیه‌های همگانی',
+        'grant_shares' => 'سرویس‌های هدیه‌های همگانی',
         'server_migrations' => 'انتقال سرویس‌ها',
         'migration_failures' => 'سرویس‌های منتقل‌نشده',
         'migration_leftovers' => 'باقی‌مانده‌های انتقال',
         'traffic_transactions' => 'تراکنش‌های ترافیک',
         'imports' => 'انتقال‌ها از ربات دیگر',
         'import_problems' => 'آنچه در انتقال‌ها نیامد',
+        'exchange_rates' => 'نرخ ارزها',
     ];
 
     /** A table by its name in the panel (HTML); one it has no name for, as the database names it. */
@@ -88,7 +99,7 @@ final class Tables
      *
      * @param array<string, mixed>|null $shop
      */
-    public static function shop(?array $shop): string
+    private static function shop(?array $shop): string
     {
         if (is_string($shop['username'] ?? null) && $shop['username'] !== '') {
             return Fmt::ltr('@' . $shop['username']);
@@ -105,8 +116,28 @@ final class Tables
      */
     public static function holds(array $status): string
     {
-        return ($status['scope'] ?? '') === 'installation'
-            ? 'کل نصب: همه فروشگاه‌ها، سرورها و نماینده‌ها'
-            : 'فروشگاه ' . self::shop(is_array($status['shop'] ?? null) ? $status['shop'] : null) . ': فقط داده‌های همین فروشگاه، بدون فروشگاه‌های دیگر و سرورها';
+        return self::subject($status) . (self::whole($status)
+            ? ': همه فروشگاه‌ها، سرورها و نماینده‌ها'
+            : ': فقط داده‌های همین فروشگاه، بدون فروشگاه‌های دیگر و سرورها');
+    }
+
+    /**
+     * What a backup of this scope is of, named (HTML): «کل نصب», «فروشگاه @…».
+     *
+     * @param array<string, mixed> $status GET /backups's `backups` (or an inspection)
+     */
+    public static function subject(array $status): string
+    {
+        return self::whole($status) ? 'کل نصب' : 'فروشگاه ' . self::shop(Json::object($status, 'shop'));
+    }
+
+    /**
+     * Whether it is of the whole installation, not of one shop.
+     *
+     * @param array<string, mixed> $status GET /backups's `backups` (or an inspection)
+     */
+    public static function whole(array $status): bool
+    {
+        return ($status['scope'] ?? '') === 'installation';
     }
 }

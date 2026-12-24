@@ -6,9 +6,9 @@ namespace App\Modules\Providers\Drivers\Sui;
 
 use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
-use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
@@ -25,11 +25,11 @@ use Psr\Http\Message\ResponseInterface;
  *
  * Every answer of the API is the envelope {"success", "msg", "obj"} with HTTP 200 — a refused token too (its msg says
  * "invalid token") —; this class unwraps `obj`. Failures are typed: ConnectionException (nothing answered),
- * AuthenticationException (a token or login refused), NotFoundException (S-UI's "record not found": a client deleted
- * meanwhile), UnexpectedResponseException (an empty 404 — a path outside the panel's web base path —, an empty 403 —
- * the panel's domain setting is another host —, a redirect, a page) and SuiApiException (the panel said no, in its
- * msg). No answer's rows reach a message or the log: they carry the clients' credentials. The token and the password
- * travel in a header and the sign-in form only.
+ * AuthenticationException (a token or login refused), UnexpectedResponseException (an empty 404 — a path outside the
+ * panel's web base path —, an empty 403 — the panel's domain setting is another host —, a redirect, a page) and
+ * SuiApiException (the panel said no, in its msg; SuiProvider tells a client deleted meanwhile). No answer's rows reach
+ * a message or the log: they carry the clients' credentials. The token and the password travel in a header and the
+ * sign-in form only.
  */
 final class SuiClient
 {
@@ -39,9 +39,6 @@ final class SuiClient
     /** How S-UI words a token it does not take (unknown, deleted, or past its expiry). */
     private const INVALID_TOKEN = 'invalid token';
 
-    /** How S-UI words a write on a row that is gone (gorm's). */
-    private const RECORD_NOT_FOUND = 'record not found';
-
     /** How S-UI words the sign-in it locks for a while after 10 failures from one IP. */
     private const LOCKED = 'too many failed attempts';
 
@@ -49,7 +46,7 @@ final class SuiClient
     private const HINT_LOCKED = 'S-UI بعد از 10 ورود ناموفق از یک IP، ورود از آن IP را 10 دقیقه می‌بندد؛ نام کاربری و رمز را درست کنید و کمی بعد دوباره امتحان کنید، یا با توکن API وصل شوید.';
     private const HINT_BASE_PATH = "آدرس پنل باید شامل مسیر پایه وب پنل باشد (پیش‌فرض \u{2068}/app\u{2069}، مثل https://panel.example.com:2095/app)، بدون \u{2068}/apiv2\u{2069} یا \u{2068}/api\u{2069}؛ و نسخه پنل باید 1.6.8 یا بالاتر باشد.";
     private const HINT_DOMAIN = 'در تنظیمات S-UI دامنه پنل (Domain) تعیین شده و پنل فقط با همان دامنه جواب می‌دهد؛ آدرس پنل را با همان دامنه وارد کنید.';
-    private const HINT_REDIRECT = 'معمولا https به‌جای http، یا آدرسی که مسیر پایه وب پنل را ندارد یا مسیر یکی از صفحه‌های پنل را دارد.';
+    private const HINT_REDIRECT = 'معمولا https به جای http، یا آدرسی که مسیر پایه وب پنل را ندارد یا مسیر یکی از صفحه‌های پنل را دارد.';
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا آدرس یکی از صفحه‌های پنل، سرور اشتراک یا سایتی دیگر.';
 
     private readonly CookieJar $cookies;
@@ -91,13 +88,12 @@ final class SuiClient
      */
     private function request(string $method, string $action, array $options): mixed
     {
-        $body = $this->decode($this->authorized($method, $action, $options));
+        $body = $this->decode($this->authorized($method, $action, $options), write: $method !== 'GET');
         if (($body['success'] ?? null) !== true) {
             $said = self::said($body);
 
             throw match (true) {
                 str_contains($said, self::INVALID_TOKEN) => new AuthenticationException("The panel refused the API token: {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN),
-                str_contains($said, self::RECORD_NOT_FOUND) => new NotFoundException("S-UI {$method} {$action}: {$said}"),
                 default => SuiApiException::refused($method, $action, $said),
             };
         }
@@ -118,13 +114,14 @@ final class SuiClient
             return $this->send($method, self::TOKEN_API . $action, PanelHttp::withHeaders($options, ['Token' => (string) $this->credentials->token]));
         }
 
+        // A sign-in that fails sent nothing of the call it was for, a write say.
         if (!$this->signedIn) {
-            $this->signIn();
+            ProviderException::readBefore($this->signIn(...));
         }
         $response = $this->send($method, self::SESSION_API . $action, $options + ['cookies' => $this->cookies]);
         if ($response->getStatusCode() === 401) {
             $this->http->logger->info('The S-UI session at {host} expired; signing in again', ['host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
-            $this->signIn();
+            ProviderException::readBefore($this->signIn(...));
             $response = $this->send($method, self::SESSION_API . $action, $options + ['cookies' => $this->cookies]);
             if ($response->getStatusCode() === 401) {
                 $this->signedIn = false;
@@ -166,17 +163,18 @@ final class SuiClient
     /**
      * The envelope of an answer, or the typed failure of one that is not the API: a redirect (an http address of an
      * https panel, a path S-UI sends to its sign-in page), an empty 403 (the domain the panel is bound to is another), an
-     * empty 404 (a path outside its web base path), a page, a proxy's error. Only a page is quoted: anything that may be
-     * JSON — no envelope, an envelope with another status, one cut off on its way — may hold rows, and so credentials.
+     * empty 404 (a path outside its web base path), or a page, JSON without the envelope or with another status, an
+     * envelope cut off on its way (PanelHttp::unreadable()).
      *
      * @return array<mixed>
      * @throws ProviderException
      */
-    private function decode(ResponseInterface $response): array
+    private function decode(ResponseInterface $response, bool $write = false): array
     {
         $status = $response->getStatusCode();
+        $hints = new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_BASE_PATH, notApi: self::HINT_NOT_API);
         if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
+            throw PanelHttp::redirected($response, $hints);
         }
 
         $raw = trim((string) $response->getBody());
@@ -186,21 +184,12 @@ final class SuiClient
         if ($status === 401 && $this->credentials->usesToken()) {
             throw AuthenticationException::rejectedToken(401, self::HINT_TOKEN);
         }
-        $body = $raw !== '' && json_validate($raw) ? json_decode($raw, true) : null;
+        $body = json_decode($raw, true);
         if ($status === 200 && is_array($body) && array_key_exists('success', $body)) {
             return $body;
         }
 
-        $page = !str_starts_with($raw, '{') && !str_starts_with($raw, '[');
-        if ($page) {
-            throw PanelHttp::notTheApi($response, self::HINT_BASE_PATH, self::HINT_NOT_API);
-        }
-
-        throw new UnexpectedResponseException($status, hint: match (true) {
-            $status === 404 => self::HINT_BASE_PATH,
-            $status < 400 => self::HINT_NOT_API,
-            default => '',
-        });
+        throw PanelHttp::unreadable($response, $write, $hints);
     }
 
     /**

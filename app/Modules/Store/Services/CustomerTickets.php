@@ -62,7 +62,7 @@ final class CustomerTickets
      */
     public function picture(User $customer, int $ticketId, int $messageId): TicketMessage
     {
-        $this->limiter->enforce([['tickets|pictures|' . $customer->id, self::PICTURES, self::PICTURE_WINDOW]], 'تصویر زیادی خواسته‌اید');
+        $this->limiter->enforce([['tickets|pictures|' . $customer->id, self::PICTURES, self::PICTURE_WINDOW]], 'تصویرهای زیادی خواسته‌اید');
         $ticket = Ticket::of($customer)->findOrFail($ticketId);
 
         return TicketMessage::query()->where('ticket_id', $ticket->id)->findOrFail($messageId);

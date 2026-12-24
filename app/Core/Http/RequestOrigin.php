@@ -24,6 +24,9 @@ final class RequestOrigin
      */
     private const FORWARDING = ['forwarded', 'via', 'x-real-ip', 'client-ip', 'true-client-ip', 'cf-connecting-ip', 'cf-ray', 'fastly-client-ip', 'x-client-ip', 'x-cluster-client-ip', 'x-original-forwarded-for'];
 
+    /** What an IPv4 address written as IPv6 begins with, packed (::ffff:0:0/96). */
+    private const MAPPED_IPV4 = "\0\0\0\0\0\0\0\0\0\0\xff\xff";
+
     /** @param list<string> $trustedProxies Addresses and CIDR ranges, IPv4 or IPv6 */
     public function __construct(private readonly array $trustedProxies = []) {}
 
@@ -37,7 +40,7 @@ final class RequestOrigin
         $loopback = match (true) {
             $packed === false => false,
             strlen($packed) === 4 => $packed[0] === "\x7f",
-            str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff") => $packed[12] === "\x7f",
+            str_starts_with($packed, self::MAPPED_IPV4) => $packed[12] === "\x7f",
             default => $packed === str_repeat("\0", 15) . "\x01",
         };
         if (!$loopback) {
@@ -95,7 +98,7 @@ final class RequestOrigin
     public static function network(string $address, int $bits = self::IPV6_NETWORK): string
     {
         $packed = inet_pton($address);
-        if ($packed === false || strlen($packed) !== 16 || str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) {
+        if ($packed === false || strlen($packed) !== 16 || str_starts_with($packed, self::MAPPED_IPV4)) {
             return $address;
         }
 
@@ -120,10 +123,14 @@ final class RequestOrigin
         if ($packed === false) {
             return false;
         }
+        // A web server listening on both families may name an IPv4 proxy as ::ffff:10.0.0.1: it is 10.0.0.1 too.
+        $forms = str_starts_with($packed, self::MAPPED_IPV4) ? [$packed, substr($packed, strlen(self::MAPPED_IPV4))] : [$packed];
 
         foreach ($this->trustedProxies as $proxy) {
-            if (self::within($packed, $proxy)) {
-                return true;
+            foreach ($forms as $form) {
+                if (self::within($form, $proxy)) {
+                    return true;
+                }
             }
         }
 

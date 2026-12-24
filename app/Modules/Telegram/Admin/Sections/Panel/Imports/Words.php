@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Panel\Imports;
 
+use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Panel\Forms\DraftForm;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -11,8 +12,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 
 /**
- * «انتقال از ربات دیگر»'s words (the panel's components/imports/words.ts): an import's phases, the stages it writes in,
- * the kinds it counts, why some things did not come — and the choices of its review: as they stand, and each switch of
+ * «انتقال از ربات دیگر»'s words (the panel's components/imports/words.ts): an import's phases, the kinds it counts, why some things did not come — and the choices of its review: as they stand, and each switch of
  * «چه چیزهایی منتقل شود» worded from the survey.
  */
 final class Words
@@ -20,37 +20,8 @@ final class Words
     /** What the section is: what an import brings, and what it never touches. */
     public const ABOUT = 'مشتری‌ها، موجودی کیف پول‌ها، سرویس‌ها، پلن‌ها، کدهای تخفیف و هدیه، کانال‌ها، کارت‌ها و روش‌های پرداخت، تنظیمات، آموزش‌ها و تیکت‌های ربات قبلی‌تان را به فروشگاه اصلی بیاورید. روی پنل‌های VPN و ربات قبلی چیزی تغییر نمی‌کند.';
 
-    /** An import's phase, as its badge says it. */
-    public const PHASE = [
-        'reading' => '🔄 در حال خواندن',
-        'review' => '📝 آماده بررسی',
-        'importing' => '⏳ در حال انتقال',
-        'done' => '✅ انجام‌شده',
-        'failed' => '⚠️ ناموفق',
-        'cancelled' => '✖️ لغوشده',
-    ];
-
-    /** The stages an import writes in, in their order. */
-    public const STAGES = [
-        'servers' => 'سرورها',
-        'groups' => 'گروه‌های مشتری',
-        'customers' => 'مشتری‌ها',
-        'referrals' => 'معرفی‌ها',
-        'plans' => 'پلن‌ها',
-        'services' => 'سرویس‌ها',
-        'test_usage' => 'تست‌های گرفته‌شده',
-        'discount_codes' => 'کدهای تخفیف',
-        'gift_codes' => 'کدهای هدیه',
-        'channels' => 'کانال‌های اجباری',
-        'cards' => 'کارت‌های بانکی',
-        'payment_methods' => 'روش‌های پرداخت',
-        'method_rules' => 'دسترسی به روش‌های پرداخت',
-        'cashback' => 'کش‌بک',
-        'settings' => 'تنظیمات ربات',
-        'tutorials' => 'آموزش‌ها',
-        'tickets' => 'تیکت‌ها',
-        'emojis' => 'ایموجی‌های پرمیوم',
-    ];
+    /** An import's phase: each one's mark (phase()). */
+    private const PHASE_MARKS = ['reading' => '🔄', 'review' => '📝', 'importing' => '⏳', 'done' => '✅', 'failed' => '⚠️', 'cancelled' => '✖️'];
 
     /** The kinds an import counts what it did with, in the order its report lists them. */
     public const COUNT_KINDS = [
@@ -98,9 +69,6 @@ final class Words
         'emojis' => 'ایموجی',
     ];
 
-    /** The reasons only counted: the owner's own choice, or nothing to act on — no row to list. */
-    public const COUNTED = ['reseller', 'panel_skipped', 'not_chosen', 'used_up', 'expired', 'ended', 'removed', 'set_already', 'method_gone', 'allow_withheld'];
-
     /** Where a bot's own backup file is found, by its migrator. */
     public const BACKUP_FROM = [
         'faoxima' => "فایل \u{2068}backup.zip\u{2069} که ربات \u{2068}Faoxima\u{2069} هر چند ساعت به کانال گزارش‌هایش می‌فرستد؛ آخرین آن را از همان کانال بردارید و همین‌جا بفرستید.",
@@ -118,6 +86,14 @@ final class Words
 
     /** What to do of what never comes, over its list. */
     public const LEFT_ABOUT = 'این‌ها در ربات قبلی می‌مانند؛ اگر لازمشان دارید، پیش از کنار گذاشتن ربات قبلی از آن‌ها نسخه بگیرید.';
+
+    /** An import's phase (the API's value) as its chip: «✅ انجام‌شده». */
+    public static function phase(string $phase): string
+    {
+        $known = ImportPhase::tryFrom($phase);
+
+        return $known === null ? $phase : self::PHASE_MARKS[$known->value] . ' ' . $known->label();
+    }
 
     /** A thing by the kind a problem names it — the kind as it is when there is no word for it. */
     public static function thing(string $kind): string
@@ -158,7 +134,7 @@ final class Words
      */
     public static function left(array $survey): array
     {
-        return array_values(array_filter(Json::part($survey, 'left'), is_array(...)));
+        return Json::rows($survey, 'left');
     }
 
     /**
@@ -170,14 +146,14 @@ final class Words
     public static function import(Admin $admin, int $id): ?array
     {
         try {
-            return (array) ($admin->api->get('/imports/' . $id)['import'] ?? []);
+            return Json::part($admin->api->get('/imports/' . $id), 'import');
         } catch (ApiRefusal $refusal) {
             return $refusal->status === 404 ? null : throw $refusal;
         }
     }
 
     /**
-     * The reasons an import's report lists the things of (ImportProblemsScreen) — every reason but those only counted —,
+     * The reasons an import's report lists the things of (ImportProblemsScreen) — every reason but those `counted` alone —,
      * in its order: each `reason`, `label` and `count`.
      *
      * @param array<string, mixed> $import
@@ -186,8 +162,8 @@ final class Words
     public static function listed(array $import): array
     {
         return array_values(array_filter(
-            Json::part(Json::part($import, 'problems'), 'by_reason'),
-            static fn(mixed $reason): bool => is_array($reason) && !in_array($reason['reason'] ?? '', self::COUNTED, true),
+            Json::rows(Json::part($import, 'problems'), 'by_reason'),
+            static fn(array $reason): bool => !Json::on($reason, 'counted'),
         ));
     }
 
@@ -209,14 +185,14 @@ final class Words
      */
     public static function choices(array $import): array
     {
-        $choices = is_array($import['choices'] ?? null) ? $import['choices'] : (is_array($import['proposed'] ?? null) ? $import['proposed'] : null);
+        $choices = is_array($import['choices'] ?? null) ? $import['choices'] : (Json::object($import, 'proposed'));
         if ($choices !== null) {
             return $choices;
         }
         $survey = Json::part($import, 'survey');
         $panels = [];
-        foreach (Json::part($survey, 'panels') as $panel) {
-            if (is_array($panel) && is_string($panel['key'] ?? null)) {
+        foreach (Json::rows($survey, 'panels') as $panel) {
+            if (is_string($panel['key'] ?? null)) {
                 $panels[$panel['key']] = ['action' => 'skip', 'server_id' => null];
             }
         }
@@ -251,20 +227,16 @@ final class Words
         $counts = Json::part($survey, 'counts');
         $count = static fn(string $kind): string => Fmt::number((int) ($counts[$kind] ?? 0));
         $groups = [];
-        foreach (Json::part($survey, 'groups') as $group) {
-            if (is_array($group)) {
-                $groups[] = (string) ($group['name'] ?? '') . ' (' . Fmt::number((int) ($group['customers'] ?? 0)) . ' نفر' . (Json::on($group, 'agent_pricing') ? '، قیمت نماینده' : '') . ')';
-            }
+        foreach (Json::rows($survey, 'groups') as $group) {
+            $groups[] = (string) ($group['name'] ?? '') . ' (' . Fmt::number((int) ($group['customers'] ?? 0)) . ' نفر' . (Json::on($group, 'agent_pricing') ? '، قیمت نماینده' : '') . ')';
         }
         $admins = [];
-        foreach (Json::part($survey, 'admins') as $admin) {
-            if (is_array($admin)) {
-                $admins[] = (is_string($admin['username'] ?? null) && $admin['username'] !== '' ? '@' . $admin['username'] : (string) ($admin['telegram_id'] ?? '')) . (is_string($admin['role'] ?? null) && $admin['role'] !== '' ? ' (' . $admin['role'] . ')' : '');
-            }
+        foreach (Json::rows($survey, 'admins') as $admin) {
+            $admins[] = (is_string($admin['username'] ?? null) && $admin['username'] !== '' ? '@' . $admin['username'] : (string) ($admin['telegram_id'] ?? '')) . (is_string($admin['role'] ?? null) && $admin['role'] !== '' ? ' (' . $admin['role'] . ')' : '');
         }
         $customers = [
             ['name' => 'balances', 'label' => 'موجودی کیف پول', 'hint' => 'موجودی هر مشتری به کیف پولش اضافه می‌شود و بدهی، بدهی می‌ماند. ' . $count('balances') . ' مشتری موجودی دارند؛ جمع: ' . Fmt::plain(Fmt::money(is_scalar($survey['balance_total'] ?? null) ? (string) $survey['balance_total'] : '0')) . '.'],
-            ['name' => 'banned', 'label' => 'مسدودی‌ها', 'hint' => 'مشتری‌هایی که در ربات قبلی مسدود بودند، این‌جا هم مسدود می‌شوند.'],
+            ['name' => 'banned', 'label' => 'مسدودی‌ها', 'hint' => 'مشتری‌هایی که در ربات قبلی مسدود بودند، اینجا هم مسدود می‌شوند.'],
             ['name' => 'phones', 'label' => 'شماره موبایل‌ها', 'hint' => 'شماره موبایلی که مشتری در ربات قبلی فرستاده بود.'],
             ['name' => 'referrals', 'label' => 'معرف‌ها', 'hint' => 'هر مشتری زیرمجموعه همان کسی می‌شود که در ربات قبلی معرفش بود؛ هدیه معرفی داده نمی‌شود.'],
             ['name' => 'discounts', 'label' => 'تخفیف شخصی', 'hint' => 'درصد تخفیفی که برای هر مشتری جدا تعیین شده بود.'],

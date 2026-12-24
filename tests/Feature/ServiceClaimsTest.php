@@ -11,6 +11,7 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Drivers\Custom\CustomDriver;
+use App\Modules\Providers\Drivers\Marzban\MarzbanApiException;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\Expiry;
@@ -65,8 +66,9 @@ final class ServiceClaimsTest extends DatabaseTestCase
 
         Carbon::setTestNow('2026-10-12 12:00:00');
         $this->fakePanel();
-        $this->germany = $this->fakeServer('آلمان', ['sort' => 1]);
-        $this->france = $this->fakeServer('فرانسه', ['sort' => 2]);
+        // Two panels, each at its own address: a client's owner is asked of every server of its panel.
+        $this->germany = $this->fakeServer('آلمان', ['sort' => 1, 'base_url' => 'https://de.test']);
+        $this->france = $this->fakeServer('فرانسه', ['sort' => 2, 'base_url' => 'https://fr.test']);
         $this->ali = $this->customer(['username' => 'ali']);
         FakeProvider::$onCall = function (int $server, string $call): void {
             if ($call === 'findClientByLink') {
@@ -384,6 +386,22 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertSame([$this->germany->id, $this->france->id], $this->asked);
     }
 
+    public function testAClientThePanelHidesAsAnotherAdminsIsNoneOfTheShops(): void
+    {
+        // A Marzban whose admin is no sudo one: the link's user is another admin's.
+        FakeProvider::$onCall = function (int $server, string $call): void {
+            if ($call === 'findClientByLink') {
+                $this->asked[] = $server;
+                if ($server === $this->germany->id) {
+                    throw MarzbanApiException::refused('GET', '/api/user/reza', 403, "You're not allowed");
+                }
+            }
+        };
+
+        self::assertSame(ClaimRefusal::NotFound, $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK))->reason, 'trying later would find nothing either');
+        self::assertSame([$this->germany->id, $this->france->id], $this->asked, 'the other panels asked all the same');
+    }
+
     public function testAServerWhoseConnectorIsGoneIsPassedOver(): void
     {
         // A server left from another installation, before the one that has the client.
@@ -475,6 +493,19 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertSame(0, Subscription::query()->count());
     }
 
+    public function testTheOldClientAMoveLeftIsNoneOfTheOtherServersOfItsPanelToAdd(): void
+    {
+        $twin = $this->fakeServer('آلمان ۲', ['sort' => 0, 'base_url' => $this->germany->base_url]);
+        $moved = $this->claimedSubscription($this->ali, $this->france, 'manual_1');
+        // Its old client waits on the panel both servers are of; the twin is asked first.
+        $this->client($twin, 'manual_1');
+        MigrationLeftover::query()->create(['server_id' => $this->germany->id, 'subscription_id' => $moved->id, 'remote_name' => 'manual_1']);
+
+        $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+        self::assertSame([ClaimRefusal::Yours, $moved->id], [$refused->reason, $refused->service?->id]);
+    }
+
     public function testAClientAMoveLeftAndRemovedSinceIsNoLeftover(): void
     {
         $this->client($this->germany, 'manual_1');
@@ -539,6 +570,30 @@ final class ServiceClaimsTest extends DatabaseTestCase
         self::assertSame(1, Subscription::acrossShops()->count());
     }
 
+    /** A panel added twice, each server selling one location of it (docs/Servers.md): whichever is asked has the other's clients. */
+    public function testAServiceSoldOnAnotherServerOfTheSamePanelIsNobodysToAdd(): void
+    {
+        $twin = $this->fakeServer('آلمان ۲', ['sort' => 3, 'base_url' => $this->germany->base_url]);
+        $reza = $this->customer(['telegram_id' => 7003, 'username' => 'reza']);
+        $rezas = $this->claimedSubscription($reza, $twin, 'manual_1');
+        $this->client($this->germany, 'manual_1');
+
+        self::assertSame(ClaimRefusal::Taken, $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK))->reason, 'the client is Reza\'s, whichever of its servers the shop knows it by');
+        $own = $this->refused(fn() => $this->claims()->claim($reza, self::LINK));
+        self::assertSame([ClaimRefusal::Yours, $rezas->id], [$own->reason, $own->service?->id], 'nor a second service of his own');
+        self::assertSame(1, Subscription::query()->count());
+        self::assertSame([], FakeProvider::$updated, 'his client names him still');
+    }
+
+    public function testAClientOfTheSameNameOnAnotherPanelIsAnother(): void
+    {
+        $reza = $this->customer(['telegram_id' => 7003, 'username' => 'reza']);
+        $this->claimedSubscription($reza, $this->france, 'manual_1');
+        $this->client($this->germany, 'manual_1');
+
+        self::assertSame($this->germany->id, $this->claims()->claim($this->ali, self::LINK)->server_id);
+    }
+
     public function testAClientTheCustomerHasAlreadyIsTheirs(): void
     {
         $mine = $this->claimedSubscription($this->ali, $this->germany, 'manual_1');
@@ -583,6 +638,28 @@ final class ServiceClaimsTest extends DatabaseTestCase
 
         self::assertSame(ClaimRefusal::Taken, $refused->reason);
         self::assertSame($reza->id, Subscription::query()->sole()->user_id);
+    }
+
+    /**
+     * MySQL's and MariaDB's unique key takes two names apart in their letters' case alone for one: such a client is never
+     * said to be another customer's, nor takes the place of the customer's own gone one — support is asked.
+     */
+    public function testAClientWhoseNameOnlyTheDatabaseTakesForAnothersIsRefusedAsThat(): void
+    {
+        $this->db()->statement('create unique index one_case on ' . self::sqlTable('subscriptions') . ' ("server_id", "remote_name" collate nocase)');
+        $sara = $this->customer(['telegram_id' => 7002, 'username' => 'sara']);
+        $this->client($this->germany, 'reza_1');
+
+        foreach ([[$sara, SubscriptionStatus::Active], [$this->ali, SubscriptionStatus::Deleted]] as [$owner, $status]) {
+            $other = $this->subscription($owner, $this->plan([], $this->germany), $this->germany, 'Reza_1', ['status' => $status]);
+
+            $refused = $this->refused(fn() => $this->claims()->claim($this->ali, self::LINK));
+
+            self::assertSame([ClaimRefusal::NameClash, 422], [$refused->reason, $refused->status()]);
+            self::assertSame(['Reza_1'], Subscription::query()->pluck('remote_name')->all(), 'the other as it was');
+            $other->delete();
+        }
+        self::assertSame('reza_1', $this->claims()->claim($this->ali, self::LINK)->remote_name);
     }
 
     public function testASecondTapOfTheSameCustomerFindsItTheirs(): void

@@ -12,6 +12,7 @@ use App\Core\Forms\Form;
 use App\Core\Http\Urls;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Support\Persian;
 use GuzzleHttp\ClientInterface;
@@ -24,6 +25,8 @@ use GuzzleHttp\ClientInterface;
  */
 final class VarizaDriver implements GatewayDriver
 {
+    use InToman;
+
     /** The Persian words an owner may type for the card, each the value Variza takes for it. */
     private const CARD_WORDS = ['تصادفی' => VarizaGateway::RANDOM, 'واریزا' => VarizaGateway::VARIZA];
 

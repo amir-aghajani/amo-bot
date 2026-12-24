@@ -20,11 +20,11 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
  */
 abstract class ListScreen extends BaseScreen
 {
+    /** Its actions name a page, a filter or a row of it: the list opens as it was left. */
+    protected const NAMED = 0;
+
     /** Rows a page of the list. */
     public const PER_PAGE = 8;
-
-    /** The panel's own page size (Core\Database\Page::PER_PAGE). */
-    private const API_PAGE = 25;
 
     /**
      * The most of a search kept, as much as the panel's box reads (Core\Database\Page::TYPED_MAX): a config pasted after a
@@ -33,7 +33,7 @@ abstract class ListScreen extends BaseScreen
     private const SEARCH_MAX = 1024;
 
     /** The most of a search the list's first line repeats. */
-    private const SEARCH_SHOWN = 40;
+    protected const SEARCH_SHOWN = 40;
 
     /** The filter value that is none. */
     public const ANY = '_';
@@ -72,7 +72,7 @@ abstract class ListScreen extends BaseScreen
      * The list's filters — the panel's tabs and selects —, each by its query name: its values' labels, the first the
      * one in force at first (ANY: none).
      *
-     * @return array<string, array<string, string>>
+     * @return array<string, array<int|string, string>>
      */
     protected function filters(): array
     {
@@ -111,6 +111,18 @@ abstract class ListScreen extends BaseScreen
      * @return list<string>
      */
     protected function summary(array $meta): array
+    {
+        return [];
+    }
+
+    /**
+     * What is said of the page's rows over their buttons (HTML), where a button has no room for it: a row's time, what
+     * became of it.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<string>
+     */
+    protected function told(array $rows): array
     {
         return [];
     }
@@ -163,6 +175,29 @@ abstract class ListScreen extends BaseScreen
         $row = $rows[$id] ?? null;
 
         return is_array($row) ? $row : null;
+    }
+
+    /**
+     * A row as the panel answered it, kept for the page of list `$list` too (keptRow()); the row.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public static function keepRow(Admin $admin, string $list, array $row): array
+    {
+        $rows = (array) ($admin->state($list)['rows'] ?? []);
+        $rows[(int) ($row['id'] ?? 0)] = $row;
+        $admin->remember($list, ['rows' => $rows]);
+
+        return $row;
+    }
+
+    /** Row `$id` gone from the page list `$list` kept: deleted, or no more the list's. */
+    public static function dropRow(Admin $admin, string $list, int $id): void
+    {
+        $rows = (array) ($admin->state($list)['rows'] ?? []);
+        unset($rows[$id]);
+        $admin->remember($list, ['rows' => $rows]);
     }
 
     /** Where «⬅️ بازگشت» goes: the menu the list is in. */
@@ -221,6 +256,10 @@ abstract class ListScreen extends BaseScreen
         if ($rows === []) {
             $view->line()->line($this->empty());
         }
+        $told = $this->told($rows);
+        if ($told !== []) {
+            $view->line()->lines(...$told);
+        }
 
         foreach ($rows as $row) {
             $view->row($this->item($row));
@@ -246,7 +285,7 @@ abstract class ListScreen extends BaseScreen
         } else {
             $view->row($searching, ...$tools);
         }
-        $view->pager($page, $pages, $this->screen(), 'page');
+        $view->pager($page, $pages, $this->screen(), Nav::PAGE);
 
         return $view->back($this->parent())->refresh($this->screen());
     }
@@ -255,7 +294,7 @@ abstract class ListScreen extends BaseScreen
     {
         $this->here = $admin;
         switch ($action) {
-            case 'page':
+            case Nav::PAGE:
                 $admin->remember($this->screen(), ['page' => self::page($args)]);
                 break;
             case 'f':
@@ -320,13 +359,14 @@ abstract class ListScreen extends BaseScreen
     }
 
     /**
-     * The rows of this list's page `$page`, and the panel's meta.
+     * The rows of this list's page `$page`, and the panel's meta (`total`: how many there are). A list narrowed by what the
+     * panel's route cannot ask reads them its own way.
      *
      * @param array<string, mixed> $state
      * @return array{0: list<array<string, mixed>>, 1: array<string, mixed>}
      * @throws ApiRefusal
      */
-    private function fetch(Admin $admin, array $state, int $page): array
+    protected function fetch(Admin $admin, array $state, int $page): array
     {
         $query = $this->fixed();
         foreach (array_keys($this->filters()) as $name) {
@@ -340,22 +380,7 @@ abstract class ListScreen extends BaseScreen
             $query['search'] = $search;
         }
 
-        $start = ($page - 1) * self::PER_PAGE;
-        $apiPage = intdiv($start, self::API_PAGE) + 1;
-        $answer = $admin->api->get($this->endpoint(), $query + ['page' => $apiPage]);
-        $rows = Json::rows($answer, $this->key());
-        if (!is_array($answer['meta'] ?? null)) {
-            // A route that answers every row at once (no pages of its own): this list's page is cut from all of them.
-            return [array_slice($rows, $start, self::PER_PAGE), ['total' => count($rows), 'last_page' => 1]];
-        }
-        $meta = $answer['meta'];
-        $offset = $start % self::API_PAGE;
-        if ($offset + self::PER_PAGE > self::API_PAGE && $apiPage < (int) ($meta['last_page'] ?? 1)) {
-            $next = $admin->api->get($this->endpoint(), $query + ['page' => $apiPage + 1]);
-            $rows = [...$rows, ...Json::rows($next, $this->key())];
-        }
-
-        return [array_slice($rows, $offset, self::PER_PAGE), $meta];
+        return ApiList::page($admin, $this->endpoint(), $this->key(), $page, self::PER_PAGE, $query);
     }
 
     /**

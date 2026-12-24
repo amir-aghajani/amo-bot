@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Core\Config\Repository as Config;
 use App\Core\Security\Encrypter;
+use App\Core\Security\RateLimiter;
 use App\Modules\Admin\Api\PaymentsController;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -107,7 +108,7 @@ final class BitPayIrPaymentsTest extends HttpTestCase
             $this->browse($payment, '');
         }
         $html = (string) $this->browse($payment, '')->getBody();
-        self::assertStringContainsString('این درگاه پرداخت را خودکار به فروشگاه خبر نمی‌دهد', $html, 'throttled, answered as it stands');
+        self::assertStringContainsString('این درگاه نتیجه پرداخت را خودکار به فروشگاه خبر نمی‌دهد', $html, 'throttled, answered as it stands');
         self::assertStringNotContainsString('تا چند دقیقه دیگر خودکار تایید می‌شود', $html);
 
         Carbon::setTestNow(now()->addMinutes(BitPayIrGateway::PAGE_MINUTES + 1));
@@ -127,7 +128,7 @@ final class BitPayIrPaymentsTest extends HttpTestCase
         $invoices = $this->service(OnlineInvoices::class);
         self::assertSame(BitPayIrGateway::LIVE . "/gateway-{$id}-get", $result->payLink()->url, 'BitPay\'s own page');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 20 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(20)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
         self::assertSame([
             'api' => FakeBitPayIr::API,
             'amount' => '500000',
@@ -152,7 +153,7 @@ final class BitPayIrPaymentsTest extends HttpTestCase
         // Back with nothing of BitPay's: nothing to ask it with — and nothing will tell the shop, so support checks.
         $html = (string) $this->browse($payment, '')->getBody();
         self::assertStringContainsString('هنوز تایید نشده است', $html);
-        self::assertStringContainsString('این درگاه پرداخت را خودکار به فروشگاه خبر نمی‌دهد', $html, 'never «automatically within minutes»');
+        self::assertStringContainsString('این درگاه نتیجه پرداخت را خودکار به فروشگاه خبر نمی‌دهد', $html, 'never «automatically within minutes»');
         self::assertCount(0, $this->bitpay->callsTo(BitPayIrGateway::VERIFY));
 
         $trans = $this->bitpay->pay($id);
@@ -225,7 +226,9 @@ final class BitPayIrPaymentsTest extends HttpTestCase
             $other->refresh();
             self::assertSame(PaymentStatus::Pending, $other->status, $case);
             self::assertTrue(OnlinePayments::isHeld($other), $case);
+            self::assertSame(OrderStatus::Pending, $other->order->status, $case);
         }
+        self::assertSame('50000.00', $this->customer->balance(), 'the first one alone: nothing held is credited');
     }
 
     public function testAReturnIsKeptOnlyForItsOwnPaymentsBitPayId(): void
@@ -656,6 +659,28 @@ final class BitPayIrPaymentsTest extends HttpTestCase
 
         self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
         self::assertSame([PaymentStatus::Paid, $paid], [$payment->refresh()->status, $payment->reference]);
+    }
+
+    /** A throttle that cannot count asks nothing, but never costs a return its transaction: it is kept, and asked with later. */
+    public function testAReturnIsKeptWhileTheThrottleCannotCount(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $id = (string) $payment->reference;
+        $paid = $this->bitpay->pay($id);
+        $logs = $this->logs();
+        // Its folder cannot be made: a file stands where it would be.
+        $blocked = $this->scratchDir() . '/not-a-folder';
+        file_put_contents($blocked, '');
+        $this->swap(RateLimiter::class, new RateLimiter($blocked . '/throttle'), CallbackController::class);
+
+        $page = $this->browse($payment, "?trans_id={$paid}&id_get={$id}");
+
+        self::assertSame(200, $page->getStatusCode());
+        self::assertStringContainsString('هنوز تایید نشده است', (string) $page->getBody());
+        self::assertSame([['trans_id' => $paid]], $payment->refresh()->invoice['heard'] ?? null, 'kept');
+        self::assertCount(0, $this->bitpay->callsTo(BitPayIrGateway::VERIFY), 'not asked');
+        self::assertTrue($logs->hasErrorThatContains("Payment {$payment->id}'s callback came, but its gateway was not asked"));
+        self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
     }
 
     /** A payment paid already answers paid to a return, whatever BitPay can say now of the transaction it names. */

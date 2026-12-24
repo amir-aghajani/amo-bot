@@ -26,7 +26,6 @@ final class DraftForm
      * @param array<string, array{label: string, description: string, notes: list<string>, fields: list<array<string, mixed>>, traits: array<string, mixed>}> $drivers By key, in order; a form with nothing to pick has one, under ''
      * @param array<string, array<string, mixed>> $stored What the API keeps of each driver's fields, by driver (a secret as {set, hint})
      * @param array{label: string, hint: string}|null $none The choice of no driver at all, when the form offers it
-     * @param list<array<string, mixed>> $common The fields every driver's form ends with (the email's sender)
      */
     public function __construct(
         /** The request's name for the driver picked (`transport`, `driver`); null for a form with nothing to pick. */
@@ -36,7 +35,6 @@ final class DraftForm
         public readonly string $saved,
         public readonly array $stored,
         public readonly ?array $none = null,
-        public readonly array $common = [],
     ) {}
 
     /**
@@ -81,16 +79,15 @@ final class DraftForm
      * that proves it is the owner).
      *
      * @param array<string, string> $options A choice's values and their labels
-     * @param array<string, list<string>> $when
      * @return array<string, mixed>
      */
-    public static function field(string $name, string $type, string $label, string $hint = '', bool $required = false, mixed $default = '', array $options = [], bool $ltr = false, string $unit = '', ?int $min = null, ?int $max = null, array $when = [], int $generate = 0, bool $transient = false): array
+    public static function field(string $name, string $type, string $label, string $hint = '', bool $required = false, mixed $default = '', array $options = [], bool $ltr = false, string $unit = '', ?int $min = null, ?int $max = null, int $generate = 0, bool $transient = false): array
     {
         return [
             'name' => $name, 'type' => $type, 'label' => $label, 'hint' => $hint === '' ? null : $hint, 'placeholder' => null,
             'required' => $required, 'secret' => $type === 'secret', 'bound_to' => [], 'moved' => null, 'advanced' => false,
             'options' => self::pairs($options),
-            'when' => $when, 'unit' => $unit === '' ? null : $unit, 'min' => $min, 'max' => $max, 'ltr' => $ltr, 'default' => $default,
+            'when' => [], 'unit' => $unit === '' ? null : $unit, 'min' => $min, 'max' => $max, 'ltr' => $ltr, 'default' => $default,
             'generate' => $generate, 'transient' => $transient,
         ];
     }
@@ -117,17 +114,13 @@ final class DraftForm
     }
 
     /**
-     * Every field of `$driver`'s form, its own then the common ones; none for no driver.
+     * Every field of `$driver`'s form; none for no driver.
      *
      * @return list<array<string, mixed>>
      */
     public function fields(string $driver): array
     {
-        if (!isset($this->drivers[$driver])) {
-            return [];
-        }
-
-        return [...$this->drivers[$driver]['fields'], ...$this->common];
+        return $this->drivers[$driver]['fields'] ?? [];
     }
 
     /**
@@ -138,6 +131,20 @@ final class DraftForm
     public function start(string $driver): array
     {
         return self::startOf($this->fields($driver), $this->stored[$driver] ?? []);
+    }
+
+    /**
+     * What of `$values` is unlike what `$driver`'s form starts from: a draft holds that alone, so a setting changed
+     * elsewhere meanwhile — in the panel, in the file — is not put back by saving it.
+     *
+     * @param array<string, string|bool> $values
+     * @return array<string, string|bool>
+     */
+    public function changed(string $driver, array $values): array
+    {
+        $start = $this->start($driver);
+
+        return array_filter($values, static fn(string|bool $value, string $name): bool => $value !== ($start[$name] ?? null), ARRAY_FILTER_USE_BOTH);
     }
 
     /**
@@ -250,7 +257,8 @@ final class DraftForm
         }
         $unit = is_string($field['unit'] ?? null) && $field['unit'] !== '' ? ' ' . Fmt::e($field['unit']) : '';
         if (($field['type'] ?? '') === 'number') {
-            return Fmt::digits($text) . $unit;
+            // A port's digits stay Latin (`ltr`), any other number's are Persian (docs/Conventions.md).
+            return (($field['ltr'] ?? false) === true ? Fmt::e(Persian::latinDigits($text)) : Fmt::digits($text)) . $unit;
         }
 
         return self::isLatin($field) ? Fmt::ltr(Fmt::cut($text, 80)) : Fmt::e(Fmt::cut($text, 80));
@@ -269,7 +277,7 @@ final class DraftForm
      */
     public static function isLatin(array $field): bool
     {
-        return ($field['ltr'] ?? false) === true || in_array($field['type'] ?? '', ['url', 'email', 'path', 'number'], true);
+        return ($field['ltr'] ?? false) === true || in_array($field['type'] ?? '', ['url', 'host', 'email', 'path', 'number'], true);
     }
 
     /**

@@ -25,13 +25,14 @@ final class ShopSettingsTest extends TestCase
         $records = iterator_to_array(ShopSettings::settings($this->mirzaBot()));
 
         self::assertSame(range(1, 12), array_keys($records), 'every group, at its fixed place');
-        self::assertSame(['reminders.expiry' => true, 'reminders.expiry_days' => 3, 'reminders.traffic' => false], $records[1]->values, 'the traffic reminder comes off: the shop\x27s percent would remind every imported service past it at once');
+        self::assertSame(['reminders.expiry' => true, 'reminders.expiry_days' => 3, 'reminders.traffic' => false], $records[1]->values, 'the traffic reminder comes off: the shop\'s percent would remind every imported service past it at once');
         self::assertSame(['reminders.expiry' => 'cron_status.day', 'reminders.expiry_days' => 'daywarn', 'reminders.traffic' => 'cron_status.volume'], $records[1]->sources);
         self::assertSame([['expired.cleanup_hours' => 48], 'expired.cleanup'], [$records[2]->values, $records[2]->guard], 'two days, in hours; its switch never written');
         self::assertSame([['test.per_user' => 2, 'test.cleanup' => true], 'test.enabled'], [$records[3]->values, $records[3]->guard]);
         self::assertSame(['renewal.method_extend' => true, 'renewal.method_reset_traffic' => false, 'renewal.method_reset_time' => false, 'renewal.default_method' => 'extend', 'renewal.carry_traffic' => true], $records[4]->values, 'a key and a legacy label agreeing, a closed panel too; the hand-sold one not asked');
         self::assertSame(['names.pattern' => 'shop_{n}'], $records[5]->values, 'the open panels\' own text and the shop-wide count');
         self::assertSame([
+            'custom.currency' => 'IRT',
             'custom.traffic_tiers' => [['from' => 1, 'price' => '3000']],
             'custom.traffic_min' => 5,
             'custom.traffic_max' => 200,
@@ -121,7 +122,7 @@ final class ShopSettingsTest extends TestCase
         $shop = ShopSettings::of($staged);
 
         self::assertSame([7, 12], array_keys(iterator_to_array(ShopSettings::settings($staged))));
-        self::assertSame(['extras.enabled' => false], self::record($staged, 7)?->values, 'extra days on by MirzaBot\x27s seed, but at no price on either panel');
+        self::assertSame(['extras.enabled' => false], self::record($staged, 7)?->values, 'extra days on by MirzaBot\'s seed, but at no price on either panel');
         $warnings = $shop->warnings();
         self::assertCount(4, $warnings);
         self::assertStringContainsString("«\u{2068}A\u{2069}»: ریست حجم + افزایش روز؛ «\u{2068}B\u{2069}»: ریست زمان + انتقال حجم", $warnings[0]);
@@ -155,7 +156,7 @@ final class ShopSettingsTest extends TestCase
         self::assertSame(['test.per_user' => 1, 'test.cleanup' => false], $records[3]->values);
         self::assertSame(['renewal.method_extend' => true, 'renewal.method_reset_traffic' => false, 'renewal.method_reset_time' => false, 'renewal.default_method' => 'extend', 'renewal.carry_traffic' => false], $records[4]->values);
         self::assertSame(['names.pattern' => '{tg_id}_{random}'], $records[5]->values);
-        self::assertSame(['extras.enabled' => true, 'extras.time_price' => '1000'], $records[7]->values, 'MirzaBot sells extra days from the start');
+        self::assertSame(['extras.enabled' => true, 'extras.time_price' => '1000', 'extras.currency' => 'IRT'], $records[7]->values, 'MirzaBot sells extra days from the start: its Toman price, in Toman');
         self::assertSame(['reports.topic.users' => true], $records[12]->values);
     }
 
@@ -203,6 +204,26 @@ final class ShopSettingsTest extends TestCase
         self::assertStringContainsString('«سرویس دلخواه» با هر گیگابایت ۰ تومان و هر روز ۵۰۰ تومان (اینجا ۱ تومان تا ۱۰۰٬۰۰۰٬۰۰۰ تومان)', ShopSettings::of($free)->warnings()[0]);
     }
 
+    /** Money, tests and days whose figure cannot be read, or is below zero, bring no setting: never the nearest one, nor a delay of none. */
+    public function testAFigureThatIsNoNumberBringsNoSetting(): void
+    {
+        foreach (['1,5', '-5', 'abc', '99999999999999999999', ''] as $kept) {
+            $staged = new ArrayStaged([
+                'config' => self::config(['setting' => [
+                    'cron_status' => '{"day":true,"remove":true}', 'daywarn' => $kept, 'removedayc' => $kept, 'limit_usertest_all' => $kept, 'affiliatespercentage' => $kept,
+                    'Lottery_prize' => (string) json_encode(['one' => $kept, 'tow' => $kept]), "wheel\u{0640}luck_price" => $kept,
+                ], 'shop' => ['statusextra' => 'onextra', 'statustimeextra' => 'offtimeextraa']]),
+                'affiliates' => [['status_commission' => 'oncommission', 'Discount' => 'onDiscountaffiliates', 'price_Discount' => $kept]],
+                'marzban_panel' => [self::panel('آلمان', ['customvolume' => '{"f":"1"}', 'maintime' => (string) json_encode(['f' => 'x']), 'pricecustomvolume' => (string) json_encode(['f' => $kept]), 'priceextravolume' => (string) json_encode(['f' => $kept])])],
+            ]);
+
+            $records = iterator_to_array(ShopSettings::settings($staged));
+            self::assertSame([1, 4, 5, 7], array_keys($records), "«{$kept}»: no removal, tests, custom service, referral or draw");
+            self::assertSame(['reminders.expiry' => false], $records[1]->values, "«{$kept}»");
+            self::assertSame(['extras.enabled' => false], $records[7]->values, "«{$kept}»: sold at no price that can be told");
+        }
+    }
+
     public function testACommissionPastTheBoundsIsNotACommissionSwitchedOff(): void
     {
         $staged = new ArrayStaged([
@@ -243,7 +264,7 @@ final class ShopSettingsTest extends TestCase
         ], ['statusextra' => 'onextra']);
         $extras = self::record($agreed, 7);
         self::assertSame(
-            [['extras.enabled' => true, 'extras.traffic_price' => '4000', 'extras.time_price' => '1000'], ['extras.enabled' => 'statusextra', 'extras.traffic_price' => 'priceextravolume', 'extras.time_price' => 'priceextratime']],
+            [['extras.enabled' => true, 'extras.traffic_price' => '4000', 'extras.time_price' => '1000', 'extras.currency' => 'IRT'], ['extras.enabled' => 'statusextra', 'extras.traffic_price' => 'priceextravolume', 'extras.time_price' => 'priceextratime', 'extras.currency' => 'priceextravolume']],
             [$extras?->values, $extras?->sources],
             'every panel sold both at one price, the customers\' (extra days on by MirzaBot\'s seed, its statustimeextra never kept)',
         );
@@ -255,7 +276,7 @@ final class ShopSettingsTest extends TestCase
             self::assertContains($split("«\u{2068}DE\u{2069}»: ۳٬۰۰۰ تومان؛ «\u{2068}NL\u{2069}»: نمی‌فروخت"), ShopSettings::of($one)->warnings(), "NL {$why}: named as selling none");
         }
         $foreign = $staged([self::panel('DE', ['priceextravolume' => '{"f":"3000"}']), self::panel('MZ', ['type' => 'marzneshin'])]);
-        self::assertSame(['extras.enabled' => true, 'extras.traffic_price' => '3000'], self::record($foreign, 7)?->values, 'a panel with no connector here that sold none takes no part: its services never come');
+        self::assertSame(['extras.enabled' => true, 'extras.traffic_price' => '3000', 'extras.currency' => 'IRT'], self::record($foreign, 7)?->values, 'a panel with no connector here that sold none takes no part: its services never come');
         self::assertSame([], array_values(array_filter(ShopSettings::of($foreign)->warnings(), static fn(string $warning): bool => str_contains($warning, 'خرید اضافه'))));
 
         $dear = $staged([self::panel('DE', ['priceextravolume' => '{"f":"200000000"}'])]);
@@ -288,7 +309,7 @@ final class ShopSettingsTest extends TestCase
         $extras = static fn(ArrayStaged $staged): ?bool => self::record($staged, 7, ShopSettings::FAOXIMA)?->values['extras.enabled'] ?? null;
 
         self::assertSame(['extras.enabled' => true], self::record($faoxima(['statusextra' => 'offextra'], [null, '{"extravolume":"1"}']), 7, ShopSettings::FAOXIMA)?->values, 'one panel sells extra traffic of its own; the other, by the shop\'s switch, none: no one price');
-        self::assertSame(['extras.enabled' => true, 'extras.traffic_price' => '4000'], self::record($faoxima(['statusextra' => 'offextra'], ['{"extravolume":"1"}', '{"extravolume":"1"}']), 7, ShopSettings::FAOXIMA)?->values, 'each panel sells it of its own, at one price');
+        self::assertSame(['extras.enabled' => true, 'extras.traffic_price' => '4000', 'extras.currency' => 'IRT'], self::record($faoxima(['statusextra' => 'offextra'], ['{"extravolume":"1"}', '{"extravolume":"1"}']), 7, ShopSettings::FAOXIMA)?->values, 'each panel sells it of its own, at one price');
         self::assertFalse($extras($faoxima(['statusextra' => 'onextra', 'statustimeextra' => 'ontimeextraa'], ['{"extravolume":"0","timeextra":"0"}'])), 'every panel switched both off');
         self::assertTrue($extras($faoxima([], ['{"timeextra":"1"}'])), 'no shop setting, a panel\'s own');
         self::assertFalse($extras($faoxima(['statustimeextra' => 'onextra'], [null])), 'Faoxima\'s word for extra time is «ontimeextraa» alone');

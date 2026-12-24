@@ -1,11 +1,12 @@
-import { invoiceGroups, invoiceNumber, orderStatus, orderTitle } from '@/apps/app/screens/wallet/parts/orders'
+import { invoiceGroups, invoiceNumber, orderStatus, orderTitle, paidPurchase, THANKS } from '@/apps/app/screens/wallet/parts/orders'
 import type { StoreOrder } from '@/lib/api-types'
 import { formatDate, initials } from '@/lib/format'
+import type { PriceStyleData } from '@/lib/prices'
 
 /*
  * The invoice as a picture to keep: drawn on a canvas here — the browser shapes the Persian text, right to left, in the
  * app's own font and colours —, as the invoice screen shows it: a header in the shop's colour with its logo and name,
- * the invoice's number and date, then its facts by group, the total larger, and a word of thanks under a ticket's tear.
+ * the invoice's number and date, then its facts by group, the total larger, and a purchase's word of thanks under them.
  * Telegram's own download wants an https address, so the picture is a PNG in the page for the customer to hold and save.
  */
 
@@ -16,6 +17,8 @@ export interface InvoiceLook {
   logo: string | null
   /** The bot's username, without the @, for the footer. */
   bot: string | null
+  /** How the shop shows its prices (`price_display`). */
+  prices: PriceStyleData
 }
 
 /** The picture's width in CSS pixels; it is drawn at twice that for a phone's screen. */
@@ -116,7 +119,7 @@ export async function invoiceImage(order: StoreOrder, look: InvoiceLook): Promis
   const font = (size: number, weight = 400) => `${weight} ${size}px ${family}`
   const logo = await logoImage(look.logo)
 
-  const groups = invoiceGroups(order)
+  const groups = invoiceGroups(order, look.prices)
   const height = MARGIN * 2 + HEADER + groups.reduce((sum, group) => sum + GROUP_TITLE + group.rows.length * ROW + GROUP_GAP, 0) + FOOTER
 
   const canvas = document.createElement('canvas')
@@ -228,9 +231,10 @@ export async function invoiceImage(order: StoreOrder, look: InvoiceLook): Promis
       const middle = y + ROW / 2
       ctx.fillStyle = colors.hint
       ctx.font = font(18, 400)
-      write(ctx, row.label, inner.right, middle, 'right')
-      const labelWidth = ctx.measureText(row.label).width
-      ctx.fillStyle = row.tone === 'success' ? colors.success : row.strong ? colors.accent : colors.text
+      const label = fit(ctx, row.label, (inner.right - inner.left) / 2)
+      write(ctx, label, inner.right, middle, 'right')
+      const labelWidth = ctx.measureText(label).width
+      ctx.fillStyle = row.tone === 'success' ? colors.success : row.tone === 'hint' ? colors.hint : row.strong ? colors.accent : colors.text
       ctx.font = row.strong ? font(24, 800) : font(19, 600)
       write(ctx, fit(ctx, row.value, inner.right - inner.left - labelWidth - 28), inner.left, middle, 'left', row.ltr)
       if (index < group.rows.length - 1) {
@@ -242,16 +246,20 @@ export async function invoiceImage(order: StoreOrder, look: InvoiceLook): Promis
     y += GROUP_GAP
   }
 
-  // The thanks, and a tear along the bottom.
+  // The thanks of a purchase, the bot's name, and a tear along the bottom.
   ctx.fillStyle = colors.separator
   ctx.fillRect(inner.left, y + 6, inner.right - inner.left, 1)
-  ctx.fillStyle = colors.text
-  ctx.font = font(19, 700)
-  write(ctx, 'با سپاس از خرید شما', WIDTH / 2, y + 48, 'center')
+  const thanked = paidPurchase(order)
+  if (thanked) {
+    ctx.fillStyle = colors.text
+    ctx.font = font(19, 700)
+    write(ctx, THANKS, WIDTH / 2, y + 48, 'center')
+  }
   if (look.bot !== null) {
     ctx.fillStyle = colors.hint
     ctx.font = font(16, 500)
-    write(ctx, `@${look.bot}`, WIDTH / 2, y + 80, 'center', true)
+    // Alone, on the footer's middle.
+    write(ctx, `@${look.bot}`, WIDTH / 2, y + (thanked ? 80 : 60), 'center', true)
   }
   const bottom = height - MARGIN
   ctx.fillStyle = colors.page

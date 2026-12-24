@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports;
 
-use App\Core\Security\Encrypter;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Providers\Models\Server;
@@ -14,6 +13,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakePanel;
@@ -77,6 +77,8 @@ final class MirzaBotNxPanelAndSuiTest extends HttpTestCase
     {
         parent::setUp();
 
+        // The day after the backup was made: its services' ends, in 2030, are still to come.
+        Carbon::setTestNow('2026-12-05 10:00:00');
         $this->loginAsAdmin();
         $this->panelHttp();
         $transport = $this->app()->container()->get('http.transport');
@@ -230,32 +232,6 @@ final class MirzaBotNxPanelAndSuiTest extends HttpTestCase
     private static function proposed(array $import): array
     {
         return array_map(static fn(array $choice): array => [$choice['action'], $choice['server_id']], $import['proposed']['panels']);
-    }
-
-    /**
-     * The survey's panels, each as [key, type, driver, addable, services, suggested server, why unsupported].
-     *
-     * @param array<string, mixed> $survey
-     * @return list<list<mixed>>
-     */
-    private static function panelRows(array $survey): array
-    {
-        return array_map(static fn(array $panel): array => [$panel['key'], $panel['type'], $panel['driver'], $panel['addable'], $panel['services'], $panel['suggested_server_id'], $panel['unsupported']], $survey['panels']);
-    }
-
-    /**
-     * What the import keeps of a panel's connection (encrypted apart from the survey), as `$fields`.
-     *
-     * @param list<string> $fields
-     * @return list<mixed>
-     */
-    private function kept(int $id, string $panel, array $fields): array
-    {
-        $kept = json_decode($this->service(Encrypter::class)->decrypt((string) Import::query()->findOrFail($id)->panels), true);
-        self::assertIsArray($kept);
-        self::assertIsArray($kept[$panel] ?? null, $panel);
-
-        return array_map(static fn(string $field): mixed => $kept[$panel][$field] ?? null, $fields);
     }
 
     /**

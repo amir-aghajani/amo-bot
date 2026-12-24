@@ -4,7 +4,6 @@ import { ConfirmModal, type NoteSpec } from '@/components/confirm-modal'
 import { userLabel } from '@/components/user-identity'
 import { api, ApiError } from '@/lib/api'
 import type { AgencyRequestRow } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { queryKeys } from '@/lib/query-keys'
 
 /** The note a decision about an agency carries to the customer — rejecting a request, ending one: they read it as «توضیح پشتیبانی». */
@@ -57,7 +56,7 @@ export function RejectModal({ request, onClose, onDone }: { request: AgencyReque
       destructive
       pending={reject.isPending}
       note={renewal ? AGENT_NOTE : CUSTOMER_NOTE}
-      error={reject.error && messageOf(reject.error, 'note', 'status')}
+      failure={reject.error}
       onConfirm={(note) => request && reject.mutate({ row: request, note })}
     />
   )

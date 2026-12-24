@@ -9,7 +9,7 @@ import { result } from '@/apps/app/telegram/haptics'
 import { MainAction } from '@/apps/app/ui/button'
 import { Field, TextArea } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 
 /*
@@ -24,7 +24,6 @@ const LONGEST = 2000
 export default function ClaimScreen() {
   const navigate = useNavigate()
   const shopRead = useShop()
-  const shop = shopRead.data
   const [link, setLink] = useState('')
   const claim = useMutation({
     mutationFn: () => store.post('/subscriptions/claim', { link: link.trim() }),
@@ -35,7 +34,6 @@ export default function ClaimScreen() {
       // Every list of the services (home's, the list, a ticket's picker) is read again with it.
       void queryClient.invalidateQueries({ queryKey: keys.subscriptions, predicate: (query) => query.queryKey[1] !== id })
       told('سرویس به سرویس‌های شما اضافه شد.')
-      navigate(`/services/${id}`, { replace: true })
     },
     onError: () => result('error'),
   })
@@ -43,13 +41,11 @@ export default function ClaimScreen() {
 
   return (
     <Screen back title="افزودن سرویس با لینک">
-      {shop === undefined ? (
-        shopRead.isError ? (
-          <ErrorView error={shopRead.error} retry={() => void shopRead.refetch()} />
-        ) : (
+      {shopRead.data === undefined ? (
+        <FirstRead of={shopRead}>
           <LoadingBlocks count={2} />
-        )
-      ) : !shop.shop.service_claims ? (
+        </FirstRead>
+      ) : !shopRead.data.shop.service_claims ? (
         <Empty icon={Link2} title="افزودن سرویس با لینک فعلا فعال نیست" />
       ) : (
         <>
@@ -76,7 +72,13 @@ export default function ClaimScreen() {
               />
             )}
           </Field>
-          <MainAction text="افزودن سرویس" enabled={link.trim() !== ''} busy={claim.isPending} onClick={() => claim.mutate()} />
+          <MainAction
+            text="افزودن سرویس"
+            enabled={link.trim() !== ''}
+            busy={claim.isPending}
+            // On to the service from this screen alone: a customer who left it meanwhile stays where they are.
+            onClick={() => claim.mutate(undefined, { onSuccess: ({ subscription }) => navigate(`/services/${subscription.id}`, { replace: true }) })}
+          />
         </>
       )}
     </Screen>

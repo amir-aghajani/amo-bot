@@ -126,7 +126,7 @@ final class RikhtamDeposits
      * The deposits of the last 20 days no invoice took, as Rikhtam lists them (at most 40), for attaching one to the card
      * payment: those whose sum is closest to its own first, the newer first among equals. None while not connected.
      *
-     * @return array{connected: bool, deposits: list<array{uid: string, amount: string, received_at: string|null, account: string|null}>}
+     * @return array{connected: bool, deposits: list<array{uid: string, amount: string, received_at: string|null, account: string|null, covers: bool}>}
      * @throws ActorRefusedException|ValidationException as attach() would refuse the payment; or 422 on `status`:
      *                                                   Rikhtam refusing the shop's key, in its own words
      * @throws GatewayUnavailableException out of reach, or an answer that is no list — `detail` the log's
@@ -155,8 +155,8 @@ final class RikhtamDeposits
                 $deposits[] = $deposit;
             }
         }
-        $price = (float) $payment->amount;
-        usort($deposits, static fn(array $a, array $b): int => [abs((float) $a['amount'] - $price), $b['received_at'] ?? ''] <=> [abs((float) $b['amount'] - $price), $a['received_at'] ?? '']);
+        $away = static fn(array $deposit): string => ltrim(Money::subtract($deposit['amount'], $payment->amount), '-');
+        usort($deposits, static fn(array $a, array $b): int => Money::compare($away($a), $away($b)) ?: ($b['received_at'] ?? '') <=> ($a['received_at'] ?? ''));
         // Whether attaching it pays the payment: it must cover its order's own price (Deposits::attach()).
         $order = $payment->order->amount;
         $deposits = array_map(static fn(array $deposit): array => $deposit + ['covers' => Money::compare($deposit['amount'], $order) >= 0], $deposits);
@@ -209,11 +209,10 @@ final class RikhtamDeposits
                 default => self::ATTACH_FAILED,
             }));
         }
-        $fee = $answer['fee'] ?? null;
 
         return [
             'message' => RikhtamApi::message($answer, 'واریز به این پرداخت پیوست شد.'),
-            'fee' => is_int($fee) || is_float($fee) || (is_string($fee) && is_numeric($fee)) ? Money::normalize($fee) : null,
+            'fee' => self::toman($answer['fee'] ?? null),
         ];
     }
 
@@ -302,18 +301,28 @@ final class RikhtamDeposits
     private static function listed(array $row): ?array
     {
         $uid = $row['uid'] ?? null;
-        $amount = $row['amount'] ?? null;
-        if (!is_string($uid) || $uid === '' || mb_strlen($uid) > Rikhtam::UID_MAX || !(is_int($amount) || (is_string($amount) && is_numeric($amount)))) {
+        $amount = self::toman($row['amount'] ?? null);
+        if (!is_string($uid) || $uid === '' || mb_strlen($uid) > Rikhtam::UID_MAX || $amount === null) {
             return null;
         }
         $account = preg_replace('/\D+/', '', is_scalar($row['account'] ?? null) ? (string) $row['account'] : '');
 
         return [
             'uid' => $uid,
-            'amount' => Money::normalize($amount),
+            'amount' => $amount,
             'received_at' => self::when($row['time'] ?? null),
             'account' => $account === null || $account === '' ? null : substr($account, -4),
         ];
+    }
+
+    /**
+     * A sum in Toman as Rikhtam writes one — a number, or its digits as text —; null for anything else.
+     *
+     * @return numeric-string|null
+     */
+    private static function toman(mixed $sum): ?string
+    {
+        return is_int($sum) || is_float($sum) || (is_string($sum) && preg_match('/^[0-9]{1,15}(?:\.[0-9]+)?$/D', $sum) === 1) ? Money::normalize($sum) : null;
     }
 
     /** A moment Rikhtam gave — Unix seconds, or Tehran's clock as text —, in ISO 8601; null for none. */

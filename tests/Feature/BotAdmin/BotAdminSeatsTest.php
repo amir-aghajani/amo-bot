@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\BotAdmin;
 
 use App\Core\Http\ErrorHandler;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\CurrentPrincipal;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
@@ -14,11 +15,12 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Enums\BotStatus;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Bots\Services\Bots;
+use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Settings\Services\Settings;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
@@ -27,15 +29,19 @@ use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Admin\SeatKind;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerWalletScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\AdminHandler;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\BotSettings;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Session\SessionStore;
+use App\Modules\Telegram\Update\ReceivedUpdates;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
 /**
@@ -43,11 +49,31 @@ use Tests\BotTestCase;
  * it at the same moment; the main bot's admins on the owner's seat — every section and any shop, under their own name,
  * the owner's login read as «پشتیبانی», nothing decided about their own account, the owner's Telegram accounts the
  * owner's alone —; an agent's bot's admins on the agent's seat while the agency stands; a seat ended by a ban, a role
- * taken or an agency ended on the next update; and a forged button — another shop's payment, an agent's shop switch —
- * doing nothing the seat could not do in its own panel.
+ * taken or an agency ended on the next update; a forged button — another shop's payment, an agent's shop switch —
+ * doing nothing the seat could not do in its own panel; every screen that is another seat's closed to each seat; and
+ * nothing at all done for whoever has none.
  */
 final class BotAdminSeatsTest extends BotTestCase
 {
+    /** The owner's seat alone, in any shop: the servers, the agency, the mass gift, the update, the webhooks, the shop switcher. */
+    private const OWNERS = [
+        'sv', 'sva', 'svf', 'svg', 'svgn', 'svi', 'svm', 'svmf', 'svmn', 'svv', 'tsrv',
+        'ag', 'age', 'agh', 'agk', 'agkn', 'agkv', 'agl', 'agr', 'agra', 'agrn', 'agrv', 'ags', 'agt', 'agv',
+        'mg', 'mgn', 'mgv', 'ppu', 'ppw', 'shop',
+    ];
+
+    /** The owner's seat alone, and the main shop's: the custom services, the claims by link, the rates, config.php, the schedule, the imports. */
+    private const MAIN_SHOPS = [
+        'cs', 'csc', 'css', 'cst', 'bsc', 'fx', 'fxc', 'fxn', 'fxs',
+        'ppa', 'ppj', 'ppjt', 'ppl', 'ppt', 'ppv', 'ppi', 'ppic', 'ppid', 'ppin', 'ppio', 'ppip', 'ppiq', 'ppis',
+    ];
+
+    /** The owner themselves alone, never an admin with their seat: their Telegram accounts, the database, email, SMS. */
+    private const OWNERS_THEMSELVES = ['ol', 'ppd', 'ppm', 'ppn'];
+
+    /** The agent's seat alone: their account with the main bot. */
+    private const AGENTS = ['acc'];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -58,7 +84,7 @@ final class BotAdminSeatsTest extends BotTestCase
     public function testTheOwnersLinkIsSpentOnceWhenTwoOpenItAtOnce(): void
     {
         $links = $this->service(OwnerLinks::class);
-        $payload = self::payload($links->link());
+        $payload = $this->ownerLink();
         // Another request (another update, its own process) read the settings while the link was open.
         $elsewhere = new OwnerLinks(new Settings(), $this->service(Bots::class));
         self::assertTrue($elsewhere->opens($payload));
@@ -69,12 +95,27 @@ final class BotAdminSeatsTest extends BotTestCase
 
         // A new link made while a stale reader still holds the old one: the old one opens nothing, the new one stays open.
         $stale = new OwnerLinks(new Settings(), $this->service(Bots::class));
-        $old = self::payload($links->link());
+        $old = $this->ownerLink();
         self::assertTrue($stale->opens($old));
-        $new = self::payload($links->link());
+        $new = $this->ownerLink();
         self::assertFalse($stale->redeem($old, 7003));
         self::assertTrue($links->opens($new), 'the new link is not spent by the old one\'s failure');
         self::assertSame([7001], $links->ids());
+    }
+
+    public function testLettingAnAccountGoNeverBringsBackOneLetGoElsewhere(): void
+    {
+        $links = $this->service(OwnerLinks::class);
+        foreach ([7001, 7002, 7003] as $id) {
+            $this->linkOwner($id);
+        }
+        // bot:poll read the settings before the panel let an account go.
+        $poller = new OwnerLinks(new Settings(), $this->service(Bots::class));
+        self::assertTrue($poller->isOwner(7001));
+        $links->unlink(7001);
+
+        $poller->unlink(7002);
+        self::assertSame([7003], (new OwnerLinks(new Settings(), $this->service(Bots::class)))->ids());
     }
 
     public function testAnAgentWhoseAgencyEndedManagesNothing(): void
@@ -105,12 +146,12 @@ final class BotAdminSeatsTest extends BotTestCase
 
         // One of the main shop's admins, at an agent's payment.
         $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
-        $this->send($this->tap(Nav::to('pyv', 'ok', $theirs->id), chat: 7100));
+        $this->send($this->tap(Nav::to('pyv', 'ok', $theirs->id, 'r'), chat: 7100));
         self::assertSame(ErrorHandler::NOT_FOUND, $this->popup());
         self::assertSame(PaymentStatus::AwaitingReview, CurrentBot::run($bot, static fn(): PaymentStatus => $theirs->refresh()->status));
 
         // The agent, at the main shop's.
-        $this->sendTo($bot, $this->tap(Nav::to('pyv', 'ok', $ours->id), chat: self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->tap(Nav::to('pyv', 'ok', $ours->id, 'r'), chat: self::AGENT_TELEGRAM_ID));
         self::assertSame(ErrorHandler::NOT_FOUND, $this->popup());
         self::assertSame(PaymentStatus::AwaitingReview, $ours->refresh()->status);
     }
@@ -181,7 +222,7 @@ final class BotAdminSeatsTest extends BotTestCase
         $session->save();
 
         // A tap meant for the gone shop is done nowhere, the main shop's own payment of the same id included.
-        $this->tapAs(Nav::to('pyv', 'ok', $ours->id));
+        $this->tapAs(Nav::to('pyv', 'ok', $ours->id, 'r'));
         self::assertStringContainsString(Words::SHOP_GONE, $this->said()[0] ?? '');
         self::assertStringContainsString('مدیریت فروشگاه', $this->said()[0] ?? '');
         self::assertSame(PaymentStatus::AwaitingReview, $ours->refresh()->status);
@@ -498,6 +539,173 @@ final class BotAdminSeatsTest extends BotTestCase
         self::assertSame([self::OWNER], $this->service(OwnerLinks::class)->ids());
     }
 
+    /**
+     * Each seat pressing the buttons of every screen that is another's, as docs/Bot-Management.md says whose each is: a
+     * screen opened, or anything done on it, is the home saying the button is old. A screen that closes itself to a seat, or
+     * opens, against these lists fails too.
+     */
+    public function testNoSeatOpensAScreenThatIsAnothersNorDoesAnythingOnIt(): void
+    {
+        $owner = $this->owner(UserRole::Admin);
+        $bot = $this->agentBot();
+        $admin = $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $theirs = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 7300, 'role' => UserRole::Admin]));
+        $agent = User::query()->where('telegram_id', self::AGENT_TELEGRAM_ID)->sole();
+        $seats = $this->service(AdminSeats::class);
+        $there = static fn(User $user): ?AdminSeat => CurrentBot::run($bot, static fn(): ?AdminSeat => $seats->of($user));
+        $agents = [...self::OWNERS, ...self::MAIN_SHOPS, ...self::OWNERS_THEMSELVES];
+
+        foreach ([
+            'the owner' => [self::AGENTS, $seats->of($owner), fn(string $data) => $this->tapAs($data)],
+            'an admin of the main bot' => [[...self::AGENTS, ...self::OWNERS_THEMSELVES], $seats->of($admin), fn(string $data) => $this->send($this->tap($data, chat: 7100))],
+            'the agent' => [$agents, $there($agent), fn(string $data) => $this->sendTo($bot, $this->tap($data, chat: self::AGENT_TELEGRAM_ID))],
+            'an admin of the agent\'s bot' => [$agents, $there($theirs), fn(string $data) => $this->sendTo($bot, $this->tap($data, chat: 7300))],
+        ] as $who => [$closed, $seat, $tap]) {
+            self::assertNotNull($seat, $who);
+            $this->assertClosed($closed, $seat, $tap, $who);
+        }
+
+        // The owner working the agent's shop: the main shop's own screens are not there — but their accounts, theirs anywhere.
+        $this->tapAs(Nav::to('shop', 'pick', $bot->id));
+        $closed = [...self::AGENTS, ...self::MAIN_SHOPS, ...array_diff(self::OWNERS_THEMSELVES, ['ol'])];
+        $this->assertClosed($closed, $seats->of($owner, $bot->id) ?? self::fail('no seat'), fn(string $data) => $this->tapAs($data), 'the owner in an agent\'s shop');
+    }
+
+    /** The real buttons of the management, pressed by everyone who has no seat in the bot they write to: nothing is done. */
+    public function testAButtonOfTheManagementDoesNothingForAnyoneWithNoSeat(): void
+    {
+        $this->owner();
+        $bot = $this->agentBot();
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $this->customer(['telegram_id' => 8801]);
+        $this->customer(['telegram_id' => 8802, 'role' => UserRole::Admin, 'status' => UserStatus::Banned]);
+        $this->customer(['telegram_id' => 7300]);
+        CurrentBot::run($bot, function (): void {
+            $this->customer(['telegram_id' => self::AGENT_TELEGRAM_ID]);
+            $this->customer(['telegram_id' => 7300, 'role' => UserRole::Admin]);
+            $this->customer(['telegram_id' => 8800]);
+            // The main bot's owner and its admin: customers here.
+            $this->customer(['telegram_id' => self::OWNER]);
+            $this->customer(['telegram_id' => 7100]);
+        });
+        $links = $this->service(OwnerLinks::class)->ids();
+
+        $this->assertNothingDone(Bot::MAIN, [
+            'a customer' => 8801,
+            'a banned admin' => 8802,
+            'the agent, a customer of the main bot' => self::AGENT_TELEGRAM_ID,
+            'an admin of the agent\'s bot, a customer of the main bot' => 7300,
+        ]);
+        $this->assertNothingDone($bot, [
+            'a customer of the agent\'s' => 8800,
+            'the owner, in the agent\'s bot' => self::OWNER,
+            'an admin of the main bot, in the agent\'s bot' => 7100,
+        ]);
+
+        // The agency over: the agent and their admin have the seat no more.
+        CurrentBot::run(Bot::MAIN, static fn(): bool => $bot->agent()->firstOrFail()->forceFill(['agency_level_id' => null])->save());
+        $this->assertNothingDone($bot->refresh(), ['the agent, their agency over' => self::AGENT_TELEGRAM_ID, 'their bot\'s admin, the agency over' => 7300]);
+
+        self::assertSame($links, $this->service(OwnerLinks::class)->ids());
+        self::assertNull($this->service(OwnerLinks::class)->openUntil(), 'no link made');
+    }
+
+    public function testAnAnswerSentOnceTheRoleIsTakenChangesNothing(): void
+    {
+        $admin = $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $this->send($this->tap(Nav::to('ctv', 'new'), chat: 7100));
+        self::assertSame(Admin::INPUT, $this->service(SessionStore::class)->load(7100)->state(), 'the question waits');
+
+        $admin->forceFill(['role' => UserRole::Customer])->save();
+        $this->send($this->message('ماهانه', chat: 7100));
+        self::assertSame(0, PlanCategory::query()->count(), 'no category made');
+        self::assertFalse($this->managed());
+        self::assertNull($this->service(SessionStore::class)->load(7100)->state(), 'and the question left');
+    }
+
+    public function testWhatOneAdminWritesIsNoAnswerToAnothersQuestion(): void
+    {
+        $this->owner();
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $this->tapAs(Nav::to('ctv', 'new'));
+
+        $this->send($this->message('ماهانه', chat: 7100));
+        self::assertSame(0, PlanCategory::query()->count(), 'the other admin was asked nothing');
+        $this->sayAs('سه‌ماهه');
+        self::assertSame(['سه‌ماهه'], PlanCategory::query()->pluck('name')->all(), 'the one asked still answers');
+    }
+
+    /**
+     * Every screen `$closed` names is closed to `$seat`, none else is, and a tap on it (`$tap`) — to open it, or to do
+     * something on it — is the home, saying the button is old.
+     *
+     * @param list<string> $closed
+     * @param \Closure(string): mixed $tap
+     */
+    private function assertClosed(array $closed, AdminSeat $seat, \Closure $tap, string $who): void
+    {
+        $screens = $this->service(Screens::class);
+        $ids = array_keys((array) (new \ReflectionMethod(Screens::class, 'all'))->invoke(null));
+        $actual = array_values(array_filter($ids, static fn(string $id): bool => $screens->get($id)?->allows($seat) === false));
+        sort($closed);
+        sort($actual);
+        self::assertSame($closed, $actual, "{$who}: the screens closed to them");
+
+        foreach ($closed as $n => $id) {
+            if ($n % 5 === 0) {
+                // Past the chat's pace of taps, as someone trying them one by one would be.
+                Carbon::setTestNow(now()->addSeconds(ReceivedUpdates::FLOOD_SECONDS + 1));
+            }
+            foreach ([Nav::to($id), Nav::to($id, 'go', 1)] as $data) {
+                $tap($data);
+                self::assertStringStartsWith('<b>⚠️ ' . Words::OLD_BUTTON . '</b>', $this->said()[0] ?? '', "{$who}: {$data}");
+            }
+        }
+    }
+
+    /**
+     * Each of `$people` (their Telegram accounts) at `$shop`'s bot: every way in and a button of each kind — their own role,
+     * their own payment, the shop's switch, a plan, the report group, another shop —, and the shop is as it was.
+     *
+     * @param array<string, int> $people
+     */
+    private function assertNothingDone(Bot|int $shop, array $people): void
+    {
+        CurrentBot::run($shop, function () use ($people): void {
+            $plan = $this->plan();
+            $enabled = $this->service(BotSettings::class);
+            foreach ($people as $who => $telegramId) {
+                Carbon::setTestNow(now()->addSeconds(ReceivedUpdates::FLOOD_SECONDS + 1));
+                $user = User::query()->where('telegram_id', $telegramId)->sole();
+                $role = $user->role;
+                $payment = $this->receipt($this->cardPayment($this->topUpOrder($user, '50000.00'), $this->cardMethod()));
+
+                foreach (['/admin', '/panel', AdminHandler::LABEL] as $words) {
+                    $this->send($this->message($words, chat: $telegramId));
+                    self::assertFalse($this->managed(), "{$who}: «{$words}»");
+                }
+                foreach ([
+                    Nav::to('h'),
+                    Nav::to('bsg', 'e', 'enabled', 0, 'y'),
+                    Nav::to('ba', 'set', $user->id),
+                    Nav::to('usv', 'rs', $user->id, $role === UserRole::Admin ? 'customer' : 'admin'),
+                    Nav::to('pyv', 'ok', $payment->id, 'r'),
+                    Nav::to('plv', 'gone', $plan->id),
+                    Nav::to('ol', 'link'),
+                    Nav::to('shop', 'pick', Bot::MAIN),
+                    Nav::to('ctv', 'new'),
+                ] as $data) {
+                    $this->send($this->tap($data, chat: $telegramId));
+                    self::assertFalse($this->managed(), "{$who}: {$data}");
+                    self::assertStringNotContainsString(Words::OLD_BUTTON, implode("\n", $this->said()), "{$who}: {$data}");
+                }
+
+                self::assertSame([$role, PaymentStatus::AwaitingReview, true, true], [$user->refresh()->role, $payment->refresh()->status, $enabled->enabled(), Plan::query()->whereKey($plan->id)->exists()], "{$who}: nothing changed");
+                self::assertNotSame(Admin::INPUT, $this->service(SessionStore::class)->load($telegramId)->state(), "{$who}: nothing asked");
+            }
+        });
+    }
+
     /** Whether anything the bot said last is the management's. */
     private function managed(): bool
     {
@@ -524,15 +732,4 @@ final class BotAdminSeatsTest extends BotTestCase
         self::fail('the API answered');
     }
 
-    /**
-     * The /start payload of a link OwnerLinks::link() made.
-     *
-     * @param array{url: string}|null $link
-     */
-    private static function payload(?array $link): string
-    {
-        self::assertNotNull($link);
-
-        return substr($link['url'], (int) strpos($link['url'], '=') + 1);
-    }
 }

@@ -20,7 +20,9 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
+use App\Modules\Providers\Support\WireGuardKey;
 use Ramsey\Uuid\Uuid;
 
 /**
@@ -81,7 +83,7 @@ final class NxPanelProvider implements ProviderInterface
     private const BY_HAND = 'manual';
 
     /** A part of a subscription link that may be a user's subscription id or token. */
-    private const TOKEN = '/^[A-Za-z0-9._~-]{8,128}$/';
+    private const TOKEN = '/^[A-Za-z0-9._~-]{8,128}$/D';
 
     /** The most parts of a link searched for at one try: each is a call. */
     private const TOKENS_MAX = 4;
@@ -106,6 +108,9 @@ final class NxPanelProvider implements ProviderInterface
     public function testConnection(): void
     {
         $me = $this->client->get('/me');
+        if (Raw::string($me, 'username') === '') {
+            throw new UnexpectedResponseException(200, 'an answer that is no admin');
+        }
         $missing = is_array($me['scopes'] ?? null) ? self::missing(Raw::stringsOf($me['scopes'])) : [];
         if ($missing !== []) {
             throw AuthenticationException::insufficientScope('Missing scope: ' . implode(', ', $missing), NxPanelClient::scopeHint($missing));
@@ -212,8 +217,9 @@ final class NxPanelProvider implements ProviderInterface
     /**
      * The user read, then one PATCH — never a PUT, which wipes what it leaves out — of the switch (switchFor()), the
      * limits, the term (termFor()), the comment and the Telegram id beside the user's other contacts; its templates,
-     * credentials and link stay. Kept off, a user NX-Panel switched off itself is switched on first, so the off is a
-     * person's (switchedOn()); a PATCH that fails then is one after a write.
+     * credentials and link stay. An automatic reset the user had (an adopted one's) is switched off: the quota is once a
+     * term. Kept off, a user NX-Panel switched off itself is switched on first, so the off is a person's (switchedOn());
+     * a PATCH that fails then is one after a write.
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
@@ -225,7 +231,7 @@ final class NxPanelProvider implements ProviderInterface
             $answer = $this->client->patch(self::path($id), self::switchFor($spec, $user) + [
                 'volume' => max(0, $spec->totalBytes),
                 'ipLimit' => max(0, $spec->ipLimit),
-            ] + self::termFor($spec->expiry, $user) + self::note($spec) + self::contact($spec, $user));
+            ] + self::termFor($spec->expiry, $user) + (Raw::bool($user, 'autoReset') ? ['autoReset' => false] : []) + self::note($spec) + self::contact($spec, $user));
         } catch (ProviderException $e) {
             throw $switched ? $e->afterWrite() : $e;
         }
@@ -239,7 +245,9 @@ final class NxPanelProvider implements ProviderInterface
      * UUID, a password, Shadowsocks 2022 keys of 16 and 32 bytes, and a WireGuard private key (the panel derives the
      * peer's public key from the one in the config; sent always, whether the user had one or the panel made its own) —,
      * every other part of the config kept (its flow, its method). Credentials the panel refuses have the old id put back
-     * too, so a refusal changed nothing; a failure past the link's change that may have been done is one after a write.
+     * too, so a refusal changed nothing. A write whose answer was lost is looked for (settled()): there, the rotation goes
+     * on; not there, it is a refusal like any other. Where neither can be said, or the old id is not taken back, the new
+     * link may stand over the old configs: ProviderException::inPart().
      */
     public function rotateClientCredentials(string $name): ClientInfo
     {
@@ -253,7 +261,11 @@ final class NxPanelProvider implements ProviderInterface
         }
 
         $subId = bin2hex(random_bytes(12));
-        $moved = $this->answered($this->client->patch(self::path($id), ['subId' => $subId], [$subId]), $id, $name);
+        try {
+            $moved = $this->settled($id, $name, ['subId' => $subId], [$subId], static fn(array $now): bool => Raw::string($now, 'subId') === $subId);
+        } catch (ProviderException $e) {
+            throw $e->mayHaveBeenDone() ? $e->inPart() : $e;
+        }
         $link = Raw::string($moved, 'subUrl');
         if ($link === $oldLink || !self::carries($link, $subId)) {
             $this->putBack($id, $oldId, $subId);
@@ -266,21 +278,18 @@ final class NxPanelProvider implements ProviderInterface
             'password' => bin2hex(random_bytes(16)),
             'ss16' => base64_encode(random_bytes(16)),
             'ss32' => base64_encode(random_bytes(32)),
-            'wgPrivateKey' => self::wireGuardKey(),
+            'wgPrivateKey' => base64_encode(WireGuardKey::secret()),
         ];
         try {
-            $rotated = $this->answered($this->client->patch(self::path($id), ['config' => $fresh + $config], array_values($fresh)), $id, $name);
+            $rotated = $this->settled($id, $name, ['config' => $fresh + $config], array_values($fresh), static fn(array $now): bool => Raw::string(Raw::array($now, 'config'), 'uuid') === $fresh['uuid']);
         } catch (ProviderException $e) {
-            // Refused, so not done: the old id put back — the user gone has none to put back. Else maybe done.
-            if ($e->mayHaveBeenDone()) {
-                throw $e->afterWrite();
-            }
-            if (!$e instanceof NotFoundException) {
+            // Not done: the old id put back — the user gone has none to put back.
+            if (!$e->mayHaveBeenDone() && !$e instanceof NotFoundException) {
                 try {
                     $this->putBack($id, $oldId, $subId);
                 } catch (ProviderException) {
-                    // The id not put back: the refusal still says why, the new id maybe kept.
-                    throw $e->afterWrite();
+                    // The id not put back: the refusal still says why, the new id maybe kept over the old credentials.
+                    throw $e->inPart();
                 }
             }
 
@@ -409,11 +418,8 @@ final class NxPanelProvider implements ProviderInterface
         } catch (UnexpectedResponseException $e) {
             throw $e->httpStatus === 404 ? new UnsupportedOperationException('The NX-Panel panel does not have the route of a user\'s config links: a release before it gives no configs. Update NX-Panel to deliver configs.', 0, $e) : $e;
         }
-        if (!array_key_exists('links', $answer)) {
-            throw new UnexpectedResponseException(200, 'an answer without the links', hint: self::HINT_USER);
-        }
 
-        return ConfigLinks::clean(Raw::stringsOf($answer['links']));
+        return ConfigLinks::clean(PanelHttp::strings($answer, 'links'));
     }
 
     /**
@@ -476,7 +482,7 @@ final class NxPanelProvider implements ProviderInterface
             try {
                 $user = $this->client->get(self::path($kept));
                 if (Raw::string($user, 'name') === $name) {
-                    return $user;
+                    return ['id' => $kept] + $user;
                 }
             } catch (NotFoundException) {
                 // Gone: searched for afresh below.
@@ -489,17 +495,19 @@ final class NxPanelProvider implements ProviderInterface
 
     /**
      * Whether the user `$name` is still at NX-Panel's id `$id`: read by that id alone, held to its name — never searched
-     * for afresh, which another user by a similar name could answer.
+     * for afresh, which another user by a similar name could answer. An answer that names nobody is no word on it.
      *
      * @throws ProviderException
      */
     private function stillThere(int $id, string $name): bool
     {
         try {
-            return Raw::string($this->client->get(self::path($id)), 'name') === $name;
+            $found = Raw::string($this->client->get(self::path($id)), 'name');
         } catch (NotFoundException) {
             return false;
         }
+
+        return $found !== '' ? $found === $name : throw new UnexpectedResponseException(200, 'an answer without the user asked for', hint: self::HINT_USER);
     }
 
     /**
@@ -559,7 +567,8 @@ final class NxPanelProvider implements ProviderInterface
         foreach ($this->rows(self::USERS, ['q' => $name, 'sort' => 'name', 'order' => 'asc'], self::NAME_PAGES, $tooMany, self::MAX_PAGES) as $user) {
             $found = Raw::string($user, 'name');
             if ($found === $name) {
-                $this->ids[$name] = Raw::int($user, 'id');
+                // An id left out would address user 0: a 404 a caller takes for a client gone.
+                $this->ids[$name] = Raw::int($user, 'id') ?: throw new UnexpectedResponseException(200, 'a user without its id', hint: self::HINT_USER);
 
                 return $user;
             }
@@ -604,6 +613,9 @@ final class NxPanelProvider implements ProviderInterface
             }
             $offset += count($rows);
             $total = Raw::int($answer, 'total', -1);
+            if ($offset === 0 && $total > 0) {
+                throw new UnexpectedResponseException(200, 'a list without the rows its total counts', hint: self::HINT_USER);
+            }
             if ($rows === [] || ($total >= 0 ? $offset >= $total : count($rows) < self::PAGE_SIZE)) {
                 return;
             }
@@ -619,7 +631,8 @@ final class NxPanelProvider implements ProviderInterface
 
     /**
      * The rows of a list's answer. One without its list (`items`) is no list of /api/v1 — a bare array of the unversioned
-     * API, something in front of the panel —: read as none, a client would count as deleted.
+     * API, something in front of the panel —: read as none, a client would count as deleted. A null in its place, how Go
+     * writes a list never filled, is an empty one only beside a total of 0; the panel's description says an array.
      *
      * @param array<string, mixed> $answer
      * @return list<array<string, mixed>>
@@ -628,6 +641,9 @@ final class NxPanelProvider implements ProviderInterface
     private static function items(array $answer): array
     {
         $items = $answer['items'] ?? null;
+        if ($items === null && array_key_exists('items', $answer) && ($answer['total'] ?? null) === 0) {
+            return [];
+        }
 
         return is_array($items) && array_is_list($items) ? Raw::objectsOf($items) : throw new UnexpectedResponseException(200, 'a list without its items', hint: self::HINT_USER);
     }
@@ -656,8 +672,45 @@ final class NxPanelProvider implements ProviderInterface
     }
 
     /**
-     * The user's old subscription id put back after a rotation that cannot go on; a failure then leaves it the new one:
-     * a failure after a write.
+     * One of a rotation's writes: the user as the panel has it after (answered()). One that may have been done though no
+     * answer came is looked for on the user, once: there by `$kept`, it was done; not there, it is a failure that left
+     * nothing; unanswered again, or no such user in the answer, nobody knows (ProviderException::inPart()).
+     *
+     * @param array<string, mixed> $change
+     * @param list<string> $secrets
+     * @param \Closure(array<string, mixed>): bool $kept
+     * @return array<string, mixed>
+     * @throws NotFoundException when the user is gone
+     * @throws ProviderException
+     */
+    private function settled(int $id, string $name, array $change, array $secrets, \Closure $kept): array
+    {
+        try {
+            $answer = $this->client->patch(self::path($id), $change, $secrets);
+        } catch (ProviderException $e) {
+            if (!$e->mayHaveBeenDone()) {
+                throw $e;
+            }
+            try {
+                $user = $this->client->get(self::path($id));
+            } catch (NotFoundException $gone) {
+                throw $gone;
+            } catch (ProviderException) {
+                throw $e->inPart();
+            }
+            if (Raw::string($user, 'name') !== $name) {
+                throw $e->inPart();
+            }
+
+            return $kept($user) ? $user : throw $e->beforeWrite();
+        }
+
+        return $this->answered($answer, $id, $name);
+    }
+
+    /**
+     * The user's old subscription id put back after a rotation that cannot go on; a failure then leaves it the new one,
+     * over the old credentials: a rotation in part.
      *
      * @throws ProviderException
      */
@@ -666,7 +719,7 @@ final class NxPanelProvider implements ProviderInterface
         try {
             $this->client->patch(self::path($id), ['subId' => $oldId], [$oldId, $subId]);
         } catch (ProviderException $e) {
-            throw $e->afterWrite();
+            throw $e->inPart();
         }
     }
 
@@ -716,16 +769,6 @@ final class NxPanelProvider implements ProviderInterface
         return !str_starts_with(Raw::string($user, 'disabledReason'), self::RESALE)
             && ($deadline === null || $deadline->getTimestamp() > now()->getTimestamp())
             && ($spec->totalBytes <= 0 || Raw::int($user, 'up') + Raw::int($user, 'down') < $spec->totalBytes);
-    }
-
-    /** A WireGuard private key as `wg genkey` makes one: 32 random bytes clamped for X25519, in padded base64. */
-    private static function wireGuardKey(): string
-    {
-        $key = random_bytes(32);
-        $key[0] = chr(ord($key[0]) & 248);
-        $key[31] = chr((ord($key[31]) & 127) | 64);
-
-        return base64_encode($key);
     }
 
     /**
@@ -915,14 +958,8 @@ final class NxPanelProvider implements ProviderInterface
         if ($url === '') {
             return null;
         }
-        if (!str_starts_with($url, '/')) {
-            return $url;
-        }
 
-        $base = parse_url($this->connection->baseUrl);
-        $port = isset($base['port']) ? ':' . $base['port'] : '';
-
-        return ($base['scheme'] ?? 'https') . '://' . ($base['host'] ?? '') . $port . $url;
+        return str_starts_with($url, '/') ? $this->connection->origin() . $url : $url;
     }
 
     private static function path(int $id): string

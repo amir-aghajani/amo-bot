@@ -27,6 +27,7 @@ use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use App\Support\Traffic;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 
 /**
@@ -122,6 +123,33 @@ final class BotCustomServicesTest extends BotTestCase
         self::assertStringContainsString(self::text(BotText::CustomPlanName), $this->said()[0], 'named a built service where a plan would be');
         self::assertStringContainsString(Messages::traffic(Traffic::bytesOfGb(50)), $this->said()[0]);
         self::assertSame('330000.00', $this->ali->balance());
+
+        // The second tap of a double one.
+        $this->send($this->tap($this->pay(50, 30, $this->germany)));
+        self::assertSame([self::text(BotText::OrderNotPending)], $this->said());
+        self::assertSame([1, 1, '330000.00'], [Order::query()->count(), Subscription::query()->count(), $this->ali->balance()], 'built and paid once');
+    }
+
+    /** What reads as another number than was meant, or as none: never taken for one. */
+    public function testAnAmountWrittenAnyOtherWayIsNoneAtEitherStep(): void
+    {
+        $this->customServicesOn([$this->germany]);
+        $hostile = ['۱٬۵', '۵۰،۰۰', '12.5', '۱۲٫۵', '1e2', '-5', '۰', '۵۰ ۶۰', '50k', '۱ میلیون', '9999999999999999999', str_repeat('5', 4096), null];
+
+        foreach ([
+            CustomServiceHandler::PREFIX => self::text(BotText::CustomTrafficInvalid, ['least' => '۱', 'most' => '۵۰۰']),
+            CustomServiceHandler::daysCallback(50) => self::text(BotText::CustomDaysInvalid, ['least' => '۱', 'most' => '۹۰']),
+        ] as $step => $refusal) {
+            Carbon::setTestNow(now()->addMinute());
+            $this->send($this->tap($step));
+            foreach ($hostile as $typed) {
+                $this->send($this->message($typed, $typed === null ? ['sticker' => ['file_id' => 's1']] : []));
+                self::assertSame([$refusal], $this->said(), "{$step}: " . mb_substr((string) $typed, 0, 20));
+            }
+        }
+
+        $this->send($this->message("\u{200E}۳۰\u{200F}"));
+        self::assertSame([$this->checkoutText('آلمان', '170000')], $this->said(), 'still awaited: a number copied with its marks is that number');
     }
 
     public function testAmountsMayBeTypedAndOneOutsideTheBoundsIsRefusedAndAnotherAwaited(): void

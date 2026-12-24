@@ -165,15 +165,20 @@ final class OwnerLinks
      */
     public function chosen(int $telegramId): void
     {
+        $this->settings->refresh();
         $raised = $this->raisedIds();
         if (in_array($telegramId, $raised, true)) {
             $this->settings->set(self::RAISED, array_values(array_diff($raised, [$telegramId])), Bot::MAIN);
         }
     }
 
-    /** The account is the owner no more: the admin role the link gave it goes too, and with it the bot's management. */
+    /**
+     * The account is the owner no more: the admin role the link gave it goes too, and with it the bot's management. The
+     * accounts are read anew first, as redeem() does: one let go elsewhere meanwhile is not written back.
+     */
     public function unlink(int $telegramId): void
     {
+        $this->settings->refresh();
         $this->settings->set(self::IDS, array_values(array_diff($this->ids(), [$telegramId])), Bot::MAIN);
         $this->lower([$telegramId]);
     }
@@ -183,24 +188,37 @@ final class OwnerLinks
      * open link ends unopened — whoever held the old login, a session of it or a link made with it, keeps nothing in the
      * bot. Every linked account's admin role goes — one the owner set by hand (chosen()) too: an admin manages the shop
      * from the bot with the owner's seat, so a role kept would keep it —, and every role a link gave elsewhere. The
-     * accounts are linked again from the panel, under the new login. Returns the Telegram ids let go, oldest first.
+     * accounts are linked again from the panel, under the new login. All of it or, when the database fails, none: a role
+     * left behind by an account no longer linked would be found by no later try. Returns the Telegram ids let go, oldest
+     * first.
      *
      * @return list<int>
      */
     public function revokeAll(): array
     {
-        // What the bot linked a moment ago is in the database, not in what this process read. The code first, so a link
-        // being opened meanwhile is spent for nothing (redeem()'s compare-and-swap finds it gone).
+        // What the bot linked a moment ago is in the database, not in what this process read.
         $this->settings->refresh();
-        $this->settings->set(self::CODE, null, Bot::MAIN);
-        $this->settings->set(self::EXPIRES, null, Bot::MAIN);
-        $ids = $this->ids();
-        $this->settings->set(self::IDS, [], Bot::MAIN);
-        // Every linked account's role, raised or chosen, and every role a link raised elsewhere: none is linked now.
-        $this->lower($ids, true);
-        $this->lower($this->raisedIds());
 
-        return $ids;
+        try {
+            return (new Setting())->getConnection()->transaction(function (): array {
+                // The code first, so a link being opened meanwhile is spent for nothing (redeem()'s compare-and-swap finds
+                // it gone).
+                $this->settings->set(self::CODE, null, Bot::MAIN);
+                $this->settings->set(self::EXPIRES, null, Bot::MAIN);
+                $ids = $this->ids();
+                $this->settings->set(self::IDS, [], Bot::MAIN);
+                // Every linked account's role, raised or chosen, and every role a link raised elsewhere: none is linked now.
+                $this->lower($ids, true);
+                $this->lower($this->raisedIds());
+
+                return $ids;
+            });
+        } catch (\Throwable $e) {
+            // What this process kept of the writes rolled back is not what the table has.
+            $this->settings->refresh();
+
+            throw $e;
+        }
     }
 
     /**
@@ -217,10 +235,8 @@ final class OwnerLinks
             return;
         }
         CurrentBot::run(Bot::MAIN, static function () use ($back): void {
-            foreach (User::query()->whereIn('telegram_id', $back)->where('role', UserRole::Admin->value)->get() as $user) {
-                $user->role = UserRole::Customer;
-                $user->save();
-            }
+            // In one statement, by the Telegram accounts the role was given to: an account read first may be merged by the write.
+            User::query()->whereIn('telegram_id', $back)->where('role', UserRole::Admin->value)->update(['role' => UserRole::Customer->value]);
         });
         $this->settings->set(self::RAISED, array_values(array_diff($raised, $back)), Bot::MAIN);
     }

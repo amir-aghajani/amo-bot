@@ -28,7 +28,7 @@ use Symfony\Component\Console\Application as ConsoleApplication;
 final class Application
 {
     public const NAME = 'AmoBot';
-    public const VERSION = '0.12.1';
+    public const VERSION = '0.13.0';
 
     private Config $config;
     private Container $container;
@@ -54,6 +54,12 @@ final class Application
         $app->bootDatabase();
 
         return $app;
+    }
+
+    /** The version the app's files in `$basePath` are, as this class says it there; null when they say none. */
+    public static function versionIn(string $basePath): ?string
+    {
+        return preg_match("/const VERSION = '([^']+)'/", Files::read("{$basePath}/app/Core/Application.php") ?? '', $code) === 1 ? $code[1] : null;
     }
 
     /** @return SlimApp<Container> */

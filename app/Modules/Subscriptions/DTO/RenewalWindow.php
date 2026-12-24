@@ -38,9 +38,9 @@ final class RenewalWindow
         $ways = array_filter([
             $this->opensAt === null ? '' : 'از ' . Persian::date($this->opensAt, withTime: true),
             $this->daysBefore === null ? '' : 'از ' . Persian::digits($this->daysBefore) . ' روز مانده به پایان آن',
-            $this->percent === null ? '' : 'وقتی ' . Persian::digits($this->percent) . '٪ از حجم یا کمتر مانده باشد',
+            $this->percent === null ? '' : 'وقتی ' . Persian::percent($this->percent) . ' از حجم یا کمتر مانده باشد',
         ]);
 
-        return $ways === [] ? 'پس از پایان آن' : implode(' یا ', $ways);
+        return $ways === [] ? 'پس از پایان آن' : Persian::either($ways);
     }
 }

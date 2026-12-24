@@ -8,6 +8,7 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Text;
 use Illuminate\Support\Carbon;
 
 /**
@@ -19,6 +20,9 @@ final class Fmt
 {
     /** What is said for a value there is none of (Words'). */
     public const NONE = Words::NONE;
+
+    /** How many marks bar() is. */
+    private const BAR = 10;
 
     /** Text as HTML: what a person wrote, a name, anything from the panel. */
     public static function e(?string $text): string
@@ -35,7 +39,7 @@ final class Fmt
     /** Latin text inside a Persian line, isolated so it keeps its order (an address, a code, a username). */
     public static function ltr(?string $text): string
     {
-        return $text === null || $text === '' ? self::NONE : "\u{2068}" . self::e($text) . "\u{2069}";
+        return $text === null || $text === '' ? self::NONE : Text::isolated(self::e($text));
     }
 
     /** Copyable text: a code, a link, a key — tapped, Telegram copies it. */
@@ -60,6 +64,12 @@ final class Fmt
     public static function bytes(int|float|null $bytes): string
     {
         return Messages::bytes((int) ($bytes ?? 0));
+    }
+
+    /** What is left of an agent's traffic: "۱۲ گیگابایت", below zero "۲٫۵ گیگابایت بدهی" (Messages::trafficBalance()). */
+    public static function trafficBalance(int|float|null $bytes): string
+    {
+        return Messages::trafficBalance((int) ($bytes ?? 0));
     }
 
     /** A count, in Persian digits with separators. */
@@ -103,15 +113,15 @@ final class Fmt
     }
 
     /** A duration in hours: "۳۰ روز", "۱۲ ساعت", "نامحدود" for 0. */
-    public static function hours(int|null $hours): string
+    public static function hours(?int $hours): string
     {
         return Messages::duration((int) ($hours ?? 0));
     }
 
-    /** A percentage: "۲۰٪". */
+    /** A percentage to one decimal, as the panel says it (formatPercent()): "۲۰٪", "۱۲٫۵٪". */
     public static function percent(int|float|string|null $value): string
     {
-        return $value === null || $value === '' ? self::NONE : Persian::digits(rtrim(rtrim(number_format((float) $value, 2, '.', ''), '0'), '.')) . '٪';
+        return $value === null || $value === '' ? self::NONE : Persian::digits(str_replace(['.0', '.'], ['', '٫'], number_format((float) $value, 1, '.', ''))) . '٪';
     }
 
     /** A switch as it stands: «🟢 روشن» / «⏸ خاموش» (Words' chips). */
@@ -130,6 +140,23 @@ final class Fmt
     public static function bare(string $title): string
     {
         return trim(preg_replace('/^[\p{So}\p{Sk}\p{Mn}\x{200D}\s]+/u', '', $title) ?? $title);
+    }
+
+    /** A bar of `$part` of `$whole` used: «▰▰▰▱▱▱▱▱▱▱»; empty for no whole. */
+    public static function bar(int $part, int $whole): string
+    {
+        if ($whole <= 0) {
+            return '';
+        }
+        $filled = max(0, min(self::BAR, intdiv(max(0, $part) * self::BAR, $whole)));
+
+        return str_repeat('▰', $filled) . str_repeat('▱', self::BAR - $filled);
+    }
+
+    /** «⚠️ {label}: {what is wrong}»: a refusal said on a form's card under the field it names. */
+    public static function refused(string $label, string $message): string
+    {
+        return '⚠️ ' . self::e($label) . ': ' . self::e($message);
     }
 
     /** «بله» / «خیر». */
@@ -159,11 +186,26 @@ final class Fmt
         return mb_strlen($marked) <= $most ? $marked : PremiumText::name(self::cut($name, max(1, $most - $marks)), null)->inLine();
     }
 
-    /** Text cut to `$most` characters with «…», for a line in a list. */
+    /** Text cut to `$most` characters with «…», for a line in a list — a quote it cuts through closed again («…»). */
     public static function cut(?string $text, int $most = 60): string
     {
         $text = trim(preg_replace('/\s+/u', ' ', (string) $text) ?? '');
+        if (mb_strlen($text) <= $most) {
+            return $text;
+        }
+        $kept = mb_substr($text, 0, $most - 1);
+        if (!self::inQuote($kept)) {
+            return rtrim($kept) . '…';
+        }
+        // One character more goes for the closing mark: the label keeps its length.
+        $kept = mb_substr($kept, 0, -1);
 
-        return mb_strlen($text) > $most ? rtrim(mb_substr($text, 0, $most - 1)) . '…' : $text;
+        return rtrim($kept) . (self::inQuote($kept) ? '…»' : '…');
+    }
+
+    /** Whether the text ends inside a «quote». */
+    private static function inQuote(string $text): bool
+    {
+        return substr_count($text, '«') > substr_count($text, '»');
     }
 }

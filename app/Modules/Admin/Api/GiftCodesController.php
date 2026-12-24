@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Rewards\Services\GiftCodeDirectory;
 use App\Modules\Rewards\Services\GiftCodes;
@@ -41,10 +42,13 @@ final class GiftCodesController extends ApiController
         return $this->json($response, ['codes' => $this->directory->unused(Input::text($request->getQueryParams(), 'batch'))]);
     }
 
-    /** POST /gift-codes — {count, kind, amount | plan_id, batch, prefix?, expires_on?} */
+    /**
+     * POST /gift-codes — {count, kind, amount | plan_id, batch, prefix?, expires_on?}; with an Idempotency-Key if the
+     * caller sends one: the same batch again is answered by the codes the key made.
+     */
     public function store(Request $request, Response $response): Response
     {
-        return $this->json($response, $this->codes->make($this->input($request)), 201);
+        return $this->json($response, $this->codes->make($this->input($request), IdempotencyKey::optional($request)), 201);
     }
 
     /**

@@ -12,17 +12,16 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The Marzban transport: an admin's token (kept for the client's life and renewed once), and every way the panel, or
@@ -30,6 +29,8 @@ use Tests\Support\FakePanel;
  */
 final class MarzbanClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://mz.test:8000';
 
     private FakePanel $panel;
@@ -121,6 +122,43 @@ final class MarzbanClientTest extends TestCase
         self::assertInstanceOf(UnexpectedResponseException::class, $failure);
         self::assertSame('', $failure->excerpt);
         self::assertStringNotContainsString('eyJ', $failure->getMessage());
+    }
+
+    /** The panel's own answer cut short is no page to quote: it carries a token or users' links. To a write, with a success, it may be done. */
+    public function testJsonCutShortQuotesNoneOfItAndLeavesAWriteMaybeDone(): void
+    {
+        $short = static fn(string $body, int $status = 200): Response => new Response($status, ['Content-Type' => 'application/json'], $body);
+
+        $this->panel->raw($short('{"access_token":"eyJhbGciOiJIUzI1NiJ9.c2VjcmV0'));
+        $failure = self::failure(fn() => $this->client()->put('/api/user/amir_1', ['status' => 'disabled']));
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertStringNotContainsString('eyJ', $failure->getMessage() . $failure->excerpt);
+        self::assertFalse($failure->mayHaveBeenDone(), 'the sign-in is not the write: that one was not sent');
+
+        foreach (['GET' => false, 'POST' => true, 'PUT' => true, 'DELETE' => true] as $method => $done) {
+            $this->panel->raw(self::token('jwt'), $short('{"username":"amir_1","links":["vless://b1c0e3f4-0000'));
+            $client = $this->client();
+            $failure = self::failure(static fn() => match ($method) {
+                'GET' => $client->get('/api/user/amir_1'),
+                'POST' => $client->post('/api/user', []),
+                'PUT' => $client->put('/api/user/amir_1', []),
+                'DELETE' => $client->delete('/api/user/amir_1'),
+            });
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure, $method);
+            self::assertStringNotContainsString('b1c0e3f4', $failure->getMessage() . $failure->excerpt, $method);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
+        }
+    }
+
+    public function testAServerErrorInJsonLeavesAWriteMaybeDone(): void
+    {
+        foreach (['a write' => true, 'a read' => false] as $case => $write) {
+            $this->panel->raw(self::token('jwt'), self::json(503, ['detail' => 'upstream unavailable']));
+            $client = $this->client();
+            $failure = self::failure(static fn() => $write ? $client->post('/api/user', []) : $client->get('/api/user/amir_1'));
+            self::assertInstanceOf(MarzbanApiException::class, $failure, $case);
+            self::assertSame($write, $failure->mayHaveBeenDone(), $case);
+        }
     }
 
     public function testCredentialsThatAreNotThereAreSaidSoBeforeAnyCall(): void
@@ -247,7 +285,7 @@ final class MarzbanClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to mz.test port 8000: Connection refused', new Request('POST', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to mz.test port 8000: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get('/api/users'));
 
@@ -309,17 +347,5 @@ final class MarzbanClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], $body === null ? '' : (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

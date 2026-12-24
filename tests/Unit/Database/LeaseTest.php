@@ -37,12 +37,24 @@ final class LeaseTest extends DatabaseTestCase
         self::assertSame($lease->token, $this->run->lease_token, 'the model holds what was written');
         self::assertNull($this->take($this->fresh()), 'held: nobody else takes it');
 
-        Carbon::setTestNow(now()->addSeconds(61));
+        Carbon::setTestNow(now()->addSeconds(59));
+        self::assertNull($this->take($this->fresh()), 'its last second: held still');
+        Carbon::setTestNow(now()->addSecond());
         $successor = $this->take($this->fresh());
         self::assertNotNull($successor, 'a holder that went quiet lost it');
         self::assertFalse($lease->write(['cursor' => 5]), 'the old holder learns it at its next step');
         self::assertFalse($lease->release());
         self::assertSame([0, $successor->token], [$this->fresh()->cursor, $this->fresh()->lease_token], 'nothing of the old holder\'s was written');
+    }
+
+    public function testTheRowIsTakenAsItsLastHolderLeftIt(): void
+    {
+        // Listed with other runs, worked on by another meanwhile, then taken from that list.
+        $this->set(['cursor' => 7, 'sent' => 3]);
+
+        self::assertNotNull($this->take());
+
+        self::assertSame([7, 3], [$this->run->cursor, $this->run->sent], 'a cursor read before would go over its items again');
     }
 
     public function testEveryStepHoldsTheRowItsSecondsLonger(): void

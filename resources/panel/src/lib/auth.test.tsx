@@ -2,7 +2,7 @@ import { createRef, useImperativeHandle, type Ref } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '@/lib/api'
 import type { Session, SessionResponse } from '@/lib/api-types'
 import { AuthProvider, RequireAuth, useAuth, useMainShop, useShopName } from '@/lib/auth'
@@ -88,8 +88,8 @@ describe('opening the panel', () => {
     server().on('GET', '/api/admin/auth/me', refusal(401, 'ابتدا وارد شوید.'))
     const { auth } = panel('/orders?status=failed')
 
-    await until(() => expect(arrival()).toEqual({ from: '/orders?status=failed', expired: false }))
-    expect(auth()).toMatchObject({ session: null, failure: null, expired: false })
+    await until(() => expect(arrival()).toEqual({ from: '/orders?status=failed', expired: false, replaced: false }))
+    expect(auth()).toMatchObject({ session: null, failure: null, expired: false, replaced: false })
   })
 
   it('tells a server that does not answer from a signed-out session, and asks again on «تلاش دوباره»', async () => {
@@ -172,12 +172,60 @@ describe('a session that ends mid-work', () => {
 
     await act(() => api.get('/plans').catch(() => undefined))
 
-    await until(() => expect(arrival()).toEqual({ from: '/orders?search=%2312', expired: true }))
+    await until(() => expect(arrival()).toEqual({ from: '/orders?search=%2312', expired: true, replaced: false }))
     expect(auth().session).toBeNull()
+  })
+
+  it('says so too when several of the screen’s requests are refused at once', async () => {
+    server()
+      .on('GET', '/api/admin/auth/me', json({ session: OWNER }))
+      .on('GET', '/api/admin/plans', refusal(401, 'برای دسترسی باید وارد شوید.'))
+    panel('/orders')
+    await screen.findByText('سفارش‌ها')
+
+    await act(() => Promise.allSettled([api.get('/plans'), api.get('/plans')]))
+
+    await until(() => expect(arrival()).toEqual({ from: '/orders', expired: true, replaced: false }))
+  })
+
+  it('says another agent signed in in this browser when the shop the tab names is refused — whatever its other requests are refused with', async () => {
+    const refused = refusal(403, 'این پنل فقط فروشگاه ربات خودتان را باز می‌کند.', { shop: ['این پنل فقط فروشگاه ربات خودتان را باز می‌کند.'] })
+    server()
+      .on('GET', '/api/admin/auth/me', json({ session: OWNER }))
+      .on('GET', '/api/admin/plans', refused)
+      .on('POST', '/api/admin/auth/logout', refused)
+    const { auth } = panel('/orders')
+    await screen.findByText('سفارش‌ها')
+
+    await act(() => Promise.allSettled([api.get('/plans'), api.get('/plans')]))
+
+    await until(() => expect(arrival()).toEqual({ from: '/orders', expired: false, replaced: true }))
+    expect(auth().session).toBeNull()
+    // Signing out of it is done already: the session open now is the other agent's.
+    await act(() => auth().logout())
+    expect(auth()).toMatchObject({ session: null, failure: null })
   })
 })
 
 describe('entering', () => {
+  it('waits for the question still out, whose 401 would end the session just opened', async () => {
+    const asked = server().hold('GET', '/api/admin/auth/me')
+    const { auth } = panel('/orders')
+    await until(() => expect(asked.waiting).toBe(1))
+    const open = vi.fn(() => Promise.resolve({ session: OWNER }))
+
+    const entering = auth().enter(open)
+    await Promise.resolve()
+    expect(open).not.toHaveBeenCalled()
+
+    await act(async () => {
+      asked.answer(refusal(401, 'ابتدا وارد شوید.'))
+      await entering
+    })
+    expect(auth().session).toEqual(OWNER)
+    expect(await screen.findByText('سفارش‌ها')).toBeTruthy()
+  })
+
   it('shows the pages after a sign-in, though the first question went unanswered — a shop installed since (its 503 then)', async () => {
     server().on('GET', '/api/admin/auth/me', refusal(503, 'فروشگاه هنوز نصب نشده است.'))
     const { auth } = panel('/orders')
@@ -233,9 +281,9 @@ describe('signing out', () => {
 
     await act(() => auth().logout())
 
-    expect(auth()).toMatchObject({ session: null, expired: false })
+    expect(auth()).toMatchObject({ session: null, expired: false, replaced: false })
     expect(client.getQueryData(queryKeys.plans)).toBeUndefined()
-    await until(() => expect(arrival()).toEqual({ from: '/orders', expired: false }))
+    await until(() => expect(arrival()).toEqual({ from: '/orders', expired: false, replaced: false }))
   })
 
   it('counts a session the server already dropped as signed out', async () => {

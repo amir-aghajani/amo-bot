@@ -12,18 +12,17 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The NX-Panel transport: the API token as the bearer of every call under /api/v1 at the panel's secret path, and every
@@ -33,6 +32,8 @@ use Tests\Support\FakePanel;
  */
 final class NxPanelClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://nx.test:28431/k3Yp9';
     private const TOKEN = 'nxt_4f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a8c0b3d5e';
 
@@ -63,13 +64,14 @@ final class NxPanelClientTest extends TestCase
         self::assertSame('', $this->panel->request(1)->getHeaderLine('Idempotency-Key'), 'only where the call asks for one');
     }
 
-    public function testASuccessWithoutAnObjectIsAnEmptyOne(): void
+    /** A read's is no answer: AnswerNotUnderstoodTest. */
+    public function testAWritesSuccessWithoutAnObjectIsAnEmptyOne(): void
     {
         $this->panel->raw(new Response(200, [], ''), self::json(200, true));
         $client = $this->client();
 
         $client->delete('/users/7');
-        self::assertSame([], $client->get('/users/7'));
+        self::assertSame([], $client->patch('/users/7', ['enable' => true]));
         self::assertCount(2, $this->panel->calls());
     }
 
@@ -258,7 +260,7 @@ final class NxPanelClientTest extends TestCase
         $failure = self::failure(fn() => $this->client()->get('/users/7'));
 
         self::assertInstanceOf(UnexpectedResponseException::class, $failure);
-        self::assertSame('', $failure->excerpt);
+        self::assertSame(['an answer that is not whole JSON', ''], [$failure->excerpt, $failure->hint], 'the panel\'s own answer: no wrong address to look for');
         self::assertStringNotContainsString('Tr0jan', $failure->getMessage());
         self::assertStringNotContainsString('b1c0e3f4', $failure->getMessage());
         self::assertFalse($failure->mayHaveBeenDone(), 'a read changes nothing');
@@ -310,7 +312,7 @@ final class NxPanelClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to nx.test port 28431: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to nx.test port 28431: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get('/me'));
 
@@ -340,17 +342,5 @@ final class NxPanelClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

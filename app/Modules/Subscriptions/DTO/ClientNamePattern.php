@@ -48,7 +48,7 @@ final readonly class ClientNamePattern
     private const CUSTOMER = ['username', 'tg_id', 'user_id'];
 
     private const VARIABLE = '/\{([a-z_]+)\}/';
-    private const LITERAL = '/^[A-Za-z0-9_.@-]*$/';
+    private const LITERAL = '/^[A-Za-z0-9_.@-]*$/D';
 
     private function __construct(public string $pattern) {}
 

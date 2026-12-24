@@ -166,10 +166,7 @@ final class ServerMigrationsController extends ApiController
      */
     private function job(array $args): ServerMigration
     {
-        $job = ServerMigration::query()->where('source_server_id', $this->load(Server::class, $args)->id)->with(['source', 'target'])->findOrFail($this->routeId($args, 'migration'));
-        \assert($job instanceof ServerMigration);
-
-        return $job;
+        return ServerMigration::query()->where('source_server_id', $this->load(Server::class, $args)->id)->with(['source', 'target'])->findOrFail($this->routeId($args, 'migration'));
     }
 
     /** The job as it is now. */

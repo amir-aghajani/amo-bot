@@ -87,7 +87,7 @@ final class TutorialsAndTicketsTest extends TestCase
         self::assertSame(['💰 مالی', true], [$tickets[3]->subject, $tickets[3]->closed], 'a line too short to be a subject: its department; still waiting on support, so closed');
         self::assertEquals(new \DateTimeImmutable('@1730601000'), $tickets[3]->messages[0]['at'], 'unix seconds too');
         self::assertSame(['☎️ بخش عمومی', true, null], [$tickets[4]->subject, $tickets[4]->closed, $tickets[4]->messages[0]['at']], '«Answered» with no answer in it is closed; a Jalali date is no time the bot writes');
-        self::assertSame(2, Tickets::awaiting($staged), '«Answered» while the customer wrote last waits on support too');
+        self::assertStringStartsWith('۲ تیکت ', Tickets::warnings($staged)[0], '«Answered» while the customer wrote last waits on support too');
         self::assertSame(['۲ تیکت در ربات قبلی هنوز منتظر جواب پشتیبانی بود؛ اینجا بسته می‌آید تا در صف پشتیبانی ننشیند، و به کسی خبری داده نمی‌شود. اگر هنوز جوابی لازم است، در «پشتیبانی» با «باز کردن دوباره» بازش کنید.'], Tickets::warnings($staged));
     }
 
@@ -213,6 +213,19 @@ final class TutorialsAndTicketsTest extends TestCase
             ['t1|1' => true, 't2|1' => false, 't3|1' => true],
             array_column(array_map(static fn(ImportedTicket $ticket): array => [$ticket->key, $ticket->closed], array_values(iterator_to_array(Tickets::tickets($staged, 0, marked: true)))), 1, 0),
             'the customer wrote last: closed, whatever its row says; support last and answered: answered; closed by the bot: closed',
+        );
+    }
+
+    public function testAMessageOfNoTimeItCouldHaveIsOfNone(): void
+    {
+        $times = ['2024/02/30 10:00:00', '9999/01/01 10:00:00', '99999999999', '1', '1403/01/01 10:00:00', '2024/02/29 10:00:00', '1700000000'];
+        $staged = new ArrayStaged(['support_message' => array_map(static fn(string $time): array => ['Tracking' => 't1', 'iduser' => '1', 'text' => 'سلام', 'time' => $time], $times)]);
+
+        [$ticket] = array_values(iterator_to_array(Tickets::tickets($staged)));
+        self::assertSame(
+            [null, null, null, null, null, '2024-02-29T06:30:00+00:00', '2023-11-14T22:13:20+00:00'],
+            array_map(static fn(array $message): ?string => $message['at']?->setTimezone(new \DateTimeZone('UTC'))->format('c'), $ticket->messages),
+            'no such day, days still to come, the first second of 1970, a Jalali date; Tehran\'s time and unix seconds read',
         );
     }
 

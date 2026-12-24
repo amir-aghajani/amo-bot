@@ -14,7 +14,7 @@ use App\Modules\Payments\Models\Payment;
  */
 final class ReceiptBlockedException extends DomainRuleException
 {
-    public const MESSAGE = "رسید سفارش \u{200E}#%d پذیرفته نمی‌شود؛ لطفا برای پیگیری به پشتیبانی پیام دهید.";
+    public const MESSAGE = "رسید سفارش \u{200E}#%d پذیرفته نمی‌شود؛ برای پیگیری به پشتیبانی پیام بدهید.";
 
     /** @param Payment $payment The payment the receipt was for */
     public function __construct(public readonly Payment $payment)

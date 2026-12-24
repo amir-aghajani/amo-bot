@@ -46,7 +46,7 @@ final class Kernel
             $factories[$command->name] = static fn(): Command => new LazyCommand($command->name, [], (string) $command->description, false, static fn(): Command => $container->get($class));
         }
 
-        $console = new ConsoleApplication(Application::NAME, Application::VERSION);
+        $console = new Console(Application::NAME, Application::VERSION);
         $console->setCommandLoader(new FactoryCommandLoader($factories));
 
         return $console;

@@ -24,10 +24,11 @@ use Tests\TestCase;
 final class DriverFormsTest extends TestCase
 {
     /**
-     * What a server's form has beside its connector's: the server's own columns, what its customers get («تحویل سرویس»),
-     * and its button among a plan's locations in the bot (Providers\Services\ServerService).
+     * What a server's form has beside its connector's: which save of the row it was opened on (Core\Database\OpenedRow), the
+     * server's own columns, what its customers get («تحویل سرویس»), and its button among a plan's locations in the bot
+     * (Providers\Services\ServerService).
      */
-    private const SERVER = ['name', 'emoji_id', 'delivery', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'];
+    private const SERVER = ['updated_at', 'name', 'emoji_id', 'delivery', 'link_configs', 'capacity', 'notes', 'is_active', 'button_style', 'button_row'];
 
     /**
      * Each request a family's drivers are saved by — a oneOf of a shape per driver — with its registry's container entry,
@@ -36,25 +37,27 @@ final class DriverFormsTest extends TestCase
      * by another — a saved one's under its `id`. A payment method's are held below: a new one and a saved one differ.
      */
     private const FAMILIES = [
-        'DatabaseRequest' => ['entry' => 'database.drivers', 'names' => 'driver', 'beside' => [], 'none' => []],
-        'ConfigMailRequest' => ['entry' => 'mail.drivers', 'names' => 'transport', 'beside' => ['from_address', 'from_name'], 'none' => ['none']],
-        'ConfigSmsRequest' => ['entry' => 'sms.drivers', 'names' => 'driver', 'beside' => ['agents'], 'none' => ['none']],
+        // `opened`: what the form was opened on, which a save of config.php's groups sends beside its fields (OpenedSettings);
+        // the website's captcha goes inside the website's own save, which carries it.
+        'DatabaseRequest' => ['entry' => 'database.drivers', 'names' => 'driver', 'beside' => ['opened'], 'none' => []],
+        'ConfigMailRequest' => ['entry' => 'mail.drivers', 'names' => 'transport', 'beside' => ['opened', 'from_address', 'from_name'], 'none' => ['none']],
+        'ConfigSmsRequest' => ['entry' => 'sms.drivers', 'names' => 'driver', 'beside' => ['opened', 'agents'], 'none' => ['none']],
         'WebsiteCaptchaRequest' => ['entry' => 'captcha.drivers', 'names' => 'driver', 'beside' => [], 'none' => ['none']],
         'ServerRequest' => ['entry' => 'panel.drivers', 'names' => 'driver', 'beside' => self::SERVER, 'none' => []],
         'ServerTestRequest' => ['entry' => 'panel.drivers', 'names' => 'driver', 'beside' => ['id', ...self::SERVER], 'none' => []],
     ];
 
     /**
-     * What a connector's request has beyond its form, by its key: «پنل سفارشی»'s pass of a test run, which a save keeps
-     * beside the form's fields (Providers\Contracts\KeepsBesideItsForm).
+     * What a connector's request has beyond its form, by its key: «پنل سفارشی»'s pass of a test run, or the choice to sell
+     * without one, which a save keeps beside the form's fields (Providers\Contracts\KeepsBesideItsForm).
      */
-    private const BEYOND = ['custom' => ['recipe_pass']];
+    private const BEYOND = ['custom' => ['recipe_pass', 'sell_untried']];
 
     /**
-     * What a payment method's form has beside its driver's: the label the customer picks it by, its switch, its bounds and
-     * the account age it asks (the wallet's asks none).
+     * What a payment method's form has beside its driver's: which save of the row it was opened on (Core\Database\OpenedRow),
+     * the label the customer picks it by, its switch, its bounds and the account age it asks (the wallet's asks none).
      */
-    private const METHOD = ['label', 'enabled', 'min_amount', 'max_amount', 'min_account_days'];
+    private const METHOD = ['updated_at', 'label', 'enabled', 'min_amount', 'max_amount', 'min_account_days'];
 
     /** What a card method's form (GatewayKind::Manual) has beside those, and cannot leave out: its cards (PaymentCards). */
     private const CARDS = ['cards'];
@@ -78,8 +81,10 @@ final class DriverFormsTest extends TestCase
 
             $keys = array_map(static fn(Driver $driver): string => $driver->key(), $drivers);
             self::assertEqualsCanonicalizing([...$keys, ...$family['none']], array_keys($shapes), "{$request}: a shape per driver registered, and nothing else");
+            // Choosing none is a settings save like any other: it carries what its form was opened on, and nothing more.
+            $alone = in_array('opened', $beside, true) ? ['opened', $names] : [$names];
             foreach ($family['none'] as $word) {
-                self::assertSame([$names], array_keys($shapes[$word]->properties), "{$request}: {$word} takes nothing but itself");
+                self::assertEqualsCanonicalizing($alone, array_keys($shapes[$word]->properties), "{$request}: {$word} takes nothing but itself");
             }
         }
     }
@@ -99,6 +104,14 @@ final class DriverFormsTest extends TestCase
             }
         }
         self::assertGreaterThan(0, $united, 'fields with a unit were read');
+    }
+
+    /** A secret bound to it is judged moved by how a host is kept, not letter by letter: the form names no field for that. */
+    public function testEveryPanelsProxyHostIsDescribedAsAHost(): void
+    {
+        foreach ($this->drivers('panel.drivers') as $driver) {
+            self::assertSame('host', array_column($driver->describe()->form->describe(), 'type', 'name')['proxy_host'] ?? null, $driver->key());
+        }
     }
 
     public function testTheWaysEmailGoesOutAreNoneAndTheMailDrivers(): void

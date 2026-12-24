@@ -103,6 +103,20 @@ final class ShopReportsTest extends BotTestCase
         self::assertSame("✅ رسید پرداخت \u{200E}#{$payment->id} تایید شد.", $verdict->text);
     }
 
+    public function testASaleWithAnotherPaymentOpenedFirstIsReportedByTheOneThatPaidIt(): void
+    {
+        $server = $this->sellingServer();
+        $plan = $this->plan([], $server);
+        $ali = $this->wallet($this->customer(['username' => 'ali']), $plan->price);
+        $order = $this->purchaseOrder($ali, $plan, $server);
+        $this->cardPayment($order, $this->cardMethod());
+
+        $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
+
+        self::assertSame([OrderStatus::Fulfilled, 2], [$order->refresh()->status, $order->payments()->count()], (string) $order->notes);
+        self::assertStringEndsWith("\n💳 مبلغ: ۱۲۰٬۰۰۰ تومان · کیف پول", $this->reported(Topic::Purchases));
+    }
+
     public function testATopUpIsReportedWithTheNewBalance(): void
     {
         $order = $this->topUpOrder($this->customer(['username' => 'ali']), '250000');

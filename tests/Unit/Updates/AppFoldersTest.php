@@ -120,6 +120,65 @@ final class AppFoldersTest extends TestCase
         self::assertSame('old', $this->read('app/code.php'), 'nothing of the app\'s was lost');
     }
 
+    /**
+     * An install that fails on any of its paths — the disk full, a folder in use — is taken back to the very files the
+     * shop had, its own and the release's both whole.
+     */
+    public function testAnInstallThatFailsOnAnyPathIsTakenBackToTheShopAsItWas(): void
+    {
+        [$shop, $release] = [self::filesOf($this->app), self::filesOf($this->release)];
+
+        foreach (['app', 'bootstrap', 'public', 'vendor'] as $blocked) {
+            $this->write($this->previous, ["{$blocked}/left.php" => 'nowhere to go']);
+            try {
+                $this->folders->install($this->release, [...self::PATHS, 'composer.json']);
+                self::fail("{$blocked} had nowhere to go.");
+            } catch (\RuntimeException) {
+                // What failed is over: the taking back finds the disk as the failure left it.
+                Disk::delete("{$this->previous}/{$blocked}", INF);
+            }
+            $this->folders->restore($this->release, [...self::PATHS, 'composer.json']);
+
+            self::assertSame($shop, self::filesOf($this->app), "{$blocked}: the shop, file by file");
+            self::assertSame($release, self::filesOf($this->release), "{$blocked}: the release, whole for another try");
+            self::assertSame([], self::filesOf($this->previous), "{$blocked}: nothing left aside");
+        }
+    }
+
+    public function testATakeBackACrashCutShortIsFinishedFromWhereItStopped(): void
+    {
+        $shop = self::filesOf($this->app);
+        $this->folders->install($this->release, self::PATHS);
+        // vendor/ back in place; public/ back in the release's folder, the app's own not in yet.
+        Disk::move("{$this->app}/vendor", "{$this->release}/vendor");
+        Disk::move("{$this->previous}/vendor", "{$this->app}/vendor");
+        Disk::move("{$this->app}/public", "{$this->release}/public");
+
+        $this->folders->restore($this->release, self::PATHS);
+        self::assertSame($shop, self::filesOf($this->app));
+
+        $this->folders->restore($this->release, self::PATHS);
+        self::assertSame($shop, self::filesOf($this->app), 'taken back once more, nothing moves');
+    }
+
+    public function testAPathTheReleaseDoesNotBringLeavesTheAppsAlone(): void
+    {
+        Disk::delete("{$this->release}/bootstrap", INF);
+
+        $this->folders->install($this->release, self::PATHS);
+
+        self::assertSame(['old', 'new'], [$this->read('bootstrap/app.php'), $this->read('app/code.php')]);
+    }
+
+    public function testAFolderNothingCanBeMovedFromIsSaidBeforeAnInstall(): void
+    {
+        $shop = self::filesOf($this->app);
+        $folders = new AppFolders($this->app, "{$this->app}/config.php/previous");
+
+        self::assertFalse($folders->renames(), 'no folder can be made there');
+        self::assertSame($shop, self::filesOf($this->app));
+    }
+
     public function testWhetherPhpMayChangeTheAppsFoldersIsAskedOfTheDisk(): void
     {
         self::assertNull($this->folders->unchangeable(self::PATHS), 'the test\'s own folders');
@@ -153,6 +212,19 @@ final class AppFoldersTest extends TestCase
             Disk::folder(dirname("{$folder}/{$path}"));
             file_put_contents("{$folder}/{$path}", $content);
         }
+    }
+
+    /** @return array<string, string> What each file under `$folder` holds, by its path in it */
+    private static function filesOf(string $folder): array
+    {
+        $files = [];
+        /** @var \SplFileInfo $file */
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
+            $files[str_replace('\\', '/', substr($file->getPathname(), strlen($folder) + 1))] = (string) file_get_contents($file->getPathname());
+        }
+        ksort($files);
+
+        return $files;
     }
 
     private function read(string $path): string

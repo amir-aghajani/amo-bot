@@ -1,18 +1,18 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query'
-import { ChevronLeft, ReceiptText, ShoppingBag } from 'lucide-react'
+import { ChevronLeft, ShoppingBag } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { keys } from '@/apps/app/lib/query'
 import { problemOf, store } from '@/apps/app/lib/store'
 import { byDay } from '@/apps/app/screens/wallet/parts/days'
-import { LEDGER_INSET, LedgerLine } from '@/apps/app/screens/wallet/parts/ledger'
+import { LEDGER_INSET, LedgerLine, NoLines } from '@/apps/app/screens/wallet/parts/ledger'
 import { invoiceNumber, ORDER_ICON, orderStatus, orderTitle } from '@/apps/app/screens/wallet/parts/orders'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Button } from '@/apps/app/ui/button'
 import { Segmented } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Refusal, Skeleton } from '@/apps/app/ui/states'
 import { Badge, IconTile, Price } from '@/apps/app/ui/visuals'
 import type { PageMeta, StoreOrder, StoreOrdersResponse, StoreWalletTransactionsResponse } from '@/lib/api-types'
 import { formatDate } from '@/lib/format'
@@ -42,7 +42,6 @@ interface PagedListProps<T> {
   query: {
     /** The pages read so far: undefined before the first. */
     data: unknown
-    isError: boolean
     error: unknown
     refetch: () => unknown
     hasNextPage: boolean
@@ -78,12 +77,13 @@ function PagedList<T>({ query, rows, at, row, empty, more }: PagedListProps<T>) 
 
   // The rows stay while there are some: a read again (or of the next page) that failed takes none of them away.
   if (query.data === undefined) {
-    if (query.isError) return <ErrorView error={query.error} retry={() => void query.refetch()} />
     return (
-      <div className="flex flex-col gap-2" role="status" aria-label="در حال بارگذاری">
-        <Skeleton className="mx-4 h-4 w-24 rounded-full" />
-        <Skeleton className="h-48" />
-      </div>
+      <FirstRead of={[query]}>
+        <div className="flex flex-col gap-2" role="status" aria-label="در حال بارگذاری">
+          <Skeleton className="mx-4 h-4 w-24 rounded-full" />
+          <Skeleton className="h-48" />
+        </div>
+      </FirstRead>
     )
   }
   if (rows.length === 0) return empty
@@ -95,7 +95,7 @@ function PagedList<T>({ query, rows, at, row, empty, more }: PagedListProps<T>) 
           {day.rows.map(row)}
         </Section>
       ))}
-      {query.isFetchNextPageError && <Notice tone="danger">{problemOf(query.error)}</Notice>}
+      {query.isFetchNextPageError && <Refusal>{problemOf(query.error)}</Refusal>}
       {/* Only while there is more: an empty block would still take the screen's gap. */}
       {hasNextPage && (
         <div ref={end}>
@@ -156,14 +156,14 @@ export default function HistoryScreen() {
 
   return (
     <Screen back title="تاریخچه">
-      <Segmented value={tab} options={TABS} onChange={(value) => setSearch(value === 'orders' ? { tab: 'orders' } : {}, { replace: true })} />
+      <Segmented label="تاریخچه" value={tab} options={TABS} onChange={(value) => setSearch(value === 'orders' ? { tab: 'orders' } : {}, { replace: true })} />
       {tab === 'transactions' ? (
         <PagedList
           query={transactions}
           rows={rowsOf(transactions.data, (page) => page.transactions)}
           at={(line) => line.created_at}
           row={(line) => <LedgerLine key={line.id} line={line} time="time" />}
-          empty={<Empty icon={ReceiptText} title="هنوز تراکنشی نیست" text="شارژ کیف پول، پرداخت‌ها و برگشت پول اینجا ثبت می‌شود." />}
+          empty={<NoLines />}
           more="تراکنش‌های بیشتر"
         />
       ) : (

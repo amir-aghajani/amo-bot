@@ -310,10 +310,22 @@ interface FlyoutItem {
   to: string
   active: boolean
   badge?: Queue
+  /** The panel's own badge of a section, beside its name (the shell's `sectionBadge`). */
+  mark?: ReactNode
+}
+
+interface GroupFlyoutProps {
+  title: string
+  icon: LucideIcon
+  active: boolean
+  items: FlyoutItem[]
+  counts?: QueueCounts
+  /** The same badge as a dot on the icon, with its words. */
+  mark?: ReactNode
 }
 
 /** A group on the rail: its icon — a dot on it while something waits in one of its pages —, whose pages open as a menu beside it. */
-function GroupFlyout({ title, icon: Icon, active, items, counts }: { title: string; icon: LucideIcon; active: boolean; items: FlyoutItem[]; counts?: QueueCounts }) {
+function GroupFlyout({ title, icon: Icon, active, items, counts, mark }: GroupFlyoutProps) {
   const waiting = pressingQueue(
     counts,
     items.map((item) => item.badge),
@@ -323,9 +335,12 @@ function GroupFlyout({ title, icon: Icon, active, items, counts }: { title: stri
     <DropdownMenu>
       <RailTooltip label={title}>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={withQueue(title, waiting)} className={cn(ITEM, RAIL_ITEM, 'relative data-[state=open]:bg-fill-hover', active ? ITEM_ACTIVE : ITEM_IDLE)}>
+          <button type="button" className={cn(ITEM, RAIL_ITEM, 'relative data-[state=open]:bg-fill-hover', active ? ITEM_ACTIVE : ITEM_IDLE)}>
+            {/* Named by its words, not a label: the panel's own mark brings its own. */}
+            <span className="sr-only">{withQueue(title, waiting)}</span>
             <Icon className={ICON} strokeWidth={1.75} aria-hidden />
             {waiting && <StatusDot tone={waiting.tone} className={RAIL_DOT} />}
+            {mark && <span className={cn(RAIL_DOT, 'flex')}>{mark}</span>}
           </button>
         </DropdownMenuTrigger>
       </RailTooltip>
@@ -336,6 +351,7 @@ function GroupFlyout({ title, icon: Icon, active, items, counts }: { title: stri
             <Link to={item.to} aria-current={item.active ? 'page' : undefined}>
               <span className="min-w-0 flex-1">{item.title}</span>
               <QueueBadge queue={item.badge} counts={counts} />
+              {item.mark}
             </Link>
           </DropdownMenuItem>
         ))}
@@ -379,7 +395,14 @@ function AreaNav({ area }: { area: NavArea }) {
         title={group.title}
         icon={group.icon}
         active={group.sections.some((section) => isSectionCurrent(group.sections, section, pathname))}
-        items={group.sections.map((section) => ({ key: section.value, title: section.title, to: section.to, active: isSectionCurrent(group.sections, section, pathname) }))}
+        items={group.sections.map((section) => ({
+          key: section.value,
+          title: section.title,
+          to: section.to,
+          active: isSectionCurrent(group.sections, section, pathname),
+          mark: SectionBadge && <SectionBadge area={area.id} section={section.value} />,
+        }))}
+        mark={SectionBadge && group.sections.map((section) => <SectionBadge key={section.value} area={area.id} section={section.value} dot />)}
       />
     ))
   }

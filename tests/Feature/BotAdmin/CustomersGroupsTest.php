@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Telegram\Admin\Sections\Customers\GroupScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -42,22 +43,22 @@ final class CustomersGroupsTest extends BotTestCase
 
         // Telegram takes at most 100 buttons a message: a page of them, and the way to the next.
         $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::OWNER));
-        self::assertLessThan(100, count($this->window()));
-        self::assertNotContains(Nav::to('usg', 'sw', $ali->id, $last->id, 1), $this->window());
-        self::assertContains(Nav::to('usg', 'pg', $ali->id, 2), $this->window(), 'the next page');
+        self::assertLessThan(100, count($this->windowButtons()));
+        self::assertNotContains(Nav::to('usg', 'sw', $ali->id, $last->id, 1), $this->windowButtons());
+        self::assertContains(Nav::to('usg', 'pg', $ali->id, 2), $this->windowButtons(), 'the next page');
         $this->send($this->tap(Nav::to('usg', 'pg', $ali->id, 3), chat: self::OWNER));
         $this->send($this->tap(Nav::to('usg', 'sw', $ali->id, $last->id, 1), chat: self::OWNER));
         self::assertTrue($ali->groups()->whereKey($last->id)->exists());
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $last->id, 0), $this->window(), 'still on the page it was switched on');
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $last->id, 0), $this->windowButtons(), 'still on the page it was switched on');
         self::assertStringNotContainsString('گروه 110', $this->screen(), 'said by its switch on this page, not again');
         $this->send($this->tap(Nav::to('usg', 'pg', $ali->id, 1), chat: self::OWNER));
         self::assertStringContainsString('عضو ۱ · در صفحه‌های دیگر: گروه 110', $this->screen(), 'a page shows some switches: the groups they are in elsewhere named');
 
         $this->send($this->tap(Nav::to('usf', 'show', 'g'), chat: self::OWNER));
-        self::assertLessThan(100, count($this->window()));
-        self::assertContains(Nav::to('usf', 'show', 'g', 2), $this->window());
+        self::assertLessThan(100, count($this->windowButtons()));
+        self::assertContains(Nav::to('usf', 'show', 'g', 2), $this->windowButtons());
         $this->send($this->tap(Nav::to('usf', 'show', 'g', 3), chat: self::OWNER));
-        self::assertContains(Nav::to('usf', 'g', $last->id), $this->window());
+        self::assertContains(Nav::to('usf', 'g', $last->id), $this->windowButtons());
     }
 
     public function testTheOwnerAddsAPartnerGroupThenRenamesMovesAndDeletesIt(): void
@@ -66,22 +67,22 @@ final class CustomersGroupsTest extends BotTestCase
         $vip = $this->customerGroup('VIP');
 
         $this->send($this->tap(Nav::to('hs'), chat: self::OWNER));
-        self::assertContains(Nav::to('ug'), $this->window(), 'in the shop menu');
+        self::assertContains(Nav::to('ug'), $this->windowButtons(), 'in the shop menu');
         $this->send($this->tap(Nav::to('ug'), chat: self::OWNER));
-        self::assertContains(Nav::to('ugv', 'show', $vip->id), $this->window());
+        self::assertContains(Nav::to('ugv', 'show', $vip->id), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('ug', 'add', 'new'), chat: self::OWNER));
         $this->send($this->message('همکاران', chat: self::OWNER));
         self::assertStringContainsString('همکاران', $this->screen());
-        self::assertContains(Nav::to('ug', 'ap', 1), $this->window(), 'the switch carries what it sets');
+        self::assertContains(Nav::to('ug', 'ap', 1), $this->windowButtons(), 'the switch carries what it sets');
         $this->send($this->tap(Nav::to('ug', 'ap', 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('ug', 'ap', 1), chat: self::OWNER));
-        self::assertContains(Nav::to('ug', 'ap', 0), $this->window(), 'a second tap of a stale button sets it the same');
+        self::assertContains(Nav::to('ug', 'ap', 0), $this->windowButtons(), 'a second tap of a stale button sets it the same');
         self::assertSame(1, CustomerGroup::query()->count(), 'nothing added before «✔️»');
         $this->send($this->tap(Nav::to('ug', 'make'), chat: self::OWNER));
         $partners = CustomerGroup::query()->where('name', 'همکاران')->sole();
         self::assertTrue($partners->agent_pricing, 'switched on the form');
-        self::assertContains(Nav::to('ugv', 'up', $partners->id, 2), $this->window(), 'its own screen, last in order');
+        self::assertContains(Nav::to('ugv', 'up', $partners->id, 2), $this->windowButtons(), 'its own screen, last in order');
 
         $this->send($this->tap(Nav::to('ugv', 'up', $partners->id, 2), chat: self::OWNER));
         self::assertSame([$partners->id, $vip->id], CustomerGroup::query()->oldest('sort')->pluck('id')->all());
@@ -102,8 +103,7 @@ final class CustomersGroupsTest extends BotTestCase
         self::assertStringContainsString('هیچ مشتری‌ای در این گروه نیست', $this->screen());
         self::assertStringContainsString('کارتی از روش‌های کارت به کارت که برای این گروه و گروه‌های دیگر است، بعد از حذف فقط به مشتری‌های آن گروه‌های دیگر نشان داده می‌شود', $this->screen(), 'what it does to the cards, as the panel says');
         self::assertStringContainsString('این گروه حذف شود؟', $this->screen());
-        self::assertContains(Nav::to('ugv', 'gone', $partners->id), $this->window(), 'asked first');
-        $this->send($this->tap(Nav::to('ugv', 'gone', $partners->id), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('ugv', 'gone', $partners->id)), chat: self::OWNER));
         self::assertNull(CustomerGroup::query()->find($partners->id));
     }
 
@@ -121,8 +121,8 @@ final class CustomersGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('ugv', 'users', $vip->id), chat: self::OWNER));
         self::assertStringContainsString('۱ کاربر · گروه: ' . Fmt::name('VIP'), $this->screen(), 'as many as the group\'s card counts');
         self::assertStringNotContainsString('«sara»', $this->screen());
-        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->window());
-        self::assertNotContains(Nav::to('usv', 'show', $sara->id), $this->window());
+        self::assertContains(Nav::to('usv', 'show', $ali->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('usv', 'show', $sara->id), $this->windowButtons());
     }
 
     public function testACustomersGroupsOpenOnTheirOwnFirstPage(): void
@@ -133,11 +133,11 @@ final class CustomersGroupsTest extends BotTestCase
         $groups = array_map(fn(int $n): CustomerGroup => $this->customerGroup('گروه ' . $n), range(1, 50));
 
         $this->send($this->tap(Nav::to('usg', 'pg', $ali->id, 2), chat: self::OWNER));
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $groups[49]->id, 1), $this->window(), 'Ali\'s second page');
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $groups[49]->id, 1), $this->windowButtons(), 'Ali\'s second page');
         $this->send($this->tap(Nav::to('usg', 'show', $sara->id), chat: self::OWNER));
-        self::assertContains(Nav::to('usg', 'sw', $sara->id, $groups[0]->id, 1), $this->window(), 'Sara\'s groups from their first page');
+        self::assertContains(Nav::to('usg', 'sw', $sara->id, $groups[0]->id, 1), $this->windowButtons(), 'Sara\'s groups from their first page');
         $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::OWNER));
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $groups[0]->id, 1), $this->window());
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $groups[0]->id, 1), $this->windowButtons());
     }
 
     public function testAShopsAdminChangesTheGroupsAsTheOwnerDoes(): void
@@ -146,14 +146,15 @@ final class CustomersGroupsTest extends BotTestCase
         $vip = $this->customerGroup('VIP');
 
         $this->send($this->tap(Nav::to('ug'), chat: self::STAFF));
-        self::assertContains(Nav::to('ugv', 'show', $vip->id), $this->window());
-        self::assertContains(Nav::to('ug', 'add', 'new'), $this->window(), 'no grant of the catalogue asked');
+        self::assertContains(Nav::to('ugv', 'show', $vip->id), $this->windowButtons());
+        self::assertContains(Nav::to('ug', 'add', 'new'), $this->windowButtons(), 'no grant of the catalogue asked');
         $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: self::STAFF));
-        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->window());
+        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('ugv', 'ap', $vip->id, 1), chat: self::STAFF));
         self::assertTrue($vip->refresh()->agent_pricing, 'made a «همکار» group');
-        $this->send($this->tap(Nav::to('ugv', 'gone', $vip->id), chat: self::STAFF));
+        $this->send($this->tap(Nav::to('ugv', 'del', $vip->id), chat: self::STAFF));
+        $this->send($this->tap($this->marked(Nav::to('ugv', 'gone', $vip->id)), chat: self::STAFF));
         self::assertNull(CustomerGroup::query()->find($vip->id), 'deleted through the panel\'s route');
     }
 
@@ -168,21 +169,24 @@ final class CustomersGroupsTest extends BotTestCase
         $note = 'این حساب خود شماست؛ گذاشتنش در گروه «همکار» با مدیر دیگری است.';
 
         $this->send($this->tap(Nav::to('usg', 'show', $staff->id), chat: self::STAFF));
-        self::assertContains(Nav::to('usg', 'sw', $staff->id, $vip->id, 1), $this->window(), 'a plain group still switches');
-        self::assertNotContains(Nav::to('usg', 'sw', $staff->id, $partners->id, 1), $this->window(), 'a «همکار» group they are not in: another admin\'s');
-        self::assertContains(Nav::to('usg', 'sw', $staff->id, $wholesale->id, 0), $this->window(), 'one they are in: leaving it stays');
+        self::assertContains(Nav::to('usg', 'sw', $staff->id, $vip->id, 1), $this->windowButtons(), 'a plain group still switches');
+        self::assertNotContains(Nav::to('usg', 'sw', $staff->id, $partners->id, 1), $this->windowButtons(), 'a «همکار» group they are not in: another admin\'s');
+        self::assertContains(Nav::to('usg', 'sw', $staff->id, $wholesale->id, 0), $this->windowButtons(), 'one they are in: leaving it stays');
         self::assertStringContainsString('۳ گروه · عضو ۱', $this->screen(), 'every group counted');
         self::assertStringContainsString($note, $this->screen());
 
         $this->send($this->tap(Nav::to('usg', 'sw', $staff->id, $vip->id, 1), chat: self::STAFF));
         self::assertTrue($staff->groups()->whereKey($vip->id)->exists(), 'a switch kept is one the server takes');
+        $this->send($this->tap(Nav::to('usg', 'sw', $staff->id, $partners->id, 1), chat: self::STAFF));
+        self::assertSame(ActorRefusedException::OWN_PRICES, $this->popup(), 'the one left out, pressed all the same');
+        self::assertFalse($staff->groups()->whereKey($partners->id)->exists());
 
         $this->send($this->tap(Nav::to('usg', 'show', $staff->id), chat: 7200));
-        self::assertContains(Nav::to('usg', 'sw', $staff->id, $partners->id, 1), $this->window(), 'another admin puts them in it');
+        self::assertContains(Nav::to('usg', 'sw', $staff->id, $partners->id, 1), $this->windowButtons(), 'another admin puts them in it');
         self::assertStringNotContainsString('خود شماست', $this->screen());
 
         $this->send($this->tap(Nav::to('usg', 'show', $ali->id), chat: self::STAFF));
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $partners->id, 1), $this->window(), 'another customer\'s, every switch');
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $partners->id, 1), $this->windowButtons(), 'another customer\'s, every switch');
         self::assertStringNotContainsString('خود شماست', $this->screen());
     }
 
@@ -196,16 +200,19 @@ final class CustomersGroupsTest extends BotTestCase
         $note = 'حساب خود شما در این گروه است؛ روشن کردن «همکار» آن با مدیر دیگری است.';
 
         $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: self::STAFF));
-        self::assertNotContains(Nav::to('ugv', 'ap', $vip->id, 1), $this->window(), '«همکار» on: another admin\'s');
-        self::assertContains(Nav::to('ugv', 'name', $vip->id), $this->window(), 'renaming stays');
-        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->window(), 'and deleting');
+        self::assertNotContains(Nav::to('ugv', 'ap', $vip->id, 1), $this->windowButtons(), '«همکار» on: another admin\'s');
+        self::assertContains(Nav::to('ugv', 'name', $vip->id), $this->windowButtons(), 'renaming stays');
+        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->windowButtons(), 'and deleting');
         self::assertStringContainsString($note, $this->screen());
+        $this->send($this->tap(Nav::to('ugv', 'ap', $vip->id, 1), chat: self::STAFF));
+        self::assertSame(ActorRefusedException::OWN_PRICES, $this->popup(), 'pressed all the same');
+        self::assertFalse($vip->refresh()->agent_pricing);
 
         $this->send($this->tap(Nav::to('ugv', 'show', $gold->id), chat: self::STAFF));
-        self::assertContains(Nav::to('ugv', 'ap', $gold->id, 1), $this->window(), 'a group they are not in');
+        self::assertContains(Nav::to('ugv', 'ap', $gold->id, 1), $this->windowButtons(), 'a group they are not in');
         self::assertStringNotContainsString('خود شماست', $this->screen());
         $this->send($this->tap(Nav::to('ugv', 'show', $partners->id), chat: self::STAFF));
-        self::assertContains(Nav::to('ugv', 'ap', $partners->id, 0), $this->window(), 'a «همکار» one they are in is still switched off');
+        self::assertContains(Nav::to('ugv', 'ap', $partners->id, 0), $this->windowButtons(), 'a «همکار» one they are in is still switched off');
         self::assertStringNotContainsString('خود شماست', $this->screen());
 
         $this->send($this->tap(Nav::to('ugv', 'name', $vip->id), chat: self::STAFF));
@@ -213,7 +220,7 @@ final class CustomersGroupsTest extends BotTestCase
         self::assertSame(['VIP ویژه', false], [$vip->refresh()->name, $vip->agent_pricing], 'renamed by them, «همکار» left off');
 
         $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: 7200));
-        self::assertContains(Nav::to('ugv', 'ap', $vip->id, 1), $this->window(), 'another admin switches it');
+        self::assertContains(Nav::to('ugv', 'ap', $vip->id, 1), $this->windowButtons(), 'another admin switches it');
         self::assertStringNotContainsString('خود شماست', $this->screen());
     }
 
@@ -225,11 +232,11 @@ final class CustomersGroupsTest extends BotTestCase
         $this->send($this->message('دعوتی‌ها', chat: self::OWNER));
         self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>⏸ خاموش</b>', $this->screen());
         self::assertStringContainsString('مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند', $this->screen(), 'what it does, said on the form');
-        self::assertContains(Nav::to('ug', 'rf', 1), $this->window(), 'beside «همکار», carrying what it sets');
-        self::assertContains(Nav::to('ug', 'ap', 1), $this->window());
+        self::assertContains(Nav::to('ug', 'rf', 1), $this->windowButtons(), 'beside «همکار», carrying what it sets');
+        self::assertContains(Nav::to('ug', 'ap', 1), $this->windowButtons());
         $this->send($this->tap(Nav::to('ug', 'rf', 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('ug', 'rf', 1), chat: self::OWNER));
-        self::assertContains(Nav::to('ug', 'rf', 0), $this->window(), 'a second tap of a stale button sets it the same');
+        self::assertContains(Nav::to('ug', 'rf', 0), $this->windowButtons(), 'a second tap of a stale button sets it the same');
         $this->send($this->tap(Nav::to('ug', 'make'), chat: self::OWNER));
         $group = CustomerGroup::query()->where('name', 'دعوتی‌ها')->sole();
         self::assertTrue($group->with_referrals);
@@ -242,7 +249,7 @@ final class CustomersGroupsTest extends BotTestCase
         // The next group's form starts with the switch off again.
         $this->send($this->tap(Nav::to('ug', 'add', 'new'), chat: self::OWNER));
         $this->send($this->message('بعدی', chat: self::OWNER));
-        self::assertContains(Nav::to('ug', 'rf', 1), $this->window());
+        self::assertContains(Nav::to('ug', 'rf', 1), $this->windowButtons());
     }
 
     public function testSwitchingReferralsOnForAGroupWithMembersIsAskedFirstAndBringsTheirChainIn(): void
@@ -256,21 +263,21 @@ final class CustomersGroupsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ugv', 'show', $vip->id), chat: self::OWNER));
         self::assertStringContainsString('زیرمجموعه‌ها هم عضو شوند: <b>⏸ خاموش</b>', $this->screen());
-        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 1), $this->window());
+        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 1), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 1), chat: self::OWNER));
         self::assertStringContainsString('روشن شود؟', $this->screen(), 'asked first: it is not undone by switching it off');
         self::assertStringContainsString('خاموش کردنش بعدا کسی را بیرون نمی‌آورد', $this->screen());
         self::assertStringContainsString('آن‌ها هم قیمت نماینده می‌پردازند', $this->screen(), 'a «همکار» group: their prices said');
-        self::assertContains(Nav::to('ugv', 'rfy', $vip->id), $this->window());
+        $yes = $this->marked(Nav::to('ugv', 'rfy', $vip->id));
         self::assertFalse($vip->refresh()->with_referrals, 'nothing sent before the yes');
 
-        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        $this->send($this->tap($yes, chat: self::OWNER));
         self::assertTrue($vip->refresh()->with_referrals);
         self::assertSame([$ali->id, $sara->id, $reza->id], $vip->users()->orderBy('users.id')->pluck('users.id')->map(intval(...))->all(), 'down the chain');
         self::assertSame('▶️ «زیرمجموعه‌ها هم عضو شوند» روشن شد · ۲ نفر به گروه آمدند', $this->popup());
-        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 0), $this->window());
-        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        self::assertContains(Nav::to('ugv', 'rf', $vip->id, 0), $this->windowButtons());
+        $this->send($this->tap($yes, chat: self::OWNER));
         self::assertSame(3, $vip->users()->count(), 'a stale yes changes nothing');
 
         $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 0), chat: self::OWNER));
@@ -312,13 +319,13 @@ final class CustomersGroupsTest extends BotTestCase
         }
 
         $this->send($this->tap(Nav::to('ugv', 'del', $vip->id), chat: self::OWNER));
-        $this->send($this->tap(Nav::to('ugv', 'gone', $vip->id), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('ugv', 'gone', $vip->id)), chat: self::OWNER));
         self::assertNotNull(CustomerGroup::query()->find($vip->id), 'refused by the panel');
         self::assertNull($this->popup(), 'not in a popup, which cuts past 200 characters');
         self::assertGreaterThan(200, mb_strlen(strip_tags(explode("\n", $this->screen())[0])), 'a refusal longer than a popup shows');
         self::assertStringContainsString('⚠️ ۴ کارت فقط به این گروه نشان داده می‌شوند', $this->screen(), 'over the group');
         self::assertStringContainsString('۱ کارت دیگر', $this->screen(), 'whole: its last words too');
-        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->window(), 'the group\'s own screen');
+        self::assertContains(Nav::to('ugv', 'del', $vip->id), $this->windowButtons(), 'the group\'s own screen');
     }
 
     public function testADeleteAsksSayingACardOfThisAndOtherGroupsIsShownToTheOthersAfter(): void
@@ -332,9 +339,8 @@ final class CustomersGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('ugv', 'del', $vip->id), chat: self::OWNER));
         self::assertStringContainsString('یک مشتری در این گروه است', $this->screen());
         self::assertStringContainsString(GroupScreen::CARDS_ON_DELETE, $this->screen(), 'the cards shown to it among others, as the panel says');
-        self::assertContains(Nav::to('ugv', 'gone', $vip->id), $this->window());
 
-        $this->send($this->tap(Nav::to('ugv', 'gone', $vip->id), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('ugv', 'gone', $vip->id)), chat: self::OWNER));
         self::assertNull(CustomerGroup::query()->find($vip->id));
         self::assertSame([$gold->id], array_map(intval(...), $card->groups()->pluck('customer_groups.id')->all()), 'shown to the other group alone after');
     }
@@ -349,10 +355,10 @@ final class CustomersGroupsTest extends BotTestCase
         self::assertStringContainsString(Validation::tooLong('نام گروه', CustomerGroups::NAME_MAX), $this->screen(), 'as a rename is refused: at the question, which still waits');
         $this->send($this->message('vip', chat: self::OWNER));
         self::assertStringContainsString('گروهی با این نام وجود دارد', $this->screen(), 'another group\'s, case aside');
-        self::assertNotContains(Nav::to('ug', 'make'), $this->window(), 'no «✔️ ساختن» for a name the panel refuses');
+        self::assertNotContains(Nav::to('ug', 'make'), $this->windowButtons(), 'no «✔️ ساختن» for a name the panel refuses');
 
         $this->send($this->message('همکاران', chat: self::OWNER));
-        self::assertContains(Nav::to('ug', 'make'), $this->window());
+        self::assertContains(Nav::to('ug', 'make'), $this->windowButtons());
         $this->send($this->tap(Nav::to('ug', 'make'), chat: self::OWNER));
         self::assertSame(1, CustomerGroup::query()->where('name', 'همکاران')->count());
     }
@@ -415,7 +421,7 @@ final class CustomersGroupsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ugv', 'rf', $vip->id, 1), chat: self::OWNER));
         self::assertStringContainsString('مدیران ربات و نماینده‌ها این‌طور عضو نمی‌شوند و کسی هم از راه آن‌ها نمی‌آید، حتی اگر خودشان عضو گروه باشند.', $this->screen(), 'an admin or agent in the group brings no one');
-        $this->send($this->tap(Nav::to('ugv', 'rfy', $vip->id), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('ugv', 'rfy', $vip->id)), chat: self::OWNER));
         self::assertSame('▶️ «زیرمجموعه‌ها هم عضو شوند» روشن شد · ۱ نفر به گروه آمد', $this->popup());
     }
 
@@ -441,8 +447,8 @@ final class CustomersGroupsTest extends BotTestCase
         self::assertStringEndsWith('… · ۱ نفر · 🤝 · 🔗', $switch, 'a customer\'s switch: the name cut, its members and marks whole');
         self::assertSame(Button::LABEL_MOST, mb_strlen($switch));
         self::assertContains('✅ دعوتی‌های پاییز · ۱ نفر · 🔗 با زیرمجموعه‌ها', $labels);
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $long->id, 0), $this->window());
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $middle->id, 0), $this->window());
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $long->id, 0), $this->windowButtons());
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $middle->id, 0), $this->windowButtons());
     }
 
     public function testAGroupDeletedSinceACustomersGroupsWereDrawnIsSaidOverThemAgain(): void
@@ -457,8 +463,8 @@ final class CustomersGroupsTest extends BotTestCase
         $this->send($this->tap(Nav::to('usg', 'sw', $ali->id, $gold->id, 1), chat: self::OWNER));
         self::assertSame([$vip->id], $ali->groups()->pluck('customer_groups.id')->map(intval(...))->all(), 'refused by the panel: their groups as they were');
         self::assertStringStartsWith('<b>⚠️ ', $this->screen(), 'the refusal over their groups');
-        self::assertNotContains(Nav::to('usg', 'sw', $ali->id, $gold->id, 1), $this->window(), 'the dead switch gone');
-        self::assertContains(Nav::to('usg', 'sw', $ali->id, $vip->id, 0), $this->window());
+        self::assertNotContains(Nav::to('usg', 'sw', $ali->id, $gold->id, 1), $this->windowButtons(), 'the dead switch gone');
+        self::assertContains(Nav::to('usg', 'sw', $ali->id, $vip->id, 0), $this->windowButtons());
     }
 
     public function testAGroupsArrowMovesItOnceFromThePlaceItWasDrawnAt(): void
@@ -467,37 +473,30 @@ final class CustomersGroupsTest extends BotTestCase
         [$first, $second, $third] = [$this->customerGroup('الف'), $this->customerGroup('ب'), $this->customerGroup('ج')];
 
         $this->send($this->tap(Nav::to('ugv', 'show', $third->id), chat: self::OWNER));
-        self::assertContains(Nav::to('ugv', 'up', $third->id, 3), $this->window(), 'its place carried');
+        self::assertContains(Nav::to('ugv', 'up', $third->id, 3), $this->windowButtons(), 'its place carried');
         $this->send($this->tap(Nav::to('ugv', 'up', $third->id, 3), chat: self::OWNER));
         // The same 🔼 again (a double tap, the old window): from a place it is no longer at, nothing moves.
         $this->send($this->tap(Nav::to('ugv', 'up', $third->id, 3), chat: self::OWNER));
         self::assertSame([$first->id, $third->id, $second->id], CustomerGroup::query()->oldest('sort')->oldest('id')->pluck('id')->all(), 'one place up, once');
-        self::assertContains(Nav::to('ugv', 'up', $third->id, 2), $this->window(), 'shown where it now is');
+        self::assertContains(Nav::to('ugv', 'up', $third->id, 2), $this->windowButtons(), 'shown where it now is');
     }
 
-    /** @return list<string> The window's buttons, as the last screen drew them. */
-    private function window(): array
+    /** An agent's own groups alone: the main shop's is none of theirs to rename, switch or delete, whatever button they make up. */
+    public function testAnAgentReachesNoGroupOfTheMainShop(): void
     {
-        $calls = $this->calls();
-        for ($i = count($calls) - 1; $i >= 0; $i--) {
-            if (in_array($calls[$i], ['sendMessage', 'editMessageText'], true)) {
-                return $this->callbacks($i);
-            }
-        }
+        $vip = $this->customerGroup('VIP');
+        $bot = $this->agentBot();
 
-        return [];
+        foreach ([Nav::to('ugv', 'ap', $vip->id, 1), Nav::to('ugv', 'rfy', $vip->id), Nav::to('ugv', 'gone', $vip->id), Nav::to('ugv', 'name', $vip->id), 'Gold'] as $step) {
+            $this->sendTo($bot, str_starts_with($step, Nav::PREFIX) ? $this->tap($step, chat: self::AGENT_TELEGRAM_ID) : $this->message($step, chat: self::AGENT_TELEGRAM_ID));
+        }
+        $kept = CustomerGroup::query()->find($vip->id);
+        self::assertSame(['VIP', false, false], [$kept?->name, $kept?->agent_pricing, $kept?->with_referrals]);
     }
 
     /** What the window says now. */
     private function screen(): string
     {
-        $calls = $this->calls();
-        for ($i = count($calls) - 1; $i >= 0; $i--) {
-            if (in_array($calls[$i], ['sendMessage', 'editMessageText'], true)) {
-                return $this->params($i)['text'] ?? '';
-            }
-        }
-
-        return '';
+        return $this->params($this->windowCall())['text'] ?? '';
     }
 }

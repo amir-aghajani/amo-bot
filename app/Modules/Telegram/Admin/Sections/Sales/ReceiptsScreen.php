@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -17,12 +18,12 @@ use Illuminate\Support\Carbon;
 
 /**
  * «☑️ رد چند رسید» (the panel's selection on the payments list and its DismissReceiptsModal): the receipts waiting for
- * review, each ticked or not at a tap — a page at once too —, then the ticked ones rejected together, or every one waiting; asked first, with the panel's words of what it does, and with a reason
- * for the customers or without (POST /payments/dismiss, a hundred a request; «همه» round after round, held to the
- * receipts that had come when its confirmation was shown — one sent while the admin read it is left for them to see).
- * The way to review them one after another instead (PaymentScreen's queue) is beside them.
+ * review, each ticked or not at a tap — a page at once too —, then the ticked ones rejected together, or every one
+ * waiting; asked first, with a reason for the customers or without (POST /payments/dismiss, a hundred a request; «همه»
+ * round after round, held to the receipts that had come when its confirmation was shown — one sent while the admin read
+ * it is left for them to see).
  *
- * Actions: `t` (id), `pa` (the page), `pn` (none), `dis` (asks) → `dig` | `din`; `all` (asks) → `alg` | `aln` (each with
+ * Actions: `t` (id), `pa` (the page), `pn` (none), `dis` (asks) → `dig` | `din` (each about the receipts ticked); `all` (asks) → `alg` | `aln` (each with
  * the moment the confirmation was shown, in Unix seconds).
  */
 final class ReceiptsScreen extends ListScreen
@@ -174,8 +175,8 @@ final class ReceiptsScreen extends ListScreen
                     Fmt::number(count($ticked)) . ' رسید انتخاب‌شده رد شود؟',
                     'رسیدهای انتخاب‌شده رد می‌شوند. ' . self::DOES,
                     true,
-                    Button::to(Sales::WITH_NOTE, self::ID, 'din'),
-                    Button::to(Sales::WITHOUT_NOTE, self::ID, 'dig'),
+                    Button::to(Sales::WITH_NOTE, self::ID, 'din')->about(...$ticked),
+                    Button::to(Sales::WITHOUT_NOTE, self::ID, 'dig')->about(...$ticked),
                     Button::to(Words::CANCEL, self::ID),
                 );
             case 'all':
@@ -190,20 +191,20 @@ final class ReceiptsScreen extends ListScreen
 
                 return Sales::choose(
                     $admin,
-                    'همه رسیدهای در انتظار رد شود؟',
-                    'همه ' . Fmt::number($waiting) . ' رسیدی که الان در انتظار بررسی است رد می‌شود؛ رسیدی که از این لحظه برسد می‌ماند. ' . self::DOES,
+                    'همه رسیدهای در انتظار رد شوند؟',
+                    'همه ' . Fmt::number($waiting) . ' رسیدی که الان در انتظار بررسی هستند رد می‌شوند؛ رسیدی که از این لحظه برسد می‌ماند. ' . self::DOES,
                     true,
                     Button::to(Sales::WITH_NOTE, self::ID, 'aln', $shown),
                     Button::to(Sales::WITHOUT_NOTE, self::ID, 'alg', $shown),
                     Button::to(Words::CANCEL, PaymentsScreen::ID),
                 );
             case 'dig':
-                return $this->dismissed($admin, $this->dismiss($admin, ['ids' => $ticked], ''));
+                return $this->dismissTicked($admin, $args, '');
             case 'alg':
-                return $this->dismissed($admin, $this->dismiss($admin, ['all' => self::id($args)], ''));
+                return $this->dismissAll($admin, self::id($args), '');
             case 'din':
             case 'aln':
-                return $admin->ask((new Prompt('دلیل رد برای مشتری', self::ID, $action, $action === 'aln' ? [self::id($args)] : [], 'هر مشتری این متن را با خبر رد رسیدش می‌بیند.', Button::to(Words::CANCEL, self::ID)))
+                return $admin->ask((new Prompt('دلیل رد برای مشتری', self::ID, $action, $action === 'aln' ? [self::id($args)] : $args, 'هر مشتری این متن را با خبر رد رسیدش می‌بیند.', Button::to(Words::CANCEL, self::ID)))
                     ->example('رسید تکراری بود')
                     ->limits(Sales::NOTE_LIMIT));
         }
@@ -214,8 +215,8 @@ final class ReceiptsScreen extends ListScreen
     protected function typed(Admin $admin, string $action, array $args, Answer $answer): View
     {
         return match ($action) {
-            'din' => $this->dismissed($admin, $this->dismiss($admin, ['ids' => self::tickedOf($admin)], $answer->text())),
-            'aln' => $this->dismissed($admin, $this->dismiss($admin, ['all' => self::id($args)], $answer->text())),
+            'din' => $this->dismissTicked($admin, $args, $answer->text()),
+            'aln' => $this->dismissAll($admin, self::id($args), $answer->text()),
             default => $this->show($admin, []),
         };
     }
@@ -231,51 +232,70 @@ final class ReceiptsScreen extends ListScreen
     }
 
     /**
-     * The receipts `$which` names rejected with `$note`: the ticked ones a hundred a request, or every one waiting round
-     * after round until none is left of those that had come by `all` — the moment the confirmation was shown (Unix
-     * seconds; 0, a button of an older version: when the first round answers). [rejected, skipped].
+     * The ticked receipts rejected with `$note`, a hundred a request — those the question counted (`$args`, its yes's),
+     * or none.
      *
-     * @param array{ids?: list<int>, all?: int} $which
-     * @return array{0: int, 1: int}
+     * @param list<string> $args
+     * @throws ApiRefusal
      */
-    private function dismiss(Admin $admin, array $which, string $note): array
+    private function dismissTicked(Admin $admin, array $args, string $note): View
     {
-        $dismissed = 0;
-        $skipped = 0;
-        if (isset($which['ids'])) {
-            foreach (array_chunk($which['ids'], self::MOST) as $ids) {
-                $answer = $admin->api->post('/payments/dismiss', ['ids' => $ids, 'note' => $note]);
-                $dismissed += (int) ($answer['dismissed'] ?? 0);
-                $skipped += (int) ($answer['skipped'] ?? 0);
-            }
-
-            return [$dismissed, $skipped];
-        }
-        $until = ($which['all'] ?? 0) > 0 ? Carbon::createFromTimestamp($which['all'])->toIso8601String() : null;
-        for ($round = 0; $round < self::ROUNDS_MOST; $round++) {
-            $answer = $admin->api->post('/payments/dismiss', ['all' => true, 'note' => $note] + ($until === null ? [] : ['until' => $until]));
-            $dismissed += (int) ($answer['dismissed'] ?? 0);
-            $skipped += (int) ($answer['skipped'] ?? 0);
-            $until ??= is_string($answer['until'] ?? null) ? $answer['until'] : null;
-            if ((int) ($answer['left'] ?? 0) === 0 || (int) ($answer['dismissed'] ?? 0) === 0) {
-                break;
-            }
+        $ticked = self::tickedOf($admin);
+        if (!$admin->stillAbout($args, ...$ticked)) {
+            return $this->show($admin, []);
         }
 
-        return [$dismissed, $skipped];
+        return $this->dismiss($admin, array_map(static fn(array $ids): array => ['ids' => $ids, 'note' => $note], array_chunk($ticked, self::MOST)));
     }
 
     /**
-     * Said once it all went through — how many, and how many had been decided meanwhile —, the ticks gone, the payments
-     * list as it now stands.
+     * Every receipt that had come by `$shown` — the moment the confirmation was shown, in Unix seconds — rejected with
+     * `$note`, round after round until none of them is left.
      *
-     * @param array{0: int, 1: int} $outcome
+     * @throws ApiRefusal
      */
-    private function dismissed(Admin $admin, array $outcome): View
+    private function dismissAll(Admin $admin, int $shown, string $note): View
     {
-        [$dismissed, $skipped] = $outcome;
-        $decided = $skipped > 0 ? '؛ ' . Fmt::number($skipped) . ' رسید پیش‌تر تعیین تکلیف شده بود' : '';
-        $admin->notice(($dismissed > 0 ? '✅ ' . Fmt::number($dismissed) . ' رسید رد شد' : '⚠️ رسیدی رد نشد') . $decided);
+        return $this->dismiss($admin, array_fill(0, self::ROUNDS_MOST, ['all' => true, 'until' => Carbon::createFromTimestamp($shown)->toIso8601String(), 'note' => $note]));
+    }
+
+    /**
+     * The dismissals `$requests` sent one after another, said once over the payments list as it then stands, the ticks
+     * gone: how many were rejected, how many had been decided meanwhile — and, refused after some went through, that the
+     * rest were not, with why.
+     *
+     * @param list<array{ids?: list<int>, all?: true, until?: string, note: string}> $requests
+     * @throws ApiRefusal Refused before any was rejected
+     */
+    private function dismiss(Admin $admin, array $requests): View
+    {
+        $dismissed = 0;
+        $skipped = 0;
+        $refused = null;
+        foreach ($requests as $request) {
+            try {
+                $answer = $admin->api->post('/payments/dismiss', $request);
+            } catch (ApiRefusal $refusal) {
+                if ($dismissed === 0) {
+                    throw $refusal;
+                }
+                $refused = $refusal->lines();
+
+                break;
+            }
+            $dismissed += (int) ($answer['dismissed'] ?? 0);
+            $skipped += (int) ($answer['skipped'] ?? 0);
+            if (isset($request['all']) && ((int) ($answer['left'] ?? 0) === 0 || (int) ($answer['dismissed'] ?? 0) === 0)) {
+                break;
+            }
+        }
+        $said = ($dismissed > 0 ? Fmt::number($dismissed) . ' رسید رد شد' : 'رسیدی رد نشد')
+            . ($skipped > 0 ? '؛ ' . Fmt::number($skipped) . ' رسید پیش‌تر تعیین تکلیف شده بود' : '');
+        if ($refused !== null) {
+            $admin->alert($said . '. بقیه رد نشدند: ' . $refused);
+        } else {
+            $admin->notice(($dismissed > 0 ? '✅ ' : '⚠️ ') . $said);
+        }
         $admin->forget(self::ID);
 
         return $admin->open(PaymentsScreen::ID);

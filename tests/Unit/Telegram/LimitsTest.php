@@ -45,12 +45,17 @@ final class LimitsTest extends TestCase
         self::assertFalse(Limits::isPhoto(2001, 100), 'a banner past the ratio');
         self::assertTrue(Limits::isPhoto(5000, 5000));
         self::assertFalse(Limits::isPhoto(5001, 5000), 'past the sides together');
+        self::assertFalse(Limits::isPhoto(1080, 20000), 'a scrolling screenshot');
+        self::assertFalse(Limits::isPhoto(100, 2001), 'longer than 20 times its width');
         self::assertFalse(Limits::isPhoto(0, 100));
     }
 
     public function testAFitIsWhatFitsElseCutShortWithAnEllipsisWithinItsUnits(): void
     {
-        self::assertSame('سلام', Limits::fit('سلام', 4));
+        self::assertSame('سلام', Limits::fit('سلام', 4), 'exactly at the limit: whole');
+        self::assertSame('سل…', Limits::fit('سلام', 3), 'one unit over: cut');
+        self::assertSame(str_repeat('ب', Limits::MESSAGE), Limits::fit(str_repeat('ب', Limits::MESSAGE), Limits::MESSAGE), '4096 Persian letters are 8192 bytes and 4096 units');
+        self::assertSame(Limits::MESSAGE, Limits::length(Limits::fit(str_repeat('ب', Limits::MESSAGE + 1), Limits::MESSAGE)));
         self::assertSame('سلا…', Limits::fit('سلام دنیا', 4));
         self::assertSame('😀…', Limits::fit('😀😀😀', 4), 'two units of emoji and the ellipsis: four');
         self::assertSame('…', Limits::fit('😀😀', 2), 'an emoji is never cut in two');

@@ -12,7 +12,6 @@ use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Api\Limits;
-use App\Modules\Telegram\Api\TelegramApiException;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\SubscriptionHandler;
 use App\Modules\Telegram\Messages;
@@ -109,11 +108,7 @@ final class BotQrDeliveryTest extends BotTestCase
         $this->telegram()->reset();
         $this->telegram()->fail(429, 'Too Many Requests: retry after 5');
 
-        try {
-            $this->service(CustomerNotifier::class)->paymentSettled($payment->refresh());
-        } catch (TelegramApiException) {
-            // Its notice is told again later, as any message Telegram asked to wait for.
-        }
+        $this->service(CustomerNotifier::class)->paymentSettled($payment->refresh());
 
         self::assertSame(['sendPhoto'], $this->calls(), 'the card is what goes again, not the words in its place');
     }

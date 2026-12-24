@@ -30,6 +30,7 @@ use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Users\Models\User;
 use GuzzleHttp\Client;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
 
@@ -86,7 +87,7 @@ final class AbanPaymentsTest extends HttpTestCase
         self::assertSame("https://abangateway.ir/pay/{$id}", $link->url);
         self::assertSame(['50001.00', null], [$link->amount, $link->fee], 'the exact sum: 10 Rial more, Aban\'s to match the transfer by');
         self::assertSame([FakeAban::CARD, 'سارا رضایی', 'ملی'], [$link->card?->card, $link->card?->holder, $link->card?->bank]);
-        self::assertEqualsWithDelta(time() + 30 * 60, $link->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(30)->getTimestamp(), $link->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         $invoices = $this->service(OnlineInvoices::class);
@@ -155,7 +156,7 @@ final class AbanPaymentsTest extends HttpTestCase
         self::assertSame(PaymentStatus::Paid, $payment->refresh()->status);
     }
 
-    public function testPaidInPartWaitsThenExpiredIsHeldForSupportAndCancelledCloses(): void
+    public function testPaidInPartWaitsThenExpiredIsHeldForSupport(): void
     {
         $payment = $this->topUp('50000')->payment()->refresh();
         $id = $this->aban->onlyInvoice();
@@ -174,10 +175,6 @@ final class AbanPaymentsTest extends HttpTestCase
         }
         self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_CLOSED_WITH_MONEY], [$payment->refresh()->status, $payment->note]);
         self::assertTrue(OnlinePayments::awaitsSupport($payment), 'a part of the money came: support looks at once, the order paid no other way meanwhile');
-
-        $other = $this->topUp('40000', $this->abanMethod('آبان گیت وی ۲'))->payment()->refresh();
-        $this->aban->cancel((string) $other->reference);
-        self::assertSame(OnlineState::Closed, $online->check($other));
     }
 
     public function testPaidInPartIsMoneyIn(): void
@@ -218,8 +215,7 @@ final class AbanPaymentsTest extends HttpTestCase
         $method = $this->abanMethod('آبان گیت وی آزمایشی', key: FakeAban::TEST_KEY);
         $payment = $this->topUp('50000', $method)->payment()->refresh();
         // The owner puts the live key in, the test over.
-        $driver = $this->service(GatewayRegistry::class)->find(AbanGateway::key()) ?? throw new \LogicException('AbanGateway is not registered.');
-        $method->forceFill(['config' => $this->service(MethodSettings::class)->write($driver, ['api_key' => FakeAban::KEY, 'show_card' => true])])->save();
+        $this->setKey($method, FakeAban::KEY);
 
         $gateway = $this->service(GatewayRegistry::class)->forPayment($payment->refresh()->load('method'));
         self::assertInstanceOf(AbanGateway::class, $gateway);
@@ -251,22 +247,41 @@ final class AbanPaymentsTest extends HttpTestCase
         self::assertSame($test->id, $this->topUp('50000', $method)->payment()->id);
     }
 
-    public function testAnInvoiceOfAnotherOrderOrAmountIsHeldAndNeverClaimed(): void
+    /** @param array<string, int|string> $said What Aban says of the paid invoice in place of what was asked */
+    #[TestWith([['amount' => 400000]], 'less than was asked')]
+    #[TestWith([['amount' => 600000]], 'more than was asked')]
+    #[TestWith([['order' => 'amo-9-0000000000']], "another order's")]
+    public function testAnInvoiceOfAnotherOrderOrAmountIsHeldAndNeverClaimed(array $said): void
     {
         $payment = $this->topUp('50000')->payment()->refresh();
         $id = $this->aban->onlyInvoice();
         $this->aban->pay($id);
-        $this->aban->invoices[$id]['amount'] = 400000;
+        $this->aban->invoices[$id] = $said + $this->aban->invoices[$id];
 
         try {
             $this->service(OnlinePayments::class)->check($payment);
-            self::fail('another amount is never this payment');
+            self::fail('never this payment');
         } catch (GatewayUnavailableException $e) {
             self::assertTrue($e->held);
         }
         self::assertTrue(OnlinePayments::isHeld($payment->refresh()));
         self::assertSame(PaymentStatus::Pending, $payment->status);
+        self::assertSame([OrderStatus::Pending, '0.00'], [$payment->order->status, $this->customer->balance()], 'nothing delivered');
         self::assertCount(0, $this->aban->callsTo('/verify'), 'not claimed: support decides');
+    }
+
+    public function testAnInvoiceExpiredOrCancelledUnpaidClosesAndCreditsNothing(): void
+    {
+        $online = $this->service(OnlinePayments::class);
+        foreach (['expire' => '50000', 'cancel' => '40000'] as $end => $amount) {
+            $payment = $this->topUp($amount)->payment()->refresh();
+            $this->aban->{$end}((string) $payment->reference);
+
+            self::assertSame(OnlineState::Closed, $online->check($payment), $end);
+            self::assertSame([PaymentStatus::Failed, OrderStatus::Pending], [$payment->refresh()->status, $payment->order->status], "{$end}: the order may be paid another way");
+            self::assertFalse(OnlinePayments::isHeld($payment), $end);
+        }
+        self::assertSame('0.00', $this->customer->balance());
     }
 
     public function testTheCardIsLeftOutWhenTheMerchantSaysSoOrTheSumIsSplit(): void

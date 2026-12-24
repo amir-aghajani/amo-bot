@@ -19,7 +19,8 @@ use Psr\Log\LoggerInterface;
  * Fake-referral alerts («هشدار زیرمجموعه‌گیری فیک»), checked as each referral joins:
  * - burst: the join is exactly the N-th through the link within the window (counting referral ids up to it, so of two
  *   joining at once only one is the N-th);
- * - idle: the join brings the referrals to a multiple of N while none of them bought anything with a price and kept it.
+ * - idle: the join brings the referrals to a multiple of N while none of them bought anything with a price and kept it,
+ *   here or in the bot the shop came from (ReferralAlert::standing(): one raised before that was known does not stand).
  * Each reason is raised at most once per window, and reported to the group in the same transaction. While an alert
  * stands, the referrer gets no start gift or plan reward (commissions still count: that money came in). Clearing an
  * alert deletes it: no history is kept.
@@ -71,7 +72,7 @@ final class ReferralAlerts
     /** Whether an alert on the referrer stands: their start gifts and plan rewards are withheld. */
     public function flagged(User $referrer): bool
     {
-        return ReferralAlert::query()->where('referrer_id', $referrer->id)->exists();
+        return ReferralAlert::standing()->where('referrer_id', $referrer->id)->exists();
     }
 
     /**
@@ -113,10 +114,11 @@ final class ReferralAlerts
 
     /**
      * Whether any of the referrer's referrals bought something with a price and kept it (Order::keptPurchases(): a free
-     * plan is no purchase here, nor one refunded since).
+     * plan is no purchase here, nor one refunded since) — or had, in the bot the shop came from, as an import found.
      */
     private static function anyBought(User $referrer): bool
     {
-        return Order::keptPurchases()->whereIn('user_id', $referrer->referrals()->select('id'))->exists();
+        return $referrer->referrals()->whereNotNull('bought_elsewhere_at')->exists()
+            || Order::keptPurchases()->whereIn('user_id', $referrer->referrals()->select('id'))->exists();
     }
 }

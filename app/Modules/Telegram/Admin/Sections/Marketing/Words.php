@@ -4,14 +4,21 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing;
 
+use App\Modules\Discounts\Enums\CodeState;
+use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
+use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as Ui;
+use App\Support\Text;
 
 /**
  * How the «تخفیف و جوایز» screens say things — the panel's own words for order kinds, states and prizes, each program's
@@ -22,7 +29,7 @@ use App\Modules\Telegram\Admin\Ui\Words as Ui;
 final class Words
 {
     /** The menu every program's list goes back to (Screens' hub). */
-    public const MENU = 'hm';
+    public const MENU = Screens::REWARDS;
 
     /** Where every screen of the section is: the management, then the menu. */
     public const PATH = [Ui::ROOT, 'تخفیف و جوایز'];
@@ -30,23 +37,18 @@ final class Words
     // The programs, as the menu names them (Screens' hub MENU) — a screen's title is `Icons::X . ' ' . name`.
     public const DISCOUNTS = 'کدهای تخفیف';
     public const SALES = 'فروش ویژه';
+    public const PURCHASE_GIFTS = 'هدیه همراه خرید';
     public const LOYALTY = 'سطوح وفاداری';
     public const CASHBACK = 'کش‌بک';
     public const GIFT_CODES = 'کدهای هدیه';
     public const WHEEL = 'گردونه شانس';
     public const LOTTERY = 'قرعه‌کشی';
 
-    /** The orders a customer places for themselves, as the panel words them (OWN_ORDER_TYPE), in its order. */
-    public const KINDS = ['purchase' => 'خرید', 'renewal' => 'تمدید', 'extra_traffic' => 'حجم اضافه', 'extra_time' => 'زمان اضافه', 'extra_devices' => 'کاربر اضافه'];
-
     /** What a discount takes for: every kind of order (the panel's «همه»). */
     public const EVERY_KIND = 'همه: خرید، تمدید، حجم، زمان و کاربر اضافه';
 
-    /** What a prize gives (WHEEL_PRIZE_KIND), in the order its form offers them. */
-    public const PRIZES = ['wallet' => 'شارژ کیف پول', 'traffic' => 'حجم', 'days' => 'زمان', 'plan' => 'سرویس رایگان', 'nothing' => 'پوچ'];
-
-    /** How a discount code or a sale stands now (DISCOUNT_STATE), in the order a list's chips offer them. */
-    public const STATES = ['active' => Ui::ACTIVE, 'scheduled' => '🕒 شروع نشده', 'ended' => '⚪️ تمام‌شده', 'used_up' => '🟠 ظرفیت پر', 'off' => Ui::INACTIVE];
+    /** How a discount code or a sale stands now: each state's mark, in the order a list's chips offer them (states()). */
+    private const STATE_MARKS = ['active' => '🟢', 'scheduled' => '🕒', 'ended' => '⚪️', 'used_up' => '🟠', 'off' => '⏸'];
 
     // A wizard's own words (Form\FormScreen).
 
@@ -64,9 +66,6 @@ final class Words
 
     /** A row's form opened to edit, nothing changed yet. */
     public const UNCHANGED = 'هنوز چیزی را عوض نکرده‌اید.';
-
-    /** A row's form with changes the save has not sent. */
-    public const UNSAVED = '✏️ تغییرها هنوز ذخیره نشده‌اند.';
 
     /**
      * The path of a program's own screens: the section, then the program.
@@ -142,12 +141,6 @@ final class Words
         return $admin->confirm($question, Button::to(Ui::yes('حذف شود', '🗑'), $screen, 'gone', $id), Button::to(Ui::CANCEL, $screen, 'show', $id), $detail, danger: true);
     }
 
-    /** Latin text in a button's label, isolated so a Persian label keeps its order (no HTML there). */
-    public static function iso(string $text): string
-    {
-        return "\u{2068}" . $text . "\u{2069}";
-    }
-
     /** The kinds of order a discount names: «خرید، تمدید», or «همه سفارش‌ها» for none named. */
     public static function kinds(mixed $kinds): string
     {
@@ -155,7 +148,7 @@ final class Words
             return 'همه سفارش‌ها';
         }
 
-        return implode('، ', array_map(static fn(mixed $kind): string => self::KINDS[is_string($kind) ? $kind : ''] ?? (is_string($kind) ? $kind : ''), $kinds));
+        return implode('، ', array_map(Sales::orderType(...), $kinds));
     }
 
     /** A few rows a discount names, in words: «پلن «یک‌ماهه»» for one, «۳ پلن» for more. */
@@ -183,7 +176,41 @@ final class Words
     /** A code's or a sale's state, as its chip. */
     public static function state(mixed $state): string
     {
-        return self::STATES[is_string($state) ? $state : ''] ?? (is_string($state) ? $state : Fmt::NONE);
+        return is_string($state) ? self::states()[$state] ?? $state : Fmt::NONE;
+    }
+
+    /** @return array<string, string> The states of a code or a sale as chips, by the API's value, as a list's filter offers them */
+    public static function states(): array
+    {
+        return Ui::chips(self::STATE_MARKS, static fn(string $state): string => CodeState::from($state)->label());
+    }
+
+    /** @return array<string, string> The orders a customer places for themselves, in words, as a form offers them */
+    public static function orderKinds(): array
+    {
+        $kinds = [];
+        foreach (OrderType::FOR_THEMSELVES as $type) {
+            $kinds[$type] = OrderType::from($type)->label();
+        }
+
+        return $kinds;
+    }
+
+    /** @return array<string, string> What the draw gives a winner, in words, in the order its form offers them */
+    public static function drawPrizes(): array
+    {
+        $prizes = [];
+        foreach ([RewardKind::Wallet, RewardKind::Traffic, RewardKind::Days, RewardKind::Plan] as $kind) {
+            $prizes[$kind->value] = $kind->label();
+        }
+
+        return $prizes;
+    }
+
+    /** @return array<string, string> What a wheel slice gives, in words: the draw's prizes, or nothing */
+    public static function wheelPrizes(): array
+    {
+        return [...self::drawPrizes(), RewardKind::Nothing->value => RewardKind::Nothing->label()];
     }
 
     /** Its chip's mark alone, for a list's row. */
@@ -206,14 +233,14 @@ final class Words
     public static function prize(array $prize): string
     {
         $amount = is_numeric($prize['amount'] ?? null) ? (string) $prize['amount'] : '0';
-        $plan = is_array($prize['plan'] ?? null) ? $prize['plan'] : null;
+        $plan = Json::object($prize, 'plan');
 
         return match ($prize['kind'] ?? null) {
             'wallet' => Fmt::money($amount) . ' شارژ کیف پول',
             'traffic' => Fmt::digits(str_replace('.', '٫', self::trim($amount))) . ' گیگابایت حجم',
             'days' => Fmt::number($amount) . ' روز زمان',
             'plan' => $plan !== null ? 'سرویس «' . Fmt::name((string) ($plan['name'] ?? '')) . '»' : 'سرویس رایگان — پلنش حذف شده',
-            default => self::PRIZES['nothing'],
+            default => RewardKind::Nothing->label(),
         };
     }
 
@@ -234,7 +261,7 @@ final class Words
         }
         $name = is_string($ref['name'] ?? null) && $ref['name'] !== '' ? $ref['name'] : 'بی‌نام';
 
-        return $name . (is_string($ref['username'] ?? null) && $ref['username'] !== '' ? ' · ' . self::iso('@' . $ref['username']) : '');
+        return $name . (is_string($ref['username'] ?? null) && $ref['username'] !== '' ? ' · ' . Text::isolated('@' . $ref['username']) : '');
     }
 
     /**
@@ -357,14 +384,22 @@ final class Words
     }
 
     /**
-     * The plans a gift may give (a gift code, a wheel slice, the draw's prize): a plan off sale too, said to be for gifts.
+     * The plans a gift may give (a gift code, a wheel slice, the draw's prize, the invitation's): a plan off sale too, said
+     * to be for gifts — but none the panel refuses (PrizePlan::refusal()): one the wallet pays as it is used («پرداخت به
+     * ازای مصرف»), or one the owner keeps from the agent's shop, unless it is the one picked before it was hidden
+     * (`$kept`).
      *
      * @return array<int, string>
      * @throws ApiRefusal
      */
-    public static function giftPlans(Admin $admin): array
+    public static function giftPlans(Admin $admin, mixed $kept = null): array
     {
-        return self::plans($admin, 'غیرفعال؛ فقط برای هدیه');
+        $rows = array_filter(
+            Json::rows($admin->api->get('/plans'), 'plans'),
+            static fn(array $plan): bool => !CatalogFmt::usage($plan) && (!Json::on($plan, 'hidden_by_owner') || $plan['id'] === $kept),
+        );
+
+        return self::rows($rows, 'name', 'غیرفعال؛ فقط برای هدیه');
     }
 
     /**

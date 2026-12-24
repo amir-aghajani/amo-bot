@@ -6,6 +6,7 @@ namespace App\Modules\Store\Services;
 
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
+use App\Modules\Metering\Services\Meter;
 use App\Modules\Store\Presenters\WalletPresenter;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
@@ -22,19 +23,21 @@ final class CustomerWallet
     public function __construct(
         private readonly WalletSettings $settings,
         private readonly TopUpAmounts $random,
+        private readonly Meter $meter,
     ) {}
 
     /**
-     * The balance (read with the customer once: User::balanceColumn()), an agent's credit, what the two can pay, and the
-     * top-up's bounds, presets and amounts drawn at random for this answer (TopUpAmounts), as the bot's screen offers them.
+     * The balance (read with the customer once: User::balanceColumn()), an agent's credit, what the two can pay,
+     * whether a «پرداخت به ازای مصرف» service bought now would start switched off (Meter::startsOff()), and the top-up's
+     * bounds, presets and amounts drawn at random for this answer (TopUpAmounts), as the bot's screen offers them.
      *
-     * @return array{balance: string, credit: string, spendable: string, top_up: array{min: string, max: string, presets: list<string>, random: list<string>}}
+     * @return array{balance: string, credit: string, spendable: string, usage_starts_off: bool, top_up: array{min: string, max: string, presets: list<string>, random: list<string>}}
      */
     public function present(User $customer): array
     {
         $user = User::query()->addSelect(User::balanceColumn())->findOrFail($customer->id);
 
-        return WalletPresenter::balance($user) + ['top_up' => [
+        return WalletPresenter::balance($user) + ['usage_starts_off' => $this->meter->startsOff($user) !== null, 'top_up' => [
             'min' => Money::normalize($this->settings->topUpMin()),
             'max' => Money::normalize(WalletSettings::TOPUP_MAX),
             'presets' => self::amounts($this->settings->topUpPresets()),

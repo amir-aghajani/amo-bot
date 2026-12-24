@@ -33,6 +33,8 @@ final class LoggerFactory
         $logger->pushProcessor(new PsrLogMessageProcessor());
         $logger->pushProcessor(new RequestIdProcessor());
         $logger->pushProcessor(new ActorProcessor());
+        // The last pushed runs first: before the message is put together.
+        $logger->pushProcessor(new StatementProcessor());
 
         return $logger;
     }

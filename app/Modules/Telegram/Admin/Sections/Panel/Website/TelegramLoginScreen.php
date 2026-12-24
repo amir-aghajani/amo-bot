@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Admin\Sections\Panel\Website;
 
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Settings\FieldDef;
+use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «ورود با تلگرام» of the website: the switch, the Client ID @BotFather shows for the site (the bot's own id said in the
@@ -41,7 +42,7 @@ final class TelegramLoginScreen extends WebsiteCard
                 ? "۲. اول آدرس وب‌سایت را در بخش «🔌 اتصال» ذخیره کنید، بعد همان را در \u{2068}Allowed URLs\u{2069} اضافه کنید"
                 : '۲. آدرس وب‌سایت، ' . Fmt::ltr($url) . "، را در \u{2068}Allowed URLs\u{2069} اضافه کنید")
                 . '؛ اگر وب‌سایت از روش redirect استفاده می‌کند، آدرس صفحه بازگشت را هم.',
-            "۳. \u{2068}Client ID\u{2069} را این‌جا وارد کنید؛ برای روش redirect، \u{2068}Client Secret\u{2069} را هم.",
+            "۳. \u{2068}Client ID\u{2069} را اینجا وارد کنید؛ برای روش redirect، \u{2068}Client Secret\u{2069} را هم.",
             ...(is_int($bot) ? ['', 'شناسه ربات این فروشگاه: ' . Fmt::code((string) $bot) . " — \u{2068}Client ID\u{2069} معمولا همین است، ولی عددی را بنویسید که \u{2068}BotFather\u{2069} نشان می‌دهد."] : []),
         ]);
     }
@@ -51,7 +52,7 @@ final class TelegramLoginScreen extends WebsiteCard
         return [
             FieldDef::toggle('telegram_login', 'ورود با تلگرام', "خاموش که باشد، وب‌سایت ورود با تلگرام را نمی‌پذیرد. برای روشن کردنش \u{2068}Client ID\u{2069} لازم است."),
             FieldDef::text('telegram_client_id', "\u{2068}Client ID\u{2069}", "عددی که \u{2068}@BotFather\u{2069} در \u{2068}Bot Settings › Login Widget\u{2069} نشان می‌دهد.")->nullable()->example('1234567890'),
-            FieldDef::secret(WebsiteSource::SECRET, "\u{2068}Client Secret\u{2069}", 'فقط روش redirect به آن نیاز دارد؛ روش popup بدون آن کار می‌کند. پیامتان بعد از خواندن پاک می‌شود و دیگر نشان داده نمی‌شود.')->nullable(),
+            FieldDef::secret(WebsiteSource::SECRET, "\u{2068}Client Secret\u{2069}", 'فقط روش redirect به آن نیاز دارد؛ روش popup بدون آن کار می‌کند. ' . Words::SECRET_READ)->nullable(),
         ];
     }
 

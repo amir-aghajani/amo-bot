@@ -6,8 +6,8 @@ namespace App\Modules\Telegram\Emoji;
 
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Api\TelegramApiException;
-use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Telegram\Models\CustomEmoji;
+use App\Modules\Telegram\Texts\PremiumText;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -58,11 +58,11 @@ final class PremiumCheck
         // A "no" held from before would send it plain from the start (BotApi): asked afresh.
         $was = $this->status->current();
         $this->status->forget();
-        $words = sprintf(self::WORDS, '<tg-emoji emoji-id="' . $sample['emoji_id'] . '">' . htmlspecialchars($sample['emoji'], ENT_NOQUOTES) . '</tg-emoji>');
+        $words = sprintf(self::WORDS, PremiumText::tag($sample['emoji_id'], htmlspecialchars($sample['emoji'], ENT_NOQUOTES)));
 
         try {
             $message = $this->api->sendMessage($chat, $words);
-        } catch (TelegramApiException | TelegramUnreachableException $e) {
+        } catch (TelegramApiException $e) {
             $this->status->restore($was);
             $this->logger->info('Premium emoji test not sent to {chat}: {message}', ['chat' => $chat, 'message' => $e->getMessage()]);
 
@@ -72,12 +72,9 @@ final class PremiumCheck
         $kept = PremiumEmojiStatus::kept($message);
         $this->status->record($kept);
 
-        try {
-            if (is_int($message['message_id'] ?? null)) {
-                $this->api->deleteMessage($chat, $message['message_id']);
-            }
-        } catch (TelegramApiException | TelegramUnreachableException) {
-            // Left in the chat: a short note that says what it is.
+        // Left in the chat when Telegram would not take it off: a short note that says what it is.
+        if (is_int($message['message_id'] ?? null)) {
+            $this->api->deleteMessage($chat, $message['message_id']);
         }
 
         return $kept;

@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Backups;
 
+use App\Core\Exceptions\ShopBusyException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Scheduling\Scheduler;
+use App\Core\Scheduling\ShopHold;
+use App\Core\Scheduling\ShopWork;
+use App\Core\Scheduling\ShopWorks;
 use App\Core\Support\Files;
 use App\Core\Support\Uploads;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
-use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Backups\Exceptions\BackupRefusals;
 use App\Modules\Backups\Tasks\SendBackupsTask;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Settings\Services\Settings;
@@ -18,6 +22,7 @@ use App\Modules\Telegram\Reports\ReportGroupState;
 use App\Modules\Telegram\Reports\ReportSettings;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Tutorials\Services\TutorialFiles;
+use App\Support\Persian;
 use App\Support\Validation;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
@@ -66,6 +71,7 @@ final class Backups
         private readonly ReportGroupState $group,
         private readonly Scheduler $scheduler,
         private readonly TutorialFiles $tutorialFiles,
+        private readonly ShopWorks $works,
     ) {}
 
     /**
@@ -120,29 +126,29 @@ final class Backups
      * leaves out — kept under a token its restore names. Without `$oldFiles`, a file made before MASKED_SINCE is refused.
      *
      * @return array<string, mixed>
-     * @throws ValidationException (BackupRefusedException's words)
+     * @throws ValidationException (BackupRefusals' words)
      * @throws ActorRefusedException 403: a file made before MASKED_SINCE, without `$oldFiles`
      */
     public function inspect(?UploadedFileInterface $upload, BackupScope $scope, bool $oldFiles): array
     {
         $this->prune();
         if ($upload === null || $upload->getError() === UPLOAD_ERR_NO_FILE) {
-            throw BackupRefusedException::because(BackupRefusedException::NO_FILE);
+            throw BackupRefusals::because(BackupRefusals::NO_FILE);
         }
         if (in_array($upload->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
-            throw BackupRefusedException::because(sprintf(BackupRefusedException::TOO_LARGE, Messages::bytes(self::uploadLimit())));
+            throw BackupRefusals::because(sprintf(BackupRefusals::TOO_LARGE, Messages::bytes(self::uploadLimit())));
         }
         // Cut short on its way (or not kept by PHP): said so, never taken for a file that is no backup.
         $failure = Validation::uploadFailure($upload);
         if ($failure !== null) {
-            throw BackupRefusedException::because($failure);
+            throw BackupRefusals::because($failure);
         }
 
         $token = bin2hex(random_bytes(16));
         $path = $this->uploadPath($token);
-        self::copy($upload, $path);
 
         try {
+            self::copy($upload, $path);
             $contents = $this->reader->read($path);
             self::hold($contents, $scope);
             self::holdOld($contents->appVersion, $oldFiles);
@@ -164,46 +170,102 @@ final class Backups
             'warnings' => $analysis->warnings(),
             'expires_at' => now()->addMinutes(self::UPLOAD_MINUTES)->toIso8601String(),
         ];
-        Files::writeAtomically($this->uploadPath($token, 'json'), (string) json_encode(['shop' => $scope->shop] + $inspection, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        Files::writeAtomically($this->uploadPath($token, 'json'), (string) json_encode(['shop' => $scope->shop, 'removed' => array_keys($analysis->removed)] + $inspection, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
         return $inspection;
     }
 
     /**
-     * Restore the file inspect() kept under `$token` into `$scope` — the scope's state now kept first.
+     * Restore the file inspect() kept under `$token` into `$scope` — the scope's state now kept first. One restore runs at
+     * a time in the whole installation, never beside an update's install or an import (ShopWorks), and of two asked with
+     * one token one runs: the token is spent before anything is read, and given back only when the restore fails. Refused when it would remove more services from their panels than
+     * inspect() said: one removed does not come back.
      *
-     * @return array{rows: array<string, int>, kept: string}
+     * @return array{rows: array<string, int>, kept: string, left_out?: array<string, int>, unlinked?: array<string, int>}
      * @throws ValidationException
      * @throws ActorRefusedException 403: a file made before MASKED_SINCE, without `$oldFiles`
      */
     public function restore(string $token, BackupScope $scope, bool $oldFiles): array
     {
         $this->prune();
-        $path = preg_match('/^[0-9a-f]{32}$/D', $token) === 1 ? $this->uploadPath($token) : '';
-        $described = $path === '' ? null : json_decode((string) Files::read($this->uploadPath($token, 'json')), true);
-        if (!is_file($path) || !is_array($described) || ($described['shop'] ?? null) !== $scope->shop) {
-            throw BackupRefusedException::because(BackupRefusedException::EXPIRED);
-        }
+        $hold = $this->takeTheShop();
+        try {
+            $path = preg_match('/^[0-9a-f]{32}$/D', $token) === 1 ? $this->uploadPath($token) : '';
+            $description = $this->uploadPath($token, 'json');
+            $described = $path === '' ? null : json_decode((string) Files::read($description), true);
+            if (!is_file($path) || !is_array($described) || ($described['shop'] ?? null) !== $scope->shop) {
+                throw BackupRefusals::because(BackupRefusals::EXPIRED);
+            }
+            // The token spent: a file is renamed once, so of two requests one goes on, on a disk without locks too.
+            $spent = $this->uploadPath($token, 'restoring');
+            if (!@rename($description, $spent)) {
+                throw BackupRefusals::because(BackupRefusals::EXPIRED);
+            }
+            // Nor is it past its time while it is being restored: another request's prune() would delete it.
+            touch($path);
+            touch($spent);
 
+            try {
+                $restored = $this->restoreFile($path, $scope, $oldFiles, (array) ($described['removed'] ?? []));
+            } catch (\Throwable $e) {
+                @rename($spent, $description);
+
+                throw $e;
+            }
+            @unlink($path);
+            @unlink($spent);
+
+            return $restored;
+        } finally {
+            $hold->release();
+        }
+    }
+
+    /**
+     * The checked file at `$path` restored, `$told` the services inspect() said it removes from their panels.
+     *
+     * @param array<array-key, mixed> $told
+     * @return array{rows: array<string, int>, kept: string, left_out?: array<string, int>, unlinked?: array<string, int>}
+     */
+    private function restoreFile(string $path, BackupScope $scope, bool $oldFiles, array $told): array
+    {
         // Read and held again: the file is what was checked, and the shop the one it was checked for.
         $contents = $this->reader->read($path);
         self::hold($contents, $scope);
         self::holdOld($contents->appVersion, $oldFiles);
         $analysis = $this->restorer->analyse($path, $contents);
+        $untold = array_diff(array_keys($analysis->removed), $told);
+        if ($untold !== []) {
+            throw BackupRefusals::because(sprintf(BackupRefusals::REMOVES_MORE, Persian::number(count($untold))));
+        }
 
         $kept = $this->keep($scope);
         try {
-            $rows = $this->restorer->restore($path, $contents, $analysis);
+            $restored = $this->restorer->restore($path, $contents, $analysis);
         } finally {
             $this->settings->refresh();
         }
         // Only now: a restore that failed leaves every state kept before it, its own one more.
         $this->keepOnly($scope);
-        @unlink($path);
-        @unlink($this->uploadPath($token, 'json'));
         $this->logger->notice('A backup made {made} was restored into {scope}', ['made' => $contents->madeAt, 'scope' => $scope->shop === null ? 'the whole installation' : 'shop #' . $scope->shop]);
 
-        return ['rows' => $rows, 'kept' => $kept];
+        // Nothing left out or unlinked, as nearly always: not said.
+        return ['rows' => $restored['rows'], 'kept' => $kept] + array_filter(['left_out' => $restored['left_out'], 'unlinked' => $restored['unlinked']]);
+    }
+
+    /**
+     * The installation held for the restore: no other restore, no update's install, no import and no scheduled run
+     * meanwhile. Where the disk keeps no locks the token alone lets one in.
+     *
+     * @throws ValidationException while one of them runs
+     */
+    private function takeTheShop(): ShopHold
+    {
+        try {
+            return $this->works->take(ShopWork::Restore);
+        } catch (ShopBusyException $e) {
+            throw BackupRefusals::because($e->getMessage());
+        }
     }
 
     /**
@@ -215,7 +277,7 @@ final class Backups
     public function kept(BackupScope $scope, bool $oldFiles): array
     {
         $kept = [];
-        foreach (glob($this->folder('kept/' . self::scopeFolder($scope)) . '/*.json.gz') ?: [] as $path) {
+        foreach (Files::in($this->folder('kept/' . self::scopeFolder($scope)), '.json.gz') as $path) {
             if ($oldFiles || !$this->holdsSecrets($path)) {
                 $kept[] = ['name' => basename($path), 'made_at' => date(DATE_ATOM, (int) filemtime($path)), 'size' => (int) filesize($path)];
             }
@@ -268,12 +330,16 @@ final class Backups
     public function prune(): void
     {
         $now = time();
-        foreach (glob($this->folder('uploads') . '/*') ?: [] as $file) {
+        foreach (Files::in($this->folder('uploads')) as $file) {
             if ($now - (int) filemtime($file) > self::UPLOAD_MINUTES * 60) {
                 @unlink($file);
             }
         }
-        foreach ([...glob($this->folder('made') . '/*') ?: [], ...glob($this->folder('kept') . '/*/*.part') ?: []] as $file) {
+        $made = Files::in($this->folder('made'));
+        foreach (Files::in($this->folder('kept'), folders: true) as $folder) {
+            array_push($made, ...Files::in($folder, '.part'));
+        }
+        foreach ($made as $file) {
             if ($now - (int) filemtime($file) > self::MADE_MINUTES * 60) {
                 @unlink($file);
             }
@@ -319,15 +385,15 @@ final class Backups
     private static function hold(BackupContents $contents, BackupScope $scope): void
     {
         if (!$contents->scope->isShop() && $scope->isShop()) {
-            throw BackupRefusedException::because(BackupRefusedException::WHOLE_ONLY);
+            throw BackupRefusals::because(BackupRefusals::WHOLE_ONLY);
         }
         if ($contents->scope->isShop() && !$scope->isShop()) {
-            throw BackupRefusedException::because(BackupRefusedException::SHOP_ONLY);
+            throw BackupRefusals::because(BackupRefusals::SHOP_ONLY);
         }
         if (!$contents->scope->equals($scope)) {
             $name = $contents->shop['username'] ?? null;
 
-            throw BackupRefusedException::because(sprintf(BackupRefusedException::OTHER_SHOP, is_string($name) ? '@' . $name : '#' . $contents->scope->shop));
+            throw BackupRefusals::because(sprintf(BackupRefusals::OTHER_SHOP, is_string($name) ? '@' . $name : '#' . $contents->scope->shop));
         }
     }
 
@@ -355,7 +421,7 @@ final class Backups
     /** When the oldest state kept from before a restore of `$scope` was made, a unix time; null for none. */
     private function oldestKept(BackupScope $scope): ?int
     {
-        $times = array_map(static fn(string $path): int => (int) filemtime($path), glob($this->folder . '/kept/' . self::scopeFolder($scope) . '/*.json.gz') ?: []);
+        $times = array_map(static fn(string $path): int => (int) filemtime($path), Files::in($this->folder . '/kept/' . self::scopeFolder($scope), '.json.gz'));
 
         return $times === [] ? null : min($times);
     }
@@ -381,6 +447,8 @@ final class Backups
     /**
      * An upload's bytes to `$path`, a piece at a time: its stream copied, which every host's PHP and every request a test
      * makes can do (moving it needs the upload's own temporary file).
+     *
+     * @throws \RuntimeException when it is not kept whole (a full disk): never taken for a backup that is broken
      */
     private static function copy(UploadedFileInterface $upload, string $path): void
     {
@@ -394,7 +462,10 @@ final class Backups
         }
         try {
             while (!$stream->eof()) {
-                fwrite($out, $stream->read(1024 * 1024));
+                $piece = $stream->read(1024 * 1024);
+                if (fwrite($out, $piece) !== strlen($piece)) {
+                    throw new \RuntimeException("The upload could not be written whole to {$path}.");
+                }
             }
         } finally {
             fclose($out);

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Feature\Store;
 
 use App\Core\Http\ErrorHandler;
-use App\Core\Http\Urls;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Reviews\Enums\ReviewStatus;
@@ -20,7 +19,6 @@ use App\Modules\Users\Enums\UserRole;
 use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
-use Slim\Interfaces\RouteInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Tests\HttpTestCase;
 use Tests\Support\ApiDescription;
@@ -34,6 +32,8 @@ use Tests\Support\ApiDescription;
  */
 final class MiniAppDoorTest extends HttpTestCase
 {
+    use StoreRoutes;
+
     /** What the walk asks every route with: a field no operation takes — the guards answer before anything reads a body. */
     private const STRAY_BODY = ['stray' => true];
 
@@ -49,13 +49,6 @@ final class MiniAppDoorTest extends HttpTestCase
         $this->telegram();
         $this->website = $this->website();
         $this->miniApp = $this->miniApp();
-    }
-
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
     }
 
     public function testTheTelegramAccountIsNotTakenOffThroughTheMiniApp(): void
@@ -117,7 +110,7 @@ final class MiniAppDoorTest extends HttpTestCase
         $plain = $this->decode($this->get($this->storeApi($this->miniApp)));
         self::assertSame(['telegram' => null, 'google' => null, 'email' => false, 'phone' => false, 'mini_app' => true], $plain['sign_in'], "the launch data alone: the website's ways in are not the mini app's");
         self::assertNull($plain['captcha']);
-        self::assertSame(['title' => $plain['shop']['name'], 'accent_color' => null, 'logo_url' => null, 'announcement' => null, 'fullscreen' => true, 'time_zone' => 'UTC'], $plain['app'], "the shop's own name while it sets none");
+        self::assertSame(['title' => $plain['shop']['name'], 'accent_color' => null, 'logo_url' => null, 'announcement' => null, 'fullscreen' => true, 'time_zone' => self::ZONE], $plain['app'], "the shop's own name while it sets none");
         self::assertSame(array_diff_key($throughWebsite, ['sign_in' => 0, 'captcha' => 0, 'app' => 0]), array_diff_key($plain, ['sign_in' => 0, 'captcha' => 0, 'app' => 0]), 'the same shop through either door');
         self::assertSame(['test_accounts', 'wheel', 'lottery', 'gift_codes', 'loyalty', 'cashback', 'wallet_transfers', 'reviews'], array_keys($plain['shop']['programs']));
 
@@ -137,7 +130,7 @@ final class MiniAppDoorTest extends HttpTestCase
             'announcement_url' => 'https://t.me/amo_channel',
             'fullscreen' => false,
         ])->save();
-        LocalTime::use('Asia/Tehran');
+        LocalTime::use('Europe/Berlin');
 
         self::assertSame([
             'title' => 'فروشگاه آبی',
@@ -145,7 +138,7 @@ final class MiniAppDoorTest extends HttpTestCase
             'logo_url' => "http://localhost/api/store/v1/{$this->miniApp->key}/app/logo?v=" . now()->getTimestamp(),
             'announcement' => ['text' => "تخفیف ویژه\nفقط امروز", 'url' => 'https://t.me/amo_channel'],
             'fullscreen' => false,
-            'time_zone' => 'Asia/Tehran',
+            'time_zone' => 'Europe/Berlin',
         ], $this->decode($this->get($this->storeApi($this->miniApp)))['app']);
     }
 
@@ -213,7 +206,8 @@ final class MiniAppDoorTest extends HttpTestCase
 
     /**
      * The mini app is the customer side alone: a session it signed in works no admin API through the website's key either
-     * — nor does a password alone its launch data made strong —, whatever is proven on it since; `GET /me` offers none.
+     * whatever is proven on it since; `GET /me` offers none. Its launch data proven on the website's own session leaves
+     * that one what it was signed in as.
      */
     public function testASessionTheMiniAppSignedInWorksNoAdminApiThroughTheWebsite(): void
     {
@@ -231,42 +225,12 @@ final class MiniAppDoorTest extends HttpTestCase
         $this->bearer($this->customerSession($admin, ['authenticated_at' => now()->subHour()]));
         self::assertSame(200, $this->get($this->storeApi($this->website, '/admin/orders'))->getStatusCode(), 'a password alone, while no strong sign-in is asked');
         self::assertSame(200, $this->postJson($this->storeApi($this->miniApp, '/me/reauthenticate'), ['method' => 'mini_app', 'init_data' => $this->launchData()])->getStatusCode());
-        self::assertSame([403, StaffMiddleware::MINI_APP_SESSION], $orders(), "made strong by the launch data: its way in is the mini app's now");
+        self::assertSame(200, $orders()[0], 'proven again by the launch data: recent, and a password\'s session still');
+        $this->website->forceFill(['staff_strong_sign_in' => true])->save();
+        self::assertSame([403, StaffMiddleware::SIGN_IN_STRONGLY], $orders(), 'no strong one');
 
         $this->bearer($this->customerSession($admin, ['method' => SignInMethod::Telegram]));
         self::assertSame(200, $this->get($this->storeApi($this->website, '/admin/orders'))->getStatusCode(), 'a session the website signed in');
-    }
-
-    /**
-     * The Store API's routes as requests under a door's base address: [method, the route's path as the description has
-     * it, a path to ask], each placeholder filled with a value its pattern takes (the guards answer before a handler
-     * reads it).
-     *
-     * @return list<array{string, string, string}>
-     */
-    private function storeRoutes(): array
-    {
-        $routes = [];
-        foreach ($this->app()->http()->getRouteCollector()->getRoutes() as $route) {
-            /** @var RouteInterface $route */
-            $pattern = $route->getPattern();
-            if (!str_starts_with($pattern, Urls::STORE)) {
-                continue;
-            }
-            $relative = substr($pattern, strlen(Urls::STORE));
-            $template = (string) preg_replace(Urls::PLACEHOLDER, '{$1}', $relative);
-            $path = (string) preg_replace_callback(Urls::PLACEHOLDER, static fn(array $placeholder): string => match (true) {
-                str_contains($placeholder[2] ?? '', '|') => explode('|', $placeholder[2])[0],
-                str_starts_with($placeholder[2] ?? '', '[0-9]') => '1',
-                default => 'x',
-            }, $relative);
-            foreach ($route->getMethods() as $method) {
-                $routes[] = [$method, $template, $path];
-            }
-        }
-        self::assertGreaterThan(100, count($routes));
-
-        return $routes;
     }
 
     /**

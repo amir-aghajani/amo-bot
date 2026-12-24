@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Gauge } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import type { TrafficShortage } from '@/lib/api-types'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, formatTrafficBalance } from '@/lib/format'
 
 interface TrafficShortageNoticeProps {
   shortage: TrafficShortage
@@ -19,8 +19,12 @@ export function TrafficShortageNotice({ shortage: { balance, smallest_plan: smal
 
   return (
     <Callout tone={short ? 'warning' : 'danger'} icon={Gauge}>
-      <span className="font-medium">{short ? `حجم باقی‌مانده ربات (${formatBytes(balance)}) برای کوچک‌ترین پلن فروشی (${formatBytes(smallest)}) کافی نیست.` : 'حجم ربات تمام شده است.'}</span> تا حجم
-      تازه نرسد، ربات هیچ پلنی نمی‌فروشد و سرویسی را تمدید نمی‌کند.
+      <span className="font-medium">
+        {short
+          ? `حجم باقی‌مانده ربات (${formatBytes(balance)}) برای کوچک‌ترین پلن فروشی (${formatBytes(smallest)}) کافی نیست.`
+          : `حجم ربات تمام شده است${balance < 0 ? ` (${formatTrafficBalance(balance)})` : ''}.`}
+      </span>{' '}
+      تا حجم تازه نرسد، ربات هیچ پلنی نمی‌فروشد و سرویسی را تمدید نمی‌کند.
       {help && <> {help}</>}
     </Callout>
   )

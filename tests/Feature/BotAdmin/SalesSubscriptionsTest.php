@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Core\Database\Lease;
+use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Subscriptions\DTO\KeptMove;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Screens;
@@ -19,6 +24,7 @@ use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Support\Traffic;
 use Tests\BotTestCase;
+use Tests\Fakes\FakePackageDriver;
 use Tests\Fakes\FakeProvider;
 
 /**
@@ -152,9 +158,32 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertStringContainsString('بدون حذف از', $this->said()[0], 'the previous server\'s silence asks');
         self::assertSame($this->server->id, $service->refresh()->server_id, 'nothing moved unless the admin says so');
 
-        $this->send($this->tap(Nav::to('sbv', 'mvl', $service->id, $target->id), chat: 7001));
+        $this->send($this->tap($this->marked(Nav::to('sbv', 'mvl', $service->id, $target->id)), chat: 7001));
         self::assertSame($target->id, $service->refresh()->server_id, 'moved through the panel\'s route');
         self::assertStringContainsString('منتقل شد', (string) $this->popup());
+    }
+
+    /** A move cut short, its server silent, and no third one: the service's own server is offered, and makes it anew. */
+    public function testAServiceWhoseMoveWasCutShortMayBeMadeAnewWhereItIs(): void
+    {
+        $this->owner();
+        $target = $this->target();
+        $this->inbound($this->server, '1');
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $move = new KeptMove($target->id, 'ali_r_1', 0, 0, null, null, null, 0, null, true);
+        $service->forceFill(['moving' => $move->toArray()])->save();
+        FakeProvider::$down = [$target->id];
+
+        $this->send($this->tap(Nav::to('sbv', 'mv', $service->id), chat: 7001));
+        self::assertContains(Nav::to('sbv', 'mvs', $service->id, $this->server->id), $this->callbacks(0));
+        self::assertStringContainsString('همین‌جا دوباره ساخته شود', implode("\n", $this->said()), 'what picking it does');
+        $this->send($this->tap(Nav::to('sbv', 'mvs', $service->id, $this->server->id), chat: 7001));
+        $this->send($this->tap(Nav::to('sbv', 'mvg', $service->id, $this->server->id), chat: 7001));
+        self::assertStringContainsString('روی همین سرور', $this->said()[0], 'the silent server asks');
+        $this->send($this->tap($this->marked(Nav::to('sbv', 'mvl', $service->id, $this->server->id)), chat: 7001));
+
+        self::assertSame([$this->server->id, null], [$service->refresh()->server_id, $service->getRawOriginal('moving')]);
+        self::assertNotSame('ali_r_1', $service->remote_name);
     }
 
     public function testSeveralServicesMoveTogether(): void
@@ -175,12 +204,13 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->send($this->tap(Nav::to('sbm', 'to', $target->id), chat: 7001));
         self::assertStringContainsString('۲ سرویس به', $this->said()[0], 'asked first');
 
-        $this->send($this->tap(Nav::to('sbm', 'go', $target->id), chat: 7001));
+        $go = $this->marked(Nav::to('sbm', 'go', $target->id));
+        $this->send($this->tap($go, chat: 7001));
         self::assertSame([$target->id, $target->id], [$first->refresh()->server_id, $second->refresh()->server_id], 'each moved through the panel\'s route');
         self::assertStringContainsString('منتقل شد: <b>۲ از ۲</b>', implode("\n", $this->said()));
 
         // The confirmation tapped again (a second tap, an old window): the move done stands, nothing sent again.
-        $this->send($this->tap(Nav::to('sbm', 'go', $target->id), chat: 7001));
+        $this->send($this->tap($go, chat: 7001));
         $screen = implode("\n", $this->said());
         self::assertStringContainsString('منتقل شد: <b>۲ از ۲</b>', $screen);
         self::assertStringNotContainsString('ناموفق', $screen);
@@ -188,6 +218,27 @@ final class SalesSubscriptionsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbm', 'end'), chat: 7001));
         self::assertContains(Nav::to('sbm'), $this->callbacks(0), 'back on the services list');
+    }
+
+    /** A service on a server selling fixed packages is not moved: it is not ticked, alone or with its page, and a tap says why. */
+    public function testAServiceThatCannotBeMovedIsNotTicked(): void
+    {
+        $this->owner();
+        $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
+        $registry = $this->service(ProviderRegistry::class);
+        $registry->register(new FakePackageDriver());
+        try {
+            $kept = $this->subscription($this->ali, $this->plan, $this->fakeServer('فروشنده', ['driver' => FakePackageDriver::KEY]), 'ali_r_2');
+
+            $this->send($this->tap(Nav::to('sbm'), chat: 7001));
+            self::assertCount(1, array_filter($this->buttonLabels($this->buttonsCall()), static fn(string $label): bool => str_starts_with($label, '🔒 ali_r_2')), 'marked');
+            $this->send($this->tap(Nav::to('sbm', 't', $kept->id), chat: 7001));
+            self::assertSame(SubscriptionActions::PACKAGE_MOVE_FROM, $this->popup());
+            $this->send($this->tap(Nav::to('sbm', 'pa'), chat: 7001));
+            self::assertStringContainsString('۱ سرویس انتخاب شده', $this->said()[0], 'the page: the one that can be moved');
+        } finally {
+            $registry->unregister(FakePackageDriver::KEY);
+        }
     }
 
     public function testAnAdminHandsAServiceToAnotherCustomer(): void
@@ -203,6 +254,9 @@ final class SalesSubscriptionsTest extends BotTestCase
 
         $this->send($this->message('sara', chat: 7100));
         self::assertStringContainsString('دوباره بفرستید', implode("\n", $this->said()), 'refused by the server\'s own look-up, the question still waiting');
+        $this->send($this->message('52 52', chat: 7100));
+        self::assertStringContainsString('دوباره بفرستید', implode("\n", $this->said()), 'two numbers, never 5252');
+        self::assertStringNotContainsString('Sara', implode("\n", $this->said()));
 
         $this->send($this->message('۵۲۵۲', chat: 7100));
         self::assertStringContainsString('Sara', implode("\n", $this->said()), 'whom it names, before anything is sent');
@@ -210,6 +264,34 @@ final class SalesSubscriptionsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('sbv', 'trg', $service->id, 5252), chat: 7100));
         self::assertSame($sara->id, $service->refresh()->user_id, 'handed over through the panel\'s route');
+    }
+
+    /**
+     * A previous server left out goes without asking again, and one service's own trouble there (busy with another change)
+     * is its own: the rest still move.
+     */
+    public function testABatchGoesOnPastAServiceThatIsBusyWithItsPreviousServerLeftOut(): void
+    {
+        $this->owner();
+        $target = $this->target();
+        [$first, $busy, $last] = array_map(fn(string $name): Subscription => $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, $name)), ['ali_r_1', 'ali_r_2', 'ali_r_3']);
+        $this->send($this->tap(Nav::to('sbm'), chat: 7001));
+        foreach ([$first, $busy, $last] as $service) {
+            $this->send($this->tap(Nav::to('sbm', 't', $service->id), chat: 7001));
+        }
+
+        FakeProvider::$down = [$this->server->id];
+        $this->send($this->tap(Nav::to('sbm', 'to', $target->id), chat: 7001));
+        $this->send($this->tap($this->marked(Nav::to('sbm', 'go', $target->id)), chat: 7001));
+        self::assertStringContainsString('این سرویس و ۲ سرویس دیگر همین سرور', $this->said()[0]);
+        self::assertContains('🚫 لغو انتقال', $this->buttonLabels(0), 'the whole move, as the panel says it');
+
+        self::assertNotNull(Lease::take($busy, 60), 'another change is working on it');
+        $this->send($this->tap(Nav::to('sbm', 'yes', self::mark($first->id)), chat: 7001));
+        self::assertSame([$target->id, $this->server->id, $target->id], [$first->refresh()->server_id, $busy->refresh()->server_id, $last->refresh()->server_id]);
+        $screen = implode("\n", $this->said());
+        self::assertStringContainsString('منتقل شد: <b>۲ از ۳</b>', $screen);
+        self::assertStringNotContainsString('متوقف شد', $screen);
     }
 
     public function testAServiceWhosePanelDoesNotAnswerIsDeletedFromTheShopAlone(): void
@@ -221,11 +303,11 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertStringContainsString('این کار برگشت ندارد', $this->said()[0], 'asked first, in the panel\'s words');
 
         FakeProvider::$down = [$this->server->id];
-        $this->send($this->tap(Nav::to('sbv', 'deg', $service->id), chat: 7001));
-        self::assertStringContainsString('فقط در فروشگاه حذف شود؟', $this->said()[0]);
+        $this->send($this->tap($this->carrying(Nav::to('sbv', 'deg', $service->id, 0)), chat: 7001));
+        self::assertStringContainsString('فقط از فروشگاه حذف شود؟', $this->said()[0]);
         self::assertTrue(Subscription::query()->whereKey($service->id)->exists(), 'nothing deleted unless the admin says so');
 
-        $this->send($this->tap(Nav::to('sbv', 'dex', $service->id), chat: 7001));
+        $this->send($this->tap($this->carrying(Nav::to('sbv', 'dex', $service->id, 0)), chat: 7001));
         self::assertFalse(Subscription::query()->whereKey($service->id)->exists(), 'deleted through the panel\'s route');
         self::assertStringContainsString('باید خودتان حذفش کنید', (string) $this->popup());
         self::assertContains(Nav::to('sbm'), $this->callbacks($this->windowCall()), 'the services list');
@@ -319,8 +401,7 @@ final class SalesSubscriptionsTest extends BotTestCase
         $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_r_1'));
 
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
-        $copied = array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard(0)))));
-        self::assertSame(['https://fake.test/sub/ali_r_1'], $copied, 'the link, copied at a tap');
+        self::assertSame(['https://fake.test/sub/ali_r_1'], $this->copied(), 'the link, copied at a tap');
         self::assertStringContainsString('▱', $this->said()[0], 'the traffic used, as a bar');
     }
 
@@ -337,7 +418,7 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertStringContainsString("DE-1\n<code>vless://a@de.example.com:443?type=tcp&amp;security=none#DE-1</code>", $card, 'each copyable, its name over it');
         self::assertStringContainsString('<code>trojan://b@de.example.com:443</code>', $card);
         self::assertStringNotContainsString('لینک اشتراک</b>', $card, 'no link handed over: no link section');
-        self::assertSame([], array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard(0))))), 'no link to copy');
+        self::assertSame([], $this->copied(), 'no link to copy');
 
         // Many long ones: what fits, and how many more.
         $many = array_map(static fn(int $n): string => sprintf('vless://%d@de.example.com:443?path=%s#DE-%d', $n, str_repeat('p', 600), $n), range(1, 10));
@@ -368,7 +449,7 @@ final class SalesSubscriptionsTest extends BotTestCase
         // One config longer than the card has room for: how many there are, not «و ۱ کانفیگ دیگر».
         $service->update(['configs' => [sprintf('vless://1@de.example.com:443?path=%s#DE-1', str_repeat('p', 2100))]]);
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7001));
-        self::assertStringContainsString('۱ کانفیگ، که برای نشان دادن در این صفحه بیش از حد بلند است', $this->said()[0]);
+        self::assertStringContainsString('۱ کانفیگ دارد که در این صفحه جا نمی‌شود', $this->said()[0]);
         self::assertStringNotContainsString('کانفیگ دیگر', $this->said()[0]);
 
         // Gone before its configs were ever read: never «با «به‌روزرسانی از پنل» خوانده می‌شود».
@@ -395,7 +476,7 @@ final class SalesSubscriptionsTest extends BotTestCase
         $card = $this->said()[0];
         self::assertStringContainsString('این لینک دیگر کار نمی‌کند', $card);
         self::assertStringNotContainsString('▰▰▰▰▰▱', $card, 'no term running for a deleted service');
-        self::assertSame([], array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard(0))))), 'a dead link is not offered to copy');
+        self::assertSame([], $this->copied(), 'a dead link is not offered to copy');
     }
 
     public function testAnAgentExtendsFromTheirBotsTrafficAndSeesNoMainShopKinds(): void
@@ -406,7 +487,6 @@ final class SalesSubscriptionsTest extends BotTestCase
         $this->sendTo($bot, $this->tap(Nav::to('sbe', 'show', $service->id), chat: self::AGENT_TELEGRAM_ID));
         self::assertStringContainsString('از حجم ربات این فروشگاه کم می‌شود', $this->said()[0], 'an agent\'s GB come out of their bot');
         self::assertStringContainsString('حجم مانده ربات: <b>۱۰۰ گیگابایت</b>', $this->said()[0], 'what is left of it, on the card');
-
 
         $this->sendTo($bot, $this->tap(Nav::to('sbf'), chat: self::AGENT_TELEGRAM_ID));
         self::assertNotContains(Nav::to('sbf', 's', 'kind', 'claimed'), $this->callbacks(0), 'only the main shop takes services by their link');
@@ -448,12 +528,26 @@ final class SalesSubscriptionsTest extends BotTestCase
         }
         self::assertStringNotContainsString('خود شماست', $this->screen());
 
+        // The buttons they are not offered, pressed all the same — each question's yes —: the server's no, nothing moved.
+        $sara = $this->customer(['telegram_id' => 5252, 'first_name' => 'Sara']);
+        $kept = $service->refresh()->getAttributes();
+        $target = Server::query()->where('id', '<>', $this->server->id)->firstOrFail();
+        $this->send($this->tap(Nav::to('sbe', 'd', $service->id, 7), chat: 7100));
+        foreach ([Nav::to('sbe', 'go', $service->id), Nav::to('sbv', 'mvg', $service->id, $target->id), Nav::to('sbv', 'trg', $service->id, (int) $sara->telegram_id), Nav::to('sbv', 'dig', $service->id), Nav::to('sbv', 'deg', $service->id, 0, '-'), Nav::to('sbv', 'dek', $service->id, 0, '-'), Nav::to('sbv', 'dex', $service->id, 0, '-')] as $press) {
+            $this->send($this->tap($press, chat: 7100));
+            self::assertSame(ActorRefusedException::OWN_SERVICE, $this->popup(), $press);
+            self::assertSame($kept, $service->refresh()->getAttributes(), $press);
+        }
+
         // Switched off by another admin: switching it on again is theirs as well.
         $service->forceFill(['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()])->save();
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7100));
         self::assertNotContains(Nav::to('sbv', 'en', $service->id), $this->callbacks($this->windowCall()));
         self::assertContains(Nav::to('sbv', 'sy', $service->id), $this->callbacks($this->windowCall()));
         self::assertStringContainsString('این سرویس خود شماست؛ تغییرش با مدیر دیگری است.', $this->screen());
+        $this->send($this->tap(Nav::to('sbv', 'en', $service->id), chat: 7100));
+        self::assertSame(ActorRefusedException::OWN_SERVICE, $this->popup());
+        self::assertSame(SubscriptionStatus::Disabled, $service->refresh()->status);
         $this->send($this->tap(Nav::to('sbv', 'show', $service->id), chat: 7200));
         self::assertContains(Nav::to('sbv', 'en', $service->id), $this->callbacks($this->windowCall()));
     }
@@ -480,22 +574,6 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertContains(Nav::to('sbv', 'tr', $service->id), $this->callbacks($this->windowCall()));
         self::assertContains(Nav::to('sbv', 'de', $service->id), $this->callbacks($this->windowCall()));
         self::assertStringNotContainsString('خود شماست', $this->screen());
-    }
-
-    /** What the window says now. */
-    private function screen(): string
-    {
-        return $this->params($this->windowCall())['text'] ?? '';
-    }
-
-    /**
-     * What the window's buttons copy at a tap.
-     *
-     * @return list<string>
-     */
-    private function copied(): array
-    {
-        return array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard($this->windowCall())))));
     }
 
     public function testAShopsManyServersArePickedFortyAPage(): void
@@ -536,6 +614,22 @@ final class SalesSubscriptionsTest extends BotTestCase
         self::assertNotContains(Nav::to('sbm', 'to', $last->id), $this->callbacks(0));
         $this->send($this->tap(Nav::to('sbm', 'pick', 2), chat: 7001));
         self::assertContains(Nav::to('sbm', 'to', $last->id), $this->callbacks(0));
+    }
+
+    /** What the window says now. */
+    private function screen(): string
+    {
+        return $this->params($this->windowCall())['text'] ?? '';
+    }
+
+    /**
+     * What the window's buttons copy at a tap.
+     *
+     * @return list<string>
+     */
+    private function copied(): array
+    {
+        return array_values(array_filter(array_map(static fn(array $button): ?string => $button['copy_text']['text'] ?? null, array_merge(...$this->inlineKeyboard($this->windowCall())))));
     }
 
     /** A second server services may move to. */

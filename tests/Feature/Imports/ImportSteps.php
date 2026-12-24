@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Imports;
 
+use App\Core\Security\Encrypter;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Models\Import;
 
 /**
- * How a bot's end-to-end test (an HttpTestCase) moves its import on: continued through the panels' API as the page does,
- * or stepped straight, a few checks at a time.
+ * How a bot's end-to-end test (an HttpTestCase) moves its import on — continued through the panels' API as the page does,
+ * or stepped straight, a few checks at a time — and what it reads of its panels in review.
  */
 trait ImportSteps
 {
@@ -54,5 +55,58 @@ trait ImportSteps
         }
 
         self::fail("Import #{$import->id} stayed {$phase->value} after 1000 steps.");
+    }
+
+    /**
+     * A backup with some of its values another way: each key, found in it once, as its value.
+     *
+     * @param array<string, string> $changes
+     */
+    private static function altered(string $sql, array $changes): string
+    {
+        foreach ($changes as $was => $is) {
+            self::assertSame(1, substr_count($sql, $was), "the backup has it once: {$was}");
+            $sql = str_replace($was, $is, $sql);
+        }
+
+        return $sql;
+    }
+
+    /**
+     * What an import's report names of its services: each one's key in the other bot, why, and what finds it.
+     *
+     * @return list<array{mixed, mixed, mixed}>
+     */
+    private function servicesLeft(int $id): array
+    {
+        $problems = $this->decode($this->get("/api/admin/imports/{$id}/problems"))['problems'];
+
+        return array_values(array_map(static fn(array $problem): array => [$problem['source_key'], $problem['reason'], $problem['detail']], array_filter($problems, static fn(array $problem): bool => $problem['kind'] === 'services')));
+    }
+
+    /**
+     * The survey's panels, each as [key, type, driver, addable, services, suggested server, why unsupported].
+     *
+     * @param array<string, mixed> $survey
+     * @return list<list<mixed>>
+     */
+    private static function panelRows(array $survey): array
+    {
+        return array_map(static fn(array $panel): array => [$panel['key'], $panel['type'], $panel['driver'], $panel['addable'], $panel['services'], $panel['suggested_server_id'], $panel['unsupported']], $survey['panels']);
+    }
+
+    /**
+     * What the import keeps of a panel's connection (encrypted apart from the survey), as `$fields`.
+     *
+     * @param list<string> $fields
+     * @return list<mixed>
+     */
+    private function kept(int $id, string $panel, array $fields): array
+    {
+        $kept = json_decode($this->service(Encrypter::class)->decrypt((string) Import::query()->findOrFail($id)->panels), true);
+        self::assertIsArray($kept);
+        self::assertIsArray($kept[$panel] ?? null, $panel);
+
+        return array_map(static fn(string $field): mixed => $kept[$panel][$field] ?? null, $fields);
     }
 }

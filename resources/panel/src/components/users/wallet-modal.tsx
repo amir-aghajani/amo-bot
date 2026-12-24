@@ -11,10 +11,11 @@ import { amountHint } from '@/components/money-field'
 import { Reviewer } from '@/components/reviewer'
 import { TextLink } from '@/components/text-link'
 import { UserLabel, userLabel, userPage } from '@/components/user-identity'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import type { UserRow, UserWalletResponse } from '@/lib/api-types'
 import { isolateIds } from '@/lib/direction'
 import { formatAmount, formatBalance, formatDate, isDebt } from '@/lib/format'
+import { subtractAmounts } from '@/lib/money'
 import { queryKeys } from '@/lib/query-keys'
 
 interface WalletModalProps {
@@ -54,7 +55,7 @@ interface WalletPanelProps {
  * debit the balance covers — under half a Toman short too, which shows as no debt (isDebt).
  */
 function debtAfter(direction: Direction, balance: string, amount: string): string | undefined {
-  const after = (Number(balance) - Number(amount)).toFixed(2)
+  const after = subtractAmounts(balance, amount)
   return direction === 'remove' && isDebt(after) ? `موجودی پس از کاهش: ${formatBalance(after)}` : undefined
 }
 
@@ -67,6 +68,18 @@ export function WalletPanel({ user, onChanged, invalidates, onCancel, adjustable
   const read = useQuery({ queryKey: queryKeys.userWallet(user.id), queryFn: () => api.get<UserWalletResponse>(`/users/${user.id}/wallet`) })
   const transactions = read.data?.transactions ?? []
   const balance = read.data?.user.balance ?? user.balance
+
+  // A debit is made at the balance on screen alone, which its warning of a debt was worked out from: another by now is
+  // refused (409), the form says so, and the wallet is read again.
+  const adjust = async (direction: Direction, amount: string, description: string, key: string) => {
+    const body = direction === 'add' ? { type: 'credit' as const, amount, description } : { type: 'debit' as const, amount, description, expected_balance: balance }
+    try {
+      return await api.post(`/users/${user.id}/wallet`, body, { idempotencyKey: key })
+    } catch (error) {
+      if (error instanceof ApiError && error.field('expected_balance') !== undefined) void read.refetch()
+      throw error
+    }
+  }
 
   return (
     <div className="grid gap-5">
@@ -91,7 +104,7 @@ export function WalletPanel({ user, onChanged, invalidates, onCancel, adjustable
           noteHint="مشتری این متن را در تاریخچه کیف پولش می‌بیند."
           notePlaceholders={{ add: 'مثلا: هدیه، جبران قطعی', remove: 'مثلا: اصلاح اشتباه' }}
           submitLabels={{ add: 'افزایش موجودی', remove: 'کاهش موجودی' }}
-          send={(direction, amount, description, key) => api.post(`/users/${user.id}/wallet`, { type: direction === 'add' ? 'credit' : 'debit', amount, description }, { idempotencyKey: key })}
+          send={(direction, amount, description, key) => adjust(direction, amount, description, key)}
           invalidates={invalidates}
           onDone={(result, direction) => {
             queryClient.setQueryData<UserWalletResponse>(queryKeys.userWallet(user.id), { user: result.user, transactions: result.transactions })
@@ -108,7 +121,7 @@ export function WalletPanel({ user, onChanged, invalidates, onCancel, adjustable
           list={{ rows: transactions, isPending: read.isPending, isFetching: read.isFetching, error: read.error, refetch: () => void read.refetch() }}
           noun="تراکنش‌ها"
           skeletonRows={3}
-          empty={<EmptyState compact framed icon={Receipt} title="هنوز تراکنشی ندارد" description="شارژها، خریدها و تغییرهای دستی این‌جا ثبت می‌شوند." />}
+          empty={<EmptyState compact framed icon={Receipt} title="هنوز تراکنشی ندارد" description="شارژها، خریدها و تغییرهای دستی اینجا ثبت می‌شوند." />}
         >
           <LedgerList
             entries={transactions.map((row) => ({

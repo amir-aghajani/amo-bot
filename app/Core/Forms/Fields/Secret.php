@@ -42,9 +42,9 @@ final class Secret extends Field
         private readonly ?\Closure $hint = null,
         /** The refusal when none would be kept; null: it may be left without one */
         private readonly ?string $missing = null,
-        public readonly array $boundTo = [],
+        private readonly array $boundTo = [],
         /** The refusal of a blank one while a field it belongs with moved: type it again, or clear it */
-        public readonly string $moved = '',
+        private readonly string $moved = '',
         ?FieldSpec $spec = null,
     ) {
         if ($boundTo !== [] && $moved === '') {
@@ -121,6 +121,11 @@ final class Secret extends Field
         return mb_strlen($secret) >= self::HINTED_FROM ? '••••••' . mb_substr($secret, -self::HINTED) : self::KEPT;
     }
 
+    public function boundTo(): array
+    {
+        return array_keys($this->boundTo);
+    }
+
     /** `moved`'s words when the input keeps the stored secret (blank, not cleared) while a field it is bound to changed. */
     public function leftBehind(array $input, array $values, array $before): ?string
     {
@@ -145,7 +150,6 @@ final class Secret extends Field
     {
         $described = parent::describe();
         $described['secret'] = true;
-        $described['bound_to'] = array_keys($this->boundTo);
         $described['moved'] = $this->boundTo === [] ? null : $this->moved;
         $described['default'] = null;
 

@@ -51,7 +51,6 @@ final class TestSettingsScreen extends SettingsScreen
         return 'هر مشتری چند اکانت تست می‌گیرد و اکانت‌های تمام‌شده کی پاک می‌شوند. حجم و مدت هر اکانت تست را هر سرور خودش دارد. مدیرهای ربات سهمیه ندارند و هر چند بار که بخواهند اکانت تست می‌گیرند.';
     }
 
-    /** Field places are its buttons' data (`e:<n>`): a new field goes last. */
     protected function fields(): array
     {
         return [

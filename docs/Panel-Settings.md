@@ -4,17 +4,28 @@
 
 «تنظیمات» at the foot of the sidebar › «تنظیمات پنل», the owner's: the installation's own settings — what `config.php`
 keeps ([Configuration](Configuration.md)) —, your login, the backups, the import from another bot, the scheduled tasks'
-times and AmoBot's own update. Each section is a page of its own, and each card on it is saved on its own («زمان‌بندی کارها» saves its page
-whole). An agent's «تنظیمات پنل» has two sections alone: «ظاهر», and «پشتیبان‌گیری» for their own shop's backups.
+times and AmoBot's own update. Each section is a page of its own, and each card on it is saved on its own («زمان‌بندی
+کارها» saves its page whole). An agent's «تنظیمات پنل» has two sections alone: «ظاهر», and «پشتیبان‌گیری» for their own
+shop's backups.
 
 **A secret** — a token, a password, a key — is never shown back: its field shows a hint of it (a token's last four
-characters — the bot's token with its bot's id —, or dots alone for a password or a secret shorter than 12) and says «خالی بماند، همان مقدار ذخیره‌شده می‌ماند.». Left blank, it stays. Once saved, the field is blank again and shows the new hint. «پاک کردن
-مقدار ذخیره‌شده» clears one that may be empty; a required one has no such button: type the new one. A secret kept for
-an address must be typed again when the address moves, so it is never sent somewhere new.
+characters, or dots alone for a password or a short secret) and says «خالی بماند، همان مقدار ذخیره‌شده می‌ماند.»: left
+blank, it stays. «پاک کردن مقدار ذخیره‌شده» clears one that may be empty; a required one has no such button: type the new
+one. A secret kept for an address must be typed again when the address moves, so it is never sent somewhere new.
 
 **A text setting** of one line — here, as in the bot's, the website's and the mini app's settings and a server's or a
 payment method's fields — refuses control characters and line breaks; one of a few lines allows only line breaks and
 tabs.
+
+**A setting changed elsewhere meanwhile** — in the bot's «🧰 تنظیمات پنل», in another tab — is never saved over unsaid. A
+card you have not touched shows the new value within seconds. On one you are editing, a note says how many settings
+changed, with three buttons ([The panels](Panels.md#live-and-safe-to-leave)):
+
+- «دیدن مقدار تازه» shows the new values in the card's own fields, and «دیدن مقدار خودم» brings yours back;
+- «نگه داشتن مقدار تازه» keeps the other change and drops yours;
+- «ذخیره مقدار خودم» saves yours over it.
+
+A line of `config.php` you edit by hand is seen when the page is next read, or when you save.
 
 **While the web server may not write `config.php`**, the page says so in red and saves nothing: give the file (and the
 app's folder) write permission in the host's File Manager — or edit the file by hand meanwhile.
@@ -184,7 +195,7 @@ Another Telegram bot's customers, their wallets and services, its plans, codes, 
 its payment methods, settings, guides and tickets — brought into the main shop, with nothing changed on the VPN panels
 or in the other bot:
 
-- **«انتقال تازه»** — the bot (today Faoxima or MirzaBot), then where its data is read from: «فایل پشتیبان» (its backup, or an export
+- **«انتقال تازه»** — the bot (Faoxima or MirzaBot), then where its data is read from: «فایل پشتیبان» (its backup, or an export
   of its database — the largest file the host takes said under it) or «اتصال به دیتابیس». For the import you keep, stop
   the other bot before its backup, as both tabs say: what changes there after it does not come.
 - **The reading**, then **the review** — what it found, where each of its panels' services go, the switches of what to
@@ -201,16 +212,16 @@ Everything about it: [Importing from another bot](Importing.md).
 them decide by: when an unpaid order is dropped, how the online gateways are asked about a payment, and how long the
 website's notices, the tickets' pictures and the report group's messages are kept. One for the whole installation,
 every shop's work with it. Each task shows what it does, whether it runs in each shop, and when it last ran and is next
-due. The page is saved as one form: every value checked, and all kept or none; one left at its default follows the
-default of a later version. A start is a time of day on the shop's clock, any hour and minute picked on a clock (`HH:MM`
-in the API, which takes Persian digits, a bare hour or «،» for the colon too, any space left out), and goes by that clock at a daylight-saving change: a time the clock
-skips in spring runs once, at the first minute after it, and in the hour a fall-back repeats a task every hour or more
-often keeps running, while a daily one runs once. «مهلت سفارش پرداخت‌نشده» is in minutes — 2880 (two days) by
-default, 10 to 43200 —, and its hint says what decides the real moment: the order goes the next time «کنار گذاشتن
-سفارش‌های رهاشده» runs (every 10 minutes by default), so up to that much later; one whose money is with support never,
-and one whose online page is open or still asked about after it closed («پرسیدن پس از بسته شدن صفحه») not until the
-asking is over. Every task, its default and its
-bounds: [the task schedule](Running-In-Production.md#the-task-schedule).
+due.
+
+- **The page is saved as one form**: every value checked, and all kept or none. One left at its default follows the default
+  of a later version.
+- **«ساعت شروع»** is a time of day on the shop's clock, any hour and minute picked on a clock.
+- **«مهلت سفارش پرداخت‌نشده»** is in minutes: 2880 (two days) by default, 10 to 43200. The order goes the next time «کنار
+  گذاشتن سفارش‌های رهاشده» runs, up to 10 minutes later by default. One whose money may be with support, or at its gateway,
+  does not ([what runs by itself](Orders-And-Payments.md#unpaid-orders-expire)).
+
+Every task, its default and its bounds: [the task schedule](Running-In-Production.md#the-task-schedule).
 
 ## Advanced
 

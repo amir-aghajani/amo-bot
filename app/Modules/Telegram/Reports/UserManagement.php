@@ -7,7 +7,6 @@ namespace App\Modules\Telegram\Reports;
 use App\Core\Exceptions\DomainRuleException;
 use App\Modules\Auth\Actor;
 use App\Modules\Bots\Models\Bot;
-use App\Modules\Bots\Services\Bots;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Sections\Core\BotAdminsScreen;
@@ -34,6 +33,8 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\CustomerGroups;
 use App\Modules\Users\Services\UserActions;
 use App\Support\Persian;
+use App\Support\Text;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
  * A customer's card in the report group, for its bot admins to manage them right there — its front: «⚙️ مدیریت کاربر»
@@ -41,16 +42,10 @@ use App\Support\Persian;
  * and `/manage <who>` anywhere in the group — a Telegram id, an @username or the customer's number in the shop («#12»)
  * — answers with one. The button stays when the report's other buttons go (GroupButtons, kept()).
  *
- * The front says who they are: their phone, since when and when last seen, their wallet, services and paid orders,
- * their own discount, role, standing, groups and referrer. Its buttons open the card's sections, each rewriting the
- * card in place with «⬅️ بازگشت» back here — «🛍 سرویس‌ها» (CustomerServices), «👛 کیف پول» (CustomerWallet), «➕ سرویس
- * دستی» (CustomerOrder), «🏷 تخفیف» (CustomerDiscount), «🧾 سوابق» (CustomerHistory), «🔐 ورود به سایت»
- * (CustomerAccount), «💳 روش‌های پرداخت» (CustomerPaymentMethods; for those holding the payments grant) —, «✉️ ارسال
- * پیام» asks for a message support sends them (CustomerMessage; on every card but the admin's own), «💬 باز کردن پیوی»
- * opens their private chat in the admin's Telegram (privateChat()), and the rest is done here: «👥 گروه‌ها» (a switch
- * per group, naming the state it asks for: pressed twice, or by two admins at once, it stands), «📱 معاف از شماره» /
- * «📱 لغو معافیت شماره» (the phone rule's excuse, naming the state it asks for too; no admin's card has it), «🎖 مدیر
- * ربات شود» / «🎖 برداشتن نقش مدیر» and «⛔️ مسدود شود» / «✅ رفع مسدودی» (each asked again first), «🔄 تازه‌سازی».
+ * The front says who they are. Its buttons open the card's sections (Reports\Customers), each rewriting the card in
+ * place with «⬅️ بازگشت» back here; the groups, the phone rule's excuse, the role and the ban are done here — a switch
+ * names the state it asks for, so pressed twice, or by two admins at once, it stands; the role and the ban are asked
+ * again first.
  *
  * What every section shares — the checks, the look, the questions — is CustomerCards'. Decisions go through UserActions
  * under the presser's name (Actor::groupAdmin()), by its rules for the report group: never the admin's own account, an
@@ -92,8 +87,9 @@ final class UserManagement implements GroupHandler
      */
     private const GROUPS_ROOM = 300;
 
-    private const USAGE = "برای مدیریت یک کاربر بنویسید /manage و بعد شناسه تلگرام، نام کاربری یا شماره او در فروشگاه.\nمثلا: /manage 123456789 یا /manage @ali یا /manage #12";
-    private const NOT_FOUND = 'کاربری با «%s» در این فروشگاه پیدا نشد.';
+    private const USAGE = "برای مدیریت یک کاربر بنویسید \u{200E}/manage و بعد شناسه تلگرام، نام کاربری یا شماره او در فروشگاه.\nمثلا: \u{200E}/manage 123456789 یا \u{200E}/manage @ali یا \u{200E}/manage #12";
+    /** Who was asked for, in an isolate: bare after «, an @username would read «ali@». */
+    private const NOT_FOUND = "کاربری با «\u{2068}%s\u{2069}» در این فروشگاه پیدا نشد.";
     private const NO_GROUPS = 'هنوز گروهی ساخته نشده است؛ در پنل، صفحه «کاربران»، بخش «گروه‌ها» یکی بسازید.';
     private const GROUP_GONE = 'این گروه دیگر وجود ندارد.';
 
@@ -106,8 +102,8 @@ final class UserManagement implements GroupHandler
     private const PHONE_EXCUSED = '📱 دیگر برای شماره موبایل نگه داشته نمی‌شود.';
     private const PHONE_HELD = '📱 مثل بقیه برای شماره موبایل نگه داشته می‌شود.';
 
-    /** A name the words show. */
-    private const NAME_MAX = 64;
+    /** The most of what `/manage` was asked for that «پیدا نشد» shows. */
+    private const ASKED_MAX = 64;
 
     public function __construct(
         private readonly GroupButtons $groupButtons,
@@ -115,7 +111,6 @@ final class UserManagement implements GroupHandler
         private readonly ReportGroupState $state,
         private readonly UserActions $actions,
         private readonly CustomerGroups $groups,
-        private readonly Bots $bots,
     ) {}
 
     /**
@@ -168,7 +163,7 @@ final class UserManagement implements GroupHandler
     /** @param array<string, mixed> $button */
     private static function isNew(array $button): bool
     {
-        return is_string($button['callback_data'] ?? null) && preg_match('/^um:n:\d{1,18}$/', $button['callback_data']) === 1;
+        return is_string($button['callback_data'] ?? null) && preg_match('/^um:n:\d{1,18}$/D', $button['callback_data']) === 1;
     }
 
     public function handle(Update $update): void
@@ -187,7 +182,7 @@ final class UserManagement implements GroupHandler
     public function card(User $user, User $admin): string
     {
         $paid = Order::query()->where('user_id', $user->id)->whereIn('status', Order::KEPT)->count();
-        $standing = ($user->isBanned() ? '⛔️ مسدود' : 'فعال') . ($user->bot_blocked ? ' · ربات را بلاک کرده' : '');
+        $standing = ($user->isBanned() ? '⛔️ ' : '') . $user->status->label() . ($user->bot_blocked ? ' · ربات را بلاک کرده' : '');
         $lines = [
             CustomerCards::header($user),
             '📱 موبایل: ' . ($user->phone === null ? 'ثبت نشده' : "\u{200E}" . htmlspecialchars($user->phone)) . ($user->phone_exempt ? ' · بدون نیاز به شماره' : ''),
@@ -199,7 +194,7 @@ final class UserManagement implements GroupHandler
                 Persian::number(Subscription::query()->where('user_id', $user->id)->count()),
                 Persian::number($paid),
             ),
-            '🏷 تخفیف اختصاصی: ' . ($user->discount_percent > 0 ? Persian::digits($user->discount_percent) . '٪' : 'ندارد'),
+            '🏷 تخفیف اختصاصی: ' . ($user->discount_percent > 0 ? Persian::percent($user->discount_percent) : 'ندارد'),
             '🎖 نقش: ' . ($user->isAdmin() ? 'مدیر ربات' : 'مشتری') . ($user->isAgent() ? ' · نماینده' : ''),
             '🚦 وضعیت: ' . $standing,
             '👥 گروه‌ها: ' . self::groups($user),
@@ -227,11 +222,10 @@ final class UserManagement implements GroupHandler
         // «✉️ ارسال پیام» on every card but the admin's own: a message changes nothing of the account (CustomerMessage).
         $message = $user->id === $admin->id ? [] : [CustomerMessage::button($id)];
         $chat = self::privateChat($user, $admin);
-        // «💳 روش‌های پرداخت» for those holding the payments grant; on a locked card it reads, as the other sections there.
-        $payments = CustomerPaymentMethods::opens($admin) ? [$open('💳 روش‌های پرداخت', CustomerPaymentMethods::PREFIX)] : [];
+        $payments = $open('💳 روش‌های پرداخت', CustomerPaymentMethods::PREFIX);
         if ($this->cards->lockOf($user, $admin) !== null) {
             return InlineKeyboard::make()
-                ->grid([$open('🛍 سرویس‌ها', CustomerServices::PREFIX), $open('👛 کیف پول', CustomerWallet::PREFIX), $open('🧾 سوابق', CustomerHistory::PREFIX), $open('🔐 ورود به سایت', CustomerAccount::PREFIX), ...$payments], 2)
+                ->grid([$open('🛍 سرویس‌ها', CustomerServices::PREFIX), $open('👛 کیف پول', CustomerWallet::PREFIX), $open('🧾 سوابق', CustomerHistory::PREFIX), $open('🔐 ورود به سایت', CustomerAccount::PREFIX), $payments], 2)
                 ->row(...$chat, ...$message)
                 ->row($refresh)
                 ->build()['inline_keyboard'];
@@ -262,7 +256,7 @@ final class UserManagement implements GroupHandler
                 $open('🧾 سوابق', CustomerHistory::PREFIX),
                 $role,
                 $open('🔐 ورود به سایت', CustomerAccount::PREFIX),
-                ...$payments,
+                $payments,
             ], 2)
             ->row(...$chat, ...$message)
             ->row(...$phone)
@@ -294,7 +288,7 @@ final class UserManagement implements GroupHandler
     {
         $message = $update->message();
         $chatId = (int) $update->chatId();
-        if ($message === null || !$this->addressedToUs($update) || $chatId !== $this->state->chatId()) {
+        if ($message === null || !$this->groupButtons->addressed($update) || $chatId !== $this->state->chatId()) {
             return;
         }
         $admin = $this->groupButtons->writer($chatId, $message, GroupButtons::onlyAdmins(CustomerCards::MAY));
@@ -310,7 +304,7 @@ final class UserManagement implements GroupHandler
         }
         $user = self::find($who);
         if ($user === null) {
-            $this->groupButtons->sayUnder($chatId, $message, sprintf(self::NOT_FOUND, mb_substr($who, 0, self::NAME_MAX)));
+            $this->groupButtons->sayUnder($chatId, $message, sprintf(self::NOT_FOUND, mb_substr($who, 0, self::ASKED_MAX)));
 
             return;
         }
@@ -360,6 +354,9 @@ final class UserManagement implements GroupHandler
             // A press the card did not offer (a forged one, or a card older than the account): refused as UserActions
             // refuses it, the card as the account now stands.
             $this->show($press, CustomerCards::words($e), alert: true);
+        } catch (ModelNotFoundException) {
+            // Merged into another account since the press was read.
+            $this->groupButtons->dismiss($update, CustomerCards::GONE);
         }
     }
 
@@ -400,7 +397,7 @@ final class UserManagement implements GroupHandler
         [$question, $style] = match ($value) {
             UserRole::Admin->value => ['❓ <b>مدیر ربات شود؟</b> ' . self::handsOver((int) $press->user->bot_id === Bot::MAIN), 'danger'],
             UserRole::Customer->value => ['❓ <b>نقش مدیر از او برداشته شود؟</b>', 'danger'],
-            UserStatus::Banned->value => ['❓ <b>مسدود شود؟</b> ربات و وب‌سایت دیگر جوابش را نمی‌دهند.', 'danger'],
+            UserStatus::Banned->value => ['❓ <b>مسدود شود؟</b> ربات به هر پیامش فقط می‌گوید حسابش مسدود شده و کاری برایش انجام نمی‌دهد؛ به وب‌سایت هم نمی‌تواند وارد شود. سرویس‌های فعلی‌اش دست نمی‌خورد.', 'danger'],
             default => ['❓ <b>مسدودی‌اش برداشته شود؟</b>', 'success'],
         };
         $user = $press->user;
@@ -453,7 +450,7 @@ final class UserManagement implements GroupHandler
         $in = $user->groups()->get()->modelKeys();
         $switches = $groups->map(static fn(CustomerGroup $group): array => CustomerCards::button(
             // A button's label is plain text: the name as it is.
-            (in_array($group->id, $in, true) ? '✅ ' : '▫️ ') . mb_substr(trim($group->name), 0, self::NAME_MAX) . ($group->agent_pricing ? ' · همکار' : ''),
+            (in_array($group->id, $in, true) ? '✅ ' : '▫️ ') . CustomerCards::label($group->name) . ($group->agent_pricing ? ' · همکار' : ''),
             CustomerCards::data(self::PREFIX, self::GROUP_SWITCH, $user->id, $group->id, in_array($group->id, $in, true) ? 0 : 1),
         ))->values()->all();
         $rows = InlineKeyboard::make()->grid($switches, 2)->row(CustomerCards::back($user->id))->build()['inline_keyboard'];
@@ -477,7 +474,7 @@ final class UserManagement implements GroupHandler
         }
 
         $this->actions->switchGroup($press->user, Actor::groupAdmin($press->admin), $group->id, $in);
-        $this->showGroups($press, sprintf($in ? self::JOINED : self::LEFT, mb_substr($group->name, 0, self::NAME_MAX)));
+        $this->showGroups($press, sprintf($in ? self::JOINED : self::LEFT, CustomerCards::label($group->name)));
     }
 
     /** The front's groups, in the admin's order: as many as fit GROUPS_ROOM, then «و ۱۲ گروه دیگر»; «ندارد» for none. */
@@ -492,7 +489,7 @@ final class UserManagement implements GroupHandler
         $room = self::GROUPS_ROOM - TelegramHtml::visibleLength($more($groups->count()));
         $names = [];
         foreach ($groups as $group) {
-            $name = self::name($group->name);
+            $name = CustomerCards::name($group->name);
             $room -= TelegramHtml::visibleLength($name) + ($names === [] ? 0 : 2);
             if ($room < 0) {
                 break;
@@ -506,35 +503,22 @@ final class UserManagement implements GroupHandler
 
     /**
      * The shop's customer `$who` names: «#12» their number in the shop, digits their Telegram id (else their number), a
-     * username with or without its «@» — whatever digits it was typed in.
+     * username with or without its «@» — whatever digits it was typed in, and copied from a report with the direction mark
+     * before it.
      */
     private static function find(string $who): ?User
     {
-        $who = Persian::latinDigits($who);
-        if (preg_match('/^#(\d{1,18})$/', $who, $match) === 1) {
+        $who = Persian::latinDigits(Text::undirected($who));
+        if (preg_match('/^#(\d{1,18})$/D', $who, $match) === 1) {
             return User::query()->find((int) $match[1]);
         }
-        if (preg_match('/^\d{1,18}$/', $who) === 1) {
+        if (preg_match('/^\d{1,18}$/D', $who) === 1) {
             return User::query()->where('telegram_id', (int) $who)->first() ?? User::query()->find((int) $who);
         }
-        if (preg_match('/^@?([A-Za-z0-9_]{3,32})$/', $who, $match) === 1) {
+        if (preg_match('/^@?([A-Za-z0-9_]{3,32})$/D', $who, $match) === 1) {
             return User::query()->whereRaw('LOWER(username) = ?', [strtolower($match[1])])->first();
         }
 
         return null;
-    }
-
-    /** `/manage` with no "@bot", or "@" this bot: in a group with several bots, another's command is not ours. */
-    private function addressedToUs(Update $update): bool
-    {
-        $to = $update->commandTarget();
-        $bot = $this->bots->username();
-
-        return $to === null || $bot === '' || strcasecmp($to, $bot) === 0;
-    }
-
-    private static function name(string $name): string
-    {
-        return htmlspecialchars(mb_substr(trim($name), 0, self::NAME_MAX));
     }
 }

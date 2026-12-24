@@ -158,6 +158,7 @@ final class HiddifyContractTest extends TestCase
             $call($this->provider($answers, $prefix));
         } catch (ProviderException $e) {
             // A minted UUID's read after a write gets the fake's "none": what counts here is what was sent.
+            self::assertContains(end($expected), ['GET ' . self::PATH . '/api/v2/admin/user/*'], 'no other call may fail');
             self::assertTrue($e->mayHaveBeenDone(), $e->getMessage());
         }
 
@@ -231,13 +232,13 @@ final class HiddifyContractTest extends TestCase
     private static function typed(mixed $value, string $type): bool
     {
         return match ($type) {
-            'uuid' => is_string($value) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $value) === 1,
+            'uuid' => is_string($value) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/', $value) === 1,
             'string' => is_string($value),
             'number' => is_int($value) || is_float($value),
             'integer' => is_int($value),
             'boolean' => is_bool($value),
             'mode' => in_array($value, self::MODES, true),
-            'date|null' => $value === null || (is_string($value) && \DateTimeImmutable::createFromFormat('!Y-m-d', $value) !== false && preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1),
+            'date|null' => $value === null || (is_string($value) && \DateTimeImmutable::createFromFormat('!Y-m-d', $value) !== false && preg_match('/^\d{4}-\d{2}-\d{2}\z/', $value) === 1),
             default => false,
         };
     }
@@ -246,6 +247,7 @@ final class HiddifyContractTest extends TestCase
     private function provider(array $answers, ?string $prefix): ProviderInterface
     {
         $this->panel = new FakePanel();
+        $this->panel->obliging = true;
         $this->panel->raw(...$answers);
         $connection = new PanelConnection(self::BASE, subscriptionUrl: $prefix);
 

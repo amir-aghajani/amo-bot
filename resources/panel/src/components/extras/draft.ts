@@ -1,14 +1,18 @@
 import type { PricedRowDraft } from '@/components/priced-rows-editor'
-import type { BotSettingsData, ExtraOption, ExtraOptionInput, ExtraPrices, ExtraPricesRequest } from '@/lib/api-types'
-import { amountDraft, tomanOf, wholeNumberOf } from '@/lib/format'
-import { asAmount, asWhole } from '@/lib/use-form'
+import type { BotSettingsData, CurrencyCode, ExtraOption, ExtraOptionInput, ExtraPrices, ExtraPricesRequest } from '@/lib/api-types'
+import { amountDraftIn, amountIn, amountReadIn, formatForeign, timesIn, TOMAN, TOMAN_UNIT, type CurrencyUnit } from '@/lib/currencies'
+import { isolate } from '@/lib/direction'
+import { formatMoney, wholeNumberOf } from '@/lib/format'
+import { asWhole } from '@/lib/use-form'
 
 /*
  * A price list of «حجم، زمان و کاربر اضافه» — the shop's (the bot settings' `extra_…`) or a plan's own (`extras.…`) — as a form
  * holds it: for each kind the price of a unit, the amounts offered as buttons (each at a price of its own, or the unit
  * price), and the least and the most a customer may type. What the server keeps of it, what it sends and what the bot
  * then offers are read here, by the server's own rules (Subscriptions\Forms\UnitPrice and ExtraOptions, DTO\ExtraOffer).
- * A device's prices are for 30 days; the bot charges each service its share for the days it has left.
+ * A device's prices are for 30 days; the bot charges each service its share for the days it has left. Its prices are
+ * written in its list's currency (the shop's `extras_currency`, a plan's `price_currency`): Toman, or a currency whose
+ * prices the bot sells at its pricing rate now — each price, a unit's too, to whole Toman (SellingCurrencies::wholeToman()).
  */
 
 /** The three extras a service may buy: traffic by the GB, time by the day, devices (its IP limit) by the device. */
@@ -71,46 +75,69 @@ export const NO_EXTRA_PRICES: ExtraPricesDraft = {
   devices_max: '5',
 }
 
-/** A price as its field starts from it: whole Toman in Latin digits ("3000.00" → "3000"); none is blank. */
-const priceDraft = (toman: string | null): string => (toman === null ? '' : amountDraft(toman))
+/** The amounts offered as rows of the form, each numbered for the draft's own use, their prices as kept in `currency`. */
+const optionDrafts = (options: ExtraOption[], currency: CurrencyCode): ExtraOptionDraft[] =>
+  options.map((option, id) => ({ id, quantity: String(option.quantity), price: amountDraftIn(option.price, currency) }))
 
-/** The amounts offered as rows of the form, each numbered for the draft's own use. */
-const optionDrafts = (options: ExtraOption[]): ExtraOptionDraft[] => options.map((option, id) => ({ id, quantity: String(option.quantity), price: priceDraft(option.price) }))
-
-/** A price list as the server keeps it, as its form starts from it: whole Toman in Latin digits, a row an amount. */
-export function extraPricesDraft(prices: ExtraPrices): ExtraPricesDraft {
+/**
+ * A price list as the server keeps it, as its form starts from it: a row an amount, each price as kept in the list's
+ * `currency` — Toman whole in Latin digits ("3000.00" → "3000"), another currency never rounded ("0.25").
+ */
+export function extraPricesDraft(prices: ExtraPrices, currency: CurrencyCode = TOMAN): ExtraPricesDraft {
   return {
-    traffic_price: priceDraft(prices.traffic_price),
-    traffic_options: optionDrafts(prices.traffic_options),
+    traffic_price: amountDraftIn(prices.traffic_price, currency),
+    traffic_options: optionDrafts(prices.traffic_options, currency),
     traffic_min: String(prices.traffic_min),
     traffic_max: String(prices.traffic_max),
-    time_price: priceDraft(prices.time_price),
-    time_options: optionDrafts(prices.time_options),
+    time_price: amountDraftIn(prices.time_price, currency),
+    time_options: optionDrafts(prices.time_options, currency),
     time_min: String(prices.time_min),
     time_max: String(prices.time_max),
-    devices_price: priceDraft(prices.devices_price),
-    devices_options: optionDrafts(prices.devices_options),
+    devices_price: amountDraftIn(prices.devices_price, currency),
+    devices_options: optionDrafts(prices.devices_options, currency),
     devices_min: String(prices.devices_min),
     devices_max: String(prices.devices_max),
   }
 }
 
-/** The shop's price list as the bot settings keep it (`extra_…`), as its form starts from it. */
+/** The shop's price list as the bot settings keep it (`extra_…`, in `extras_currency`), as its form starts from it. */
 export function shopExtraPricesDraft(settings: BotSettingsData): ExtraPricesDraft {
-  return extraPricesDraft({
-    traffic_price: settings.extra_traffic_price,
-    traffic_options: settings.extra_traffic_options,
-    traffic_min: settings.extra_traffic_min,
-    traffic_max: settings.extra_traffic_max,
-    time_price: settings.extra_time_price,
-    time_options: settings.extra_time_options,
-    time_min: settings.extra_time_min,
-    time_max: settings.extra_time_max,
-    devices_price: settings.extra_devices_price,
-    devices_options: settings.extra_devices_options,
-    devices_min: settings.extra_devices_min,
-    devices_max: settings.extra_devices_max,
-  })
+  return extraPricesDraft(
+    {
+      traffic_price: settings.extra_traffic_price,
+      traffic_options: settings.extra_traffic_options,
+      traffic_min: settings.extra_traffic_min,
+      traffic_max: settings.extra_traffic_max,
+      time_price: settings.extra_time_price,
+      time_options: settings.extra_time_options,
+      time_min: settings.extra_time_min,
+      time_max: settings.extra_time_max,
+      devices_price: settings.extra_devices_price,
+      devices_options: settings.extra_devices_options,
+      devices_min: settings.extra_devices_min,
+      devices_max: settings.extra_devices_max,
+    },
+    settings.extras_currency,
+  )
+}
+
+/** The amounts offered with their own prices blank. */
+const blank = (rows: ExtraOptionDraft[]): ExtraOptionDraft[] => rows.map((row) => ({ ...row, price: '' }))
+
+/**
+ * The list with every price blank — the unit prices and the amounts' own —, its amounts and bounds kept: a list whose
+ * currency changed is priced again in the new one (the server refuses a price sent as it was kept in the old one).
+ */
+export function withoutPrices(draft: ExtraPricesDraft): ExtraPricesDraft {
+  return {
+    ...draft,
+    traffic_price: '',
+    traffic_options: blank(draft.traffic_options),
+    time_price: '',
+    time_options: blank(draft.time_options),
+    devices_price: '',
+    devices_options: blank(draft.devices_options),
+  }
 }
 
 /** A price list that sells nothing (NO_EXTRA_PRICES) within the typed bounds of `prices`: a plan's own list started from the shop's. */
@@ -149,64 +176,89 @@ function byQuantity(a: { quantity: number | string }, b: { quantity: number | st
   return typeof b.quantity === 'number' ? 1 : 0
 }
 
-/** The amounts offered as the server keeps them: the rows that say something, read, the smallest first. */
-function optionsRead(rows: ExtraOptionDraft[]) {
-  const read = said(rows).map((option) => ({ quantity: asWhole(option.quantity), price: asAmount(option.price) }))
+/** The amounts offered as the server keeps them: the rows that say something, read in `currency`, the smallest first. */
+function optionsRead(rows: ExtraOptionDraft[], currency: CurrencyUnit) {
+  const read = said(rows).map((option) => ({ quantity: asWhole(option.quantity), price: amountReadIn(option.price, currency) }))
   read.sort(byQuantity)
   return read
 }
 
 /**
  * A price list as the server keeps it, for useForm's `reads`: empty rows dropped, the rest smallest first, numbers by
- * their digits — so a blank row, the rows' order or how a number is written is no change.
+ * their digits and prices at the `currency`'s scale — so a blank row, the rows' order or how a number is written is no
+ * change.
  */
-export function extraPricesRead(draft: ExtraPricesDraft) {
+export function extraPricesRead(draft: ExtraPricesDraft, currency: CurrencyUnit = TOMAN_UNIT) {
   return {
-    traffic_price: asAmount(draft.traffic_price),
-    traffic_options: optionsRead(draft.traffic_options),
+    traffic_price: amountReadIn(draft.traffic_price, currency),
+    traffic_options: optionsRead(draft.traffic_options, currency),
     traffic_min: asWhole(draft.traffic_min),
     traffic_max: asWhole(draft.traffic_max),
-    time_price: asAmount(draft.time_price),
-    time_options: optionsRead(draft.time_options),
+    time_price: amountReadIn(draft.time_price, currency),
+    time_options: optionsRead(draft.time_options, currency),
     time_min: asWhole(draft.time_min),
     time_max: asWhole(draft.time_max),
-    devices_price: asAmount(draft.devices_price),
-    devices_options: optionsRead(draft.devices_options),
+    devices_price: amountReadIn(draft.devices_price, currency),
+    devices_options: optionsRead(draft.devices_options, currency),
     devices_min: asWhole(draft.devices_min),
     devices_max: asWhole(draft.devices_max),
   }
 }
 
-/** What a price list sells of one kind, as the bot offers it (DTO\ExtraOffer). */
+/**
+ * How a list's prices are read and what they come to: its currency, and what a price in it comes to in whole Toman now
+ * (lib/currencies' tomanNow at step 1) — null while its rate is not usable.
+ */
+export interface ListPricing {
+  currency: CurrencyUnit
+  toman: (amount: string) => string | null
+  /** The currencies are not read yet (or could not be): nothing is said of the rate. */
+  unread?: boolean
+}
+
+/** A list in Toman: its prices are their own Toman. */
+export const TOMAN_PRICING: ListPricing = { currency: TOMAN_UNIT, toman: (amount) => amount }
+
+/** What a price list sells of one kind, as the bot offers it (DTO\ExtraOffer), its prices as the bot shows them. */
 export interface ExtraOfferPreview {
   /** The amounts offered as buttons, the smallest first: each with what it costs — null without a price (its own, or the unit's), which the server refuses to save. */
-  buttons: { quantity: number; price: number | null }[]
+  buttons: { quantity: number; price: string | null }[]
   /** Any amount from `min` to `max` may be typed, at `price` each — while a unit price prices it; null otherwise. */
-  typed: { min: number; max: number; price: number } | null
+  typed: { min: number; max: number; price: string } | null
+}
+
+/**
+ * What `amount` (a price as kept in the list's currency) `times` over costs, as the bot shows it: its whole Toman now
+ * times it — a unit's Toman times an amount, as the bot charges it —, or while the rate is not usable, in the currency.
+ */
+function shownPrice(amount: string, times: number, { currency, toman }: ListPricing): string {
+  const unit = toman(amount)
+  return unit === null ? isolate(formatForeign(timesIn(amount, times, currency), currency.code)) : formatMoney((BigInt(unit) * BigInt(times)).toString())
 }
 
 /**
  * What the typed price list sells of `kind`, by the server's rule: each amount offered at its own price or the unit
  * price times it, and with a unit price any amount between the bounds. Invalid amounts are dropped, repeats merged.
- * Devices as set, for 30 days: what each service pays is its share for the days it has left.
+ * Devices as set, for 30 days: what each service pays is its share for the days it has left. Prices are read in the
+ * list's currency and shown in Toman at its rate now (`pricing`).
  */
-export function extraOffer(draft: ExtraPricesDraft, kind: ExtraKind): ExtraOfferPreview {
+export function extraOffer(draft: ExtraPricesDraft, kind: ExtraKind, pricing: ListPricing = TOMAN_PRICING): ExtraOfferPreview {
   const prices = { unit: draft[`${kind}_price`], rows: draft[`${kind}_options`], min: draft[`${kind}_min`], max: draft[`${kind}_max`] }
-  const unit = positive(tomanOf(prices.unit))
-  const buttons = new Map<number, number | null>()
+  const unit = amountIn(prices.unit, pricing.currency)
+  const buttons = new Map<number, string | null>()
   for (const row of prices.rows) {
     const quantity = positive(wholeNumberOf(row.quantity))
     if (quantity === null || buttons.has(quantity)) continue
-    const own = row.price.trim() === '' ? null : positive(tomanOf(row.price))
+    const own = row.price.trim() === '' ? null : amountIn(row.price, pricing.currency)
     if (row.price.trim() !== '' && own === null) continue
-    buttons.set(quantity, own ?? (unit === null ? null : unit * quantity))
+    buttons.set(quantity, own !== null ? shownPrice(own, 1, pricing) : unit === null ? null : shownPrice(unit, quantity, pricing))
   }
   const offered = [...buttons].map(([quantity, price]) => ({ quantity, price }))
   offered.sort((a, b) => a.quantity - b.quantity)
-  const [min, max] = [wholeNumberOf(prices.min), wholeNumberOf(prices.max)]
+  const [min, max] = [positive(wholeNumberOf(prices.min)), positive(wholeNumberOf(prices.max))]
   return {
     buttons: offered,
-    typed: unit !== null && min !== null && max !== null && min <= max ? { min, max, price: unit } : null,
+    typed: unit !== null && min !== null && max !== null && min <= max ? { min, max, price: shownPrice(unit, 1, pricing) } : null,
   }
 }
 

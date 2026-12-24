@@ -15,4 +15,17 @@ enum TicketStatus: string
     case Answered = 'answered';
 
     case Closed = 'closed';
+
+    /**
+     * Its name on the panels and in the mini app (lib/statuses.ts is held to it), in the report group and in the bot's
+     * management. What the customer reads in the bot is the shop's own text (BotText::TicketStatusOpen and its kin).
+     */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Open => 'در انتظار پاسخ',
+            self::Answered => 'پاسخ‌داده‌شده',
+            self::Closed => 'بسته‌شده',
+        };
+    }
 }

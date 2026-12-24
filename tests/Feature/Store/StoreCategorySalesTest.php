@@ -92,9 +92,10 @@ final class StoreCategorySalesTest extends HttpTestCase
             'price' => '2000.00',
             'offer_price' => '1600.00',
             'discount' => self::SALE,
-            'options' => [['quantity' => 10, 'price' => '18000.00', 'offer_price' => '14400.00'], ['quantity' => 50, 'price' => '100000.00', 'offer_price' => '80000.00']],
+            'options' => [['quantity' => 10, 'price' => '18000.00', 'offer_price' => '14400.00', 'priced' => []], ['quantity' => 50, 'price' => '100000.00', 'offer_price' => '80000.00', 'priced' => []]],
             'custom' => ['min' => 1, 'max' => 100],
             'days' => null,
+            'offer_priced' => [],
         ], $this->extras($monthly)['traffic'], "20% off each: the service's plan is filed under the category");
         self::assertSame('14400.00', $this->service(Pricing::class)->extra($this->ali, $monthly->refresh(), ExtraKind::Traffic, '18000')->amount(), 'what its order charges');
         $time = $this->extras($monthly)['time'];

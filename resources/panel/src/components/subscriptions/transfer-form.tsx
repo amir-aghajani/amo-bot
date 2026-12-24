@@ -31,7 +31,7 @@ interface TransferFormProps {
  */
 export function TransferForm({ subscription, invalidates, onCancel, onTransferred, onStale }: TransferFormProps) {
   const id = useId()
-  const { values, patch, error, formError, busy, dirty, submit, handleSubmit } = useForm({ telegram_id: '' })
+  const { values, patch, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm({ telegram_id: '' })
   const typed = idOf(values.telegram_id)
   const lookup = useRecipient(subscription.id, typed)
   // Sent only once the server named the customer the id would hand it to.
@@ -59,7 +59,7 @@ export function TransferForm({ subscription, invalidates, onCancel, onTransferre
         <Input dir="ltr" inputMode="numeric" autoComplete="off" autoFocus value={values.telegram_id} onChange={(e) => patch({ telegram_id: e.target.value })} placeholder="123456789" />
       </Field>
       <Recipient typed={typed} {...lookup} />
-      <FormActions error={formError} onCancel={onCancel} submitLabel="انتقال به مشتری دیگر" busy={busy} held={!ready} icon={Forward} dirty={dirty} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel="انتقال به مشتری دیگر" busy={busy} held={!ready} icon={Forward} dirty={dirty} />
     </form>
   )
 }

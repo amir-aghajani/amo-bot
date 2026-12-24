@@ -9,12 +9,19 @@ import type {
   DiscountType,
   GiftCodeKind,
   GiftCodeStatus,
+  GiftKind,
+  GiftMode,
+  ImportPhase,
   ManualPayment,
+  OrderGiftStatus,
   OrderPricing,
   OrderStatus,
   OrderType,
   OwnOrderType,
+  PanelStatusInfo,
   PaymentStatus,
+  PlanBadge,
+  PrizeState,
   RefundBasis,
   RefundReason,
   RenewalMethod,
@@ -28,6 +35,7 @@ import type {
   TestAccountState,
   TicketChannel,
   TicketStatus,
+  TrafficLine,
   UserStatus,
   WheelPrizeKind,
 } from '@/lib/api-types'
@@ -35,7 +43,8 @@ import type {
 /*
  * The words and the colour family of every state the panels show — one vocabulary per domain, keyed by the API's own
  * values, so a state the API adds is a type error until it is worded here. A badge, a tab and a filter of one domain
- * use the same words.
+ * use the same words. A state's name is the server's: its enum's label(), which tests/Fixtures/labels.json holds and
+ * statuses.test.ts reads — changed on the server first, then here.
  */
 
 /** The status families of the design (index.css): neutral ink, blue for information, green, amber, red. */
@@ -64,7 +73,8 @@ export const ORDER_STUCK: Status = { label: 'نیازمند رسیدگی', tone:
 
 /**
  * What an order was for — a plan, then what is bought for a service (its renewal, extra traffic, time or devices), a
- * wallet's top-up, an agent's traffic —, in the order a list's «نوع» filter offers them.
+ * wallet's top-up, an agent's traffic, a customer's month of «پرداخت به ازای مصرف» —, in the order a list's «نوع»
+ * filter offers them.
  */
 export const ORDER_TYPE: Record<OrderType, string> = {
   purchase: 'خرید',
@@ -74,6 +84,7 @@ export const ORDER_TYPE: Record<OrderType, string> = {
   extra_devices: 'کاربر اضافه',
   wallet_topup: 'شارژ کیف پول',
   traffic: 'خرید حجم نمایندگی',
+  usage: 'پرداخت به ازای مصرف',
 }
 
 /**
@@ -97,7 +108,7 @@ export const MANUAL_PAYMENT: Record<ManualPayment, string> = {
 
 /** How a renewal adds its package to a service, as the bot and the website name each method (RenewalMethod::label()), in the bot's order. */
 export const RENEWAL_METHOD: Record<RenewalMethod, string> = {
-  extend: 'تمدید پلن فعلی',
+  extend: 'افزایش روز و حجم',
   reset_traffic: 'ریست حجم + افزایش روز',
   reset_time: 'ریست زمان + انتقال حجم',
 }
@@ -109,13 +120,21 @@ export const REFUND_BASIS: Record<RefundBasis, string> = {
   traffic: 'فقط حجم باقی‌مانده',
 }
 
+/** The label a plan's card may wear in the mini app and on the website, as the card says it (PlanBadge::label()). */
+export const PLAN_BADGE: Record<PlanBadge, string> = {
+  bestseller: 'پرفروش‌ترین',
+  recommended: 'پیشنهاد ما',
+  vip: 'VIP',
+}
+
 /** Why a delete gives nothing back (`SubscriptionRefundQuote.reason`), as the bot says it (RefundReason::label()). */
 export const REFUND_REASON: Record<RefundReason, string> = {
   nothing_paid: 'برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است',
   ended: 'سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)',
-  not_counted: 'قاعده فروشگاه چیزی از آنچه برای این سرویس پرداخت شده را حساب نمی‌کند',
+  not_counted: 'با قاعده بازگشت وجه فروشگاه، چیزی از پرداختی این سرویس حساب نمی‌شود',
   used_up: 'هر چه پرداخت شده مصرف شده و آنچه مانده هدیه بوده است',
-  unknown_usage: 'مصرف حجم این سرویس کامل ثبت نشده است و از حجم پرداختی چیزی باقی‌مانده حساب نمی‌شود',
+  unknown_usage: 'مصرف حجم این سرویس کامل ثبت نشده است و همه حجم خریداری‌شده مصرف‌شده به حساب می‌آید',
+  metered: 'سرویس «پرداخت به ازای مصرف» دوره‌ای ندارد که سهم باقی‌مانده‌اش حساب شود',
 }
 
 /**
@@ -128,23 +147,40 @@ export const isDelivered = (delivery: Delivery): delivery is 'told' | 'emailed' 
 export const EMAILED = 'با ایمیل فرستاده شد'
 
 /**
- * Why a message the bot wrote someone of its own accord did not reach them (the API's `delivery`, but the two that did),
- * told of whom it was for — and whether they have a Telegram account (`telegram`: without one, it was to go by email):
- * «مشتری ربات را مسدود کرده یا حسابش دیگر نیست».
+ * Why a message the bot wrote someone of its own accord did not reach them (the API's `delivery`, but the two that did and
+ * `unsure`, which may have: sentUnsure()), told of whom it was for — and whether they have a Telegram account
+ * (`telegram`: without one, it was to go by email): «مشتری ربات را مسدود کرده یا حسابش دیگر نیست».
  */
-export const NOT_DELIVERED: Record<Exclude<Delivery, 'told' | 'emailed'>, (who: string, telegram: boolean) => string> = {
+export const NOT_DELIVERED: Record<Exclude<Delivery, 'told' | 'emailed' | 'unsure'>, (who: string, telegram: boolean) => string> = {
   turned_away: (who) => `${who} ربات را مسدود کرده یا حسابش دیگر نیست`,
   unreachable: (_who, telegram) => (telegram ? 'تلگرام در دسترس نبود' : 'سرور ایمیل در دسترس نبود'),
   refused: () => 'تلگرام پیام را نپذیرفت',
   no_telegram: (who) => `این ${who} تلگرام ندارد، و ایمیلی هم برایش نرفت: ایمیلی ندارد، یا ارسال ایمیل راه نیفتاده است`,
 }
 
+/**
+ * A message Telegram took and never answered (`unsure`): `what` («پیام», «یادآوری») may have reached `who`, so they are
+ * asked before it is sent again — in the bot's words (Admin\Ui\Words::unsure()).
+ */
+export const sentUnsure = (what: string, who: string): string => `تلگرام جواب نداد و معلوم نیست ${what} رسیده باشد؛ پیش از فرستادن دوباره، از ${who} بپرسید.`
+
 /** Under a paid payment that went to the wallet (`to_wallet`): it came after its order had closed, and paid nothing of it. */
 export const TO_WALLET = 'به کیف پول مشتری رفت'
 
+/** Under a free renewal's payment that went to the wallet (`to_wallet` at 0): it was not delivered, and no money moved. */
+export const NOT_RENEWED_FREE = 'تمدید انجام نشد؛ مبلغی در کار نبود'
+
+/**
+ * What goes under a payment that went to the wallet (`to_wallet`): TO_WALLET — or, at 0, NOT_RENEWED_FREE: a free renewal
+ * another renewal of its service overtook before delivery is the only payment that lands without money.
+ */
+export function toWallet(payment: { amount: string }): string {
+  return Number(payment.amount) === 0 ? NOT_RENEWED_FREE : TO_WALLET
+}
+
 /**
  * Under an online payment held for support (`held`): its gateway took money on it that does not fit it, or kept money
- * on it unsettled for 48 hours, so it is never asked about again and, while it waits, its order is paid no other way —
+ * on it unsettled for 48 hours by default, so it is never asked about again and, while it waits, its order is paid no other way —
  * support settles it with the customer at the gateway.
  */
 export const HELD = 'نگه داشته شده برای پشتیبانی'
@@ -177,7 +213,7 @@ export const BANK_SMS_APPROVED = 'تایید با پیامک بانک'
  */
 export const DEPOSIT_STATUS: Record<DepositStatus, Status> = {
   received: { label: 'در حال بررسی', tone: 'neutral' },
-  matched: { label: 'تایید شده', tone: 'success' },
+  matched: { label: 'تاییدشده', tone: 'success' },
   unmatched: { label: 'بدون پرداخت', tone: 'warning' },
   ambiguous: { label: 'چند پرداخت', tone: 'warning' },
   ignored: { label: 'نادیده', tone: 'neutral' },
@@ -218,7 +254,7 @@ export const GRANT_STATUS: Record<ServerGrantStatus, Status> = {
 
 /**
  * A move of a server's services («انتقال سرویس‌ها»): paused by the owner, cancelled by the owner, or failed — left
- * unfinished because the target could take no more (the report group says «ناتمام ماند» too).
+ * unfinished because the target could take no more.
  */
 export const MIGRATION_STATUS: Record<ServerMigrationStatus, Status> = {
   queued: { label: 'در صف', tone: 'info' },
@@ -266,10 +302,36 @@ export const GIFT_CODE_STATUS: Record<GiftCodeStatus, Status> = {
 /** How a discount code — or a sale — stands now. */
 export const DISCOUNT_STATE: Record<DiscountState, Status> = {
   active: { label: 'فعال', tone: 'success' },
-  scheduled: { label: 'شروع نشده', tone: 'info' },
+  scheduled: { label: 'شروع‌نشده', tone: 'info' },
   ended: { label: 'تمام‌شده', tone: 'neutral' },
   used_up: { label: 'ظرفیت پر', tone: 'warning' },
   off: { label: 'غیرفعال', tone: 'neutral' },
+}
+
+/** What a gift that comes with a purchase gives (Rewards\Enums\GiftKind). */
+export const GIFT_KIND: Record<GiftKind, string> = {
+  days: 'زمان اضافه',
+  traffic: 'حجم اضافه',
+  devices: 'کاربر اضافه',
+  wallet: 'شارژ کیف پول',
+  service: 'سرویس رایگان',
+  code: 'کد تخفیف',
+}
+
+/** How an offer's gifts go to an order (Rewards\Enums\GiftMode). */
+export const GIFT_MODE: Record<GiftMode, string> = {
+  all: 'همه هدیه‌ها',
+  choice: 'یکی به انتخاب مشتری',
+  random: 'جعبه شانس',
+}
+
+/** What became of a gift an order was promised (Rewards\Enums\OrderGiftStatus). */
+export const ORDER_GIFT_STATUS: Record<OrderGiftStatus, Status> = {
+  promised: { label: 'با تحویل داده می‌شود', tone: 'info' },
+  due: { label: 'در انتظار تحویل', tone: 'warning' },
+  given: { label: 'داده شد', tone: 'success' },
+  void: { label: 'داده نشد', tone: 'neutral' },
+  taken_back: { label: 'پس گرفته شد', tone: 'neutral' },
 }
 
 /** What a discount code takes off. */
@@ -306,6 +368,13 @@ export const WHEEL_PRIZE_KIND: Record<WheelPrizeKind, string> = {
   nothing: 'پوچ',
 }
 
+/** What became of a prize of the wheel or the nightly draw (Rewards\Enums\PrizeState); unsure: nobody can say yet. */
+export const PRIZE_STATE: Record<PrizeState, Status> = {
+  given: { label: 'داده شد', tone: 'success' },
+  unsure: { label: 'نامشخص', tone: 'warning' },
+  not_given: { label: 'داده نشد', tone: 'danger' },
+}
+
 /**
  * Where a ticket's message was written: the customer's on the shop's website or in its bot, support's on a panel, on the
  * website's admin side (one of the shop's admins), in the report group or in the bot's own management.
@@ -324,6 +393,35 @@ export const AGENCY_REQUEST_STATUS: Record<AgencyRequestStatus, Status> = {
   pending: { label: 'در انتظار بررسی', tone: 'warning' },
   approved: { label: 'تاییدشده', tone: 'success' },
   rejected: { label: 'ردشده', tone: 'danger' },
+}
+
+/** What a line of an agent's traffic ledger was. */
+export const TRAFFIC_TYPE: Record<TrafficLine['type'], string> = {
+  purchase: 'خرید حجم',
+  sale: 'فروش',
+  renewal: 'تمدید',
+  extension: 'افزایش حجم',
+  refund: 'بازگشت حجم',
+  adjust: 'اصلاح پشتیبانی',
+  usage: 'پرداخت به ازای مصرف',
+}
+
+/** Where an import from another bot stands («انتقال از ربات دیگر»). */
+export const IMPORT_PHASE: Record<ImportPhase, Status> = {
+  reading: { label: 'در حال خواندن', tone: 'info' },
+  review: { label: 'آماده بررسی', tone: 'warning' },
+  importing: { label: 'در حال انتقال', tone: 'info' },
+  done: { label: 'انجام‌شده', tone: 'success' },
+  failed: { label: 'ناموفق', tone: 'danger' },
+  cancelled: { label: 'لغوشده', tone: 'neutral' },
+}
+
+/** How a panel's core («هسته») is doing. */
+export const CORE_STATE: Record<PanelStatusInfo['core_state'], string> = {
+  running: 'در حال اجرا',
+  stopped: 'متوقف',
+  error: 'خطا',
+  unknown: 'نامشخص',
 }
 
 /**
@@ -355,8 +453,7 @@ export const BOT_STATUS: Record<AgentBot['status'], Status> = {
 
 /**
  * Why an agent's shop sells nothing new (its bot and services run on): its agency's end passed, a month below its
- * minimum purchase, or the main shop's owner stopped it. Word for word the server's App\Modules\Bots\Enums\
- * SellingSuspension::words() — what the agent's bot and the owner's report group say —: change both together.
+ * minimum purchase, or the main shop's owner stopped it. As the agent's bot and the owner's report group say it.
  */
 export const SELLING_SUSPENSION: Record<SellingSuspension, Status> = {
   expired: { label: 'تاریخ نمایندگی گذشته است', tone: 'danger' },

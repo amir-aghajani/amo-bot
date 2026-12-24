@@ -192,6 +192,8 @@ final class RemovedGatewayTest extends HttpTestCase
     public function testTheOnlineTaskSkipsItsPaymentWhoseOrderGoesAfterTheReviewHours(): void
     {
         $logs = $this->logs();
+        // Another gateway of the shop's, whose payments the task does look for.
+        $this->zarinpalMethod();
         $this->service(Settings::class)->set('schedule.expire_orders_after_minutes', 10, Bot::MAIN);
         $closes = $this->payment->link_expires_at;
         self::assertNotNull($closes);

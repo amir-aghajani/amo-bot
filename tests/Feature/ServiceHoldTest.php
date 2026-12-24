@@ -21,6 +21,8 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\GrantStatus;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Exceptions\ChangeUnsureException;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Models\MigrationLeftover;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -29,19 +31,28 @@ use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
+use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Asleep;
+use Tests\Support\Deadlocks;
 
 /**
  * A change of a service on its panel holds the service with a lease renewed before every panel call, so a slow panel
  * never loses it. A change that lost the lease after the panel took it is still recorded by the row's key, and nothing is
  * given, renewed or moved twice; one that lost it before touching the panel did nothing (busy, retried). A move the
- * database could not record never leaves the customer without the client they still have.
+ * database could not record never leaves the customer without the client they still have. The holder's write of the
+ * service's state is tried again when it meets a deadlock.
  */
 final class ServiceHoldTest extends DatabaseTestCase
 {
+    use Asleep;
+    use Deadlocks;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -315,7 +326,14 @@ final class ServiceHoldTest extends DatabaseTestCase
         $this->planEntry($this->plan, $target);
         $this->takenOverOn('deleteClient');
 
-        $this->service(ProvisioningService::class)->move($this->subscription, $target, false);
+        try {
+            $this->service(ProvisioningService::class)->move($this->subscription, $target, false);
+            self::fail('Landed by a move that lost the service.');
+        } catch (ServiceBusyException) {
+            // Whoever has the service now finishes the move.
+        }
+        $this->letGo();
+        self::assertTrue($this->service(ProvisioningService::class)->finishMove($this->subscription->refresh()));
 
         $this->subscription->refresh();
         self::assertSame([$target->id, 'ali_1'], [$this->subscription->server_id, $this->subscription->remote_name], 'never the client deleted on the old panel');
@@ -357,6 +375,49 @@ final class ServiceHoldTest extends DatabaseTestCase
 
         self::assertSame(['ali_1'], FakeProvider::$rotated, 'rotated once: the link handed out is the one that works');
         self::assertSame(FakeProvider::$clients[$this->server->id]['ali_1']->subscriptionUrl, $this->subscription->refresh()->subscription_url);
+    }
+
+    /**
+     * A change asleep past its hold as its panel took it, the service moved to another server meanwhile: what the old
+     * panel answered, and what the change makes of it, is not written over the client the customer has now.
+     *
+     * @param \Closure(ProvisioningService, Subscription): mixed $change
+     */
+    #[DataProvider('changes')]
+    public function testAChangeThatWakesAfterItsServiceWasMovedLeavesItAsTheMoveDid(string $call, \Closure $change, bool $unsure): void
+    {
+        $target = $this->sellingServer('هلند');
+        $this->planEntry($this->plan, $target);
+        FakeProvider::put($this->server, new ClientInfo(...['downloadBytes' => 10 * Traffic::GIGABYTE] + get_object_vars(FakeProvider::$clients[$this->server->id]['ali_1'])));
+        $row = fn(): array => array_diff_key((array) Subscription::query()->whereKey($this->subscription->id)->toBase()->first(), array_flip([Lease::TOKEN, Lease::UNTIL, 'updated_at']));
+        $asMoved = [];
+        // A delete the panel had carried out leaves nothing to move: that one is asleep before it.
+        $slept = $this->asleepOn($call, function () use ($target, $row, &$asMoved): void {
+            $this->service(ProvisioningService::class)->move(Subscription::query()->findOrFail($this->subscription->id), $target, false);
+            $asMoved = $row();
+        }, before: $call === 'deleteClient');
+
+        try {
+            $change($this->service(ProvisioningService::class), $this->subscription);
+            self::assertFalse($unsure, 'nobody can say what became of it');
+        } catch (ChangeUnsureException) {
+            self::assertTrue($unsure);
+        }
+
+        self::assertTrue($slept(), 'Nobody slept.');
+        self::assertSame($target->id, $asMoved['server_id'] ?? null);
+        self::assertSame($asMoved, $row());
+        $this->service(ProvisioningService::class)->syncServer($target);
+        self::assertSame([SubscriptionStatus::Active, $asMoved['prior_used_bytes']], [$this->subscription->refresh()->status, $this->subscription->prior_used_bytes]);
+    }
+
+    /** @return iterable<string, array{string, \Closure(ProvisioningService, Subscription): mixed, bool}> */
+    public static function changes(): iterable
+    {
+        yield 'days by hand' => ['updateClient', static fn(ProvisioningService $service, Subscription $its) => $service->grant($its, 3, 0), false];
+        yield 'a new link' => ['rotateClientCredentials', static fn(ProvisioningService $service, Subscription $its) => $service->rotateLink($its), false];
+        yield 'switched off' => ['setClientEnabled', static fn(ProvisioningService $service, Subscription $its) => $service->setEnabled($its, false), true];
+        yield 'deleted' => ['deleteClient', static fn(ProvisioningService $service, Subscription $its) => $service->delete($its), true];
     }
 
     public function testALinkIsNeverRotatedForACustomerTheServiceLeftMeanwhile(): void
@@ -425,6 +486,34 @@ final class ServiceHoldTest extends DatabaseTestCase
 
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status);
         self::assertSame('2026-10-30', FakeProvider::lastUpdate('ali_1')->expiry->deadline()?->format('Y-m-d'), 'renewed once');
+    }
+
+    // —— A write of its state that met a deadlock ——
+    // The state is in an index its owner leads, so the write meets one when a merge is moving the owner's services.
+
+    public function testASwitchWhoseWriteMetADeadlockIsWrittenAgain(): void
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), ProvisioningService::class);
+        $met = $this->deadlockOn('update ' . self::sqlTable('subscriptions'), with: '"status" = ?');
+
+        self::assertTrue($this->service(ProvisioningService::class)->setEnabled($this->subscription, false));
+
+        self::assertSame(1, $met(), 'the write met one');
+        self::assertSame(SubscriptionStatus::Disabled, $this->subscription->refresh()->status, 'the row says what its panel has');
+        self::assertSame([['name' => 'ali_1', 'enabled' => false]], FakeProvider::$enabled, 'and the panel was asked once');
+    }
+
+    public function testAClientFoundGoneIsMarkedDeletedThoughThatWriteMetADeadlock(): void
+    {
+        unset(FakeProvider::$clients[$this->server->id]['ali_1']);
+        $this->swap(ConnectionInterface::class, $this->outermost(), ProvisioningService::class);
+        $met = $this->deadlockOn('update ' . self::sqlTable('subscriptions'), with: '"status" = ?');
+
+        // A delete on a rule that no longer holds reads the service under its hold, and leaves it.
+        self::assertFalse($this->service(ProvisioningService::class)->deleteIf($this->subscription, static fn(): bool => false));
+
+        self::assertSame(1, $met(), 'the write met one');
+        self::assertSame(SubscriptionStatus::Deleted, $this->subscription->refresh()->status);
     }
 
     /** As the panel takes `$call`, another change takes the service over (its hold, a token of its own). */

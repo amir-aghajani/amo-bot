@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Api;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Rewards\Models\CashbackRule;
 use App\Modules\Rewards\Services\CashbackRules;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -32,7 +33,7 @@ final class CashbackRulesController extends ApiController
      */
     public function store(Request $request, Response $response): Response
     {
-        return $this->json($response, ['rule' => CashbackRules::present($this->rules->create($this->input($request)))], 201);
+        return $this->json($response, ['rule' => CashbackRules::present($this->rules->create($this->input($request), IdempotencyKey::optional($request)))], 201);
     }
 
     /**

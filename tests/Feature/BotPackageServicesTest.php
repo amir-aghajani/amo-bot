@@ -46,13 +46,6 @@ final class BotPackageServicesTest extends BotTestCase
         $this->extrasOnSale();
     }
 
-    protected function tearDown(): void
-    {
-        $this->service(ProviderRegistry::class)->unregister(FakePackageDriver::KEY);
-
-        parent::tearDown();
-    }
-
     public function testItsScreenOffersDaysAloneWhereItsPanelAddsThem(): void
     {
         $this->onPackages(addDays: true);
@@ -96,7 +89,7 @@ final class BotPackageServicesTest extends BotTestCase
     private function onPackages(bool $addDays): void
     {
         $this->service(ProviderRegistry::class)->register(new FakePackageDriver($addDays));
-        $this->server = $this->fakeServer('کانکتیکس', ['driver' => FakePackageDriver::KEY]);
+        $this->server = $this->fakeServer('فروشنده', ['driver' => FakePackageDriver::KEY]);
         $this->inbound($this->server, 'gold', ['package_bytes' => 30 * Traffic::GIGABYTE, 'package_days' => 30, 'package_ip_limit' => 1]);
         $this->plan = $this->plan(on: $this->server);
         $this->service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1');

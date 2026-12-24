@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Cashback;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\Step;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
@@ -11,6 +12,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Validation;
 
 /**
  * «➕ افزودن قانون کش‌بک» / «✏️ ویرایش» (the panel's RuleForm): the rule's percent, its kinds of order (at least one), a
@@ -39,8 +41,8 @@ final class CashbackRuleForm extends FormScreen
     protected function steps(Admin $admin): array
     {
         return [
-            Step::percent('percent', 'درصد کش‌بک', 'از مبلغی که سفارش پرداخت کرده، بعد از تحویل به کیف پول مشتری برمی‌گردد؛ رقم به تومان پایین گرد می‌شود.')->asks('چند درصد برگردد؟')->range(1, 100)->quick('۵٪', 5)->quick('۱۰٪', 10),
-            Step::multi('order_types', 'نوع سفارش', Marketing::KINDS, 'شارژ کیف پول و خرید حجم نمایندگی کش‌بک نمی‌گیرند.')->asks('برای چه سفارش‌هایی باشد؟'),
+            Step::percent('percent', 'درصد کش‌بک', 'این درصد از مبلغ پرداختی سفارش، بعد از تحویل به کیف پول مشتری برمی‌گردد؛ رو به پایین و به تومان گرد می‌شود.')->asks('چند درصد برگردد؟')->range(Validation::PERCENT_MIN, Validation::PERCENT_MAX)->quick('۵٪', 5)->quick('۱۰٪', 10),
+            Step::multi('order_types', 'نوع سفارش', Marketing::orderKinds(), 'شارژ کیف پول و خرید حجم نمایندگی کش‌بک نمی‌گیرند.')->asks('برای چه سفارش‌هایی باشد؟'),
             Step::choice('customer_group_id', 'گروه مشتری', static fn(): array => ['' => 'همه مشتری‌ها'] + Marketing::groups($admin), 'گروه‌ها در «فروشگاه › گروه‌های کاربران» ساخته می‌شوند.')->asks('برای کدام مشتری‌ها باشد؟'),
             Step::choice('payment_method_id', 'روش پرداخت', static fn(): array => ['' => 'همه روش‌ها'] + Marketing::methods($admin), 'روشی که سفارش با آن پرداخت شده است.')->asks('با کدام روش پرداخت باشد؟'),
         ];
@@ -49,7 +51,7 @@ final class CashbackRuleForm extends FormScreen
     protected function blank(Admin $admin): array
     {
         // What a new rule is for to start with: purchases and renewals (the panel's).
-        return ['percent' => null, 'order_types' => ['purchase', 'renewal'], 'customer_group_id' => null, 'payment_method_id' => null];
+        return ['percent' => null, 'order_types' => ['purchase', 'renewal'], 'customer_group_id' => null, 'payment_method_id' => null, 'nonce' => bin2hex(random_bytes(8))];
     }
 
     protected function row(Admin $admin, int $id): ?array
@@ -82,9 +84,10 @@ final class CashbackRuleForm extends FormScreen
         ];
     }
 
+    /** A new one is made once, under the key its draft keeps for these very values. */
     protected function store(Admin $admin, int $id, array $body): array
     {
-        $answer = $id === 0 ? $admin->api->post('/cashback/rules', $body) : $admin->api->put("/cashback/rules/{$id}", $body);
+        $answer = $id === 0 ? $admin->api->post('/cashback/rules', $body, Customer::onceKey($this->draft($admin), $body)) : $admin->api->put("/cashback/rules/{$id}", $body);
 
         return Json::part($answer, 'rule');
     }

@@ -32,7 +32,7 @@ export function PaymentsCard({ customer }: { customer: UserRow }) {
         list={latest}
         noun="پرداخت‌ها"
         skeletonRows={2}
-        empty={<EmptyState compact icon={CreditCard} title="هنوز پرداختی نکرده است" description="پرداخت‌های این مشتری — کارت به کارت، آنلاین یا از کیف پول — این‌جا می‌آیند." />}
+        empty={<EmptyState compact icon={CreditCard} title="هنوز پرداختی نکرده است" description="پرداخت‌های این مشتری — کارت به کارت، آنلاین یا از کیف پول — اینجا می‌آیند." />}
       >
         <Table>
           <TableHeader>

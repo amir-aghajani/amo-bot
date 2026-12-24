@@ -11,19 +11,25 @@ use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderActions;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Exceptions\PaymentChangedException;
 use App\Modules\Payments\Exceptions\RefundRefusedException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Providers\Enums\ConnectionFailure;
+use App\Modules\Rewards\Models\Cashback;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Enums\WalletTransactionType;
@@ -34,6 +40,7 @@ use App\Modules\Users\Services\WalletService;
 use App\Support\Money;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 
@@ -97,7 +104,8 @@ final class PaymentRefundsTest extends HttpTestCase
     {
         $server = $this->sellingServer('Berlin');
         $payment = $this->paidByCard($this->purchaseOrder($this->ali, $this->plan(['price' => '50000.00'], $server), $server), $this->card);
-        FakeProvider::$unreachable = true;
+        // Down: the connection is never made, so nothing can have been done there.
+        FakeProvider::$failing = [$server->id => ['deleteClient' => ConnectionFailure::Refused]];
         $this->telegram()->reset();
 
         $refused = $this->postJson("/api/admin/payments/{$payment->id}/refund", []);
@@ -107,6 +115,77 @@ final class PaymentRefundsTest extends HttpTestCase
         self::assertSame([PaymentStatus::Paid, SubscriptionStatus::Active], [$payment->refresh()->status, $payment->order->subscription?->status], 'nothing moved');
         self::assertSame('0.00', $this->ali->balance());
         self::assertSame([], $this->telegram()->calls());
+
+        // The panel back: refunded again, both go.
+        FakeProvider::$failing = [];
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$payment->id}/refund", [])->getStatusCode());
+        self::assertSame(['50000.00', 0, 1], [$this->ali->balance(), Subscription::query()->count(), count(FakeProvider::$deleted)]);
+    }
+
+    /**
+     * A delete the panel gave no answer to: found made, the refund goes through at once; while the panel cannot be asked,
+     * nothing is refunded and the next refund finishes it — the money once either way.
+     */
+    public function testAPurchasesRefundWhosePanelNeverAnsweredTheDeleteGivesTheMoneyOnce(): void
+    {
+        $server = $this->sellingServer('Berlin');
+        $plan = $this->plan(['price' => '50000.00'], $server);
+        FakeProvider::$unanswered = [$server->id => ['deleteClient']];
+
+        $found = $this->paidByCard($this->purchaseOrder($this->ali, $plan, $server), $this->card);
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$found->id}/refund", [])->getStatusCode());
+        self::assertSame(['50000.00', 0], [$this->ali->balance(), Subscription::query()->count()]);
+
+        $unsure = $this->paidByCard($this->purchaseOrder($this->ali, $plan, $server), $this->card);
+        FakeProvider::$refusing = [$server->id => ['findClient']];
+        $refused = $this->postJson("/api/admin/payments/{$unsure->id}/refund", []);
+        self::assertSame(422, $refused->getStatusCode(), (string) $refused->getBody());
+        self::assertStringStartsWith('شاید سرویس این سفارش روی پنلش تغییر کرده باشد، ولی چیزی بازپرداخت نشد: پنل «Berlin»: ', $this->decode($refused)['message']);
+        self::assertStringNotContainsString(SubscriptionActions::MAYBE_DONE, $this->decode($refused)['message'], 'said once');
+        self::assertSame(['50000.00', PaymentStatus::Paid, 1], [$this->ali->balance(), $unsure->refresh()->status, Subscription::query()->count()], 'nothing refunded yet');
+
+        FakeProvider::$refusing = [];
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$unsure->id}/refund", [])->getStatusCode());
+        self::assertSame(['100000.00', PaymentStatus::Refunded, 0], [$this->ali->balance(), $unsure->refresh()->status, Subscription::query()->count()]);
+        self::assertSame([], FakeProvider::$clients[$server->id]);
+    }
+
+    /**
+     * A renewal's and an extra's take-back whose answer was lost may be there: the refusal says so, never that nothing
+     * changed — and a read that failed before anything was sent says that nothing did.
+     */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testARefundWhoseTakeBackMayHaveBeenDoneSaysSo(bool $renewal): void
+    {
+        $server = $this->sellingServer('Berlin');
+        $plan = $this->plan(['price' => '50000.00'], $server);
+        $service = $this->mirrored($this->subscription($this->ali, $plan, $server, 'ali_1'));
+        $order = $renewal ? $this->renew($service) : $this->service(OrderService::class)->openExtra($this->ali, $service, ExtraKind::Traffic, 10, '50000');
+        $payment = $renewal ? $order->payments()->sole() : $this->paidByCard($order, $this->card);
+        $held = FakeProvider::$clients[$server->id]['ali_1']->totalBytes;
+        $refusal = fn(): string => $this->decode($this->postJson("/api/admin/payments/{$payment->id}/refund", []))['message'];
+
+        FakeProvider::$failing = [$server->id => ['findClient' => ConnectionFailure::Timeout]];
+        self::assertStringStartsWith('سرویس این سفارش روی پنلش تغییر نکرد و چیزی بازپرداخت نشد', $refusal());
+
+        // The panel takes it back, and neither its answer nor the look after it comes.
+        FakeProvider::$failing = [];
+        FakeProvider::$unanswered = [$server->id => ['updateClient']];
+        FakeProvider::$onCall = static function (int $on, string $call) use ($server): void {
+            if ($call === 'updateClient') {
+                FakeProvider::$failing = [$server->id => ['findClient' => ConnectionFailure::Refused]];
+            }
+        };
+        $maybe = 'شاید سرویس این سفارش روی پنلش تغییر کرده باشد، ولی چیزی بازپرداخت نشد: ';
+        self::assertStringStartsWith($maybe, $refusal());
+        self::assertNotSame($held, FakeProvider::$clients[$server->id]['ali_1']->totalBytes, 'taken back');
+        self::assertStringStartsWith($maybe, $refusal(), 'nor is it known now, whatever failed this try');
+
+        FakeProvider::$failing = FakeProvider::$unanswered = [];
+        FakeProvider::$onCall = null;
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$payment->id}/refund", [])->getStatusCode());
+        self::assertSame([PaymentStatus::Refunded, 1], [$payment->refresh()->status, count(array_filter(FakeProvider::$updated, static fn($spec): bool => $spec->totalBytes < $held))], 'taken once');
     }
 
     public function testAServiceAnotherOrderHoldsIsNotTakenBack(): void
@@ -274,6 +353,21 @@ final class PaymentRefundsTest extends HttpTestCase
         self::assertFalse(Subscription::query()->whereKey($service->id)->exists(), 'the order went with its service: the purchase took it back');
     }
 
+    public function testAPaymentReadBeforeItsCustomersAccountWasMergedAwayIsRefundedToTheOneThatStays(): void
+    {
+        $server = $this->sellingServer('Berlin');
+        $web = $this->webCustomer();
+        $payment = $this->paidByCard($this->purchaseOrder($web, $this->plan(['price' => '50000.00'], $server), $server), $this->card);
+        $service = $payment->order->subscription ?? self::fail('nothing delivered');
+        $read = Payment::query()->with('order')->findOrFail($payment->id);
+
+        $this->service(AccountMerger::class)->merge($this->ali, $web, 'root');
+        $this->service(PaymentActions::class)->refund($read, $this->panelActor(), null);
+
+        self::assertFalse(Subscription::query()->whereKey($service->id)->exists());
+        self::assertSame([PaymentStatus::Refunded, '50000.00'], [$payment->refresh()->status, $this->ali->refresh()->balance()], 'never refused as handed to another customer');
+    }
+
     public function testTheRefundOfTheRenewalThatGaveAClaimedServiceItsPlanTakesThePlanBack(): void
     {
         $server = $this->sellingServer('Berlin');
@@ -308,6 +402,8 @@ final class PaymentRefundsTest extends HttpTestCase
         $plan = $this->plan(['price' => '50000.00', 'duration_hours' => 720], $server);
         $claimed = $this->mirrored($this->claimedSubscription($this->ali, $server, 'manual_1'));
         $this->paidByCard($this->service(OrderService::class)->createRenewal($this->ali, $claimed, $plan), $this->card);
+        // Its period begun (a renewal ahead would be replaced by the next: CustomerRenewal::ahead()).
+        Carbon::setTestNow(now()->addDays(31));
         $second = $this->paidByCard($this->service(OrderService::class)->createRenewal($this->ali, $claimed->refresh(), $plan), $this->card);
 
         self::assertSame(200, $this->postJson("/api/admin/payments/{$second->id}/refund", [])->getStatusCode());
@@ -329,7 +425,7 @@ final class PaymentRefundsTest extends HttpTestCase
 
         $service = $endless('hand_1');
         $renewal = $this->paidByCard($orders->createRenewal($this->ali, $service, $plan), $this->card);
-        self::assertSame([720, 30 * Traffic::GIGABYTE, $plan->id], [$service->refresh()->duration_hours, $service->traffic_limit_bytes, $plan->id], 'renewed: thirty days and 30 GB, on the plan');
+        self::assertSame([720, 30 * Traffic::GIGABYTE, $plan->id], [$service->refresh()->duration_hours, $service->traffic_limit_bytes, $service->plan_id], 'renewed: thirty days and 30 GB, on the plan');
         self::assertSame([true, true, true], [$renewal->order->refresh()->gave_term, $renewal->order->gave_quota, $renewal->order->gave_plan]);
         $refunded($renewal);
         self::assertSame([SubscriptionStatus::Active, 0, null, 0, null, null], $state($service), 'never ending, unlimited and without a plan again — not ended now, nothing for the clean-up to remove');
@@ -365,13 +461,16 @@ final class PaymentRefundsTest extends HttpTestCase
             $time = $this->mirrored($this->subscription($this->ali, $plan, $server, $earlierFirst ? 'ali_1' : 'ali_2', ['download_bytes' => 10 * Traffic::GIGABYTE, 'starts_at' => now()->subDays(28), 'expires_at' => now()->addDays(2)]));
             $extension = $this->paidByCard($orders->createRenewal($this->ali, $time, $plan), $this->card);
             Carbon::setTestNow('2026-10-02 12:00:00');
-            $reset = $this->paidByCard($orders->createRenewal($this->ali, $time->refresh(), $long, RenewalMethod::ResetTime), $this->card);
-            self::assertSame(['2026-12-01 12:00:00', 696, true], [$time->refresh()->expires_at?->format('Y-m-d H:i:s'), $reset->order->refresh()->given_hours, $reset->order->reset_term], 'sixty days from now in place of the thirty-one left');
+            // Its customer shown the extension ahead, which it replaces.
+            $order = $orders->createRenewal($this->ali, $time->refresh(), $long, RenewalMethod::ResetTime);
+            $order->forceFill(['replaces_seen' => CustomerRenewal::ahead($time)->modelKeys()])->save();
+            $reset = $this->paidByCard($order, $this->card);
+            self::assertSame(['2026-12-01 12:00:00', 60 * 24 - 24, true, $reset->order_id], [$time->refresh()->expires_at?->format('Y-m-d H:i:s'), $reset->order->refresh()->given_hours, $reset->order->reset_term, $extension->order->refresh()->replaced_by], 'sixty days from now in place of the day left of the period in use: the extension ahead replaced');
 
             $refunded($earlierFirst ? $extension : $reset);
-            self::assertSame([$earlierFirst ? '2026-12-01 12:00:00' : '2026-11-02 12:00:00'], [$time->refresh()->expires_at?->format('Y-m-d H:i:s')], $earlierFirst
-                ? "{$case}: the reset replaced the extension's days — none of its sixty taken"
-                : "{$case}: the reset's twenty-nine days beyond what it replaced taken back");
+            self::assertSame([$earlierFirst ? '2026-12-01 12:00:00' : '2026-10-03 12:00:00'], [$time->refresh()->expires_at?->format('Y-m-d H:i:s')], $earlierFirst
+                ? "{$case}: the extension replaced already — none of the reset's sixty taken"
+                : "{$case}: the reset's fifty-nine days beyond what it replaced taken back");
             $refunded($earlierFirst ? $reset : $extension);
             self::assertSame(['2026-10-03 12:00:00', 20 * Traffic::GIGABYTE, SubscriptionStatus::Active], [$time->refresh()->expires_at?->format('Y-m-d H:i:s'), $time->remainingBytes(), $time->status], "{$case}: both refunded, the day and the 20 GB it had");
 
@@ -550,14 +649,8 @@ final class PaymentRefundsTest extends HttpTestCase
         // sees, so the order's lock comes first — what committed while it waited is read after it.
         $payment = Payment::query()->findOrFail($this->paidByCard($this->topUpOrder($this->ali, '50000.00'), $this->card)->id);
         $this->db()->enableQueryLog();
-        try {
-            $this->db()->flushQueryLog();
-            self::assertTrue($this->service(PaymentService::class)->refund($payment, 'support', null));
-            $queries = array_column($this->db()->getQueryLog(), 'query');
-        } finally {
-            $this->db()->disableQueryLog();
-            $this->db()->flushQueryLog();
-        }
+        self::assertTrue($this->service(PaymentService::class)->refund($payment, 'support', null));
+        $queries = array_column($this->db()->getQueryLog(), 'query');
 
         $first = array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^select .* from "\w*orders"/', $query) === 1))[0] ?? self::fail('the order was never read');
         self::assertMatchesRegularExpression('/^select "status" from "\w*orders"/', $first, 'the order\'s lock first, then the order itself');
@@ -606,6 +699,45 @@ final class PaymentRefundsTest extends HttpTestCase
         self::assertSame(200, $this->postJson("/api/admin/payments/{$payment->id}/refund", [])->getStatusCode());
         self::assertSame(Traffic::bytesOfGb(5), $bot->trafficBalance(), 'its 20 GB came back out');
         self::assertSame($order->amount, $agent->balance(), 'and the money went to their wallet');
+    }
+
+    /** `refund_amount` is what the refund puts in the wallet: nothing for a top-up, null for a payment none is given of. */
+    public function testAPaymentsRowSaysWhatItsRefundPutsInTheWallet(): void
+    {
+        $said = fn(Payment $payment): ?string => $this->decode($this->get("/api/admin/payments/{$payment->id}"))['payment']['refund_amount'];
+        $server = $this->sellingServer('Berlin');
+        $plan = $this->plan(['price' => '50000.00'], $server);
+        $bought = $this->paidByCard($this->purchaseOrder($this->ali, $plan, $server), $this->card);
+        self::assertSame('50000.00', $said($bought));
+        Cashback::query()->create(['order_id' => $bought->order_id, 'user_id' => $this->ali->id, 'percent' => 5, 'amount' => '2500.00']);
+        self::assertSame('47500.00', $said($bought), 'less the cashback its order holds');
+
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$bought->id}/refund", [])->getStatusCode());
+        self::assertSame('47500.00', $this->ali->balance(), 'as the row said');
+
+        $topUp = $this->paidByCard($this->service(OrderService::class)->openTopUp($this->ali, 60000), $this->card);
+        self::assertSame('0.00', $said($topUp), 'its money is given back outside the shop');
+        self::assertNull($said($this->cardPayment($this->topUpOrder($this->ali, '70000.00'), $this->card)), 'not paid: nothing to refund');
+        $late = $this->cardPayment($this->topUpOrder($this->ali, '80000.00', ['status' => OrderStatus::Cancelled]), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now(), 'invoice' => ['to_wallet' => true]]);
+        self::assertNull($said($late), 'gone to the wallet already');
+    }
+
+    /** `commission_back` is what the refund takes out of the referrer's wallet: a top-up's commission alone, while it is held. */
+    public function testATopUpsRowSaysTheCommissionItsRefundTakesBack(): void
+    {
+        $this->referralProgram();
+        $referrer = $this->customer(['telegram_id' => 7001]);
+        $this->ali->forceFill(['referred_by' => $referrer->id])->save();
+        $said = fn(Payment $payment): ?string => $this->decode($this->get("/api/admin/payments/{$payment->id}"))['payment']['commission_back'];
+
+        $topUp = $this->paidByCard($this->service(OrderService::class)->openTopUp($this->ali, 60000), $this->card);
+        self::assertSame(['6000.00', '6000.00'], [$referrer->balance(), $said($topUp)]);
+        $server = $this->sellingServer('Berlin');
+        $bought = $this->paidByCard($this->purchaseOrder($this->ali, $this->plan(['price' => '50000.00'], $server), $server), $this->card);
+        self::assertSame(['11000.00', null], [$referrer->balance(), $said($bought)], 'a purchase\'s money stays in the shop, its commission too');
+
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$topUp->id}/refund", [])->getStatusCode());
+        self::assertSame(['5000.00', null], [$referrer->balance(), $said($topUp)], 'taken back, as the row said');
     }
 
     public function testATopUpOrTrafficNeverDeliveredHasNothingToTakeBack(): void
@@ -669,6 +801,55 @@ final class PaymentRefundsTest extends HttpTestCase
         self::assertSame(WalletService::describeRefund($payment, $note), $line);
         // wallet_transactions.description is a string of 255 (database/schema.php): MySQL refuses a longer one.
         self::assertLessThanOrEqual(255, mb_strlen($line), 'the longest note leaves the line within its column');
+    }
+
+    /** A dialog open since before the delivery went through said nothing is taken back: its refund is refused, not made on the service. */
+    public function testARefundSaysWhatTheDialogShowedAndIsRefusedOnceThatChanged(): void
+    {
+        $server = $this->sellingServer('Berlin');
+        $payment = $this->cardPayment($this->purchaseOrder($this->ali, $this->plan([], $server), $server, ['status' => OrderStatus::Failed]), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        $row = fn(): array => $this->decode($this->get("/api/admin/payments/{$payment->id}"))['payment'];
+        $path = "/api/admin/payments/{$payment->id}/refund";
+        $shown = $row()['refund_fingerprint'];
+        self::assertSame($shown, $row()['refund_fingerprint'], 'the same while nothing changes');
+        $this->service(OrderActions::class)->retry($payment->order);
+
+        $this->assertRefusedUnder('status', PaymentChangedException::REFUND, $this->postJson($path, ['refund_fingerprint' => $shown]), 409);
+        self::assertSame([PaymentStatus::Paid, 1, '0.00'], [$payment->refresh()->status, Subscription::query()->count(), $this->ali->balance()], 'nothing moved');
+
+        self::assertSame(200, $this->postJson($path, ['refund_fingerprint' => $row()['refund_fingerprint']])->getStatusCode());
+        self::assertSame([PaymentStatus::Refunded, 0], [$payment->refresh()->status, Subscription::query()->count()]);
+    }
+
+    /** Approving and cancelling are held to the status the page showed, when it says it; a caller that says none is as before. */
+    public function testAnApprovalOrACancelIsRefusedOnceTheStatusShownIsNoLongerTheOne(): void
+    {
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card));
+        $this->service(PaymentActions::class)->reject($payment, $this->panelActor(), 'رسید جعلی است');
+
+        foreach (['approve', 'cancel'] as $action) {
+            $refused = $this->postJson("/api/admin/payments/{$payment->id}/{$action}", ['expected_status' => 'awaiting_review']);
+            self::assertSame([409, ['status']], [$refused->getStatusCode(), array_keys($this->decode($refused)['errors'])], $action);
+            self::assertSame(422, $this->unchecked()->postJson("/api/admin/payments/{$payment->id}/{$action}", ['expected_status' => 'nonsense'])->getStatusCode(), $action);
+            self::assertSame([PaymentStatus::Failed, '0.00'], [$payment->refresh()->status, $this->ali->balance()], $action);
+        }
+
+        self::assertSame(200, $this->postJson("/api/admin/payments/{$payment->id}/approve", ['expected_status' => 'failed'])->getStatusCode(), 'turned round by hand, on what its own page shows');
+        self::assertSame('50000.00', $this->ali->refresh()->balance());
+    }
+
+    /** A free order refunded gave no money back, and its customer is not told of any. */
+    public function testTheNoticeOfAFreeOrdersRefundNamesNoMoney(): void
+    {
+        $server = $this->sellingServer('Berlin');
+        $order = $this->buy($this->ali, $this->plan(['price' => '0.00'], $server), $server);
+        $this->telegram()->reset();
+
+        $this->service(PaymentActions::class)->refund($order->payments()->sole(), $this->panelActor(), null);
+
+        $said = implode("\n", $this->telegram()->sentTo((int) $this->ali->telegram_id));
+        self::assertStringContainsString('این سفارش رایگان بود و موجودی کیف پول شما تغییری نکرد', $said);
+        self::assertStringNotContainsString('به کیف پول شما برگشت', $said);
     }
 
     /** The order paid by card, and the process that was to deliver it gone before it started. */

@@ -59,7 +59,7 @@ export function TestsPage({ serverPage }: TestsPageProps) {
               الان هیچ سروری اکانت تست نمی‌دهد، پس مشتری‌ها اکانت تست نمی‌گیرند.
             </ProgramOff>
           )}
-          {data?.test_enabled && <MenuButtonNotice action="test" label="اکانت تست" screen="گرفتن اکانت تست در ربات" />}
+          {data?.test_enabled && <MenuButtonNotice action="test" label="اکانت تست" what="از ربات اکانت تست بگیرند" />}
         </>
       )}
     >

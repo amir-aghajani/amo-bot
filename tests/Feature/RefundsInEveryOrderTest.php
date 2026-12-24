@@ -15,6 +15,7 @@ use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
@@ -27,7 +28,8 @@ use Tests\Fakes\FakeProvider;
  * A refund takes back what its order gave, as far as the service still has it: a service's renewals and extras,
  * refunded in every order, leave it exactly where it was before any of them — its deadline (or the term still waiting
  * for its first connection), the traffic left and its device limit —, whatever each renewal's method, a reset that
- * replaced more than it gave, a plan without a term or a quota that ended them, or extra days that started a new term.
+ * replaced more than it gave, a plan without a term or a quota that ended them, or extra days that started a new term
+ * — and a renewal that replaced one ahead of it (taken back at its delivery: its refund takes nothing more).
  */
 final class RefundsInEveryOrderTest extends DatabaseTestCase
 {
@@ -78,8 +80,11 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
             Carbon::setTestNow('2026-10-10 14:00:00');
             $more = $this->paidExtra($service, ExtraKind::Devices, 1, '30000');
             Carbon::setTestNow('2026-10-10 15:00:00');
+            $last = $this->renewBy($service, $three, RenewalMethod::ResetTime);
+            // The renewal delivered while it waits is ahead of it: the reset replaces it, taken back.
+            self::assertSame($last->id, $first->refresh()->replaced_by);
 
-            return [$devices, $first, $more, $this->renewBy($service, $three, RenewalMethod::ResetTime)];
+            return [$devices, $first, $more, $last];
         });
     }
 
@@ -93,6 +98,8 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
             $traffic = $this->paidExtra($service, ExtraKind::Traffic, 10, '18000');
             Carbon::setTestNow('2026-10-11 12:00:00');
             $time = $this->renewBy($service, $long, RenewalMethod::ResetTime);
+            // The extension queued behind the period in use is ahead of it: the reset replaces it, taken back.
+            self::assertSame([$time->id, true], [$extension->refresh()->replaced_by, $extension->taken_back_at !== null]);
 
             return [$extension, $traffic, $time, $this->renewBy($service, $long, RenewalMethod::ResetTraffic)];
         });
@@ -165,6 +172,32 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
             self::assertSame([720, null, null], [$never->refresh()->term_was, $never->expires_was, $never->quota_was]);
 
             return [$never, $this->renewBy($service, $this->plan(['ip_limit' => 1, 'traffic_gb' => 0], $this->server), RenewalMethod::ResetTime)];
+        });
+    }
+
+    public function testARenewalThatReplacedOneAheadOfIt(): void
+    {
+        $week = $this->plan(['ip_limit' => 2, 'duration_hours' => 7 * 24, 'traffic_gb' => 10], $this->server);
+
+        // Ten days and 20 GB of its 30 left: renewed for thirty (queued), 10 GB bought, renewed for a week — which replaces
+        // the thirty days ahead —, three days bought.
+        $this->inEveryOrder(['expires_at' => now()->addDays(10), 'download_bytes' => 10 * Traffic::GIGABYTE], function (Subscription $service) use ($week): array {
+            $month = $this->renewBy($service, $this->plan, RenewalMethod::Extend);
+            $traffic = $this->paidExtra($service, ExtraKind::Traffic, 10, '18000');
+            $replacing = $this->renewBy($service, $week, RenewalMethod::Extend);
+            self::assertSame($replacing->id, $month->refresh()->replaced_by);
+
+            return [$month, $traffic, $replacing, $this->paidExtra($service, ExtraKind::Time, 3, '3000')];
+        });
+
+        // Waiting for its first connection: renewed for thirty, two devices bought, its traffic reset for a week.
+        $this->inEveryOrder(['starts_at' => null, 'expires_at' => null], function (Subscription $service) use ($week): array {
+            $month = $this->renewBy($service, $this->plan, RenewalMethod::Extend);
+            $devices = $this->paidExtra($service, ExtraKind::Devices, 2, '20000');
+            $replacing = $this->renewBy($service, $week, RenewalMethod::ResetTraffic);
+            self::assertSame([$replacing->id, 30 * 24 + 7 * 24], [$month->refresh()->replaced_by, $service->duration_hours]);
+
+            return [$month, $devices, $replacing];
         });
     }
 
@@ -270,8 +303,11 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
         } while (++$run < count($permutations));
     }
 
-    /** A new service of Ali's on the plan, its client on the fake panel, with `$state` for its columns. */
-    /** @param array<string, mixed> $state */
+    /**
+     * A new service of Ali's on the plan, its client on the fake panel, with `$state` for its columns.
+     *
+     * @param array<string, mixed> $state
+     */
     private function newService(array $state): Subscription
     {
         return $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_' . ++$this->services, $state));
@@ -295,10 +331,11 @@ final class RefundsInEveryOrderTest extends DatabaseTestCase
         ];
     }
 
+    /** A renewal by `$method`, its customer shown what it replaces (the renewals ahead: CustomerRenewal::ahead()). */
     private function renewBy(Subscription $service, Plan $plan, RenewalMethod $method): Order
     {
         $this->service(WalletService::class)->credit($service->user, $plan->price, 'test');
-        $order = $this->service(OrderService::class)->createRenewal($service->user, $service, $plan, $method);
+        $order = $this->service(OrderService::class)->openRenewal($service->user, $service, $plan, $method, replacesSeen: CustomerRenewal::ahead($service)->modelKeys());
         $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, (string) $order->notes);
         $service->refresh();

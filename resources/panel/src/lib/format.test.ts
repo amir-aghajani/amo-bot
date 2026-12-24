@@ -23,7 +23,12 @@ import {
   formatPercent,
   formatPricePerGb,
   formatSpan,
+  formatTrafficBalance,
+  GIGABYTE,
+  hostOf,
   initials,
+  listed,
+  MEGABYTE,
   percentChange,
   setShopTimeZone,
   shownTimeZone,
@@ -35,6 +40,7 @@ import {
   wholeOf,
   wholesOf,
 } from '@/lib/format'
+import { fixture } from '@/test/php'
 
 /** Every number and date the panels show is Persian: Persian digits and separators, Jalali dates, the bot's own words. */
 
@@ -70,6 +76,10 @@ describe('numbers and money', () => {
     expect(formatAmount('120000.00')).toBe('۱۲۰٬۰۰۰')
     expect(formatMoney('120000.00')).toBe('۱۲۰٬۰۰۰ تومان')
     expect(formatMoney(0)).toBe('۰ تومان')
+    // The largest amount a money column holds (decimal(14,2)) keeps every digit; half a Toman rounds up, as the bot's does.
+    expect(formatMoney('999999999999.00')).toBe('۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹ تومان')
+    expect(amountDraft('999999999999.00')).toBe('999999999999')
+    expect(formatMoney('0.50')).toBe('۱ تومان')
   })
 
   it('formats a wallet below zero as a debt, as the bot does', () => {
@@ -121,24 +131,27 @@ describe('quotas and terms', () => {
     expect(formatDuration(8_784)).toBe('۳۶۶ روز')
   })
 
-  it('writes traffic in its largest unit, one decimal under ten — a small amount as small as it is', () => {
-    expect(formatBytes(512)).toBe('۵۱۲ بایت')
-    expect(formatBytes(1536)).toBe('۱٫۵ کیلوبایت')
-    expect(formatBytes(512 * 1024 ** 2)).toBe('۵۱۲ مگابایت')
-    expect(formatBytes(1.5 * 1024 ** 3)).toBe('۱٫۵ گیگابایت')
-    expect(formatBytes(10.4 * 1024 ** 3)).toBe('۱۰ گیگابایت')
-    expect(formatBytes(5 * 1024 ** 5)).toBe('۵٬۱۲۰ ترابایت')
+  it('writes traffic, and a file, as the bot does (MessagesTest::amounts()): gigabytes, or megabytes under one, two decimals at most', () => {
+    const amounts: [bytes: number, shown: string][] = [
+      [30 * GIGABYTE, '۳۰ گیگابایت'],
+      [1.5 * GIGABYTE, '۱٫۵ گیگابایت'],
+      [Math.trunc(1.2345 * GIGABYTE), '۱٫۲۳ گیگابایت'],
+      [10.4 * GIGABYTE, '۱۰٫۴ گیگابایت'],
+      [512 * MEGABYTE, '۵۱۲ مگابایت'],
+      [300 * 1024, '۰٫۲۹ مگابایت'],
+      [2048 * GIGABYTE, '۲٬۰۴۸ گیگابایت'],
+      [GIGABYTE - 1, '۱٬۰۲۴ مگابایت'],
+      [0, '۰ مگابایت'],
+      [-1, '۰ مگابایت'],
+    ]
+    expect(amounts.map(([bytes]) => formatBytes(bytes))).toEqual(amounts.map(([, shown]) => shown))
   })
 
-  it('writes an amount that rounds to 1024 of a unit as one of the next', () => {
-    expect(formatBytes(1023.6 * 1024 ** 2)).toBe('۱ گیگابایت')
-    expect(formatBytes(1023.6)).toBe('۱ کیلوبایت')
-    expect(formatBytes(1023 * 1024)).toBe('۱٬۰۲۳ کیلوبایت')
-  })
-
-  it('writes none — or below zero — in the unit traffic is counted in everywhere else', () => {
-    expect(formatBytes(0)).toBe('۰ گیگابایت')
-    expect(formatBytes(-1)).toBe('۰ گیگابایت')
+  it("writes an agent's traffic below zero as a debt, as a wallet's reads — never a bare minus, never a debt of nothing", () => {
+    expect(formatTrafficBalance(12 * GIGABYTE)).toBe('۱۲ گیگابایت')
+    expect(formatTrafficBalance(-2.5 * GIGABYTE)).toBe('۲٫۵ گیگابایت بدهی')
+    expect(formatTrafficBalance(-512 * MEGABYTE)).toBe('۵۱۲ مگابایت بدهی')
+    expect([formatTrafficBalance(0), formatTrafficBalance(-100)]).toEqual(['۰ مگابایت', '۰ مگابایت'])
   })
 
   it('formats a span of minutes as the bot does', () => {
@@ -166,6 +179,16 @@ describe('typed digits and card numbers', () => {
     expect(formatCardNumber('6037997700001119')).toBe('6037 9977 0000 1119')
     expect(formatCardNumber('603799')).toBe('6037 99')
     expect(formatCardNumber('6037')).toBe('6037')
+  })
+})
+
+describe('a typed host', () => {
+  it('is the one the server keeps: Latin digits, lower case, no brackets around an IPv6 address', () => {
+    expect(hostOf(' Proxy.Example.com ')).toBe('proxy.example.com')
+    expect(hostOf('۲۰۳٫۰٫۱۱۳٫۱۰')).toBe('203.0.113.10')
+    expect(hostOf('[2001:DB8::1]')).toBe('2001:db8::1')
+    expect(hostOf('2001:db8::1')).toBe('2001:db8::1')
+    expect(hostOf('')).toBe('')
   })
 })
 
@@ -213,7 +236,16 @@ describe('dates and times', () => {
     expect(timeAgo('2026-08-08T15:00:00Z')).toBe('۱ ماه قبل')
     expect(timeAgo('2025-09-30T15:00:00Z')).toBe('۱ سال قبل')
     expect(timeAgo('2023-09-17T15:00:00Z')).toBe('۳ سال قبل')
-    expect(timeAgo('2026-09-17T17:00:00+00:00')).toBe('در ۲ ساعت')
+    expect(timeAgo('2026-09-17T17:00:00+00:00')).toBe('۲ ساعت دیگر')
+    expect(timeAgo('2026-09-20T15:00:00Z')).toBe('۳ روز دیگر')
+  })
+
+  it('counts a span that rounds to a whole next unit as one of it — «۱ ساعت», never «۶۰ دقیقه»', () => {
+    const ago = (seconds: number) => timeAgo(NOW.getTime() - seconds * 1000)
+    expect([ago(60), ago(59.4 * 60), ago(59.6 * 60)]).toEqual(['۱ دقیقه قبل', '۵۹ دقیقه قبل', '۱ ساعت قبل'])
+    expect([ago(23.4 * 3600), ago(23.6 * 3600)]).toEqual(['۲۳ ساعت قبل', '۱ روز قبل'])
+    expect([ago(29.4 * 86_400), ago(29.6 * 86_400)]).toEqual(['۲۹ روز قبل', '۱ ماه قبل'])
+    expect([ago(344 * 86_400), ago(346 * 86_400), ago(365 * 86_400)]).toEqual(['۱۱ ماه قبل', '۱ سال قبل', '۱ سال قبل'])
   })
 
   it('says how long until a deadline as the bot does, rounded up', () => {
@@ -242,6 +274,7 @@ describe('dates and times', () => {
     expect(formatSpan(3 * 86_400)).toBe('۳ روز')
     expect(formatSpan(5 * 3600 + 120)).toBe('۵ ساعت')
     expect(formatSpan(-10)).toBe('۰ ثانیه')
+    expect(formatSpan(59.6)).toBe('۱ دقیقه')
   })
 })
 
@@ -317,8 +350,27 @@ describe('a typed amount', () => {
   })
 
   it('takes thousands set apart only between groups of three, as the API does — a comma is never a point', () => {
-    for (const typed of ['2,5', '۱٬۵', '12,34', '1,2345', '1 50']) expect(decimalOf(typed)).toBeNull()
+    for (const typed of ['2,5', '۱٬۵', '12,34', '1,2345', '1 50', '120  000']) expect(decimalOf(typed)).toBeNull()
     expect(decimalOf('1,234,567')).toBe('1234567')
+  })
+
+  it('takes «،» between groups of three as many people type thousands, as Input::numberOf() does — and nowhere else', () => {
+    expect(['۵۰،۰۰۰', '۱،۵۰۰،۰۰۰', '۱٬۵۰۰،۰۰۰', '۱،۵۰۰٫۵'].map(decimalOf)).toEqual(['50000', '1500000', '1500000', '1500.5'])
+    expect([tomanOf('۵۰،۰۰۰ تومان'), tomanOf('۵۰،۰۰۰ هزار'), wholeOf('۵۰،۰۰۰'), wholeNumberOf('۱،۵۰۰،۰۰۰')]).toEqual([50_000, 50_000_000, '50000', 1_500_000])
+    for (const typed of ['۱،۵', '۵۰،۰۰', '۵۰،۰۰۰۰', '۵۰۰۰،۰۰۰', '۵۰، ۰۰۰', '۵۰،۰۰۰،۲۰', '،۰۰۰', '۵۰،']) {
+      expect([decimalOf(typed), tomanOf(typed), wholeOf(typed)], typed).toEqual([null, null, null])
+    }
+  })
+
+  it('drops the direction marks a number copied from a message carries, wherever they stand', () => {
+    for (const mark of ['\u061C', '\u200E', '\u200F', '\u202A', '\u202E', '\u2066', '\u2069']) {
+      expect([decimalOf(`${mark}1.5${mark}`), tomanOf(`${mark}۵۰${mark} هزار ${mark}تومان`), wholeOf(`۵۰${mark}٬۰۰۰`)]).toEqual(['1.5', 50_000, '50000'])
+    }
+    expect(wholesOf('\u2068۵۰٬۰۰۰\u2069، \u2068۱۰۰٬۰۰۰\u2069')).toEqual(['50000', '100000'])
+  })
+
+  it('takes a no-break space between groups of three, but no line break, as the server does', () => {
+    expect([decimalOf('120\u00A0000'), decimalOf('120\u202F000'), decimalOf('120\n000')]).toEqual(['120000', '120000', null])
   })
 
   it('goes in a request in the API’s form, or as typed for the API to refuse', () => {
@@ -352,11 +404,18 @@ describe('a typed whole number, and a list of them', () => {
   })
 
   it('is a list apart by spaces, «،» or a comma — but a comma between groups of three, which splits no amount', () => {
-    expect(wholesOf('50,000, 100,000')).toEqual(['50000', '100000'])
-    expect(wholesOf('50000,100000')).toEqual(['50000', '100000'])
-    expect(wholesOf('۵۰٬۰۰۰، ۱۰۰٬۰۰۰')).toEqual(['50000', '100000'])
-    expect(wholesOf('1,5')).toEqual(['1', '5'])
-    expect(wholesOf('')).toEqual([])
-    expect(wholesOf('50000, پنجاه')).toBeNull()
+    // Input::numbersOf() is held to the same cases.
+    const contract = fixture('number-lists') as {
+      lists: { typed: string; numbers: number[] | null }[]
+    }
+    expect(contract.lists.length).toBeGreaterThan(0)
+    for (const { typed, numbers } of contract.lists) expect(wholesOf(typed), `«${typed}»`).toEqual(numbers?.map(String) ?? null)
+  })
+})
+
+describe('a few things in a sentence', () => {
+  it('are told apart by «،» and the last by its word', () => {
+    expect([[], ['الف'], ['الف', 'ب'], ['الف', 'ب', 'ج']].map((words) => listed(words))).toEqual(['', 'الف', 'الف و ب', 'الف، ب و ج'])
+    expect(listed(['الف', 'ب', 'ج'], 'یا')).toBe('الف، ب یا ج')
   })
 })

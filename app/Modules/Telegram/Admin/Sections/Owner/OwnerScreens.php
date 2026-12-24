@@ -29,6 +29,10 @@ use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentMethodScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentMethodsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentMethodUserScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Payments\PaymentMethodUsersScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Rates\RateCurrencyScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Rates\RateNumbersScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Rates\RateSourcesScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Rates\RatesScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerDriversScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerFormScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerGrantFormScreen;
@@ -40,7 +44,10 @@ use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerMigrationsScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServersScreen;
 
-/** The management screens of servers, the agency and payment methods: their ids (Telegram\Admin\Ui\Screens) and classes. */
+/**
+ * The management screens of servers, the agency, payment methods and «نرخ ارز»: their ids (Telegram\Admin\Ui\Screens)
+ * and classes.
+ */
 final class OwnerScreens
 {
     /**
@@ -82,5 +89,9 @@ final class OwnerScreens
         PaymentMethodUsersScreen::ID => PaymentMethodUsersScreen::class,
         PaymentMethodUserScreen::ID => PaymentMethodUserScreen::class,
         DepositSettingsScreen::ID => DepositSettingsScreen::class,
+        RatesScreen::ID => RatesScreen::class,
+        RateCurrencyScreen::ID => RateCurrencyScreen::class,
+        RateNumbersScreen::ID => RateNumbersScreen::class,
+        RateSourcesScreen::ID => RateSourcesScreen::class,
     ];
 }

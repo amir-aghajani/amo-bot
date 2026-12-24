@@ -109,6 +109,21 @@ final class CatalogStageTest extends ImportTestCase
         self::assertSame(1, array_column($this->imports()->present($import)['problems']['by_reason'], 'count', 'reason')['panel_skipped'] ?? 0);
     }
 
+    /** A step cut short between the server's row and its panel's answer: the next one asks the panel, and drops a silent one. */
+    public function testAServerAStepWasCutShortOnIsAskedByTheNext(): void
+    {
+        $this->panelHttp()->healthyPanel();
+        $this->migrator->panels = [new ImportedPanel('de', 'آلمان', 'x-ui_single', 'https://panel.example:2053', '3x-ui', null, self::CONNECTION, 0)];
+        $this->importAll(['panels' => ['de' => ['action' => Choices::ADD]]]);
+        Server::query()->update(['last_checked_at' => null]);
+
+        $this->panelHttp()->fail('unauthorized', 401);
+        $import = $this->importAll(['panels' => ['de' => ['action' => Choices::ADD]]]);
+
+        self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 1], self::counts($import)['servers']);
+        self::assertSame([0, 0], [Server::query()->count(), ImportLink::query()->where('kind', Links::SERVER)->count()]);
+    }
+
     public function testAPanelTheServersFormRefusesIsNotAdded(): void
     {
         $this->migrator->panels = [new ImportedPanel('de', 'آلمان', 'x-ui_single', 'https://panel.example:2053', '3x-ui', null, ['base_url' => 'not an address', 'auth_mode' => 'token', 'api_token' => 'tok-1'], 0)];
@@ -162,6 +177,20 @@ final class CatalogStageTest extends ImportTestCase
         self::assertTrue(PlanCategory::query()->where('name', 'ماهانه')->value('is_active'));
         self::assertFalse(Plan::query()->where('name', 'نماینده')->value('is_active'));
         self::assertSame([['kind' => 'plans', 'key' => '2', 'reason' => 'agents_only_plan', 'detail' => 'نماینده']], self::problemRows($import));
+    }
+
+    public function testAPlanWhoseNumbersCouldNotBeReadIsLeftOutAndNamed(): void
+    {
+        $this->fakePanel();
+        $de = $this->fakeServer('آلمان');
+        $this->migrator->panels = [self::fakePanelOf('p-de')];
+        $this->migrator->plans = [new ImportedPlan('1', 'یک و نیم گیگ', 'ماهانه', '100000', null, '0', 30, readable: false)];
+
+        $import = $this->importAll(['plans_on' => true, 'panels' => ['p-de' => ['action' => Choices::SERVER, 'server_id' => $de->id]]]);
+
+        self::assertSame(0, Plan::query()->count(), 'never sold as unlimited');
+        self::assertSame(['created' => 0, 'linked' => 0, 'skipped' => 1], self::counts($import)['plans']);
+        self::assertSame([['kind' => 'plans', 'key' => '1', 'reason' => 'unreadable', 'detail' => 'یک و نیم گیگ']], self::problemRows($import));
     }
 
     public function testAPlanTheOtherBotNoLongerSoldComesSwitchedOffWhateverTheOwnerSays(): void

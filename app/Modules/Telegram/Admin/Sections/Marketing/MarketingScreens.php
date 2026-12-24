@@ -24,6 +24,13 @@ use App\Modules\Telegram\Admin\Sections\Marketing\Lottery\LotterySettingsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Loyalty\LoyaltyTierForm;
 use App\Modules\Telegram\Admin\Sections\Marketing\Loyalty\LoyaltyTierScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Loyalty\LoyaltyTiersScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftItemForm;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftItemScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftOfferForm;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftOfferScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftOffersScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GiftReportScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GivenGiftsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Sales\SaleForm;
 use App\Modules\Telegram\Admin\Sections\Marketing\Sales\SaleScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Sales\SalesScreen;
@@ -34,7 +41,10 @@ use App\Modules\Telegram\Admin\Sections\Marketing\Wheel\WheelSettingsScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Wheel\WheelSpinScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Wheel\WheelSpinsScreen;
 
-/** The management screens of discount codes, special sales, loyalty, cashback, gift codes, the wheel and the draw: their ids (Telegram\Admin\Ui\Screens) and classes. */
+/**
+ * The management screens of discount codes, special sales, gifts with a purchase, loyalty, cashback, gift codes, the
+ * wheel and the draw: their ids (Telegram\Admin\Ui\Screens) and classes.
+ */
 final class MarketingScreens
 {
     /**
@@ -48,6 +58,13 @@ final class MarketingScreens
         SalesScreen::ID => SalesScreen::class,
         SaleScreen::ID => SaleScreen::class,
         SaleForm::ID => SaleForm::class,
+        GiftOffersScreen::ID => GiftOffersScreen::class,
+        GiftOfferScreen::ID => GiftOfferScreen::class,
+        GiftOfferForm::ID => GiftOfferForm::class,
+        GiftItemScreen::ID => GiftItemScreen::class,
+        GiftItemForm::ID => GiftItemForm::class,
+        GiftReportScreen::ID => GiftReportScreen::class,
+        GivenGiftsScreen::ID => GivenGiftsScreen::class,
         LoyaltyTiersScreen::ID => LoyaltyTiersScreen::class,
         LoyaltyTierScreen::ID => LoyaltyTierScreen::class,
         LoyaltyTierForm::ID => LoyaltyTierForm::class,

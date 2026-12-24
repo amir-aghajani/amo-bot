@@ -14,9 +14,13 @@ use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\DTO\Quote;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
+use App\Modules\Orders\Exceptions\UsageServiceOffException;
+use App\Modules\Orders\Exceptions\WalletInDebtException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Deposits\Services\DepositSettings;
 use App\Modules\Payments\DTO\CardTransfer;
+use App\Modules\Payments\DTO\CheckoutResult;
 use App\Modules\Payments\DTO\PayLink;
 use App\Modules\Payments\DTO\Shortfall;
 use App\Modules\Payments\Enums\CheckoutOutcome;
@@ -29,6 +33,15 @@ use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\PayDeadline;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentSettings;
+use App\Modules\Rates\Exceptions\CurrencyUnavailableException;
+use App\Modules\Rewards\DTO\GiftAsk;
+use App\Modules\Rewards\DTO\GiftDeal;
+use App\Modules\Rewards\DTO\GiftLine;
+use App\Modules\Rewards\DTO\GiftPromise;
+use App\Modules\Rewards\Enums\GiftMode;
+use App\Modules\Rewards\Exceptions\GiftsChangedException;
+use App\Modules\Rewards\Services\GiftGiving;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\Enums\ClientNameMode;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Services\ClientNameSettings;
@@ -40,30 +53,29 @@ use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\GiftLines;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
+use App\Modules\Telegram\Texts\ForeignAmount;
 use App\Modules\Telegram\Texts\Html;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
 use App\Support\Persian;
+use Psr\Log\LoggerInterface;
 
 /**
  * The bot's checkout screen, shared by every purchase in the bot (a plan, a renewal, extra traffic, time or devices, a
  * wallet top-up, an agent's traffic). show() draws what is being bought with a button per way to pay; buy() runs the
  * shop's one checkout (Payments\Services\Checkout, the website's too) and renders the outcome — through pay() at a
- * discountable checkout, the one pay step of them all. Nothing is ordered until a way to pay is picked, and an unpaid
- * order expires on its own.
+ * discountable checkout. Nothing is ordered until a way to pay is picked, and an unpaid order expires on its own.
  *
- * A checkout that may be discounted lists its discounts under its text and offers «🏷 کد تخفیف دارم»
- * (DiscountCodeHandler). The code typed is kept in the chat's session for that checkout alone (keepCode()) and is
- * judged again when it is paid: one used up meanwhile is dropped and nothing is ordered. «پرداخت دوباره» keeps its
- * order's (keepOrderCode()).
- *
- * A purchase's checkout says what its service will be called and, while the shop lets buyers choose
- * (ClientNameSettings::modes()), offers «🔢 ترتیبی», «🎲 رندوم» and «✏️ دلخواه» (ClientNameHandler). The name drawn or
- * typed is kept for that checkout alone (keepName()), and its order is made with it (requestedName()); «پرداخت دوباره»
- * keeps its order's (keepOrderName()).
+ * What the customer chose under a checkout — a discount code, the service's name, a gift — is kept in the chat's session
+ * for that checkout alone (keep()) and judged again as it is paid. Amounts read in the shop's message price style, but a
+ * sum to pay exactly, which stays full Toman.
  */
 final class CheckoutScreen
 {
@@ -80,6 +92,13 @@ final class CheckoutScreen
 
     /** The session fact holding the client name kept for one purchase's checkout: `{at: its callback data, mode, name}`. */
     private const NAME = '_client_name';
+
+    /** The session fact holding the gifts picked at one checkout: `{at: its callback data, picks: "12,45"}` (GiftAsk::text()). */
+    private const GIFTS = '_gift_choice';
+
+    /** A pay button's word of the gifts shown: the promise's key (GiftPromise::key()), then so much of what was picked. */
+    private const GIFTS_KEY = 8;
+    private const GIFTS_PICKED = 4;
 
     /** Each way to name a service, and its button. */
     private const NAME_BUTTONS = [
@@ -102,19 +121,29 @@ final class CheckoutScreen
         private readonly DepositSettings $deposits,
         private readonly Perks $perks,
         private readonly PayDeadline $deadline,
+        private readonly PriceDisplay $prices,
+        private readonly GiftLines $gifts,
+        private readonly GiftGiving $giving,
+        private readonly OwedMessages $owed,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /**
      * The way to pay `$methodId` while `$customer` may pay a `$type` order with it (PaymentMethods::payable(): its switch,
-     * the account age it asks and their own rule on it, what it pays); null for one they may not — after a popup saying so
-     * (CheckoutMethodBlocked) when support put them on its block list: the caller draws its checkout again, without it.
-     * A `$free` order is taken whatever their block list and account age, as show() lists its ways: the wallet settles it.
+     * the account age it asks and their own rule on it, what it pays, a usable rate of its gateway's currency); null for
+     * one they may not — after a popup saying so when support put them on its block list (CheckoutMethodBlocked), or its
+     * gateway's currency has no usable rate now (currencyLost()): the caller draws its checkout again, without it. A
+     * `$free` order is taken whatever their block list and account age, as show() lists its ways: the wallet settles it.
      */
     public function method(Context $ctx, int $methodId, OrderType $type, User $customer, bool $free = false): ?PaymentMethod
     {
         $method = $this->methods->payable($methodId, $type, $free ? '0' : null, $customer);
-        if ($method === null && !$free && $this->methods->blocks($methodId, $customer)) {
-            $this->blocked($ctx);
+        if ($method === null && !$free) {
+            if ($this->methods->blocks($methodId, $customer)) {
+                $this->blocked($ctx);
+            } else {
+                $this->currencyLost($ctx, PaymentMethod::query()->find($methodId));
+            }
         }
 
         return $method;
@@ -172,6 +201,105 @@ final class CheckoutScreen
     }
 
     /**
+     * Keep the gifts an unpaid order was made with picked (none: drop the kept ones) for its checkout `$checkout`:
+     * «پرداخت دوباره» draws it so, while their offers still give them (picked()).
+     */
+    public function keepOrderGifts(Context $ctx, string $checkout, Order $order): void
+    {
+        $this->keep($ctx, self::GIFTS, $checkout, $order->gift_picks === null ? null : ['picks' => $order->gift_picks]);
+    }
+
+    /**
+     * What the checkout `$checkout` brings (`$promise`), as the customer picked at it: of each offer that lets them choose,
+     * `$pick` just tapped when it is one of its gifts, else the one kept, else its first. What an offer no longer gives is
+     * forgotten.
+     */
+    public function picked(Context $ctx, string $checkout, GiftPromise $promise, ?int $pick = null): GiftPromise
+    {
+        $kept = $this->picks($ctx, $checkout);
+        $wanted = $pick === null ? $kept->picks : [$pick, ...$kept->picks];
+        $picks = [];
+        $deals = [];
+        foreach ($promise->deals as $deal) {
+            $gifts = array_map(static fn(GiftLine $line): ?int => $line->itemId, $deal->lines);
+            $chosen = $deal->mode === GiftMode::Choice ? array_values(array_intersect($wanted, $gifts))[0] ?? null : null;
+            if ($chosen === null) {
+                $deals[] = $deal;
+                continue;
+            }
+            $picks[] = $chosen;
+            $deals[] = $deal->picking($chosen);
+        }
+        $now = (new GiftAsk($picks))->text();
+        if ($now !== $kept->text()) {
+            $this->keep($ctx, self::GIFTS, $checkout, $now === null ? null : ['picks' => $now]);
+        }
+
+        return new GiftPromise($deals);
+    }
+
+    /** The gifts picked at the checkout `$checkout` and kept for it. */
+    public function picks(Context $ctx, string $checkout): GiftAsk
+    {
+        $picks = $this->kept($ctx, self::GIFTS, $checkout)['picks'] ?? null;
+
+        return GiftAsk::picksOf(is_string($picks) ? $picks : null);
+    }
+
+    /**
+     * What the pay buttons of the checkout `$checkout` carry of the gifts it shows (`$promise`, picked()): the promise and
+     * what was picked of it; null for none, so a button of a checkout that brings nothing is as it always was.
+     */
+    public function giftsArg(Context $ctx, string $checkout, GiftPromise $promise): ?string
+    {
+        return $promise->isEmpty() ? null : $promise->key() . self::pickedKey($this->picks($ctx, $checkout));
+    }
+
+    /**
+     * The gifts the order of a pay button is to bring: those picked at its checkout, and the promise it showed (`$shown`,
+     * giftsArg(); null: none, as for a button drawn before there were gifts), which the order is refused without
+     * (OrderGifts::keep()).
+     *
+     * @throws GiftsChangedException another gift is picked at the checkout now than the button's screen showed, or none is
+     */
+    public function giftsAsked(Context $ctx, string $checkout, ?string $shown): GiftAsk
+    {
+        if ($shown === null) {
+            return new GiftAsk([], GiftPromise::none()->key());
+        }
+        $picked = $this->picks($ctx, $checkout);
+        if (substr($shown, self::GIFTS_KEY) !== self::pickedKey($picked)) {
+            throw new GiftsChangedException();
+        }
+
+        return new GiftAsk($picked->picks, substr($shown, 0, self::GIFTS_KEY));
+    }
+
+    /**
+     * Said in a popup when the checkout about to be drawn again in answer to a pay button shows other gifts
+     * (`$promise`, picked()) than the button's screen did (`$tapped`, its giftsArg(), '' for none; null: no pay button).
+     */
+    public function sayGiftsMoved(Context $ctx, string $checkout, ?string $tapped, GiftPromise $promise): void
+    {
+        // The gift given when none was picked is on the screen as well as one picked is.
+        $shown = $promise->isEmpty() ? [''] : [$this->giftsArg($ctx, $checkout, $promise), $promise->key() . self::pickedKey(self::asShown($promise))];
+        if ($tapped !== null && !in_array($tapped, $shown, true)) {
+            $ctx->answer($this->texts->get(BotText::CheckoutGiftsChanged), alert: true);
+        }
+    }
+
+    /** The gift each offer of `$promise` that lets the customer choose gives as it is shown: the one picked, or its first. */
+    public static function asShown(GiftPromise $promise): GiftAsk
+    {
+        return new GiftAsk(array_values(array_filter(array_map(static fn(GiftDeal $deal): ?int => $deal->picked, $promise->deals))));
+    }
+
+    private static function pickedKey(GiftAsk $picks): string
+    {
+        return $picks->text() === null ? '' : substr(sha1($picks->text()), 0, self::GIFTS_PICKED);
+    }
+
+    /**
      * What the checkout costs to show it: with the code just typed (`$typed`, kept once it holds), else with the kept
      * code. A kept code that no longer holds is dropped, and the reason comes back for priced() to show.
      *
@@ -204,20 +332,26 @@ final class CheckoutScreen
     /** The checkout's text with a line per discount and the amount before them under it — and why a kept code was dropped. */
     public function priced(string $text, Quote $quote, ?string $dropped = null): string
     {
+        $style = $this->prices->messages();
         $lines = array_map(fn(DiscountLine $line): Html => $this->texts->part(BotText::CheckoutDiscount, [
             'discount' => $line->label,
-            'amount' => Money::format($line->amount),
+            'amount' => $style->format($line->amount),
         ]), $quote->lines());
         if ($lines !== []) {
-            $lines[] = $this->texts->part(BotText::CheckoutBeforeDiscount, ['regular' => Money::format($quote->base)]);
+            $lines[] = $this->texts->part(BotText::CheckoutBeforeDiscount, ['regular' => $style->format($quote->base)]);
         }
-        $lines = array_filter($lines, static fn(Html $line): bool => $line->html !== '');
 
         return BotTexts::paragraphs(
             $text,
             Html::lines(...$lines),
             $dropped === null ? '' : $this->texts->part(BotText::DiscountCodeDropped, ['reason' => $dropped]),
         );
+    }
+
+    /** A plan's checkout with the gifts its order brings under its price (GiftLines::ofOrder()), when it brings any. */
+    public function withGifts(string $text, GiftPromise $promise): string
+    {
+        return BotTexts::paragraphs($text, $this->gifts->ofOrder($promise, $this->prices->messages(), $text));
     }
 
     /** A plan's checkout (purchase or renewal) with the plan's «یادداشت پیش‌فاکتور» under it, when it has one. */
@@ -232,40 +366,48 @@ final class CheckoutScreen
      * Draw the checkout `$checkout` (its callback data: what it sells, the one buy() is told) in place of the tapped
      * message: `$text`, a button per way to pay `$type` at `$amount` (`$pay` makes each callback;
      * PaymentMethods::forOrder() — a method whose bounds or cards cannot take the amount is left out, but not one the
-     * customer's own open payment of it waits on, and when none is left the customer is told so), the row `$instead`
-     * (other things to buy) and «بازگشت» to `$back`. Something `$free` gets one «🎁 دریافت رایگان» button instead,
+     * customer's own open payment of it waits on, and when none is left the customer is told so) — under the text, what
+     * each way asked in another currency asks for it (asked(): `$quote`'s exact prices, else the amount converted) —, the
+     * row `$instead` (other things to buy) and «بازگشت» to `$back`. Something `$free` gets one «🎁 دریافت رایگان» button instead,
      * through the first way that takes nothing to pay (PaymentMethods::forOrder(): any switched on, or on the customer's
      * allow list, whatever their block list or account age — never a card method with no card on; pay() takes it the
-     * same): the checkout settles a free order whichever is picked. With a `$quote`,
+     * same): the checkout settles a free order whichever is picked — labelled `$freeButton` (a service the wallet pays as it
+     * is used, whose creation is all that is free, says «✅ ساخت سرویس»: CheckoutUsageFree). With a `$quote`,
      * «🏷 کد تخفیف دارم» — or «❌ حذف کد تخفیف» while a code is applied — is offered while the shop has codes, something
-     * is left to pay and the customer may use one (not Perks::withheld()). A purchase's checkout says its service's name
+     * is left to pay and the customer may use one (not Perks::withheld()). Of the gifts it brings (`$gifts`), each of an offer
+     * that lets the customer choose is a row to tap, the one picked marked. A purchase's checkout says its service's name
      * under the text, with a button per way the shop lets buyers name it (nameRow()). The row `$choices` (a renewal's
-     * methods, each redrawing the checkout) comes above `$instead`. Both rows read in order, the first on the right.
+     * methods, each redrawing the checkout) comes above `$instead`, and the row `$also` (a renewal's «🔁 تمدید با پلن
+     * دیگر») between them, whether or not a way to pay is left. The rows read in order, the first on the right.
      * Showing it leaves whatever flow the chat was in.
      *
      * @param \Closure(PaymentMethod): string $pay
      * @param list<array<string, mixed>> $instead
      * @param list<array<string, mixed>> $choices
+     * @param list<array<string, mixed>> $also
      */
-    public function show(Context $ctx, string $text, OrderType $type, string $amount, \Closure $pay, string $back, string $checkout, array $instead = [], bool $free = false, ?Quote $quote = null, array $choices = []): void
+    public function show(Context $ctx, string $text, OrderType $type, string $amount, \Closure $pay, string $back, string $checkout, array $instead = [], bool $free = false, ?Quote $quote = null, array $choices = [], array $also = [], BotText $freeButton = BotText::CheckoutFree, ?GiftPromise $gifts = null): void
     {
         $ctx->session->enter(self::stateFor($checkout, $amount));
 
-        // A free checkout lists the ways pay() takes for nothing to pay: any switched on (or allowed) whatever the
-        // customer's block list, account age or the bounds — never a card method with no card on —: the wallet settles it.
         $methods = $this->methods->forOrder($type, $free ? '0' : $amount, $ctx->user);
         $keyboard = InlineKeyboard::make();
         if ($free && $methods !== []) {
-            $keyboard->row(InlineKeyboard::callback($this->texts->get(BotText::CheckoutFree), $pay($methods[0])));
+            $keyboard->row(InlineKeyboard::callback($this->texts->get($freeButton), $pay($methods[0])));
         } else {
             foreach ($methods as $method) {
                 $keyboard->row(InlineKeyboard::callback($method->label, $pay($method)));
             }
+            // What a way asked in another currency asks for it, under the text: the customer sees the sum before choosing.
+            $text = BotTexts::paragraphs($text, $this->asked($methods, $amount, $quote?->priced() ?? []));
         }
-        if ($quote !== null && $methods !== [] && ($quote->code !== null || (Money::isPositive($quote->afterAutomatic()) && $this->codes->offered() && !$this->perks->withheld($ctx->user)))) {
+        if ($quote !== null && $methods !== [] && ($quote->code !== null || (Money::isPositive($quote->afterAutomatic()) && $this->codes->offered($ctx->user) && !$this->perks->withheld($ctx->user)))) {
             $keyboard->row($quote->code !== null
                 ? InlineKeyboard::callback($this->texts->get(BotText::DiscountCodeRemove), DiscountCodeHandler::removeCallback($checkout))
                 : InlineKeyboard::callback($this->texts->get(BotText::DiscountCodeButton), DiscountCodeHandler::askCallback($checkout)));
+        }
+        foreach ($methods === [] || $gifts === null ? [] : $this->giftButtons($gifts, $checkout) as $button) {
+            $keyboard->row($button);
         }
         if ($type === OrderType::Purchase && $methods !== []) {
             $named = $this->nameRow($ctx, $checkout);
@@ -275,7 +417,7 @@ final class CheckoutScreen
                 $keyboard->row(...array_reverse($buttons));
             }
         }
-        $keyboard->row(...$methods === [] ? [] : array_reverse($choices))->row(...$instead)->row($this->buttons->back($back));
+        $keyboard->row(...$methods === [] ? [] : array_reverse($choices))->row(...array_reverse($also))->row(...$instead)->row($this->buttons->back($back));
 
         if ($methods === []) {
             // None for this amount, while some take another — of those this customer may use —: that is what they are told.
@@ -288,14 +430,14 @@ final class CheckoutScreen
      * A way to pay picked at a discountable checkout (`$checkout`, its callback data): the way `$methodId` while it still
      * pays `$type` — else the checkout drawn again by `$redraw`, with the ways that are left —, the price as it is paid
      * with the code kept for it (priceToPay(); for `$codeFor` when kept for another, a renewal's whatever its method),
-     * and what `$open` orders at it paid (buy()) — a way that no longer takes that price (its bounds, a card with room)
-     * drawn again too.
+     * and what `$open` orders at it paid (buy(): `$service`, a renewal's) — a way that no longer takes that price (its
+     * bounds, a card with room) drawn again too.
      *
      * @param \Closure(?string): Quote $price
      * @param \Closure(?OrderKey, Quote): Order $open
      * @param \Closure(): void $redraw
      */
-    public function pay(Context $ctx, int $methodId, OrderType $type, string $checkout, \Closure $price, \Closure $open, \Closure $redraw, ?string $codeFor = null): void
+    public function pay(Context $ctx, int $methodId, OrderType $type, string $checkout, \Closure $price, \Closure $open, \Closure $redraw, ?string $codeFor = null, ?int $service = null): void
     {
         // The way read first, then the price: what is paid is priced as it is now (a purchase of theirs paid elsewhere).
         $method = $this->methods->payable($methodId, $type, null, $ctx->user);
@@ -318,7 +460,7 @@ final class CheckoutScreen
         if ($quote === null) {
             return;
         }
-        $this->buy($ctx, $method, $type, $quote->amount(), static fn(?OrderKey $key): Order => $open($key, $quote), $checkout, $redraw);
+        $this->buy($ctx, $method, $type, $quote->amount(), static fn(?OrderKey $key): Order => $open($key, $quote), $checkout, $redraw, $service);
     }
 
     /**
@@ -339,16 +481,20 @@ final class CheckoutScreen
      * Nor does an online gateway: a tap finds the same page while it takes money a few minutes yet
      * (PaymentService::LINK_SPARE_MINUTES), else a new one, and two taps at once both show the one page the shop keeps
      * (OnlineInvoices::open()). An order whose online payment is held for support is paid no other way meanwhile: the
-     * customer is sent to support (held()).
+     * customer is sent to support (held()). Gifts that changed since the checkout showed them (giftsAsked()) stop every way
+     * to pay alike: nothing is ordered, and the checkout is drawn again. A renewal paid that its delivery would not replace a renewal ahead by — one
+     * its checkout did not show, delivered meanwhile — is cancelled, its money in the wallet and the customer told why in
+     * a notice of its own: in place of the checkout, that it went to the wallet (toWallet(), with the way to `$service`).
      *
      * @param \Closure(?OrderKey): Order $open
      * @param \Closure(): void $redraw
      */
-    public function buy(Context $ctx, PaymentMethod $method, OrderType $type, string $price, \Closure $open, string $checkout, \Closure $redraw): void
+    public function buy(Context $ctx, PaymentMethod $method, OrderType $type, string $price, \Closure $open, string $checkout, \Closure $redraw, ?int $service = null): void
     {
         if ($this->phone->before($ctx, ...PhoneMoment::ofOrder($type, Money::isPositive($price) ? $method : null))) {
             return;
         }
+        $this->leaveOtherStep($ctx);
         $instant = $method->isWallet() || !Money::isPositive($price);
         if (($instant || $this->shownFree($ctx, $checkout)) && $this->repriced($ctx, $checkout, $price)) {
             $redraw();
@@ -356,10 +502,21 @@ final class CheckoutScreen
             return;
         }
         $claim = $instant ? static fn(): bool => $ctx->session->claim(self::stateFor($checkout, $price)) : null;
+        // The order this tap opened (or found open): a renewal that went to the wallet is told by what paid it.
+        $opened = null;
+        $opening = static function (?OrderKey $key) use ($open, &$opened): Order {
+            return $opened = $open($key);
+        };
         try {
-            $result = $this->checkout->pay($ctx->user, $method, $type, $price, $open, guard: $claim);
+            $result = $this->checkout->pay($ctx->user, $method, $type, $price, $opening, guard: $claim);
         } catch (DiscountCodeRefusedException $e) {
             $this->codeLost($ctx, $checkout, $e->getMessage());
+
+            return;
+        } catch (GiftsChangedException) {
+            // What it brings is not what the checkout showed, or the gift picked at it is another: seen before anything is paid.
+            $ctx->answer($this->texts->get(BotText::CheckoutGiftsChanged), alert: true);
+            $redraw();
 
             return;
         } catch (ReceiptInReviewException $e) {
@@ -373,9 +530,12 @@ final class CheckoutScreen
             return;
         } catch (MethodUnavailableException $e) {
             // Its bounds, or its cards' room for today, changed since the checkout was drawn — or who may use it (its switch,
-            // the customer's account age or rule on it; their block list said in a popup): nothing paid.
+            // the customer's account age or rule on it; their block list said in a popup), or its gateway's currency lost
+            // its rate (said in a popup too): nothing paid.
             if ($e->isBlocked()) {
                 $this->blocked($ctx);
+            } else {
+                $this->currencyLost($ctx, $method);
             }
             $redraw();
 
@@ -390,27 +550,82 @@ final class CheckoutScreen
             $ctx->edit($e->getMessage(), ['reply_markup' => $this->buttons->backOnly($checkout)]);
 
             return;
+        } catch (WalletInDebtException) {
+            $this->topUpFirst($ctx, $checkout, BotText::PlanUsageInDebt, ['balance' => Messages::balance($ctx->user->balance(), $this->prices->messages())]);
+
+            return;
+        } catch (UsageServiceOffException $e) {
+            $this->topUpFirst($ctx, $checkout, BotText::PlanUsageServiceOff, ['client' => $e->service->shownAs(), 'need' => $this->card->resumeNeed($e->service)]);
+
+            return;
+        } catch (\Throwable $e) {
+            $result = self::paidAllTheSame($opened);
+            if ($result === null) {
+                throw $e;
+            }
+            $this->logger->error('The delivery of order {order} broke after it was paid: {message}', ['order' => $result->order()->id, 'message' => $e->getMessage(), 'exception' => $e]);
         }
-        // Paid: the code and the name served their checkout.
+        // Paid: the code, the name and the gift picked served their checkout.
         if (in_array($result->outcome, [CheckoutOutcome::Settled, CheckoutOutcome::Processing], true)) {
+            $ctx->done(match ($result->order()->status) {
+                OrderStatus::Fulfilled => OwedMessages::unsentText($result->order()),
+                OrderStatus::Failed => BotText::PayProvisionFailed,
+                default => BotText::MessageComing,
+            });
             $this->keepCode($ctx, $checkout, null);
             $this->keepName($ctx, $checkout, null);
+            $this->keep($ctx, self::GIFTS, $checkout, null);
         }
 
         match ($result->outcome) {
             CheckoutOutcome::Short => $this->short($ctx, $result->shortfall(), $checkout),
-            // Closed by another tap or another payment first: nothing was charged. (Cancelled only comes from a website's
-            // request made again with its key; the bot sends none.)
-            CheckoutOutcome::Closed, CheckoutOutcome::Cancelled => $ctx->edit($this->texts->get(BotText::OrderNotPending), ['reply_markup' => $this->buttons->backOnly($checkout)]),
+            // Closed by another tap or another payment first: nothing was charged.
+            CheckoutOutcome::Closed => $ctx->edit($this->texts->get(BotText::OrderNotPending), ['reply_markup' => $this->buttons->backOnly($checkout)]),
+            // Paid, but cancelled at its delivery: a renewal whose service holds a renewal ahead its checkout did not show,
+            // its money in the wallet. (A website's request made again with its key is answered so too; the bot sends none.)
+            // Or an order the shop's own rule refused: why, and where its money is, came on its own (ServiceCard::
+            // notDeliveredText()).
+            CheckoutOutcome::Cancelled => $type === OrderType::Renewal && !ServiceChangedHandsException::says($result->closedOrder()?->notes)
+                ? $this->toWallet($ctx, $service, $checkout, $opened)
+                : $ctx->edit($this->texts->get(BotText::OrderNotPending), ['reply_markup' => $this->buttons->backOnly($checkout)]),
             CheckoutOutcome::Transfer => $this->transfer($ctx, $result->payment(), $result->card(), $checkout),
             CheckoutOutcome::Link => $this->link($ctx, $result->payment(), $result->payLink(), $checkout),
             // Settled by the wallet: the outcome arrives as a fresh message, like the notification it is.
             CheckoutOutcome::Settled => $result->order()->status === OrderStatus::Fulfilled
                 ? $this->delivered($ctx, $result->order())
-                : $ctx->replace($this->card->failedText($result->order())),
+                : $this->undelivered($ctx, $result->order()),
             CheckoutOutcome::Refused => $this->failed($ctx, $result->payment()->note, $checkout),
             CheckoutOutcome::Processing => $this->paid($ctx, $result->order()),
         };
+    }
+
+    /**
+     * What came of the order a tap opened when its checkout broke after the money was taken (its delivery met a bug, or the
+     * database a deadlock): the order as it stands, told as any paid one; null when nothing was paid.
+     */
+    private static function paidAllTheSame(?Order $opened): ?CheckoutResult
+    {
+        $order = $opened?->fresh();
+
+        return match ($order?->status) {
+            OrderStatus::Fulfilled, OrderStatus::Failed => CheckoutResult::settled($order),
+            OrderStatus::Paid, OrderStatus::Processing => CheckoutResult::processing($order),
+            default => null,
+        };
+    }
+
+    /**
+     * A renewal paid that went to the customer's wallet instead of renewing their service (Orders\Services\OrderService:
+     * a renewal ahead its checkout did not show was delivered first; the notice of it, RenewalNotDelivered, goes on its
+     * own): RenewalToWallet in place of the screen — never that the order cannot be paid —, or its sibling by what paid
+     * the order `$renewal` (ServiceCard::notRenewedTexts(): paid into the wallet by card or online, nothing of money for
+     * a free one), with the way to the service (`$service`) to renew it again, else «بازگشت» to `$back`.
+     */
+    public function toWallet(Context $ctx, ?int $service, string $back, ?Order $renewal = null): void
+    {
+        $ctx->session->clear();
+        $text = $renewal === null ? BotText::RenewalToWallet : ServiceCard::notRenewedTexts($renewal)[1];
+        $ctx->edit($this->texts->get($text), ['reply_markup' => $service === null ? $this->buttons->backOnly($back) : $this->buttons->serviceOnly($service)]);
     }
 
     /**
@@ -422,6 +637,29 @@ final class CheckoutScreen
     {
         $ctx->session->clear();
         $ctx->edit($this->texts->get(BotText::SellingPaused), ['reply_markup' => $this->buttons->backOnly($back)]);
+    }
+
+    /**
+     * A button for each gift of the offers among `$gifts` that let the customer choose one, the picked one marked, each
+     * drawing the checkout `$checkout` again with it.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function giftButtons(GiftPromise $gifts, string $checkout): array
+    {
+        $style = $this->prices->buttons();
+        $buttons = [];
+        foreach ($gifts->deals as $deal) {
+            // With one left there is nothing to choose.
+            foreach ($deal->mode === GiftMode::Choice && count($deal->lines) > 1 ? $deal->lines : [] as $line) {
+                $buttons[] = InlineKeyboard::callback(
+                    $this->texts->render($line->itemId === $deal->picked ? BotText::CheckoutGiftChosen : BotText::CheckoutGiftButton, ['gift_words' => GiftLines::say($line, $style)]),
+                    GiftChoiceHandler::pickCallback((int) $line->itemId, $checkout),
+                );
+            }
+        }
+
+        return $buttons;
     }
 
     /**
@@ -443,6 +681,18 @@ final class CheckoutScreen
             $this->texts->get(self::NAME_BUTTONS[$mode->value]),
             ClientNameHandler::modeCallback($mode, $checkout),
         ), $modes)];
+    }
+
+    /**
+     * A pay button of an older message tapped while the chat awaits something of another screen (an amount, a receipt):
+     * that step is left, so what is typed next is not its answer. A checkout on screen stays, for repriced() and the
+     * claim.
+     */
+    private function leaveOtherStep(Context $ctx): void
+    {
+        if (!$ctx->session->inState(self::STATE)) {
+            $ctx->session->leave();
+        }
     }
 
     /**
@@ -499,6 +749,7 @@ final class CheckoutScreen
     /** The kept discount code no longer holds as the checkout is paid: dropped, why said, «بازگشت» to the checkout without it. */
     private function codeLost(Context $ctx, string $checkout, string $reason): void
     {
+        $this->leaveOtherStep($ctx);
         $this->keepCode($ctx, $checkout, null);
         $ctx->edit($this->texts->render(BotText::DiscountCodeLost, ['reason' => $reason]), ['reply_markup' => $this->buttons->backOnly($checkout)]);
     }
@@ -551,17 +802,26 @@ final class CheckoutScreen
     private function held(Context $ctx, string $checkout, PaymentHeldException $held): void
     {
         $ctx->edit($this->texts->message($held->moneyBack ? BotText::PayOnlineHeldMoneyBack : BotText::PayOnlineHeld), [
-            'reply_markup' => InlineKeyboard::make()->row(...$this->buttons->supportChat())->row($this->buttons->back($checkout))->build(),
+            'reply_markup' => $this->buttons->supportOrBack($checkout),
         ]);
     }
 
     /** Paid, but another process is delivering the order right now: say so, with what it brings once delivered. */
     private function paid(Context $ctx, Order $order): void
     {
-        $ctx->replace($this->texts->render(BotText::PayProcessing, [
+        $words = $this->texts->render(BotText::PayProcessing, [
             'order' => $order->id,
             'outcome' => $this->texts->part(ReceiptHandler::outcome($order->type)),
-        ]));
+        ]);
+        $this->owed->tell($ctx, null, static fn(): array => $ctx->replace($words), $words, coming: strip_tags($words));
+    }
+
+    /** Paid, its delivery failed: support finishes it. Said whatever Telegram takes, so nobody pays again for it. */
+    private function undelivered(Context $ctx, Order $order): void
+    {
+        $words = $this->card->failedText($order);
+        $ctx->done($words);
+        $this->owed->tell($ctx, OwedMessage::order($order), static fn(): array => $ctx->replace($words), $words, coming: strip_tags($words));
     }
 
     /**
@@ -618,9 +878,67 @@ final class CheckoutScreen
     }
 
     /**
+     * The picked way to pay cannot ask in its gateway's currency now — its rate not usable, and none of its own
+     * (PaymentMethods::asksFor()) —: said in a popup on the button tapped, in the words a refusal of it has
+     * (MethodUnavailableException::currency()). Nothing for any other reason, nor for a method switched off or gone.
+     */
+    private function currencyLost(Context $ctx, ?PaymentMethod $method): void
+    {
+        if ($method === null || !$method->enabled) {
+            return;
+        }
+        try {
+            $this->methods->asksFor($method, '0');
+        } catch (CurrencyUnavailableException $e) {
+            $ctx->answer(MethodUnavailableException::currency($method, $e->state->currency)->getMessage(), alert: true);
+        }
+    }
+
+    /**
+     * A line per way to pay of `$methods` whose gateway is asked in another currency (CheckoutMethodCurrency): what it
+     * asks for `$amount` — the price written exactly in its currency (`$priced`, a quote's: Orders\DTO\Quote::priced()),
+     * else the Toman converted (PaymentMethods::wouldAsk()) —, as a payment with it would be made now; none for a way asked
+     * in Toman, nor one whose rate went this very moment (the tap is refused then, its words said: currencyLost()).
+     *
+     * @param list<PaymentMethod> $methods
+     * @param array<string, string> $priced By currency code
+     */
+    private function asked(array $methods, string $amount, array $priced): Html
+    {
+        $lines = [];
+        foreach ($methods as $method) {
+            $asks = $this->methods->wouldAsk($method, $amount, $priced);
+            if ($asks !== null) {
+                $lines[] = $this->texts->part(BotText::CheckoutMethodCurrency, [
+                    'payment_method' => PremiumText::name($method->label, null),
+                    'currency_amount' => ForeignAmount::value($asks->currency, $asks->amount),
+                ]);
+            }
+        }
+
+        return Html::lines(...$lines);
+    }
+
+    /**
+     * What the payment's gateway asks in its own currency (PayOnlineCurrency), as the payment keeps it (`currency`,
+     * `currency_amount`: asked once, never worked out again); '' for one asked in Toman.
+     */
+    private function inCurrency(Payment $payment): Html|string
+    {
+        $currency = $payment->currency;
+        $amount = $payment->currency_amount;
+        if ($currency === null || $currency->isBase() || $amount === null || $amount === '') {
+            return '';
+        }
+
+        return $this->texts->part(BotText::PayOnlineCurrency, ['currency' => $currency->title(), 'currency_amount' => ForeignAmount::value($currency, $amount)]);
+    }
+
+    /**
      * An online gateway's page to pay on (PayOnline): the order's number, the exact sum the page asks (a gateway may add a
      * few Toman to the order's, and its fee when the customer pays it), until when it takes money and what comes once
-     * paid, with «💳 پرداخت» to the page, «🔄 بررسی پرداخت» (OnlinePaymentHandler) and «بازگشت» to the checkout. Nothing
+     * paid — under it, for a gateway asked in another currency, the sum its page asks in it (inCurrency()) —, with
+     * «💳 پرداخت» to the page, «🔄 بررسی پرداخت» (OnlinePaymentHandler) and «بازگشت» to the checkout. Nothing
      * is awaited in the chat: the gateway's word settles it, and the notice of it comes as any settled payment's. A
      * gateway that gave a card to show in the bot gets it under the page (PayOnlineCard: its holder and bank when the
      * gateway named them) with the copy buttons, protected as a card transfer is (showCard()).
@@ -635,6 +953,8 @@ final class CheckoutScreen
             'deadline' => $link->expiresAt === null ? '' : $this->texts->part(BotText::PayOnlineDeadline, ['until' => Persian::date($link->expiresAt, withTime: true)]),
             'outcome' => $this->texts->part(ReceiptHandler::outcome($payment->order->type)),
         ]);
+        // A gateway asked in another currency: the sum its page asks in it, under the page's words (a reworded PayOnline too).
+        $text = BotTexts::paragraphs($text, $this->inCurrency($payment));
         $keyboard = InlineKeyboard::make()->row(InlineKeyboard::url($this->texts->get(BotText::PayOnlineButton), $link->url));
         // A card only with its number.
         $transfer = (string) $link->card?->card === '' ? null : $link->card;
@@ -713,28 +1033,58 @@ final class CheckoutScreen
             'contact' => $this->bot->supportContact(),
             'outcome' => $this->texts->part(ReceiptHandler::outcome($order->type)),
             'instructions' => $instructions,
-        ] + ($listening ? ['amount_rial' => Money::rials($payment->amount)] : []))), ['reply_markup' => InlineKeyboard::make()->row(...$this->buttons->supportChat())->row($this->buttons->back($checkout))->build()]);
+        ] + ($listening ? ['amount_rial' => Money::rials($payment->amount)] : []))), ['reply_markup' => $this->buttons->supportOrBack($checkout)]);
     }
 
-    /** What the paid order delivered, as a fresh message, with the way on that fits what it was. */
+    /**
+     * What the paid order delivered, as a fresh message, with the way on that fits what it was — then the free services it
+     * came with as gifts, each by its own card (GiftGiving::sendServices()). It is paid and done by now: a message Telegram
+     * does not take is owed, never a failure to try again (OwedMessages).
+     */
     private function delivered(Context $ctx, Order $order): void
     {
-        $ctx->delete();
-        $this->card->sendSettled($ctx->chatId(), $order, match ($order->type) {
+        $service = ['reply_markup' => $this->buttons->serviceOnly((int) $order->subscription_id)];
+        $options = match ($order->type) {
             OrderType::Traffic => ['reply_markup' => $this->buttons->backOnly(MainMenu::AGENCY)],
             OrderType::WalletTopUp => ['reply_markup' => $this->buttons->backOnly(MainMenu::WALLET)],
-            OrderType::Renewal, OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices => ['reply_markup' => $this->buttons->serviceOnly((int) $order->subscription_id)],
+            OrderType::Renewal, OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices => $service,
             OrderType::Purchase => [],
-        });
+            OrderType::Usage => throw OrderType::usageNotDelivered(),
+        };
+        $ctx->delete();
+        try {
+            $this->owed->tell(
+                $ctx,
+                OwedMessage::order($order),
+                fn(): array => $this->card->sendSettled($ctx->chatId(), $order, $options),
+                $this->texts->get(OwedMessages::unsentText($order)),
+                $order->type === OrderType::Purchase ? $service : $options,
+            );
+        } finally {
+            $this->giving->sendServices($order);
+        }
     }
 
-    /** The wallet cannot cover it: balance, price and what is missing, with the top-up and «بازگشت». */
+    /**
+     * Nothing ordered while the wallet must be topped up first — it cannot cover the price, or, for a «پرداخت به ازای
+     * مصرف» plan, is in debt or keeps another usage service of theirs switched off —: why (`$text`), with the top-up and
+     * «بازگشت».
+     *
+     * @param array<string, string|Html> $values
+     */
+    private function topUpFirst(Context $ctx, string $checkout, BotText $text, array $values): void
+    {
+        $ctx->edit($this->texts->render($text, $values), ['reply_markup' => InlineKeyboard::make()->row($this->buttons->topUp())->row($this->buttons->back($checkout))->build()]);
+    }
+
+    /** The wallet cannot cover it: its balance, the price and what is missing. */
     private function short(Context $ctx, Shortfall $shortfall, string $checkout): void
     {
-        $ctx->edit($this->texts->render(BotText::PayInsufficient, [
-            'balance' => Messages::balance($shortfall->balance),
-            'amount' => Money::format($shortfall->price),
-            'missing' => Money::format($shortfall->missing),
-        ]), ['reply_markup' => InlineKeyboard::make()->row($this->buttons->topUp())->row($this->buttons->back($checkout))->build()]);
+        $style = $this->prices->messages();
+        $this->topUpFirst($ctx, $checkout, BotText::PayInsufficient, [
+            'balance' => Messages::balance($shortfall->balance, $style),
+            'amount' => $style->format($shortfall->price),
+            'missing' => $style->format($shortfall->missing),
+        ]);
     }
 }

@@ -20,6 +20,9 @@ final class ConfigFile
 
     private const WIDTH = 120;
 
+    /** The section at the end for the settings ConfigKeys places in none. */
+    private const OTHER = 'Other settings';
+
     private const HEADER = <<<'TEXT'
         AmoBot's configuration: this shop's settings, as WordPress keeps its own in wp-config.php.
 
@@ -138,9 +141,9 @@ final class ConfigFile
 
         $sections = [];
         foreach ($settings as $key => $value) {
-            $sections[ConfigKeys::sectionOf($key) ?? 'Other settings'][$key] = $value;
+            $sections[ConfigKeys::sectionOf($key) ?? self::OTHER][$key] = $value;
         }
-        foreach ([...array_keys(ConfigKeys::SECTIONS), 'Other settings'] as $section) {
+        foreach ([...array_keys(ConfigKeys::SECTIONS), self::OTHER] as $section) {
             $declared = ConfigKeys::SECTIONS[$section] ?? [];
             $set = $sections[$section] ?? [];
             if ($declared === [] && $set === []) {

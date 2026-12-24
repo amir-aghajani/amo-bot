@@ -32,6 +32,10 @@ final class Words
     public const EDIT = '✏️ ویرایش';
     public const CREATE = '✔️ ساختن';
     public const SAVE = '💾 ذخیره';
+
+    /** In the save's place once someone else saved the row since its form was opened (OpenedRow): the form anew, on theirs. */
+    public const SEE_FRESH = '🔄 دیدن نسخه تازه';
+
     public const DELETE = '🗑 حذف';
 
     /** The one way out of a question, a confirmation or a wizard. */
@@ -65,7 +69,6 @@ final class Words
     public const INACTIVE = '⏸ غیرفعال';
     public const PENDING = '🟡 در انتظار';
     public const FAILED = '🔴 خطا';
-    public const REJECTED = '🔴 ردشده';
 
     /** What is said for a value there is none of. */
     public const NONE = '—';
@@ -96,6 +99,12 @@ final class Words
     public const NOT_NUMBER = 'یک عدد بنویسید.';
     public const NOT_TOMAN = 'مبلغ را به تومان بنویسید، مثل ۵۰۰۰۰ یا «۵۰ هزار تومان».';
 
+    /** Said where a secret is asked. */
+    public const SECRET_READ = 'پیامتان بعد از خواندن پاک می‌شود و دیگر نشان داده نمی‌شود.';
+
+    /** Said on a form's card while its draft is not saved. */
+    public const UNSAVED = '✏️ تغییرها هنوز ذخیره نشده‌اند.';
+
     // The home and what moves around it.
 
     public const WAITING = '🔔 در انتظار';
@@ -104,6 +113,15 @@ final class Words
 
     /** Said over the home when a button's screen is gone or its data unreadable (a window of an older version). */
     public const OLD_BUTTON = 'این دکمه قدیمی است؛ از همین‌جا ادامه دهید.';
+
+    /** Said over the screen an older window's button opens instead of doing what it says (AdminHandler::tapped()). */
+    public const OLD_WINDOW = 'این پنجره قدیمی بود و کاری انجام نشد؛ وضعیت فعلی را اینجا می‌بینید.';
+
+    /** Said when what a «بله» was asked about is no longer that (Admin::stillAbout()). */
+    public const CHANGED_SINCE = 'بعد از این سوال چیزی عوض شده است؛ برای همین کاری انجام نشد. وضعیت فعلی را ببینید و اگر هنوز می‌خواهید، دوباره بزنید.';
+
+    /** Said under a typed secret Telegram would not let the bot delete (AdminHandler::answered()). */
+    public const SECRET_STAYS = '⚠️ ربات نتوانست این پیام را پاک کند و مقدار محرمانه آن هنوز در گفتگو دیده می‌شود؛ خودتان پیام را پاک کنید.';
 
     /** Said over the home when the shop the owner picked is gone (AdminHandler::shopGone()). */
     public const SHOP_GONE = 'فروشگاهی که انتخاب کرده بودید دیگر نیست؛ فروشگاه اصلی باز شد و کاری انجام نشد.';
@@ -143,7 +161,7 @@ final class Words
 
     /**
      * «▶️ روشن کردن «label»» or «⏸ خاموش کردن «label»»: a switch's button, saying the state a tap sets — a label
-     * that quotes something itself («روش «تمدید پلن فعلی»») unquoted.
+     * that quotes something itself («روش «افزایش روز و حجم»») unquoted.
      */
     public static function turn(bool $on, string $label, int $most = Button::LABEL_MOST): string
     {
@@ -153,6 +171,47 @@ final class Words
         }
 
         return $verb . ' «' . Fmt::cut($label, max(8, $most - mb_strlen($verb) - 3)) . '»';
+    }
+
+    /**
+     * Why word of a change did not reach `$whom` («مشتری», «نماینده»), from the API's `delivery` past «told» and
+     * «emailed», in the panel's words; without a Telegram account (`$telegram`) it was to go by email.
+     */
+    public static function notTold(string $whom, string $delivery, bool $telegram): string
+    {
+        return match ($delivery) {
+            'turned_away' => $whom . ' ربات را مسدود کرده یا حسابش دیگر نیست',
+            'unreachable' => $telegram ? 'تلگرام در دسترس نبود' : 'سرور ایمیل در دسترس نبود',
+            'refused' => 'تلگرام پیام را نپذیرفت',
+            default => 'این ' . $whom . ' تلگرام ندارد، و ایمیلی هم برایش نرفت: ایمیلی ندارد، یا ارسال ایمیل راه نیفتاده است',
+        };
+    }
+
+    /**
+     * Word that `$what` («پیام», «یادآوری») may have reached `$whom` or not: the API's `delivery` «unsure». Said so that
+     * nobody sends it twice unasked.
+     */
+    public static function unsure(string $what, string $whom): string
+    {
+        return "تلگرام جواب نداد و معلوم نیست {$what} رسیده باشد؛ پیش از فرستادن دوباره، از {$whom} بپرسید.";
+    }
+
+    /**
+     * The chips of an enum's states by their values, in the order of `$marks`: each one's mark, then its name — the
+     * enum's own (`$label`: its label()), so a screen keeps only the emoji.
+     *
+     * @param array<string, string> $marks
+     * @param callable(string): string $label
+     * @return array<string, string>
+     */
+    public static function chips(array $marks, callable $label): array
+    {
+        $chips = [];
+        foreach ($marks as $value => $mark) {
+            $chips[$value] = $mark . ' ' . $label($value);
+        }
+
+        return $chips;
     }
 
     /** «صفحه ۲ از ۵». */

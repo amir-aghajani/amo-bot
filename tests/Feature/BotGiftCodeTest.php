@@ -8,6 +8,7 @@ use App\Modules\Rewards\Enums\GiftCodeKind;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Rewards\Services\GiftCodes;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
@@ -73,8 +74,29 @@ final class BotGiftCodeTest extends BotTestCase
             self::assertSame([self::text($text)], $this->said(), $code);
         }
 
+        self::assertSame('0.00', $this->ali->balance());
+
         $this->send($this->message('GOODCODE2345'));
         self::assertSame('20000.00', $this->ali->balance(), 'still awaited after the refusals');
+    }
+
+    public function testWhatIsNoCodeGivesNothingAndACodeIsStillAwaited(): void
+    {
+        $this->giftCodesOn();
+        $this->giftCode('NOWRUZ7K3M9QXAPT');
+        $this->send($this->message(Messages::MENU_GIFT));
+
+        foreach (['%', 'NOWRUZ7K3M9QXAP_', "' OR '1'='1", '<b>x</b>', '۵۰،۰۰۰', str_repeat('A', 4096)] as $typed) {
+            $this->send($this->message($typed));
+            self::assertSame([self::text(BotText::GiftCodeUnknown)], $this->said(), mb_substr($typed, 0, 20));
+        }
+        $this->send($this->message(null, ['sticker' => ['file_id' => 's1']]));
+        self::assertSame([self::text(BotText::GiftCodeAsk)], $this->said(), 'no words: asked again');
+        self::assertSame('0.00', $this->ali->balance());
+        self::assertNull(GiftCode::query()->sole()->redeemed_at);
+
+        $this->send($this->message('NOWRUZ7K3M9QXAPT'));
+        self::assertSame('50000.00', $this->ali->balance());
     }
 
     public function testAPlansServiceIsSentAndSaid(): void
@@ -95,18 +117,34 @@ final class BotGiftCodeTest extends BotTestCase
         self::assertCount(2, $said, 'the service, then the word on it');
         self::assertStringContainsString('یک‌ماهه', $said[0]);
         self::assertSame(self::text(BotText::GiftCodePlan, ['plan' => 'یک‌ماهه']), $said[1]);
+        self::assertSame([$this->ali->id, $plan->id], [Subscription::query()->sole()->user_id, Subscription::query()->sole()->plan_id]);
+        self::assertSame($this->ali->id, GiftCode::query()->where('code', 'PLANGIFT2345')->sole()->redeemed_by);
+
+        // Asked for again, the same code brings no second service.
+        $this->send($this->message(Messages::MENU_GIFT));
+        $this->send($this->message('PLANGIFT2345'));
+        self::assertSame([self::text(BotText::GiftCodeYours)], $this->said());
+        self::assertSame(1, Subscription::query()->count());
     }
 
     public function testTooManyWrongCodesIsAWait(): void
     {
         $this->giftCodesOn();
+        $this->giftCode('GOODCODE2345');
         $this->send($this->message(Messages::MENU_GIFT));
         for ($i = 0; $i < GiftCodes::WRONG_CODES; $i++) {
             $this->send($this->message("WRONG{$i}CODE"));
         }
 
-        $this->send($this->message('WRONGAGAIN22'));
-        self::assertSame([self::text(BotText::GiftCodeWait, ['minutes' => '۶۰'])], $this->said());
+        foreach (['WRONGAGAIN22', 'GOODCODE2345'] as $code) {
+            $this->send($this->message($code));
+            self::assertSame([self::text(BotText::GiftCodeWait, ['minutes' => '۶۰'])], $this->said(), "{$code}: whatever is typed, so a right guess tells nothing");
+        }
+        self::assertSame('0.00', $this->ali->balance());
+
+        Carbon::setTestNow(now()->addHour()->addSecond());
+        $this->send($this->message('GOODCODE2345'));
+        self::assertSame('50000.00', $this->ali->balance(), 'the wait over');
     }
 
     public function testWhileOffTheScreenSaysSo(): void

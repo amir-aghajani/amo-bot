@@ -100,7 +100,7 @@ final class FakeRialit
         if ($request->getMethod() === 'POST' && $path === $base . '/send') {
             return $this->send($body);
         }
-        if ($request->getMethod() === 'GET' && preg_match('~^' . preg_quote($base, '~') . '/status/([^/]+)$~', $path, $token) === 1) {
+        if ($request->getMethod() === 'GET' && preg_match('~^' . preg_quote($base, '~') . '/status/([^/]+)\z~', $path, $token) === 1) {
             return $this->status($token[1]);
         }
         if ($request->getMethod() === 'GET' && $path === $base . '/webhook') {
@@ -170,7 +170,7 @@ final class FakeRialit
         $event = $fields + [
             'event_id' => sprintf('%08x-%04x-4%03x-a%03x-%012x', random_int(0, 0xffffffff), random_int(0, 0xffff), random_int(0, 0xfff), random_int(0, 0xfff), random_int(0, 0xffffffffffff)),
             'type' => $type,
-            'created_at' => gmdate('Y-m-d\TH:i:s\Z'),
+            'created_at' => gmdate('Y-m-d\TH:i:s\Z', now()->getTimestamp()),
             'data' => $token === null ? [] : ['id' => $token, 'status' => substr($type, strlen('payment.')), 'amount' => $this->payments[$token]['amount'] ?? 0],
         ];
 

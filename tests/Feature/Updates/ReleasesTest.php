@@ -6,10 +6,12 @@ namespace Tests\Feature\Updates;
 
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Updates\GitHub;
+use App\Modules\Updates\Release;
 use App\Modules\Updates\Releases;
 use App\Modules\Updates\Tasks\CheckReleasesTask;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * AmoBot's newest release as the shop knows it: read from GitHub's API, kept as the installation's state and read again
@@ -37,6 +39,30 @@ final class ReleasesTest extends UpdateTestCase
 
         self::assertSame($this->later, $releases->check()['release']?->version);
         self::assertCount(3, $this->gitHub->calls(), 'the owner\'s «بررسی دوباره» reads it at once');
+    }
+
+    /** @return iterable<string, array{int, bool}> How many items the notes have, a hundred characters each with its line break, and whether they are cut */
+    public static function lengths(): iterable
+    {
+        $most = intdiv(Release::NOTES_MAX, 100);
+        yield 'as long as this release\'s' => [600, false];
+        yield 'at the bound' => [$most, false];
+        yield 'just over it' => [$most + 1, true];
+        yield 'far over it' => [2 * $most, true];
+    }
+
+    #[DataProvider('lengths')]
+    public function testNotesLongerThanTheScreenShowsEndWithAnItemAndSaySo(int $items, bool $cut): void
+    {
+        $item = '- See [the page](https://example.com/page) and `php bin/console x`';
+        $item .= str_repeat('.', 99 - strlen($item));
+        $this->gitHub->publish($this->next, notes: implode("\n", array_fill(0, $items, $item)));
+
+        $this->service(Releases::class)->check();
+        $latest = $this->screen($this->get('/api/admin/system/update'))['latest'];
+
+        self::assertSame($cut, $latest['notes_cut'], 'said from what was kept too');
+        self::assertSame(implode("\n", array_fill(0, min($items, intdiv(Release::NOTES_MAX, 100)), $item)), $latest['notes']);
     }
 
     public function testGitHubOutOfReachIsNotAskedAgainOnEveryScreen(): void

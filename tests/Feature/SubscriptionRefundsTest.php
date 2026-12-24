@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Notifications\Enums\NoticeType;
+use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
@@ -83,6 +86,7 @@ final class SubscriptionRefundsTest extends HttpTestCase
             'synced_at' => $service->refresh()->last_synced_at?->toIso8601String(),
             'fingerprint' => $this->seen($service),
             'orders' => [['id' => $purchase->id, 'type' => 'purchase', 'amount' => '120000.00', 'left' => '0.5000', 'worth' => '60000.00']],
+            'gifts' => null,
         ], $this->quoteOverHttp($service), 'half its traffic used, a third of its time: the traffic counts');
     }
 
@@ -217,7 +221,7 @@ final class SubscriptionRefundsTest extends HttpTestCase
     public function testAServiceWithNothingPaidHasNothingToGiveBack(): void
     {
         $claimed = $this->mirrored($this->claimedSubscription($this->ali, $this->server, 'hand_made'));
-        self::assertSame(['paid' => '0.00', 'traffic_left' => 1.0, 'time_left' => 1.0, 'fraction' => 0.0, 'fee_percent' => 0, 'amount' => '0.00', 'basis' => 'both', 'reason' => 'nothing_paid', 'synced_at' => $claimed->refresh()->last_synced_at?->toIso8601String(), 'fingerprint' => $this->seen($claimed), 'orders' => []], $this->quoteOverHttp($claimed), 'added by its link: no order');
+        self::assertSame(['paid' => '0.00', 'traffic_left' => 1.0, 'time_left' => 1.0, 'fraction' => 0.0, 'fee_percent' => 0, 'amount' => '0.00', 'basis' => 'both', 'reason' => 'nothing_paid', 'synced_at' => $claimed->refresh()->last_synced_at?->toIso8601String(), 'fingerprint' => $this->seen($claimed), 'orders' => [], 'gifts' => null], $this->quoteOverHttp($claimed), 'added by its link: no order');
 
         $gift = $this->running('ali_2');
         $this->sold($gift, '0.00', ['pricing' => OrderPricing::Gift]);
@@ -381,6 +385,45 @@ final class SubscriptionRefundsTest extends HttpTestCase
         self::assertSame(SubscriptionStatus::Deleted, $kept->refresh()->status, 'kept, its client gone from the panel');
     }
 
+    public function testMoneyGivenBackGoesToTheAccountThatStaysWhenItsCustomersIsMergedAwayMeanwhile(): void
+    {
+        $service = $this->running();
+        $purchase = $this->sold($service);
+        $stays = $this->webCustomer();
+        $stays->forceFill(['created_at' => now()->subYear()])->save();
+        $merged = false;
+        FakeProvider::$onCall = function (int $server, string $call) use ($stays, &$merged): void {
+            if ($call === 'deleteClient' && !$merged) {
+                $merged = true;
+                $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
+            }
+        };
+
+        $response = $this->postJson("/api/admin/subscriptions/{$service->id}/delete", ['refund_amount' => '50000', 'refund_fingerprint' => $this->seen($service)]);
+
+        self::assertTrue($merged);
+        self::assertSame(204, $response->getStatusCode(), (string) $response->getBody());
+        self::assertFalse(Subscription::query()->whereKey($service->id)->exists());
+        self::assertSame(['50000.00', '50000.00'], [$stays->refresh()->balance(), $purchase->refresh()->refunded_amount], 'given to the account that has the service now');
+        self::assertSame([$stays->id], Notification::query()->where('type', NoticeType::ServiceDeleted->value)->pluck('user_id')->all(), 'and told there');
+    }
+
+    public function testAServiceReadBeforeItsCustomersAccountWasMergedAwayIsQuotedAsTheOneThatStaysHasIt(): void
+    {
+        $service = $this->running();
+        $this->sold($service);
+        $seen = $this->seen($service);
+        $stays = $this->webCustomer();
+        $stays->forceFill(['created_at' => now()->subYear()])->save();
+        $read = Subscription::query()->with('user')->findOrFail($service->id);
+
+        $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
+        $this->service(SubscriptionActions::class)->delete($read, $this->panelActor(), null, false, giveBack: '50000', fingerprint: $seen);
+
+        self::assertFalse(Subscription::query()->whereKey($service->id)->exists());
+        self::assertSame('50000.00', $stays->refresh()->balance());
+    }
+
     public function testWhatWasPaidChangingMeanwhileKeepsTheService(): void
     {
         $service = $this->running();
@@ -409,7 +452,7 @@ final class SubscriptionRefundsTest extends HttpTestCase
         self::assertSame('100000.00', $this->ali->balance());
     }
 
-    public function testAQuoteSeenBeforeARenewalIsRefusedEitherWay(): void
+    public function testAQuoteSeenBeforeARenewalIsRefused(): void
     {
         $service = $this->running();
         $this->sold($service);
@@ -418,7 +461,7 @@ final class SubscriptionRefundsTest extends HttpTestCase
         self::assertSame(['120000.00', '60000.00'], [$seen['paid'], $seen['amount']]);
         $renewal = $this->renewBy($service, RenewalMethod::Extend);
 
-        // V8: the quoted amount, chosen of the purchase alone, would have spread over the renewal too.
+        // The quoted amount, chosen of the purchase alone, would have spread over the renewal too.
         $response = $this->postJson("/api/admin/subscriptions/{$service->id}/delete", ['refund_amount' => $seen['amount'], 'refund_fingerprint' => $seen['fingerprint']]);
 
         $this->assertRefusedUnder('refund_amount', sprintf(SubscriptionActions::QUOTE_STALE, Money::format('240000'), Money::format('180000')), $response);

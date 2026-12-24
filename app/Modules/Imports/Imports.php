@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace App\Modules\Imports;
 
 use App\Core\Database\Transitions;
+use App\Core\Database\Unreachable;
 use App\Core\Drivers\Registry;
+use App\Core\Exceptions\ShopBusyException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Scheduling\ShopWork;
+use App\Core\Scheduling\ShopWorks;
 use App\Core\Security\Encrypter;
 use App\Core\Support\FileLock;
+use App\Core\Support\Files;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
@@ -17,7 +22,7 @@ use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportSource;
 use App\Modules\Imports\Enums\ImportStage;
 use App\Modules\Imports\Enums\ProblemReason;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportProblem;
 use App\Modules\Imports\Models\ImportRow;
@@ -30,7 +35,10 @@ use App\Modules\Imports\Writers\ServerWriter;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\ProviderRegistry;
 use App\Support\Text;
+use Illuminate\Database\ConcurrencyErrorDetector;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\LostConnectionDetector;
+use Illuminate\Database\QueryException;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
 
@@ -76,6 +84,7 @@ final class Imports
         /** The imports' folder (storage/imports): the Stager's per import, and the locks beside them. */
         private readonly string $folder,
         private readonly ProviderRegistry $providers,
+        private readonly ShopWorks $works,
     ) {}
 
     /** @return list<Migrator> The bots an import reads, in the order they are registered. */
@@ -133,11 +142,25 @@ final class Imports
      * as it then stands. True when it ran; false when another step held the import (its lock) and nothing was done — what
      * a caller stepping in a loop waits on before asking again. A step that ends the import lets go of its staged copy
      * and files.
+     *
+     * @throws ShopBusyException while an update installs or a backup is restored (ShopWorks): the same step goes after it
      */
     public function advance(Import $import, Budget $budget): bool
     {
         $lock = FileLock::take($this->lockOf($import));
         if ($lock === null) {
+            $import->refresh();
+
+            return false;
+        }
+        try {
+            $hold = $this->works->take(ShopWork::Import);
+        } catch (ShopBusyException $e) {
+            $lock->release();
+            if ($e->running !== ShopWork::Import) {
+                throw $e;
+            }
+            // The last step of an import cancelled a moment ago, still on its way out.
             $import->refresh();
 
             return false;
@@ -153,6 +176,7 @@ final class Imports
                 };
             });
         } finally {
+            $hold->release();
             $lock->release();
             $import->refresh();
             if (!$import->phase->open()) {
@@ -173,12 +197,12 @@ final class Imports
     {
         $import->refresh();
         if ($import->phase !== ImportPhase::Review) {
-            throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
+            throw ImportRefusals::on('import', ImportRefusals::NOT_NOW);
         }
         $checked = Choices::check($choices, $import->survey ?? [], $this->packageServers())->toArray();
         // Only while it is in review: a start a moment ago keeps the choices it started on.
         if (Import::query()->whereKey($import->id)->where('phase', ImportPhase::Review->value)->update(['choices' => json_encode($checked, JSON_THROW_ON_ERROR), 'updated_at' => now()]) !== 1) {
-            throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
+            throw ImportRefusals::on('import', ImportRefusals::NOT_NOW);
         }
 
         return $import->refresh();
@@ -194,10 +218,10 @@ final class Imports
     {
         $import->refresh();
         if ($import->phase !== ImportPhase::Review) {
-            throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
+            throw ImportRefusals::on('import', ImportRefusals::NOT_NOW);
         }
         if (self::readBefore($import)) {
-            throw ImportRefusedException::on('import', ImportRefusedException::READ_BEFORE);
+            throw ImportRefusals::on('import', ImportRefusals::READ_BEFORE);
         }
         $survey = $import->survey ?? [];
         $packages = $this->packageServers();
@@ -210,7 +234,7 @@ final class Imports
             'started_at' => now(),
         ]);
         if (!$moved) {
-            throw ImportRefusedException::on('import', ImportRefusedException::NOT_NOW);
+            throw ImportRefusals::on('import', ImportRefusals::NOT_NOW);
         }
         $this->logger->info('Import {id} of {migrator} started', ['id' => $import->id, 'migrator' => $import->migrator]);
 
@@ -218,26 +242,31 @@ final class Imports
     }
 
     /**
-     * An open import cancelled — its staged copy and files gone now, or by the step under way as it stops —; an ended
-     * one's record deleted, its problems with it (what it brought stays linked: a later import still knows it).
+     * An open import cancelled, its staged copy and files gone now, or by the step under way as it stops.
+     *
+     * @throws ValidationException under `import` when it ended already, by itself or by another cancel
      */
     public function cancel(Import $import): void
     {
-        $import->refresh();
-        if (!$import->phase->open()) {
-            $this->discard($import);
-            $import->delete();
+        if (!$this->stop($import)) {
+            throw ImportRefusals::on('import', ImportRefusals::NOT_NOW);
+        }
+    }
 
-            return;
+    /**
+     * An ended import's record deleted, its problems with it (what it brought stays linked: a later import still knows
+     * it).
+     *
+     * @throws ValidationException under `import` while it is open: that is cancelled first
+     */
+    public function delete(Import $import): void
+    {
+        $import->refresh();
+        if ($import->phase->open()) {
+            throw ImportRefusals::on('import', ImportRefusals::STILL_OPEN);
         }
-        if (Transitions::move($import, 'phase', self::open(), ImportPhase::Cancelled, ['finished_at' => now()])) {
-            $this->logger->info('Import {id} of {migrator} cancelled', ['id' => $import->id, 'migrator' => $import->migrator]);
-        }
-        $lock = FileLock::take($this->lockOf($import));
-        if ($lock !== null) {
-            $lock->release();
-            $this->discard($import->refresh());
-        }
+        $this->discard($import);
+        $import->delete();
     }
 
     /**
@@ -246,7 +275,7 @@ final class Imports
      *
      * @return array{problems: list<ImportProblem>, total: int}
      */
-    public function problems(Import $import, ?string $reason, ?string $kind, int $page, int $perPage = 50): array
+    public function problems(Import $import, ?string $reason, ?string $kind, int $page, int $perPage): array
     {
         $query = $import->problems();
         if ($reason !== null) {
@@ -304,20 +333,56 @@ final class Imports
 
     /**
      * Open imports nobody touched for IDLE_DAYS, cancelled; every ended import's staged copy and files that are still
-     * there (a cancel whose step was cut short), gone; and the folders and locks of imports whose record is gone.
+     * there (a cancel whose step was cut short), gone; and the folders and locks of imports whose record is gone. An
+     * import that breaks is logged and keeps no other's data here.
      */
     public function prune(): void
     {
         foreach (Import::query()->whereIn('phase', self::open())->where('updated_at', '<', now()->subDays(self::IDLE_DAYS))->get() as $import) {
-            $this->logger->info('Import {id} of {migrator} was left untouched; cancelled', ['id' => $import->id, 'migrator' => $import->migrator]);
-            $this->cancel($import);
+            $this->pruned($import, function () use ($import): void {
+                $this->logger->info('Import {id} of {migrator} was left untouched; cancelled', ['id' => $import->id, 'migrator' => $import->migrator]);
+                $this->stop($import);
+            });
         }
         foreach (Import::query()->whereNotIn('phase', self::open())->get() as $import) {
-            if ($import->panels !== null || $import->connection !== null || is_dir($this->folder . '/' . $import->id) || ImportRow::query()->where('import_id', $import->id)->exists()) {
-                $this->discard($import);
-            }
+            $this->pruned($import, function () use ($import): void {
+                if ($import->panels !== null || $import->connection !== null || is_dir($this->folder . '/' . $import->id) || ImportRow::query()->where('import_id', $import->id)->exists()) {
+                    $this->discard($import);
+                }
+            });
         }
         $this->pruneOrphans();
+    }
+
+    /**
+     * One import's part of prune(), a failure logged.
+     *
+     * @param \Closure(): void $work
+     */
+    private function pruned(Import $import, \Closure $work): void
+    {
+        try {
+            $work();
+        } catch (\Throwable $e) {
+            Unreachable::rethrow($e);
+            $this->logger->error('What import {id} keeps could not be cleared: {message}', ['id' => $import->id, 'message' => $e->getMessage(), 'exception' => $e]);
+        }
+    }
+
+    /** An open import cancelled and let go of (cancel()); false, and nothing done, when it had ended. */
+    private function stop(Import $import): bool
+    {
+        if (!Transitions::move($import, 'phase', self::open(), ImportPhase::Cancelled, ['finished_at' => now()])) {
+            return false;
+        }
+        $this->logger->info('Import {id} of {migrator} cancelled', ['id' => $import->id, 'migrator' => $import->migrator]);
+        $lock = FileLock::take($this->lockOf($import));
+        if ($lock !== null) {
+            $lock->release();
+            $this->discard($import->refresh());
+        }
+
+        return true;
     }
 
     /**
@@ -327,7 +392,7 @@ final class Imports
     private function pruneOrphans(): void
     {
         $left = [];
-        foreach (glob($this->folder . '/*') ?: [] as $path) {
+        foreach (Files::in($this->folder, folders: true) as $path) {
             if (preg_match('/^(\d+)(?:\.lock)?$/D', basename($path), $id) === 1) {
                 $left[(int) $id[1]] = true;
             }
@@ -344,18 +409,39 @@ final class Imports
 
     /**
      * A new import, refused while another is open (one at a time — decided under a lock, so two at once cannot both
-     * begin), its source then handed over: refused, the import is gone again.
+     * begin) or while an update installs or a backup is restored, its source then handed over: refused, the import is
+     * gone again.
      *
      * @param \Closure(Import): void $keep
      * @throws ValidationException
      */
     private function begin(string $key, ImportSource $source, ?string $reviewer, \Closure $keep): Import
     {
-        $migrator = $this->migrators->find($key) ?? throw ImportRefusedException::on('migrator', ImportRefusedException::UNKNOWN_MIGRATOR);
+        $migrator = $this->migrators->find($key) ?? throw ImportRefusals::on('migrator', ImportRefusals::UNKNOWN_MIGRATOR);
+        try {
+            $hold = $this->works->take(ShopWork::Import);
+        } catch (ShopBusyException $e) {
+            throw ImportRefusals::on('import', $e->getMessage());
+        }
+        try {
+            return $this->beginHeld($migrator, $source, $reviewer, $keep);
+        } finally {
+            $hold->release();
+        }
+    }
+
+    /**
+     * begin(), the shop held for it.
+     *
+     * @param \Closure(Import): void $keep
+     * @throws ValidationException
+     */
+    private function beginHeld(Migrator $migrator, ImportSource $source, ?string $reviewer, \Closure $keep): Import
+    {
         $lock = FileLock::wait($this->folder . '/begin.lock') ?? throw new \RuntimeException("The imports' folder {$this->folder} is not writable.");
         try {
             if ($this->current() !== null) {
-                throw ImportRefusedException::on('import', ImportRefusedException::BUSY);
+                throw ImportRefusals::on('import', ImportRefusals::BUSY);
             }
             $import = Import::query()->create([
                 'bot_id' => Bot::MAIN,
@@ -364,13 +450,14 @@ final class Imports
                 'phase' => ImportPhase::Reading,
                 'reviewer' => $reviewer === null ? null : Text::fit($reviewer, self::REVIEWER_MAX),
             ]);
-            // Its step's lock until its source is kept: another tab finds it open at once, but steps it only then.
-            $held = FileLock::take($this->lockOf($import));
         } finally {
             $lock->release();
         }
 
+        $held = null;
         try {
+            // Its step's lock until its source is kept: another tab finds it open at once, but steps it only then.
+            $held = FileLock::take($this->lockOf($import));
             $keep($import);
         } catch (\Throwable $e) {
             $held?->release();
@@ -403,7 +490,7 @@ final class Imports
         }
         if (!isset($import->reading[RowWriter::BY])) {
             // Begun by an earlier version: its staged rows lack what this one reads, its secrets kept as they were.
-            $this->fail($import, ImportRefusedException::READ_BEFORE);
+            $this->fail($import, ImportRefusals::READ_BEFORE);
 
             return;
         }
@@ -436,12 +523,12 @@ final class Imports
         if ($survey === null) {
             // A data-only export lacks what tells its tables apart: said as that, not as another bot's data.
             $unmapped = array_values(array_filter((array) ($import->reading['unmapped'] ?? []), 'is_string'));
-            $label = Run::isolate($migrator->describe()->label);
+            $label = Text::isolated($migrator->describe()->label);
             $this->fail($import, match (true) {
-                $unmapped !== [] => sprintf(ImportRefusedException::NO_STRUCTURE, self::named($unmapped)),
-                $instead !== null => sprintf(ImportRefusedException::ANOTHER_BOT, Run::isolate($instead), $label),
-                $recognition->missing === [] => sprintf(ImportRefusedException::NOT_ITS, $label),
-                default => sprintf(ImportRefusedException::NOT_THIS_BOT, $label, self::named($recognition->missing)),
+                $unmapped !== [] => sprintf(ImportRefusals::NO_STRUCTURE, self::named($unmapped)),
+                $instead !== null => sprintf(ImportRefusals::ANOTHER_BOT, Text::isolated($instead), $label),
+                $recognition->missing === [] => sprintf(ImportRefusals::NOT_ITS, $label),
+                default => sprintf(ImportRefusals::NOT_THIS_BOT, $label, self::named($recognition->missing)),
             });
 
             return;
@@ -478,7 +565,7 @@ final class Imports
             return;
         }
         if (self::readBefore($import)) {
-            $this->fail($import, ImportRefusedException::READ_BEFORE);
+            $this->fail($import, ImportRefusals::READ_BEFORE);
 
             return;
         }
@@ -497,10 +584,20 @@ final class Imports
 
     /**
      * The migrator could not make what it reads into records (its data is not as it expects): every step would stop at
-     * the same place, so the import fails, its cause logged.
+     * the same place, so the import fails, its cause logged. What is the shop's own database's for a moment — a connection
+     * lost, a deadlock — goes up instead: the import stays where it is, and the next step goes on from there.
+     *
+     * @throws QueryException
      */
     private function broken(Import $import, \Throwable $e): void
     {
+        if ($e instanceof QueryException) {
+            // The database's own words: the exception's quote the statement, its values too.
+            $cause = $e->getPrevious() ?? $e;
+            if ((new LostConnectionDetector())->causedByLostConnection($cause) || (new ConcurrencyErrorDetector())->causedByConcurrencyError($cause)) {
+                throw $e;
+            }
+        }
         $this->logger->error('Import {id} of {migrator} could not go on: {message}', ['id' => $import->id, 'migrator' => $import->migrator, 'message' => $e->getMessage(), 'exception' => $e]);
         $this->fail($import, self::BROKEN);
     }
@@ -554,7 +651,7 @@ final class Imports
      */
     private static function named(array $names): string
     {
-        return implode('، ', array_map(Run::isolate(...), array_slice($names, 0, self::FEW))) . (count($names) > self::FEW ? '، …' : '');
+        return implode('، ', array_map(Text::isolated(...), array_slice($names, 0, self::FEW))) . (count($names) > self::FEW ? '، …' : '');
     }
 
     /**
@@ -655,7 +752,9 @@ final class Imports
      * The problems by reason, in ProblemReason's order: the rows of import_problems counted, and the reasons only counted
      * — and apart from them, never in their total, the notes on what came (ProblemReason::noted(): `notes`).
      *
-     * @return array{total: int, by_reason: list<array{reason: string, label: string, count: int}>, notes: list<array{reason: string, label: string, count: int}>}
+     * `counted` says a reason is only counted, with no rows to list (problems()).
+     *
+     * @return array{total: int, by_reason: list<array{reason: string, label: string, count: int, counted: bool}>, notes: list<array{reason: string, label: string, count: int, counted: bool}>}
      */
     private static function problemsByReason(Import $import): array
     {
@@ -666,7 +765,7 @@ final class Imports
         foreach (ProblemReason::cases() as $reason) {
             $count = (int) ($rows[$reason->value] ?? 0) + ($counted[$reason->value] ?? 0);
             if ($count > 0) {
-                $line = ['reason' => $reason->value, 'label' => $reason->label(), 'count' => $count];
+                $line = ['reason' => $reason->value, 'label' => $reason->label(), 'count' => $count, 'counted' => $reason->rowless()];
                 if ($reason->noted()) {
                     $notes[] = $line;
                 } else {

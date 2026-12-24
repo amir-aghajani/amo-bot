@@ -13,12 +13,14 @@ use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\WebhookWord;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
+use App\Modules\Rates\Enums\Currency;
 use App\Support\Money;
 use GuzzleHttp\ClientInterface;
 
 /**
  * A NOWPayments method's gateway, on its API (v1, the merchant's key in `x-api-key`): an invoice is opened in US dollars
- * — the order's Toman at the owner's rate, a cent rounded up — and the customer pays it on NOWPayments' page in a coin
+ * — the dollars the shop asks of it (OnlineRequest's: the order's exact dollar price, or its Toman at a rate, a cent
+ * rounded up — Services\PaymentMethods::asks()) — and the customer pays it on NOWPayments' page in a coin
  * they pick there, which makes a payment of that invoice at NOWPayments; their browser comes back to the shop's callback
  * address after (only a reason to ask). The key alone asks about a payment by its id (payment/<id>) and nothing else of
  * use: the payments of an invoice are listed only for a token of the merchant's own e-mail and password, which the shop
@@ -36,10 +38,10 @@ use GuzzleHttp\ClientInterface;
  * failed are over — held when money came on them —, refunded is over; a state the shop does not know is asked about
  * again — held when money came on it. Money on it is any amount paid but nothing — one it cannot read included. Paid,
  * the others with money on them are said beside it (OnlineVerdict::$besides), for the report group. Nothing heard yet,
- * or every payment heard over, waits
- * while the page takes money and closes after (a notice that comes later still settles it). Its details kept on the payment
- * (`payments.invoice`): the invoice's id, the shop's reference for it, the dollars asked, the rate they were asked at, and
- * the coin the owner set. The invoice's id is the payment's reference, the paid payment's id once paid; its page is shown
+ * or every payment heard over, waits while the page takes money and closes after (a notice that comes later still
+ * settles it). Its details kept on the payment (`payments.invoice`): the invoice's id, the shop's reference for it, the
+ * dollars asked, the rate they were converted at (for the order's exact dollar price, what it was worth at), and the
+ * coin the owner set. The invoice's id is the payment's reference, the paid payment's id once paid; its page is shown
  * at the order's own sum, the coin's amount NOWPayments' page's to show.
  */
 final class NowPaymentsGateway implements SignedWebhook
@@ -82,6 +84,8 @@ final class NowPaymentsGateway implements SignedWebhook
     private const UNKNOWN = 'unknown';
 
     /**
+     * @param int $usdRate The Toman a dollar the owner set on the method; 0 for none (the shop's): only a payment the
+     *                     shop asks no dollars of (one kept before the shop had rates) is converted at it here
      * @param string $coin The one coin its page asks for, by NOWPayments' ticker; '' for the customer's pick
      * @param string $webhookUrl The shop's address for NOWPayments' notices (Urls::paymentWebhook())
      */
@@ -102,16 +106,13 @@ final class NowPaymentsGateway implements SignedWebhook
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice
     {
-        if ($this->usdRate < NowPaymentsDriver::RATE_MIN) {
-            throw new GatewayUnavailableException('The NOWPayments method has no dollar rate: set how many Toman a dollar is in the payment method');
-        }
+        [$usd, $rate] = $this->dollars($request) ?? throw new GatewayUnavailableException('The NOWPayments payment has no dollar amount to ask: switch «دلار آمریکا» on in «نرخ ارز», or set how many Toman a dollar is in the payment method');
         if (trim($this->ipnSecret) === '') {
             throw new GatewayUnavailableException('The NOWPayments method has no IPN secret (or it no longer decrypts): enter it again in the payment method');
         }
         if (!str_starts_with($request->callbackUrl, 'https://') || !str_starts_with($this->webhookUrl, 'https://')) {
             throw new GatewayUnavailableException('NOWPayments tells the shop which payment was made only by its notice, to an https address: APP_URL must start with https://');
         }
-        $usd = Money::dollars($request->amount, $this->usdRate);
         $invoice = [
             'price_amount' => (float) $usd,
             'price_currency' => self::CURRENCY,
@@ -131,7 +132,7 @@ final class NowPaymentsGateway implements SignedWebhook
         if ($status !== 200 && $status !== 201) {
             throw new GatewayUnavailableException(self::refusal('would not open an invoice', $status, $answer));
         }
-        $id = self::id($answer['id'] ?? null);
+        $id = GatewayHttp::id($answer['id'] ?? null, self::ID);
         $url = GatewayHttp::page($answer['invoice_url'] ?? null, self::HOST);
         if ($id === null || $url === null) {
             throw new GatewayUnavailableException(self::refusal('opened an invoice it did not describe', $status, $answer));
@@ -140,16 +141,33 @@ final class NowPaymentsGateway implements SignedWebhook
         return new OnlineInvoice($url, OnlineInvoice::until(null, self::PAGE_MINUTES), $id, [
             'invoice_id' => $id,
             'ref' => $request->orderId,
-            // What NOWPayments was asked for, and at what rate: the rate may change before it is paid.
+            // What NOWPayments was asked for, and at what rate (an exact dollar price: what it was worth at): the rate may
+            // change before it is paid.
             'usd' => $usd,
-            'rate' => $this->usdRate,
+            'rate' => $rate,
             'coin' => $this->coin === '' ? null : $this->coin,
         ]);
     }
 
     /**
+     * The dollars to ask NOWPayments and the rate they were converted at (an exact dollar price: what it was worth
+     * at): the shop's ask (OnlineRequest) — or, a payment it asks no dollars of (one kept before the shop had rates), its
+     * Toman at the method's own rate, a cent rounded up; null when it has none either.
+     *
+     * @return array{numeric-string, string|null}|null
+     */
+    private function dollars(OnlineRequest $request): ?array
+    {
+        if ($request->currency === Currency::USD && $request->currencyAmount !== null) {
+            return [$request->currencyAmount, $request->currencyRate];
+        }
+
+        return $this->usdRate < NowPaymentsDriver::RATE_MIN ? null : [Money::dollars($request->amount, $this->usdRate), (string) $this->usdRate];
+    }
+
+    /**
      * What NOWPayments says of the invoice's payments its signed notices named, each asked by its id by itself: one paid
-     * pays it — the others with money on them, or not answered about, said beside it —, then one to hold holds it, then
+     * pays it — the others with money on them said beside it (besides()) —, then one to hold holds it, then
      * money in on one waits for it, then one not answered about (or in a state the shop does not know) is asked about
      * again; none heard yet, or every one over, waits while the page takes money.
      */
@@ -237,8 +255,8 @@ final class NowPaymentsGateway implements SignedWebhook
         if (!$notice instanceof \stdClass || !$signed instanceof \stdClass || !$this->signs($signed, $signature)) {
             return null;
         }
-        $invoice = self::id($notice->invoice_id ?? null);
-        $id = self::id($notice->payment_id ?? null);
+        $invoice = GatewayHttp::id($notice->invoice_id ?? null, self::ID);
+        $id = GatewayHttp::id($notice->payment_id ?? null, self::ID);
         if ($invoice === null || $id === null) {
             // Signed, but about no payment of an invoice: nothing of the shop's.
             return new WebhookWord(null, []);
@@ -259,7 +277,7 @@ final class NowPaymentsGateway implements SignedWebhook
     {
         $marks = [];
         if (!in_array($parent, [null, '', 0, '0', false], true)) {
-            $marks['parent_payment_id'] = self::id($parent) ?? '?';
+            $marks['parent_payment_id'] = GatewayHttp::id($parent, self::ID) ?? '?';
         }
         if (is_string($origin) && strtoupper(trim($origin)) === 'REPEATED') {
             $marks['origin_type'] = 'REPEATED';
@@ -380,7 +398,7 @@ final class NowPaymentsGateway implements SignedWebhook
     private function state(Payment $payment, string $id, array $noticed): array
     {
         [$status, $answer] = $this->call('GET', '/payment/' . $id, []);
-        $named = self::id($answer['payment_id'] ?? null);
+        $named = GatewayHttp::id($answer['payment_id'] ?? null, self::ID);
         if ($status !== 200 || $named === null || $named !== $id) {
             throw new GatewayUnavailableException(self::refusal("did not say what came of payment {$id}", $status, $answer));
         }
@@ -433,7 +451,7 @@ final class NowPaymentsGateway implements SignedWebhook
     private function holdIfForAnother(Payment $payment, array $answer, string $id): void
     {
         $asked = $payment->invoice ?? [];
-        $invoice = self::id($answer['invoice_id'] ?? null);
+        $invoice = GatewayHttp::id($answer['invoice_id'] ?? null, self::ID);
         $order = $answer['order_id'] ?? null;
         $currency = $answer['price_currency'] ?? null;
         $amount = self::decimal($answer['price_amount'] ?? null);
@@ -486,7 +504,7 @@ final class NowPaymentsGateway implements SignedWebhook
         $heard = $invoice['heard'] ?? null;
         $payments = [];
         foreach (is_array($heard) && array_is_list($heard) ? $heard : [] as $word) {
-            $id = is_array($word) ? self::id($word['payment_id'] ?? null) : null;
+            $id = is_array($word) ? GatewayHttp::id($word['payment_id'] ?? null, self::ID) : null;
             if ($id === null) {
                 continue;
             }
@@ -509,14 +527,6 @@ final class NowPaymentsGateway implements SignedWebhook
     private static function described(OnlineRequest $request): string
     {
         return preg_match('/#(\d+)/', $request->description, $number) === 1 ? 'Order #' . $number[1] : $request->orderId;
-    }
-
-    /** An id as NOWPayments writes one — a number, or its digits —; null for anything else. */
-    private static function id(mixed $value): ?string
-    {
-        $id = is_int($value) && $value > 0 ? (string) $value : $value;
-
-        return is_string($id) && preg_match(self::ID, $id) === 1 ? $id : null;
     }
 
     /**

@@ -1,8 +1,8 @@
 import { QrCode } from 'lucide-react'
 import { PremiumEmoji } from '@/components/bot-texts/premium-emoji'
 import { TelegramText } from '@/components/bot-texts/telegram-html'
-import { leadingPremium, plainShown } from '@/components/bot-texts/wording-problem'
 import type { BotTextKind } from '@/lib/api-types'
+import { leadingPremium, plainShown } from '@/lib/bot-texts/wording-problem'
 
 interface TextPreviewProps {
   kind: BotTextKind

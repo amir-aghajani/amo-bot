@@ -7,17 +7,21 @@ namespace App\Modules\Payments;
 use App\Core\Drivers\Registry;
 use App\Core\Drivers\UnknownDriverException;
 use App\Core\Forms\Fields\Field;
+use App\Core\Forms\Fields\Secret;
 use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
 use App\Modules\Payments\Contracts\NamingByHand;
 use App\Modules\Payments\Contracts\OnlineGateway;
+use App\Modules\Payments\Contracts\OwnRate;
 use App\Modules\Payments\Contracts\RegistersWebhook;
 use App\Modules\Payments\Contracts\TelegramPayer;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Rates\Enums\Currency;
+use App\Modules\Users\Models\User;
 
 /**
  * The gateway drivers (`payment.drivers` in bootstrap/container.php) and what the shop reads of a method row through
@@ -93,10 +97,13 @@ final class GatewayRegistry
         return $this->onlineGatewayIs($driver, NamingByHand::class);
     }
 
-    /** Whether the driver's gateway takes only a payer with a Telegram account (Contracts\TelegramPayer: Rialit). */
-    public function paidByTelegram(string $driver): bool
+    /**
+     * Whether the method's gateway takes only a payer with a Telegram account (Contracts\TelegramPayer: Rialit) and
+     * `$customer` has none; never asked without one (null).
+     */
+    public function lacksPayer(PaymentMethod $method, ?User $customer): bool
     {
-        return $this->onlineGatewayIs($driver, TelegramPayer::class);
+        return $customer !== null && $customer->telegram_id === null && $this->onlineGatewayIs($method->driver, TelegramPayer::class);
     }
 
     /**
@@ -108,6 +115,30 @@ final class GatewayRegistry
         $driver = $this->find($method->driver);
 
         return $driver === null ? null : $driver->summary($this->settings($driver, $method));
+    }
+
+    /**
+     * The currency the method's gateway is asked in (GatewayDriver::currency()); Toman for a driver no longer installed,
+     * which is offered to nobody.
+     */
+    public function currency(PaymentMethod $method): Currency
+    {
+        $driver = $this->find($method->driver);
+
+        return $driver === null ? Currency::IRT : $driver->currency($this->plain($driver, $method));
+    }
+
+    /**
+     * The rate of its own a method in a foreign currency converts at (Contracts\OwnRate: NOWPayments' `usd_rate`), Toman
+     * per unit; null for none — the shop's pricing rate is used —, a driver without one, or none installed.
+     *
+     * @return numeric-string|null
+     */
+    public function ownRate(PaymentMethod $method): ?string
+    {
+        $driver = $this->find($method->driver);
+
+        return $driver instanceof OwnRate ? $driver->ownRate($this->plain($driver, $method)) : null;
     }
 
     /** Whether the method is in its gateway's test mode now, as its driver's summary says (GatewayDriver::TEST_MODE). */
@@ -200,5 +231,18 @@ final class GatewayRegistry
         $config = $this->kept->read($driver, $method->config);
 
         return $driver->describe()->form->values(static fn(Field $field): mixed => $config[$field->key] ?? null);
+    }
+
+    /**
+     * The method's settings without its secrets — each read as none, nothing decrypted —: what its currency and its own
+     * rate are asked of, for every method a checkout lists.
+     *
+     * @return array<string, mixed> By field name
+     */
+    private function plain(GatewayDriver $driver, PaymentMethod $method): array
+    {
+        $config = $method->config;
+
+        return $driver->describe()->form->values(static fn(Field $field): mixed => $field instanceof Secret ? null : $config[$field->key] ?? null);
     }
 }

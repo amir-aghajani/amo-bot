@@ -19,8 +19,8 @@ use Tests\TestCase;
 /**
  * The Remnawave connector's card and form: the panel's address (its domain, without a page's path), a whole HS256 API
  * token as the one way in, an auth portal's key — optional, kept in `servers.password`, bound to the address like the
- * token —, the shared options; its internal squads sold as inbounds, links it can renew, no IP limit; and the provider it
- * builds on a server's address, token and gate key.
+ * token —, the shared options; its internal squads sold as inbounds, links it can renew, its HWID limit as the plan's
+ * devices; and the provider it builds on a server's address, token and gate key.
  */
 final class RemnawaveDriverTest extends TestCase
 {

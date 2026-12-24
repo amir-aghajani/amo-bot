@@ -10,15 +10,14 @@ use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
 use App\Support\Input;
+use App\Support\Validation;
 use Psr\Log\LoggerInterface;
 
 /**
  * A customer's own discount («تخفیف اختصاصی», `users.discount_percent`): a lasting percent off what they buy for
- * themselves, one of the automatic discounts. Set from the panels' customer page, or from a customer's card in the
- * report group — never there for the admin's own account, an agent's, another admin's (their prices are the panel's to
- * lower) or a seat of the management (UserActions::seatRefusal(): the owner's linked account, the agent's own in their
- * bot), nor is anyone with one made an admin there (UserActions::setRole()), so taking the role off first does not go
- * round it; 0 removes it.
+ * themselves, one of the automatic discounts; 0 removes it. Set from the customer's page, or from their card in the
+ * report group — never there for the admin's own account, an agent's, another admin's or a seat of the management; nor is
+ * anyone with one made an admin there (UserActions::setRole()), so taking the role off first does not go round it.
  */
 final class PersonalDiscounts
 {
@@ -38,8 +37,8 @@ final class PersonalDiscounts
     public function set(User $user, Actor $actor, array $input): User
     {
         $percent = Input::wholeOf($input['percent'] ?? null);
-        if ($percent === null || $percent > 100) {
-            throw ValidationException::on('percent', 'درصد تخفیف باید عددی بین 0 تا 100 باشد؛ 0 یعنی بدون تخفیف.');
+        if ($percent === null || $percent > Validation::PERCENT_MAX) {
+            throw ValidationException::on('percent', rtrim(Validation::percentRange('درصد تخفیف', least: 0), '.') . '؛ 0 یعنی بدون تخفیف.');
         }
         if ($actor->isGroupAdmin()) {
             match (true) {

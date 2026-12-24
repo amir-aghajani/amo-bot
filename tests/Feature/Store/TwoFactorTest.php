@@ -56,7 +56,7 @@ final class TwoFactorTest extends HttpTestCase
 
         self::assertSame(200, $setup->getStatusCode(), (string) $setup->getBody());
         ['secret' => $secret, 'uri' => $uri] = $this->decode($setup);
-        self::assertMatchesRegularExpression('/^[A-Z2-7]{32}$/', $secret);
+        self::assertMatchesRegularExpression('/^[A-Z2-7]{32}\z/', $secret);
         self::assertNotSame($first, $secret, 'a new secret each time');
         self::assertSame("otpauth://totp/AmoBot:sara%40example.com?secret={$secret}&issuer=AmoBot&algorithm=SHA1&digits=6&period=30", $uri, "the shop's name its issuer, the account's email its name");
         self::assertSame(1, AuthChallenge::query()->where('purpose', ChallengePurpose::TotpSetup->value)->count(), 'the earlier one replaced');
@@ -68,7 +68,7 @@ final class TwoFactorTest extends HttpTestCase
         $codes = $this->decode($on)['recovery_codes'];
         self::assertCount(TwoFactor::RECOVERY_CODES, array_unique($codes));
         foreach ($codes as $code) {
-            self::assertMatchesRegularExpression('/^[' . ReadableCode::ALPHABET . ']{10}$/', $code);
+            self::assertMatchesRegularExpression('/^[' . ReadableCode::ALPHABET . ']{10}\z/', $code);
         }
         $sara->refresh();
         self::assertTrue($sara->hasTwoFactor());
@@ -122,7 +122,7 @@ final class TwoFactorTest extends HttpTestCase
 
         self::assertSame(202, $login->getStatusCode(), (string) $login->getBody());
         ['challenge' => $challenge, 'expires_in' => $expires] = $this->decode($login)['two_factor'];
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $challenge);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $challenge);
         self::assertSame(TwoFactor::CHALLENGE_SECONDS, $expires);
         self::assertSame(0, CustomerSession::query()->count(), 'no session before the second step');
 
@@ -251,6 +251,31 @@ final class TwoFactorTest extends HttpTestCase
         self::assertSame(401, $this->get($this->storeApi($this->website, '/me'))->getStatusCode(), 'every other session ended then');
         self::assertSame(1, CustomerSession::query()->count(), 'this device alone');
         self::assertSame(NoticeType::PasswordChanged, Notification::query()->latest('id')->firstOrFail()->type, 'the customer told');
+    }
+
+    /** A second step begun with the old password is no way in once the password is another, by a change or by a reset. */
+    public function testASecondStepBegunBeforeAPasswordWasChangedOrSetAgainOpensNothing(): void
+    {
+        $sara = $this->webCustomer();
+        ['secret' => $secret] = $this->twoFactorOn($this->website, $sara);
+        $mail = $this->mail();
+        Carbon::setTestNow(now()->addSeconds(30));
+        $begun = $this->decode($this->login())['two_factor']['challenge'];
+
+        $this->bearer($this->customerSession($sara));
+        self::assertSame(200, $this->putJson($this->storeApi($this->website, '/me/password'), ['current_password' => self::WEB_PASSWORD, 'password' => 'a-new-secret'])->getStatusCode());
+        $this->bearer(null);
+
+        self::assertSame([401, SignInRefusedException::SIGN_IN_SPENT], $this->message($this->secondStep($begun, Totp::code($secret))), 'the password changed');
+
+        $begun = $this->decode($this->postJson($this->storeApi($this->website, '/auth/login'), ['email' => self::WEB_EMAIL, 'password' => 'a-new-secret']))['two_factor']['challenge'];
+        $this->postJson($this->storeApi($this->website, '/auth/password/forgot'), ['email' => self::WEB_EMAIL]);
+        $reset = $this->postJson($this->storeApi($this->website, '/auth/password/reset'), ['email' => self::WEB_EMAIL, 'code' => RecordingMailTransport::codeIn($mail->to(self::WEB_EMAIL)[1]), 'password' => 'another-secret']);
+        self::assertSame(200, $this->secondStep($this->decode($reset)['two_factor']['challenge'], Totp::code($secret))->getStatusCode());
+        Carbon::setTestNow(now()->addSeconds(30));
+
+        self::assertSame([401, SignInRefusedException::SIGN_IN_SPENT], $this->message($this->secondStep($begun, Totp::code($secret))), 'the password set again');
+        self::assertSame(1, CustomerSession::query()->count(), 'the device that set it alone');
     }
 
     public function testGooglesSignInIsNotAskedForIt(): void

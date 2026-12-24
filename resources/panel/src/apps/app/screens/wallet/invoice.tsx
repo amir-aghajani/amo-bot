@@ -1,30 +1,33 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Download, ImageDown, ReceiptText, Wifi } from 'lucide-react'
+import { ImageDown, ReceiptText, Wifi } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
+import { formatPrice, paymentAsked } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
+import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
+import { OrderGifts } from '@/apps/app/parts/gifts'
+import { KeepPicture } from '@/apps/app/parts/keep-picture'
 import { idOf } from '@/apps/app/screens/support/parts/words'
 import { invoiceImage, type InvoiceLook } from '@/apps/app/screens/wallet/parts/invoice-image'
-import { FAILURE, invoiceGroups, invoiceNumber, orderStatus, orderTitle, paymentStatus } from '@/apps/app/screens/wallet/parts/orders'
+import { FAILURE, invoiceGroups, invoiceNumber, orderStatus, orderTitle, paidPurchase, paymentStatus, THANKS } from '@/apps/app/screens/wallet/parts/orders'
 import { result } from '@/apps/app/telegram/haptics'
-import { onPhone } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
 import { Sheet } from '@/apps/app/ui/sheet'
-import { Empty, ErrorView, LoadingBlocks, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Notice, Skeleton } from '@/apps/app/ui/states'
 import { Badge } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreOrder, StoreOrderResponse } from '@/lib/api-types'
-import { formatDate, formatMoney, initials } from '@/lib/format'
+import { formatDate, initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /*
  * «فاکتور»: an order's electronic invoice, as a receipt — the shop's logo and name over its number, date and status, then
- * what was bought, the amounts with each discount, and the payment with its gateway's tracking code when it has one —;
+ * what was bought, its gifts, the amounts with each discount, and the payment with its gateway's tracking code when it
+ * has one —; the gifts there is something to do with (a code to copy, a free service to open);
  * every payment tried for it, by number, with the shop's note on each; «ذخیره تصویر», the invoice drawn as a picture to
  * keep; and «پرداخت» while it awaits one (not while support holds or reviews its payment).
  */
@@ -32,7 +35,7 @@ import { cn } from '@/lib/utils'
 /** A row's hairline across the receipt's text column alone, edge to edge of it, as the picture draws it. */
 const RECEIPT_ROW = { '--row-inset': '0px' } as CSSProperties
 
-/** The receipt: the header in the shop's colour, a ticket's tear, the facts by group, the thanks. */
+/** The receipt: the header in the shop's colour, a ticket's tear, the facts by group, the thanks of a purchase and the bot's name. */
 function Receipt({ order, look }: { order: StoreOrder; look: InvoiceLook }) {
   const status = orderStatus(order.status)
 
@@ -78,18 +81,20 @@ function Receipt({ order, look }: { order: StoreOrder; look: InvoiceLook }) {
       </div>
 
       <div className="flex flex-col gap-4 px-5 pt-5 pb-4">
-        {invoiceGroups(order).map((group) => (
+        {invoiceGroups(order, look.prices).map((group) => (
           <section key={group.title} aria-label={group.title} className="flex flex-col">
             <h2 className="text-accent-text pb-1 text-footnote font-bold">{group.title}</h2>
-            {group.rows.map((row) => (
-              <div key={row.label} className="list-row flex items-baseline justify-between gap-4 py-2.5" style={RECEIPT_ROW}>
-                <span className="text-hint shrink-0 text-footnote">{row.label}</span>
+            {group.rows.map((row, index) => (
+              <div key={index} className="list-row flex items-baseline justify-between gap-4 py-2.5" style={RECEIPT_ROW}>
+                {/* Up to half the row, as ui/section Fact: a long one (a discount's name) wraps there. */}
+                <span className="text-hint max-w-[50%] shrink-0 text-footnote">{row.label}</span>
                 <span
                   className={cn(
                     'min-w-0 text-end wrap-anywhere',
                     row.ltr && 'ltr',
                     row.strong ? 'text-accent-text text-heading font-extrabold' : 'text-body font-medium',
                     row.tone === 'success' && 'text-success',
+                    row.tone === 'hint' && 'text-hint',
                   )}
                 >
                   {row.value}
@@ -101,7 +106,7 @@ function Receipt({ order, look }: { order: StoreOrder; look: InvoiceLook }) {
       </div>
 
       <p className="text-hint border-separator mx-5 border-t border-dashed pt-4 pb-6 text-center text-footnote">
-        با سپاس از خرید شما{look.bot === null ? '' : ' · '}
+        {paidPurchase(order) && `${THANKS}${look.bot === null ? '' : ' · '}`}
         {look.bot !== null && <span className="ltr">@{look.bot}</span>}
       </p>
       {/* A torn bottom edge: a half circle of the page every 18px along it. */}
@@ -112,12 +117,15 @@ function Receipt({ order, look }: { order: StoreOrder; look: InvoiceLook }) {
 
 /** Every payment tried for the order, each where it stands and the shop's note on it — when there is more to say than the receipt. */
 function Payments({ order }: { order: StoreOrder }) {
+  const style = useShownPriceStyle()
   if (order.payments.length < 2 && order.payments.every((payment) => payment.note === null)) return null
 
   return (
     <Section title="پرداخت‌ها">
       {order.payments.map((payment) => {
         const status = paymentStatus(payment.status)
+        // Asked of its gateway in another currency: what it was asked there, beside its Toman.
+        const asked = paymentAsked(payment)
 
         return (
           <div key={payment.id} className="list-row flex flex-col gap-1 px-4 py-3">
@@ -129,7 +137,15 @@ function Payments({ order }: { order: StoreOrder }) {
               <span className="min-w-0">
                 شماره پرداخت <span className="ltr">{payment.id}</span> · {formatDate(payment.paid_at ?? payment.created_at)}
               </span>
-              <span className="shrink-0">{formatMoney(payment.amount)}</span>
+              <span className="shrink-0">
+                {formatPrice(payment.amount, style)}
+                {asked !== null && (
+                  <>
+                    {' ('}
+                    <bdi dir="ltr">{asked}</bdi>)
+                  </>
+                )}
+              </span>
             </div>
             {payment.reference !== null && (
               <p className="text-hint text-footnote">
@@ -149,13 +165,14 @@ export default function InvoiceScreen() {
   const orderId = idOf(useParams().id)
   const navigate = useNavigate()
   const { data: shop } = useShop()
+  const prices = useShownPriceStyle()
   const order = useQuery({
     queryKey: keys.order(orderId ?? 0),
     queryFn: () => store.get<StoreOrderResponse>(`/orders/${orderId}`),
     enabled: orderId !== null,
   })
   const [picture, setPicture] = useState<string | null>(null)
-  const look: InvoiceLook = { title: shop?.app?.title ?? shop?.shop.name ?? '', logo: shop?.app?.logo_url ?? null, bot: shop?.shop.bot?.username ?? null }
+  const look: InvoiceLook = { title: shop?.app?.title ?? shop?.shop.name ?? '', logo: shop?.app?.logo_url ?? null, bot: shop?.shop.bot?.username ?? null, prices }
 
   const draw = useMutation({
     mutationFn: (of: StoreOrder) => invoiceImage(of, look),
@@ -179,21 +196,17 @@ export default function InvoiceScreen() {
   if (orderId === null || (order.error instanceof ApiError && order.error.status === 404)) {
     return (
       <Screen back title="فاکتور">
-        <Empty icon={ReceiptText} title="این سفارش پیدا نشد" text="ممکن است نشانی آن اشتباه باشد یا سفارش به حساب دیگری تعلق داشته باشد." />
+        <Empty icon={ReceiptText} title="این سفارش پیدا نشد" text="شاید نشانی آن اشتباه باشد، یا سفارش مال حساب دیگری باشد." />
       </Screen>
     )
   }
   if (order.data === undefined) {
     return (
       <Screen back title="فاکتور">
-        {order.isError ? (
-          <ErrorView error={order.error} retry={() => void order.refetch()} />
-        ) : (
-          <>
-            <Skeleton className="h-40" />
-            <LoadingBlocks count={2} />
-          </>
-        )}
+        <FirstRead of={order}>
+          <Skeleton className="h-40" />
+          <LoadingBlocks count={2} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -209,8 +222,8 @@ export default function InvoiceScreen() {
     <Screen back title="فاکتور" subtitle={`سفارش ${invoiceNumber(invoice)}`}>
       {invoice.failure !== null && <Notice tone="danger">{FAILURE[invoice.failure]}</Notice>}
       {payable && <Notice tone="warning">این سفارش هنوز پرداخت نشده است؛ سفارشی که مدتی پرداخت نشود لغو می‌شود.</Notice>}
-      {reviewing && <Notice>رسید پرداخت این سفارش نزد پشتیبانی است و به زودی بررسی می‌شود.</Notice>}
-      {held !== undefined && <Notice tone="warning">{held.note ?? 'پرداخت این سفارش برای بررسی نزد پشتیبانی است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.'}</Notice>}
+      {reviewing && <Notice>رسید پرداخت این سفارش در حال بررسی پشتیبانی است.</Notice>}
+      {held !== undefined && <Notice tone="warning">{held.note ?? 'پرداخت این سفارش در حال بررسی پشتیبانی است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.'}</Notice>}
 
       <Receipt order={invoice} look={look} />
 
@@ -224,25 +237,15 @@ export default function InvoiceScreen() {
         </Section>
       )}
 
+      <OrderGifts order={invoice} opening />
+
       <Payments order={invoice} />
 
       <Sheet open={picture !== null} onClose={() => setPicture(null)} title="تصویر فاکتور">
         {picture !== null && (
           <div className="flex flex-col gap-3">
             <img src={picture} alt={`فاکتور ${invoiceNumber(invoice)}`} className="rounded-card w-full shadow-sm" />
-            {/* Kept by a long press on a phone, by its download on a computer (as a service's QR card is). */}
-            {onPhone() ? (
-              <p className="text-hint text-center text-footnote">برای ذخیره، انگشت را روی تصویر نگه دارید.</p>
-            ) : (
-              <a
-                href={picture}
-                download={`invoice-${invoice.id}.png`}
-                className="press rounded-control bg-accent text-on-accent flex h-12 items-center justify-center gap-2 px-5 text-body leading-none font-semibold"
-              >
-                <Download aria-hidden className="size-5 shrink-0" />
-                دانلود تصویر
-              </a>
-            )}
+            <KeepPicture url={picture} file={`invoice-${invoice.id}.png`} />
           </div>
         )}
       </Sheet>

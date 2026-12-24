@@ -39,7 +39,9 @@ final class Timezones
 
         if ($current !== null && $current !== '' && !$seen) {
             try {
-                $offset = (new \DateTimeZone($current))->getOffset(new \DateTimeImmutable('2026-01-15'));
+                // Its standard offset, as the list's: daylight saving falls in January south of the equator, in July north.
+                $zone = new \DateTimeZone($current);
+                $offset = min($zone->getOffset(new \DateTimeImmutable('2026-01-15')), $zone->getOffset(new \DateTimeImmutable('2026-07-15')));
                 array_unshift($options, ['id' => $current, 'label' => self::label($offset, $current)]);
             } catch (\Exception) {
                 // an unknown id: the validator will refuse it anyway

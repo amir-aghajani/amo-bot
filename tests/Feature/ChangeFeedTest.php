@@ -113,6 +113,50 @@ final class ChangeFeedTest extends HttpTestCase
         self::assertSame($counted, $described, 'the panels learn the areas from the description (lib/use-live-updates)');
     }
 
+    /** A table of database/schema.php moves an area, or is named here with why no panel's screen follows it. */
+    public function testEveryTableMovesAnAreaOrIsOneNoScreenFollows(): void
+    {
+        $unfollowed = [
+            // The app's own bookkeeping.
+            'change_versions', 'sequences', 'keyed_requests', 'request_keys', 'kept_gifts', 'telegram_updates', 'telegram_sessions',
+            // The customers' own side: their sessions on the website, their codes, their notices.
+            'customer_sessions', 'auth_challenges', 'notifications',
+            // Each written with a line of the wallet's, whose area moves.
+            'wallet_transfers', 'cashbacks', 'usage_charges',
+            // A grant's services, each reached with a write of its part's row, whose area moves.
+            'grant_shares',
+            // An import's screen asks for itself while it works.
+            'imports', 'import_rows', 'import_links', 'import_problems',
+            // What moved a rate, written with the rate's own row, whose area moves.
+            'exchange_rate_history',
+        ];
+        $tables = array_keys((require $this->app()->basePath('database/schema.php'))['tables']);
+
+        self::assertEqualsCanonicalizing($tables, [...array_keys(ChangeFeed::AREAS), ...$unfollowed], 'a new table: give it an area, or say here why it needs none; one gone: take it out');
+    }
+
+    public function testAWriteToEachTableMovesItsAreaInTheOwnersAnswer(): void
+    {
+        $this->loginAsAdmin();
+        foreach (ChangeFeed::AREAS as $table => $area) {
+            $before = $this->panelVersions('/api/admin/changes')[$area] ?? 0;
+            $this->db()->table($table)->whereRaw('1 = 0')->delete();
+            self::assertSame($before + 1, $this->panelVersions('/api/admin/changes')[$area] ?? 0, $table);
+        }
+
+        self::assertEqualsCanonicalizing(array_unique(ChangeFeed::AREAS), array_keys($this->panelVersions('/api/admin/changes')), 'every area sent');
+    }
+
+    public function testASaveOfTheConfigurationFileMovesTheSettingsInEveryShop(): void
+    {
+        $agentBot = $this->agentBot();
+        [$all, $theirs] = [$this->versions()['settings'] ?? 0, $this->versions($agentBot->id)['settings'] ?? 0];
+
+        CurrentBot::everywhere(fn() => $this->service(ChangeFeed::class)->configWritten());
+
+        self::assertSame([$all + 1, $theirs + 1], [$this->versions()['settings'], $this->versions($agentBot->id)['settings']]);
+    }
+
     public function testTablesThePanelDoesNotShowMoveNothing(): void
     {
         $before = $this->versions();
@@ -128,6 +172,7 @@ final class ChangeFeedTest extends HttpTestCase
     {
         yield 'mysql insert' => ['insert into `payments` (`amount`) values (?)', 'payments'];
         yield 'mysql insert ignore' => ['insert ignore into `orders` (`id`) values (?)', 'orders'];
+        yield 'mysql upsert' => ['insert into `settings` (`key`, `value`) values (?, ?) on duplicate key update `value` = values(`value`)', 'settings'];
         yield 'sqlite insert or ignore' => ['insert or ignore into "plans" ("id") values (?)', 'plans'];
         yield 'replace' => ['replace into `servers` (`id`) values (?)', 'servers'];
         yield 'update' => ['update `subscriptions` set `status` = ? where `id` = ?', 'subscriptions'];

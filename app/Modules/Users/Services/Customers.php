@@ -39,11 +39,12 @@ final class Customers
         private readonly ChangeFeed $changes,
         private readonly ConnectionInterface $db,
         private readonly CustomerGroups $groups,
+        private readonly StaffAccounts $staff,
     ) {}
 
     /**
-     * A Telegram profile as the shop keeps it: the handle without "@", and the names (one that shows nothing — spaces of
-     * any kind, zero-width or filler characters alone: Text::blank() — is none).
+     * A Telegram profile as the shop keeps it: the handle without "@", and the names as name() cleans them (one that shows
+     * nothing — spaces of any kind, zero-width or filler characters alone: Text::blank() — is none).
      *
      * @return array{username: string|null, first_name: string|null, last_name: string|null}
      */
@@ -76,12 +77,13 @@ final class Customers
     }
 
     /**
-     * A newcomer who proved their email on the website, with their password's hash.
+     * A newcomer who proved their email on the website, with their password's hash — none when it is not sure to be theirs
+     * (EmailSignIn::contested()).
      *
      * @param array{username: string|null, first_name: string|null, last_name: string|null} $profile
      * @throws UniqueConstraintViolationException when the address has an account since — another sign-up of it, a moment ago
      */
-    public function byEmail(string $email, string $passwordHash, array $profile, ?string $referralCode): User
+    public function byEmail(string $email, ?string $passwordHash, array $profile, ?string $referralCode): User
     {
         return $this->register(static fn(): User => User::query()->create($profile + ['email' => $email, 'password_hash' => $passwordHash, 'last_seen_at' => now()]), $referralCode);
     }
@@ -98,8 +100,8 @@ final class Customers
     /**
      * The customer with this Google account; else the account with the address Google vouches for (`$trustedEmail`,
      * null when it does not), which takes the Google account on; else a newcomer. An account with two-factor sign-in on,
-     * or linked to another Google account, is never entered by its address alone: the customer links Google from their
-     * own settings.
+     * linked to another Google account, or with a role in running the shop (StaffAccounts) is never entered by its address
+     * alone: the customer links Google from their own settings.
      *
      * @param array{username: string|null, first_name: string|null, last_name: string|null} $profile
      * @throws SignInRefusedException 409 the address's account takes no Google account by it
@@ -121,7 +123,7 @@ final class Customers
 
     /**
      * The account a Google account signs in to: its own, or the trusted address's, which takes it on by a conditional
-     * UPDATE (of two sign-ins at once, one) — never one with two-factor sign-in on or another Google account.
+     * UPDATE (of two sign-ins at once, one) — never one with two-factor sign-in on, another Google account or a role.
      *
      * @throws SignInRefusedException 409
      */
@@ -136,13 +138,12 @@ final class Customers
         if ($user === null) {
             return null;
         }
-        if (!$user->hasTwoFactor()) {
-            // Of two sign-ins at once, one takes it on.
-            User::query()->whereKey($user->id)->whereNull('google_sub')->update(['google_sub' => $sub]);
+        if (!$user->hasTwoFactor() && !$this->staff->holds($user)) {
+            StaffAccounts::none(User::query()->whereKey($user->id)->whereNull('google_sub'))->update(['google_sub' => $sub]);
             $user->refresh();
         }
         if ($user->google_sub !== $sub) {
-            // Its second step, or its own Google account: signed in its own way, the customer takes this one on from
+            // Its second step, its own Google account, or its role: signed in its own way, the customer takes this one on from
             // their account's settings.
             throw SignInRefusedException::googleAccountExists();
         }
@@ -187,16 +188,25 @@ final class Customers
         $changed = $user->isDirty();
         if ($changed || $user->last_seen_at === null || $user->last_seen_at->lt(now()->subSeconds(self::SEEN_EVERY_SECONDS))) {
             $user->last_seen_at = now();
-            $changed ? $user->save() : $this->changes->quietly(static fn(): bool => $user->save());
+            if ($changed) {
+                $user->save();
+            } else {
+                $this->changes->quietly(static fn(): bool => $user->save());
+            }
         }
     }
 
+    /**
+     * A name as kept: one line, without the direction controls (U+202A–202E, U+2066–2069) and control characters that
+     * would turn around or break the line it is written in; the marks and joiners a name is spelled with stay.
+     */
     private static function name(mixed $value): ?string
     {
         if (!is_string($value)) {
             return null;
         }
+        $name = trim(preg_replace(['/[\x{202A}-\x{202E}\x{2066}-\x{2069}]+/u', '/[\p{Cc}\p{Zl}\p{Zp}]+/u'], ['', ' '], $value) ?? $value);
 
-        return Text::blank($value) ? null : mb_substr(trim($value), 0, self::NAME_MAX);
+        return Text::blank($name) ? null : mb_substr($name, 0, self::NAME_MAX);
     }
 }

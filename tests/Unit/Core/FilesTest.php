@@ -137,9 +137,55 @@ final class FilesTest extends TestCase
         self::assertTrue(Files::delete($path), 'gone is what was asked for');
 
         file_put_contents($path, 'K7M2');
-        self::assertEqualsWithDelta(time(), Files::modifiedAt($path), 2);
+        touch($path, 1_790_000_000);
+        self::assertSame(1_790_000_000, Files::modifiedAt($path));
         self::assertTrue(Files::delete($path));
         self::assertFileDoesNotExist($path);
+    }
+
+    /** The folder is read, never matched: a shop installed under a path holding [ ] has the files any other has. */
+    public function testAFoldersFilesAreListedByNameWhateverItsPathHolds(): void
+    {
+        foreach (['plain', 'a[1]', 'b*{x,y}'] as $name) {
+            if (PHP_OS_FAMILY === 'Windows' && str_contains($name, '*')) {
+                continue; // Windows has no such name.
+            }
+            $folder = $this->scratchDir() . '/' . $name;
+            mkdir($folder . '/routes-3.php', recursive: true);
+            foreach (['routes-2.php', 'routes-10.php', 'routes-1.txt', 'other.php', '.htaccess', '.hidden.php'] as $file) {
+                touch($folder . '/' . $file);
+            }
+            $in = static fn(string ...$files): array => array_map(static fn(string $file): string => $folder . '/' . $file, array_values($files));
+
+            self::assertSame($in('other.php', 'routes-1.txt', 'routes-10.php', 'routes-2.php'), Files::in($folder), 'its files, by name; no hidden one, no sub-folder');
+            self::assertSame($in('other.php', 'routes-10.php', 'routes-2.php'), Files::in($folder, '.php'));
+            self::assertSame($in('routes-10.php', 'routes-2.php'), Files::in($folder, '.php', 'routes-'));
+            self::assertSame($in('routes-10.php', 'routes-2.php', 'routes-3.php'), Files::in($folder, '.php', 'routes-', folders: true), 'its sub-folders too when asked');
+        }
+    }
+
+    public function testAFolderThatIsNotThereHoldsNoFiles(): void
+    {
+        $folder = $this->scratchDir();
+        touch($folder . '/a-file');
+
+        foreach ([$folder . '/gone', $folder . '/a-file', ''] as $none) {
+            self::assertSame([], Files::in($none));
+        }
+    }
+
+    /** A caller that deletes what it finds never reaches, through a link, what is kept elsewhere. */
+    public function testALinkToAFolderIsNoSubFolder(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('Windows makes links for an administrator only: CI runs this.');
+        }
+        $root = $this->scratchDir();
+        mkdir($root . '/elsewhere');
+        mkdir($root . '/kept/shop-7', recursive: true);
+        symlink($root . '/elsewhere', $root . '/kept/shop-8');
+
+        self::assertSame([$root . '/kept/shop-7'], Files::in($root . '/kept', folders: true));
     }
 
     public function testALockHasOneHolderAtATime(): void

@@ -11,6 +11,7 @@ use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Enums\UserRole;
 use Illuminate\Database\Events\QueryExecuted;
 use Tests\BotTestCase;
@@ -152,6 +153,17 @@ final class OwnerPaymentsTest extends BotTestCase
         self::assertSame(2, PaymentCard::query()->where('payment_method_id', $method->id)->count(), 'the other card kept as it was');
     }
 
+    public function testWordsTypedForACardsNumberAreAskedAgain(): void
+    {
+        $method = $this->cardMethod();
+
+        $this->send($this->tap(Nav::to('pmcn', 'new', $method->id), chat: self::OWNER));
+        $this->send($this->message('کارت ملی خودم', chat: self::OWNER));
+        self::assertStringContainsString('شماره کارت را به عدد بنویسید.', implode("\n", $this->said()), 'never kept as a blank number');
+        $this->send($this->message('۶۰۳۷-۹۹۱۱-۰۰۰۰-۲۲۲۳', chat: self::OWNER));
+        self::assertStringContainsString('نام صاحب کارت', implode("\n", $this->said()), 'the next step');
+    }
+
     public function testAnOnlineGatewaysSecretIsNeverShownAndKeptOnAnEdit(): void
     {
         $this->send($this->tap(Nav::to('pmf', 'new', 'zarinpal'), chat: self::OWNER));
@@ -166,7 +178,7 @@ final class OwnerPaymentsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('pmf', 'edit', $method->id), chat: self::OWNER));
         self::assertStringContainsString('ذخیره شده', $this->said()[0]);
-        self::assertContains(Nav::to('pmf', 't', 4, 1), $this->callbacks(0), 'the switch\'s button carries the value it sets');
+        self::assertContains(Nav::to('pmf', 't', 'sandbox', 1), $this->callbacks(0), 'the switch\'s button carries the value it sets');
         $this->send($this->tap(Nav::to('pmf', 't', 4, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmf', 't', 4, 1), chat: self::OWNER));
         $this->send($this->tap(Nav::to('pmf', 'save'), chat: self::OWNER));
@@ -267,10 +279,13 @@ final class OwnerPaymentsTest extends BotTestCase
         self::assertContains(Nav::to('pmd'), $this->callbacks($this->windowCall()), '«🔄 تازه‌سازی»: whether the test message came');
 
         $this->send($this->tap(Nav::to('pmd', 'key'), chat: self::OWNER));
-        self::assertContains(Nav::to('pmd', 'rotate'), $this->callbacks(0), 'asked first');
+        $rotate = $this->marked(Nav::to('pmd', 'rotate'));
         self::assertSame('danger', $this->inlineKeyboard(0)[0][1]['style'] ?? null, 'red: the key in ForApp stops working');
-        $this->send($this->tap(Nav::to('pmd', 'rotate'), chat: self::OWNER));
-        self::assertNotSame($key, $this->service(DepositSettings::class)->key());
+        $this->send($this->tap($rotate, chat: self::OWNER));
+        $new = $this->service(DepositSettings::class)->key();
+        self::assertNotSame($key, $new);
+        $this->send($this->tap($rotate, chat: self::OWNER));
+        self::assertSame($new, $this->service(DepositSettings::class)->key(), 'tapped twice, one new key: the one handed over still works');
     }
 
     public function testAnAgentManagesTheirOwnMethodsAndTheMainShopsAdminTheMainOnes(): void
@@ -293,5 +308,36 @@ final class OwnerPaymentsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmv', 'on', $card->id, 0), chat: 7100));
         self::assertFalse($card->refresh()->enabled, 'through the owner panel\'s route');
         self::assertFalse(CurrentBot::run($bot, static fn(): bool => $agentMethod->refresh()->enabled), 'the agent\'s as they left it');
+    }
+
+    /** Where the customers' money goes: a made-up button of another shop's method or card moves nothing there, either way round. */
+    public function testNobodyReachesAnotherShopsMethodOrItsCards(): void
+    {
+        $bot = $this->agentBot();
+        $theirs = CurrentBot::run($bot, fn(): PaymentMethod => $this->cardMethod('کارت نماینده'));
+        $ours = $this->cardMethod();
+        $this->paymentCard($ours, ['number' => '6037991100002223', 'holder' => 'Ali']);
+        CurrentBot::run($bot, fn(): PaymentCard => $this->paymentCard($theirs, ['number' => '6037991100003338', 'holder' => 'Reza']));
+        $this->customer(['telegram_id' => 7100, 'role' => UserRole::Admin]);
+        $cards = static fn(PaymentMethod $method): array => PaymentCard::query()->withoutGlobalScopes()->where('payment_method_id', $method->id)->orderBy('id')->get()->map(static fn(PaymentCard $card): array => [$card->number, $card->holder, $card->enabled])->all();
+
+        foreach ([
+            'an agent' => [$ours, fn(Update $update) => $this->sendTo($bot, $update), self::AGENT_TELEGRAM_ID],
+            'a main shop\'s admin' => [$theirs, $this->send(...), 7100],
+        ] as $who => [$method, $send, $chat]) {
+            $before = $cards($method);
+            $card = PaymentCard::query()->withoutGlobalScopes()->where('payment_method_id', $method->id)->orderBy('id')->value('id');
+            foreach ([
+                Nav::to('pmv', 'on', $method->id, 0), Nav::to('pmv', 'gone', $method->id), Nav::to('pmv', 'age', $method->id), '30', Nav::to('pmf', 'edit', $method->id), Nav::to('pmf', 'e', 'label'), 'روش دیگر', Nav::to('pmf', 'save'),
+                Nav::to('pmc', 'show', $method->id), Nav::to('pmcv', 'on', $card, 0), Nav::to('pmcv', 'gone', $card), Nav::to('pmcn', 'edit', $card), Nav::to('pmcn', 'e', 'number'), '6219861000004446', Nav::to('pmcn', 'save'),
+            ] as $step) {
+                $send(str_starts_with($step, Nav::PREFIX) ? $this->tap($step, chat: $chat) : $this->message($step, chat: $chat));
+                self::assertStringNotContainsString($method->label, implode("\n", $this->said()), "{$who}: {$step}: nothing of it shown");
+            }
+            $kept = PaymentMethod::query()->withoutGlobalScopes()->findOrFail($method->id);
+            self::assertSame([$method->label, true, null], [$kept->label, $kept->enabled, $kept->min_account_days], $who);
+            self::assertCount(2, $before);
+            self::assertSame($before, $cards($method), "{$who}: the cards the money goes to");
+        }
     }
 }

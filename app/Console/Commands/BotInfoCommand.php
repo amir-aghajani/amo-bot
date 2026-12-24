@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Core\Logging\Redact;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Telegram\Api\BotApi;
@@ -42,9 +43,9 @@ final class BotInfoCommand extends EveryBotCommand
             $io->definitionList(
                 ['Bot' => '@' . ($me['username'] ?? '?') . ' (' . ($me['first_name'] ?? '') . ')'],
                 ['Id' => (string) ($me['id'] ?? '')],
-                ['Webhook URL' => ($webhook['url'] ?? '') !== '' ? $webhook['url'] : '<comment>not set (polling mode)</comment>'],
+                ['Webhook URL' => ($webhook['url'] ?? '') !== '' ? Redact::text($webhook['url']) : '<comment>not set (polling mode)</comment>'],
                 ['Pending updates' => (string) ($webhook['pending_update_count'] ?? 0)],
-                ['Last error' => (string) ($webhook['last_error_message'] ?? '-')],
+                ['Last error' => Redact::text((string) ($webhook['last_error_message'] ?? '-'))],
             );
         });
 

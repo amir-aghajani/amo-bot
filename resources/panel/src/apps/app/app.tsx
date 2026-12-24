@@ -7,7 +7,7 @@ import { routerBasename } from '@/apps/app/config'
 import { queryClient } from '@/apps/app/lib/query'
 import { SessionProvider, useSession, useShop } from '@/apps/app/lib/session'
 import { goFullscreen, setAccent } from '@/apps/app/telegram/theme'
-import { openTelegramLink } from '@/apps/app/telegram/webapp'
+import { openLink } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
 import { PreviewMark } from '@/apps/app/ui/preview-mark'
 import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
@@ -73,8 +73,7 @@ const APP_ROUTES: RouteObject[] = [
 /** Every screen's frame: the screen, and the tab bar under a tab's own screen. */
 function Frame() {
   const { pathname } = useLocation()
-  const path = pathname.startsWith(routerBasename) ? pathname.slice(routerBasename.length) || '/' : pathname
-  const tab = TABS.some(({ to }) => to === path || `${to}/` === path)
+  const tab = TABS.some(({ to }) => to === pathname || `${to}/` === pathname)
 
   return (
     <>
@@ -119,7 +118,7 @@ function Gate({ children }: { children: ReactNode }) {
           text="فروشگاه داخل تلگرام باز می‌شود: در ربات فروشگاه، دکمه منو یا دکمه اپلیکیشن را بزنید."
           action={
             bot !== null && (
-              <Button onClick={() => openTelegramLink(bot.url)}>
+              <Button onClick={() => openLink(bot.url)}>
                 {/* The handle reads left to right: never «sample_bot@» in the line. */}
                 <span>
                   باز کردن <span className="ltr">@{bot.username}</span>

@@ -4,12 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Exceptions\ServiceNotReadException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
+use App\Modules\Subscriptions\Tasks\CleanupServicesTask;
+use App\Modules\Subscriptions\Tasks\SyncSubscriptionsTask;
 use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\HttpTestCase;
+use Tests\Support\FakePanel;
 use Tests\Unit\Providers\Sui\KeepingPanel;
 
 /**
@@ -109,7 +121,7 @@ final class SuiConnectorTest extends HttpTestCase
         self::assertSame(['GET /app/apiv2/inbounds', 'POST /app/apiv2/save', 'GET /app/apiv2/clients', 'GET /app/apiv2/settings'], $panel->calls, 'the inbounds asked first');
         $made = (array) $panel->saves[0]['data'];
         self::assertSame('new', $panel->saves[0]['action']);
-        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $made['name'], 'the shop\'s name with a secret tail');
+        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $made['name'], 'the shop\'s name with a secret tail');
         self::assertSame([[1], 30 * self::GIB, 0, true, 30, '4242 | amir'], [$made['inbounds'], $made['volume'], $made['expiry'], $made['delayStart'], $made['resetDays'], $made['desc']]);
         self::assertCount(15, $made['config'], 'credentials for every protocol');
 
@@ -156,7 +168,7 @@ final class SuiConnectorTest extends HttpTestCase
         $this->service(ProvisioningService::class)->rotateLink($subscription);
 
         $rotated = (array) $panel->saves[0]['data'];
-        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}$/', $rotated['name']);
+        self::assertMatchesRegularExpression('/^amir_1~[a-z0-9]{12}\z/', $rotated['name']);
         self::assertNotSame($made['name'], $rotated['name']);
         self::assertNotSame($made['config']['vless']['uuid'], $rotated['config']['vless']['uuid']);
         self::assertSame($made['config']['vless']['flow'], $rotated['config']['vless']['flow'], 'what is no secret stays');
@@ -170,6 +182,77 @@ final class SuiConnectorTest extends HttpTestCase
         self::assertSame([['action' => 'del', 'data' => 7]], $panel->saves);
         self::assertNull($panel->row);
         self::assertNull(Subscription::query()->find($subscription->id));
+    }
+
+    /**
+     * An answer S-UI never gives — a success without its clients, another site's JSON, a proxy's page — is no word that a
+     * client is gone: the sync marks nothing, and the clean-up of ended services deletes nothing.
+     */
+    #[DataProvider('answersNotUnderstood')]
+    public function testAnAnswerNotUnderstoodMarksNothingGoneAndDeletesNothing(Response $answer): void
+    {
+        Carbon::setTestNow('2026-10-07 12:00:00');
+        $server = $this->panelServer('SU', ['driver' => 's-ui', 'base_url' => 'https://s.example:2095/app', 'api_token' => self::TOKEN, 'serves_subscriptions' => true]);
+        $plan = $this->plan([], $server);
+        $ali = $this->customer();
+        $running = $this->subscription($ali, $plan, $server, 'ali_1');
+        $ended = $this->subscription($ali, $plan, $server, 'ali_2', ['status' => SubscriptionStatus::Expired, 'expires_at' => now()->subDays(3), 'ended_at' => now()->subDays(3)]);
+        $this->botSettings('expired_services', ['expired_cleanup' => true, 'expired_cleanup_hours' => 1]);
+        $panel = $this->panelHttp();
+        $panel->raw(...array_fill(0, 20, $answer));
+
+        $this->service(SyncSubscriptionsTask::class)->run();
+        $server->forceFill(['last_error' => null])->save();
+        $this->service(CleanupServicesTask::class)->run();
+
+        self::assertSame([SubscriptionStatus::Active, SubscriptionStatus::Expired], [$running->refresh()->status, $ended->refresh()->status]);
+        self::assertNotSame([], $panel->calls(), 'the panel was asked');
+        self::assertSame([], array_values(array_filter($panel->calls(), static fn(string $call): bool => !str_starts_with($call, 'GET '))), 'and told nothing');
+    }
+
+    /**
+     * S-UI and Hiddify find a client in their whole list alone: too large for the host's memory, no call about a client
+     * works, and the server says so alike whichever met it — a customer's screen never clears what the sync found.
+     */
+    #[TestWith(['s-ui', 'https://s.example:2095/app'])]
+    #[TestWith(['hiddify', 'https://hd.example/Ad7Pq2Lm9Xc'])]
+    public function testAListTooLargeForTheHostIsTheServersErrorWhicheverCallMeetsIt(string $driver, string $url): void
+    {
+        $token = $driver === 'hiddify' ? 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d' : self::TOKEN;
+        $server = $this->panelServer('SU', ['driver' => $driver, 'base_url' => $url, 'api_token' => $token, 'serves_subscriptions' => true, 'meta' => $driver === 'hiddify' ? ['subscription_url' => 'https://sub.example.com/Us3rP4th'] : null]);
+        $service = $this->subscription($this->customer(), $this->plan([], $server), $server, 'ali_1');
+        $list = new Response(200, ['Content-Length' => (string) (PanelHttp::ANSWER_MOST + 1)], '{}');
+        $this->panelHttp()->raw($list, $list);
+        $said = ProviderErrorPresenter::describe(new ResponseTooLargeException(PanelHttp::ANSWER_MOST));
+        // The most read is what the memory left has room for (PanelHttp::most()), and the error names it: a PHP without a
+        // limit reads the most whatever the tests before this one took of the suite's.
+        $limit = ini_set('memory_limit', '-1');
+
+        try {
+            try {
+                $this->service(ProvisioningService::class)->look($service);
+                self::fail('Read a list that is not read.');
+            } catch (ServiceNotReadException) {
+            }
+            self::assertSame($said, $server->refresh()->last_error, 'met by a screen');
+            self::assertTrue($server->isBackingOff());
+
+            $server->forceFill(['last_error' => null])->save();
+            $this->service(SyncSubscriptionsTask::class)->run();
+            self::assertSame($said, $server->refresh()->last_error, 'met by the sync');
+        } finally {
+            ini_set('memory_limit', (string) $limit);
+        }
+    }
+
+    /** @return iterable<string, array{Response}> */
+    public static function answersNotUnderstood(): iterable
+    {
+        yield 'a success holding nothing' => [FakePanel::success(null)];
+        yield 'a success without its clients' => [FakePanel::success(['inbounds' => []])];
+        yield 'clients that are no list' => [FakePanel::success(['clients' => 'none'])];
+        yield "another site's JSON" => [new Response(200, ['Content-Type' => 'application/json'], '{"status":"ok"}')];
+        yield "a proxy's page" => [new Response(200, ['Content-Type' => 'text/html'], '<html>Just a moment…</html>')];
     }
 
     public function testAServerDeliveringConfigsKeepsTheLinksOnTheClientsRowButThoseOfAnInboundSwitchedOff(): void

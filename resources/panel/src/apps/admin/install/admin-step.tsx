@@ -12,7 +12,7 @@ import { useForm } from '@/lib/use-form'
 
 /** The panel's login: the username and password written (hashed) to config.php. */
 export function AdminStep({ status, onDone }: StepProps) {
-  const { values, set, error, formError, busy, submit, handleSubmit } = useForm({ username: status.admin.username || 'admin', password: '', password_confirmation: '' })
+  const { values, set, error, formError, failure, busy, submit, handleSubmit } = useForm({ username: status.admin.username || 'admin', password: '', password_confirmation: '' })
 
   const save = handleSubmit(async () => {
     const fresh = await submit(() => installApi.post('/admin', values))
@@ -39,7 +39,7 @@ export function AdminStep({ status, onDone }: StepProps) {
             <SecretInput value={values.password_confirmation} onChange={(e) => set('password_confirmation', e.target.value)} autoComplete="new-password" />
           </Field>
         </div>
-        <FormError message={formError} />
+        <FormError message={formError} failure={failure} />
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" className="w-fit" busy={busy}>
             ذخیره

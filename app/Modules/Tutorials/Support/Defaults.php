@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tutorials\Support;
 
 use App\Modules\Tutorials\Enums\PlatformKind;
+use App\Support\Persian;
 
 /**
  * The «آموزش» every shop starts with: four devices, each with the apps customers use most there — the steps the mini app
@@ -16,6 +17,14 @@ use App\Modules\Tutorials\Enums\PlatformKind;
  */
 final class Defaults
 {
+    /** The address that hands each app the link («اتصال سریع»), by app: the bot's management offers them for any guide. */
+    public const IMPORT_URLS = [
+        'v2rayng' => 'v2rayng://install-sub?url={link_encoded}#{name}',
+        'happ' => 'happ://add/{link}',
+        'hiddify' => 'hiddify://import/{link}#{name}',
+        'streisand' => 'streisand://import/{link}#{name}',
+    ];
+
     /** The step every guide shares: the link, from the service's page. */
     private const COPY_LINK = 'در «سرویس‌های من» سرویس خود را باز کنید و لینک اشتراک آن را کپی کنید.';
 
@@ -110,7 +119,7 @@ final class Defaults
                 ['label' => 'Google Play', 'url' => 'https://play.google.com/store/apps/details?id=com.v2ray.ang'],
                 ['label' => 'GitHub', 'url' => 'https://github.com/2dust/v2rayNG/releases'],
             ],
-            'import_url' => 'v2rayng://install-sub?url={link_encoded}#{name}',
+            'import_url' => self::IMPORT_URLS['v2rayng'],
             'featured' => true,
         ];
     }
@@ -127,7 +136,7 @@ final class Defaults
                 $connect,
             ),
             'links' => null,
-            'import_url' => 'happ://add/{link}',
+            'import_url' => self::IMPORT_URLS['happ'],
             'featured' => false,
         ];
     }
@@ -144,7 +153,7 @@ final class Defaults
                 'دکمه بزرگ اتصال را بزنید؛ بار اول اجازه افزودن VPN را بدهید.',
             ),
             'links' => null,
-            'import_url' => 'hiddify://import/{link}#{name}',
+            'import_url' => self::IMPORT_URLS['hiddify'],
             'featured' => false,
         ];
     }
@@ -161,7 +170,7 @@ final class Defaults
                 'یک سرور را انتخاب کنید و کلید اتصال را روشن کنید؛ بار اول اجازه افزودن VPN را بدهید.',
             ),
             'links' => null,
-            'import_url' => 'streisand://import/{link}#{name}',
+            'import_url' => self::IMPORT_URLS['streisand'],
             'featured' => true,
         ];
     }
@@ -190,7 +199,7 @@ final class Defaults
     {
         $lines = [];
         foreach (array_values($steps) as $index => $step) {
-            $lines[] = strtr((string) ($index + 1), ['0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴', '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹']) . '. ' . $step;
+            $lines[] = Persian::number($index + 1) . '. ' . $step;
         }
 
         return implode("\n", $lines);

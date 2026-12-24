@@ -70,6 +70,17 @@ final class SalesAgentAccountTest extends BotTestCase
         self::assertStringContainsString("جبران &#039;قطعی&#039; سفارش \u{2068}#33\u{2069}", $this->said()[0], 'an apostrophe\'s entity never split, the order\'s number set apart');
     }
 
+    /** Every kind of line in words: what metered services used too, not the API's «usage». */
+    public function testALedgerLineOfMeteredUsageSaysWhatItWas(): void
+    {
+        $bot = $this->agentBot();
+        $this->service(TrafficPool::class)->meter($bot, Traffic::bytesOfGb(2), 'ali_1');
+
+        $this->sendTo($bot, $this->tap(Nav::to('acc', 'l', 1), chat: self::AGENT_TELEGRAM_ID));
+
+        self::assertStringContainsString('➖ ۲ گیگابایت · پرداخت به ازای مصرف', $this->said()[0]);
+    }
+
     public function testABotWithoutTrafficSaysWhereToBuyIt(): void
     {
         $bot = $this->agentBot(traffic: 0);

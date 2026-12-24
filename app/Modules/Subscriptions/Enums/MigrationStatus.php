@@ -18,6 +18,19 @@ enum MigrationStatus: string
     case Cancelled = 'cancelled';
     case Failed = 'failed';
 
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Queued => 'در صف',
+            self::Running => 'در حال انجام',
+            self::Paused => 'متوقف‌شده',
+            self::Done => 'انجام‌شده',
+            self::Cancelled => 'لغوشده',
+            self::Failed => 'ناتمام',
+        };
+    }
+
     /** @return list<self> The statuses of a job not over yet: the one a source server may have at a time. */
     public static function open(): array
     {

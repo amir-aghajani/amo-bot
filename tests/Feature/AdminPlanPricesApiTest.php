@@ -37,15 +37,15 @@ final class AdminPlanPricesApiTest extends HttpTestCase
             [
                 'id' => $this->monthly->id,
                 'name' => 'یک‌ماهه',
-                'before' => ['price' => '120000.00', 'first_purchase_price' => '50000.00', 'agent_price' => '100000.00'],
-                'after' => ['price' => '132000.00', 'first_purchase_price' => '50000.00', 'agent_price' => '110000.00'],
+                'before' => ['price' => '120000.00', 'first_purchase_price' => '50000.00', 'agent_price' => '100000.00', 'gb_price' => null],
+                'after' => ['price' => '132000.00', 'first_purchase_price' => '50000.00', 'agent_price' => '110000.00', 'gb_price' => null],
                 'problem' => null,
             ],
             [
                 'id' => $this->quarterly->id,
                 'name' => 'سه‌ماهه',
-                'before' => ['price' => '300000.00', 'first_purchase_price' => null, 'agent_price' => null],
-                'after' => ['price' => '330000.00', 'first_purchase_price' => null, 'agent_price' => null],
+                'before' => ['price' => '300000.00', 'first_purchase_price' => null, 'agent_price' => null, 'gb_price' => null],
+                'after' => ['price' => '330000.00', 'first_purchase_price' => null, 'agent_price' => null, 'gb_price' => null],
                 'problem' => null,
             ],
         ], $changes, 'the first-purchase price not named stays; a price a plan has not, it still has not');
@@ -89,6 +89,35 @@ final class AdminPlanPricesApiTest extends HttpTestCase
 
         $below = $this->decode($this->postJson('/api/admin/plans/prices/preview', $this->change(['direction' => 'decrease', 'mode' => 'amount', 'value' => '200000', 'prices' => ['price', 'first_purchase_price', 'agent_price']])))['changes'];
         self::assertSame(['قیمت کمتر از صفر می‌شود.', null], array_column($below, 'problem'));
+    }
+
+    public function testAPriceRoundedToNothingIsRefusedAndAWholeHundredPercentOffIsNot(): void
+    {
+        $small = $this->plan(['name' => 'کوچک', 'price' => '3000.00'], $this->server);
+        $change = $this->change(['plan_ids' => [$small->id, $this->quarterly->id], 'direction' => 'decrease', 'round_to' => 10000]);
+        $words = 'قیمت با این گرد کردن صفر (رایگان) می‌شود؛ «گرد کردن به» را کوچک‌تر کنید یا این پلن را از انتخاب بردارید.';
+
+        $changes = $this->decode($this->postJson('/api/admin/plans/prices/preview', $change))['changes'];
+        self::assertSame([null, $words], array_column($changes, 'problem'), '2,700 to the nearest 10,000 is nothing');
+        self::assertSame('0.00', $changes[1]['after']['price'], 'shown as it would come');
+
+        $refused = $this->postJson('/api/admin/plans/prices', $change);
+        self::assertSame(['plan_ids' => ["پلن «کوچک»: {$words}"]], $this->decode($refused)['errors']);
+        self::assertSame(['3000.00', '300000.00'], [$small->refresh()->price, $this->quarterly->refresh()->price]);
+
+        $special = $this->plan(['name' => 'اول ارزان', 'price' => '100000.00', 'first_purchase_price' => '4000.00'], $this->server);
+        $first = $this->decode($this->postJson('/api/admin/plans/prices/preview', $this->change(['plan_ids' => [$special->id], 'round_to' => 10000, 'prices' => ['price', 'first_purchase_price']])))['changes'][0];
+        self::assertSame('قیمت خرید اول' . substr($words, strlen('قیمت')), $first['problem'], 'raised by a tenth, and still rounded away');
+
+        // Asked for in so many words: all of it off.
+        $free = $this->decode($this->postJson('/api/admin/plans/prices/preview', ['value' => '100'] + $change))['changes'];
+        self::assertSame([['0.00', null], ['0.00', null]], array_map(static fn(array $row): array => [$row['after']['price'], $row['problem']], $free));
+        $whole = $this->decode($this->postJson('/api/admin/plans/prices/preview', ['plan_ids' => [$small->id], 'mode' => 'amount', 'value' => '3000'] + $change))['changes'][0];
+        self::assertSame(['0.00', null], [$whole['after']['price'], $whole['problem']]);
+        $below = $this->decode($this->postJson('/api/admin/plans/prices/preview', ['plan_ids' => [$small->id], 'mode' => 'amount', 'value' => '4000'] + $change))['changes'][0];
+        self::assertSame('قیمت کمتر از صفر می‌شود.', $below['problem'], '1,000 below nothing, which the rounding would hide');
+        $already = $this->plan(['name' => 'رایگان', 'price' => '0.00'], $this->server);
+        self::assertNull($this->decode($this->postJson('/api/admin/plans/prices/preview', ['plan_ids' => [$already->id]] + $change))['changes'][0]['problem'], 'a free plan stays free');
     }
 
     public function testWithThePricesPreviewedItIsMadeOnceAndOnlyOnThem(): void

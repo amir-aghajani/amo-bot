@@ -37,9 +37,9 @@ final class RemindersCard extends BotCard
     {
         return $this->described([
             FieldDef::toggle('expiry_reminder', 'یادآوری نزدیک شدن تاریخ پایان', 'سرویسی که تمدید خودکارش روشن است این یادآوری را نمی‌گیرد؛ تمدید خودکار خودش خبر می‌دهد.'),
-            FieldDef::number('expiry_reminder_days', 'چند روز پیش از پایان سرویس', 'روز', 'بین ۱ تا ۳۰ روز.')->when('expiry_reminder', [true]),
+            FieldDef::number('expiry_reminder_days', 'چند روز پیش از پایان سرویس', 'روز')->when('expiry_reminder', [true]),
             FieldDef::toggle('traffic_reminder', 'یادآوری تمام شدن حجم', 'سرویس‌های با حجم نامحدود این یادآوری را نمی‌گیرند.'),
-            FieldDef::number('traffic_reminder_percent', 'بعد از مصرف چند درصد حجم', 'درصد', 'بین ۵۰ تا ۹۹ درصد.')->when('traffic_reminder', [true]),
+            FieldDef::number('traffic_reminder_percent', 'بعد از مصرف چند درصد حجم', 'درصد')->when('traffic_reminder', [true]),
         ]);
     }
 }

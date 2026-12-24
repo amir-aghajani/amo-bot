@@ -1,15 +1,16 @@
 import type { ComponentType } from 'react'
 import { Coins, Crown, FerrisWheel, Gift, Ticket, UsersRound } from 'lucide-react'
 import { Link } from 'react-router'
-import { useAccount, useShop } from '@/apps/app/lib/session'
+import { formatPrice } from '@/apps/app/lib/prices'
+import { useAccount, useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { perksReach } from '@/apps/app/screens/home/parts/programs'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { ACCENT_FILL, Badge, Bar, IconTile } from '@/apps/app/ui/visuals'
 import type { LoyaltyStanding } from '@/lib/api-types'
-import { formatMoney, formatPercent } from '@/lib/format'
+import { formatPercent } from '@/lib/format'
 
 /*
  * «باشگاه مشتریان»: what the shop gives back to those who buy from it, each part only while it runs — the customer's
@@ -21,6 +22,7 @@ import { formatMoney, formatPercent } from '@/lib/format'
 /** The customer's tier: its name and perks, a bar to the next tier and what is left to reach it. */
 function LoyaltyCard({ loyalty }: { loyalty: LoyaltyStanding }) {
   const { tier, next } = loyalty
+  const style = useShownPriceStyle()
   const progress = next === null ? 1 : Math.min(1, Number(loyalty.spent) / Math.max(1, Number(next.min_spent)))
 
   return (
@@ -43,14 +45,14 @@ function LoyaltyCard({ loyalty }: { loyalty: LoyaltyStanding }) {
 
       {(tier !== null || next !== null) && (
         <div className="flex flex-col gap-2">
-          <Bar value={progress} />
+          <Bar label="پیشرفت تا سطح بعد" value={progress} />
           <div className="text-hint flex items-center justify-between gap-3 text-caption">
-            <span>{`مجموع خرید: ${formatMoney(loyalty.spent)}`}</span>
+            <span>{`مجموع خرید: ${formatPrice(loyalty.spent, style)}`}</span>
             {next === null ? <span className="text-accent-text font-semibold">بالاترین سطح باشگاه</span> : <span>{`سطح بعد: ${next.name}`}</span>}
           </div>
           {next !== null && (
             <p className="text-footnote">
-              <span className="font-bold">{formatMoney(next.missing)}</span>
+              <span className="font-bold">{formatPrice(next.missing, style)}</span>
               {` تا سطح ${next.name}`}
             </p>
           )}
@@ -90,21 +92,11 @@ export default function ClubScreen() {
   const account = accountRead.data
 
   if (shop === undefined || account === undefined) {
-    const failure = (shop === undefined ? shopRead.error : null) ?? (account === undefined ? accountRead.error : null)
-
     return (
       <Screen back title="باشگاه مشتریان">
-        {failure !== null ? (
-          <ErrorView
-            error={failure}
-            retry={() => {
-              if (shopRead.isError) void shopRead.refetch()
-              if (accountRead.isError) void accountRead.refetch()
-            }}
-          />
-        ) : (
+        <FirstRead of={[shopRead, accountRead]}>
           <LoadingBlocks count={3} />
-        )}
+        </FirstRead>
       </Screen>
     )
   }
@@ -132,7 +124,7 @@ export default function ClubScreen() {
   if (!programs.loyalty && !programs.cashback && tiles.length === 0) {
     return (
       <Screen back title="باشگاه مشتریان">
-        <Empty icon={Gift} title="باشگاه مشتریان فعلا برنامه‌ای ندارد" text="به زودی جایزه‌ها و مزایای خرید از فروشگاه اینجا می‌آید." />
+        <Empty icon={Gift} title="باشگاه مشتریان فعلا برنامه‌ای ندارد" text="به‌زودیجایزه‌ها و مزایای خرید از فروشگاه اینجا می‌آید." />
       </Screen>
     )
   }

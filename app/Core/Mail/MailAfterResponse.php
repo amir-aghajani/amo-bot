@@ -6,6 +6,7 @@ namespace App\Core\Mail;
 
 use App\Core\Http\AfterResponse;
 use App\Core\Http\AfterResponseJob;
+use App\Support\Email;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -52,12 +53,12 @@ final class MailAfterResponse implements AfterResponseJob
                 $this->mailer->send($message);
             } catch (\Throwable $e) {
                 if (!$e instanceof MailFailedException) {
-                    $this->logger->error('An email to {to} sent after the answer failed: {message}', ['to' => $message->to, 'message' => $e->getMessage(), 'exception' => $e]);
+                    $this->logger->error('An email to {to} sent after the answer failed: {message}', ['to' => Email::masked($message->to), 'message' => $e->getMessage(), 'exception' => $e]);
                 }
                 try {
                     $notSent();
                 } catch (\Throwable $failed) {
-                    $this->logger->error('What an email to {to} not sent gives back failed: {message}', ['to' => $message->to, 'message' => $failed->getMessage(), 'exception' => $failed]);
+                    $this->logger->error('What an email to {to} not sent gives back failed: {message}', ['to' => Email::masked($message->to), 'message' => $failed->getMessage(), 'exception' => $failed]);
                 }
             }
         }

@@ -10,7 +10,7 @@ use App\Core\Forms\FieldType;
 /**
  * One field of a Form: the name a screen uses, the key it is kept under (a settings key, a config.php setting, a
  * column), its default, how a submitted value is checked (FieldRefused, worded for the admin) and how a kept value
- * reads back — a kept value the field would refuse reads as the default. With a FieldSpec it can describe itself.
+ * reads back (cast()). With a FieldSpec it can describe itself.
  *
  * @template T
  */
@@ -45,7 +45,9 @@ abstract class Field
     abstract public function read(array $input, mixed $kept): mixed;
 
     /**
-     * A kept value as the field holds it; null — nothing kept — is the default.
+     * A kept value as the field holds it; null — nothing kept — is the default, and so is a number, an amount, a time, a
+     * choice, a switch or an email the field would refuse. Text, an address and a secret read back as they are kept: a
+     * config.php written by hand may hold one the form would not take, which its screen shows to be put right.
      *
      * @return T
      */
@@ -72,8 +74,19 @@ abstract class Field
     }
 
     /**
+     * The names of the form's fields a secret belongs with (Secret::$boundTo); none for any other. A field that wraps
+     * another passes this on.
+     *
+     * @return list<string>
+     */
+    public function boundTo(): array
+    {
+        return [];
+    }
+
+    /**
      * An error about keeping the stored value while the fields it belongs with changed (a secret left blank while its
-     * address moved — Secret::$boundTo), or null. A field that wraps another passes this on, as it does conflict().
+     * address moved — boundTo()), or null. A field that wraps another passes this on, as it does conflict().
      *
      * @param array<string, mixed> $input
      * @param array<string, mixed> $values The form's values after the save, by field name; refused or hidden fields are absent
@@ -103,7 +116,7 @@ abstract class Field
             'placeholder' => $spec->placeholder,
             'required' => $this->required(),
             'secret' => false,
-            'bound_to' => [],
+            'bound_to' => $this->boundTo(),
             'moved' => null,
             'advanced' => $spec->advanced,
             'options' => $this->options(),

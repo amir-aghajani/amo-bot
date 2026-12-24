@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Drivers\CubePay;
 
+use App\Core\Security\Encrypter;
+use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Drivers\OnlinePage;
-use App\Modules\Payments\DTO\CardTransfer;
 use App\Modules\Payments\DTO\OnlineInvoice;
 use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
 use App\Modules\Payments\DTO\PaymentInitiation;
+use App\Modules\Payments\Enums\OnlineState;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
 use App\Support\Money;
@@ -26,8 +28,10 @@ use GuzzleHttp\ClientInterface;
  * CubePay's guide for platforms has it) is added to what CubePay is asked for, never to the payment: the order is paid,
  * delivered and credited at its own price. Its details kept on the payment (`payments.invoice`): the order's id at
  * CubePay, a card payment's authority, what CubePay was asked for (`price`) and of it the fee (`fee`), the exact sum the
- * page asks (`pay_amount`: CubePay adds a few Toman to tell transfers apart) and, when CubePay said that sum, the card
- * it gave and whether the merchant asked CubePay to show it in the bot. A card payment's authority is its reference.
+ * page asks (`pay_amount`: CubePay adds a few Toman to tell transfers apart), when CubePay said that sum, the card it
+ * gave and whether the merchant asked CubePay to show it in the bot, and a fingerprint of the token it was opened with
+ * (never the token). A payment is asked with whatever token the method has now — a merchant may be given a new one for
+ * the same account, so it is no Contracts\CredentialBound gateway. A card payment's authority is its reference.
  */
 final class CubePayGateway implements OnlineGateway
 {
@@ -37,14 +41,19 @@ final class CubePayGateway implements OnlineGateway
     public const VERIFY = 'https://cubevps.ir/smspay/api/verify-payment.php';
     public const STATUS = 'https://cubevps.ir/pay/check-order-status.php';
 
-    /** A page CubePay sends a customer to: on its own host, over https. */
-    private const PAGE = '~^https://cubevps\.ir/[\x21-\x7e]*$~D';
+    /** Its own host, which a page it sends a customer to is on (GatewayHttp::page()). */
+    private const HOST = 'cubevps.ir';
 
     /** A card payment's id at CubePay. */
     private const AUTHORITY = '/^[A-Za-z0-9]{8,64}$/D';
 
     /** What CubePay makes of an order: a card payment, a crypto one, or a page offering both. */
     private const KINDS = ['card', 'crypto', 'choice'];
+
+    /** check-order-status.php's states: paid (a card, a coin), over with nothing paid, and under way. */
+    private const PAID = ['verified', 'finished'];
+    private const OVER = ['expired', 'failed'];
+    private const UNDER_WAY = ['pending', 'waiting', 'choosing_method'];
 
     /** Minutes a page takes money when CubePay says nothing of it: its router's hour. */
     private const MINUTES = 60;
@@ -57,6 +66,7 @@ final class CubePayGateway implements OnlineGateway
     public function __construct(
         private readonly string $token,
         private readonly ClientInterface $http,
+        private readonly Encrypter $encrypter,
         private readonly string $feePercent = '0',
         private readonly int $feeFixed = 0,
     ) {}
@@ -83,19 +93,10 @@ final class CubePayGateway implements OnlineGateway
     public function initiate(Payment $payment): PaymentInitiation
     {
         $invoice = $payment->invoice ?? [];
-        $exact = is_int($invoice['pay_amount'] ?? null) && $invoice['pay_amount'] > 0 ? $invoice['pay_amount'] : null;
-        $asked = match (true) {
-            $exact !== null => Money::normalize($exact),
-            is_int($invoice['price'] ?? null) && $invoice['price'] > 0 => Money::normalize($invoice['price']),
-            default => null,
-        };
-        $fee = is_int($invoice['fee'] ?? null) && $invoice['fee'] > 0 ? Money::normalize($invoice['fee']) : null;
-        $card = $invoice['card'] ?? null;
-        $shown = $exact !== null && ($invoice['show_card'] ?? false) === true && is_array($card) && is_string($card['number'] ?? null)
-            ? new CardTransfer($card['number'], is_string($card['holder'] ?? null) && $card['holder'] !== '' ? $card['holder'] : null, '')
-            : null;
+        $exact = self::sum($invoice['pay_amount'] ?? null);
+        $card = $exact !== null && ($invoice['show_card'] ?? false) === true ? self::shownCard($invoice['card'] ?? null) : null;
 
-        return $this->page($payment, $asked, $shown, $fee);
+        return $this->page($payment, $exact ?? self::sum($invoice['price'] ?? null), $card, self::sum($invoice['fee'] ?? null));
     }
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice
@@ -124,10 +125,10 @@ final class CubePayGateway implements OnlineGateway
         if ($status !== 200 || ($answer['success'] ?? null) !== true) {
             throw new GatewayUnavailableException(self::refusal('would not open an order', $status, $answer));
         }
-        $url = $answer['pay_page_url'] ?? null;
+        $url = GatewayHttp::page($answer['pay_page_url'] ?? null, self::HOST);
         $kind = $answer['method'] ?? null;
         $authority = $answer['authority'] ?? null;
-        if (!is_string($url) || preg_match(self::PAGE, $url) !== 1 || !in_array($kind, self::KINDS, true)
+        if ($url === null || !in_array($kind, self::KINDS, true)
             || ($kind === 'card' && (!is_string($authority) || preg_match(self::AUTHORITY, $authority) !== 1))) {
             throw new GatewayUnavailableException(self::refusal('opened an order it did not describe', $status, $answer));
         }
@@ -136,6 +137,7 @@ final class CubePayGateway implements OnlineGateway
         // on at CubePay — CubePay's, never credited (its guidance: credit the base price). Without it the card is not
         // kept: a transfer of another sum is never matched to the payment.
         $exact = is_int($answer['pay_amount_toman'] ?? null) && $answer['pay_amount_toman'] >= $price ? $answer['pay_amount_toman'] : null;
+        $card = is_array($answer['card'] ?? null) ? $answer['card'] : [];
         $minutes = $answer['expires_in_minutes'] ?? null;
 
         return new OnlineInvoice($url, OnlineInvoice::until($answer['expires_at'] ?? null, is_int($minutes) && $minutes > 0 ? $minutes : self::MINUTES), $authority, [
@@ -146,8 +148,9 @@ final class CubePayGateway implements OnlineGateway
             'price' => $price,
             'fee' => $fee,
             'pay_amount' => $exact,
-            'card' => $exact === null ? null : self::card($answer['card'] ?? null),
+            'card' => $exact === null ? null : self::keptCard($card['number'] ?? null, $card['holder'] ?? null),
             'show_card' => ($answer['show_card_in_bot'] ?? false) === true,
+            CredentialBound::PRINT => $this->tokenPrint(),
         ]);
     }
 
@@ -165,16 +168,17 @@ final class CubePayGateway implements OnlineGateway
 
     /**
      * A card payment, by its authority: verified now (its order's id and amount held to what CubePay was asked for — an
-     * answer that does not say them is not this payment's either), or verified before (409); not paid yet (402); its time
-     * over or failed (410).
+     * answer that does not say them is not this payment's either), or verified before (409: the shop's own ask, its answer
+     * lost — no sum in it, and no call that tells one of a verified payment, so it is taken at its word: CubePay matches a
+     * transfer to the exact sum its page asks); not paid yet (402); its time over or failed (410).
      */
     private function verify(Payment $payment, string $orderId, string $authority): OnlineVerdict
     {
         [$status, $answer] = $this->call('POST', self::VERIFY, ['json' => ['authority' => $authority]]);
         $state = $answer['status'] ?? null;
+        $asked = is_int($payment->invoice['price'] ?? null) ? $payment->invoice['price'] : (int) Money::digits($payment->amount);
         if ($status === 200 && ($answer['success'] ?? null) === true && $state === 'verified') {
             $rial = $answer['amount'] ?? null;
-            $asked = is_int($payment->invoice['price'] ?? null) ? $payment->invoice['price'] : (int) Money::digits($payment->amount);
             if (($answer['order_id'] ?? null) !== $orderId || !is_int($rial) || $rial < $asked * 10) {
                 // CubePay says yes once: what it says from now on (409) cannot be held to the payment any more.
                 throw new GatewayUnavailableException(self::refusal("verified authority {$authority} for another order or amount than payment #{$payment->id}'s", $status, $answer), held: true);
@@ -183,34 +187,83 @@ final class CubePayGateway implements OnlineGateway
             return OnlineVerdict::paid($authority);
         }
 
+        if ($status === 409 && $state === 'verified') {
+            // It names neither, as far as CubePay's documents go; what it does name is held to the payment all the same.
+            if (self::namesAnother($answer, $orderId) || (is_int($answer['amount'] ?? null) && $answer['amount'] < $asked * 10)) {
+                throw new GatewayUnavailableException(self::refusal("said authority {$authority} was verified before for another order or amount than payment #{$payment->id}'s", $status, $answer), held: true);
+            }
+
+            return OnlineVerdict::paid($authority);
+        }
+
         return match (true) {
-            $status === 409 && $state === 'verified' => OnlineVerdict::paid($authority),
-            $status === 402 => OnlineVerdict::waiting(),
-            $status === 410 => OnlineVerdict::closed(),
+            // Only in CubePay's own words: a bare 402 or 410 may be anything's that answers at its address.
+            $status === 402 && self::refuses($answer) && is_string($state) => OnlineVerdict::waiting(),
+            $status === 410 && self::refuses($answer) && is_string($state) => OnlineVerdict::closed(),
             default => throw new GatewayUnavailableException(self::refusal("did not say what came of authority {$authority}", $status, $answer)),
         };
     }
 
     /**
      * A crypto payment, or one the customer chose on CubePay's page, by the order's id: verified (a card) or finished (a
-     * crypto one) is paid; expired or failed is closed; anything else is under way. An order CubePay does not know yet is
-     * waiting while its page is open.
+     * crypto one) is paid; expired or failed is closed; UNDER_WAY waits; a state the shop does not know (a coin paid in
+     * part, say) says nothing it can act on: asked again, the log naming it. Another order named than the payment's: held
+     * when it is paid, else no word of this one. A sum it may name is not held to the payment: CubePay's documents do not
+     * say in what (Toman, Rial, the coin). An order CubePay does not know yet is waiting while its page is open — and
+     * after, under another token than it was opened with, never closed for it: that token's account may not have it.
      */
     private function status(Payment $payment, string $orderId): OnlineVerdict
     {
         [$status, $answer] = $this->call('GET', self::STATUS, ['query' => ['order_id' => $orderId]]);
-        if ($status === 404) {
-            return $payment->link_expires_at?->isPast() === true ? OnlineVerdict::closed() : OnlineVerdict::waiting();
+        if ($status === 404 && self::refuses($answer)) {
+            $verdict = self::whilePageOpen($payment);
+            if ($verdict->state === OnlineState::Closed && GatewayHttp::otherCredential($payment, $this->tokenPrint())) {
+                throw new GatewayUnavailableException(self::refusal("knows no order {$orderId} under the token its method has now, another than it was opened with", $status, $answer));
+            }
+
+            return $verdict;
         }
-        if ($status !== 200 || ($answer['success'] ?? null) !== true) {
+        $state = $answer['status'] ?? null;
+        if ($status !== 200 || ($answer['success'] ?? null) !== true || !is_string($state)) {
             throw new GatewayUnavailableException(self::refusal("did not say what came of order {$orderId}", $status, $answer));
         }
+        $paid = in_array($state, self::PAID, true);
+        if (self::namesAnother($answer, $orderId)) {
+            throw new GatewayUnavailableException(self::refusal(sprintf('said "%s" of order %s when asked about %s, payment #%d\'s', GatewayHttp::said($state), GatewayHttp::said(json_encode($answer['order_id']) ?: null), $orderId, $payment->id), $status, $answer), held: $paid);
+        }
 
-        return match ($answer['status'] ?? null) {
-            'verified', 'finished' => OnlineVerdict::paid(is_string($answer['authority'] ?? null) && preg_match(self::AUTHORITY, $answer['authority']) === 1 ? $answer['authority'] : null),
-            'expired', 'failed' => OnlineVerdict::closed(),
-            default => OnlineVerdict::waiting(),
+        return match (true) {
+            $paid => OnlineVerdict::paid(is_string($answer['authority'] ?? null) && preg_match(self::AUTHORITY, $answer['authority']) === 1 ? $answer['authority'] : null),
+            in_array($state, self::OVER, true) => OnlineVerdict::closed(),
+            in_array($state, self::UNDER_WAY, true) => OnlineVerdict::waiting(),
+            default => throw new GatewayUnavailableException(self::refusal(sprintf('said "%s" of order %s, a state the shop does not know', GatewayHttp::said($state), $orderId), $status, $answer)),
         };
+    }
+
+    /**
+     * Whether the answer names an order, and another than `$orderId`: none named says nothing against it.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private static function namesAnother(array $answer, string $orderId): bool
+    {
+        return isset($answer['order_id']) && $answer['order_id'] !== $orderId;
+    }
+
+    /** The fingerprint of the token the method has now, as open() keeps it on a payment (CredentialBound::PRINT). */
+    private function tokenPrint(): ?string
+    {
+        return GatewayHttp::fingerprint($this->encrypter, $this->token);
+    }
+
+    /**
+     * Whether an answer is a "no" as CubePay writes one (`success` false), whatever its HTTP status.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private static function refuses(array $answer): bool
+    {
+        return ($answer['success'] ?? null) === false;
     }
 
     /**
@@ -218,7 +271,7 @@ final class CubePayGateway implements OnlineGateway
      *
      * @param array<string, mixed> $options
      * @return array{int, array<string, mixed>}
-     * @throws GatewayUnavailableException out of reach
+     * @throws GatewayUnavailableException out of reach, or no token to call with
      */
     private function call(string $method, string $url, array $options): array
     {
@@ -227,23 +280,6 @@ final class CubePayGateway implements OnlineGateway
         }
 
         return GatewayHttp::call($this->http, 'CubePay', $method, $url, $options, ['Authorization' => 'Bearer ' . $this->token]);
-    }
-
-    /**
-     * The card CubePay gave a card payment, to show in the bot: its 16 digits and holder (null when CubePay names none);
-     * null for no card (a crypto one, a choice, a merchant with no card there).
-     *
-     * @return array{number: string, holder: ?string}|null
-     */
-    private static function card(mixed $card): ?array
-    {
-        $number = is_array($card) && is_string($card['number'] ?? null) ? $card['number'] : '';
-        if (preg_match('/^\d{16}$/D', $number) !== 1) {
-            return null;
-        }
-        $holder = is_string($card['holder'] ?? null) ? mb_substr(trim($card['holder']), 0, 100) : '';
-
-        return ['number' => $number, 'holder' => $holder === '' ? null : $holder];
     }
 
     /**

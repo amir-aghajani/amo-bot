@@ -11,8 +11,11 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Rates\Services\RateSettings;
+use App\Modules\Rates\Tasks\UpdateRatesTask;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
+use App\Support\Input;
 
 /**
  * «زمان‌بندی کارها», the owner's screen: every scheduled task in the order a run takes them — what it does, whether it
@@ -27,6 +30,7 @@ final class ScheduleScreen
         private readonly Scheduler $scheduler,
         private readonly ScheduleSettings $schedule,
         private readonly Settings $settings,
+        private readonly RateSettings $rates,
     ) {}
 
     /** @return array{tasks: list<array<string, mixed>>, last_run_at: string|null} */
@@ -62,6 +66,7 @@ final class ScheduleScreen
     public function save(array $input): void
     {
         $form = new Form('schedule', $this->fields());
+        $this->refuseSlowRates($form, $input);
         $this->settings->save($form, $input, Bot::MAIN);
         foreach ($form->fields as $field) {
             if ($this->settings->read($field, Bot::MAIN) === $field->default) {
@@ -69,6 +74,32 @@ final class ScheduleScreen
             }
         }
         $this->schedule->forgetOrderHours();
+    }
+
+    /**
+     * «به‌روزرسانی نرخ ارز» less often than every half of «حداکثر عمر نرخ» refused — a rate would grow too old between
+     * two runs —, with every other refusal of the form at once.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException
+     */
+    private function refuseSlowRates(Form $form, array $input): void
+    {
+        $name = Scheduler::key(UpdateRatesTask::class) . '_minutes';
+        $minutes = Input::integerOf($input[$name] ?? null);
+        $most = intdiv($this->rates->read()->maxAgeHours * 60, 2);
+        if ($minutes === null || $minutes <= $most) {
+            return;
+        }
+
+        $errors = [$name => ["فاصله اجرای «به‌روزرسانی نرخ ارز» حداکثر نصف «حداکثر عمر نرخ» است، یعنی {$most} دقیقه؛ وگرنه نرخ‌ها پیش از خواندن بعدی قدیمی می‌شوند."]];
+        try {
+            $form->check($input, fn(Field $field): mixed => $this->settings->get($field->key, null, Bot::MAIN));
+        } catch (ValidationException $e) {
+            $errors += $e->errors();
+        }
+
+        throw new ValidationException($errors);
     }
 
     /**

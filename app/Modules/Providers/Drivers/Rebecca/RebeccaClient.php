@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Rebecca;
 
-use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
@@ -35,7 +35,7 @@ final class RebeccaClient
 
     private const HINT_KEY = 'کلید API پیدا نشد، لغو شده یا تاریخش گذشته است، یا ادمینی که کلید به نام اوست در Rebecca غیرفعال شده، زمانش تمام شده یا به سقف حجمش رسیده؛ در «حساب من ← کلیدهای API» پنل کلید تازه‌ای بسازید یا آن ادمین را دوباره فعال کنید.';
     private const HINT_ADDRESS = "آدرس پنل همان آدرس داشبورد Rebecca بدون \u{2068}/dashboard\u{2069} است (مثل https://panel.example.com:8000) و پنل باید کلید API داشته باشد (نسخه 1.0 به بعد).";
-    private const HINT_REDIRECT = 'معمولا https به‌جای http، یا آدرس دیگری برای پنل.';
+    private const HINT_REDIRECT = 'معمولا https به جای http، یا آدرس دیگری برای پنل.';
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا آدرس داشبورد یا سایتی دیگر.';
 
     public function __construct(
@@ -112,27 +112,16 @@ final class RebeccaClient
     }
 
     /**
-     * The answer's JSON body, or the typed failure it stands for. `$method` and `$path` name the call in the log.
+     * The answer's JSON body (PanelHttp::json()), or the typed failure it stands for. `$method` and `$path` name the call
+     * in the log.
      *
      * @return array<mixed>
      * @throws ProviderException
      */
     private function decode(string $method, string $path, ResponseInterface $response): array
     {
+        $body = PanelHttp::json($response, $method !== 'GET', new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_ADDRESS, notApi: self::HINT_NOT_API));
         $status = $response->getStatusCode();
-        if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
-        }
-
-        // Every answer of the API is JSON, its refusals included; anything else came from something else.
-        $raw = trim((string) $response->getBody());
-        if ($raw === '' && $status < 300) {
-            return [];
-        }
-        $body = $raw === '' ? null : json_decode($raw, true);
-        if (!is_array($body)) {
-            throw PanelHttp::notTheApi($response, self::HINT_ADDRESS, self::HINT_NOT_API);
-        }
         if ($status < 300) {
             return $body;
         }
@@ -140,7 +129,7 @@ final class RebeccaClient
         $detail = self::detail($body);
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API key (HTTP 401): {$detail}", AuthenticationFailure::Token, $detail, self::HINT_KEY, httpStatus: 401),
+            $status === 401 => AuthenticationException::rejectedToken(401, self::HINT_KEY, $detail),
             $status === 404 && $detail === self::USER_NOT_FOUND => new NotFoundException("Rebecca {$method} {$path}: {$detail}"),
             $status === 404 && in_array($detail, self::ROUTE_NOT_FOUND, true) => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
             default => RebeccaApiException::refused($method, $path, $status, $detail),

@@ -15,8 +15,6 @@ return (new PhpCsFixer\Config())
         'ordered_imports' => ['sort_algorithm' => 'alpha', 'imports_order' => ['class', 'function', 'const']],
         'no_unused_imports' => true,
         'single_quote' => true,
-        'trailing_comma_in_multiline' => ['elements' => ['arguments', 'arrays', 'parameters']],
-        'array_syntax' => ['syntax' => 'short'],
         'no_superfluous_phpdoc_tags' => ['allow_mixed' => true],
         'phpdoc_align' => ['align' => 'left'],
         'global_namespace_import' => ['import_classes' => false, 'import_constants' => false, 'import_functions' => false],

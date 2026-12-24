@@ -25,7 +25,7 @@ final class PasarGuardDriver implements PanelDriver
     private const KEY = 'pasarguard';
 
     /** `pg_key_` and a UUID — the whole key, shown once when it is made (the list shows it cut short). */
-    private const KEY_PATTERN = '/^pg_key_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+    private const KEY_PATTERN = '/^pg_key_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i';
 
     public function key(): string
     {
@@ -43,7 +43,7 @@ final class PasarGuardDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "همان آدرس داشبورد، بدون \u{2068}/dashboard\u{2069}.",
                     placeholder: 'https://panel.example.com:8000',
-                    pages: '#/(dashboard|api)(/|$)#i',
+                    pages: '#/(dashboard|api)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/dashboard\u{2069} یا \u{2068}/api\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -79,7 +79,7 @@ final class PasarGuardDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 128, characters: 'A-Za-z0-9_.@-', separatorRuns: false), configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 3, max: 128, characters: 'A-Za-z0-9_.@-', separatorRuns: false), configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

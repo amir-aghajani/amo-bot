@@ -123,7 +123,7 @@ export function allowedIn(slot: RequestSlot, name: string, packages = false): bo
 
 /** Whether `name` is a placeholder anywhere. */
 export function isPlaceholder(name: string): boolean {
-  return name in ALL
+  return Object.hasOwn(ALL, name)
 }
 
 /** `{{x}}` as written in a template. */

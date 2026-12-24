@@ -53,7 +53,7 @@ final class BotCommandsTest extends BotTestCase
         $tester = $this->command(BotWebhookSetCommand::class, ['--url' => 'https://other.example']);
 
         self::assertSame(Command::FAILURE, $tester->getStatusCode());
-        self::assertStringContainsString('https://other.example/webhooks/telegram/main-secret', $tester->getDisplay(), 'the main bot set, under the --url given');
+        self::assertStringContainsString('https://other.example/webhooks/telegram/***', $tester->getDisplay(), 'the main bot set, under the --url given — its secret left out');
         self::assertStringContainsString("Agent bot #{$agentBot->id}: Unauthorized", $tester->getDisplay());
         self::assertSame(BotHealth::TOKEN_REFUSED, $agentBot->refresh()->problem);
     }
@@ -131,7 +131,7 @@ final class BotCommandsTest extends BotTestCase
 
         self::assertStringContainsString('@amo_bot', $display);
         self::assertStringContainsString('@agent_shop_bot', $display);
-        self::assertStringContainsString('https://shop.example/webhooks/telegram/x', $display);
+        self::assertStringContainsString('https://shop.example/webhooks/telegram/***', $display, 'its secret left out');
         self::assertStringContainsString('not set (polling mode)', $display);
     }
 

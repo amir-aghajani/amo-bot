@@ -35,12 +35,15 @@ after 10 from one address in 15 minutes, the page waits before it takes another
 minutes, and a new one replaces the last; its code rides in the address's `#` part, which never reaches a server's
 logs. Without a link the page says where to get one, and a used or expired link says so the same way. When another
 agent is signed in in the same browser, the page asks first («ورود به پنل نمایندگی دیگر») — the link is spent only on
-«ورود با این لینک». An agent's session ends by itself when their agency ends.
+«ورود با این لینک». A browser holds one agent at a time: a tab still open on the first one's panel does nothing in the
+other's shop — at its next request it goes to the sign-in page, which says another agent signed in here. An agent's
+session ends by itself when their agency ends.
 
 **Signing out** is the icon button «خروج از حساب» at the foot of the sidebar, beside who is signed in («مالک فروشگاه», or
 «نماینده» with the agent's bot). It signs that panel out in every tab of the browser; the owner's and an agent's panels
 are separate sessions, so signing out of one leaves the other. To sign every *other* browser out, the owner changes
-their login («تنظیمات پنل › ورود به پنل»); an agent presses «خروج از مرورگرهای دیگر» on «حساب نمایندگی».
+their login («تنظیمات پنل › ورود به پنل»); an agent presses «خروج از مرورگرهای دیگر» on «حساب نمایندگی»,
+which ends a sign-in link not opened yet too.
 
 ## The shop on screen
 
@@ -70,9 +73,9 @@ The sidebar, top to bottom:
 | «نظرات» | Customers' reviews from the shop's website and mini app, with the number waiting on you ([Reviews](Reviews.md)) |
 | «سرورها» — the owner's | The VPN panels the shop sells on ([Servers](Servers.md)) |
 | «حساب نمایندگی» — an agent's | Their account with the main bot ([below](#an-agents-account)) |
-| «فروشگاه» | «پلن‌ها», «اکانت تست», the main shop's «سرویس دلخواه», «دسته‌بندی‌ها», «روش‌های پرداخت» ([Plans](Plans.md), [Test accounts](Test-Accounts.md), [Custom services](Custom-Services.md), [Payment methods](Payment-Methods.md)) |
+| «فروشگاه» | «پلن‌ها», «اکانت تست», the main shop's «سرویس دلخواه», «دسته‌بندی‌ها», «روش‌های پرداخت», and in the owner's panel the main shop's «نرخ ارز» ([Plans](Plans.md), [Test accounts](Test-Accounts.md), [Custom services](Custom-Services.md), [Payment methods](Payment-Methods.md), [Exchange rates](Exchange-Rates.md)) |
 | «فروش» | «کاربران», «سفارش‌ها» (stuck orders counted), «پرداخت‌ها» (receipts to review counted), «اشتراک‌ها», «زیرمجموعه‌گیری» — and the owner's «نمایندگان» ([Customers](Customers.md), [Orders and payments](Orders-And-Payments.md), [Services](Services.md), [Referrals](Referrals.md), [Agency](Agency.md)) |
-| «تخفیف و جوایز» | «کدهای تخفیف», «فروش ویژه», «سطوح وفاداری», «کش‌بک», «کدهای هدیه», «گردونه شانس», «قرعه‌کشی» ([Discounts](Discounts.md), [Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md), [Gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md)) |
+| «تخفیف و جوایز» | «کدهای تخفیف», «فروش ویژه», «هدیه همراه خرید», «سطوح وفاداری», «کش‌بک», «کدهای هدیه», «گردونه شانس», «قرعه‌کشی» ([Discounts](Discounts.md), [Gifts with a purchase](Purchase-Gifts.md), [Loyalty, cashback and draws](Loyalty-Cashback-And-Draws.md), [Gift codes and the lucky wheel](Gift-Codes-And-Lucky-Wheel.md)) |
 | «ربات» | «کیبوردها», «متن‌های ربات», «آموزش‌ها», «ارسال همگانی» ([Bot texts and keyboards](Bot-Texts-And-Keyboards.md), [Tutorials](Tutorials.md), [Broadcasts](Broadcasts.md)) |
 | «تنظیمات» (at the foot) | «تنظیمات ربات», «تنظیمات وب‌سایت», «مینی‌اپ تلگرام» and «تنظیمات پنل» ([Bot settings](Bot-Settings.md), [Website](Website.md), [Mini app](Mini-App.md), [Panel settings](Panel-Settings.md)) |
 
@@ -81,9 +84,9 @@ folded group, or the icon rail, shows a dot for the most pressing one instead. A
 pressed, and the browser remembers it; the group of the page on screen is always open.
 
 **Pages made of sections** list their sections in the sidebar in the menu's place, each with an address of its own:
-«کاربران» (the customers, «گروه‌ها»), «زیرمجموعه‌گیری» («معرف‌ها», «زیرمجموعه‌ها», «پورسانت‌ها», «هشدارها»), the owner's
-«نمایندگان» («درخواست‌ها» — with the number waiting —, «نماینده‌ها», «سطح‌ها», «تنظیمات»), «کدهای تخفیف» («کدها»,
-«تنظیمات»), «گردونه شانس» («جوایز», «چرخش‌ها», «تنظیمات»), «اکانت تست» («اکانت‌ها», «سرورها», «تنظیمات»), «ارسال
+«کاربران» (the customers, «گروه‌ها»), «پرداخت‌ها» («پرداخت‌ها», «واریزهای پیامکی»), «زیرمجموعه‌گیری» («معرف‌ها»,
+«زیرمجموعه‌ها», «پورسانت‌ها», «هشدارها»), the owner's «نمایندگان» («درخواست‌ها» — with the number waiting —, «نماینده‌ها»,
+«سطح‌ها», «تنظیمات»), «کدهای تخفیف» («کدها», «تنظیمات»), «هدیه همراه خرید» («هدیه‌ها», «گزارش»), «گردونه شانس» («جوایز», «چرخش‌ها», «تنظیمات»), «اکانت تست» («اکانت‌ها», «سرورها», «تنظیمات»), «ارسال
 همگانی» («پیام همگانی», the owner's «هدیه همگانی»), and the settings. «منوی اصلی» shows the menu again without leaving
 the page; on a phone a «بخش» picker under the page's title does it. Moving between a page's sections keeps what was
 typed in each.
@@ -91,13 +94,13 @@ typed in each.
 **The icon rail**: the sidebar folds to icons with «جمع کردن سایدبار» or Ctrl+B (⌘+B on a Mac); a group's pages open
 from its icon. The browser remembers the choice; until one is made, a window narrower than a tablet's shows the rail.
 
-**The top bar** stays at the top of every page while it scrolls: the page's name, the search («جستجوی تنظیمات», [below](#searching-the-settings)) and the
-dark/light switch («تم روشن» / «تم تاریک»). The sign-in screens and the installer have it too, with the switch alone. **On a phone** there is no
-sidebar: «باز کردن منو» in the top bar opens it as a drawer. Dialogs open as a full-width sheet from the bottom of the
-screen, without the keyboard: you see the whole sheet first, and the keyboard comes when you tap a field. Only the bot
-text editor and the settings search, where writing is the whole point, open with their field ready to type. The sheet keeps only its title and ✕
-at its top — its description scrolls with the rest —, and a form's buttons, like a receipt review's decisions, stay at
-its foot.
+**The top bar** stays at the top of every page while it scrolls: the page's name, the search («جستجوی تنظیمات»,
+[below](#searching-the-settings)) and the dark/light switch («تم روشن» / «تم تاریک»). The sign-in screens and the
+installer have it too, with the switch alone.
+
+**On a phone** there is no sidebar: «باز کردن منو» in the top bar opens it as a drawer. Dialogs open as a full-width
+sheet from the bottom of the screen, its title and ✕ at the top and its buttons at the foot. The keyboard comes when you
+tap a field, but in the bot text editor and the settings search, which open ready to type.
 
 **A PHP with security holes**: while the host runs a PHP release older than its branch's in
 [what you need](Installation.md#what-you-need), a strip over every page of the owner's panel says so and names the
@@ -156,8 +159,9 @@ What the shop did over a range and what waits on someone, read again every minut
 - **«وضعیت سیستم»** (the owner's) — the version and PHP's, the open shop's bot — «وصل نشده» without a token,
   «مشکل دارد» when it gets no updates (no webhook, and no poller seen in the last two minutes: «ثبت Webhook» leads to the
   fix), «غیرفعال از تنظیمات» while its switch is off, else «Webhook» or «پولینگ» with when its last message came —
-  and «کارهای زمان‌بندی‌شده» (the scheduler): «فعال» with its last run and how many tasks it ran, or «تنظیم نشده» with
-  «راه‌اندازی Cron», a link to its cron setting.
+  and «کارهای زمان‌بندی‌شده» (the scheduler): «فعال» with its last run and how many tasks it has, «متوقف شده» once
+  its last run is an hour and a half old (the host's cron stopped: check it there, its address and line are in
+  «پیشرفته»), or «تنظیم نشده» with «راه‌اندازی Cron», a link to its cron setting.
 
 Watch out: «Webhook» means only that a webhook was registered — the last message's time says whether updates arrive. A
 switched-on server stays among «سرورهای دارای خطا» until its panel answers again. Switching a server off takes it out
@@ -216,10 +220,19 @@ have ▲▼ instead, and no pages.
 - **The panels follow the shop** without a reload: a payment approved in the report group, a new order in the bot, a
   ticket answered in another tab show up within seconds — while the tab is in view (a tab in the background catches up
   as it comes back).
-- **What you are typing is never replaced.** When a settings card, a keyboard or a server's «تنظیمات اتصال» you are
-  changing is saved somewhere else meanwhile — in another tab, say —, your changes stay as you typed them, and the card
-  says so: «این بخش جای دیگری هم ذخیره شد…». Save, and your version takes the place of the other; or press «دیدن نسخه تازه» to put your changes
-  aside and see the saved one.
+- **What you are typing is never replaced, and never saved over someone else's change unsaid.** When a server's
+  «تنظیمات اتصال», or the form of one item of a list (a plan, a category, a discount code, a customer group, an agency
+  level, an agent, a payment method, a guide of «آموزش‌ها» …), is saved somewhere else while you change it — in another
+  tab, by another admin, in the bot —, your changes stay as you typed them, and the form says so: «این بخش جای دیگری هم
+  ذخیره شد…». Save, and your version takes the place of the other; or press «دیدن نسخه تازه» to put your changes aside
+  and see the saved one.
+- **A settings card is the same, and lets you compare.** A setting changed elsewhere — in the bot's «⚙️ مدیریت», say —
+  shows its new value within seconds on a card you have not touched. On one you are editing, a note says how many of its
+  settings changed: «دیدن مقدار تازه» shows the new values in the card's own fields, locked, and «دیدن مقدار خودم» brings
+  yours back; then «نگه داشتن مقدار تازه» keeps the other change, or «ذخیره مقدار خودم» (or «ذخیره») saves yours over it.
+  A save made before the note could show is refused once, with the same choice. So do the keyboards, the rates' forms and
+  a server's test account. A change to another card never holds yours back, nor does a token or a password someone else
+  changed: the panel never shows one, so it does not tell you of its change either.
 - **Unsaved changes** are asked about — «تغییرات ذخیره نشده‌اند», «رها کردن تغییرات» or «ماندن» — before another page,
   signing out, another shop, or closing a dialog — or going back in «افزودن سرور» and «افزودن روش پرداخت» — and only
   when something was changed: a value changed and typed back as it was is no change. A reload or closing the tab gets
@@ -231,7 +244,10 @@ have ▲▼ instead, and no pages.
   kept value, and says «خالی بماند، همان مقدار ذخیره‌شده می‌ماند.»: leave it blank to keep it, type to replace it, or
   press «پاک کردن مقدار ذخیره‌شده» to empty it on save (where the form can go without it).
 - **Confirmations**: a press on a dialog's confirm button is held until its request is answered, so a double press
-  sends it once.
+  sends it once. When no answer comes, press again in the same form: what adds, sends or makes something — days and
+  traffic, a wallet's credit, a message, gift codes — is still done once. The form says so («جوابی نرسید و معلوم نیست این
+  کار انجام شد یا نه. …»): close it and fill it in anew, and the same thing may be done twice. Where nobody can say whether it was, the form
+  says to look first: «درخواست قبلی نیمه‌کاره ماند و معلوم نیست انجام شده یا نه؛ …».
 - **Offline**, a strip over the page says so («اتصال اینترنت قطع است؛ تا برگشتن آن صفحه‌ها به‌روز نمی‌شوند و تغییرها
   ذخیره نمی‌شوند.»). The lists wait for the connection, and every change made meanwhile — a save, an approval, a retry —
   fails at once instead of going out later: send it again once the strip is gone. When the server stops answering, the

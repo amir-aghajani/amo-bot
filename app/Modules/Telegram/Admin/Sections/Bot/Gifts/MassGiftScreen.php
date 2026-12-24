@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Admin\Sections\Bot\Gifts;
 
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerGrantsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -26,8 +27,6 @@ final class MassGiftScreen extends BaseScreen
 {
     public const ID = 'mgv';
 
-    private const STATUS = ['running' => 'در حال انجام', 'done' => 'انجام‌شده', 'cancelled' => 'لغوشده'];
-
     public function allows(AdminSeat $seat): bool
     {
         return $seat->isOwner();
@@ -45,25 +44,27 @@ final class MassGiftScreen extends BaseScreen
         $id = self::id($args);
         switch ($action) {
             case 'run':
-                $grant = (array) ($admin->api->post("/mass-grants/{$id}/run")['grant'] ?? []);
+                $grant = Json::part($admin->api->post("/mass-grants/{$id}/run"), 'grant');
                 if (($grant['status'] ?? null) === 'done') {
                     $granted = (int) ($grant['granted'] ?? 0);
-                    $admin->notice($granted > 0 ? '✅ ' . MassGiftsScreen::gift($grant) . ' به ' . Fmt::plain(Fmt::number($granted)) . ' سرویس اضافه شد' : '✅ هدیه همگانی تمام شد؛ سرویسی شامل نشد');
+                    $admin->notice($granted > 0 ? '✅ ' . MassGiftsScreen::gift($grant) . ' به ' . Fmt::number($granted) . ' سرویس اضافه شد' : '✅ هدیه همگانی تمام شد؛ به سرویسی اضافه نشد');
                 }
 
                 return $this->view($grant);
             case 'stop':
                 $grant = self::find($admin, $id);
-                $gift = $grant === null ? '' : MassGiftsScreen::gift($grant);
+                if ($grant === null) {
+                    return $admin->open(MassGiftsScreen::ID);
+                }
 
                 return $admin->confirm(
                     'این هدیه همگانی لغو شود؟',
                     Button::to(Words::yes('لغو شود', '🚫'), self::ID, 'stopped', $id),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
-                    Fmt::e($gift) . ' به بقیه سرویس‌ها اضافه نمی‌شود. سرویس‌هایی که تا این لحظه گرفته‌اند همان را نگه می‌دارند؛ روی همه سرورها لغو می‌شود.',
+                    Fmt::e(MassGiftsScreen::gift($grant)) . ' به بقیه سرویس‌ها اضافه نمی‌شود. سرویس‌هایی که تا این لحظه گرفته‌اند همان را نگه می‌دارند؛ روی همه سرورها لغو می‌شود.',
                 );
             case 'stopped':
-                $grant = (array) ($admin->api->post("/mass-grants/{$id}/cancel")['grant'] ?? []);
+                $grant = Json::part($admin->api->post("/mass-grants/{$id}/cancel"), 'grant');
                 $admin->notice('🚫 هدیه همگانی لغو شد');
 
                 return $this->view($grant);
@@ -79,8 +80,8 @@ final class MassGiftScreen extends BaseScreen
      */
     private static function find(Admin $admin, int $id): ?array
     {
-        foreach ((array) ($admin->api->get('/mass-grants')['grants'] ?? []) as $grant) {
-            if (is_array($grant) && (int) ($grant['id'] ?? 0) === $id) {
+        foreach (Json::rows($admin->api->get('/mass-grants'), 'grants') as $grant) {
+            if ((int) ($grant['id'] ?? 0) === $id) {
                 return $grant;
             }
         }
@@ -95,14 +96,14 @@ final class MassGiftScreen extends BaseScreen
         $running = ($grant['status'] ?? null) === 'running';
         $parts = Json::rows($grant, 'parts');
         $total = (int) ($grant['total'] ?? 0);
-        $view = View::make(Icons::MASS_GIFT . ' هدیه همگانی ' . Fmt::plain(Fmt::id($id)), ...[...BotScreens::PATH, Fmt::bare(MassGiftsScreen::TITLE)])
+        $view = View::make(Icons::MASS_GIFT . ' هدیه همگانی ' . Fmt::id($id), ...[...BotScreens::PATH, Fmt::bare(MassGiftsScreen::TITLE)])
             ->card([
-                'وضعیت' => (MassGiftsScreen::MARKS[(string) ($grant['status'] ?? '')] ?? '') . ' ' . Fmt::e(self::STATUS[(string) ($grant['status'] ?? '')] ?? ''),
+                'وضعیت' => Fmt::e(MassGiftsScreen::statuses()[(string) ($grant['status'] ?? '')] ?? ''),
                 'هدیه' => Fmt::e(MassGiftsScreen::gift($grant)),
                 'به' => Fmt::e(MassGiftsScreen::audience($grant)),
-                'پیشرفت' => $running ? self::bar(self::reached($grant), $total) . ' ' . Fmt::number(self::reached($grant)) . ' از ' . Fmt::number($total) : null,
-                $running ? 'تا این‌جا' : 'نتیجه' => self::tally($grant, $running),
-                'سرورها' => $running && $parts !== [] ? implode('، ', array_map(static fn(array $part): string => Fmt::e((string) ($part['server']['name'] ?? '')) . ' ' . Fmt::number(self::reached($part)) . '/' . Fmt::number((int) ($part['total'] ?? 0)), $parts)) : null,
+                'پیشرفت' => $running ? trim(Fmt::bar(self::reached($grant), $total) . ' ' . Fmt::number(self::reached($grant)) . ' از ' . Fmt::number($total)) : null,
+                $running ? 'تا اینجا' : 'نتیجه' => self::tally($grant, $running),
+                'سرورها' => $running && $parts !== [] ? implode('، ', array_map(static fn(array $part): string => Fmt::e(Fmt::name((string) ($part['server']['name'] ?? ''))) . ' ' . Fmt::number(self::reached($part)) . '/' . Fmt::number((int) ($part['total'] ?? 0)), $parts)) : null,
                 'سرویس‌های در انتظار اولین اتصال' => Json::on($grant, 'include_unstarted') ? 'شامل می‌شوند' : null,
                 'پیام به مشتری‌ها' => ($grant['notify'] ?? true) === false ? Words::OFF : null,
                 'داده شده' => Fmt::date(is_string($grant['created_at'] ?? null) ? $grant['created_at'] : null, true) . (is_string($grant['reviewer'] ?? null) ? ' · ' . Fmt::e((string) ($grant['reviewer_name'] ?? $grant['reviewer'])) : ''),
@@ -112,9 +113,9 @@ final class MassGiftScreen extends BaseScreen
         }
         $waiting = array_filter($parts, static fn(array $part): bool => ($part['status'] ?? null) === 'running' && is_string($part['waiting_reason'] ?? null));
         if ($running && $waiting !== []) {
-            $view->line()->line('⚠️ کار روی این سرورها تا رفع مشکل پنلشان منتظر می‌ماند و خودکار دوباره تلاش می‌شود؛ بقیه سرورها جلو می‌روند.');
+            $view->line()->line('⚠️ تا مشکل پنل این سرورها رفع نشود، کارشان منتظر می‌ماند و خودکار دوباره امتحان می‌شود؛ بقیه سرورها جلو می‌روند.');
             foreach ($waiting as $part) {
-                $view->line('• ' . Fmt::e((string) ($part['server']['name'] ?? '')) . ': ' . Fmt::e((string) $part['waiting_reason']));
+                $view->line('• ' . Fmt::e(Fmt::name((string) ($part['server']['name'] ?? ''))) . ': ' . Fmt::e((string) $part['waiting_reason']));
             }
         }
         foreach ($parts as $part) {
@@ -125,18 +126,10 @@ final class MassGiftScreen extends BaseScreen
         }
         if ($running) {
             $view->row(Button::to('⏩ پیشبرد', self::ID, 'run', $id)->primary(), Button::to('🚫 لغو هدیه', self::ID, 'stop', $id)->danger())
-                ->note('«⏩ پیشبرد» چند ثانیه هدیه را جلو می‌برد و جایش را نشان می‌دهد؛ بی آن هم کارهای زمان‌بندی‌شده ادامه‌اش می‌دهند.');
+                ->note('«⏩ پیشبرد» چند ثانیه هدیه را جلو می‌برد و پیشرفتش را نشان می‌دهد؛ بدون آن هم هدیه با کارهای زمان‌بندی‌شده خودش جلو می‌رود.');
         }
 
         return $view->back(MassGiftsScreen::ID)->refresh(self::ID, 'show', $id);
-    }
-
-    /** A bar of ten for how far it got: «▰▰▰▱▱▱▱▱▱▱». */
-    private static function bar(int $done, int $total): string
-    {
-        $filled = $total > 0 ? min(10, (int) round(10 * $done / $total)) : 0;
-
-        return str_repeat('▰', $filled) . str_repeat('▱', 10 - $filled);
     }
 
     /**
@@ -157,7 +150,7 @@ final class MassGiftScreen extends BaseScreen
             $parts[] = Fmt::number($failed) . ' ناموفق';
         }
 
-        return implode(' · ', $parts);
+        return implode(' · ', array_filter([...$parts, ServerGrantsScreen::moved($grant)]));
     }
 
     /**

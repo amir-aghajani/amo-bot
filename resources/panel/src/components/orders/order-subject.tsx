@@ -4,8 +4,8 @@ import { formatBytes, formatDays, formatDevices } from '@/lib/format'
 import { ORDER_TYPE } from '@/lib/statuses'
 
 /**
- * What an order brings when it is an amount (extra traffic, time or devices, an agent's traffic), with the label its
- * dialog shows it under; null for other orders.
+ * What an order brings when it is an amount (extra traffic, time or devices, an agent's traffic, a month's usage), with
+ * the label its dialog shows it under; null for other orders.
  */
 export function orderBrings(order: Pick<OrderRow, 'type' | 'traffic_bytes' | 'days' | 'devices'>): { label: string; amount: string } | null {
   switch (order.type) {
@@ -17,6 +17,9 @@ export function orderBrings(order: Pick<OrderRow, 'type' | 'traffic_bytes' | 'da
       return order.devices === null ? null : { label: 'کاربر اضافه', amount: formatDevices(order.devices) }
     case 'traffic':
       return order.traffic_bytes === null ? null : { label: 'حجم', amount: formatBytes(order.traffic_bytes) }
+    // A month's charges of the services the wallet pays as they are used: the traffic they charged for.
+    case 'usage':
+      return order.traffic_bytes === null ? null : { label: 'مصرف', amount: formatBytes(order.traffic_bytes) }
     default:
       return null
   }
@@ -43,6 +46,14 @@ export function OrderSubject({ order }: { order: OrderRow }) {
       <span className="text-footnote text-muted-foreground">{service ?? order.server?.name}</span>
     </div>
   )
+}
+
+/**
+ * A replaced renewal's money, beside the order that replaced it (the order and payment dialogs): kept by the shop — or,
+ * the renewal refunded since (its own `status`), back with the refund, the money alone.
+ */
+export function ReplacedMoney({ status }: { status: OrderRow['status'] }) {
+  return status === 'refunded' ? <span className="text-footnote text-muted-foreground">— مبلغش با بازپرداخت برگشت</span> : <span className="text-footnote text-warning">— مبلغش برنگشت</span>
 }
 
 /** What a payment paid for (an amount, what it bought — its plan, or the service the customer built —, or the order type), with the order's type and number under it. */

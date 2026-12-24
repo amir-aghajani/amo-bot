@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Info, X } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { Field } from '@/components/field'
@@ -42,6 +43,7 @@ function LookCard({ miniApp }: { miniApp: MiniAppSettings }) {
   // The colour as the server keeps it, in small letters: «#2481CC» typed again is no change.
   const group = useMiniAppGroup(miniApp, lookDraftOf, (values) => ({ ...values, accent_color: values.accent_color.trim().toLowerCase() }))
   const { values, set, error } = group
+  const colourField = useRef<HTMLInputElement>(null)
 
   return (
     <SectionCard form={group} title="ظاهر مینی‌اپ" description="نام و رنگی که مشتری در مینی‌اپ می‌بیند؛ بقیه رنگ‌ها از تم تلگرام خود مشتری می‌آیند، روشن یا تیره.">
@@ -60,6 +62,7 @@ function LookCard({ miniApp }: { miniApp: MiniAppSettings }) {
             />
             <Input
               {...control}
+              ref={colourField}
               dir="ltr"
               autoComplete="off"
               spellCheck={false}
@@ -70,7 +73,16 @@ function LookCard({ miniApp }: { miniApp: MiniAppSettings }) {
               className="w-28"
             />
             {values.accent_color !== '' && (
-              <Button variant="ghost" size="sm" icon={X} onClick={() => set('accent_color', '')}>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={X}
+                onClick={() => {
+                  set('accent_color', '')
+                  // The button goes with the colour: the focus goes to its field.
+                  colourField.current?.focus()
+                }}
+              >
                 رنگ تلگرام
               </Button>
             )}

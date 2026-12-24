@@ -69,12 +69,15 @@ support recorded as paid outside the shop ([Orders and payments](Orders-And-Paym
 service, a renewal, extra traffic, time or devices, a top-up of the wallet, or an agent's traffic. It must be a
 referral's whose referrer is not banned, while the program is on at the moment it is settled.
 
-The commission is the share of it, in whole Toman rounded down (a tiny payment may earn nothing). It goes into the
+The commission is the share of it, in whole Toman rounded down (a tiny payment may earn nothing) — of a payment in
+another currency, the share of what it was worth, never of more than the order's Toman
+([a payment in another currency](Orders-And-Payments.md#a-payment-in-another-currency)). It goes into the
 referrer's wallet as the payment settles, as the line «پورسانت زیرمجموعه (پرداخت #N)». The referrer is told when the
 paying customer is told of their payment, and the report group's report of the purchase, renewal or top-up names it
 («👥 پورسانت معرف: …»).
 
-- A purchase **from the wallet** earns nothing: its money was counted when the wallet was charged.
+- A purchase **from the wallet** earns nothing: its money was counted when the wallet was charged. So with the usage of a
+  «پرداخت به ازای مصرف» service, which the wallet pays ([Pay as you go](Pay-As-You-Go.md)).
 - A **refunded top-up** takes its commission back. Its money goes back to the customer outside the shop, so the
   commission comes out of the referrer's wallet too, as the line «برگشت پورسانت زیرمجموعه (پرداخت #N)», and the
   referrer is told. It leaves the page's «پورسانت‌ها» and the referrer's earnings. A referrer who has spent it stops the
@@ -82,6 +85,9 @@ paying customer is told of their payment, and the report group's report of the p
   their own payments.)
 - **Every other refund** — a purchase, a renewal, an extra — leaves the commission standing: its money stays in the shop,
   as the customer's wallet credit.
+- A **renewal paid but not delivered** — another renewal of the service came first, which its checkout had not shown
+  ([Orders and payments](Orders-And-Payments.md#a-renewal-not-delivered)) — takes its commission back the same way, but
+  quietly: the referrer is not told, and one who spent it keeps it.
 - With «فقط اولین پرداخت…», a payment earns only when no money of that customer came in before it; one refunded since
   still counts as their first (but a refunded top-up, whose commission was taken back).
 - A **renewal** earns at «درصد پورسانت تمدید» — nothing at 0; every other payment at «درصد پورسانت».
@@ -96,7 +102,8 @@ bot (and on their website, by email for one without Telegram). It is paid:
 - **«با اولین خرید»** (the default): when the newcomer's first purchase **with a price** is paid — any way to pay, the
   wallet too. A free plan neither brings it nor uses it up: their first paid purchase later still does. A
   service given free (a prize, a gift code's, a reward's) is no purchase, nor is a top-up. A newcomer made up for the
-  gift buys nothing and brings nothing.
+  gift buys nothing and brings nothing. A month of «پرداخت به ازای مصرف» counts as a purchase when it came to 1 GB or more,
+  here, for the plan reward and for the alerts: a bill of a few Toman must not make a fake referral.
 - **«با عضویت»**: as the newcomer joins through the link — the bot's first `/start` or the website's sign-up.
 
 It is decided once a newcomer, whatever comes later: a later purchase, a setting changed since, two first purchases paid
@@ -109,8 +116,9 @@ here, and an imported referral's is decided already — neither side gets one
 
 «جایزه دعوت»: each time the number of a referrer's referrals **who bought** something with a price and kept it (a free
 plan does not count, nor a purchase refunded since) reaches another multiple of «به ازای هر چند زیرمجموعه خریدار», the
-referrer is given a service of «پلن جایزه» free. It is checked as a referral's first paid purchase is paid. A referral
-who bought in the bot the shop came from (an import found it) counts for none.
+referrer is given a service of «پلن جایزه» free — never of a «پرداخت به ازای مصرف» plan, which is not among them. It is
+checked as a referral's first paid purchase is paid. A referral who bought in the bot the shop came from (an import
+found it) counts for none.
 
 - Each such purchase gives at most one milestone: the next one above the last one given, when the count has reached it.
   Two referrals buying at the same moment that cross two milestones give both. A number lowered later never gives
@@ -121,6 +129,9 @@ who bought in the bot the shop came from (an import found it) counts for none.
 - A service whose delivery fails (its panel down, a fault of the shop's own) is given all the same: its order waits under
   «نیازمند رسیدگی» for support's retry ([Orders and payments](Orders-And-Payments.md#orders)), which sends it once it
   works. The milestone is used: it is never given again.
+- A reward the host cut short while it was being given is finished by itself a few minutes later: its service is
+  delivered then and its message sent. One that can no longer be given is cancelled, and its milestone goes to the next
+  referral's first purchase.
 - In an agent's shop the service's traffic comes out of the agent's pool, as any sale's.
 
 The customer's website says how many they were given.
@@ -131,7 +142,9 @@ As a newcomer joins through a link, the shop raises an alert on the referrer whe
 
 - **a burst** — the newcomer is the «عضویت پشت سر هم»-th through that link within «بازه هشدار» minutes; or
 - **nobody buys** — the referrer's referrals reach «زیرمجموعه بدون خرید» (or as many again) and none of them bought
-  anything with a price and kept it (a free plan is no purchase here, nor one refunded since).
+  anything with a price and kept it (a free plan is no purchase here, nor one refunded since). A referral who bought in
+  the bot the shop came from (an import found it) counts as one who bought: an alert of this kind raised before the shop
+  knew it goes from the page by itself, and holds nothing back any more.
 
 Each kind is raised at most once in the window — a burst that goes on raises no second alert. It is reported to the
 report group under «کاربران جدید» («⚠️ هشدار زیرمجموعه‌گیری»), and listed on the referrals page's «هشدارها». While an

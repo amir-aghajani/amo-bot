@@ -21,6 +21,12 @@
         "varsIgnorePattern": "^_"
       }
     ],
+    "typescript/no-extraneous-class": [
+      "warn",
+      {
+        "allowConstructorOnly": true
+      }
+    ],
     "react/react-in-jsx-scope": "off",
     "no-underscore-dangle": "off",
     "react/no-unstable-nested-components": [
@@ -38,5 +44,5 @@
       }
     }
   ],
-  "ignorePatterns": ["public/**", "vendor/**", "node_modules/**", "storage/**", "graphify-out/**", "resources/panel/src/components/ui/**"]
+  "ignorePatterns": ["public/**", "vendor/**", "storage/**", "graphify-out/**"]
 }

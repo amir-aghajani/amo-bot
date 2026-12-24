@@ -207,12 +207,15 @@ final class InputTest extends TestCase
         self::assertNull(Input::integer([], 'days'));
         self::assertSame(5, Input::integerOf('۵'));
         self::assertNull(Input::integerOf(null));
+        foreach (['1,5', '۱٬۵', '۱٬۰۰۰'] as $typed) {
+            self::assertNull(Input::integerOf($typed), "{$typed}: a separator is no part of an integer — «۱٬۵» is never 15");
+        }
     }
 
     public function testATelegramIdIsAPositiveNumberOfUpTo16DigitsInAnyDigits(): void
     {
         self::assertSame([7070, 7070, 7070, 1234567890123456], [Input::telegramIdOf(7070), Input::telegramIdOf(' ۷۰۷۰ '), Input::telegramIdOf('٧٠٧٠'), Input::telegramIdOf('1234567890123456')]);
-        foreach (['', '0', '-7070', '07070', '@ali', '70 70', '7070.0', '12345678901234567', '1e5'] as $typed) {
+        foreach (['', '0', '-7070', '07070', '@ali', '70 70', '۷٬۰۷۰', '7070.0', '12345678901234567', '1e5'] as $typed) {
             self::assertNull(Input::telegramIdOf($typed), $typed);
         }
         self::assertSame([null, null, null, null], [Input::telegramIdOf(true), Input::telegramIdOf(7070.0), Input::telegramIdOf(null), Input::telegramIdOf(['7070'])], 'a boolean, a float, nothing or a list is no id');
@@ -241,6 +244,55 @@ final class InputTest extends TestCase
         self::assertSame([], Input::numbersOf(''));
         self::assertSame(["50\xFF, 60"], Input::numbersOf("50\xFF, 60"), 'text that is not UTF-8: one part no number reads, never an empty list that clears the field');
         self::assertNull(Input::wholeOf(Input::numbersOf("50\xFF, 60")[0]));
+    }
+
+    /** Each case of tests/Fixtures/number-lists.json, which the panels' wholesOf() is held to as well. */
+    public function testATypedListIsReadAsThePanelsReadIt(): void
+    {
+        $contract = json_decode((string) file_get_contents(__DIR__ . '/../../Fixtures/number-lists.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertNotSame([], $contract['lists']);
+
+        foreach ($contract['lists'] as ['typed' => $typed, 'numbers' => $numbers]) {
+            $read = array_map(Input::wholeOf(...), Input::numbersOf($typed));
+            self::assertSame($numbers, in_array(null, $read, true) ? null : $read, "«{$typed}»");
+        }
+    }
+
+    /** «۵۰،۰۰۰» is how many people type thousands: read so between groups of exactly three digits, and nowhere else. */
+    public function testAPersianCommaSetsThousandsApartBetweenGroupsOfThreeDigitsAlone(): void
+    {
+        self::assertSame(
+            [50_000, 1_500_000, 50_000, 1_500_000, 50_000],
+            [Input::amountOf('۵۰،۰۰۰', Unit::Toman), Input::amountOf('۱،۵۰۰،۰۰۰ تومان', Unit::Toman), Input::wholeOf('50،000'), Input::wholeOf('۱٬۵۰۰،۰۰۰'), Input::amountOf('50،000.00', Unit::Toman)],
+        );
+        self::assertSame(['50000', '1500.5'], [Input::decimalOf('۵۰،۰۰۰'), Input::decimalOf('۱،۵۰۰٫۵')]);
+
+        foreach (['۱،۵', '۵۰،۰۰', '۵۰،۰۰۰۰', '۵۰۰۰،۰۰۰', '۵۰، ۰۰۰', '۵۰،۰۰۰،۲۰', '،۰۰۰', '۵۰،'] as $typed) {
+            self::assertSame([null, null, null], [Input::amountOf($typed, Unit::Toman), Input::wholeOf($typed), Input::decimalOf($typed)], $typed);
+        }
+        self::assertSame([null, null], [Input::integerOf('۵۰،۰۰۰'), Input::telegramIdOf('۷،۰۷۰')], 'a number that takes no separator takes none of these either');
+        self::assertSame(['100', '200', '500'], Input::numbersOf('۱۰۰،۲۰۰،۵۰۰'), 'in a list «،» always parts the numbers');
+    }
+
+    /** What a number copied from a message carries around it and nobody sees: no part of it, whatever reads it. */
+    public function testDirectionMarksPastedWithANumberAreNoPartOfIt(): void
+    {
+        foreach (["\u{200E}%s", "%s\u{200F}", "\u{2068}%s\u{2069}", "\u{202B} %s \u{202C}", "\u{061C}%s"] as $marked) {
+            $typed = static fn(string $number): string => sprintf($marked, $number);
+            self::assertSame(
+                [150_000, 150_000, '1500.5', 30, 7070, ['50', '100']],
+                [Input::amountOf($typed('۱۵۰٬۰۰۰ تومان'), Unit::Toman), Input::wholeOf($typed('150,000')), Input::decimalOf($typed('1,500.5')), Input::integerOf($typed('۳۰')), Input::telegramIdOf($typed('7070')), Input::numbersOf($typed('50، 100'))],
+                (string) json_encode($marked),
+            );
+        }
+    }
+
+    public function testALineIsOneLineAndLinesKeepTheirBreaks(): void
+    {
+        self::assertSame('علی رضایی', Input::line(['name' => " علی \r\n\t رضایی\u{00A0}\n"], 'name'));
+        self::assertSame('', Input::line(['name' => ['علی']], 'name'));
+        self::assertSame("یک\nدو\nسه\n\nچهار", Input::lines(['body' => " یک\r\nدو\rسه\n\nچهار\r\n"], 'body'));
+        self::assertSame('', Input::lines([], 'body'));
     }
 
     public function testDecimalsAreAmountsWithUpToTwoPlacesAndSeparatorsTolerated(): void
@@ -318,5 +370,10 @@ final class InputTest extends TestCase
     public function testTooLongIsWordedOnceWithLatinDigits(): void
     {
         self::assertSame('نام حداکثر 60 کاراکتر است.', Validation::tooLong('نام', 60));
+    }
+
+    public function testAnAmountThatIsNoneIsRefusedInOneWording(): void
+    {
+        self::assertSame('مبلغ باید عددی بیشتر از صفر به تومان و بدون اعشار باشد؛ حداکثر ۱٬۰۰۰٬۰۰۰ تومان.', Validation::notAnAmount(1_000_000));
     }
 }

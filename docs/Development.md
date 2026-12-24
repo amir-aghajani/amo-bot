@@ -17,6 +17,7 @@ rules are on its Internals page and in its classes' docblocks.
 | CLI | Symfony Console (`php bin/console`) |
 | Outgoing HTTP | Guzzle — the VPN panels, Telegram, the OpenID providers, Cloudflare |
 | Email | symfony/mailer, and Resend's API |
+| YAML | symfony/yaml — a panel's API description written in YAML, which «پنل سفارشی»'s «ساخت خودکار» reads ([Drivers](Drivers.md#a-vpn-panel-connector)) |
 | Sign-in | firebase/php-jwt (OpenID Connect), the app's own TOTP |
 | Logging | Monolog → `storage/logs/`, secrets taken out of the app's own lines (PHP's own `php-errors.log` is not cleaned) |
 | Quality | PHPUnit 11, PHPStan (level 6, and dead code: shipmonk/dead-code-detector), PHP-CS-Fixer (PER-CS 2); TypeScript, oxlint, knip, Prettier, Vitest |
@@ -95,16 +96,14 @@ php scripts/docs.php --check  # the documentation current, and every link betwee
 Run them before a pull request; CI runs them all ([Testing](Testing.md)). To fix the style of some files only, name the
 configuration with them: `vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.php <paths>`.
 
-The panels' settings search («جستجوی تنظیمات», `lib/settings-search/*`, drawn by `components/settings-search`) finds
-every single setting by an index generated from the settings sections' own source: `pnpm settings:index`
-(`scripts/settings-index.mjs`, TypeScript's parser) writes `lib/settings-search/settings.generated.ts` — each section's
-cards, fields, switches and folds with their labels and hints, as the source writes them —, and the same index for the
-bot's «🔎 جستجوی تنظیمات», `app/Modules/Telegram/Admin/Sections/Panel/Search/PanelSettings.php` (a release ships no
-panel source); `pnpm check` fails (`node scripts/settings-index.mjs --check`) while either is not what the sources give.
-So after changing a settings section's words, run it and commit what it wrote ([Extending](Extending.md#a-setting)). The
-bot maps each of the panel's settings onto its own screens in `Sections/Panel/Search/SettingsIndex.php`, and
-`tests/Feature/BotAdmin/SettingsParityTest.php` fails while a section of the panel's has no place there, or a place
-names a screen, a field or a part the bot does not have — a new setting is not done until the bot sets it too.
+The PHP suite takes some minutes in one process and far less in eight side by side
+([in shards](Testing.md#in-shards)). PHPStan runs three rules beside its own: dead code — what only the tests call counts
+as dead —, Eloquent's forwarded query methods, and a pattern that ends at `$`
+([Conventions](Conventions.md#reading-input)).
+
+What is generated is committed with what it is made from, and a check fails while it is stale: the API types and the
+documentation's reference pages after a change of `openapi.yaml`, the settings search's two indexes — the panels' and the
+bot's — after a change of a settings section's words ([Extending](Extending.md#a-setting)).
 
 ## Project layout
 
@@ -122,12 +121,14 @@ app/
     Agency         resellers: requests, levels (a price per GB), credit, their own bots and the traffic they sell
     Auth           the panels' sign-in: the owner's login and its recovery, an agent's one-time link, the throttle;
                    who acts — a principal, an Actor
+    Backups        the shop's backup: made, sent to the report group, read and restored
     Bots           the bots, and whose shop the code works in
     Catalog        plans, their categories, which servers can sell them
     Discounts      discount codes, timed sales, loyalty tiers, a customer's own discount
     Imports        another bot's shop brought into the main shop: its backup or database read, reviewed, written;
                    the migrators (Faoxima, MirzaBot)
     Installer      the web installer's API (/api/install)
+    Metering       pay as you go: usage read from the panels, charged to the wallets, gathered into a month's order
     Notifications  what the shop tells a customer: kept for their website, sent to Telegram or by email
     Orders         the order's lifecycle
     Payments       gateways (wallet, card-to-card, CubePay, Zarinpal, AtlasPay, AbanGateway, AqayePardakht, Variza,
@@ -136,28 +137,31 @@ app/
                    the bank deposits that approve card payments (ForApp, Rikhtam), the checkout, the settlement
     Providers      the VPN panels: the contract, 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel,
                    Hiddify Manager, S-UI, Guard and the custom panel (the owner's recipe), servers and inbounds
+    Rates          exchange rates: their sources, the spike guard, prices in a currency
     Referrals      invite links and commissions
     Reviews        customers' reviews of the shop: written on its website, decided by support
-    Rewards        cashback, gift codes, the lucky wheel, the nightly draw
+    Rewards        cashback, gift codes, gifts with a purchase, the lucky wheel, the nightly draw
     Settings       the settings table, and the settings screens of config.php and the bot
     Store          the Store API (/api/store/v1) the shops' websites and mini apps call, and the mini apps' settings
     Subscriptions  services on the panels: provisioning, renewal, sync, moves, grants, reminders
     Support        support tickets
     Telegram       the Bot API client, the update dispatcher, handlers, keyboards, texts, broadcasts, the report group
+    Tutorials      «آموزش»: devices, their guides, the guides' pictures and files
     Updates        the owner's one-press update from a signed GitHub release
     Users          customers, the wallet ledger, customer groups, pictures
-  Support/         helpers: input, validation, money, time (the shop's clock, Jalali months), Persian, traffic,
-                   requirements
+  Support/         helpers: input, validation, money, prices (how a customer reads one), time (the shop's clock,
+                   Jalali months), Persian, traffic, requirements
 bootstrap/         app.php (boot), container.php (the DI definitions and the driver registries), schedule.php (the tasks)
 config/            config.php's settings made into the app's parts
 database/          schema.php (every table) and upgrades/ (a release's changes for installed shops — see Database)
 docs/              this documentation
-phpstan/           the project's own PHPStan extensions: Eloquent's forwarded query methods, and what the dead-code check
-                   counts as used (the container's entries, the routes, the models' relations something reads)
+phpstan/           the project's own PHPStan extensions: Eloquent's forwarded query methods, what the dead-code check
+                   counts as used (the container's entries, the routes, the models' relations something reads), and the
+                   rule on patterns that end at `$` (see Conventions)
 public/            the web root: index.php, .htaccess, the built panels (admin/, agent/, assets/) and mini app (app/)
 resources/         panel/ (the panels' and the mini app's React source), api/openapi.yaml (the API's description), assets/
 routes/            web.php, api.php, webhooks.php, bot.php
-scripts/           release.php and release-key.php, docs.php, api-types.mjs, timezones.php
+scripts/           release.php and release-key.php, docs.php, api-types.mjs, settings-index.mjs, timezones.php
 storage/           logs, cache, sessions, uploads, installed.lock
 tests/             PHPUnit: Feature/, Unit/, the fakes and the fixtures
 ```

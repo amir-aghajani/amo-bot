@@ -8,6 +8,7 @@ use App\Core\Exceptions\DomainRuleException;
 use App\Core\Http\Json;
 use App\Modules\Accounts\Http\Customer;
 use App\Modules\Accounts\Http\RecentSignInMiddleware;
+use App\Modules\Accounts\Http\StaffSignInMiddleware;
 use App\Modules\Accounts\Models\CustomerSession;
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Auth\CurrentPrincipal;
@@ -16,6 +17,7 @@ use App\Modules\Auth\Principal;
 use App\Modules\Auth\PrincipalKind;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Auth\StaffGrant;
+use App\Support\Prices\CustomerPriceStyle;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -36,7 +38,7 @@ use Slim\Routing\RouteContext;
  * 3. the session is not the mini app's (CustomerSessions::isMiniApp(): signed in by its launch data, for its life) —
  *    the mini app is the customer side alone, and its sessions are bound to the shop, not to a door —, nor a panel's
  *    preview of it (which opens nothing under a website's key before this is asked: CustomerAuthMiddleware);
- * 4. while it asks a strong sign-in, the session is strong (Telegram, Google, or a password or a code to the mobile with
+ * 4. while it asks a strong sign-in, the session was signed in strongly (Telegram, Google, or a password or a code to the mobile with
  *    its second step — a code by SMS alone is none: a SIM swapped, or a number given to someone else, reads it);
  * 5. a way in was proven on the session within SIGN_IN_HOURS — a working day, so a leaked admin token works for hours,
  *    not for the months a customer's session lasts;
@@ -44,7 +46,8 @@ use Slim\Routing\RouteContext;
  *    as does one marked RECENT_SIGN_IN (approving a payment, which delivers a service by the admin's word alone).
  * The request then carries the staff Principal — with the grants it may use, a service's own rule asking one by what the
  * request holds (putting a customer in a «همکار» group) and refused the same two ways —, and every change it asks is
- * logged with them on the line.
+ * logged with them on the line. It is admin work, so its amounts are full Toman, not the customers' web style the door
+ * set (CustomerPriceStyle).
  */
 final class StaffMiddleware implements MiddlewareInterface
 {
@@ -56,10 +59,10 @@ final class StaffMiddleware implements MiddlewareInterface
     public const NOT_GRANTED = 'فروشگاه این کار را به مدیران وب‌سایت نسپرده است.';
 
     /**
-     * What a session signed in with a password or a code by SMS alone is asked (RFC 9470): a strong way, which POST
-     * /me/reauthenticate proves (a password with its code) — or a new sign-in (a code by SMS with the app's code).
+     * What a session signed in with a password or a code by SMS alone is asked (RFC 9470): a new sign-in by a strong way.
+     * One proven on this session (POST /me/reauthenticate) makes it recent, never strong: CustomerSessions::reauthenticated().
      */
-    public const STRONG_CHALLENGE = 'Bearer error="insufficient_user_authentication", acr_values="telegram google password_2fa phone_2fa"';
+    public const STRONG_CHALLENGE = StaffSignInMiddleware::CHALLENGE;
 
     /** How long a way in proven on an admin's session lets it work the admin API: a working day. */
     public const SIGN_IN_HOURS = 12;
@@ -96,19 +99,19 @@ final class StaffMiddleware implements MiddlewareInterface
         }
         $route = RouteContext::fromRequest($request)->getRoute();
         $grant = self::grantOf($route);
-        if ($grant !== null && !in_array($grant->value, $website->staffGrants(), true)) {
+        $granted = $website->staffGrants();
+        if ($grant !== null && !in_array($grant->value, $granted, true)) {
             return $this->refuse(self::NOT_GRANTED);
         }
         if (($grant !== null || $route?->getArgument(self::RECENT_SIGN_IN) !== null) && !CustomerSessions::isRecent($customer->session)) {
             return $this->signInAgain();
         }
 
-        $granted = $website->staffGrants();
         $principal = new Principal(PrincipalKind::Staff, Reviewers::forAdmin($customer->user), $website->shop(), $customer->user, CustomerSessions::isRecent($customer->session) ? $granted : []);
 
         return CurrentPrincipal::run($principal, function () use ($request, $handler, $principal, $granted): ResponseInterface {
             try {
-                $response = $handler->handle($request->withAttribute(Principal::ATTRIBUTE, $principal));
+                $response = CustomerPriceStyle::without(static fn(): ResponseInterface => $handler->handle($request->withAttribute(Principal::ATTRIBUTE, $principal)));
             } catch (DomainRuleException $refused) {
                 $this->changed($request, $refused->status());
                 // A grant a service asks of the operation (Actor::holds()) that the website gives: the sign-in is not recent.

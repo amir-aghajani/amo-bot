@@ -7,11 +7,12 @@ namespace App\Modules\Admin\Api;
 use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Exceptions\AccountRefusedException;
 use App\Modules\Admin\Services\CustomerProfile;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\Principal;
-use App\Modules\Store\Http\IdempotencyKey;
+use App\Modules\Users\Exceptions\BalanceChangedException;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
 use App\Modules\Users\Services\UserDirectory;
@@ -64,14 +65,16 @@ final class UsersController extends ApiController
     }
 
     /**
-     * POST /users/{id}/message — {text}: a message from support, sent to the customer; what came of it
+     * POST /users/{id}/message — {text}: a message from support, sent to the customer; what came of it. With an
+     * Idempotency-Key if the caller sends one: the same message again is answered by what came of the first.
      *
      * @param array<string, string> $args
      * @throws ActorRefusedException 403 from the website, an admin's account or an agent's
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      */
     public function message(Request $request, Response $response, array $args): Response
     {
-        $delivery = $this->actions->message($this->load(User::class, $args), Principal::of($request)->actor(), $this->input($request));
+        $delivery = $this->actions->message($this->load(User::class, $args), Principal::of($request)->actor(), $this->input($request), IdempotencyKey::optional($request));
 
         return $this->json($response, ['delivery' => $delivery->value]);
     }
@@ -157,12 +160,13 @@ final class UsersController extends ApiController
     }
 
     /**
-     * POST /users/{id}/wallet — {type: credit|debit, amount, description?}, with an Idempotency-Key if the caller sends
+     * POST /users/{id}/wallet — {type: credit|debit, amount, description?, expected_balance?}, with an Idempotency-Key if the caller sends
      * one: the line written (201), or the key's line written before (200), and the wallet as it is now.
      *
      * @param array<string, string> $args
      * @throws ActorRefusedException 403 one of the shop's admins' own wallet; from the website, an agent's
      * @throws ValidationException 422 under the field refused, or on `idempotency_key` (malformed)
+     * @throws BalanceChangedException 409 on `expected_balance`: the balance is no longer the one the page showed
      * @throws KeyReusedException 422 on `idempotency_key`: the key wrote another line
      */
     public function adjustWallet(Request $request, Response $response, array $args): Response

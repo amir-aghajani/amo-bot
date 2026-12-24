@@ -10,6 +10,7 @@ use App\Modules\Catalog\Enums\CustomQuantity;
 use App\Modules\Catalog\Services\CustomServices;
 use App\Modules\Discounts\Enums\DiscountSource;
 use App\Modules\Discounts\Exceptions\DiscountCodeRefusedException;
+use App\Modules\Discounts\Services\DiscountCodes;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -205,12 +206,17 @@ final class CustomServicesTest extends DatabaseTestCase
         $quote = $this->pricing()->custom($this->ali, $price, $this->germany, 'all');
         self::assertSame([DiscountSource::Code, '153000.00'], [$quote->code?->source, $quote->amount()]);
         self::assertSame('85000.00', $this->pricing()->custom($this->ali, $price, $this->germany, 'GERMANY')->amount(), 'on the server it names');
-        foreach ([['PLANONLY', $this->germany], ['CATEGORY', $this->germany], ['GERMANY', $this->france], ['RENEWALS', $this->germany]] as [$code, $server]) {
+        foreach ([
+            ['PLANONLY', $this->germany, DiscountCodes::WRONG_PLAN],
+            ['CATEGORY', $this->germany, DiscountCodes::WRONG_PLAN],
+            ['GERMANY', $this->france, DiscountCodes::WRONG_SERVER],
+            ['RENEWALS', $this->germany, sprintf(DiscountCodes::WRONG_KIND, OrderType::Purchase->label())],
+        ] as [$code, $server, $why]) {
             try {
                 $this->pricing()->custom($this->ali, $price, $server, $code);
                 self::fail("{$code} held on {$server->name}");
-            } catch (DiscountCodeRefusedException) {
-                self::addToAssertionCount(1);
+            } catch (DiscountCodeRefusedException $e) {
+                self::assertSame($why, $e->getMessage(), $code);
             }
         }
     }
@@ -277,12 +283,12 @@ final class CustomServicesTest extends DatabaseTestCase
         $this->discountCode('GERMANY', 10, ['server_ids' => [$this->germany->id]]);
         self::assertSame('122400.00', $this->pricing()->renewal($agent, $service, $price, 'renewals')->amount(), 'the code on what the sale left');
         self::assertSame('68000.00', $this->pricing()->renewal($agent, $service, $price, 'FRANCE')->amount(), "the service's own server, not the builder's");
-        foreach (['PURCHASES', 'PLANONLY', 'GERMANY'] as $code) {
+        foreach (['PURCHASES' => sprintf(DiscountCodes::WRONG_KIND, OrderType::Renewal->label()), 'PLANONLY' => DiscountCodes::WRONG_PLAN, 'GERMANY' => DiscountCodes::WRONG_SERVER] as $code => $why) {
             try {
                 $this->pricing()->renewal($agent, $service, $price, $code);
                 self::fail("{$code} held for a renewal with a package");
-            } catch (DiscountCodeRefusedException) {
-                self::addToAssertionCount(1);
+            } catch (DiscountCodeRefusedException $e) {
+                self::assertSame($why, $e->getMessage(), $code);
             }
         }
     }

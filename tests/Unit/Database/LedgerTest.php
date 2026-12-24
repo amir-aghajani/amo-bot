@@ -11,14 +11,17 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\SQLiteConnection;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\LedgerAccount;
+use Tests\Support\ShownLocks;
 
 /**
  * A running balance kept as lines (a wallet, an agent's traffic): each line is written from the balance the owner's
  * last line left, and a refusal writes nothing. (That two writers take turns is the locks' doing, which SQLite cannot
- * show: one writer holds the database there.)
+ * show: one writer holds the database there. That each lock is asked for, it can.)
  */
 final class LedgerTest extends DatabaseTestCase
 {
+    use ShownLocks;
+
     private Ledger $ledger;
 
     private LedgerAccount $account;
@@ -46,6 +49,32 @@ final class LedgerTest extends DatabaseTestCase
 
         self::assertSame(['0', '70'], $this->append($other, 70), 'another owner starts from nothing');
         self::assertSame(['500', '510'], $this->append($this->account, 10));
+    }
+
+    /** The owner's row first, so a second writer waits there; then their last line, past any older snapshot of it. */
+    public function testALineIsWrittenUnderTheOwnersLockAfterALockingReadOfTheLastOne(): void
+    {
+        $this->append($this->account, 500);
+
+        [$owner, $last] = $this->selectsOf(fn() => $this->append($this->account, 10));
+
+        self::assertStringContainsString('from ' . self::sqlTable('ledger_accounts'), $owner);
+        self::assertStringEndsWith('/* update lock */', $owner);
+        self::assertStringContainsString('from ' . self::sqlTable(LedgerAccount::LINES), $last);
+        self::assertStringEndsWith('/* update lock */', $last);
+    }
+
+    /** Both owners in the order of their ids, whichever is folded into the other: two merges at once never cross. */
+    public function testTwoLedgersAreFoldedUnderBothOwnersLocksInTheOrderOfTheirIds(): void
+    {
+        $other = LedgerAccount::query()->create(['name' => 'sara']);
+
+        [$owners, $lines] = $this->selectsOf(fn() => $this->ledger->merge($other, $this->account, LedgerAccount::LINES, 'account_id', static fn(string $balance): string => $balance));
+
+        self::assertStringContainsString('from ' . self::sqlTable('ledger_accounts'), $owners);
+        self::assertStringEndsWith('order by "id" asc /* update lock */', $owners);
+        self::assertStringContainsString('from ' . self::sqlTable(LedgerAccount::LINES), $lines);
+        self::assertStringEndsWith('/* update lock */', $lines);
     }
 
     public function testARefusalWritesNothingAndIsHeardAsItWasThrown(): void

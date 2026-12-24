@@ -4,157 +4,310 @@
 
 # تست
 
-اینکه مجموعه‌های تست چطور ساخته شده‌اند، هر کلاس پایه و هر helper چه چیزی در اختیارتان می‌گذارد، و چه چیزهایی جدا از
-خود تست‌ها کد را درست نگه می‌دارند. پیش از هر Pull request همه را با `composer check` و `pnpm check` اجرا کنید
-([توسعه](Development.md#بررسی‌ها)).
+این صفحه می‌گوید تست‌ها را چطور اجرا کنید، هر نوع تست را چطور بنویسید، و مجموعه تست از تغییر شما چه می‌خواهد. هیچ چیز را
+نمی‌شود اینجا با پنل VPN، درگاه پرداخت یا تلگرام واقعی امتحان کرد؛ پس تنها دلیلی که نشان می‌دهد فروشگاه کار می‌کند همین
+تست‌هاست: حدود ۱۱٬۱۰۰ تست PHP، و ۱٬۱۰۰ تست برای منطق پنل‌ها.
 
-## مجموعه تست PHP
+## اجرای تست‌ها
 
-دستور `vendor/bin/phpunit` (یا `composer test`) پوشه‌های `tests/Unit` و `tests/Feature` را اجرا می‌کند، حدود ۳٬۷۰۰ تست:
+| دستور | چه چیزی را اجرا می‌کند |
+|---|---|
+| `vendor/bin/phpunit tests/Feature/GiftCodesTest.php` | یک فایل؛ برای یک تست، <code dir="ltr">--filter testName</code> را هم اضافه کنید |
+| `composer test` | کل مجموعه تست PHP در یک پروسه، که چند دقیقه طول می‌کشد ([تکه‌تکه](#اجرای-تکه‌تکه) چند برابر سریع‌تر است) |
+| `composer check` | سبک کد، PHPStan و تست‌های PHP |
+| `pnpm test` | تست‌های پنل‌ها؛ `pnpm check` نوع‌ها، linter و بقیه را هم اضافه می‌کند |
+| `php scripts/docs.php --check` | مستندات: صفحه تولیدشده‌ای که کهنه است، لینکی که به جایی نمی‌رسد |
 
-- **با پیکربندی خودش**: برنامه در هر پروسه تست یک بار با `config.php` مخصوص خود مجموعه تست بالا می‌آید
-  (`TestCase::CONFIG`: یک دیتابیس SQLite در حافظه، یک `APP_KEY` ثابت، UTC، بدون توکن ربات، بدون اطلاعات ورود پنل)، که
-  به محض خوانده شدن پاک می‌شود؛ هرگز فایل همین سیستم. هر فایلی که برنامه می‌نویسد (`TestCase::FILES`: قفل نصب و
-  کلیدها، شمارش‌های محدودیت تعداد تلاش (throttle)، آپلودها، وضعیت زمان‌بند…) به پوشه‌ای مخصوص همان اجرا می‌رود که بعد از هر
-  تست خالی می‌شود.
-- **با جدول‌های پیشونددار**: همه جدول‌ها پیشوند <code dir="ltr">TestCase::TABLE_PREFIX</code> (<code dir="ltr">amo_</code>) را دارند، مثل
-  فروشگاهی که دیتابیسش با برنامه‌های دیگر مشترک است (`DB_PREFIX`)، پس SQLی که نام جدولی را بدون پیشوند بیاورد تست را
-  رد می‌کند. SQL خام نام ستون‌هایش را از grammar می‌گیرد
-  (<code dir="ltr">$query->getQuery()->getGrammar()->wrap('orders.created_at')</code>)؛ تستی که یک کوئری را از روی
-  جدولش می‌شناسد نام آن را با <code dir="ltr">sqlTable('orders')</code> می‌آورد (<code dir="ltr">"amo_orders"</code>)،
-  و SQL خام خود تست `TABLE_PREFIX` را اضافه می‌کند.
-- **بدون شبکه**: هر transport خروجی تا وقتی تستی یک فیک به آن ندهد، پاسخ «شبکه در دسترس نیست» می‌دهد، و هیچ چیز واقعا
-  صبر نمی‌کند (sleep).
-- **سخت‌گیر**: ترتیب تصادفی، و هر deprecation، notice یا خروجی ناخواسته باعث رد شدن تست می‌شود. PHPStan تست‌ها را هم
-  بررسی می‌کند.
+تست‌ها فقط PHP با افزونه `pdo_sqlite` می‌خواهند: نه سرور دیتابیس، نه شبکه، نه `config.php` خودتان. با `gd`، `sodium` و `zip`
+هیچ تستی به خاطر نبودن افزونه از قلم نمی‌افتد (skip)
+(`php -d extension=sodium -d extension=zip vendor/bin/phpunit`). پیش از هر Pull request، `composer check` و `pnpm check` را
+اجرا کنید ([توسعه](Development.md#بررسی‌ها)).
 
-## کلاس‌های پایه
+### اجرای تکه‌تکه
+
+هر پروسه دیتابیس، پوشه و ساعت خودش را دارد، پس مجموعه را می‌شود در چند پروسه کنار هم اجرا کرد؛ مثلا در Bash (در ویندوز، Git
+Bash)، هشت تا:
+
+```bash
+rm -rf build/shards && mkdir -p build/shards
+find tests -name '*Test.php' | awk '{ print > ("build/shards/list" NR % 8) }'
+for i in 0 1 2 3 4 5 6 7; do
+  php vendor/bin/phpunit --no-progress --do-not-cache-result $(cat build/shards/list$i) > build/shards/out$i.txt 2>&1 &
+done; wait
+grep -hE '^(OK|Tests:|[0-9]+\) |PHP Fatal)' build/shards/out*.txt
+```
+
+گزینه <code dir="ltr">--do-not-cache-result</code> نمی‌گذارد همه با هم روی یک فایل cache بنویسند. تکه‌ای که نه `OK` نوشته و نه
+<code dir="ltr">Tests:</code>، تا آخر نرفته است: فایلش را بخوانید.
+
+### وقتی تستی شکست می‌خورد
+
+- ترتیب اجرا تصادفی است. seed آن چاپ می‌شود و <code dir="ltr">--random-order-seed=…</code> دقیقا همان ترتیب را تکرار می‌کند.
+- در طول تست، لاگ جایی نوشته نمی‌شود. متد <code dir="ltr">logs()</code> از لحظه‌ای که صدایش بزنید هر چه را لاگ شود نگه می‌دارد:
+  برای فهمیدن دلیل شکست، اول تست صدایش بزنید.
+- هر warning، deprecation، notice یا خروجی ناخواسته، و تستی که هیچ assertی ندارد، هم اجرا را ناموفق می‌کند.
+
+## زمینه مشترک همه تست‌ها
+
+- **پیکربندی جداگانه** (`TestCase::CONFIG`): دیتابیس SQLite در حافظه، `APP_KEY` ثابت، بدون توکن ربات و بدون اطلاعات ورود به
+  پنل. همه فایل‌هایی که برنامه می‌نویسد (`TestCase::FILES`) به پوشه همان اجرا می‌رود، که بعد از هر تست خالی می‌شود.
+- **بدون شبکه و بدون انتظار.** هر درخواست خروجی پاسخ «شبکه‌ای نیست» می‌گیرد، تا وقتی تست یک [فیک](#فیک‌ها) بخواهد؛ sleep هم
+  واقعا صبر نمی‌کند.
+- **نقطه شروع یکسان.** هر تست داخل یک تراکنش اجرا می‌شود که بعد از آن rollback می‌شود. container به همان چیزی برمی‌گردد که بعد از
+  boot در آن بود، هیچ Sessionی باز نیست، و هر چه تست به اتصال دیتابیس وصل کرده برداشته می‌شود. پس هیچ تستی اثر تست دیگری را
+  نمی‌بیند.
+- **ساعت ایستاده است**، روی همان ثانیه‌ای که تست شروع شده، تا وقتی <code dir="ltr">Carbon::setTestNow()</code> جابه‌جایش کند.
+  leaseها، throttle و کدهای TOTP همین ساعت را می‌خوانند و تست هم باید همین را بخواند: <code dir="ltr">now()</code>، نه
+  <code dir="ltr">time()</code>. (عمر فایل با ثانیه واقعی است: تستی که با آن کار دارد این را در یک کامنت می‌گوید و برای سیستم کند
+  جا می‌گذارد. بودجه زمانی یک اجرا هم با ثانیه واقعی است، ولی تست کاری که یک صفحه باز جلو می‌برد آن را با
+  <code dir="ltr">Budget::setTestNow()</code> نگه می‌دارد؛ آن وقت یک درخواست روی هر سیستمی کار را تا آخر می‌برد.)
+- **فروشگاه در تهران است** (`TestCase::ZONE`)، سه ساعت و نیم جلوتر از UTC که برنامه زمان‌ها را با آن نگه می‌دارد؛ پس کدی که این
+  دو را با هم اشتباه بگیرد شکست می‌خورد. زمانی که ذخیره می‌شود یا API برمی‌گرداند به UTC نوشته می‌شود
+  («2026-10-20T20:30:00+00:00»)، و زمانی که کاربر می‌خواند به ساعت فروشگاه («۲۹ مهر ۱۴۰۵، ۰۰:۰۰»). متد
+  <code dir="ltr">shopTime('2026-10-10 22:30:00')</code> لحظه‌ای را می‌دهد که ساعت فروشگاه این را نشان می‌دهد. برای منطقه زمانی
+  دیگر <code dir="ltr">LocalTime::use('America/Havana')</code> را صدا بزنید؛ خودش به حالت قبل برمی‌گردد.
+- **همه جدول‌ها پیشوند دارند** (`TestCase::TABLE_PREFIX`، یعنی <code dir="ltr">amo_</code>)، مثل فروشگاهی که دیتابیسش با
+  برنامه‌های دیگر مشترک است؛ پس SQLی که نام جدول را بی‌پیشوند بنویسد شکست می‌خورد. تستی که یک دستور SQL را از روی جدولش می‌شناسد،
+  نام آن را با <code dir="ltr">sqlTable('orders')</code> می‌نویسد.
+
+## نوشتن تست
+
+نام تست جمله‌ای است که می‌گوید چه چیزی ثابت می‌شود (`testTheMoneyMovesWithALineInEachWalletNamingTheOther`). کلاسش یک docblock
+دارد که می‌گوید چه چیزی را پوشش می‌دهد، و ردیف‌هایش از [فیکسچرها](#فیکسچرها) می‌آید. اول کاری را بسنجید که فروشگاه *کرده* (سفارش،
+خط دفتر تراکنش تا تومان آخر، درخواستی که به پنل رفته) و بعد چیزی را که گفته است.
+
+**تا شکستش را ندیده‌اید به آن اعتماد نکنید.** همان خطی از محصول را که تست درباره‌اش است خراب کنید، تست را اجرا کنید، و خط را سر
+جایش برگردانید. تستی که در هر دو حالت قبول شود چیزی را ثابت نمی‌کند و از نبودنش بدتر است.
+
+### کلاس‌های پایه
 
 | کلاس | برای | چه می‌دهد |
 |---|---|---|
-| `Tests\TestCase` | تست واحدی که به برنامه نیاز دارد | <code dir="ltr">app()</code>، <code dir="ltr">service()</code>، <code dir="ltr">config()</code>، <code dir="ltr">swap()</code>، <code dir="ltr">logs()</code>، <code dir="ltr">configFile()</code>، <code dir="ltr">scratchDir()</code>، و فیک‌های پایین‌تر |
-| `Tests\DatabaseTestCase` | هر چیزی که به دیتابیس دست می‌زند | جدول‌هایی که در هر پروسه یک بار ساخته می‌شوند، هر تست در یک تراکنش که بعد از آن rollback می‌شود، و `Fixtures` |
+| `Tests\TestCase` | unit test که به برنامه نیاز دارد | <code dir="ltr">app()</code>، <code dir="ltr">service()</code>، <code dir="ltr">config()</code>، <code dir="ltr">swap()</code>، <code dir="ltr">logs()</code>، <code dir="ltr">configFile()</code>، <code dir="ltr">scratchDir()</code>، و فیک‌ها |
+| `Tests\DatabaseTestCase` | هر چیزی که به دیتابیس دست می‌زند | تراکنش دور هر تست، `Fixtures`، <code dir="ltr">whileListening()</code> |
 | `Tests\HttpTestCase` | API | <code dir="ltr">get()</code>، <code dir="ltr">postJson()</code>… (با هدر CSRF)، <code dir="ltr">send()</code> (بدون آن)، <code dir="ltr">upload()</code>، <code dir="ltr">loginAsAdmin()</code>، <code dir="ltr">loginAsAgent()</code>، <code dir="ltr">openShop()</code>، <code dir="ltr">bearer()</code>، <code dir="ltr">loginAsStaff()</code>، <code dir="ltr">storeApi()</code>، <code dir="ltr">unchecked()</code>، <code dir="ltr">decode()</code> |
-| `Tests\BotTestCase` | ربات تلگرام | <code dir="ltr">send($this->message(…))</code>، <code dir="ltr">tap()</code>، <code dir="ltr">contact()</code>، برای گروه گزارش‌ها <code dir="ltr">groupTap()</code>، <code dir="ltr">groupText()</code>، <code dir="ltr">groupReply()</code>، <code dir="ltr">botMembership()</code>؛ بعد <code dir="ltr">calls()</code>، <code dir="ltr">params()</code>، <code dir="ltr">said()</code>، <code dir="ltr">popup()</code>، <code dir="ltr">inlineKeyboard()</code>، <code dir="ltr">callbacks()</code>، <code dir="ltr">buttonsUnder()</code>؛ برای مدیریت، <code dir="ltr">owner()</code> (حساب `OWNER` که مالک فروشگاه می‌شود)، <code dir="ltr">tapAs()</code> و <code dir="ltr">sayAs()</code> (از طرف او)، <code dir="ltr">lastSaid()</code>، <code dir="ltr">offered()</code> |
+| `Tests\BotTestCase` | ربات تلگرام | <code dir="ltr">send($this->message(…))</code>، <code dir="ltr">tap()</code>، <code dir="ltr">contact()</code>؛ برای گروه گزارش‌ها <code dir="ltr">groupTap()</code>، <code dir="ltr">groupText()</code>، <code dir="ltr">groupReply()</code>، <code dir="ltr">botMembership()</code>؛ برای مدیریت <code dir="ltr">owner()</code>، <code dir="ltr">tapAs()</code>، <code dir="ltr">sayAs()</code>. بعد، برای دیدن نتیجه: <code dir="ltr">said()</code>، <code dir="ltr">lastSaid()</code>، <code dir="ltr">calls()</code>، <code dir="ltr">params()</code>، <code dir="ltr">popup()</code>، <code dir="ltr">inlineKeyboard()</code>، <code dir="ltr">callbacks()</code>، <code dir="ltr">buttonsUnder()</code>، <code dir="ltr">offered()</code>، <code dir="ltr">windowButtons()</code>، <code dir="ltr">windowLabels()</code>، <code dir="ltr">windowButton($data)</code> |
 
-چند نکته که باید بدانید:
+کلاسی که نه برنامه را لازم دارد و نه دیتابیس را، از `TestCase` خود PHPUnit ارث می‌برد.
 
-- **یک برگ (leaf) را عوض کنید، نه یک سرویس را.** در هر پروسه فقط یک کانتینر هست. تست جایگزین تستی (double) خودش را با
-  عوض کردن یک transport یا مسیر یک فایل به برنامه می‌دهد، هرگز با عوض کردن سرویسی که بقیه نگهش داشته‌اند.
-  متد <code dir="ltr">swap($id, $double, ...$rebuild)</code> برای جایگزین یک‌باره و نادر است، و در آن ورودی‌هایی از
-  کانتینر را که آن را نگه می‌دارند نام می‌برید تا دوباره ساخته و بعد به حالت قبل برگردانده شوند.
-- **فید تغییرات** تراکنش تست را همان دیتابیس حساب می‌کند (<code dir="ltr">ChangeFeed::countAsCommitted()</code>)، پس
-  نوشتن‌ها در یک تست حوزه‌های پنل‌ها را همان‌طور جلو می‌برند که نوشتن‌های commit‌شده.
-- **شنونده‌های رویداد (event listener) را همان‌طور بگذارید که پیدایشان کردید**: تستی که در پایان آن‌ها را تغییر داده
-  باشد رد می‌شود. هرگز یکی را دستی با <code dir="ltr">forget()</code> برندارید، که شنونده‌های خود برنامه را هم برمی‌دارد.
-  برای انجام کاری در یک لحظه دقیق، مثلا حرکت پروسه‌ای دیگر در یک race، از
-  متد <code dir="ltr">whileListening($event, $listener, $work)</code> استفاده کنید که شنونده‌ها را به حالت قبل برمی‌گرداند؛
-  متد <code dir="ltr">whileTheOrderClosesOnceRead()</code> همان race تسویه (settlement) است.
-  متد <code dir="ltr">withTheTurnOver($work)</code> کار را طوری اجرا می‌کند که انگار در پایان یک نوبت زمان‌بند است.
-- **تست‌های HTTP در هر دو جهت** با توصیف API اعتبارسنجی می‌شوند ([قرارداد API](API-Contract.md)). درخواستی که هیچ
-  کلاینتی نمی‌فرستد از <code dir="ltr">unchecked()</code> می‌گذرد.
-- **در تست HTTP فروشگاه نصب‌شده حساب می‌شود**؛ <code dir="ltr">installed(false)</code> نقش یک فروشگاه تازه را بازی
-  می‌کند، و <code dir="ltr">configureAdmin(null)</code> فروشگاهی بدون اطلاعات ورود. <code dir="ltr">loginAsAdmin()</code>
-  مستقیم Session را باز می‌کند؛ ورود از راه HTTP کار تست‌های احراز هویت است.
-- **زمان** با <code dir="ltr">Carbon::setTestNow()</code> جابه‌جا می‌شود؛ throttle، کدهای TOTP و leaseها همه ساعت
-  فروشگاه را می‌خوانند.
+### یک endpoint
+
+```php
+public function testABatchOfNoCodesIsRefusedUnderItsCountAndMakesNone(): void
+{
+    $this->loginAsAdmin();
+
+    $answer = $this->postJson('/api/admin/gift-codes', ['count' => 0, 'kind' => 'wallet', 'amount' => '50000', 'batch' => 'نوروز']);
+
+    self::assertSame(422, $answer->getStatusCode(), (string) $answer->getBody());
+    self::assertSame(['count'], array_keys($this->decode($answer)['errors']));
+    self::assertSame(0, GiftCode::query()->count(), 'nothing was made');
+}
+```
+
+**هر درخواست و هر پاسخ با `resources/api/openapi.yaml` مقایسه می‌شود** ([قرارداد API](API-Contract.md)): مسیر، query (پارامتری که
+عملیات نامش را نبرده تست را ناموفق می‌کند)، هدرها، بدنه، کد وضعیت، content type و تک‌تک فیلدها. فیلدی که در قرارداد نیست تست را
+ناموفق می‌کند، و نبودن فیلد اجباری هم. پس عملیات تازه را اول در قرارداد بنویسید. درخواستی که هیچ کلاینتی نمی‌فرستد با
+<code dir="ltr">unchecked()</code> فرستاده می‌شود؛ پاسخش باز هم بررسی می‌شود. فقط فیلدهای داخل فهرستی که هیچ تستی پرش نکرده از چشم
+این بررسی دور می‌ماند: در پاسخ‌ها، هر فهرست دست‌کم یک ردیف داشته باشد.
+
+آن را از طرف همه کسانی هم بفرستید که اجازه ندارند: نقش دیگر، نماینده دیگر، کاربر فروشگاه دیگر. در این تست‌ها فروشگاه نصب‌شده
+حساب می‌شود؛ <code dir="ltr">installed(false)</code> فروشگاهی تازه را بازی می‌کند.
+
+### یک صفحه ربات
+
+```php
+public function testAShopThatGivesNoTestsSaysSoAndAsksNoPanel(): void
+{
+    $this->fakePanel();
+    $this->sellingServer();
+
+    $this->send($this->message('/free'));
+
+    self::assertSame(self::text(BotText::TestOff), $this->lastSaid());
+    self::assertSame([], $this->panelHttp()->calls());
+}
+```
+
+تلگرام فیک هر چه را تلگرام واقعی نمی‌پذیرد رد می‌کند: HTML خراب، متن بیش از حد بلند، دکمه نامعتبر. متدهای
+<code dir="ltr">windowCall()</code> و <code dir="ltr">buttonsCall()</code> هم اگر صفحه‌ای نشان داده نشده باشد شکست می‌خورند، تا
+«این دکمه نیست» درباره صفحه‌ای که اصلا نیامده درست درنیاید. چون ساعت ایستاده، بیست‌ویکمین پیام یک چت برای ربات flood است و جواب
+نمی‌گیرد، و <code dir="ltr">send()</code> با همین توضیح شکست می‌خورد: بین زدن دکمه‌ها ساعت را جلو ببرید (تستی که خود flood را
+می‌سنجد، <code dir="ltr">$floods</code> را روشن می‌کند).
+
+### یک درگاه پرداخت
+
+هر درگاه تست خودش را دارد، <code dir="ltr">&lt;Name&gt;PaymentsTest</code>: پرداخت‌شده، ردشده، بسته‌شده، پرداخت کمتر از مبلغ، و
+callback جعلی، تکراری یا زودتر از موعد. بعد نوبت خط‌هایش در `GatewayAnswersLostTest` است، که همه درگاه‌های آنلاین را با پاسخی
+امتحان می‌کند که هیچ‌وقت نرسیده: timeout، یک 200 خالی، صفحه یک پراکسی، JSON سایتی دیگر، یا خطایی که بعد از انجام کار آمده. هیچ‌کدام
+حرف درگاه حساب نمی‌شود، و پرسش بعدی پرداخت را فقط یک بار تسویه می‌کند. با <code dir="ltr">answerLost($path, $instead)</code> در هر
+تستی می‌شود چنین پاسخی را بازی کرد.
+
+### کانکتور یک پنل VPN
+
+تست قرارداد هر کانکتور، همه درخواست‌هایش را با توصیف خود پنل مقایسه می‌کند (`PanelDescription`، از روی
+<code dir="ltr">tests/Fixtures/&lt;panel&gt;-openapi.json</code>) و هر عملیات را با همه شکل‌های شکست یک درخواست:
+<code dir="ltr">PanelFailures::all()</code> هر خطا را می‌دهد، با اینکه آیا پنل ممکن است با وجود آن کار را انجام داده باشد،
+و کمک‌دست آن `CatchesPanelFailures` چیزی را که کانکتور throw کرده. قاعده این است: پاسخی که فهمیده نشده هیچ‌وقت به معنی «چیزی آنجا نیست» نیست، و
+«شاید انجام شده» هیچ‌وقت «انجام نشده» نیست. اینکه فروشگاه بعد از آن چه می‌کند در `PanelNotUnderstoodTest` و `LostAnswersTest` است.
+
+### دو بار، هم‌زمان، یا نیمه‌کاره
+
+- **یک درخواست دو بار**: `RequestsDoneOnceTest`؛ یک کلید، یک ردیف، و همان پاسخ اول.
+- **دو درخواست هم‌زمان**: trait به نام `Tests\Support\EveryMoment` درخواست دوم را کامل بین دو خواندن درخواست اول اجرا می‌کند، در
+  تک‌تک لحظه‌های ممکن (`Store\StoreTwoAtOnceTest`).
+- **پروسه می‌میرد**، بعد از پاسخ پنل و پیش از ثبت آن: `PanelWritesOnceTest`؛ و در مدیریت ربات، `UnsavedChat` همان دکمه را با همان
+  وضعیت قبلی چت دوباره می‌زند.
+- **بن‌بست (deadlock)**: trait به نام `Tests\Support\Deadlocks` دستورهای بعدی را همان‌طور ناموفق می‌کند که MariaDB بن‌بست را
+  می‌شکند (خطای 1213)، و <code dir="ltr">outermost()</code> مثل بیرونی‌ترین تراکنش دوباره امتحان می‌کند.
+- **قفل ردیف**: SQLite چنین قفلی ندارد، پس `ShownLocks` قفلی را که یک خواندن می‌خواهد در SQL آن می‌نویسد.
+- **در یک لحظه دقیق**: <code dir="ltr">whileListening($event, $listener, $work)</code>، که بعد از کار listenerهای خود برنامه را
+  برمی‌گرداند. هیچ‌وقت listenerی را دستی با <code dir="ltr">forget()</code> برندارید. متد
+  <code dir="ltr">withTheTurnOver($work)</code> کار را طوری اجرا می‌کند که انگار نوبت زمان‌بند رو به پایان است.
+- **ردی که هیچ‌جا چیزی ننوشته**: `WholeDatabase`، پیش و پس از کار.
+
+### جایگزین‌ها (double)
+
+در طول یک تست فقط یک container هست، مثل یک درخواست واقعی. چیزی را جایگزین کنید که در انتهای زنجیر است (یک transport، مسیر یک
+فایل)، نه سرویسی که بقیه نگهش داشته‌اند. متد <code dir="ltr">swap($id, $double, ...$rebuild)</code> برای جایگزین‌های نادر و یک‌باره
+است: نام چیزهایی را می‌گیرد که پیش‌تر ساخته شده‌اند و نسخه قبلی را در دست دارند، تا دوباره با جایگزین ساخته شوند.
 
 ## فیکسچرها
 
-ردیف‌ها از `Tests\Support\Fixtures` می‌آیند، هرگز از <code dir="ltr">Model::create()</code> در خود تست. هر سازنده
-مقدارهای پیش‌فرضی دارد برای آنچه تست به‌ندرت برایش مهم است، و <code dir="ltr">$overrides</code>، که آخر از همه ادغام
-می‌شود، برای آنچه مهم است: <code dir="ltr">customer()</code>، <code dir="ltr">webCustomer()</code>، <code dir="ltr">admin()</code>، <code dir="ltr">plan()</code>، <code dir="ltr">sellingServer()</code> (روی پنل فیک، آماده فروش)، <code dir="ltr">fakeServer()</code>، <code dir="ltr">panelServer()</code>، <code dir="ltr">cardMethod()</code>، <code dir="ltr">purchaseOrder()</code>، <code dir="ltr">cardPayment()</code>، <code dir="ltr">receipt()</code>، <code dir="ltr">subscription()</code>، <code dir="ltr">agent()</code>، <code dir="ltr">agentBot()</code>، <code dir="ltr">website()</code>، <code dir="ltr">customerSession()</code>، <code dir="ltr">ticket()</code>، <code dir="ltr">review()</code> و بیشتر.
-بعضی یک سناریوی کامل می‌سازند: <code dir="ltr">buy()</code> (پرداخت از کیف پول)، <code dir="ltr">renew()</code>، <code dir="ltr">paidByCard()</code> (رسیدی فرستاده و تایید شده)، <code dir="ltr">reportGroup()</code> (وصل‌شده، با همه تاپیک‌ها ساخته‌شده)، و کلیدهای روشن/خاموش برنامه‌ها (<code dir="ltr">referralProgram()</code>، <code dir="ltr">agencyProgram()</code>، <code dir="ltr">extrasOnSale()</code>…).
-فیکسچرهای مینی‌اپ: <code dir="ltr">miniApp()</code> (مینی‌اپ فروشگاه، روشن، با کلید فروشگاه خودش — <code dir="ltr">storeApi($door, $path)</code>
-در `HttpTestCase` آن یا یک وب‌سایت را می‌گیرد)، و <code dir="ltr">launchData($telegramId, $madeAt, $startParam, $token)</code>،
-داده راه‌اندازی‌ای که تلگرام به آن می‌دهد، امضاشده با توکن ربات اصلی (`FakeTelegram::TOKEN`) یا ربات یک نماینده
-(`FakeTelegram::AGENT_TOKEN`)؛ `Tests\Support\TelegramLaunch` چنین داده‌ای را فیلد به فیلد می‌سازد و امضا می‌کند، برای تست چیزی
-که معتبر نیست.
-موجودی‌ها دفتر تراکنش‌اند: <code dir="ltr">wallet($user, $balance)</code> و <code dir="ltr">traffic($bot, $gb)</code> همان
-یک خطی را اضافه می‌کنند که موجودی را به آن مقدار می‌رساند. هر فیکسچر ردیف‌هایش را در فروشگاه فعلی می‌سازد؛ برای فروشگاه یک نماینده آن
-را داخل <code dir="ltr">CurrentBot::run($bot, …)</code> بگذارید. متدهای <code dir="ltr">panelActor()</code>
-و <code dir="ltr">groupAdminActor()</code> همان Actorها برای تستی هستند که مستقیم یک سرویس را صدا می‌زند.
+ردیف‌ها از `Tests\Support\Fixtures` می‌آیند، نه از <code dir="ltr">Model::create()</code> داخل تست. هر سازنده برای چیزهایی که
+معمولا به تست ربطی ندارند مقدار پیش‌فرض دارد، و برای بقیه <code dir="ltr">$overrides</code> که آخر از همه اعمال می‌شود.
+
+- **ردیف‌ها**: <code dir="ltr">customer()</code>، <code dir="ltr">webCustomer()</code>، <code dir="ltr">admin()</code>،
+  <code dir="ltr">plan()</code>، <code dir="ltr">sellingServer()</code> (روی پنل فیک و آماده فروش)،
+  <code dir="ltr">fakeServer()</code>، <code dir="ltr">panelServer()</code>، <code dir="ltr">cardMethod()</code>،
+  <code dir="ltr">purchaseOrder()</code>، <code dir="ltr">cardPayment()</code>، <code dir="ltr">receipt()</code>،
+  <code dir="ltr">subscription()</code>، <code dir="ltr">agent()</code>، <code dir="ltr">agentBot()</code>،
+  <code dir="ltr">website()</code>، <code dir="ltr">customerSession()</code>، <code dir="ltr">ticket()</code>،
+  <code dir="ltr">review()</code> و بیشتر.
+- **صحنه‌های کامل**: <code dir="ltr">buy()</code> (پرداخت با کیف پول)، <code dir="ltr">renew()</code>،
+  <code dir="ltr">paidByCard()</code> (رسیدی که فرستاده و تایید شده)، <code dir="ltr">reportGroup()</code> (وصل‌شده، با همه
+  تاپیک‌ها)، و کلید برنامه‌ها (<code dir="ltr">referralProgram()</code>، <code dir="ltr">agencyProgram()</code>،
+  <code dir="ltr">extrasOnSale()</code>…).
+- **موجودی‌ها از دفتر تراکنش می‌آیند**: <code dir="ltr">wallet($user, $balance)</code> و
+  <code dir="ltr">traffic($bot, $gb)</code> همان یک خطی را اضافه می‌کنند که موجودی را به آن عدد می‌رساند.
+- **فروشگاه نماینده**: فیکسچر را داخل <code dir="ltr">CurrentBot::run($bot, …)</code> بگذارید، وگرنه در فروشگاه فعلی ساخته
+  می‌شود.
+- **چه کسی کار را می‌کند**: <code dir="ltr">panelActor()</code> و <code dir="ltr">groupAdminActor()</code> برای سرویسی که مستقیم
+  صدا می‌زنید؛ <code dir="ltr">linkOwner($telegramId)</code> یک حساب را در ربات مالک می‌کند.
+- **مینی‌اپ**: <code dir="ltr">miniApp()</code> با کلید فروشگاهش، و <code dir="ltr">launchData()</code> که مثل خود تلگرام امضا شده
+  (برای داده نامعتبر، `Tests\Support\TelegramLaunch` آن را فیلد به فیلد می‌سازد).
+- **برای یک حوزه خاص، trait**: `Tests\Feature\Metering\MeteredServices` (پرداخت به ازای مصرف)، و در `Tests\Support`، `GiftRows`
+  (هدیه همراه خرید) و `BackupFiles` (پشتیبانی که گرفته، تغییر داده و برگردانده می‌شود).
+- **تصویری که فقط باید تصویر باشد**: `Tests\Support\Pixel::PNG`.
+- **قیمت به ارز دیگر**: نرخ را مثل مالک، با <code dir="ltr">RateUpdater::configure()</code> بگذارید
+  ([ساختار داخلی: نرخ ارز](Internals-Rates.md#تست‌ها)).
 
 ## فیک‌ها
 
-هر فیک جای یک طرف بیرونی را می‌گیرد و آنچه برنامه برایش فرستاده را ثبت می‌کند. فیک یک سرویس HTTP یک handler از Guzzle
-است که زیر تنها کلاینت خروجی برنامه گذاشته می‌شود: <code dir="ltr">TestCase::outgoingFake($class)</code> بار اولی که
-تستی آن را بخواهد آن را می‌سازد و سر جایش می‌گذارد، و بعد از تست کلاینت دوباره آفلاین است. هر کدام از این فیک‌ها helper
-خودش را در جدول پایین دارد، که <code dir="ltr">outgoingFake()</code> را صدا می‌زند.
+هر فیک جای یکی از طرف‌های بیرونی را می‌گیرد و آنچه را برنامه برایش فرستاده ثبت می‌کند. فیک سرویس HTTP یک handler از Guzzle است که
+زیر تنها کلاینت خروجی برنامه می‌نشیند: <code dir="ltr">outgoingFake($class)</code> بار اولی که تست بخواهد آن را سر جایش می‌گذارد و
+بعد از تست، کلاینت دوباره آفلاین می‌شود. درگاه‌ها و بیشتر فیک‌های دیگر helper خودشان را برای این کار دارند.
 
 | فیک | به جای | دسترسی با |
 |---|---|---|
 | `Support\FakeTelegram` | Bot API و long pollهای bot:poll | <code dir="ltr">telegram()</code>: <code dir="ltr">reply()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">on($method, …)</code>، <code dir="ltr">calls()</code>، <code dir="ltr">params()</code>، <code dir="ltr">sentTo()</code> |
-| `Support\FakePanel` | هر HTTP خروجی دیگر: یک پنل VPN، Resend | <code dir="ltr">panelHttp()</code>: <code dir="ltr">ok()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">raw()</code>، <code dir="ltr">refuse()</code>، <code dir="ltr">calls()</code>، <code dir="ltr">request()</code>، <code dir="ltr">params()</code>، <code dir="ltr">options()</code> |
-| `Fakes\FakePanelDriver`، `Fakes\FakeProvider` | کانکتور یک پنل VPN، برای همه چیزهای بالای کانکتور | <code dir="ltr">fakePanel()</code>، بعد یک سرور با `driver: fake` |
-| `Support\FakeCustomPanel` | پنلی با API شبیه Marzban، همان‌طور که <code dir="ltr">tests/Fixtures/custom-panel-marzban.json</code> آن را برای «پنل سفارشی» تعریف می‌کند | <code dir="ltr">outgoingFake(FakeCustomPanel::class)</code> — `users`، `calls` و `timeouts` هر درخواست؛ با <code dir="ltr">$ignores</code> (فیلدی که ویرایش نگه نمی‌دارد)، <code dir="ltr">$refuses</code> (یک 500)، <code dir="ltr">$pages</code> (صفحه HTML 404 خود وب‌سرور)، <code dir="ltr">$breaks</code> (پردازشی که خطا پرتاب می‌کند) و <code dir="ltr">$takes</code> (ثانیه‌هایی که هر جواب روی ساعت برنامه طول می‌کشد — اگر از timeout درخواست بگذرد، مثل cURL به تایم‌اوت می‌خورد) عمدا خراب می‌شود، و با <code dir="ltr">$watch</code> زیر نظر است |
-| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeNowPayments`، `FakeZibal`، `FakeNextPay`، `FakeBitPayIr`، `FakeVandar`، `FakePayPing` | API هر درگاه آنلاین | <code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code>، <code dir="ltr">atlasPay()</code>، <code dir="ltr">aban()</code>، <code dir="ltr">aqayePardakht()</code>، <code dir="ltr">variza()</code>، <code dir="ltr">bluepal()</code>، <code dir="ltr">rialit()</code>، <code dir="ltr">nowPayments()</code>، <code dir="ltr">zibal()</code>، <code dir="ltr">nextPay()</code>، <code dir="ltr">bitPayIr()</code>، <code dir="ltr">vandar()</code> — مال پی‌پینگ با <code dir="ltr">outgoingFake(FakePayPing::class)</code> —: هر کدام یک پرداخت را همان‌طور که درگاه خودش می‌کند پرداخت، بسته یا رد می‌کند، و <code dir="ltr">down()</code> آن را از دسترس خارج می‌کند؛ <code dir="ltr">FakeVariza::webhook()</code> یک Webhook می‌نویسد و امضا می‌کند تا تست آن را بفرستد، <code dir="ltr">FakeRialit::webhook()</code> Webhook بدون امضای Rialit را با هدرهایش می‌نویسد، و <code dir="ltr">FakeNowPayments::ipn()</code> اعلان امضاشده NOWPayments برای یک پرداخت را (همان‌طور که مثال PHP یا Node.js مستندات آن امضا می‌کند)، و <code dir="ltr">pick()</code> همان انتخاب رمزارز در صفحه فاکتور است؛ `FakeRialit` کارمزد پرداخت‌کننده را منتقل می‌کند (`feePercent`)، زیر `data` جواب می‌دهد (`wrapped`)، مثل Rialit رد می‌کند (`ipAllowed`، `limited`، `failing`) و تنها آدرس Webhook حساب را نگه می‌دارد (`webhookUrl`؛ هر تغییر در `changes` و `notices` شمرده می‌شود، ۲۰ تا در ساعت)، و `FakeBluepal` مثل یک API تازه‌کار جواب می‌دهد (<code dir="ltr">$loose</code>) |
-| `Support\FakeRikhtam` | تنها آدرس ریختم (`rikhtam.com/api.php`) برای کلید یک درگاه: `hook`، فاکتورهای رمزارزی آن، واریزهایی که هیچ فاکتوری نگرفته (<code dir="ltr">$pending</code>) و پیوست یکی از آن‌ها (<code dir="ltr">$onAttach</code>) | <code dir="ltr">rikhtam()</code>: <code dir="ltr">pay()</code> و <code dir="ltr">expire()</code> یک فاکتور رمزارزی را جلو می‌برند، <code dir="ltr">down()</code> آن را از دسترس خارج می‌کند؛ <code dir="ltr">deposit()</code>، <code dir="ltr">cryptoPaid()</code> و <code dir="ltr">healthTest()</code> آنچه را ریختم برای فروشگاه می‌فرستد می‌نویسند تا تست آن را بفرستد |
-| `Support\FakeTelegramLogin`، `FakeGoogleLogin` | سرویس‌دهنده‌های OpenID (کلیدها امضاشده با `SigningKey`) | <code dir="ltr">telegramLogin()</code>، <code dir="ltr">googleLogin()</code> |
-| `Support\FakeTurnstile`، `AltchaWidget` | siteverify سرویس Cloudflare؛ مرورگر بازدیدکننده‌ای که ALTCHA را حل می‌کند | <code dir="ltr">turnstile()</code>؛ <code dir="ltr">AltchaWidget::solve()</code> |
-| `Fakes\RecordingMailTransport` | سرور ایمیل | <code dir="ltr">mail()</code>: <code dir="ltr">sent()</code>، <code dir="ltr">to()</code>، <code dir="ltr">codeIn()</code>، <code dir="ltr">failing()</code> |
-| `Fakes\ProbedDriver` | دیتابیسی که تست به probe آن پاسخ می‌دهد | <code dir="ltr">probedDatabase($key)</code> |
-| `Support\FakeGitHub`، `FakeRelease` | آخرین نسخه منتشرشده در GitHub و فایل‌هایش (<code dir="ltr">down()</code>، <code dir="ltr">answer()</code>، <code dir="ltr">storeOn()</code>)، و نسخه‌ای که برای تست امضا شده | کلاس `UpdateTestCase` تست‌های به‌روزرسانی: <code dir="ltr">$this->gitHub</code> (<code dir="ltr">outgoingFake(FakeGitHub::class)</code>)، <code dir="ltr">release()</code> |
-| `Fakes\NullSleeper`، `RecordingSleeper` | صبر کردن | از زمان بالا آمدن برنامه سر جایش است؛ نسخه ضبط‌کننده وقتی تستی صبرها را بررسی می‌کند |
+| `Support\FakePanel` | هر HTTP خروجی دیگر: یک پنل VPN، Resend | <code dir="ltr">panelHttp()</code>: <code dir="ltr">ok()</code>، <code dir="ltr">fail()</code>، <code dir="ltr">raw()</code>، <code dir="ltr">refuse()</code>، <code dir="ltr">calls()</code>، <code dir="ltr">request()</code>، <code dir="ltr">params()</code>، <code dir="ltr">options()</code>؛ درخواستی که برایش پاسخی در صف نباشد تست را ناموفق می‌کند، مگر با <code dir="ltr">$obliging</code> |
+| `Fakes\FakePanelDriver`، `Fakes\FakeProvider` | کانکتور یک پنل VPN، برای همه لایه‌های بالاتر از آن | <code dir="ltr">fakePanel()</code>، بعد سروری با `driver: fake`؛ <code dir="ltr">$failing</code> پیش از انجام کار خطا می‌دهد و <code dir="ltr">$unanswered</code> بعد از آن |
+| `Support\FakeCustomPanel`، `FakePackagePanel` | یک «پنل سفارشی» شبیه Marzban، و پنل فروشنده‌ای با پکیج‌های ثابت | <code dir="ltr">outgoingFake(FakeCustomPanel::class)</code>؛ هر کدام را با propertyهای publicش می‌شود عمدا خراب کرد |
+| `Support\FakeCubePay`، `FakeZarinpal`، `FakeAtlasPay`، `FakeAban`، `FakeAqayePardakht`، `FakeVariza`، `FakeBluepal`، `FakeRialit`، `FakeRikhtam`، `FakeNowPayments`، `FakeZibal`، `FakeNextPay`، `FakeBitPayIr`، `FakeVandar`، `FakePayPing` | API هر درگاه پرداخت | helper هم‌نام خودش (<code dir="ltr">cubePay()</code>، <code dir="ltr">zarinpal()</code> …)، و برای PayPing <code dir="ltr">outgoingFake(FakePayPing::class)</code>. هر کدام مثل درگاه واقعی پرداخت را انجام می‌دهد، می‌بندد یا رد می‌کند، و <code dir="ltr">down()</code> از دسترس خارجش می‌کند؛ آن‌هایی که خودشان به فروشگاه خبر می‌دهند webhook خود را می‌نویسند تا تست بفرستدش (<code dir="ltr">FakeVariza::webhook()</code>، <code dir="ltr">FakeNowPayments::ipn()</code>، <code dir="ltr">FakeRikhtam::deposit()</code>) |
+| `Support\FakeTelegramLogin`، `FakeGoogleLogin` | سرویس‌دهنده‌های OpenID | <code dir="ltr">telegramLogin()</code>، <code dir="ltr">googleLogin()</code> |
+| `Support\FakeTurnstile`، `AltchaWidget` | بررسی Cloudflare؛ مرورگری که ALTCHA را حل می‌کند | <code dir="ltr">turnstile()</code>؛ <code dir="ltr">AltchaWidget::solve()</code> |
+| `Fakes\RecordingMailTransport`، `RecordingSmsSender` | سرور ایمیل، سرویس پیامک | <code dir="ltr">mail()</code>، <code dir="ltr">sms()</code> |
+| `Support\FakeRates` | منبع‌های نرخ ارز، هر کدام با پاسخ واقعی خودش (`tests/Fixtures/rates`) | <code dir="ltr">outgoingFake(FakeRates::class)</code>: <code dir="ltr">edit()</code>، <code dir="ltr">answer()</code>، <code dir="ltr">restore()</code>، <code dir="ltr">down()</code> |
+| `Support\FakeGitHub`، `FakeRelease` | تازه‌ترین نسخه در GitHub، و نسخه‌ای که برای تست امضا شده | کلاس `UpdateTestCase` در تست‌های به‌روزرسانی |
+| `Fakes\ProbedDriver` | دیتابیسی که تست به probe آن جواب می‌دهد | <code dir="ltr">probedDatabase($key)</code> |
+| `Fakes\NullSleeper`، `RecordingSleeper` | صبر کردن | از موقع boot سر جایش است؛ دومی وقتی که تست می‌خواهد صبرها را بسنجد |
 
-پوشه `tests/Fakes` جایگزین‌های کوچکی را هم نگه می‌دارد که یک تست به‌صورت یک کلاس نام‌دار لازم دارد (یک handler که
-exception پرتاب می‌کند، یک task که اجراهایش را می‌شمارد، یک جدول lease‌شده).
+فیک هر درگاه از روی مستنداتش نوشته شده، نه از روی پاسخ‌های ضبط‌شده: جایی که مستندات چیزی نگفته، docblock فیک می‌گوید چه فرضی کرده
+است.
 
 ## کنترل‌هایی فراتر از تست‌ها
 
-- **سهمیه کوئری‌ها**: `tests/Feature/ListQueriesTest` هر فهرست پنل‌ها و Store API را یک بار با چند ردیف و یک بار با
-  ردیف‌های زیاد می‌خواند، و اگر دومی کوئری بیشتری بزند رد می‌شود؛ `BotQueryBudgetTest` هر صفحه رایج ربات را به تعداد
-  کوئری‌ها و فراخوانی‌های تلگرامش پایبند نگه می‌دارد. هر بار که سهمیه‌ای بالا برده می‌شود، باید گفته شود کوئری تازه چه
-  چیزی به دست می‌دهد.
-- **لایه‌ها**: `tests/Unit/Core/LayersTest` رد می‌شود وقتی Core یا Support نام یک ماژول را بیاورد، یا وقتی ماژول‌هایی که
-  یک ماژول نام می‌برد با نگاشت `MODULES` آن فرق داشته باشد ([معماری](Architecture.md#ماژول‌ها)).
-- **مسیرها**: `tests/Feature/RouteGuardsTest` هر مسیر (route) را به ترتیب از همه بررسی‌های امنیتی (guard) می‌گذراند، و
-  با ردیفی از فروشگاه دیگر هم؛ `tests/Feature/Store/MiniAppDoorTest` همه مسیرهای Store API را زیر کلید یک وب‌سایت و کلید
-  مینی‌اپ می‌پرسد، و دقیقا همان‌هایی را غایب می‌یابد که توصیف API برای در دیگر `x-door` علامت زده. تست
-  `tests/Feature/BotAdmin/BotAdminDoorTest` مدیریت ربات را به ورودی‌اش پایبند نگه می‌دارد: هیچ چیزی از بیرون وارد
-  نمی‌شود، هیچ جایگاهی از ورودی جایگاه دیگری نمی‌گذرد، مدیر با جایگاه همان رباتی کار می‌کند که به آن پیام می‌دهد، و
-  حساب‌های تلگرام وصل‌شده مالک فقط مال خود مالک‌اند
-  ([ساختار داخلی: ربات تلگرام](Internals-Telegram-Bot.md#مدیریت-فروشگاه)).
-- **ربات همه تنظیمات را دارد**: `tests/Feature/BotAdmin/SettingsParityTest` نسخه ربات از فهرست تنظیمات پنل را با خود فهرست
-  پنل یکی نگه می‌دارد، و هر بخش آن را با جایی در مدیریت ربات (صفحه‌ای که دارد، فیلد یا بخشی از همان کارت)، یا با دلیل اینکه
-  فقط پنل آن را تنظیم می‌کند ([گسترش](Extending.md#تنظیم)).
-- **توصیف API**: `tests/Unit/Http/ApiDescriptionTest` فایل `resources/api/openapi.yaml` را با مسیرها هماهنگ نگه
-  می‌دارد، شیءهای آن را بسته (بدون فیلد اضافه)، و قابل خواندن با ابزارهای خود یک وب‌سایت
-  ([قرارداد API](API-Contract.md#چطور-طرف-php-به-آن-پایبند-می‌ماند)).
-- **ارتقاها**: `tests/Unit/Database/UpgradesTest` مطمئن می‌شود هر تغییر اسکیما ارتقای خودش را دارد
-  ([دیتابیس](Database.md#ارتقاها)).
-- **پشتیبان‌ها**: `tests/Feature/Backups/BackupTablesTest` هر جدول را به یکی از نوع‌های `BackupTables`، و هر کلید
-  خارجی میان ردیف‌های یک فروشگاه و ردیف‌های مالک را به قاعده‌ای که بازگردانی می‌شناسد پایبند می‌کند
-  ([معماری](Architecture.md#پشتیبان‌گیری)).
-- **درایورها**: `tests/Unit/Drivers/DriverFormsTest` شکل درخواست هر درایور را با فرم آن هماهنگ نگه می‌دارد
-  ([درایورها](Drivers.md#هسته)).
-- **کد مرده**: آشکارساز کد مرده PHPStan روی هر چیزی که هیچ چیز صدایش نمی‌زند خطا می‌دهد؛ تست صدازننده حساب نمی‌شود.
+بعضی تست‌ها به جای فهرستی دستی، خود routeها، قرارداد API، schema یا دکمه‌های ربات را یکی‌یکی می‌گردند. پس هر چیز تازه‌ای تا برایش
+موردی ننویسید این تست‌ها را ناموفق می‌کند، و پیام خطا می‌گوید کجا بنویسید. پیش از شروع،
+[تست‌هایی که سراغ چیز تازه را می‌گیرند](Extending.md#تست‌هایی-که-سراغ-چیز-تازه-را-می‌گیرند) را ببینید. این‌ها را کنترل می‌کنند:
+
+- **چه کسی اجازه دارد.** تست `RouteGuardsTest` هر route را از همه guardها می‌گذراند، با ردیف فروشگاه دیگر هم.
+  `AnotherShopsRowsTest` در هر بدنه و فیلتر API پنل‌ها و API مدیران وب‌سایت، ردیف فروشگاه دیگری را می‌گذارد، و
+  `Store\CustomersWallTest` ردیف کاربر دیگری را در Store API: پاسخ باید همان باشد که برای شماره‌ای ناموجود است، و چیزی هم عوض
+  نشود. `Store\MiniAppDoorTest` هر در Store API را به routeهای خودش محدود نگه می‌دارد، و `StaffGrantsTest` و
+  `Store\StaffGrantDoorsTest` مدیران وب‌سایت را به اجازه‌هایشان.
+- **دکمه‌ها.** تست `BotAdmin\DangerousButtonsTest` دکمه‌های بی‌بازگشت مدیریت را از طرف کسانی می‌زند که اجازه ندارند، و
+  `CustomerCards\CardGuardTest` همین کار را با همه دکمه‌های کارت کاربر در گروه گزارش‌ها می‌کند. کلاینت تلگرام می‌تواند داده هر
+  دکمه‌ای را بفرستد، پس نشان ندادن دکمه جلوی چیزی را نمی‌گیرد.
+- **مقدارهای محرمانه.** تست `CommandSecretsTest` (هیچ دستوری موقع خطا چاپشان نمی‌کند)، `Unit\Providers\PanelSecretsTest` (هیچ خطای
+  کانکتوری آن‌ها را در خود ندارد، پنل هر طور هم تکرارشان کند)، `BotAdmin\TypedSecretsTest` (آنچه در ربات تایپ شود از چت پاک می‌شود و
+  جایی نوشته نمی‌شود)، و `Security\TypedAddressesTest` (مقدار ذخیره‌شده فقط به همان آدرسی می‌رود که برایش داده شده).
+- **ذخیره روی تغییر دیگران.** تست‌های `AdminFormsOverOthersTest`، `AdminSettingsOverOthersTest` و `BotAdmin\FormsOverOthersTest`.
+- **هزینه هر صفحه.** تست `ListQueriesTest` هر فهرست را یک بار با چند ردیف و یک بار با ردیف‌های زیاد می‌خواند و اگر دومی کوئری
+  بیشتری بزند شکست می‌خورد؛ `BotQueryBudgetTest` برای هر صفحه پرکاربرد ربات سقف کوئری و درخواست تلگرام دارد. اگر سقفی را بالا
+  می‌برید، بگویید کوئری تازه به چه درد می‌خورد.
+- **قیمت‌ها.** تست `PriceLeakWalkTest` به فروشگاه یک شکل نمایش قیمت جداگانه می‌دهد و همه جاهایی را که کاربر قیمت می‌خواند می‌گردد:
+  هیچ متنی نباید هنوز تومان کامل بگوید، مگر جایی که خود تست دلیلش را گفته.
+- **اسکیمای دیتابیس.** تست `Unit\Database\UpgradesTest` دیتابیس اولین نسخه را با همه فایل‌های ارتقا بالا می‌آورد (یک بار، دو بار، و
+  نیمه‌کاره) و با نصب تازه مقایسه می‌کند؛ `Backups\BackupTablesTest` و `Unit\Accounts\AccountMergerReferencesTest` می‌پرسند پشتیبان
+  و ادغام با هر جدول چه می‌کنند.
+- **ساختار کد.** تست `Unit\Core\LayersTest` هر ماژول را به ماژول‌هایی محدود می‌کند که حق دارد نامشان را ببرد
+  ([معماری](Architecture.md#ماژول‌ها))، `Unit\Drivers\DriverFormsTest` فرم هر درایور را با درخواستش یکی نگه می‌دارد،
+  `Unit\Http\ApiDescriptionTest` قرارداد API را با routeها، و `BotAdmin\SettingsParityTest` ربات را با همه تنظیمات پنل.
+- **توصیف پنل‌ها.** تست `CustomPanelDetectAcceptanceTest` از روی هر توصیف در `tests/Fixtures/custom-detect` یک «پنل سفارشی» می‌سازد و
+  نتیجه را با پنل فیکش می‌سنجد؛ `Unit\Providers\Custom\Detect\FixturesShapeTest` هر توصیف را با همان فیک یکی نگه می‌دارد.
+
+**یک فهرست نمونه برای PHP و TypeScript.** چیزهایی که پنل‌ها هم مثل سرور حساب می‌کنند یک بار در `tests/Fixtures` نوشته شده و در هر
+طرف تستی آن را می‌خواند؛ پس تغییر یک طرف تا هماهنگ شدن طرف دیگر ناموفق است:
+
+| فیکسچر | چه چیزی را نگه می‌دارد |
+|---|---|
+| `prices.json` | قیمت چطور نشان داده می‌شود، و قیمت تایپ‌شده چطور خوانده می‌شود («نمایش قیمت») |
+| `number-lists.json` | فهرست عددهای تایپ‌شده |
+| `amounts.json` | حساب و کتاب مبلغ‌ها |
+| `labels.json` | متن هر وضعیت و نوعی که پنل‌ها نشان می‌دهند؛ `Unit\EnumLabelsTest` خطی را که باید بنویسید چاپ می‌کند |
+| `bot-texts.json` | متن ربات و ایموجی داخل آن چطور خوانده می‌شود |
+| <code dir="ltr">custom-panel-*.json</code> | دستورهای «پنل سفارشی» |
+
+سقف، الگو یا متن خطایی که در PHP یک ثابت است، در تست‌های پنل از خود همان ثابت خوانده می‌شود (`src/test/php.ts`).
+
+**ابزار PHPStan** برنامه، اسکریپت‌ها و تست‌ها را در سطح ۶ می‌خواند، با دو افزونه خود پروژه (`phpstan/src`): یکی نوع‌هایی را برمی‌گرداند
+که در متدهای کوئری Eloquent گم می‌شوند، و دیگری، `WholeTextPatternRule`، الگویی را که به <code dir="ltr">$</code> ختم شود نمی‌پذیرد
+([قراردادهای کد](Conventions.md#خواندن-ورودی)؛ الگوهای خود تست‌ها استثنا هستند). بخش کد مرده آن روی هر چیزی که هیچ‌جا صدا زده نشود
+خطا می‌دهد، و **صدا زدن از تست به حساب نمی‌آید**؛ چند متدی که فقط تست‌ها حق دارند صدا بزنند، با دلیل، در `phpstan.neon` فهرست شده‌اند.
+
+## آنچه هیچ تستی اینجا نشان نمی‌دهد
+
+- **پنل، درگاه یا تلگرام واقعی.** فیک‌ها از روی مستندات نوشته شده‌اند. تغییر در کانکتور یا درگاه را پیش از آنکه کسی به آن تکیه کند با
+  نمونه واقعی امتحان کنید، و در Pull request بنویسید امتحان شده یا نه.
+- **دیتابیس MySQL و MariaDB.** مجموعه روی SQLite اجرا می‌شود، که قفل ردیف و بن‌بست ندارد و در نوع ستون‌ها آسان‌گیرتر است. اینکه دو
+  پروسه واقعا با یک ردیف چه می‌کنند، و ارتقا روی دیتابیسی پر، را باید روی دیتابیس دورریختنی خودتان امتحان کنید (نه دیتابیس یک
+  فروشگاه). فقط منبع دیتابیس انتقال تستی برای این کار دارد، که وقتی `AMOBOT_TEST_MYSQL` یک دیتابیس را نام ببرد اجرا می‌شود.
+- **ظاهر صفحه‌ها.** هیچ تستی صفحه‌ای را نمی‌کشد: خودتان نگاهش کنید.
+- **چند چیز در ویندوز** — مجوز فایل‌ها، لینک‌ها، PHP وب‌سرور — آنجا skip می‌شوند؛ CI روی لینوکس است. تعداد skipشده‌ها را ببینید: تستی
+  که اجرا نشده چیزی را ثابت نمی‌کند.
 
 ## پنل‌ها
 
-دستور `pnpm test` مجموعه تست Vitest پنل‌ها را اجرا می‌کند (happy-dom). این تست‌ها منطق خالص `src/lib` را پوشش
-می‌دهند — تابع‌ها و hookهای آن: کلاینت API، خطاها، قالب‌بندی و تاریخ شمسی، جستجوی تنظیمات، hookهای فهرست و فرم —، و
-هر تست کنار چیزی که تست می‌کند، با نام فایل <code dir="ltr">*.test.ts[x]</code>، قرار دارد. هیچ تستی برای رندر کامپوننت
-یا صفحه نگه داشته نمی‌شود: یک صفحه — چه از پنل‌ها و چه از مینی‌اپ — با نگاه کردن به خود صفحه بررسی می‌شود
-(`pnpm dev`؛ مینی‌اپ در [«پیش‌نمایش»](Mini-App.md#پیش‌نمایش) پنل).
+دستور `pnpm test` تست‌های Vitest پنل‌ها را اجرا می‌کند (happy-dom). این تست‌ها منطق خالص `src/lib` را پوشش می‌دهند، یعنی تابع‌ها و
+hookهایش: کلاینت API، خطاها، قالب‌بندی و تاریخ شمسی، جستجوی تنظیمات، و hookهای فهرست و فرم. هر تست کنار همان چیزی است که می‌سنجد،
+با نام <code dir="ltr">*.test.ts[x]</code>. تستی برای رندر کامپوننت یا صفحه نداریم: صفحه‌های پنل و مینی‌اپ را با نگاه کردن بررسی
+می‌کنیم (`pnpm dev`؛ مینی‌اپ در [«پیش‌نمایش»](Mini-App.md#پیش‌نمایش) پنل).
 
-هر تست به جای `fetch` یک سرور فیک می‌گیرد (`src/test/server`: <code dir="ltr">server().on(method, path, answer)</code>، <code dir="ltr">hold()</code>، <code dir="ltr">sent()</code>)؛
-درخواستی که هیچ مسیری به آن پاسخ ندهد تست را رد می‌کند، و همین‌طور درخواستی که توصیف API آن را نپذیرد
-(`src/test/contract`، که تست خودش را دارد). ماژول `src/test/render` تابع <code dir="ltr">providers()</code> را دارد —
-query client و routerی که یک hook روی آن‌ها کار می‌کند — و <code dir="ltr">until()</code> را؛ `src/test/rows` یک ردیف
-کامل API می‌سازد، و زمان فیک است: هیچ چیز واقعا صبر نمی‌کند. صفحه [ساختار داخلی: پنل‌ها](Internals-Panels.md) جزئیات
-بیشتری دارد.
-
-## مستندات
-
-دستور `php scripts/docs.php --check` تا وقتی یک صفحه تولیدشده کهنه باشد، یا پیوندی میان صفحه‌ها به جایی نرسد، رد
-می‌شود ([مشارکت](Contributing.md#مستندات)).
+هر تست به جای `fetch` یک سرور فیک دارد (`src/test/server`: <code dir="ltr">server().on(method, path, answer)</code>،
+<code dir="ltr">hold()</code>، <code dir="ltr">sent()</code>). درخواستی که هیچ مسیری جوابش را ندهد تست را ناموفق می‌کند، و درخواستی
+هم که قرارداد API آن را نپذیرد، حتی به خاطر یک پارامتر query که نامش در آن نیست (`src/test/contract`). ماژول `src/test/render` تابع
+<code dir="ltr">providers()</code> را دارد (query client و routerی که hook رویشان کار می‌کند) و <code dir="ltr">until()</code> را؛
+ماژول `src/test/rows` یک ردیف کامل API می‌سازد؛ و زمان هم فیک است، پس هیچ چیز واقعا صبر نمی‌کند. جزئیات بیشتر در
+[ساختار داخلی: پنل‌ها](Internals-Panels.md) است.
 
 ## اجرا در CI
 
 هر push به `main` و هر Pull request به آن روی GitHub Actions اجرا می‌شود (<code dir="ltr">.github/workflows/ci.yml</code>):
-دستور `composer check` و بررسی مستندات روی PHP 8.3، 8.4 و 8.5 (همه نسخه‌هایی که یک فروشگاه ممکن است اجرا کند، هر کدام
-با کل مجموعه تست)، و `pnpm check` پنل‌ها و یک بیلد production. تست‌های به‌روزرسانی افزونه‌های `sodium` و `zip` را لازم
-دارند، و تست‌های کلیدهای Hiddify Manager (کلیدهای WireGuard و SSH لینک تازه) افزونه `sodium` را، که CI دارد؛ روی سیستم خودتان، `php -d extension=sodium -d extension=zip vendor/bin/phpunit` آن‌ها را اجرا می‌کند.
+`composer check` و بررسی مستندات روی PHP 8.3، 8.4 و 8.5، یعنی همه نسخه‌هایی که فروشگاه ممکن است داشته باشد و هر کدام با کل مجموعه؛
+و `pnpm check` پنل‌ها با یک بیلد production. اجرای یک push به `main` که همه این‌ها را بگذراند، در همان اجرا ادامه می‌دهد و
+اگر آن commit یک نسخه باشد منتشرش می‌کند ([انتشار نسخه](Releasing.md#انتشار))؛ اجرای یک Pull request با همین بررسی‌ها تمام
+می‌شود.
 
 </div>

@@ -9,13 +9,15 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { UserLabel, userPage } from '@/components/user-identity'
 import type { RecentOrder } from '@/lib/api-types'
+import { isolate } from '@/lib/direction'
 import { formatMoney, timeAgo } from '@/lib/format'
 import { ORDER_STATUS, ORDER_TYPE } from '@/lib/statuses'
 
 /** What an order was on: its plan — a service's extra traffic, time or devices said before its service's plan —, else what it was for. */
 function onWhat(order: RecentOrder): string {
   if (order.plan === null) return ORDER_TYPE[order.type]
-  return order.type.startsWith('extra_') ? `${ORDER_TYPE[order.type]} · ${order.plan}` : order.plan
+  const plan = isolate(order.plan)
+  return order.type.startsWith('extra_') ? `${ORDER_TYPE[order.type]} · ${plan}` : plan
 }
 
 /** The latest orders on the overview, linked to the orders screen and their customers; «—» when they could not be read. */
@@ -42,7 +44,7 @@ export function RecentOrders({ orders, loading }: { orders: RecentOrder[] | unde
             <Dash />
           </div>
         ) : orders.length === 0 ? (
-          <EmptyState compact icon={ShoppingCart} title="هنوز سفارشی ثبت نشده است" description="اولین سفارش، از ربات یا وب‌سایت، این‌جا نمایش داده می‌شود." />
+          <EmptyState compact icon={ShoppingCart} title="هنوز سفارشی ثبت نشده است" description="اولین سفارش، از ربات یا وب‌سایت، اینجا نمایش داده می‌شود." />
         ) : (
           <Table>
             <TableHeader>

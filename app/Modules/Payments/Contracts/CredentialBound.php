@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Payments\Contracts;
 
 /**
- * An online gateway that knows a payment only under the credential it was opened with (Zibal: its merchant code;
- * BitPay.ir: its API key) — asked under another, it answers it knows no such payment, which is no word that it was not
+ * An online gateway that knows a payment only under the credential it was opened with (Zibal, Zarinpal: its merchant
+ * code; BitPay.ir: its API key) — asked under another, it answers it knows no such payment, which is no word that it was not
  * paid. Its open() keeps a keyed fingerprint of that credential on the payment (PRINT, Drivers\GatewayHttp::
  * fingerprint()), and a payment whose fingerprint is not the method's now is never asked with the method's credential
  * (its check()), never shown again by a checkout (GatewayRegistry::offersAgain()) and, given up on, held for support

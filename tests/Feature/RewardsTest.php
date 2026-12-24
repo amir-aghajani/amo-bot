@@ -16,10 +16,16 @@ use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Services\Eligibility;
 use App\Modules\Rewards\Services\Rewards;
+use App\Modules\Subscriptions\DTO\GiftFor;
+use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
+use App\Modules\Subscriptions\Services\KeptGifts;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Support\LocalTime;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceCurrency;
+use App\Support\Prices\PriceStyle;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
@@ -52,6 +58,16 @@ final class RewardsTest extends DatabaseTestCase
         self::assertSame('جایزه گردونه شانس', WalletTransaction::query()->where('user_id', $this->ali->id)->sole()->description);
     }
 
+    public function testAWalletPrizeIsWordedInTheStyleItIsGivenAndInFullTomanWithoutOne(): void
+    {
+        $prize = Reward::wallet('25000');
+
+        self::assertSame('۲۵ هزار تومان شارژ کیف پول', $prize->words(new PriceStyle(PriceCurrency::Toman, 3, 'هزار تومان')));
+        self::assertSame('۲۵۰٬۰۰۰ ریال شارژ کیف پول', $prize->words(new PriceStyle(PriceCurrency::Rial, 0, 'ریال')));
+        self::assertSame('۲۵٬۰۰۰ تومان شارژ کیف پول', CustomerPriceStyle::run(new PriceStyle(PriceCurrency::Toman, 3, 'ت'), static fn(): string => $prize->words()), 'what is kept or shown to admins: never the customer style of the work');
+        self::assertSame('۷ روز زمان', Reward::days(7)->words(new PriceStyle(PriceCurrency::Toman, 3, 'ت')), 'no amount of money, nothing to style');
+    }
+
     public function testTrafficAndDaysGoToTheNewestRunningServiceThatTakesThem(): void
     {
         $plan = $this->plan([], $this->server);
@@ -60,11 +76,13 @@ final class RewardsTest extends DatabaseTestCase
         FakeProvider::mirror($older);
         FakeProvider::mirror($newer);
 
-        $given = $this->rewards()->give($this->ali, Reward::traffic(5), 'جایزه');
+        $given = $this->rewards()->give($this->ali, Reward::traffic(5), 'جایزه', for: $this->owed($this->ali, Reward::traffic(5)));
         self::assertSame($newer->id, $given->subscription?->id);
         self::assertSame(Traffic::bytesOfGb(35), $newer->refresh()->traffic_limit_bytes, 'on top of its 30 GB');
 
-        $given = $this->rewards()->give($this->ali, Reward::days(7), 'جایزه', $older);
+        $prize = self::prize(2);
+        $this->service(KeptGifts::class)->begin($older, $prize);
+        $given = $this->rewards()->give($this->ali, Reward::days(7), 'جایزه', $older, for: $prize);
         self::assertSame($older->id, $given->subscription?->id, 'the one named');
         self::assertSame(now()->addDays(17)->startOfMinute()->toIso8601String(), $older->refresh()->expires_at?->startOfMinute()->toIso8601String());
     }
@@ -77,7 +95,7 @@ final class RewardsTest extends DatabaseTestCase
         $older = $this->mirrored($this->subscription($this->ali, $plan, $this->server, 'ali_1', ['expires_at' => now()->addDays(5)]));
         $newer = $this->mirrored($this->subscription($this->ali, $plan, $this->server, 'ali_2', ['expires_at' => now()->addDays(15)]));
 
-        $given = $this->rewards()->give($this->ali, Reward::days(10), 'جایزه');
+        $given = $this->rewards()->give($this->ali, Reward::days(10), 'جایزه', for: $this->owed($this->ali, Reward::days(10)));
         self::assertSame($older->id, $given->subscription?->id, 'the newest would pass it: the next that takes them');
         self::assertEquals(now()->addDays(15), $older->refresh()->expires_at);
         self::assertNotSame([], $this->eligibility()->givable($this->ali, [Reward::days(5)]), 'five more still fit');
@@ -154,10 +172,39 @@ final class RewardsTest extends DatabaseTestCase
             $service = $this->subscription($reza, $this->plan([], $this->server), $this->server, 'reza_1', ['expires_at' => now()->addDays(20)]);
             FakeProvider::mirror($service);
 
-            $this->rewards()->give($reza, Reward::traffic(5), 'جایزه');
+            $this->rewards()->give($reza, Reward::traffic(5), 'جایزه', for: $this->owed($reza, Reward::traffic(5)));
 
             self::assertSame(Traffic::bytesOfGb(15), $bot->refresh()->trafficBalance());
         });
+    }
+
+    public function testAPrizeNobodyIsOwedIsNotGiven(): void
+    {
+        // What a process taken for dead finds: another settled its prize, whatever it was.
+        $this->mirrored($this->subscription($this->ali, $plan = $this->plan([], $this->server), $this->server, 'ali_1', ['expires_at' => now()->addDays(20)]));
+        foreach ([Reward::traffic(5), Reward::wallet(20_000), Reward::plan($plan)] as $reward) {
+            try {
+                $this->rewards()->give($this->ali, $reward, 'جایزه', for: self::prize(1));
+                self::fail("{$reward->kind->value} was given.");
+            } catch (ServiceBusyException) {
+                self::assertSame(['0.00', 0, []], [$this->ali->balance(), Order::query()->count(), FakeProvider::$updated]);
+            }
+        }
+    }
+
+    /** The first spin's prize, owed to the customer. */
+    private function owed(User $user, Reward $reward): GiftFor
+    {
+        $prize = self::prize(1);
+        $this->rewards()->owe($user, $reward, $prize);
+
+        return $prize;
+    }
+
+    /** What traffic or days are given as: a spin's prize. */
+    private static function prize(int $id): GiftFor
+    {
+        return new GiftFor(GiftFor::SPIN, $id, static function (): void {});
     }
 
     private function rewards(): Rewards

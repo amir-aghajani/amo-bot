@@ -10,9 +10,9 @@ use App\Modules\Subscriptions\Services\AutoRenewal;
 use Psr\Log\LoggerInterface;
 
 /**
- * «تمدید خودکار» on the clock (every INTERVAL_MINUTES by default — the owner's «زمان‌بندی کارها» —, each shop): renews the services that came within the admin's days
- * of their deadline (AutoRenewal). Each renewal asks its panel, so the run stops at its share of the scheduler's time and
- * the rest wait for the next. One renewal that breaks is logged and stops no other.
+ * «تمدید خودکار» on the clock (every INTERVAL_MINUTES by default, each shop): renews the services that came within the
+ * admin's days of their deadline (AutoRenewal). Each renewal asks its panel, so the run stops at its share of the
+ * scheduler's time and the rest wait for the next. One renewal that breaks is logged and stops no other.
  */
 final class AutoRenewTask implements Task
 {

@@ -1,8 +1,9 @@
 import { useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
-import { Bot, ExternalLink, FileDown } from 'lucide-react'
+import { Bot, ExternalLink, FileDown, ImageOff, RefreshCw, VideoOff } from 'lucide-react'
 import { TelegramHtml } from '@/apps/app/screens/support/parts/telegram-html'
 import { tap } from '@/apps/app/telegram/haptics'
 import { downloadFile, openLink } from '@/apps/app/telegram/webapp'
+import { Button } from '@/apps/app/ui/button'
 import { Sheet } from '@/apps/app/ui/sheet'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreTutorialMedia } from '@/lib/api-types'
@@ -14,7 +15,8 @@ import { cn } from '@/lib/utils'
  * show them: pictures side by side in a row that scrolls (App Store's screenshots), each tapped to see it whole in a
  * sheet; a video with the browser's own controls (its bytes read only as it plays — the server serves ranges); a GIF as
  * it is, an MP4 one playing silent on a loop; a file to save and a link to open, as rows of one list. A file only the bot
- * holds (too large for the host) is a quiet row that says to see it in the bot; an item with no address is left out.
+ * holds (too large for the host) is a quiet row that says to see it in the bot; an item with no address is left out. One
+ * that does not load says so in its place.
  */
 
 type Icon = ComponentType<{ className?: string }>
@@ -57,6 +59,21 @@ function Caption({ html, className }: { html: string | null; className?: string 
 /** A picture's name among its row: «تصویر ۲ از ۳», or «تصویر» alone (or no longer in the row). */
 const pictureName = (index: number, count: number) => (count > 1 && index >= 0 ? `تصویر ${formatNumber(index + 1)} از ${formatNumber(count)}` : 'تصویر')
 
+/** A picture — or, when it does not load, a line in its place (`lost` sizes it) that says so. */
+function Picture({ item, alt, lazy = false, className, lost }: { item: StoreTutorialMedia; alt: string; lazy?: boolean; className: string; lost: string }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) {
+    return (
+      <span className={cn('text-hint flex flex-col items-center justify-center gap-2 bg-fill px-3 text-center text-caption', lost)}>
+        <ImageOff aria-hidden className="size-5" />
+        این تصویر باز نشد
+      </span>
+    )
+  }
+
+  return <img src={item.url ?? undefined} alt={alt} loading={lazy ? 'lazy' : undefined} decoding="async" onError={() => setFailed(true)} className={className} />
+}
+
 /**
  * Pictures side by side, each tapped to see it whole in a sheet named for it — its place in the row, and the guide's
  * name on the picture itself.
@@ -81,14 +98,15 @@ function Pictures({ items, title }: { items: StoreTutorialMedia[]; title: string
             }}
             className="press rounded-control shrink-0 snap-start overflow-hidden bg-fill"
           >
-            <img src={item.url ?? undefined} alt="" loading="lazy" decoding="async" className="h-56 w-auto max-w-[17rem] min-w-24 object-cover" />
+            <Picture item={item} alt="" lazy className="h-56 w-auto max-w-[17rem] min-w-24 object-cover" lost="h-56 w-36" />
           </button>
         ))}
       </div>
       <Sheet open={open !== null} onClose={() => setOpen(null)} title={open === null ? undefined : name}>
         {open !== null && (
           <div className="flex flex-col gap-3">
-            <img src={open.url ?? undefined} alt={`${name}، ${title}`} className="rounded-card max-h-[70vh] w-full bg-fill object-contain" />
+            {/* Asked again here: one that failed in the row may load now. */}
+            <Picture item={open} alt={`${name}، ${title}`} className="rounded-card max-h-[70vh] w-full bg-fill object-contain" lost="rounded-card h-56 w-full" />
             <Caption html={open.caption} className="px-1 text-footnote leading-6" />
           </div>
         )}
@@ -97,13 +115,23 @@ function Pictures({ items, title }: { items: StoreTutorialMedia[]; title: string
   )
 }
 
-/** A video with its controls, read only as it plays; a GIF kept as an MP4 plays silent on a loop. */
+/** A video with its controls, read only as it plays; a GIF kept as an MP4 plays silent on a loop. One that fails may be tried again. */
 function Video({ item }: { item: StoreTutorialMedia }) {
+  const [failed, setFailed] = useState(false)
   const gif = item.kind === 'animation'
+  const lost = () => setFailed(true)
 
   return (
     <figure className="flex flex-col gap-2">
-      {gif ? (
+      {failed ? (
+        <div className="rounded-control flex flex-col items-center gap-3 bg-fill px-4 py-8 text-center" role="alert">
+          <VideoOff aria-hidden className="text-hint size-6" />
+          <p className="text-hint text-footnote">{gif ? 'این GIF باز نشد' : 'این ویدیو باز نشد'}</p>
+          <Button variant="secondary" size="sm" icon={<RefreshCw />} onClick={() => setFailed(false)}>
+            تلاش دوباره
+          </Button>
+        </div>
+      ) : gif ? (
         // React sets `muted` as a property alone: the attribute too, which a phone's browser needs to play it by itself.
         <video
           ref={(video) => video?.setAttribute('muted', '')}
@@ -113,10 +141,11 @@ function Video({ item }: { item: StoreTutorialMedia }) {
           muted
           playsInline
           preload="metadata"
+          onError={lost}
           className="rounded-control max-h-[70vh] w-full bg-black"
         />
       ) : (
-        <video src={item.url ?? undefined} controls playsInline preload="metadata" className="rounded-control max-h-[70vh] w-full bg-black" />
+        <video src={item.url ?? undefined} controls playsInline preload="metadata" onError={lost} className="rounded-control max-h-[70vh] w-full bg-black" />
       )}
       {item.caption !== null && item.caption.trim() !== '' && (
         <figcaption>

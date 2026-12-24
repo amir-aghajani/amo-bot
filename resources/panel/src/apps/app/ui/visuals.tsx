@@ -1,5 +1,8 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
-import { formatAmount, formatCountdown, formatNumber, MONEY_UNIT } from '@/lib/format'
+import { NO_PRICE, priceNumber } from '@/apps/app/lib/prices'
+import { useShownPriceStyle } from '@/apps/app/lib/session'
+import { formatCountdown, formatNumber } from '@/lib/format'
+import { CANONICAL_PRICE_STYLE, latinPriceUnit, priceUnit } from '@/lib/prices'
 import { cn } from '@/lib/utils'
 
 /*
@@ -124,11 +127,13 @@ export function RingValue({ value, unit, size = 'md' }: { value: ReactNode; unit
   )
 }
 
-/** A bar filled to `value` (0 to 1). */
-export function Bar({ value, tone = 'accent', className }: { value: number; tone?: Tone; className?: string }) {
+/** A bar filled to `value` (0 to 1; past either end, to it); `label` says to a screen reader what fills it. */
+export function Bar({ label, value, tone = 'accent' }: { label: string; value: number; tone?: Tone }) {
+  const percent = Math.min(100, Math.max(0, value * 100))
+
   return (
-    <div className={cn('bg-fill-strong h-1.5 overflow-hidden rounded-full', className)} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(value * 100)}>
-      <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${Math.min(100, Math.max(0, value * 100))}%`, background: TONES[tone] }} />
+    <div className="bg-fill-strong h-1.5 overflow-hidden rounded-full" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
+      <div className="h-full rounded-full transition-[width] duration-700" style={{ width: `${percent}%`, background: TONES[tone] }} />
     </div>
   )
 }
@@ -150,15 +155,25 @@ export function Badge({ tone = 'accent', children, className }: { tone?: Tone; c
   )
 }
 
-/** A price in Toman — and, when a discount made it less, what it was before, struck through. */
-export function Price({ amount, before, className }: { amount: string; before?: string | null; className?: string }) {
+/**
+ * A price as the shop shows it (`price_display`) — `exact`, in full Toman: a sum paid to the digit — and, when a discount
+ * made it less, what it was before, struck through. A Latin unit reads after its number left to right, as formatPrice
+ * sets one.
+ */
+export function Price({ amount, before, exact = false, className }: { amount: string; before?: string | null; exact?: boolean; className?: string }) {
+  const shopStyle = useShownPriceStyle()
+  const style = exact ? CANONICAL_PRICE_STYLE : shopStyle
+  const figure = priceNumber(amount, style)
+  // «—» for a value that is not an amount: no unit after it.
+  const unit = figure === NO_PRICE ? '' : priceUnit(style)
+  const free = figure !== NO_PRICE && Number(amount) === 0
   const discounted = before !== undefined && before !== null && Number(before) > Number(amount)
 
   return (
-    <span className={cn('inline-flex flex-wrap items-baseline gap-x-1.5', className)}>
-      {discounted && <s className="text-hint text-footnote decoration-danger/60">{formatAmount(before)}</s>}
-      <span className="font-bold">{Number(amount) === 0 ? 'رایگان' : formatAmount(amount)}</span>
-      {Number(amount) !== 0 && <span className="text-hint text-footnote">{MONEY_UNIT}</span>}
+    <span className={cn('inline-flex flex-wrap items-baseline gap-x-1.5', latinPriceUnit(style) && 'ltr', className)}>
+      {discounted && <s className="text-hint text-footnote decoration-danger/60">{priceNumber(before, style)}</s>}
+      <span className="font-bold">{free ? 'رایگان' : figure}</span>
+      {!free && unit !== '' && <span className="text-hint text-footnote">{unit}</span>}
     </span>
   )
 }

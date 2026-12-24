@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Scheduling\Budget;
 use App\Modules\Agency\Models\AgencyRequest;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Agency\Services\AgencyStanding;
@@ -26,6 +27,7 @@ use App\Modules\Providers\Models\Server;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
 use App\Modules\Rewards\Services\Rewards;
+use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalRefusal;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
@@ -54,9 +56,9 @@ use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\JalaliMonth;
-use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Persian;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
@@ -82,7 +84,6 @@ final class AgencySellingTest extends BotTestCase
     {
         parent::setUp();
 
-        LocalTime::use('Asia/Tehran');
         Carbon::setTestNow('2026-09-25 12:00:00');
         $this->fakePanel();
         $this->withoutQr();
@@ -95,13 +96,6 @@ final class AgencySellingTest extends BotTestCase
 
             return $this->plan(['name' => 'پلن نماینده', 'traffic_gb' => 10, 'price' => '50000'], $this->server);
         });
-    }
-
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
     }
 
     public function testAnEndIsWarnedOfOnceThenStopsTheSellingNeverTheBot(): void
@@ -676,6 +670,56 @@ final class AgencySellingTest extends BotTestCase
             self::text(BotText::AgencyExpiryLine, ['date' => Persian::date($end, withTime: true)]) . "\n" . self::text(BotText::AgencySellingLine, ['reason' => SellingSuspension::Manual->words()]),
             $this->said()[0],
         );
+    }
+
+    public function testARunCutShortIsGoneOnFromByTheNextSoTheLaterShopsHaveTheirTurn(): void
+    {
+        $first = $this->bot;
+        $second = $this->agent()->ownBot ?? self::fail('no shop');
+        $ended = Carbon::now()->subHour();
+        foreach ([$first, $second] as $bot) {
+            $this->sellingTerms($bot, $ended);
+        }
+        // Each shop's own judging takes a run's whole time: real time, as the budget is — a second, in which any machine
+        // comes to the first shop.
+        $run = function () use ($first, $second): array {
+            foreach ([$first, $second] as $bot) {
+                Bot::query()->whereKey($bot->id)->update(['selling_suspended_at' => null, 'suspension_reason' => null]);
+            }
+            $budget = $this->service(Budget::class);
+            $budget->turn(1.0);
+            try {
+                $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use ($budget): void {
+                    if (str_starts_with($query->sql, 'update ' . self::sqlTable('bots'))) {
+                        usleep((int) ceil($budget->seconds() * 1_000_000) + 1);
+                    }
+                }, $this->judge(...));
+            } finally {
+                $budget->turn(null);
+            }
+
+            return array_map(static fn(Bot $bot): bool => $bot->refresh()->selling_suspended_at !== null, [$first, $second]);
+        };
+
+        self::assertSame([[true, false], [false, true], [true, false]], [$run(), $run(), $run()], 'one shop a run, each in its turn');
+    }
+
+    /** The shop a cut run stopped at may be gone by the next, or the last there is: every shop is still judged, and the place dropped. */
+    public function testAPlaceKeptPastEveryShopLeavesNoneOut(): void
+    {
+        $second = $this->agent()->ownBot ?? self::fail('no shop');
+        $place = $this->service(Settings::class);
+        foreach ([$second->id, $second->id + 50] as $kept) {
+            foreach ([$this->bot, $second] as $bot) {
+                Bot::query()->whereKey($bot->id)->update(['agency_expires_at' => Carbon::now()->subHour(), 'selling_suspended_at' => null, 'suspension_reason' => null]);
+            }
+            $place->set('agency.standing_judged', $kept, Bot::MAIN);
+
+            $this->judge();
+
+            self::assertSame([SellingSuspension::Expired, SellingSuspension::Expired], [$this->bot->refresh()->suspension_reason, $second->refresh()->suspension_reason]);
+            self::assertNull($place->get('agency.standing_judged', null, Bot::MAIN));
+        }
     }
 
     /** The hourly task, as the scheduler runs it. */

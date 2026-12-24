@@ -14,7 +14,7 @@ use App\Support\Password;
 final class Credentials
 {
     /** What a login name may be: 2–64 letters, digits, dots, underscores, @ or dashes. */
-    public const USERNAME_PATTERN = '/^[A-Za-z0-9._@-]{2,64}$/';
+    private const USERNAME_PATTERN = '/^[A-Za-z0-9._@-]{2,64}\z/';
 
     private function __construct(
         public readonly string $username,

@@ -16,10 +16,10 @@ final class BankCard
         return preg_replace('/\D+/', '', Persian::latinDigits($value)) ?? '';
     }
 
-    /** 16 digits that pass the Luhn check (what every Iranian bank issues). */
+    /** 16 digits that pass the Luhn check (what every Iranian bank issues) — sixteen zeros pass it too, and are no card. */
     public static function isValid(string $digits): bool
     {
-        if (preg_match('/^\d{16}$/', $digits) !== 1) {
+        if (preg_match('/^(?!0{16})\d{16}\z/', $digits) !== 1) {
             return false;
         }
 

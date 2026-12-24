@@ -7,22 +7,23 @@ namespace Tests\Unit\Providers\Hiddify;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyKeys;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyPaths;
 use App\Modules\Providers\DTO\ClientSpec;
 use App\Modules\Providers\DTO\Expiry;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\PumpStream;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -33,6 +34,8 @@ use Tests\TestCase;
  */
 final class HiddifyDriverTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const KEY = '6F1C2A3B-4D5E-4F60-8A1B-2C3D4E5F6A7B';
     private const ADDRESS = 'https://panel.example.com/Ad7Pq2Lm9Xc';
 
@@ -195,7 +198,7 @@ final class HiddifyDriverTest extends TestCase
 
             $uuid = $panel->params(1)['uuid'];
             self::assertIsString($uuid);
-            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid, "{$zone}: a random one");
+            self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $uuid, "{$zone}: a random one");
             self::assertSame($today, $panel->params(1)['start_date'], "{$zone}: the panel's date (an unknown zone: a usual install's)");
             self::assertSame('https://sub.example.com/Us3rP4th/' . $uuid . '/', $client->subscriptionUrl);
         }
@@ -209,9 +212,6 @@ final class HiddifyDriverTest extends TestCase
 
     public function testTheUserPathAStoredServersPanelToldOutlivesTheRequestUntilTheServerIsCheckedAgain(): void
     {
-        foreach (glob($this->app()->container()->get('panel.tokens') . '/*.path') ?: [] as $kept) {
-            unlink($kept); // what an earlier test of this run kept
-        }
         $server = new Server(['name' => 'HD', 'driver' => 'hiddify', 'base_url' => self::ADDRESS, 'api_token' => self::KEY]);
         $server->id = 31;
         $json = static fn(mixed $body): Response => new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body));
@@ -254,9 +254,7 @@ final class HiddifyDriverTest extends TestCase
         Carbon::setTestNow(new Carbon('2026-12-03 10:00:00', 'UTC'));
         $tokens = $this->app()->container()->get('panel.tokens');
         $clear = static function () use ($tokens): void {
-            foreach (glob($tokens . '/*.path') ?: [] as $kept) {
-                unlink($kept);
-            }
+            array_map(Files::delete(...), Files::in($tokens, '.path'));
         };
         $server = new Server(['name' => 'HD', 'driver' => 'hiddify', 'base_url' => self::ADDRESS, 'api_token' => self::KEY]);
         $server->id = 32;
@@ -264,9 +262,8 @@ final class HiddifyDriverTest extends TestCase
         $json = static fn(mixed $body): Response => new Response(200, ['Content-Type' => 'application/json'], (string) json_encode($body));
         $version = static fn(): Response => $json(['version' => '14.2.0']);
         $users = static fn(): Response => $json(['users' => [], 'link_domains' => [['domain' => 'panel.example.com', 'kind' => 'current', 'base' => 'https://panel.example.com/Us3rP4th/']]]);
-        $timeout = static fn(): ConnectException => new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x'));
 
-        foreach (['a timeout' => $timeout(), 'a proxy that gave up' => new Response(504, ['Content-Type' => 'text/html'], '<html><body><h1>504 Gateway Time-out</h1></body></html>')] as $case => $late) {
+        foreach (['a timeout' => PanelFailures::curl(PanelFailures::TIMEOUT), 'a proxy that gave up' => new Response(504, ['Content-Type' => 'text/html'], '<html><body><h1>504 Gateway Time-out</h1></body></html>')] as $case => $late) {
             $clear();
             $panel = new FakePanel();
             $panel->raw($version());
@@ -287,7 +284,7 @@ final class HiddifyDriverTest extends TestCase
         $clear();
         $panel = new FakePanel();
         $panel->raw($version());
-        $panel->refuse($timeout());
+        $panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         self::failure(static fn() => $connect($panel)->servesSubscriptions());
         $panel = new FakePanel();
         $panel->raw($json(['uuid' => strtolower(self::KEY), 'mode' => 'admin']), $version(), $users());
@@ -299,7 +296,7 @@ final class HiddifyDriverTest extends TestCase
         $clear();
         $panel = new FakePanel();
         $panel->raw($version());
-        $panel->refuse(new ConnectException('cURL error 7: Failed to connect to panel.example.com port 443: Connection refused', new Request('GET', 'x')));
+        $panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to panel.example.com port 443: Connection refused'));
         self::failure(static fn() => $connect($panel)->servesSubscriptions());
         $panel = new FakePanel();
         $panel->raw($version(), $users());
@@ -313,9 +310,6 @@ final class HiddifyDriverTest extends TestCase
     public function testALateAnswerPastThePathsDayServesThePathToldBefore(): void
     {
         Carbon::setTestNow(new Carbon('2026-12-03 10:00:00', 'UTC'));
-        foreach (glob($this->app()->container()->get('panel.tokens') . '/*.path') ?: [] as $kept) {
-            unlink($kept);
-        }
         $server = new Server(['name' => 'HD', 'driver' => 'hiddify', 'base_url' => self::ADDRESS, 'api_token' => self::KEY]);
         $server->id = 33;
         $connect = fn(FakePanel $panel) => $this->driver()->connect($server, new PanelHttp($panel->client(), new NullLogger()));
@@ -329,7 +323,7 @@ final class HiddifyDriverTest extends TestCase
         Carbon::setTestNow(Carbon::now()->addSeconds(HiddifyPaths::KEEP_SECONDS + 60));
         $panel = new FakePanel();
         $panel->raw($json(['version' => '14.2.0']));
-        $panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         self::assertTrue($connect($panel)->servesSubscriptions(), 'the request that met the late answer');
         self::assertCount(2, $panel->calls());
 
@@ -368,18 +362,6 @@ final class HiddifyDriverTest extends TestCase
 
             return (string) json_encode(['uuid' => $sent['uuid'] ?? null] + $fields);
         }));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 
     /**

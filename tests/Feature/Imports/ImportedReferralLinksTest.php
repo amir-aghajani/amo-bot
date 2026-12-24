@@ -47,6 +47,16 @@ final class ImportedReferralLinksTest extends BotTestCase
         self::assertSame([self::text(BotText::ReferralJoined)], $this->telegram()->sentTo(self::BROUGHT), 'told as through their own code');
     }
 
+    public function testWhileTheReferralProgramIsOffTheOldBotsLinkBringsNobody(): void
+    {
+        $this->referralProgram(enabled: false);
+
+        $this->send($this->message('/start ' . self::BROUGHT, [], self::NEWCOMER));
+
+        self::assertNull(User::query()->where('telegram_id', self::NEWCOMER)->firstOrFail()->referred_by, 'a customer all the same, of nobody');
+        self::assertSame([], $this->telegram()->sentTo(self::BROUGHT));
+    }
+
     public function testOnlyACustomerAnImportBroughtIsOneSuchALinkNames(): void
     {
         $own = $this->customer(['telegram_id' => 5_099_999_999]);

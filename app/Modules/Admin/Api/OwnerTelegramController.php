@@ -75,7 +75,7 @@ final class OwnerTelegramController extends ApiController
     public function unlink(Request $request, Response $response, array $args): Response
     {
         self::theOwner($request);
-        $this->links->unlink((int) $args['telegram_id']);
+        $this->links->unlink(Input::telegramIdOf($args['telegram_id']) ?? 0);
 
         return $this->json($response, $this->present());
     }

@@ -9,7 +9,6 @@ use App\Core\Http\HttpKernel;
 use App\Core\Http\RequestId;
 use DI\Container;
 use Illuminate\Database\QueryException;
-use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Slim\App;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -64,8 +63,24 @@ final class ErrorDetailsTest extends HttpTestCase
         }
         $this->assertNothingOfTheServer(implode("\n", $debug['trace']) . $debug['detail'], 'the trace');
 
+        foreach (['::1', '::ffff:127.0.0.1', '127.8.8.8'] as $loopback) {
+            self::assertArrayHasKey('debug', $this->decode($slim->handle($this->request('GET', '/api/admin/changes', null, ['REMOTE_ADDR' => $loopback]))), "{$loopback} is this machine too");
+        }
+
+        // Every header a proxy, a tunnel or a CDN adds: one of them says the request came from elsewhere, whatever it holds.
+        $forwarded = [];
+        foreach (['X-Forwarded-Proto', 'X-Forwarded-Host', 'X-Forwarded-Server', 'x-forwarded-for', 'Client-IP', 'True-Client-IP', 'CF-Ray', 'Fastly-Client-IP', 'X-Client-IP', 'X-Cluster-Client-IP', 'X-Original-Forwarded-For'] as $header) {
+            $forwarded["a proxy that adds {$header}"] = [self::LOCAL, [$header => '127.0.0.1']];
+        }
         foreach ([
+            ...$forwarded,
             'another machine' => [['REMOTE_ADDR' => '203.0.113.5'], []],
+            'another machine, its IPv4 address written as IPv6' => [['REMOTE_ADDR' => '::ffff:203.0.113.5'], []],
+            'a machine of the network' => [['REMOTE_ADDR' => '192.168.1.7'], []],
+            'another machine naming this one in its Host' => [['REMOTE_ADDR' => '203.0.113.5'], ['Host' => '127.0.0.1']],
+            'an address that only looks local' => [['REMOTE_ADDR' => '127.0.0.1.evil.example'], []],
+            'an IPv6 address that ends as this machine\'s' => [['REMOTE_ADDR' => '2001:db8::1'], []],
+            'nobody said' => [[], []],
             'a proxy on this machine' => [self::LOCAL, ['X-Forwarded-For' => '203.0.113.5']],
             'a standard proxy' => [self::LOCAL, ['Forwarded' => 'for=203.0.113.5;proto=https']],
             'nginx' => [self::LOCAL, ['X-Real-IP' => '203.0.113.5']],
@@ -160,11 +175,5 @@ final class ErrorDetailsTest extends HttpTestCase
         self::assertStringNotContainsString($folder, $said, "{$what}: not the app's folder");
         self::assertStringNotContainsString(str_replace('\\', '/', $folder), $said, $what);
         self::assertStringNotContainsString(str_replace('\\', '\\\\', $folder), $said, $what);
-    }
-
-    /** @return array<string, mixed> */
-    protected function decode(ResponseInterface $response): array
-    {
-        return parent::decode($response);
     }
 }

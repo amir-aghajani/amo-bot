@@ -8,9 +8,9 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Security\Encrypter;
 use App\Modules\Providers\Drivers\Guard\GuardDriver;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelTokens;
 use Tests\TestCase;
 
 /**
@@ -153,7 +153,7 @@ final class GuardDriverTest extends TestCase
     /** The connector with a token store that keeps nothing: its card and form ask no panel. */
     private static function driver(): GuardDriver
     {
-        return new GuardDriver(new MarzbanTokens(new Encrypter(''), ''));
+        return new GuardDriver(new PanelTokens(new Encrypter(''), ''));
     }
 
     /**

@@ -15,6 +15,7 @@ use Illuminate\Database\ConnectionInterface;
  * A panel that had answered and stops — or answers again — is reported to the main bot's report group (a server's first
  * contact is not). Each change is a compare-and-swap on the row, so two processes noticing it report it once, written in
  * one transaction with its report: a report the database refuses takes the change back, to be noticed again next time.
+ * None of it is a save of the server: its `updated_at` stays, or the owner's form open on it would be refused (OpenedRow).
  */
 final class ServerHealth
 {
@@ -50,10 +51,10 @@ final class ServerHealth
     {
         $now = now();
         $this->db->transaction(function () use ($server, $now): void {
-            if (Server::query()->whereKey($server->id)->whereNotNull('last_error')->update(['last_error' => null, 'last_checked_at' => $now]) === 1) {
+            if (Server::query()->whereKey($server->id)->whereNotNull('last_error')->toBase()->update(['last_error' => null, 'last_checked_at' => $now]) === 1) {
                 $this->reports->serverUp($server);
             } else {
-                Server::query()->whereKey($server->id)->update(['last_checked_at' => $now]);
+                Server::query()->whereKey($server->id)->toBase()->update(['last_checked_at' => $now]);
             }
         });
         $server->forceFill(['last_error' => null, 'last_checked_at' => $now])->syncOriginalAttributes(['last_error', 'last_checked_at']);
@@ -64,10 +65,10 @@ final class ServerHealth
         $now = now();
         $this->db->transaction(function () use ($server, $error, $now): void {
             // Down after it had answered — not the first contact, which has nothing to compare with.
-            if (Server::query()->whereKey($server->id)->whereNull('last_error')->whereNotNull('last_checked_at')->update(['last_error' => $error, 'last_checked_at' => $now]) === 1) {
+            if (Server::query()->whereKey($server->id)->whereNull('last_error')->whereNotNull('last_checked_at')->toBase()->update(['last_error' => $error, 'last_checked_at' => $now]) === 1) {
                 $this->reports->serverDown($server, $error);
             } else {
-                Server::query()->whereKey($server->id)->update(['last_error' => $error, 'last_checked_at' => $now]);
+                Server::query()->whereKey($server->id)->toBase()->update(['last_error' => $error, 'last_checked_at' => $now]);
             }
         });
         $server->forceFill(['last_error' => $error, 'last_checked_at' => $now])->syncOriginalAttributes(['last_error', 'last_checked_at']);

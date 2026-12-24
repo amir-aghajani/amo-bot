@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Catalog\Enums\PlanBilling;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Services\PlanService;
 use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Rewards\Enums\GiftKind;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Update\ReceivedUpdates;
 use App\Modules\Users\Enums\UserRole;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\GiftRows;
 
 /**
  * «📦 پلن‌ها» in the bot's management (Telegram\Admin\Sections\Catalog): the list by category, a plan's page and what its
@@ -23,6 +29,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class CatalogPlansTest extends BotTestCase
 {
+    use GiftRows;
+
     private const STAFF = 7100;
 
     protected function setUp(): void
@@ -116,7 +124,7 @@ final class CatalogPlansTest extends BotTestCase
         $this->tapAs(Nav::to('pls', 'pick', $server->id));
         $this->tapAs(Nav::to('pls', 'all', $server->id));
         self::assertStringContainsString('کل سرور', $this->said()[0]);
-        $this->tapAs(Nav::to('ple', 'next'));
+        $this->tapAs(Nav::to('ple', 'next', 'servers'));
 
         self::assertStringContainsString('توضیحات', $this->said()[0]);
         $this->tapAs(Nav::to('ple', 'skip', 'description'));
@@ -134,6 +142,52 @@ final class CatalogPlansTest extends BotTestCase
         self::assertSame([$server->id], $plan->servers()->pluck('server_id')->all());
         self::assertStringContainsString('پلن اضافه شد', (string) $this->popup());
         self::assertStringContainsString('یک‌ماهه ۳۰ گیگ', $this->said()[0], 'the plan\'s page');
+
+        $this->tapAs(Nav::to('ple', 'save'));
+        self::assertSame(1, Plan::query()->count(), 'a double tap on the save makes one plan');
+    }
+
+    public function testATypedNameOrPriceThatIsNoneIsNeverSaved(): void
+    {
+        $this->owner();
+        $plan = $this->plan(['name' => 'یک‌ماهه'], $this->sellingServer());
+
+        $this->tapAs(Nav::to('ple', 'edit', $plan->id));
+        $this->tapAs(Nav::to('ple', 'f', 'price'));
+        foreach (['-5000', '5e3', '۵٬۵', '5000.5', '5000 6000', '5000 ریال', str_repeat('9', 5000)] as $typed) {
+            $this->sayAs($typed);
+            self::assertStringStartsWith('<b>⚠️ مبلغ را به تومان', $this->said()[0], mb_substr($typed, 0, 10) . ': asked again');
+        }
+
+        // A name that shows nothing would be a button with no words.
+        $this->tapAs(Nav::to('ple', 'f', 'name'));
+        $this->sayAs("\u{200B}\u{200C}");
+        $this->tapAs(Nav::to('ple', 'save'));
+        self::assertStringContainsString('نام پلن را وارد کنید.', implode("\n", [(string) $this->popup(), ...$this->said()]));
+        self::assertSame(['یک‌ماهه', '120000.00'], [$plan->refresh()->name, $plan->price], 'as it was');
+    }
+
+    /** A button tapped twice: the first tap went on to the next question, and the second passes none over. */
+    public function testASecondTapInTheWizardPassesNoQuestionOver(): void
+    {
+        $this->owner();
+
+        $this->tapAs(Nav::to('ple', 'new'));
+        $this->sayAs('یک‌ماهه');
+        $this->sayAs('120000');
+        $this->tapAs(Nav::to('ple', 'v', 'traffic_gb', '30'));
+        $this->tapAs(Nav::to('ple', 'v', 'traffic_gb', '30'));
+        self::assertStringContainsString('مدت اعتبار', $this->said()[0], 'the term still asked, never left at 30 days unseen');
+        $this->sayAs('۱٬۵ ساعت');
+        self::assertStringContainsString('مدت را به روز بنویسید', implode("\n", $this->said()), '«۱٬۵» is no 15 hours');
+        $this->sayAs('۷');
+        $this->tapAs(Nav::to('ple', 'v', 'ip_limit', '2'));
+        $this->tapAs(Nav::to('ple', 'next', 'servers'));
+        $this->tapAs(Nav::to('ple', 'next', 'servers'));
+        self::assertStringContainsString('توضیحات', $this->said()[0]);
+        $this->tapAs(Nav::to('ple', 'skip', 'description'));
+        $this->tapAs(Nav::to('ple', 'skip', 'description'));
+        self::assertStringContainsString('قیمت خرید اول', $this->said()[0]);
     }
 
     public function testAServersManyInboundsArePickedByPages(): void
@@ -329,7 +383,7 @@ final class CatalogPlansTest extends BotTestCase
         $this->plan(['name' => 'Atom'], $server);
 
         $this->tapAs(Nav::to('pl'));
-        self::assertContains("🟢 \u{200F}\u{200E}Atom\u{200E}\u{200F} · ۱۲۰٬۰۰۰ تومان", $this->buttonLabels(0), 'the row stays right to left, the name in its own order');
+        self::assertContains("🟢 \u{200F}\u{2068}Atom\u{2069} · ۱۲۰٬۰۰۰ تومان", $this->buttonLabels(0), 'the row stays right to left, the name in its own order');
     }
 
     public function testARefusedSaveKeepsTheDraftOnTheTabToFix(): void
@@ -351,6 +405,39 @@ final class CatalogPlansTest extends BotTestCase
         $this->tapAs(Nav::to('ple', 'f', 'price'));
         $this->sayAs('رایگان نیست');
         self::assertStringContainsString('مبلغ را به تومان', $this->said()[0], 'a typed answer the form cannot read is asked again');
+    }
+
+    public function testWhereAPlanIsSoldIsTwoSwitchesOneOfThemOnAndTheListSaysIt(): void
+    {
+        $this->owner();
+        $server = $this->sellingServer();
+        $plan = $this->plan(['name' => 'قدیمی'], $server);
+
+        $this->tapAs(Nav::to('ple', 'edit', $plan->id));
+        self::assertStringContainsString('در خرید: <b>' . Words::ON . '</b>', $this->said()[0]);
+        self::assertStringContainsString('در تمدید: <b>' . Words::ON . '</b>', $this->said()[0]);
+        self::assertContains(Nav::to('ple', 'sw', 'for_purchase', 0), $this->callbacks(0), 'each switch carries what it sets');
+        self::assertContains(Nav::to('ple', 'sw', 'for_renewal', 0), $this->callbacks(0));
+
+        $this->tapAs(Nav::to('ple', 'sw', 'for_purchase', 0));
+        $this->tapAs(Nav::to('ple', 'sw', 'for_purchase', 0));
+        self::assertStringContainsString('در خرید: <b>' . Words::OFF . '</b>', $this->said()[0], 'a second tap sets it the same');
+        self::assertContains(Nav::to('ple', 'sw', 'for_purchase', 1), $this->callbacks(0));
+        $this->tapAs(Nav::to('ple', 'sw', 'for_renewal', 0));
+        $this->tapAs(Nav::to('ple', 'save'));
+        self::assertStringContainsString('ذخیره نشد', (string) $this->popup());
+        self::assertStringContainsString('⚠️ در خرید: ' . PlanService::SOLD_NOWHERE, $this->said()[0], 'sold nowhere: refused, the draft kept');
+        self::assertTrue($plan->refresh()->for_purchase);
+
+        $this->tapAs(Nav::to('ple', 'sw', 'for_renewal', 1));
+        self::assertStringNotContainsString('⚠️', $this->said()[0], 'either switch fixes it');
+        $this->tapAs(Nav::to('ple', 'save'));
+        $plan->refresh();
+        self::assertSame([false, true], [$plan->for_purchase, $plan->for_renewal], 'only renewed');
+        self::assertStringContainsString('فروش در: <b>فقط تمدید</b>', $this->said()[0], "the plan's page");
+
+        $this->tapAs(Nav::to('pl'));
+        self::assertContains('🟢 قدیمی · فقط تمدید · ۱۲۰٬۰۰۰ تومان', $this->buttonLabels(0), 'its row says it');
     }
 
     public function testTheSwitchACopyAPlaceAndADelete(): void
@@ -388,6 +475,11 @@ final class CatalogPlansTest extends BotTestCase
         self::assertContains(Nav::to('plv', 'gone', $second->id), $this->callbacks(0), 'asked first');
         $this->tapAs(Nav::to('plv', 'gone', $second->id));
         self::assertNull(Plan::query()->find($second->id));
+
+        // A button of before for a plan sold since: refused, its history kept; a second «yes» takes no other plan.
+        $this->tapAs(Nav::to('plv', 'gone', $sold->id));
+        $this->tapAs(Nav::to('plv', 'gone', $second->id));
+        self::assertEqualsCanonicalizing([$first->id, $sold->id, $copy->id], Plan::query()->pluck('id')->all());
     }
 
     public function testTheBulkPriceChangeIsPreviewedThenAppliedAsPreviewed(): void
@@ -521,6 +613,22 @@ final class CatalogPlansTest extends BotTestCase
         self::assertSame(['55000.00', '242000.00'], [$cheap->refresh()->price, $dear->refresh()->price], 'previewed again, made on the prices as they are');
     }
 
+    public function testAPriceRoundedDownToNothingIsPreviewedAsFreeAndNotApplied(): void
+    {
+        $this->owner();
+        $this->plan(['name' => 'کوچک', 'price' => '900.00'], $this->sellingServer());
+
+        $this->tapAs(Nav::to('plp', 'new'));
+        $this->tapAs(Nav::to('plp', 'dir', 'decrease'));
+        $this->tapAs(Nav::to('plp', 'val'));
+        $this->sayAs('۵۰');
+        $this->tapAs(Nav::to('plp', 'pv'));
+        $window = $this->said()[0];
+        self::assertStringContainsString('۹۰۰ تومان ← <b>رایگان</b>', $window);
+        self::assertStringContainsString('«گرد کردن به» را کوچک‌تر کنید', $window, 'what to change');
+        self::assertNull($this->applyOffered());
+    }
+
     public function testALongPreviewGoesByPagesTheProblemsFirst(): void
     {
         $this->owner();
@@ -573,6 +681,9 @@ final class CatalogPlansTest extends BotTestCase
         $this->sayAs("10\n50 120000");
         self::assertStringContainsString('۳۰٬۰۰۰ تومان', $this->said()[0], 'ten at the unit price');
         self::assertStringContainsString('۱۲۰٬۰۰۰ تومان', $this->said()[0], 'fifty at its own');
+        $this->tapAs(Nav::to('plx', 'f', 'traffic', 'options'));
+        $this->sayAs('۱٬۵ ۴۵۰۰۰');
+        self::assertStringContainsString('«۱٬۵» خوانده نشد', implode("\n", $this->said()), 'no 15');
 
         $this->tapAs(Nav::to('ple', 'save'));
         $plan->refresh();
@@ -622,6 +733,34 @@ final class CatalogPlansTest extends BotTestCase
 
         $this->sendTo($bot, $this->tap(Nav::to('tsr'), chat: self::AGENT_TELEGRAM_ID));
         self::assertSame([Nav::to('tsr'), Nav::to('h'), Nav::to('ts')], $this->callbacks(0), 'a server\'s terms are the owner\'s: the list only reads — «⬅️ بازگشت» on the right, «🏠 خانه» and «🔄» beside it');
+    }
+
+    /** «هدیه‌های این پلن» on a plan's screen, as the panel's form of it reads them, with the ways to a new one and to all. */
+    public function testAPlansScreenSaysTheGiftsThatComeWithIt(): void
+    {
+        $this->owner();
+        $server = $this->sellingServer();
+        $plan = $this->plan(['name' => 'ماهانه', 'duration_hours' => 720, 'traffic_gb' => '0.00'], $server);
+        $this->tapAs(Nav::to('plv', 'show', $plan->id));
+        self::assertStringContainsString('الان با خرید یا تمدید این پلن هدیه‌ای نمی‌آید.', $this->said()[0]);
+        self::assertContains(Nav::to('gof', 'plan', $plan->id), $this->callbacks(0), 'a new one started for it');
+        self::assertContains(Nav::to('go'), $this->callbacks(0), 'and all of them');
+
+        $this->giftOfferRow('نوروز', [['kind' => GiftKind::Days, 'amount' => '5'], ['kind' => GiftKind::Traffic, 'amount' => '10', 'percent' => true]]);
+        $this->giftOfferRow('بهار', overrides: ['starts_at' => now()->addWeek(), 'plan_ids' => [$plan->id], 'category_ids' => []]);
+        $this->giftOfferRow('پارسال', overrides: ['ends_at' => now()->subDay()]);
+        $this->giftOfferRow('پلن دیگر', overrides: ['plan_ids' => [$plan->id + 100], 'category_ids' => []]);
+        $this->tapAs(Nav::to('plv', 'show', $plan->id));
+        $card = Fmt::plain($this->said()[0]);
+        self::assertStringContainsString("• نوروز · خرید\n۵ روز زمان اضافه\n⚠️ به این پلن داده نمی‌شود: ۱۰٪ حجم اضافه", $card, 'no traffic of its own to add to');
+        self::assertStringContainsString("• بهار · 🕒 شروع‌نشده · خرید\n۵ روز زمان اضافه", $card);
+        self::assertStringContainsString('۱ هدیه غیرفعال یا تمام‌شده هم برای این پلن هست.', $card);
+        self::assertStringNotContainsString('پلن دیگر', $card);
+
+        $usage = $this->plan(['name' => 'مصرفی', 'billing' => PlanBilling::Usage, 'gb_price' => '2000.00'], $server);
+        $this->tapAs(Nav::to('plv', 'show', $usage->id));
+        self::assertStringNotContainsString('هدیه', $this->said()[0], 'no gift comes with a plan the wallet pays as it is used');
+        self::assertNotContains(Nav::to('gof', 'plan', $usage->id), $this->callbacks(0));
     }
 
     public function testAnAgentsButtonNamingTheMainShopsPlanChangesNothing(): void

@@ -36,11 +36,13 @@ const SECTIONS = {
   '/bot-settings/general': ['components/bot/settings/general-section.tsx#GeneralSection'],
   '/bot-settings/client-names': ['components/bot/settings/client-names-section.tsx#ClientNamesSection'],
   '/bot-settings/channels': ['components/bot/settings/channels-section.tsx#ChannelsSection'],
+  '/bot-settings/prices': ['components/bot/settings/prices-section.tsx#PricesSection'],
   '/bot-settings/wallet': ['components/bot/settings/wallet-section.tsx#WalletSection'],
   '/bot-settings/wallet-transfers': ['components/bot/settings/wallet-transfers-section.tsx#WalletTransfersSection'],
   '/bot-settings/payments': ['components/bot/settings/payments-section.tsx#PaymentsSection'],
   '/bot-settings/renewal': ['components/bot/settings/renewal-section.tsx#RenewalSection'],
   '/bot-settings/extras': ['components/bot/settings/extras-section.tsx#ExtrasSection'],
+  '/bot-settings/payg': ['components/bot/settings/payg-section.tsx#PaygSection'],
   '/bot-settings/reminders': ['components/bot/settings/reminders-section.tsx#RemindersSection'],
   '/bot-settings/expired-services': ['components/bot/settings/expired-services-section.tsx#ExpiredServicesSection'],
   '/bot-settings/service-claims': ['components/bot/settings/service-claims-section.tsx#ServiceClaimsSection'],
@@ -83,6 +85,8 @@ const SECTIONS = {
   '/gift-codes': ['components/gift-codes/gift-codes-settings-card.tsx#GiftCodesSettingsCard'],
   '/lottery': ['components/lottery/lottery-settings-card.tsx#LotterySettingsCard'],
   '/custom-services': ['components/custom-services/custom-services-card.tsx#CustomServicesCard'],
+  // «نرخ ارز» (the owner's, the main shop's): its numbers' card — the currencies and the sources are the server's own.
+  '/rates': ['apps/admin/rates/numbers-card.tsx#RateNumbersCard'],
   '/payment-methods': ['components/payments/deposits/deposit-settings-card.tsx#DepositSettings'],
   // «متن‌های ربات»: its own settings are the premium emoji card at its top; the texts themselves are the page.
   '/bot-texts': ['components/bot-texts/premium-texts-card.tsx#PremiumTextsCard'],
@@ -112,6 +116,8 @@ const ABOUT = {
   '/referrals/alerts': 'pages/referrals.tsx#HEADERS.alerts',
   '/discounts': 'pages/discount-codes.tsx#HEADERS.codes',
   '/discounts/settings': 'pages/discount-codes.tsx#HEADERS.settings',
+  '/purchase-gifts': 'pages/purchase-gifts.tsx#HEADERS.offers',
+  '/purchase-gifts/report': 'pages/purchase-gifts.tsx#HEADERS.report',
   '/tests': 'pages/tests.tsx#HEADERS.tests',
   '/tests/servers': 'pages/tests.tsx#HEADERS.servers',
   '/tests/settings': 'pages/tests.tsx#HEADERS.settings',
@@ -124,8 +130,8 @@ const ABOUT = {
   '/agents/settings': 'apps/admin/pages/agents.tsx#HEADERS.settings',
 }
 
-/** A form's field: a control under a label, with its DOM id (`id`) and its hint. */
-const FIELDS = new Set(['Field', 'MoneyField', 'SecretField', 'DriverPicker'])
+/** A form's field: a control under a label, with its DOM id (`id`) and its hint — a row of choices too (ChoiceField). */
+const FIELDS = new Set(['Field', 'MoneyField', 'SecretField', 'DriverPicker', 'ChoiceField'])
 
 /**
  * What draws no setting — or none a search could land on: dialogs (closed until opened), notes, states, buttons, the
@@ -219,6 +225,18 @@ function bindingNamed(nameNode, name) {
   return null
 }
 
+/** What a statement — a function's, or a `const`'s — declares as `name`, or null. */
+function declaredBy(statement, name) {
+  if (statement.kind === K.FunctionDeclaration && statement.name?.text === name) return { kind: 'function', node: statement }
+  if (statement.kind === K.VariableStatement) {
+    for (const declaration of statement.declarationList.declarations) {
+      const binding = bindingNamed(declaration.name, name)
+      if (binding) return { kind: 'variable', declaration, binding }
+    }
+  }
+  return null
+}
+
 /**
  * Where the identifier `id` is declared, looking out through its scopes: a parameter, a variable, a function or an
  * import — or null (a global).
@@ -235,14 +253,9 @@ function declarationOf(id) {
     const statements = scope.kind === K.Block || scope.kind === K.SourceFile || scope.kind === K.ModuleBlock || scope.kind === K.CaseClause ? scope.statements : null
     if (!statements) continue
     for (const statement of statements) {
-      if (statement.kind === K.VariableStatement) {
-        for (const declaration of statement.declarationList.declarations) {
-          const binding = bindingNamed(declaration.name, name)
-          if (binding) return { kind: 'variable', declaration, binding }
-        }
-      } else if (statement.kind === K.FunctionDeclaration && statement.name?.text === name) {
-        return { kind: 'function', node: statement }
-      } else if (statement.kind === K.ImportDeclaration && statement.importClause && !statement.importClause.isTypeOnly) {
+      const declared = declaredBy(statement, name)
+      if (declared) return declared
+      if (statement.kind === K.ImportDeclaration && statement.importClause && !statement.importClause.isTypeOnly) {
         const named = statement.importClause.namedBindings
         if (named?.kind === K.NamedImports) {
           for (const specifier of named.elements) {
@@ -272,13 +285,8 @@ function exportOf(file, name) {
   const source = sourceFile(file)
   if (!source) return null
   for (const statement of source.statements) {
-    if (statement.kind === K.FunctionDeclaration && statement.name?.text === name && isExported(statement)) return { kind: 'function', node: statement }
-    if (statement.kind === K.VariableStatement && isExported(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        const binding = bindingNamed(declaration.name, name)
-        if (binding) return { kind: 'variable', declaration, binding }
-      }
-    }
+    const declared = isExported(statement) ? declaredBy(statement, name) : null
+    if (declared) return declared
     if (statement.kind === K.ExportDeclaration && statement.exportClause?.kind === K.NamedExports) {
       for (const element of statement.exportClause.elements) {
         if (element.name.text !== name) continue
@@ -294,16 +302,11 @@ function exportOf(file, name) {
   return null
 }
 
-/** A top-level declaration of `file` by its name, exported or not. */
+/** A top-level declaration of `source` by its name, exported or not. */
 function declarationIn(source, name) {
   for (const statement of source.statements) {
-    if (statement.kind === K.FunctionDeclaration && statement.name?.text === name) return { kind: 'function', node: statement }
-    if (statement.kind === K.VariableStatement) {
-      for (const declaration of statement.declarationList.declarations) {
-        const binding = bindingNamed(declaration.name, name)
-        if (binding) return { kind: 'variable', declaration, binding }
-      }
-    }
+    const declared = declaredBy(statement, name)
+    if (declared) return declared
   }
   return null
 }
@@ -463,7 +466,7 @@ function evaluate(node, frame, loose = false) {
       return member(evaluate(node.expression, frame), node.name.text)
     case K.ElementAccessExpression: {
       const key = evaluate(node.argumentExpression, frame)
-      return member(evaluate(node.expression, frame), typeof key === 'number' ? key : typeof key === 'string' ? key : UNKNOWN)
+      return member(evaluate(node.expression, frame), typeof key === 'number' || typeof key === 'string' ? key : UNKNOWN)
     }
     case K.ObjectLiteralExpression: {
       const object = {}
@@ -625,7 +628,6 @@ const INLINE = new Set(['TextLink', 'Kbd'])
 function tagOf(tagName) {
   if (tagName.kind === K.Identifier) return tagName.text
   if (tagName.kind === K.PropertyAccessExpression) return `${tagOf(tagName.expression)}.${tagName.name.text}`
-  if (tagName.kind === K.ThisKeyword) return 'this'
   return ''
 }
 
@@ -658,7 +660,7 @@ function settingOf(context, title, extra) {
   return setting
 }
 
-/** The initializer of a JSX element's attribute, or undefined. */
+/** A JSX element's attribute by its name, or undefined. */
 function attributeOf(opening, name) {
   for (const attribute of opening.attributes.properties) {
     if (attribute.kind === K.JsxAttribute && attribute.name.text === name) return attribute
@@ -927,7 +929,7 @@ function componentOf(tagName, frame) {
   if (!declaration) return null
   if (declaration.kind === 'import') {
     const file = moduleFile(declaration.module, declaration.from)
-    if (!file || file.startsWith(path.join(src, 'components', 'ui'))) return null
+    if (!file || file.startsWith(path.join(src, 'components', 'ui') + path.sep)) return null
     const target = exportOf(file, declaration.name)
     return target ? functionOf(target, new Frame()) : null
   }
@@ -1003,7 +1005,7 @@ function slugOf(text) {
 
 /** Each section's words and settings, each setting under a key unique in its section (its id, else its label's slug), in address order. */
 function indexed() {
-  return [...sections.keys()].sort().map((section) => {
+  return [...sections.keys()].toSorted().map((section) => {
     const { hint, alias, settings } = sections.get(section)
     const keys = new Set()
     const rows = settings.map((setting) => {
@@ -1068,8 +1070,9 @@ ${lines.join('\n')}
  * direction mark — each written as an escape («\u{200E}»), as the code writes every mark (DirectionMarksTest).
  */
 function phpString(text) {
-  const escapes = /[\u0000-\u001f‎‏؜‪-‮⁦-⁩]/g
-  if (!new RegExp(escapes.source).test(text)) return `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
+  // Control characters, and the marks that turn a line's direction.
+  const escapes = /[\p{Cc}\p{Bidi_Control}]/gu
+  if (text.search(escapes) === -1) return `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
   const escaped = text.replace(/[\\"$]/g, (c) => `\\${c}`).replace(escapes, (c) => ({ '\n': '\\n', '\t': '\\t', '\r': '\\r' })[c] ?? `\\u{${c.charCodeAt(0).toString(16).toUpperCase()}}`)
   return `"${escaped}"`
 }
@@ -1151,7 +1154,7 @@ if (process.argv.includes('--check')) {
   )
 } else {
   for (const warning of warnings) console.warn(`  ${warning}`)
-  for (const [section, { settings }] of [...sections.entries()].sort(([a], [b]) => a.localeCompare(b))) console.log(`  ${section}: ${settings.length}`)
+  for (const [section, { settings }] of [...sections.entries()].toSorted(([a], [b]) => a.localeCompare(b))) console.log(`  ${section}: ${settings.length}`)
   fs.writeFileSync(outPath, formatted)
   fs.writeFileSync(phpPath, php)
   console.log(`Wrote ${path.relative(root, outPath).replaceAll('\\', '/')} and ${phpName} (${total} settings in ${sections.size} sections; ${warnings.length} warnings above).`)

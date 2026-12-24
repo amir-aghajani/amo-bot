@@ -11,7 +11,7 @@ namespace App\Modules\Subscriptions\Enums;
  */
 enum RenewalMethod: string
 {
-    /** «تمدید پلن فعلی»: the term on top of what is left; the traffic as the shop carries unused traffic or not. */
+    /** «افزایش روز و حجم»: the term on top of what is left; the traffic as the shop carries unused traffic or not. */
     case Extend = 'extend';
     /** «ریست حجم + افزایش روز»: the term on top of what is left; the traffic starts afresh, what was left is lost. */
     case ResetTraffic = 'reset_traffic';
@@ -21,7 +21,7 @@ enum RenewalMethod: string
     public function label(): string
     {
         return match ($this) {
-            self::Extend => 'تمدید پلن فعلی',
+            self::Extend => 'افزایش روز و حجم',
             self::ResetTraffic => 'ریست حجم + افزایش روز',
             self::ResetTime => 'ریست زمان + انتقال حجم',
         };

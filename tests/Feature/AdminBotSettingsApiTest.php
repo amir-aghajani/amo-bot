@@ -22,6 +22,7 @@ use App\Modules\Telegram\Qr\QrBackground;
 use App\Modules\Users\Services\WalletSettings;
 use App\Support\Validation;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The bot settings screen — every bot its own, in both panels: the modules' groups (the switches, the channel rule, the
@@ -32,12 +33,13 @@ use Tests\HttpTestCase;
  */
 final class AdminBotSettingsApiTest extends HttpTestCase
 {
-    /** The renewal group's rules besides `carry_traffic`, as a fresh shop has them. */
+    /** The wallet group's random and unique amounts as a fresh shop has them: off. */
     private const WALLET_RANDOM = ['topup_random_count' => 0, 'topup_random_min' => 50000, 'topup_random_max' => 500000, 'topup_random_round' => 1000, 'topup_unique_max' => 0];
     /** The phone rule's reach as a fresh shop has it: before everything, its four moments on for «فقط موقع این کارها». */
     private const PHONE_REACH = ['phone_scope' => 'everywhere', 'phone_on_purchase' => true, 'phone_on_renewal' => true, 'phone_on_test' => true, 'phone_on_card' => true, 'phone_iran_only' => false];
     /** The rest of `general` as a fresh shop has it: a support message under its heading. */
     private const SUPPORT_HEADER = ['support_header' => true];
+    /** The renewal group's rules besides `carry_traffic`, as a fresh shop has them. */
     private const RENEWAL_RULES = ['renew_window_days' => 0, 'renew_window_percent' => 0, 'renew_extend' => true, 'renew_reset_traffic' => false, 'renew_reset_time' => false, 'renew_default_method' => 'extend'];
 
     protected function setUp(): void
@@ -83,6 +85,7 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             'renew_reset_traffic' => false,
             'renew_reset_time' => false,
             'renew_default_method' => 'extend',
+            'renewal_plan_change' => true,
             'auto_renew_days' => 2,
             'auto_renew_default' => false,
             'extras_enabled' => false,
@@ -98,6 +101,7 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             'extra_devices_options' => [],
             'extra_devices_min' => 1,
             'extra_devices_max' => 5,
+            'extras_currency' => 'IRT',
             'expiry_reminder' => false,
             'expiry_reminder_days' => 3,
             'traffic_reminder' => false,
@@ -129,6 +133,12 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             'custom_days_options' => [30, 60, 90],
             'custom_devices' => 2,
             'custom_servers' => [],
+            'custom_currency' => 'IRT',
+            'payg_enabled' => false,
+            'payg_stop_balance' => '0.00',
+            'payg_least_charge' => '1000.00',
+            'payg_warn_gb' => 1,
+            'payg_delete_after_days' => 0,
             'referral_enabled' => false,
             'referral_rate' => 10,
             'referral_renewal_rate' => 10,
@@ -173,7 +183,16 @@ final class AdminBotSettingsApiTest extends HttpTestCase
             'lottery_plan_id' => null,
             'lottery_entries' => 'order',
             'lottery_exclude_agents' => true,
-        ], $this->decode($response)['settings'], 'renewal: the traffic left not carried; automatic renewal two days before the deadline, off for new services; extra traffic and time, reminders, the removal of ended services, test accounts, services added by their link and referrals off until the admin turns them on (a day after its end; a test each, for good; ended tests cleaned up); every report topic wanted (no group until one is connected)');
+            'price_custom_currency' => 'toman',
+            'price_custom_zeros' => 3,
+            'price_custom_unit' => 'هزار تومان',
+            'price_bot_messages' => 'main',
+            'price_bot_buttons' => 'main',
+            'price_web' => 'main',
+            'price_main_currency' => 'toman',
+            'price_main_zeros' => 0,
+            'price_main_unit' => 'تومان',
+        ], $this->decode($response)['settings'], 'renewal: the traffic left not carried, another plan of the server on renewal allowed; automatic renewal two days before the deadline, off for new services; extra traffic and time, reminders, the removal of ended services, test accounts, services added by their link and referrals off until the admin turns them on (a day after its end; a test each, for good; ended tests cleaned up); every report topic wanted (no group until one is connected)');
 
         $background = $this->decode($response)['qr_background'];
         self::assertFalse($background['custom'], 'the shipped picture until the admin uploads one');
@@ -194,7 +213,7 @@ final class AdminBotSettingsApiTest extends HttpTestCase
 
     public function testTheQrBackgroundCanBeUploadedServedAndResetToTheShippedOne(): void
     {
-        $png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', true);
+        $png = Pixel::PNG;
 
         // Not an image, whatever the name says.
         $refused = $this->upload('/api/admin/bot/qr-background', 'file', 'bg.png', 'hello, not a picture');
@@ -514,7 +533,7 @@ final class AdminBotSettingsApiTest extends HttpTestCase
         self::assertSame(['درصد پورسانت باید عددی بین 1 تا 100 باشد.'], $errors['referral_rate']);
         self::assertSame(['درصد پورسانت تمدید باید عددی بین 0 تا 100 باشد.'], $errors['referral_renewal_rate']);
         self::assertSame([Validation::NOT_A_SWITCH], $errors['referral_first_only']);
-        self::assertSame(['هدیه شروع معرف باید مبلغی بین ۰ تومان تا ۱۰٬۰۰۰٬۰۰۰ تومان باشد.'], $errors['referral_start_referrer']);
+        self::assertSame(['هدیه شروع معرف باید بین ۰ تومان تا ۱۰٬۰۰۰٬۰۰۰ تومان باشد.'], $errors['referral_start_referrer']);
         self::assertArrayHasKey('referral_start_when', $errors);
         self::assertSame([PrizePlan::NOT_A_PLAN], $errors['referral_reward_plan_id'], "another shop's plan is none of this one's");
         self::assertSame(['بازه هشدار باید عددی بین 1 تا 10080 دقیقه باشد.'], $errors['referral_alert_minutes']);
@@ -572,7 +591,7 @@ final class AdminBotSettingsApiTest extends HttpTestCase
         self::assertSame('2000.00', $this->service(ExtrasSettings::class)->prices()->traffic->price, 'nothing stored from a refused save');
 
         $free = $this->putJson('/api/admin/bot/settings/extras', ['extras_enabled' => true, 'extra_traffic_min' => 1, 'extra_traffic_max' => 20, 'extra_time_min' => 1, 'extra_time_max' => 30, 'extra_devices_price' => '0', 'extra_devices_min' => 1, 'extra_devices_max' => 3]);
-        self::assertStringStartsWith('قیمت هر کاربر برای ۳۰ روز باید مبلغی بین', $this->decode($free)['errors']['extra_devices_price'][0] ?? '', 'the thirty days a quantity in words: Persian digits');
+        self::assertStringStartsWith('قیمت هر کاربر برای ۳۰ روز باید بین', $this->decode($free)['errors']['extra_devices_price'][0] ?? '', 'the thirty days a quantity in words: Persian digits');
     }
 
     public function testAnAgentsBotHasSettingsOfItsOwn(): void

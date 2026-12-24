@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, EllipsisVertical } from 'lucide-react'
 import { Link } from 'react-router'
-import { ErrorState } from '@/components/error-state'
 import { IconButton } from '@/components/icon-button'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Pagination } from '@/components/pagination'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -60,12 +59,13 @@ export function ListView({ list, noun, unit, empty, noMatch, skeletonRows = 4, c
   const paged = 'meta' in list ? list : null
   // The previous view's rows, standing in while this view's read runs (react-query's placeholder): not an answer.
   const borrowed = paged?.isPlaceholderData === true
-  const { error, retrying } = useReadFailure(list, list.readKey ?? null)
-  const failure = error && <ErrorState what={`لیست ${noun}`} error={error} onRetry={list.refetch} retrying={retrying} />
-  // A later page whose last rows were deleted: the list steps back a page (usePagedList), so show it as loading.
-  const emptied = paged?.meta !== undefined && list.rows.length === 0 && paged.meta.total > 0
+  const failed = useReadFailure(list, list.readKey ?? null)
+  const failure = failed.error && <ReadFailure what={`لیست ${noun}`} failure={failed} />
+  // No rows, yet nothing to say of it: the previous view had none (a search that matched nothing, just cleared) and this
+  // one has not answered; or a later page lost its last rows and the list steps back a page (usePagedList).
+  const unanswered = list.rows.length === 0 && (borrowed || (paged?.meta !== undefined && paged.meta.total > 0))
 
-  if ((list.isPending || emptied) && !failure) {
+  if ((list.isPending || unanswered) && !failure) {
     return (
       <div className="grid gap-1" aria-busy="true" aria-label={`در حال بارگذاری ${noun}`}>
         <Skeleton className="mb-2 h-4 w-full max-w-md rounded-md" />
@@ -85,10 +85,10 @@ export function ListView({ list, noun, unit, empty, noMatch, skeletonRows = 4, c
   return (
     <div className="grid min-w-0 gap-4">
       {failure}
-      <div className={cn('min-w-0 transition-opacity duration-150', paged?.isPlaceholderData && 'opacity-60')}>
+      <div className={cn('min-w-0 transition-opacity duration-150', borrowed && 'opacity-60')}>
         <TableName value={noun}>{children}</TableName>
       </div>
-      {paged?.meta && <Pagination page={paged.meta.page} lastPage={paged.meta.last_page} total={paged.meta.total} unit={unit ?? noun} onChange={paged.setPage} disabled={paged.isPlaceholderData} />}
+      {paged?.meta && <Pagination page={paged.meta.page} lastPage={paged.meta.last_page} total={paged.meta.total} unit={unit ?? noun} onChange={paged.setPage} disabled={borrowed} />}
     </div>
   )
 }

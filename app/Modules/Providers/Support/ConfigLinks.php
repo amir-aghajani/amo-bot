@@ -21,7 +21,10 @@ final class ConfigLinks
     /** The longest config kept: a panel's longest (xhttp's extra options) stays far below it. */
     public const MAX_LENGTH = 4000;
 
-    private const LINK = '~^[a-z][a-z0-9+.\-]*://\S+$~i';
+    /** The most lines of a subscription's body read: far more than a client has configs and notes. */
+    private const LINES_MOST = 5000;
+
+    private const LINK = '~^[a-z][a-z0-9+.\-]*://\S+\z~i';
 
     /** A web address, plain or percent-encoded, after an `import/` or `install-config/` of a link's path (installs()). */
     private const INSTALLS_BY_PATH = '~(?:://|/)(?:import|install-config)/https?(?:://|%3A%2F%2F)~i';
@@ -72,13 +75,13 @@ final class ConfigLinks
     {
         $text = trim($body);
         if ($text !== '' && !str_contains($text, '://')) {
-            $decoded = self::base64((string) preg_replace('/\s+/', '', $text));
+            $decoded = Raw::base64((string) preg_replace('/\s+/', '', $text));
             if ($decoded !== null && str_contains($decoded, '://')) {
                 $text = $decoded;
             }
         }
 
-        return self::clean(preg_split('/\r\n|\r|\n/', $text) ?: []);
+        return self::clean(preg_split('/\r\n|\r|\n/', $text, self::LINES_MOST) ?: []);
     }
 
     /**
@@ -146,17 +149,19 @@ final class ConfigLinks
      */
     private static function installs(string $link): bool
     {
-        if (preg_match(self::INSTALLS_BY_PATH, (string) preg_replace('/[?#].*$/s', '', $link)) === 1) {
+        if (preg_match(self::INSTALLS_BY_PATH, (string) preg_replace('/[?#].*\z/s', '', $link)) === 1) {
             return true;
         }
-        $query = parse_url((string) preg_replace('/#.*$/s', '', $link), PHP_URL_QUERY);
-        if (!is_string($query)) {
-            return false;
+        $query = (string) parse_url((string) preg_replace('/#.*\z/s', '', $link), PHP_URL_QUERY);
+        foreach (explode('&', $query) as $option) {
+            // Read by hand: parse_str() drops every option of a link with more than PHP's max_input_vars.
+            [$name, $value] = explode('=', $option, 2) + ['', ''];
+            if (strcasecmp(urldecode($name), 'url') === 0 && preg_match('~^\s*https?://~i', urldecode($value)) === 1) {
+                return true;
+            }
         }
-        parse_str($query, $options);
-        $url = array_change_key_case($options)['url'] ?? null;
 
-        return is_string($url) && preg_match('~^https?://~i', trim($url)) === 1;
+        return false;
     }
 
     /** Whether the config only carries a remark: a host no one connects to, or port 0 or 1. */
@@ -169,7 +174,7 @@ final class ConfigLinks
 
             return !is_string($host) || self::noHost($host) || (is_numeric($port) && (int) $port <= 1);
         }
-        $parts = parse_url((string) preg_replace('/#.*$/s', '', $link));
+        $parts = parse_url((string) preg_replace('/#.*\z/s', '', $link));
         if (!is_array($parts) || !isset($parts['host'])) {
             // Not a host address (a base64 Shadowsocks of the old form, a WireGuard key…): nothing to judge by.
             return false;
@@ -202,18 +207,9 @@ final class ConfigLinks
         if (stripos($link, 'vmess://') !== 0) {
             return null;
         }
-        $body = (string) preg_replace('/[?#].*$/s', '', substr($link, 8));
-        $config = str_contains($body, '@') ? null : json_decode((string) self::base64($body), true);
+        $body = (string) preg_replace('/[?#].*\z/s', '', substr($link, 8));
+        $config = str_contains($body, '@') ? null : json_decode((string) Raw::base64($body), true);
 
         return is_array($config) ? $config : null;
-    }
-
-    /** Base64 in either alphabet, padded or not; null when it is not. */
-    private static function base64(string $text): ?string
-    {
-        $text = strtr(trim($text), '-_', '+/');
-        $decoded = base64_decode($text . str_repeat('=', (4 - strlen($text) % 4) % 4), true);
-
-        return $decoded === false || $decoded === '' ? null : $decoded;
     }
 }

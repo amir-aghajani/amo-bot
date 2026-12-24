@@ -9,8 +9,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 
 /**
  * Where a settings card's values live in the panel's API, and how one changed field is saved there: a bot settings
- * group (BotGroupSource, saved whole), a record patched a field at a time (PatchSource), or one put back whole
- * (PutSource). A card of another shape writes its own.
+ * group (BotGroupSource, saved whole) or a record put back whole (PutSource). A card of another shape writes its own.
  */
 interface SettingsSource
 {

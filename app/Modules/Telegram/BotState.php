@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram;
 
+use App\Core\Database\ChangeFeed;
 use App\Core\Logging\Redact;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Update\ReceivedUpdates;
@@ -21,6 +22,7 @@ final class BotState
     public function __construct(
         private readonly Settings $settings,
         private readonly ReceivedUpdates $updates,
+        private readonly ChangeFeed $feed,
     ) {}
 
     /**
@@ -38,10 +40,10 @@ final class BotState
         $this->settings->forget(self::WEBHOOK_URL);
     }
 
-    /** The poller is alive. */
+    /** The poller is alive — said quietly: it would have every open settings page read again with each poll. */
     public function heartbeat(): void
     {
-        $this->settings->set(self::POLL_HEARTBEAT_AT, now()->toIso8601String());
+        $this->feed->quietly(fn() => $this->settings->set(self::POLL_HEARTBEAT_AT, now()->toIso8601String()));
     }
 
     /** The webhook URL registered (bot:webhook:set, the panel), its secret masked; null in polling mode. */

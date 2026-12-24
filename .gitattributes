@@ -1,11 +1,5 @@
 # Text is LF in the repository and in every checkout, Windows' included (bin/console's shebang, the PHP, the panels).
 * text=auto eol=lf
-*.php text eol=lf
-*.css text eol=lf
-*.js text eol=lf
-*.md text eol=lf
-*.sh text eol=lf
-bin/console text eol=lf
 
 # Binaries as they are.
 *.jpg binary

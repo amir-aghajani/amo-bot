@@ -8,7 +8,7 @@ import { useAppActive } from '@/apps/app/telegram/active'
 import { Button } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { ACCENT_FILL, Badge, Countdown, IconTile } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreLotteryResponse } from '@/lib/api-types'
@@ -37,21 +37,20 @@ export default function LotteryScreen() {
     refetchInterval: (query) => (active && query.state.data !== undefined && new Date(query.state.data.next_draw_at).getTime() <= Date.now() ? 60_000 : false),
   })
 
-  if (lottery.isError) {
+  const off = lottery.error instanceof ApiError && lottery.error.status === 404
+  if (off) {
     return (
       <Screen back title="قرعه‌کشی شبانه">
-        {lottery.error instanceof ApiError && lottery.error.status === 404 ? (
-          <Empty icon={Ticket} title="قرعه‌کشی فعال نیست" text="این فروشگاه فعلا قرعه‌کشی شبانه ندارد." />
-        ) : (
-          <ErrorView error={lottery.error} retry={() => void lottery.refetch()} />
-        )}
+        <Empty icon={Ticket} title="قرعه‌کشی فعال نیست" text="این فروشگاه فعلا قرعه‌کشی شبانه ندارد." />
       </Screen>
     )
   }
   if (lottery.data === undefined) {
     return (
       <Screen back title="قرعه‌کشی شبانه">
-        <LoadingBlocks count={3} />
+        <FirstRead of={lottery}>
+          <LoadingBlocks count={3} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -75,7 +74,7 @@ export default function LotteryScreen() {
         <p className="text-caption opacity-85">{formatDate(draw.next_draw_at)}</p>
         <div className="mt-4 flex max-w-full flex-wrap justify-center gap-2">
           <span className="inline-flex min-h-8 max-w-full items-center rounded-2xl px-3 py-1.5 text-footnote font-semibold" style={PILL_WASH}>
-            {draw.prize ?? 'جایزه به زودی اعلام می‌شود'}
+            {draw.prize ?? 'جایزه به‌زودی اعلام می‌شود'}
           </span>
           <span className="inline-flex h-8 shrink-0 items-center rounded-full px-3 text-footnote leading-none font-semibold whitespace-nowrap" style={PILL_WASH}>
             {`${formatNumber(draw.winners)} برنده`}

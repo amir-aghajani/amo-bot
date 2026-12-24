@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Keyboard;
 
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Forms\OpenedSettings;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Input;
+use App\Support\Text;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -80,15 +84,33 @@ final class KeyboardLayouts
      * Validate the editor's layout (Persian messages) and store it.
      *
      * @param array<string, mixed> $input {type, rows: [[{action, label, style, icon}]]}
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function save(string $name, array $input): KeyboardLayout
     {
         self::defaultFor($name); // unknown names throw here
         $layout = self::validate($input, saving: true);
-        $this->settings->set(self::key($name), $layout->toArray());
+        $this->settings->inTurn(function () use ($name, $input, $layout): void {
+            OpenedSettings::ask($input, $this->get($name)->toArray(), self::reading(...));
+            $this->settings->set(self::key($name), $layout->toArray());
+        });
 
         return $layout;
+    }
+
+    /**
+     * The layout a form sends, as it would be kept; one that would be refused, as it was sent.
+     *
+     * @param array<string, mixed> $sent
+     * @return array<string, mixed>
+     */
+    private static function reading(array $sent): array
+    {
+        try {
+            return self::validate($sent, saving: true)->toArray();
+        } catch (ValidationException) {
+            return $sent;
+        }
     }
 
     /** Back to the built-in layout. */
@@ -146,7 +168,7 @@ final class KeyboardLayouts
                 $label = self::oneLine(Input::text($rawButton, 'label'));
                 $style = $rawButton['style'] ?? null;
                 $rawIcon = Input::text($rawButton, 'icon');
-                $icon = preg_match(KeyboardLayout::ICON_PATTERN, $rawIcon) === 1 ? $rawIcon : null;
+                $icon = PremiumText::isId($rawIcon) ? $rawIcon : null;
 
                 if (!MainMenu::hasAction($action) || in_array($action, MainMenu::absent(), true)) {
                     if (!$saving) {
@@ -158,7 +180,7 @@ final class KeyboardLayouts
                 }
                 $seenActions[$action] = true;
 
-                if ($label === '') {
+                if (Text::blank($label)) {
                     $errors[$field][] = 'متن دکمه خالی است.';
                 } elseif (preg_match(self::PREMIUM_TAG, $label) === 1) {
                     // A label is plain text to Telegram: the tag (pasted from /emoji's template) would be on the button as it is.
@@ -205,7 +227,7 @@ final class KeyboardLayouts
         $label = (string) preg_replace(self::LINE_BREAK, ' ', $label);
         $label = (string) preg_replace('/\p{Cc}/u', ' ', $label);
 
-        return (string) preg_replace('/^[\s\x{FEFF}]+|[\s\x{FEFF}]+$/u', '', $label);
+        return (string) preg_replace('/^[\s\x{FEFF}]+|[\s\x{FEFF}]+\z/u', '', $label);
     }
 
     private static function defaultFor(string $name): KeyboardLayout

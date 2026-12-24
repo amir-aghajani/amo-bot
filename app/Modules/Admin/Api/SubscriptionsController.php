@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
+use App\Core\Database\Page;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Auth\Principal;
+use App\Modules\Metering\Models\UsageCharge;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
@@ -14,16 +17,16 @@ use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Subscriptions\Services\SubscriptionDirectory;
 use App\Modules\Users\Services\UserDirectory;
 use App\Support\Input;
-use App\Support\Persian;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * The subscriptions screen (SubscriptionDirectory) and the modal's operations (SubscriptionActions, by the request's
  * principal): sync from the panel, extend, switch off or on, move to another server, hand to another customer
- * (ServiceTransfers), delete — with what it would give back to the wallet worked out first (RefundQuotes). An operation
- * answers the fresh row (a delete: 204), or a refusal: 422 the state or a field, 403 a shop admin's own service, 409
- * another change in flight, 502 a panel (under `errors.panel`, or a move's `errors.previous`/`errors.target`).
+ * (ServiceTransfers), delete — with what it would give back to the wallet worked out first (RefundQuotes) —, and a
+ * metered service's wallet charges. An operation answers the fresh row (a delete: 204), or a refusal: 422 the state or
+ * a field, 403 a shop admin's own service, 409 another change in flight, 502 a panel (under `errors.panel`, or a move's
+ * `errors.previous`/`errors.target`).
  */
 final class SubscriptionsController extends ApiController
 {
@@ -67,14 +70,15 @@ final class SubscriptionsController extends ApiController
 
     /**
      * POST /subscriptions/{id}/extend — {days, traffic_gb, note?, notify?}: days and traffic on top of what the service
-     * has, under the name of whoever gave them; the note goes to the customer, who hears it unless `notify` is off
+     * has, under the name of whoever gave them; the note goes to the customer, who hears it unless `notify` is off. With an
+     * Idempotency-Key if the caller sends one: the same extension again is answered by the service as it is, nothing added.
      *
      * @param array<string, string> $args
      */
     public function extend(Request $request, Response $response, array $args): Response
     {
         $subscription = $this->load(Subscription::class, $args, self::RELATIONS);
-        $this->actions->extend($subscription, Principal::of($request)->actor(), $this->input($request));
+        $this->actions->extend($subscription, Principal::of($request)->actor(), $this->input($request), IdempotencyKey::optional($request));
 
         return $this->present($response, $subscription);
     }
@@ -114,9 +118,9 @@ final class SubscriptionsController extends ApiController
      */
     public function move(Request $request, Response $response, array $args): Response
     {
-        $input = $this->input($request);
+        $leavePrevious = $this->switch($request, 'leave_previous', false);
         $subscription = $this->load(Subscription::class, $args, self::RELATIONS);
-        $this->actions->move($subscription, Principal::of($request)->actor(), Input::integer($input, 'server_id'), Input::truthy($input['leave_previous'] ?? false));
+        $this->actions->move($subscription, Principal::of($request)->actor(), Input::integer($this->input($request), 'server_id'), $leavePrevious);
 
         return $this->present($response, $subscription);
     }
@@ -151,6 +155,39 @@ final class SubscriptionsController extends ApiController
     }
 
     /**
+     * GET /subscriptions/{id}/usage-charges?page= — the charges of a service the wallet pays as it is used, newest first
+     * (none for any other service): the wallet's and, in an agent's shop, those of the agent's traffic alone too (`bytes`
+     * and `amount` 0, `pool_bytes` what it drew)
+     *
+     * @param array<string, string> $args
+     */
+    public function usageCharges(Request $request, Response $response, array $args): Response
+    {
+        $subscription = $this->load(Subscription::class, $args);
+        $charges = UsageCharge::query()->where('subscription_id', $subscription->id)->orderByDesc('id');
+
+        return $this->json($response, Page::fetch($charges, $this->pageRequest($request), self::presentCharge(...))->toArray('charges'));
+    }
+
+    /**
+     * One charge as the service's dialog lists it.
+     *
+     * @return array{id: int, bytes: int, amount: string, gb_price: string, pool_bytes: int, order_id: int|null, created_at: string|null}
+     */
+    private static function presentCharge(UsageCharge $charge): array
+    {
+        return [
+            'id' => $charge->id,
+            'bytes' => $charge->bytes,
+            'amount' => $charge->amount,
+            'gb_price' => $charge->gb_price,
+            'pool_bytes' => $charge->pool_bytes,
+            'order_id' => $charge->order_id,
+            'created_at' => $charge->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
      * GET /subscriptions/{id}/refund-quote — what deleting the service would give back to its customer's wallet now
      * (RefundQuotes), nothing changed
      *
@@ -175,7 +212,9 @@ final class SubscriptionsController extends ApiController
         $note = Input::note($input, 'note');
         $giveBack = self::refundAmount($input['refund_amount'] ?? null);
         $seen = $input['refund_fingerprint'] ?? null;
-        $this->actions->delete($this->load(Subscription::class, $args, self::RELATIONS), Principal::of($request)->actor(), $note, Input::truthy($input['leave_panel'] ?? false), giveBack: $giveBack, fingerprint: is_string($seen) ? trim($seen) : null);
+        $leavePanel = $this->switch($request, 'leave_panel', false);
+        $subscription = $this->load(Subscription::class, $args, self::RELATIONS);
+        $this->actions->delete($subscription, Principal::of($request)->actor(), $note, $leavePanel, giveBack: $giveBack, fingerprint: is_string($seen) ? trim($seen) : null);
 
         return $this->noContent($response);
     }
@@ -193,9 +232,9 @@ final class SubscriptionsController extends ApiController
         if ($amount !== false) {
             return $amount;
         }
-        $digits = is_string($value) || is_int($value) ? str_replace([',', ' ', '٬'], '', Persian::latinDigits(trim((string) $value))) : '';
+        $digits = str_replace([',', ' '], '', Input::numberOf($value));
 
-        return preg_match('/^([0-9]{13,})(?:\.0{1,2})?$/', $digits, $match) === 1 ? $match[1] : throw ValidationException::on('refund_amount', SubscriptionActions::REFUND_NOT_WHOLE);
+        return preg_match('/^([0-9]{13,})(?:\.0{1,2})?\z/', $digits, $match) === 1 ? $match[1] : throw ValidationException::on('refund_amount', SubscriptionActions::REFUND_NOT_WHOLE);
     }
 
     private function present(Response $response, Subscription $subscription): Response

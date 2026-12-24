@@ -15,9 +15,8 @@ use Psr\Log\LoggerInterface;
 /**
  * The QR card a delivered service comes with: the subscription link — or one of its configs («کد QR کانفیگ‌ها») — as a
  * QR code on a white plate centred on the background — a background too small to hold the code readably is drawn larger
- * first. Needs GD; without it (or with a
- * background GD cannot read, data no code can hold, or a card Telegram would not take as a photo) render() gives null
- * and the text goes alone.
+ * first. Needs GD; without it (or with a background GD cannot read, data no code can hold, or a card Telegram would not
+ * take as a photo) render() gives null and the text goes alone.
  */
 final class QrCard
 {

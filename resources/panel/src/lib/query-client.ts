@@ -58,6 +58,16 @@ export function createQueryClient(): QueryClient {
 }
 
 /**
+ * What a save answered, put in the read of the screen (`change`). A read under way was asked before the save and would
+ * land over it with the copy from before — the screen's forms going back to it, and saving over it refused —: it gives
+ * way to a new one (invalidating cancels it).
+ */
+export function putSaved<T>(client: QueryClient, queryKey: QueryKey, change: (current: T | undefined) => T | undefined): void {
+  client.setQueryData<T>(queryKey, change)
+  if (client.isFetching({ queryKey, exact: true }) > 0) void client.invalidateQueries({ queryKey, exact: true })
+}
+
+/**
  * Run one request as a mutation of the cache (a form's save, lib/use-form), so its `meta` applies as for any
  * useMutation — going at once offline too: the form says when no answer came.
  */

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom\Recipe;
 
-use App\Modules\Providers\Drivers\Custom\Templates;
 use App\Modules\Providers\DTO\ClientNameRule;
 
 /**
@@ -31,7 +30,7 @@ final readonly class Recipe
     public const OPTIONAL = ['enable', 'disable', 'reset', 'list', 'rotate', 'configs', 'test', 'create_on_hold', 'update_on_hold', 'packages', 'renew', 'add_days', 'balance'];
 
     /** The requests a package panel's recipe has: its update («ویرایش مشخصات») optional, its switch a request of its own. */
-    public const PACKAGE_REQUIRED = ['create', 'get', 'delete', 'enable', 'disable', 'packages', 'renew'];
+    private const PACKAGE_REQUIRED = ['create', 'get', 'delete', 'enable', 'disable', 'packages', 'renew'];
 
     /** The requests only a package panel's recipe has. */
     public const PACKAGES_ONLY = ['packages', 'renew', 'add_days'];
@@ -40,7 +39,7 @@ final readonly class Recipe
     public const TERMS_ONLY = ['reset', 'create_on_hold', 'update_on_hold'];
 
     /** The characters a name may take, each as the inside of a regex character class. */
-    public const NAME_CHARACTERS = ['a-z0-9_', 'a-zA-Z0-9_', 'a-zA-Z0-9_-', 'a-zA-Z0-9_.-'];
+    private const NAME_CHARACTERS = ['a-z0-9_', 'a-zA-Z0-9_', 'a-zA-Z0-9_-', 'a-zA-Z0-9_.-'];
 
     /** The most of the recipe as it is kept, in bytes of its JSON. */
     public const MOST = 65536;
@@ -292,21 +291,17 @@ final readonly class Recipe
      */
     private static function pages(Request $request, ?int $pageSize, string $label, string $key, Problems $problems): bool
     {
-        $used = array_values(array_intersect(Templates::PAGING, $request->placeholders()));
-        if ($used !== [] && !$request->paged()) {
-            $problems->add('درخواست ' . $request->label(), sprintf('جای‌نمای %s فقط همراه %s یا %s به کار می‌رود.', Problems::latin('{{page_size}}'), Problems::latin('{{page}}'), Problems::latin('{{offset}}')));
+        if (!$request->paged()) {
+            if ($request->uses('page_size')) {
+                $problems->add('درخواست ' . $request->label(), sprintf('جای‌نمای %s فقط همراه %s یا %s به کار می‌رود.', Problems::latin('{{page_size}}'), Problems::latin('{{page}}'), Problems::latin('{{offset}}')));
+            }
 
             return false;
         }
-        if ($used !== [] && $pageSize === null) {
-            $problems->add('درخواست ' . $request->label(), sprintf(
-                'جای‌نمای %s به کار رفته، اما «%s» (%s) داده نشده است.',
-                implode('، ', array_map(static fn(string $name): string => Problems::latin("{{{$name}}}"), $used)),
-                $label,
-                $key,
-            ));
+        if ($pageSize === null) {
+            $request->noteNoPageSize($label, $key, $problems);
         }
 
-        return $used !== [];
+        return true;
     }
 }

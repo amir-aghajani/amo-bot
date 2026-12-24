@@ -15,6 +15,7 @@ import type {
   CustomPanelValues,
 } from '@/lib/api-types'
 import { placeholdersIn } from '@/lib/custom-panel/placeholders'
+import { sameData } from '@/lib/utils'
 
 /*
  * «پنل سفارشی»'s recipe as the editor holds it: how the shop signs in to a panel none of the connectors speaks, the
@@ -192,6 +193,27 @@ export function optionalRequests(packages: boolean): RequestKey[] {
   return ALL_REQUESTS.filter((key) => !required.includes(key) && !refusedRequest(key, packages))
 }
 
+/**
+ * What an optional request starts as once added in the editor: its likely method and a blank path — a fault the editor
+ * shows and the server refuses until it is written, never a «/» that would go live as written —; the term-on-hold ones
+ * as a copy of their twin.
+ */
+export function addedRequest(recipe: Recipe, key: RequestKey): RecipeRequest {
+  switch (key) {
+    case 'create_on_hold':
+      return structuredClone(recipe.requests.create)
+    case 'update_on_hold':
+      return structuredClone(recipe.requests.update ?? newRequest('PUT', ''))
+    case 'list':
+    case 'configs':
+    case 'test':
+    case 'balance':
+      return newRequest('GET', '')
+    default:
+      return newRequest('POST', '')
+  }
+}
+
 /** A request with nothing in it but its method and path. */
 export function newRequest(method: HttpMethod = 'GET', path = '/'): RecipeRequest {
   return { method, path, query: [], headers: [], body: { type: 'none', json: '', form: [] } }
@@ -244,13 +266,8 @@ export function newRecipe(): Recipe {
   }
 }
 
-/** Token sign-in's sending, as most panels take it. */
+/** A token's sending as most panels take it — the form's API token, or a sign-in's —: a bearer header. */
 export function newToken(): NonNullable<Recipe['auth']['token']> {
-  return { in: 'header', name: 'Authorization', value: 'Bearer {{token}}' }
-}
-
-/** A sign-in's token sent as most panels take it: a bearer header. */
-export function newSend(): TokenSend {
   return { in: 'header', name: 'Authorization', value: 'Bearer {{token}}' }
 }
 
@@ -259,7 +276,7 @@ export function newLogin(): NonNullable<Recipe['auth']['login']> {
   return {
     request: withJson('POST', '/api/login', jsonText({ username: '{{username}}', password: '{{password}}' })),
     token_path: 'access_token',
-    send: newSend(),
+    send: newToken(),
     minutes: 60,
   }
 }
@@ -312,17 +329,29 @@ export function withoutPackages(recipe: Recipe): Recipe {
   return terms
 }
 
+/**
+ * What of the recipe its other kind (`next`) drops for good, in the owner's words: each request — and the packages' places
+ * — that switching back would not bring as it is now. A new recipe's own example loses nothing.
+ */
+export function lostWith(recipe: Recipe, next: Recipe): string[] {
+  const packages = sellsPackages(recipe)
+  const back = packages ? withPackages(next) : withoutPackages(next)
+  const requests = ALL_REQUESTS.filter((key) => recipe.requests[key] !== undefined && !sameData(recipe.requests[key], back.requests[key]))
+  return [...requests.map((key) => `«${requestLabel(key, packages)}»`), ...(sameData(recipe.packages, back.packages) ? [] : ['جای پکیج‌ها در جواب'])]
+}
+
 // ---------------------------------------------------------------- reading what came from elsewhere
 
 type Loose = Record<string, unknown>
 
-function isObject(value: unknown): value is Loose {
+export function isObject(value: unknown): value is Loose {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 const text = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : fallback)
 
-function whole(value: unknown, fallback: number): number {
+/** A whole number as written; anything else is `fallback`. */
+function whole<F extends number | undefined>(value: unknown, fallback: F): number | F {
   return typeof value === 'number' && Number.isInteger(value) ? value : fallback
 }
 
@@ -330,7 +359,7 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], fallback
   return options.includes(value as T) ? (value as T) : fallback
 }
 
-function isScalar(value: unknown): value is Scalar {
+export function isScalar(value: unknown): value is Scalar {
   return value === null || ['string', 'number', 'boolean'].includes(typeof value)
 }
 
@@ -398,11 +427,6 @@ function usualMethod(key: RequestKey): HttpMethod {
   return key === 'delete' ? 'DELETE' : 'POST'
 }
 
-/** A page size as written: a whole number, or none. */
-function pageSize(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) ? value : undefined
-}
-
 function readPackages(value: Loose): PackagesMap {
   const packages: PackagesMap = {
     items: text(value.items),
@@ -415,7 +439,7 @@ function readPackages(value: Loose): PackagesMap {
   if (Array.isArray(value.unlimited)) packages.unlimited = value.unlimited.filter((word): word is string => typeof word === 'string')
   if (typeof value.devices === 'string') packages.devices = value.devices
   if (typeof value.price === 'string') packages.price = value.price
-  put(packages, 'page_size', pageSize(value.page_size))
+  put(packages, 'page_size', whole(value.page_size, undefined))
   return packages
 }
 
@@ -432,10 +456,9 @@ function readBalance(value: Loose): BalanceMap {
  * kind dropped, no key the recipe does not have. What is right stays as it was; what is no object at all (nothing kept
  * yet) is a new recipe.
  */
-export function readRecipe(value: unknown): Recipe {
+export function readRecipe(source: unknown): Recipe {
   const base = newRecipe()
-  if (!isObject(value)) return base
-  const source = value
+  if (!isObject(source)) return base
   const auth = isObject(source.auth) ? source.auth : {}
   const names = isObject(source.names) ? source.names : {}
   const values = isObject(source.values) ? source.values : {}
@@ -444,12 +467,13 @@ export function readRecipe(value: unknown): Recipe {
   const errors = isObject(source.errors) ? source.errors : {}
   const packaged = isObject(source.packages)
 
-  // Each request in the server's order; a required one missing as a new request of its usual method.
+  // Each request in the server's order; a required one missing — or a path missing — blank, of its usual method: a
+  // fault the editor shows and the server refuses, never a «/» that reads as written (a built recipe's gaps).
   const required = requiredRequests(packaged)
   const read: Partial<Record<RequestKey, RecipeRequest>> = {}
   for (const key of ALL_REQUESTS) {
-    if (isObject(requests[key])) read[key] = readRequest(requests[key], newRequest(usualMethod(key)))
-    else if (required.includes(key)) read[key] = newRequest(usualMethod(key))
+    if (isObject(requests[key])) read[key] = readRequest(requests[key], newRequest(usualMethod(key), ''))
+    else if (required.includes(key)) read[key] = newRequest(usualMethod(key), '')
   }
 
   const recipe: Recipe = {
@@ -464,14 +488,15 @@ export function readRecipe(value: unknown): Recipe {
     values: {
       unlimited_traffic: oneOf(values.unlimited_traffic, ['zero', 'null', 'omit'] as const, base.values.unlimited_traffic),
       never_expires: oneOf(values.never_expires, ['zero', 'null', 'omit'] as const, base.values.never_expires),
-      on: text(values.on, base.values.on),
-      off: text(values.off, base.values.off),
+      // Words left out stay blank: a fault, never a guess at the panel's own.
+      on: text(values.on),
+      off: text(values.off),
     },
     requests: read as Recipe['requests'],
     user: {
       root: text(user.root),
       many: user.many === true,
-      name: text(user.name, base.user.name),
+      name: text(user.name),
       limit: valueOf(user.limit, TRAFFIC_UNITS) ?? { path: '', unit: 'bytes' },
       expire: valueOf(user.expire, ['unix', 'unix_ms', 'iso', 'days_left'] as const) ?? { path: '', unit: 'unix' },
       enabled: isObject(user.enabled) ? { path: text(user.enabled.path), on: Array.isArray(user.enabled.on) ? user.enabled.on.filter(isScalar) : [] } : { path: '', on: [] },
@@ -482,7 +507,7 @@ export function readRecipe(value: unknown): Recipe {
   if (isObject(auth.token)) recipe.auth.token = { in: oneOf(auth.token.in, ['header', 'query'] as const, 'header'), name: text(auth.token.name), value: text(auth.token.value) }
   if (isObject(auth.login)) {
     const login = auth.login
-    recipe.auth.login = { request: readRequest(login.request, newRequest('POST')), token_path: text(login.token_path), minutes: whole(login.minutes, 60) }
+    recipe.auth.login = { request: readRequest(login.request, newRequest('POST', '')), token_path: text(login.token_path), minutes: whole(login.minutes, 60) }
     if (isObject(login.send)) {
       const send = login.send
       recipe.auth.login.send = { in: oneOf(send.in, ['header', 'query', 'cookie'] as const, 'header'), name: text(send.name), value: text(send.value) }
@@ -506,7 +531,7 @@ export function readRecipe(value: unknown): Recipe {
   if (isObject(source.list)) {
     const list = source.list
     recipe.list = typeof list.total === 'string' ? { items: text(list.items), total: list.total } : { items: text(list.items) }
-    put(recipe.list, 'page_size', pageSize(list.page_size))
+    put(recipe.list, 'page_size', whole(list.page_size, undefined))
   }
   if (isObject(source.configs_answer)) recipe.configs_answer = { path: text(source.configs_answer.path), format: oneOf(source.configs_answer.format, ['json', 'text'] as const, 'json') }
   if (isObject(source.packages)) recipe.packages = readPackages(source.packages)
@@ -515,11 +540,12 @@ export function readRecipe(value: unknown): Recipe {
   put(recipe.errors, 'no_credit', match(errors.no_credit))
   if (typeof errors.message === 'string') recipe.errors.message = errors.message
 
-  // A sign-in mode whose part is left out has it as a new recipe has it: what the editor shows is what is sent.
-  if (recipe.auth.mode === 'token') recipe.auth.token ??= newToken()
+  // A sign-in mode whose part is left out has it blank — what the editor shows is what is sent, its blanks faults the
+  // editor shows and the server refuses, never a usual shape that reads as the panel's own.
+  if (recipe.auth.mode === 'token') recipe.auth.token ??= { in: 'header', name: '', value: '' }
   if (recipe.auth.mode === 'login') {
-    recipe.auth.login ??= newLogin()
-    if (recipe.auth.login.token_path !== '') recipe.auth.login.send ??= newSend()
+    recipe.auth.login ??= { request: newRequest('POST', ''), token_path: '', minutes: 60 }
+    if (recipe.auth.login.token_path !== '') recipe.auth.login.send ??= { in: 'header', name: '', value: '' }
   }
 
   return recipe
@@ -536,11 +562,22 @@ export function parsedJson(json: string): unknown {
   }
 }
 
-/** The strings of a JSON value, at every depth: where a body's placeholders are. */
+/**
+ * The strings of a JSON value, at every depth and in their order: where a body's placeholders are. Read with a stack of
+ * its own: a body is read as it is typed, before it is refused for its depth, and any depth may be pasted.
+ */
 export function stringsOf(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  if (Array.isArray(value)) return value.flatMap(stringsOf)
-  return typeof value === 'object' && value !== null ? Object.values(value).flatMap(stringsOf) : []
+  const strings: string[] = []
+  const left = [value]
+  while (left.length > 0) {
+    const item = left.pop()
+    if (typeof item === 'string') strings.push(item)
+    if (typeof item !== 'object' || item === null) continue
+    // The last first, so the first is taken off next.
+    const inner: unknown[] = Object.values(item)
+    for (let at = inner.length - 1; at >= 0; at--) left.push(inner[at])
+  }
+  return strings
 }
 
 /** Whether a request's body is rows (a form, URL-encoded or multipart). */
@@ -597,6 +634,11 @@ function sendToSend<T extends { in: string; name: string; value: string }>(send:
   return send.in === 'query' ? { ...send, value: '{{token}}' } : send
 }
 
+/** The parts of `kept` that are there, in the server's order: `keys` names every one. */
+function inOrder<T extends object>(kept: Partial<T>, keys: readonly (keyof T)[]): T {
+  return Object.fromEntries(keys.filter((key) => kept[key] !== undefined).map((key) => [key, kept[key]])) as T
+}
+
 /** A user's optional readings: read only with a path, the draft keeping one emptied with its unit (or prefix) for later. */
 const OPTIONAL_READINGS = ['used', 'upload', 'download', 'on_hold', 'online', 'ip_limit', 'link', 'configs'] as const
 
@@ -609,7 +651,7 @@ function userToSend(user: Recipe['user']): Recipe['user'] {
   // A flag emptied of its path is no flag: the draft keeps its values for when one comes back.
   if (kept.ended?.path === '') delete kept.ended
   if (kept.credentials) kept.credentials = { username: kept.credentials.username ?? '', password: kept.credentials.password ?? '' }
-  const order = [
+  return inOrder<Recipe['user']>(kept, [
     'root',
     'many',
     'total',
@@ -629,8 +671,7 @@ function userToSend(user: Recipe['user']): Recipe['user'] {
     'online',
     'ip_limit',
     'credentials',
-  ] as const
-  return Object.fromEntries(order.filter((key) => kept[key] !== undefined).map((key) => [key, kept[key]])) as unknown as Recipe['user']
+  ])
 }
 
 /** The packages part as it is kept: no empty list of words, no blank device or price place, a page size only when its request pages. */
@@ -687,8 +728,7 @@ export function recipeToSend(recipe: Recipe): Recipe {
   if (recipe.requests.configs && recipe.configs_answer) sent.configs_answer = recipe.configs_answer
   if (recipe.packages) sent.packages = packagesToSend(recipe.packages, pages(recipe.requests.packages))
   if (recipe.requests.balance && recipe.balance) sent.balance = balanceToSend(recipe.balance)
-  const order = ['version', 'auth', 'names', 'values', 'secret', 'requests', 'user', 'list', 'configs_answer', 'packages', 'balance', 'errors'] as const
-  return Object.fromEntries(order.filter((key) => sent[key] !== undefined).map((key) => [key, sent[key]])) as unknown as Recipe
+  return inOrder<Recipe>(sent, ['version', 'auth', 'names', 'values', 'secret', 'requests', 'user', 'list', 'configs_answer', 'packages', 'balance', 'errors'])
 }
 
 /**

@@ -197,6 +197,17 @@ final class UnpaidCardExpiryTest extends DatabaseTestCase
         self::assertStringNotContainsString('فردا', PayDeadline::words(Carbon::parse('2026-03-29 22:10:00')));
         self::assertStringEndsWith('، ساعت ۰۰:۱۰', PayDeadline::words(Carbon::parse('2026-03-29 22:10:00')));
 
+        // Midnight is skipped (Cairo, 00:00 on to 01:00), then comes twice (Havana, 01:00 back to 00:00): the day before, that
+        // day itself in both its first hours, and the day after it.
+        foreach (['Africa/Cairo' => ['2026-04-23 21:30:00', '2026-04-23 22:30:00', '2026-04-24 21:30:00'], 'America/Havana' => ['2026-11-01 03:30:00', '2026-11-01 05:30:00', '2026-11-02 05:30:00']] as $zone => [$before, $night, $after]) {
+            LocalTime::use($zone);
+            Carbon::setTestNow($before);
+            self::assertStringStartsWith('فردا', PayDeadline::words(Carbon::parse($night)), $zone);
+            Carbon::setTestNow($night);
+            self::assertStringStartsWith('ساعت', PayDeadline::words(Carbon::parse($night)->addMinutes(10)), $zone);
+            self::assertStringStartsWith('فردا', PayDeadline::words(Carbon::parse($after)), $zone);
+        }
+
         LocalTime::use('Asia/Tehran');
         Carbon::setTestNow('2026-11-14 20:20:00');
         self::assertSame('فردا ساعت ۰۰:۲۰', PayDeadline::words(now()->addMinutes(30)), '23:50 in Tehran');

@@ -103,8 +103,8 @@ final class VandarGateway implements SingleUsePage
             'factorNumber' => $request->orderId,
             'description' => mb_substr($request->description, 0, self::DESCRIPTION_MAX),
         ]);
-        $token = self::token($answer['token'] ?? null);
-        if ($status < 200 || $status >= 300 || self::number($answer['status'] ?? null) !== self::DONE || $token === null) {
+        $token = GatewayHttp::id($answer['token'] ?? null, self::TOKEN);
+        if ($status < 200 || $status >= 300 || GatewayHttp::code($answer['status'] ?? null) !== self::DONE || $token === null) {
             throw new GatewayUnavailableException(self::refusal('would not open a payment', $status, $answer));
         }
 
@@ -122,15 +122,16 @@ final class VandarGateway implements SingleUsePage
     public function check(Payment $payment): OnlineVerdict
     {
         $invoice = $payment->invoice ?? [];
-        $token = self::token($invoice['token'] ?? null);
+        $token = GatewayHttp::id($invoice['token'] ?? null, self::TOKEN);
         $rial = $invoice['amount'] ?? null;
         if ($token === null || !is_int($rial)) {
             throw new GatewayUnavailableException("Payment #{$payment->id} keeps no Vandar token and amount.");
         }
 
         [$status, $answer] = $this->call(self::TRANSACTION, ['token' => $token]);
-        if (self::number($answer['status'] ?? null) === self::DONE) {
-            return match (self::number($answer['code'] ?? null)) {
+        // A server's error is no word of the payment, whatever its body says.
+        if ($status < 500 && GatewayHttp::code($answer['status'] ?? null) === self::DONE) {
+            return match (GatewayHttp::code($answer['code'] ?? null)) {
                 self::AWAITING => $this->verify($payment, $token, $rial, $status, $answer),
                 self::VERIFIED_BEFORE => $this->paid($payment, $token, $rial, $status, $answer),
                 // The customer pays again on a new token: Vandar's page opens once.
@@ -139,10 +140,10 @@ final class VandarGateway implements SingleUsePage
                 default => throw new GatewayUnavailableException(self::refusal("did not say what came of token {$token}", $status, $answer)),
             };
         }
-        // A refusal of the token — the way it may say one is not paid yet, which it does not write down —, unless it is
-        // of the key or this server's IP (the merchant's to put right): not yet while its page takes money; after, never
-        // the payment's end — it is asked again, and the task's late hours decide.
-        if (in_array($status, [200, 400, 422], true) && $answer !== [] && !self::aboutAccess($answer) && $payment->link_expires_at?->isFuture() === true) {
+        // A refusal of the token, in Vandar's own form (a number its `status`) — the way it may say one is not paid yet,
+        // which it does not write down —, unless it is of the key or this server's IP (the merchant's to put right): not
+        // yet while its page takes money; after, never the payment's end — it is asked again, and the task's late hours decide.
+        if (in_array($status, [200, 400, 422], true) && GatewayHttp::code($answer['status'] ?? null) !== null && !self::aboutAccess($answer) && $payment->link_expires_at?->isFuture() === true) {
             return OnlineVerdict::waiting();
         }
 
@@ -164,7 +165,7 @@ final class VandarGateway implements SingleUsePage
 
         [$status, $answer] = $this->call(self::VERIFY, ['token' => $token]);
 
-        return match (self::number($answer['status'] ?? null)) {
+        return match ($status >= 500 ? null : GatewayHttp::code($answer['status'] ?? null)) {
             // What verify leaves out, transaction said.
             self::DONE => $this->paid($payment, $token, $rial, $status, $answer + $transaction),
             self::VERIFIED_BEFORE => $this->paid($payment, $token, $rial, $status, $transaction),
@@ -187,9 +188,8 @@ final class VandarGateway implements SingleUsePage
         if ($other !== null) {
             $this->logger->warning('Vandar verified token {token} of payment #{id} for its amount under {other}: paid all the same, the token being the payment\'s own', ['token' => $token, 'id' => $payment->id, 'other' => $other]);
         }
-        $reference = $answer['transId'] ?? null;
 
-        return OnlineVerdict::paid(is_int($reference) || (is_string($reference) && preg_match('/^\d{1,30}$/D', $reference) === 1) ? (string) $reference : $token);
+        return OnlineVerdict::paid(GatewayHttp::id($answer['transId'] ?? null, GatewayHttp::REFERENCE) ?? $token);
     }
 
     /**
@@ -270,20 +270,6 @@ final class VandarGateway implements SingleUsePage
         }
 
         return GatewayHttp::call($this->http, 'Vandar', 'POST', self::API . $path, ['json' => ['api_key' => $this->apiKey] + $body]);
-    }
-
-    /** A token as Vandar writes one — text, or digits as a number —; null for anything else. */
-    private static function token(mixed $token): ?string
-    {
-        $token = is_int($token) && $token > 0 ? (string) $token : $token;
-
-        return is_string($token) && preg_match(self::TOKEN, $token) === 1 ? $token : null;
-    }
-
-    /** A status or code as Vandar writes it — a number, or its digits —; null for anything else. */
-    private static function number(mixed $value): ?int
-    {
-        return is_int($value) || (is_string($value) && preg_match('/^\d{1,3}$/D', $value) === 1) ? (int) $value : null;
     }
 
     /** A sum in Rial as Vandar writes one — 10000, "10000" or "1000.00" —; null for anything else. */

@@ -43,6 +43,17 @@ enum GroupProblem: string
     }
 
     /**
+     * What a report that got through proves over. Telegram tells the bot nothing when topics are turned on again; the
+     * rights a member without them may still post without are not among them.
+     *
+     * @return list<self>
+     */
+    public static function overOnceSent(): array
+    {
+        return [self::ForumOff, self::Removed];
+    }
+
+    /**
      * What the bot's membership says about reporting there: null for an admin with the "manage topics" right.
      *
      * @param array<string, mixed> $member A ChatMember of the bot

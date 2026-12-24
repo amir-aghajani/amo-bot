@@ -17,9 +17,9 @@ use App\Modules\Telegram\Admin\Ui\Words as Vocabulary;
 /**
  * An import that ended — done, failed or cancelled —: how it ended (a failure's words), what it did of each kind with
  * the notes on what came (customers with no join day in the source), and why some things did not come, each listed a
- * page at a time (ImportProblemsScreen). «➕ انتقال تازه» starts another; its
- * record can be deleted, asked first (what it brought stays, and a later import still knows it). A report gone meanwhile
- * — deleted in the panel, or by a tap before — opens the imports.
+ * page at a time (ImportProblemsScreen). «➕ انتقال تازه» starts another; its record can be deleted, asked first (what it
+ * brought stays, and a later import still knows it). A report gone meanwhile — deleted in the panel, or by a tap before —
+ * opens the imports.
  *
  * Actions: `del` (id: asks), `gone` (id: deletes — an import that ended alone, never one under way).
  */
@@ -54,7 +54,7 @@ final class ImportReportScreen extends BaseScreen
                 default => $started ? 'آنچه پیش از لغو منتقل شده بود در فروشگاه مانده است. هر وقت خواستید دوباره منتقل کنید؛ آنچه آمده دوباره نمی‌آید.' : 'پیش از نوشتن لغو شد؛ چیزی در فروشگاه نوشته نشد.',
             });
 
-        $counts = is_array($import['counts'] ?? null) ? $import['counts'] : null;
+        $counts = Json::object($import, 'counts');
         if ($counts !== null) {
             $view->section('✅ آنچه منتقل شد');
             $lines = [];
@@ -72,11 +72,11 @@ final class ImportReportScreen extends BaseScreen
             $view->lines(...($lines === [] ? ['چیزی منتقل نشد.'] : $lines));
         }
         // Notes on what came — never among the problems: «ℹ️ ۱۲ مشتری بدون تاریخ عضویت در منبع؛ …».
-        foreach (array_filter(Json::part(Json::part($import, 'problems'), 'notes'), is_array(...)) as $note) {
+        foreach (Json::rows(Json::part($import, 'problems'), 'notes') as $note) {
             $view->line('ℹ️ ' . Fmt::number((int) ($note['count'] ?? 0)) . ' ' . Fmt::e((string) ($note['label'] ?? '')));
         }
 
-        $reasons = array_values(array_filter(Json::part(Json::part($import, 'problems'), 'by_reason'), is_array(...)));
+        $reasons = Json::rows(Json::part($import, 'problems'), 'by_reason');
         if ($reasons !== []) {
             $view->section('📋 آنچه نیامد')->line('هر مورد با دلیلش. مواردی که پنلشان جواب نداد، با اجرای دوباره انتقال از همان پشتیبان یا پشتیبان تازه‌تر منتقل می‌شوند.');
             foreach ($reasons as $reason) {
@@ -104,8 +104,8 @@ final class ImportReportScreen extends BaseScreen
                     danger: true,
                 );
             case 'gone':
-                // DELETE would cancel an import under way: a report's yes deletes one that ended alone, and one gone
-                // already (a second tap) needs nothing more.
+                // Only an import that ended has a report (the API refuses to delete one under way); one gone already (a
+                // second tap) needs nothing more.
                 $import = Words::import($admin, $id);
                 if ($import !== null && !isset(self::TITLES[(string) ($import['phase'] ?? '')])) {
                     $admin->notice('⚠️ ' . Vocabulary::OLD_BUTTON);

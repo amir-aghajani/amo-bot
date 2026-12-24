@@ -53,6 +53,18 @@ final class IssuanceThrottleTest extends HttpTestCase
         self::assertSame(200, $this->nonce()->getStatusCode(), 'ten minutes on, its window closed');
     }
 
+    /** A host has a whole IPv6 /64 to ask from, and writes what it likes into a forwarding header: neither is another address. */
+    public function testAnIpv6NetworkIsOneAddressAndAForwardingHeaderNone(): void
+    {
+        for ($i = 1; $i <= SignInThrottle::ISSUE_MAX; $i++) {
+            self::assertSame(200, $this->from("2001:db8:1:1::{$i}")->getStatusCode(), "nonce {$i}");
+        }
+
+        self::assertSame(429, $this->from('2001:db8:1:1:ffff::1')->getStatusCode(), 'the same /64');
+        self::assertSame(429, $this->from('2001:db8:1:1::1', ['X-Forwarded-For' => '198.51.100.9'])->getStatusCode(), 'forwarded by no proxy the shop trusts');
+        self::assertSame(200, $this->from('2001:db8:1:2::1')->getStatusCode(), 'the next /64');
+    }
+
     public function testARefusalThatCostsNothingIsNotCounted(): void
     {
         for ($i = 1; $i <= SignInThrottle::ISSUE_MAX; $i++) {
@@ -91,9 +103,19 @@ final class IssuanceThrottleTest extends HttpTestCase
         return $this->postJson($this->storeApi($this->website, '/auth/nonce'));
     }
 
-    /** A nonce asked for from another address — straight into the app: the description has nothing to say of where a request came from. */
-    private function from(string $address): ResponseInterface
+    /**
+     * A nonce asked for from another address — straight into the app: the description has nothing to say of where a
+     * request came from.
+     *
+     * @param array<string, string> $headers
+     */
+    private function from(string $address, array $headers = []): ResponseInterface
     {
-        return $this->app()->http()->handle((new ServerRequestFactory())->createServerRequest('POST', 'http://localhost' . $this->storeApi($this->website, '/auth/nonce'), ['REMOTE_ADDR' => $address]));
+        $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost' . $this->storeApi($this->website, '/auth/nonce'), ['REMOTE_ADDR' => $address]);
+        foreach ($headers as $name => $value) {
+            $request = $request->withHeader($name, $value);
+        }
+
+        return $this->app()->http()->handle($request);
     }
 }

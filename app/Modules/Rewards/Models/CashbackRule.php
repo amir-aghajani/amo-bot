@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -31,6 +32,7 @@ use Illuminate\Support\Carbon;
 class CashbackRule extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     /** The kinds a rule that names none is for. */
     public const DEFAULT_TYPES = [OrderType::Purchase->value, OrderType::Renewal->value];

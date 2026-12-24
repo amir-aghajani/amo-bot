@@ -32,6 +32,7 @@ final class StoreWalletTest extends HttpTestCase
             'balance' => '75000.00',
             'credit' => '0.00',
             'spendable' => '75000.00',
+            'usage_starts_off' => false,
             'top_up' => ['min' => '10000.00', 'max' => '500000000.00', 'presets' => ['50000.00', '100000.00', '200000.00', '500000.00'], 'random' => []],
             // «انتقال موجودی», off by default (StoreWalletTransfersTest).
             'transfer' => null,
@@ -86,6 +87,20 @@ final class StoreWalletTest extends HttpTestCase
 
         $line = $this->decode($this->get($this->storeApi($this->website, '/wallet/transactions')))['transactions'][0];
         self::assertSame(['debit', '30000.00', '-20000.00'], [$line['type'], $line['amount'], $line['balance_after']]);
+    }
+
+    public function testItSaysWhenAUsageServiceBoughtNowWouldStartSwitchedOff(): void
+    {
+        $says = function (string $amount, int $telegram): bool {
+            $this->bearer($this->customerSession($this->wallet($this->customer(['telegram_id' => $telegram]), $amount)));
+
+            return $this->decode($this->get($this->storeApi($this->website, '/wallet')))['usage_starts_off'];
+        };
+
+        self::assertSame([true, false], [$says('0', 7001), $says('1000', 7002)], 'at zero, unless the shop says otherwise');
+
+        $this->botSettings('payg', ['payg_enabled' => true, 'payg_stop_balance' => '5000', 'payg_least_charge' => '1000', 'payg_warn_gb' => 1]);
+        self::assertSame([true, false], [$says('5000', 7003), $says('5001', 7004)], 'at the balance the shop stops such services at');
     }
 
     public function testTheLedgerNewestLineFirstAPageAtATime(): void

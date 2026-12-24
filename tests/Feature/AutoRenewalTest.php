@@ -14,9 +14,13 @@ use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Enums\GiftMode;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\AutoRenewUnavailableException;
@@ -41,6 +45,7 @@ use Monolog\LogRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BotTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\GiftRows;
 
 /**
  * «تمدید خودکار»: the customer's switch on the service screen, and the task that renews a service from the wallet once its
@@ -49,6 +54,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class AutoRenewalTest extends BotTestCase
 {
+    use GiftRows;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -114,6 +121,22 @@ final class AutoRenewalTest extends BotTestCase
         $subscription->forceFill(['auto_renew' => false])->save();
         $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
         self::assertNotContains(SubscriptionHandler::autoRenewCallback($subscription->id, true), $this->callbacks(0), 'the switch is not offered: it would not renew it');
+    }
+
+    public function testARenewalByItselfGetsTheShopsGiftsTheFirstOfAChoice(): void
+    {
+        $this->giftOfferRow('انتخابی', [['kind' => GiftKind::Days, 'amount' => '5'], ['kind' => GiftKind::Traffic, 'amount' => '10']], ['on_renewal' => true, 'mode' => GiftMode::Choice]);
+        $this->giftOfferRow('زودهنگام', [['kind' => GiftKind::Traffic, 'amount' => '7']], ['on_renewal' => true, 'early_days' => 5]);
+        $subscription = $this->due('ali_1');
+        $this->wallet($this->ali, '120000');
+
+        $this->renewNow();
+
+        $order = Order::query()->sole();
+        self::assertSame([OrderStatus::Fulfilled, null], [$order->status, $order->gift_picks]);
+        self::assertSame([GiftKind::Days, OrderGiftStatus::Given], [$order->gifts()->sole()->kind, $order->gifts()->sole()->status], 'a day before the end is no early renewal');
+        $subscription->refresh();
+        self::assertSame(['2026-10-26 12:00:00', 60 * Traffic::GIGABYTE], [$subscription->expires_at?->format('Y-m-d H:i:s'), $subscription->traffic_limit_bytes]);
     }
 
     public function testAPriceOutsideTheWalletsBoundsIsNotRenewedFromItNorOfferedTheSwitch(): void
@@ -293,6 +316,25 @@ final class AutoRenewalTest extends BotTestCase
         self::assertSame([$later->id], Order::query()->pluck('subscription_id')->all(), 'three days out, once the admin says three');
     }
 
+    public function testAPlanTakenOutOfRenewalsRenewsNothingByItselfNorOffersTheSwitch(): void
+    {
+        $this->wallet($this->ali, '300000');
+        $subscription = $this->due('ali_1');
+        $this->plan->forceFill(['for_renewal' => false])->save();
+        $autoRenewal = $this->service(AutoRenewal::class);
+
+        self::assertSame([], $autoRenewal->due(), 'not among those due');
+        $autoRenewal->renew($subscription->refresh());
+        self::assertSame([0, '300000.00'], [Order::query()->count(), $this->ali->balance()], 'asked of it all the same: nothing ordered, nothing charged');
+        self::assertFalse($autoRenewal->offeredFor($subscription));
+
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
+        self::assertContains(SubscriptionHandler::autoRenewCallback($subscription->id, false), $this->callbacks(0), 'left on, the switch shows to be turned off');
+        $subscription->forceFill(['auto_renew' => false])->save();
+        $this->send($this->tap(SubscriptionHandler::serviceCallback($subscription->id)));
+        self::assertNotContains(SubscriptionHandler::autoRenewCallback($subscription->id, true), $this->callbacks(0), 'nor offered to be turned on: it would not renew it');
+    }
+
     public function testAShortWalletIsToldOnceAndTheServiceRenewedOnceItCanPay(): void
     {
         $subscription = $this->due('ali_1');
@@ -314,6 +356,169 @@ final class AutoRenewalTest extends BotTestCase
 
         self::assertSame(OrderStatus::Fulfilled, Order::query()->sole()->status, 'renewed on the next run once the wallet can pay');
         self::assertSame([$this->autoRenewed($subscription->refresh(), '30000.00')], $this->said());
+    }
+
+    /** The window opens two days before the deadline to the second, and the wallet pays with its last Toman — not one less. */
+    public function testTheWindowAndTheWalletAreHeldToTheirVeryEdge(): void
+    {
+        $subscription = $this->due('ali_1', ['expires_at' => now()->addDays(2)->addSecond()]);
+        $this->wallet($this->ali, '119999');
+        $this->renewNow();
+        self::assertSame([], $this->calls(), 'a second before the window: nothing said, nothing asked');
+
+        Carbon::setTestNow(now()->addSecond());
+        $this->renewNow();
+        self::assertSame([0, '119999.00'], [Order::query()->count(), $this->ali->balance()], 'one Toman short: nothing ordered, nothing charged');
+        self::assertSame([$this->short($subscription, '119999')], $this->said());
+
+        $this->wallet($this->ali, '120000');
+        $this->renewNow();
+        self::assertSame([OrderStatus::Fulfilled, '0.00'], [Order::query()->sole()->status, $this->ali->balance()], 'the last Toman');
+    }
+
+    /** What the plan costs as it renews is what is charged, whatever it cost as the switch was turned on. */
+    public function testAPlanRepricedSinceIsChargedAndSaidAtItsPriceNow(): void
+    {
+        $subscription = $this->due('ali_1');
+        $this->wallet($this->ali, '120000');
+        $this->plan->forceFill(['price' => '150000.00'])->save();
+
+        $this->renewNow();
+        self::assertSame([0, '120000.00'], [Order::query()->count(), $this->ali->balance()], 'enough for the price before alone');
+        self::assertSame([$this->short($subscription, '120000')], $this->said(), 'told the price now');
+
+        $this->wallet($this->ali, '200000');
+        $this->renewNow();
+        self::assertSame(['150000.00', '50000.00'], [Order::query()->sole()->amount, $this->ali->balance()]);
+    }
+
+    public function testAServiceWhosePlanWasDeletedIsNeitherRenewedNorSaidShort(): void
+    {
+        $subscription = $this->due('ali_1');
+        $this->wallet($this->ali, '300000');
+        $this->plan->delete();
+        self::assertNull($subscription->refresh()->plan_id, 'the service stays, of no plan');
+
+        $this->renewNow();
+        $this->service(AutoRenewal::class)->renew($subscription);
+        self::assertSame([0, '300000.00', []], [Order::query()->count(), $this->ali->balance(), $this->calls()]);
+        self::assertFalse($this->service(AutoRenewal::class)->offeredFor($subscription));
+    }
+
+    /** @return iterable<string, array{\Closure(self, Subscription, \Closure(): mixed): void}> When the owner's hand reaches the plan: as the service's panel is asked, or before its turn */
+    public static function momentsOfARun(): iterable
+    {
+        yield 'before its turn' => [static function (self $test, Subscription $service, \Closure $change): void {
+            $change();
+            $test->service(AutoRenewal::class)->renew($service);
+        }];
+        yield 'as its panel is asked' => [static function (self $test, Subscription $service, \Closure $change): void {
+            FakeProvider::$onCall = static function () use ($change): void {
+                FakeProvider::$onCall = null;
+                $change();
+            };
+            $test->service(AutoRenewal::class)->renew($service);
+        }];
+    }
+
+    /** @param \Closure(self, Subscription, \Closure(): mixed): void $run */
+    #[DataProvider('momentsOfARun')]
+    public function testAPlanDeletedSinceTheRunReadItsServicesRenewsNothingAndBreaksNothing(\Closure $run): void
+    {
+        $this->due('ali_1');
+        $this->wallet($this->ali, '300000');
+        [$read] = $this->service(AutoRenewal::class)->due();
+
+        $logs = $this->logs();
+        $run($this, $read, fn() => Plan::query()->whereKey($this->plan->id)->delete());
+
+        self::assertSame([0, '300000.00', []], [Order::query()->count(), $this->ali->balance(), $this->calls()], 'nothing ordered, charged nor said');
+        self::assertTrue($logs->hasInfoThatContains('its plan was deleted'));
+        self::assertFalse($this->service(AutoRenewal::class)->offeredFor($read->refresh()), 'reminded of its end instead');
+    }
+
+    /** @param \Closure(self, Subscription, \Closure(): mixed): void $run */
+    #[DataProvider('momentsOfARun')]
+    public function testAPlanRepricedInTheMiddleOfARunIsChargedAtItsPriceNow(\Closure $run): void
+    {
+        $this->due('ali_1');
+        $this->wallet($this->ali, '300000');
+        [$read] = $this->service(AutoRenewal::class)->due();
+
+        $run($this, $read, fn() => Plan::query()->whereKey($this->plan->id)->update(['price' => '150000.00']));
+
+        self::assertSame(['150000.00', '150000.00'], [Order::query()->sole()->amount, $this->ali->balance()]);
+    }
+
+    public function testAPlanRepricedPastTheWalletAsItsPanelIsAskedIsSaidShortAtItsPriceNow(): void
+    {
+        $this->due('ali_1');
+        $this->wallet($this->ali, '130000');
+        [$read] = $this->service(AutoRenewal::class)->due();
+        FakeProvider::$onCall = function (): void {
+            FakeProvider::$onCall = null;
+            $this->plan->forceFill(['price' => '150000.00'])->save();
+        };
+
+        $this->service(AutoRenewal::class)->renew($read);
+
+        self::assertSame([OrderStatus::Cancelled, '130000.00'], [Order::query()->sole()->status, $this->ali->balance()]);
+        self::assertSame([$this->short($read->refresh(), '130000')], $this->said());
+    }
+
+    public function testAPlanRepricedPastTheWalletsBoundsAsItsPanelIsAskedLeavesNoOrderOpen(): void
+    {
+        $this->due('ali_1');
+        $this->wallet($this->ali, '300000');
+        $this->walletMethod()->forceFill(['max_amount' => '140000.00'])->save();
+        [$read] = $this->service(AutoRenewal::class)->due();
+        FakeProvider::$onCall = function (): void {
+            FakeProvider::$onCall = null;
+            $this->plan->forceFill(['price' => '150000.00'])->save();
+        };
+
+        $this->service(AutoRenewal::class)->renew($read);
+
+        $order = Order::query()->sole();
+        self::assertSame([OrderStatus::Cancelled, AutoRenewal::NOTE_OUT_OF_BOUNDS, '300000.00', []], [$order->status, $order->notes, $this->ali->balance(), $this->said()], 'charged nothing, and says why');
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function panelsThatGaveNoAnswer(): iterable
+    {
+        yield 'the panel renewed it' => [true];
+        yield 'the panel never got it' => [false];
+    }
+
+    /** The panel gives no answer to the renewal: charged once, never by a later run, and support's retry gives the month once. */
+    #[DataProvider('panelsThatGaveNoAnswer')]
+    public function testARenewalThePanelNeverAnsweredIsChargedOnceAndGivenOnce(bool $renewed): void
+    {
+        $subscription = $this->due('ali_1');
+        $this->wallet($this->ali, '300000');
+        if ($renewed) {
+            FakeProvider::$unanswered[$this->server->id] = ['updateClient'];
+            // And no look after it either.
+            FakeProvider::$onCall = function (int $server, string $call): void {
+                FakeProvider::$down = $call !== 'updateClient' && FakeProvider::$updated !== [] ? [$server] : [];
+            };
+        } else {
+            FakeProvider::$failing[$this->server->id] = ['updateClient' => ConnectionFailure::Timeout];
+        }
+
+        $this->renewNow();
+        $order = Order::query()->sole();
+        self::assertSame([OrderStatus::Failed, '180000.00'], [$order->status, $this->ali->balance()]);
+
+        FakeProvider::$unanswered = FakeProvider::$failing = FakeProvider::$down = [];
+        FakeProvider::$onCall = null;
+        Carbon::setTestNow(now()->addMinutes(Server::BACKOFF_MINUTES));
+        $this->renewNow();
+        self::assertSame([1, '180000.00'], [Order::query()->count(), $this->ali->balance()], 'the next run charges nothing');
+
+        self::assertTrue($this->service(OrderService::class)->deliver($order->refresh()));
+        self::assertSame(['2026-10-21 12:00:00', '2026-10-21 12:00:00'], [$subscription->refresh()->expires_at?->format('Y-m-d H:i:s'), FakeProvider::$clients[$this->server->id]['ali_1']->expiry->deadline()?->format('Y-m-d H:i:s')], 'one month, on the panel and here');
+        self::assertCount(1, FakeProvider::$updated, 'sent once in all');
     }
 
     public function testAShortWalletIsToldTheServicesTrafficRanOutInPlaceOfTheDaysLeft(): void
@@ -773,6 +978,10 @@ final class AutoRenewalTest extends BotTestCase
         $this->botSettings('auto_renew', ['auto_renew_days' => 2, 'auto_renew_default' => true]);
         $second = $this->buy($this->ali, $this->plan, $this->server)->subscription;
         self::assertTrue($second?->auto_renew);
+
+        $this->plan->forceFill(['for_renewal' => false])->save();
+        $third = $this->buy($this->ali, $this->plan->refresh(), $this->server)->subscription;
+        self::assertFalse($third?->auto_renew, 'off on a plan taken out of renewals: it would renew nothing');
     }
 
     /**

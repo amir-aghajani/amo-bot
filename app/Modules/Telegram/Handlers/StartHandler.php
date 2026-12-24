@@ -11,6 +11,7 @@ use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Users\Enums\UserRole;
+use App\Modules\Users\Models\User;
 
 /**
  * /start, /menu and the contact card the phone gate just took (ContactHandler): the greeting and the main menu
@@ -50,9 +51,9 @@ final class StartHandler implements Handler
 
             return;
         }
-        if (!$user->isAdmin()) {
-            $user->role = UserRole::Admin;
-            $user->save();
+        // The role goes where the Telegram account is as it is written: taken off this account on the website meanwhile, to none.
+        if (User::query()->where('telegram_id', $user->telegram_id)->where('role', '!=', UserRole::Admin->value)->update(['role' => UserRole::Admin->value]) === 1) {
+            $user->forceFill(['role' => UserRole::Admin])->syncOriginalAttribute('role');
             // The link's role: it goes with the link.
             $this->owners->raised($user->telegram_id);
         }

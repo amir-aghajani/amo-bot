@@ -51,11 +51,12 @@ describe('a request held to the API description', () => {
     expect(contractProblem(request('GET', '/api/owner/plans'))).toBe('GET /api/owner/plans: {panel}: "owner", none of "admin", "agent"')
   })
 
-  it('reads a query’s described parameters as the server casts them, and passes the others by', () => {
+  it('reads a query’s parameters as the server casts them, and takes none the operation does not name', () => {
     expect(contractProblem(request('GET', '/api/admin/orders?page=0'))).toBe('GET /api/admin/orders: ?page: 0, below 1')
     expect(contractProblem(request('GET', '/api/admin/orders?page=two'))).toBe('GET /api/admin/orders: ?page: "two", where it takes a whole number')
     expect(contractProblem(request('GET', '/api/admin/orders?from=2026-10'))).toBe('GET /api/admin/orders: ?from: "2026-10", not a date')
-    expect(contractProblem(request('GET', '/api/admin/orders?colour=red'))).toBeNull()
+    // A name misspelt filters nothing, and the server says nothing of it.
+    expect(contractProblem(request('GET', '/api/admin/orders?page=2&colour=red&colour=blue'))).toBe('GET /api/admin/orders: ?colour: a parameter the operation does not take')
   })
 
   it('reads a header’s described parameters as the server casts them — the shop the owner’s tab names — and passes the others by', () => {

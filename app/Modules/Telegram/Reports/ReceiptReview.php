@@ -9,9 +9,12 @@ use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
+use App\Modules\Payments\Enums\PaymentStatus;
+use App\Modules\Payments\Exceptions\PaymentChangedException;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentDirectory;
+use App\Modules\Payments\Services\Receipts;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Models\ReportMessage;
@@ -27,8 +30,8 @@ use Psr\Log\LoggerInterface;
  * the payments screen does (its rules, the customer told, the admin recorded as the reviewer; an admin's own receipt is
  * another admin's to approve). «رد» asks first — without a reason, or with one the admin writes as a reply to the bot's
  * prompt. The prompt is recorded as it is posted, and a reply counts as a reason only when it answers that very message
- * in the receipts topic — never judged by the replied message's words, which may be a customer's. A decided receipt
- * loses its buttons.
+ * in the receipts topic — never judged by the replied message's words, which may be a customer's. «تایید» on a picture
+ * sent for another payment too (Payment::samePicture()) says so and asks again. A decided receipt loses its buttons.
  */
 final class ReceiptReview implements GroupHandler
 {
@@ -36,6 +39,7 @@ final class ReceiptReview implements GroupHandler
     public const PREFIX = 'rv:';
 
     private const APPROVE = 'ok';
+    private const APPROVE_SAME = 'os';
     private const REJECT = 'no';
     private const REJECT_PLAIN = 'nx';
     private const REJECT_WITH_REASON = 'nw';
@@ -43,7 +47,7 @@ final class ReceiptReview implements GroupHandler
 
     /** The `ref` a recorded prompt for a reason carries: `prompt:<payment id>`. */
     private const PROMPT_REF = 'prompt:';
-    private const PROMPT = "✍️ دلیل رد رسید پرداخت \u{200E}#%d را در پاسخ به همین پیام بنویسید؛ مشتری آن را به عنوان توضیح پشتیبانی می‌بیند.%s";
+    private const PROMPT = "✍️ دلیل رد رسید پرداخت \u{200E}#%d را در پاسخ به همین پیام بنویسید؛ مشتری آن را به عنوان توضیح پشتیبانی می‌بیند.";
 
     /** What only the shop's managers may do here, as the refusal says it (GroupButtons::onlyAdmins()). */
     private const MAY = 'رسید را تایید یا رد کنند';
@@ -79,7 +83,7 @@ final class ReceiptReview implements GroupHandler
     public function handle(Update $update): void
     {
         $args = $update->callbackArgs(self::PREFIX) ?? [];
-        if (count($args) !== 2 || !in_array($args[0], [self::APPROVE, self::REJECT, self::REJECT_PLAIN, self::REJECT_WITH_REASON, self::BACK], true)) {
+        if (count($args) !== 2 || !in_array($args[0], [self::APPROVE, self::APPROVE_SAME, self::REJECT, self::REJECT_PLAIN, self::REJECT_WITH_REASON, self::BACK], true)) {
             $this->groupButtons->answer($update);
 
             return;
@@ -98,8 +102,16 @@ final class ReceiptReview implements GroupHandler
             return;
         }
 
+        // The picture was sent for another payment too, perhaps after this report said nothing of it: told, then asked again.
+        $same = $action === self::APPROVE ? $payment->samePicture() : null;
+        if ($same !== null) {
+            $this->showButtons($update, $payment, self::sameButtons($payment->id), sprintf(Receipts::SAME_PICTURE, "\u{200E}#{$same}"));
+
+            return;
+        }
+
         match ($action) {
-            self::APPROVE => $this->approve($update, $payment, $admin),
+            self::APPROVE, self::APPROVE_SAME => $this->approve($update, $payment, $admin),
             self::REJECT_PLAIN => $this->reject($update, $payment, $admin),
             self::REJECT_WITH_REASON => $this->askReason($update, $payment, $admin),
             // «رد» and «بازگشت» only change the buttons, while there is still something to decide.
@@ -163,16 +175,20 @@ final class ReceiptReview implements GroupHandler
         return true;
     }
 
+    /**
+     * «تایید» is of a receipt in review: one decided since — another admin's rejection above all — loses the buttons and
+     * says what became of it, and is never approved over (by hand, that is the payment's own screen's).
+     */
     private function approve(Update $update, Payment $payment, User $admin): void
     {
         try {
-            $this->actions->approve($payment, Actor::groupAdmin($admin));
+            $this->actions->approve($payment, Actor::groupAdmin($admin), PaymentStatus::AwaitingReview);
         } catch (ActorRefusedException $e) {
             // Their own receipt: another admin's to decide, so the buttons stay.
             $this->groupButtons->answer($update, $e->getMessage(), alert: true);
 
             return;
-        } catch (ValidationException|OrderNotPayableException $e) {
+        } catch (ValidationException|OrderNotPayableException|PaymentChangedException $e) {
             $this->groupButtons->dismiss($update, $e->getMessage());
 
             return;
@@ -207,10 +223,8 @@ final class ReceiptReview implements GroupHandler
     }
 
     /**
-     * «رد با نوشتن دلیل»: the bot asks under the receipt for the reason as a reply to its prompt (a ForceReply that
-     * mentions the admin when they have a @username — after a left-to-right mark, or the Persian words before it would
-     * show it «sara@» —, the reply field theirs alone; anyone's when it names nobody, as Telegram's `selective` would
-     * open it for no one), recorded so the reply can be told apart; the receipt keeps its two buttons meanwhile.
+     * «رد با نوشتن دلیل»: the bot asks under the receipt for the reason as a reply to its prompt (GroupButtons::ask());
+     * the receipt keeps its two buttons meanwhile.
      */
     private function askReason(Update $update, Payment $payment, User $admin): void
     {
@@ -219,29 +233,18 @@ final class ReceiptReview implements GroupHandler
 
             return;
         }
-        $chatId = (int) $update->chatId();
-        $messageId = (int) $update->messageId();
-
-        $handle = $admin->handle();
-        $text = sprintf(self::PROMPT, $payment->id, $handle === null ? '' : " \u{200E}@" . $handle);
-        $promptId = $this->groupButtons->say($chatId, $messageId, GroupButtons::threadOf($update->message() ?? []), $text, [
-            'force_reply' => true,
-            ...($handle === null ? [] : ['selective' => true]),
-            'input_field_placeholder' => 'دلیل رد رسید',
-        ]);
-        if ($promptId !== null) {
-            ReportMessage::posted(Topic::Receipts, $text, self::PROMPT_REF . $payment->id, $chatId, $promptId);
-        }
+        $this->groupButtons->ask($update, $admin, Topic::Receipts, self::PROMPT_REF . $payment->id, sprintf(self::PROMPT, $payment->id), 'دلیل رد رسید');
         $this->groupButtons->buttons($update, self::buttons($payment->id));
         $this->groupButtons->answer($update, self::WRITE_REASON);
     }
 
     /**
-     * Put these buttons under the receipt while it still waits for review; one decided meanwhile loses them.
+     * Put these buttons under the receipt while it still waits for review, `$told` said in a popup; one decided meanwhile
+     * loses them.
      *
      * @param list<list<array<string, mixed>>> $rows
      */
-    private function showButtons(Update $update, Payment $payment, array $rows): void
+    private function showButtons(Update $update, Payment $payment, array $rows, ?string $told = null): void
     {
         if (!$this->actions->allowed($payment)['reject']) {
             $this->groupButtons->dismiss($update, $this->actions->refusal($payment, 'reject'));
@@ -250,7 +253,16 @@ final class ReceiptReview implements GroupHandler
         }
 
         $this->groupButtons->buttons($update, $rows);
-        $this->groupButtons->answer($update);
+        $this->groupButtons->answer($update, $told, alert: $told !== null);
+    }
+
+    /** @return list<list<array<string, mixed>>> «تایید» pressed on a picture sent for another payment too: approve all the same, or back. */
+    private static function sameButtons(int $paymentId): array
+    {
+        return InlineKeyboard::make()
+            ->row(InlineKeyboard::callback('✅ با وجود رسید تکراری تایید شود', self::data(self::APPROVE_SAME, $paymentId), 'danger'))
+            ->row(InlineKeyboard::callback('⬅️ بازگشت', self::data(self::BACK, $paymentId)))
+            ->build()['inline_keyboard'];
     }
 
     /** @return list<list<array<string, mixed>>> «رد» opened: without a reason, with one, or back. */

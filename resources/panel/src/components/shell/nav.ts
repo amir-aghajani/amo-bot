@@ -18,6 +18,7 @@ import {
   Megaphone,
   MessageSquareText,
   Package,
+  PackagePlus,
   Radio,
   Settings,
   ShoppingCart,
@@ -143,9 +144,9 @@ export const SALES_GROUP: NavGroup = {
 }
 
 /**
- * The shop's discounts and rewards («تخفیف و جوایز»): its discount codes and sales, its loyalty tiers and cashback, its
- * gift codes, its lucky wheel and its nightly draw — each page adds its own entry here, and the group stands in both
- * panels' menus after «فروش» once it has one.
+ * The shop's discounts and rewards («تخفیف و جوایز»): its discount codes and sales, the gifts that come with a purchase,
+ * its loyalty tiers and cashback, its gift codes, its lucky wheel and its nightly draw — in both panels' menus after
+ * «فروش».
  */
 export const MARKETING_GROUP: NavGroup = {
   id: 'marketing',
@@ -154,6 +155,7 @@ export const MARKETING_GROUP: NavGroup = {
   items: [
     { id: 'discounts', title: 'کدهای تخفیف', to: '/discounts', icon: TicketPercent },
     { id: 'sales', title: 'فروش ویژه', to: '/sales', icon: Flame },
+    { id: 'purchase-gifts', title: 'هدیه همراه خرید', to: '/purchase-gifts', icon: PackagePlus },
     { id: 'loyalty', title: 'سطوح وفاداری', to: '/loyalty', icon: Crown },
     { id: 'cashback', title: 'کش‌بک', to: '/cashback', icon: HandCoins },
     { id: 'gift-codes', title: 'کدهای هدیه', to: '/gift-codes', icon: Gift },
@@ -166,6 +168,12 @@ export const MARKETING_GROUP: NavGroup = {
 export const DISCOUNT_SECTIONS: NavSection<'codes' | 'settings'>[] = [
   { value: 'codes', title: 'کدها', to: '/discounts' },
   { value: 'settings', title: 'تنظیمات', to: '/discounts/settings' },
+]
+
+/** «هدیه همراه خرید»: the offers of gifts that come with a purchase or a renewal, and what they came to. */
+export const PURCHASE_GIFT_SECTIONS: NavSection<'offers' | 'report'>[] = [
+  { value: 'offers', title: 'هدیه‌ها', to: '/purchase-gifts' },
+  { value: 'report', title: 'گزارش', to: '/purchase-gifts/report' },
 ]
 
 /** «اکانت تست»: the tests customers took, every server's test terms, and its rules (a group of the bot settings). */
@@ -220,11 +228,12 @@ export const BROADCAST_MESSAGES: NavSection<'messages'> = { value: 'messages', t
 
 /**
  * The bot settings' sections — a subject each (the renewal one holds two groups: its rule and «تمدید خودکار»; the wallet
- * one, the top-ups and «بازگشت وجه», what a deleted service gives back to the wallet: `refunds`); services
- * added by their link («افزودن سرویس با لینک») are the main shop's alone. The gift codes' switch, the lucky wheel's rules,
- * cashback's switch, the nightly draw's rules, the discounts' two (on «کدهای تخفیف» › «تنظیمات») and the test accounts'
- * rules are groups of the bot settings too, set on their own pages. Last, the shop's admins managing it from the bot
- * («مدیران ربات»): what they may do there, no group of its own — who is one is the users' role.
+ * one, the top-ups and «بازگشت وجه», what a deleted service gives back to the wallet: `refunds`; «پرداخت به ازای مصرف»,
+ * the usage plans' rules: `payg`); services added by their link («افزودن سرویس با لینک») are the main shop's alone. The
+ * gift codes' switch, the lucky wheel's rules, cashback's switch, the nightly draw's rules, the discounts' two (on «کدهای
+ * تخفیف» › «تنظیمات») and the test accounts' rules are groups of the bot settings too, set on their own pages. Last, the
+ * shop's admins managing it from the bot («مدیران ربات»): what they may do there, no group of its own — who is one is the
+ * users' role.
  */
 export type BotSettingsSection =
   Exclude<BotSettingsGroup, 'auto_renew' | 'refunds' | 'gift_codes' | 'wheel' | 'cashback' | 'lottery' | 'discounts' | 'agent_perks' | 'test_accounts' | 'custom_services'> | 'bot_admins'
@@ -233,11 +242,13 @@ export const BOT_SETTINGS_SECTIONS: NavSection<BotSettingsSection>[] = [
   { value: 'general', title: 'عمومی', to: '/bot-settings/general' },
   { value: 'client_names', title: 'نام کاربری سرویس', to: '/bot-settings/client-names' },
   { value: 'channels', title: 'کانال‌ها', to: '/bot-settings/channels' },
+  { value: 'prices', title: 'نمایش قیمت', to: '/bot-settings/prices' },
   { value: 'wallet', title: 'کیف پول', to: '/bot-settings/wallet' },
   { value: 'wallet_transfers', title: 'انتقال موجودی', to: '/bot-settings/wallet-transfers' },
   { value: 'payments', title: 'پرداخت کارت به کارت', to: '/bot-settings/payments' },
   { value: 'renewal', title: 'تمدید سرویس', to: '/bot-settings/renewal' },
   { value: 'extras', title: 'خرید اضافه', to: '/bot-settings/extras' },
+  { value: 'payg', title: 'پرداخت به ازای مصرف', to: '/bot-settings/payg' },
   { value: 'reminders', title: 'یادآوری', to: '/bot-settings/reminders' },
   { value: 'expired_services', title: 'سرویس‌های منقضی‌شده', to: '/bot-settings/expired-services' },
   { value: 'service_claims', title: 'افزودن سرویس با لینک', to: '/bot-settings/service-claims', mainShop: true },
@@ -253,8 +264,8 @@ export const BOT_SETTINGS: NavSectionGroup = { id: 'bot', title: 'تنظیمات
 
 /**
  * The website's settings' sections (pages/website-settings): its connection — the switch, its addresses, the API's own —,
- * then the ways its customers sign in: Telegram, Google, and an email with a password (with the captcha that guards it),
- * and last the shop's admins working it from the website.
+ * the ways its customers sign in: Telegram, Google, an email with a password (with the captcha that guards it) and a
+ * mobile number, its reviews, and last the shop's admins working it from the website.
  */
 export const WEBSITE_SETTINGS_SECTIONS: NavSection<'connection' | 'telegram' | 'google' | 'email' | 'phone' | 'reviews' | 'staff'>[] = [
   { value: 'connection', title: 'اتصال', to: '/website-settings/connection' },

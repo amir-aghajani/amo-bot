@@ -11,19 +11,17 @@ use App\Modules\Providers\Enums\AuthMode;
 use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
-use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The S-UI transport: the token in its header on /apiv2 under the web base path, or the session of an admin's sign-in on
@@ -32,6 +30,8 @@ use Tests\Support\FakePanel;
  */
 final class SuiClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://s.test:2095/app';
     private const TOKEN = 'Xk3pQ9vLm2Rt7Wz5Ab8Cd1Ef4Gh6Jk0N';
     private const PASSWORD = 'n0t-in-any-message';
@@ -163,10 +163,12 @@ final class SuiClientTest extends TestCase
         self::assertFalse($failure->hidesAnothersClient());
     }
 
-    public function testARowThatIsGoneIsNoSuchClientAndAnyOtherRefusalIsThePanels(): void
+    public function testARowMissedIsSaidSoAndAnyOtherRefusalIsThePanels(): void
     {
         $this->panel->fail('save: record not found');
-        self::assertInstanceOf(NotFoundException::class, self::failure(fn() => $this->client()->post('save', ['object' => 'clients', 'action' => 'del', 'data' => '7'])));
+        $missed = self::failure(fn() => $this->client()->post('save', ['object' => 'clients', 'action' => 'del', 'data' => '7']));
+        self::assertInstanceOf(SuiApiException::class, $missed);
+        self::assertSame([true, true], [$missed->rolledBack, $missed->rowMissing], 'whose row, the client list says');
 
         $this->panel->fail("save: unexpected end of JSON input\n");
         $failure = self::failure(fn() => $this->client()->post('save', ['object' => 'clients', 'action' => 'new', 'data' => '']));
@@ -217,11 +219,14 @@ final class SuiClientTest extends TestCase
 
         // An answer cut off on its way, or an envelope with another status: JSON, so maybe rows — never quoted.
         $full = '{"success":true,"msg":"","obj":{"clients":[{"id":7,"name":"amir_1","config":{"vless":{"uuid":"secret-uuid"';
-        foreach ([new Response(200, ['Content-Type' => 'application/json'], $full), self::json(500, ['success' => true, 'obj' => ['clients' => [['config' => ['trojan' => ['password' => 'secret-uuid']]]]]])] as $answer) {
+        foreach ([
+            'an answer that is not whole JSON' => new Response(200, ['Content-Type' => 'application/json'], $full),
+            '' => self::json(500, ['success' => true, 'obj' => ['clients' => [['config' => ['trojan' => ['password' => 'secret-uuid']]]]]]),
+        ] as $excerpt => $answer) {
             $this->panel->raw($answer);
             $failure = self::failure(fn() => $this->client()->get('clients', ['id' => '7']));
             self::assertInstanceOf(UnexpectedResponseException::class, $failure);
-            self::assertSame('', $failure->excerpt);
+            self::assertSame([$excerpt, ''], [$failure->excerpt, $failure->hint]);
             self::assertStringNotContainsString('secret-uuid', $failure->getMessage());
         }
 
@@ -233,7 +238,7 @@ final class SuiClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to s.test port 2095: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to s.test port 2095: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get('status'));
 
@@ -255,6 +260,19 @@ final class SuiClientTest extends TestCase
         self::assertFalse($options['http_errors']);
     }
 
+    /** A save answered as done, its envelope cut short on its way: S-UI may have saved it. A read changed nothing. */
+    public function testAnEnvelopeCutShortToASaveMayBeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"success": true, "obj": {"clients": [{"password": "Tr0jan-Pa'));
+            $failure = self::failure(fn() => $method === 'GET' ? $this->client()->get('clients') : $this->client()->post('save', ['object' => 'clients']));
+
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+            self::assertStringNotContainsString('Tr0jan', $failure->getMessage() . $failure->excerpt, $method);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
+        }
+    }
+
     private function client(?PanelCredentials $credentials = null): SuiClient
     {
         return new SuiClient(new PanelHttp($this->panel->client(), new NullLogger()), new PanelConnection(self::BASE), $credentials ?? new PanelCredentials(AuthMode::Token, token: self::TOKEN));
@@ -263,17 +281,5 @@ final class SuiClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

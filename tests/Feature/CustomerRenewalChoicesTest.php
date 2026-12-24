@@ -25,9 +25,9 @@ use Tests\Fakes\FakeProvider;
 
 /**
  * Renewing a service without a plan — one the customer claimed by its link: the plans they may pick (those on sale on
- * its server now that give something), the preview on a picked plan (and none on another plan for a service with its
- * own), which services the renewal screens list and offer, and the renewal delivered on the picked plan making it the
- * service's own.
+ * its server now that give something), the preview on a picked plan (and, for a service with its own, its own plan
+ * first and another of its server sold on the same inbounds only while plans may change on renewal), which services
+ * the renewal screens list and offer, and the renewal delivered on the picked plan making it the service's own.
  */
 final class CustomerRenewalChoicesTest extends DatabaseTestCase
 {
@@ -83,10 +83,12 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         }
     }
 
-    public function testNoChoicesForAServiceWithAPlanATestOrOneSwitchedOffOrGone(): void
+    public function testAServiceWithAPlanHasItsOwnFirstAndATestOrOneSwitchedOffOrGoneNone(): void
     {
+        $sold = $this->subscription($this->ali, $this->monthly, $this->germany, 'sold_1');
+        self::assertFalse(CustomerRenewal::picksPlan($sold));
+        self::assertSame([$this->monthly->id, $this->quarterly->id], $this->renewal()->choices($sold)->modelKeys(), 'its own plan, then another on the same inbounds (the whole server)');
         foreach ([
-            'its own plan' => $this->subscription($this->ali, $this->monthly, $this->germany, 'sold_1'),
             'a free test' => $this->claimed($this->germany, 'test_1', ['is_test' => true]),
             'switched off' => $this->claimed($this->germany, 'manual_1', ['status' => SubscriptionStatus::Disabled, 'disabled_at' => now()]),
             'gone from its panel' => $this->claimed($this->germany, 'manual_2', ['status' => SubscriptionStatus::Deleted, 'ended_at' => now()]),
@@ -95,6 +97,22 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
             self::assertSame([], $this->renewal()->choices($service)->all(), $case);
         }
         self::assertTrue(CustomerRenewal::picksPlan($this->claimed($this->germany, 'manual_3')));
+    }
+
+    /**
+     * A free test with a plan (one brought from another bot) renews on nothing — not its own plan either: a page of
+     * services and the service alone say the same, and its checkout is refused as for a test without one.
+     */
+    public function testAFreeTestWithAPlanRenewsOnNothing(): void
+    {
+        $test = $this->subscription($this->ali, $this->monthly, $this->germany, 'test_2', ['is_test' => true]);
+
+        self::assertNull($this->renewal()->planFor($test));
+        self::assertSame([$test->id => null], $this->renewal()->plansFor([$test]), 'the website\'s page: not renewable');
+        self::assertSame([], $this->renewal()->choices($test)->all());
+        self::assertSame(['plans' => [], 'builds' => false], $this->renewal()->picks($test));
+        self::assertNull($this->renewal()->preview($test));
+        self::assertSame(RenewalRefusal::NotRenewable, $this->renewal()->refusal($test));
     }
 
     public function testThePreviewOfAServiceWithoutAPlanIsOnAPickedOneAmongItsChoices(): void
@@ -123,15 +141,19 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         self::assertNull($claimed->refresh()->plan_id, 'nothing saved');
     }
 
-    public function testAServiceWithItsOwnPlanPreviewsOnItAndOnNoOtherPlanNamed(): void
+    public function testAServiceWithItsOwnPlanPreviewsOnItAndOnAnotherOnlyWhilePlansMayChange(): void
     {
         $sold = $this->subscription($this->ali, $this->monthly, $this->germany, 'sold_1');
 
         self::assertSame($this->monthly->id, $this->planOf($this->renewal()->preview($sold)), 'none named: its own plan');
         self::assertSame($this->monthly->id, $this->planOf($this->renewal()->preview($sold, $this->monthly->id)), 'its own plan named');
-        self::assertNull($this->renewal()->preview($sold, $this->quarterly->id), 'another plan named, though on sale on its server: no preview, never one quietly on its own plan');
-        self::assertSame(RenewalRefusal::PlanNotOffered, $this->renewal()->refusal($sold, $this->quarterly->id));
+        self::assertSame($this->quarterly->id, $this->planOf($this->renewal()->preview($sold, $this->quarterly->id)), 'another plan on its server named: that one, never one quietly on its own plan');
+        self::assertNull($this->renewal()->preview($sold, $this->franceOnly->id), 'one not on its server: none');
+        self::assertSame(RenewalRefusal::PlanNotOffered, $this->renewal()->refusal($sold, $this->franceOnly->id));
         self::assertNull($this->renewal()->refusal($sold), 'its own plan: none');
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
+        self::assertNull($this->renewal()->preview($sold, $this->quarterly->id), 'plans may not change: no preview on another');
+        self::assertSame(RenewalRefusal::PlanNotOffered, $this->renewal()->refusal($sold, $this->quarterly->id));
 
         $this->service(OrderService::class)->createRenewal($this->ali, $sold, $this->monthly)->forceFill(['status' => OrderStatus::Paid])->save();
         self::assertSame([null, RenewalRefusal::UnderWay], [$this->renewal()->preview($sold), $this->renewal()->refusal($sold)], 'a renewal under way');
@@ -140,7 +162,8 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         $sold->forceFill(['status' => SubscriptionStatus::Disabled])->save();
         self::assertSame(RenewalRefusal::NotRenewable, $this->renewal()->refusal($sold), 'switched off: not at all, asked before the rest');
 
-        // A page drawn before its first renewal still offers the choices: the plan picked since is the only one now.
+        // A page drawn before its first renewal still offers the choices: the plan picked since is the only one now (plans
+        // may not change here).
         $claimed = $this->claimed($this->germany, 'manual_1');
         $claimed->forceFill(['plan_id' => $this->quarterly->id])->save();
         self::assertNull($this->renewal()->preview($claimed, $this->monthly->id), 'one of its old choices');
@@ -165,11 +188,10 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         $page = Subscription::query()->with('plan')->orderBy('id')->get();
 
         $plansRead = 0;
-        $pickable = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$plansRead): void {
-            if (str_contains($query->sql, 'from ' . self::sqlTable('plans'))) {
-                ++$plansRead;
-            }
-        }, fn() => $this->renewal()->pickable($page));
+        $counting = static function (QueryExecuted $query) use (&$plansRead): void {
+            $plansRead += str_contains($query->sql, 'from ' . self::sqlTable('plans')) ? 1 : 0;
+        };
+        $pickable = $this->whileListening(QueryExecuted::class, $counting, fn() => $this->renewal()->pickable($page));
 
         self::assertSame([
             'its own plan' => false,
@@ -185,26 +207,24 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         self::assertSame(1, $plansRead, 'the plans on sale read once for three servers');
 
         $plansRead = 0;
-        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$plansRead): void {
-            if (str_contains($query->sql, 'from ' . self::sqlTable('plans'))) {
-                ++$plansRead;
-            }
-        }, fn() => $this->renewal()->pickable($page->whereNotNull('plan_id')));
+        $this->whileListening(QueryExecuted::class, $counting, fn() => $this->renewal()->pickable($page->whereNotNull('plan_id')));
         self::assertSame(0, $plansRead, 'none read for a page without a service to pick for');
     }
 
     public function testTheRenewalScreenListsServicesWithoutAPlanButNoTestsAndNothingSwitchedOffGoneOrOthers(): void
     {
+        // A service whose plan gives nothing any more is listed too: it picks among the other plans of its server.
         $sold = $this->subscription($this->ali, $this->monthly, $this->germany, 'sold_1');
         $claimed = $this->claimed($this->germany, 'manual_1');
         $ended = $this->claimed($this->france, 'manual_2', ['status' => SubscriptionStatus::Expired, 'ended_at' => now()]);
         $this->claimed($this->germany, 'test_1', ['is_test' => true]);
         $this->claimed($this->germany, 'manual_3', ['status' => SubscriptionStatus::Disabled]);
         $this->claimed($this->germany, 'manual_4', ['status' => SubscriptionStatus::Deleted]);
-        $this->subscription($this->ali, $this->givesNothing, $this->germany, 'sold_2');
+        $nothing = $this->subscription($this->ali, $this->givesNothing, $this->germany, 'sold_2');
         $this->claimed($this->germany, 'manual_5', ['user_id' => $this->customer(['telegram_id' => 7003])->id]);
 
-        self::assertSame([$ended->id, $claimed->id, $sold->id], CustomerRenewal::candidates($this->ali->id)->pluck('id')->all(), 'newest first');
+        self::assertSame([$nothing->id, $ended->id, $claimed->id, $sold->id], CustomerRenewal::candidates($this->ali->id)->pluck('id')->all(), 'newest first');
+        self::assertSame(RenewalRefusal::PickAPlan, $this->renewal()->refusal($nothing));
     }
 
     public function testARenewalOnAPickedPlanMakesItTheServicesPlan(): void
@@ -221,7 +241,7 @@ final class CustomerRenewalChoicesTest extends DatabaseTestCase
         self::assertSame($this->quarterly->id, $claimed->plan_id);
         self::assertSame($this->quarterly->id, $this->renewal()->planFor($claimed)?->id, 'the next renewal is on it');
         self::assertFalse(CustomerRenewal::picksPlan($claimed));
-        self::assertSame([], $this->renewal()->choices($claimed)->all());
+        self::assertSame([$this->quarterly->id, $this->monthly->id], $this->renewal()->choices($claimed)->modelKeys(), 'its own plan first');
         self::assertSame('2027-01-17 12:00:00', $claimed->expires_at?->toDateTimeString(), 'its deadline (19 October) plus 90 days');
         self::assertSame(110 * Traffic::GIGABYTE, FakeProvider::lastUpdate('manual_1')->totalBytes);
         self::assertSame([1, 3], [$claimed->ip_limit, $claimed->next_period_ip_limit], 'the plan\'s IP limit, as every renewal gives — once the period in use ends');

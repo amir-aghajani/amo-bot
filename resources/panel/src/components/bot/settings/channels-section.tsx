@@ -12,7 +12,7 @@ export function ChannelsSection({ settings }: { settings: BotSettingsData }) {
         checked={settings.join_required}
         save={(values) => api.put('/bot/settings/channels', values)}
         title="عضویت اجباری"
-        description="مشتری پیش از استفاده از ربات باید عضو کانال‌ها و گروه‌های لیست پایین باشد یا نه."
+        description="عضو شدن در کانال‌ها و گروه‌های لیست پایین را شرط استفاده مشتری از ربات کنید."
         label="عضویت اجباری در کانال"
         hint="مشتری باید عضو همه کانال‌های لیست پایین باشد؛ وگرنه به جای منو، لینک کانال‌ها و دکمه «عضو شدم» را می‌بیند. بعد از تایید شماره بررسی می‌شود و فقط برای مشتری‌ها؛ مدیرها معاف‌اند."
       />

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Agency;
 
+use App\Modules\Agency\Enums\AgencyRequestStatus;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -27,11 +28,17 @@ final class AgencyRequestsScreen extends ListScreen
 {
     public const ID = 'agr';
 
-    /** A request's status as a chip, the list's tabs in its order. */
-    public const STATUSES = ['pending' => UiWords::PENDING, 'approved' => '✅ تاییدشده', 'rejected' => UiWords::REJECTED];
+    /** A request's status in its row's chip, those waiting first. */
+    private const MARKS = ['pending' => '🟡', 'approved' => '✅', 'rejected' => '🔴'];
 
     /** A request's kind (the API's `kind`) as a chip: to become an agent, or an agent's end moved on. */
     public const KINDS = ['join' => '🤝 نمایندگی', 'renewal' => '🔄 تمدید'];
+
+    /** @return array<string, string> A request's statuses as chips, by the API's value: the list's tabs before «همه» */
+    public static function statuses(): array
+    {
+        return UiWords::chips(self::MARKS, static fn(string $status): string => AgencyRequestStatus::from($status)->label());
+    }
 
     public function allows(AdminSeat $seat): bool
     {
@@ -65,7 +72,7 @@ final class AgencyRequestsScreen extends ListScreen
 
     protected function filters(): array
     {
-        return ['status' => self::STATUSES + [self::ANY => 'همه'], 'kind' => [self::ANY => 'هر دو نوع'] + self::KINDS];
+        return ['status' => self::statuses() + [self::ANY => 'همه'], 'kind' => [self::ANY => 'هر دو نوع'] + self::KINDS];
     }
 
     protected function fixed(): array
@@ -85,7 +92,7 @@ final class AgencyRequestsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'درخواستی نیست. درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند، و درخواست تمدید نماینده‌ها، این‌جا می‌آید؛ در گروه گزارش‌ها هم با دکمه‌های تایید و رد.';
+        return 'درخواستی نیست. درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند، و درخواست تمدید نماینده‌ها، اینجا می‌آید؛ در گروه گزارش‌ها هم با دکمه‌های تایید و رد.';
     }
 
     protected function keepsRows(): bool
@@ -100,7 +107,7 @@ final class AgencyRequestsScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $status = explode(' ', self::STATUSES[(string) ($row['status'] ?? '')] ?? '•')[0];
+        $status = self::MARKS[(string) ($row['status'] ?? '')] ?? '•';
         $renewal = AgencyRequestScreen::renewal($row);
         $kind = explode(' ', self::KINDS[$renewal ? 'renewal' : 'join'])[0];
         $note = is_string($row['note'] ?? null) && $row['note'] !== '' ? ' · ' . Fmt::cut($row['note'], 24) : '';

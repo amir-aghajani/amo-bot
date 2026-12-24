@@ -2,14 +2,16 @@ import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { NameEmoji } from '@/components/bot-texts/name-emoji'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { PlanCategoryRow } from '@/lib/api-types'
-import { useForm } from '@/lib/use-form'
+import { queryKeys } from '@/lib/query-keys'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface CategoryFormProps {
+  /** The category as the list has it now (useRowForm). */
   category: PlanCategoryRow | null
   /** Other reads to refresh once it is saved (useRows' `invalidates`). */
   invalidates: readonly QueryKey[]
@@ -19,14 +21,18 @@ interface CategoryFormProps {
 
 /** Create/edit form for one plan category; the caller puts it in a modal. */
 export function CategoryForm({ category, invalidates, onSaved, onCancel }: CategoryFormProps) {
-  const { values, set, patch, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<{ name: string; emoji_id: string | null; is_active: boolean }>({
-    name: category?.name ?? '',
-    emoji_id: category?.emoji_id ?? null,
-    is_active: category?.is_active ?? true,
-  })
+  const { values, set, patch, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<{ name: string; emoji_id: string | null; is_active: boolean }>(
+    category,
+    {
+      name: category?.name ?? '',
+      emoji_id: category?.emoji_id ?? null,
+      is_active: category?.is_active ?? true,
+    },
+    { list: queryKeys.planCategories },
+  )
 
   const save = handleSubmit(async () => {
-    const data = await submit(() => (category ? api.put(`/plans/categories/${category.id}`, values) : api.post('/plans/categories', values)), { invalidates })
+    const data = await submit(() => (category ? api.put(`/plans/categories/${category.id}`, { ...values, ...opened }) : api.post('/plans/categories', values)), { invalidates })
     if (data) {
       toast.success(category ? 'دسته ذخیره شد' : 'دسته اضافه شد')
       onSaved(data.category)
@@ -49,7 +55,8 @@ export function CategoryForm({ category, invalidates, onSaved, onCancel }: Categ
         bordered={false}
       />
 
-      <FormActions error={formError} onCancel={onCancel} submitLabel={category ? 'ذخیره تغییرات' : 'افزودن دسته'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={category ? 'ذخیره تغییرات' : 'افزودن دسته'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

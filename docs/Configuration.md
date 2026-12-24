@@ -21,6 +21,9 @@ environment; there is no `.env`.
   see and set. The database's, the mail driver's and the SMS driver's own settings (`DB_HOST`, `MAIL_HOST`,
   `SMS_IPPANEL_FROM` …) end their section; a
   setting no section knows goes under `Other settings` at the end.
+- A database is connected to only once the file names it (`DB_DATABASE`). The names the installer's form starts with,
+  `amobot` and `root`, are suggestions: a copy of AmoBot without its `config.php` connects to nothing, and `/health` says
+  its database is `not_set`. An installed shop whose file, typed by hand, names the driver alone stays on `amobot`.
 - The file is written whole, never half, and under a lock, so two saves at once take turns. The installer makes it
   readable by the shop's own user alone (`0600`, or `0644` where PHP runs as another user:
   [file ownership](Running-In-Production.md#file-ownership)), and a save keeps the permissions it has.

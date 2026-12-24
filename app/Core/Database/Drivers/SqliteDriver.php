@@ -8,6 +8,7 @@ use App\Core\Drivers\Descriptor;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Core\Support\Files;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Database\Schema\Builder;
 
@@ -35,7 +36,7 @@ final class SqliteDriver implements DatabaseDriver
     {
         $this->file = new SqliteFile(
             'path',
-            'DB_DATABASE',
+            self::DATABASE,
             'storage/amobot.sqlite',
             $basePath,
             new FieldSpec('فایل دیتابیس', hint: 'نسبت به پوشه برنامه یا مسیر کامل، بیرون از پوشه public؛ وب‌سرور باید اجازه نوشتن در پوشه‌اش را داشته باشد.', placeholder: 'storage/amobot.sqlite'),
@@ -117,6 +118,27 @@ final class SqliteDriver implements DatabaseDriver
                 }
             });
         }
+    }
+
+    public function keys(Connection $db): array
+    {
+        $schema = $db->getSchemaBuilder();
+        $prefix = $db->getTablePrefix();
+        $keys = [];
+        foreach ($schema->getTableListing(schemaQualified: false) as $name) {
+            if (!str_starts_with($name, $prefix)) {
+                continue;
+            }
+            $table = substr($name, strlen($prefix));
+            $indexes = $schema->getIndexes($table);
+            $keys[$table] = [
+                'index' => array_column($indexes, 'columns'),
+                'unique' => array_column(array_filter($indexes, static fn(array $index): bool => $index['unique']), 'columns'),
+                'foreign' => array_column($schema->getForeignKeys($table), 'columns'),
+            ];
+        }
+
+        return $keys;
     }
 
     /** @param array<string, mixed> $config */

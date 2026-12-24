@@ -9,6 +9,7 @@ use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
+use App\Modules\Telegram\Admin\Ui\Currencies;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Nav;
@@ -53,7 +54,7 @@ final class CustomServicesScreen extends BaseScreen
         $servers = array_map(static function (mixed $id) use ($known): string {
             $server = $known[(int) $id] ?? null;
 
-            return is_array($server) ? CatalogFmt::name((string) ($server['name'] ?? '')) . (is_string($server['unsellable_reason'] ?? null) ? ' (الان نمی‌فروشد)' : '') : 'سرور ' . Persian::digits((string) $id);
+            return is_array($server) ? Fmt::name((string) ($server['name'] ?? '')) . (is_string($server['unsellable_reason'] ?? null) ? ' (الان نمی‌فروشد)' : '') : 'سرور ' . Persian::digits((string) $id);
         }, (array) ($settings['custom_servers'] ?? []));
         $untiered = array_filter(array_keys(CustomPricing::QUANTITIES), static fn(string $quantity): bool => CustomPricing::tiers($settings, $quantity) === []);
         // Priced, but nothing left to build: the least (never below the first tier) past the most.
@@ -62,27 +63,35 @@ final class CustomServicesScreen extends BaseScreen
 
             return CustomPricing::tiers($settings, $quantity) !== [] && $least > $most;
         });
-        $words = static fn(array $quantities): string => Fmt::e(implode(' و ', array_map(static fn(string $quantity): string => Fmt::bare(CustomPricing::QUANTITIES[$quantity]['title']), $quantities)));
+        $named = static fn(array $quantities): string => Fmt::e(implode(' و ', array_map(static fn(string $quantity): string => Fmt::bare(CustomPricing::QUANTITIES[$quantity]['title']), $quantities)));
 
         $view = View::make(self::TITLE, ...CatalogFmt::under());
         if ($enabled && $servers === []) {
-            $view->line('⚠️ سروری انتخاب نشده؛ تا یکی از سرورهای انتخاب‌شده مشتری تازه نگیرد، سرویس دلخواه فروخته نمی‌شود.');
+            $view->line('⚠️ هنوز سروری انتخاب نشده است؛ تا در «' . Fmt::e(Fmt::bare(CustomSettingsScreen::TITLE)) . '» یکی را انتخاب نکنید، سرویس دلخواه فروخته نمی‌شود.');
         }
         if ($enabled && $untiered !== []) {
-            $view->line('⚠️ ' . $words($untiered) . ' پله قیمت ندارد؛ تا هر دو پله نداشته باشند، سرویس دلخواه فروخته نمی‌شود.');
+            $view->line('⚠️ ' . $named($untiered) . ' پله قیمت ندارد؛ تا هر دو پله نداشته باشند، سرویس دلخواه فروخته نمی‌شود.');
         }
         if ($enabled && $closed !== []) {
-            $view->line('⚠️ ' . $words($closed) . ': کمترین مقدار (یا شروع اولین پله) از بیشترین بیشتر است و چیزی برای ساختن نمی‌ماند؛ تا درست نشود، سرویس دلخواه فروخته نمی‌شود.');
+            $view->line('⚠️ ' . $named($closed) . ': کمترین مقدار (یا شروع اولین پله) از بیشترین بیشتر است و چیزی برای ساختن نمی‌ماند؛ تا درست نشود، سرویس دلخواه فروخته نمی‌شود.');
+        }
+        $currency = CustomPricing::currency($settings);
+        if ($enabled && !$currency->isBase()) {
+            $rate = Currencies::read($admin)['currencies'][$currency->value] ?? null;
+            if ($rate === null || !$rate['usable']) {
+                $view->line('⚠️ ' . Fmt::e('پله‌های قیمت به ' . $currency->title() . ' است و نرخ آن الان آماده نیست؛ تا آماده شود، سرویس دلخواه فروخته نمی‌شود. ' . ($rate['reason'] ?? '')));
+            }
         }
         $view->card([
             'وضعیت' => Fmt::onOff($enabled),
+            'ارز قیمت' => $currency->isBase() ? null : Fmt::e($currency->title()),
             'تعداد کاربر هم‌زمان' => Messages::devices((int) ($settings['custom_devices'] ?? 0)),
             'سرورها' => $servers === [] ? 'هیچ‌کدام' : Fmt::e(implode('، ', $servers)),
         ]);
         foreach (CustomPricing::QUANTITIES as $quantity => $words) {
             [$least, $most] = CustomPricing::bounds($settings, $quantity);
             $view->section($words['title'])
-                ->lines(...CustomPricing::tierLines(CustomPricing::tiers($settings, $quantity), $quantity))
+                ->lines(...CustomPricing::tierLines(CustomPricing::tiers($settings, $quantity), $quantity, $currency))
                 ->line('مشتری بین ' . Persian::number($least) . ' تا ' . Persian::number($most) . ' ' . $words['unit'] . ' می‌سازد؛ دکمه‌ها: ' . Fmt::e(CustomPricing::buttons($settings, $quantity)));
         }
 
@@ -118,7 +127,7 @@ final class CustomServicesScreen extends BaseScreen
             $on = $args[0] === '1';
             $settings = BotGroupSource::settings($admin);
             if ((bool) ($settings['custom_enabled'] ?? false) === $on) {
-                $admin->notice('سرویس دلخواه همین حالا ' . ($on ? 'روشن' : 'خاموش') . ' است');
+                $admin->notice('سرویس دلخواه از قبل ' . ($on ? 'روشن' : 'خاموش') . ' است');
             } else {
                 $this->source()->save($admin, $settings, 'custom_enabled', $on);
                 $admin->notice($on ? '▶️ سرویس دلخواه روشن شد' : '⏸ سرویس دلخواه خاموش شد');

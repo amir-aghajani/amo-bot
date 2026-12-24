@@ -62,6 +62,10 @@ export const PlansPage = lazyPage(
   () => import('@/pages/plans'),
   (module) => module.PlansPage,
 )
+export const PurchaseGiftsPage = lazyPage(
+  () => import('@/pages/purchase-gifts'),
+  (module) => module.PurchaseGiftsPage,
+)
 export const ReferralsPage = lazyPage(
   () => import('@/pages/referrals'),
   (module) => module.ReferralsPage,
@@ -89,6 +93,10 @@ export const TicketPage = lazyPage(
 export const TicketsPage = lazyPage(
   () => import('@/pages/tickets'),
   (module) => module.TicketsPage,
+)
+export const TutorialGuidePage = lazyPage(
+  () => import('@/pages/tutorial-guide'),
+  (module) => module.TutorialGuidePage,
 )
 export const TutorialsPage = lazyPage(
   () => import('@/pages/tutorials'),

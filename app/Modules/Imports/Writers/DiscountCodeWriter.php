@@ -13,8 +13,9 @@ use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedDiscountCode;
 use App\Modules\Orders\Enums\OrderType;
+use App\Modules\Providers\Models\Server;
 use App\Support\LocalTime;
-use App\Support\Money;
+use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -43,22 +44,25 @@ final class DiscountCodeWriter
         $text = DiscountCodes::normalize($code->code);
         $reason = match (true) {
             $text === '' => ProblemReason::Unreadable,
-            $code->usedUp() => ProblemReason::UsedUp,
             $code->ended() => ProblemReason::Expired,
+            // Before its uses, which an unreadable limit leaves as none, or as no limit.
+            !$code->readable => ProblemReason::Unreadable,
+            $code->usedUp() => ProblemReason::UsedUp,
             DiscountCode::query()->where('code', $text)->exists() => ProblemReason::CodeTaken,
             default => null,
         };
         if ($reason !== null) {
-            $run->skipped(self::KIND, $code->key, $reason, $text === '' ? null : Run::isolate($text));
+            $run->skipped(self::KIND, $code->key, $reason, $text === '' ? null : Text::isolated($text));
 
             return;
         }
 
         [$plans, $categories, $plansLost] = $this->plans($run, $code->planKeys, $code->categoryKeys);
-        [$servers, $serversLost] = self::servers($run, $code->panelKeys);
+        // Null for any server.
+        $servers = $code->panelKeys === null ? null : array_map(static fn(Server $server): int => $server->id, $run->servers($code->panelKeys));
         $types = $code->orderTypes === null ? null : array_values(array_intersect(OrderType::FOR_THEMSELVES, array_map(static fn(OrderType $type): string => $type->value, $code->orderTypes)));
-        if ($plansLost || $serversLost || $types === []) {
-            $run->skipped(self::KIND, $code->key, ProblemReason::ScopeLost, Run::isolate($text));
+        if ($plansLost || $servers === [] || $types === []) {
+            $run->skipped(self::KIND, $code->key, ProblemReason::ScopeLost, Text::isolated($text));
 
             return;
         }
@@ -66,7 +70,7 @@ final class DiscountCodeWriter
         $form = [
             'code' => $text,
             'type' => $code->type,
-            'value' => self::whole($code->value),
+            'value' => Run::whole($code->value),
             'max_uses' => $code->usesLeft === null ? '' : min($code->usesLeft, DiscountCodes::USES_MAX),
             'per_user' => $code->perUser === null || $code->perUser <= 0 ? '' : min($code->perUser, DiscountCodes::USES_MAX),
             'first_purchase_only' => $code->firstPurchaseOnly,
@@ -84,7 +88,7 @@ final class DiscountCodeWriter
                 $this->links->add($run->import, Links::DISCOUNT_CODE, $code->key, $this->codes->create($form)->id);
             });
         } catch (ValidationException $e) {
-            $run->skipped(self::KIND, $code->key, ProblemReason::Refused, Run::isolate($text) . ': ' . Run::words($e));
+            $run->skipped(self::KIND, $code->key, ProblemReason::Refused, Text::isolated($text) . ': ' . Run::words($e));
 
             return;
         }
@@ -110,33 +114,5 @@ final class DiscountCodeWriter
         $categories = $filed === [] ? [] : array_map('intval', PlanCategory::query()->whereIn('id', $filed)->pluck('id')->all());
 
         return [$ids === [] ? null : $ids, $categories === [] ? null : $categories, $ids === [] && $categories === []];
-    }
-
-    /**
-     * The shop's servers the code's panels map to; null for any server — and whether it named panels none of which maps.
-     *
-     * @param list<string>|null $keys
-     * @return array{list<int>|null, bool}
-     */
-    private static function servers(Run $run, ?array $keys): array
-    {
-        if ($keys === null) {
-            return [null, false];
-        }
-        $ids = [];
-        foreach ($keys as $key) {
-            $server = $run->server($key);
-            if ($server !== null) {
-                $ids[$server->id] = $server->id;
-            }
-        }
-
-        return $ids === [] ? [null, true] : [array_values($ids), false];
-    }
-
-    /** A percent or Toman as the form takes it: whole, from 0. */
-    private static function whole(string $value): string
-    {
-        return is_numeric($value) && Money::isPositive($value) ? explode('.', Money::normalize($value))[0] : '0';
     }
 }

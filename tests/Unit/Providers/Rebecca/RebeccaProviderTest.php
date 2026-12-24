@@ -14,12 +14,15 @@ use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -31,6 +34,8 @@ use Tests\TestCase;
  */
 final class RebeccaProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const KEY = 'rk_q8Xv2kL0bN7rT4yZ1aS6dF3gH9jK5mP2wE4tY6uI8o_';
     private const BASE = 'https://rb.example:8000';
     private const MONTH = 30 * 86400;
@@ -380,6 +385,74 @@ final class RebeccaProviderTest extends TestCase
         self::assertSame(['status' => 'active', 'expire' => 1893456000], $this->panel->params(1));
     }
 
+    /**
+     * Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. An
+     * error in Rebecca's own words is a refusal, rolled back (RebeccaApiException).
+     */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('amir_1'))],
+            'update' => [[self::user()], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'rotate' => [[], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [[self::user()], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (['the panel\'s own error' => [self::json(502, ['detail' => 'database is locked']), false]] + PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1, $this->panel->calls(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such user", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $sudo = self::admin('sudo');
+        $reads = [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the status' => [[], static fn(ProviderInterface $p) => $p->status()],
+            'the services' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'a user' => [[], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'who is online' => [[self::user()], static fn(ProviderInterface $p) => $p->findClient('amir_1', presence: true)],
+            'the key\'s role' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'every user' => [[$sudo], static fn(ProviderInterface $p) => $p->listClients()],
+            'a listed user whose term may wait' => [[$sudo, self::page([self::listed(['status' => 'on_hold', 'expire' => null])])], static fn(ProviderInterface $p) => $p->listClients()],
+            'a link\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://rb.example:8000/sub/' . self::TOKEN))],
+            'the configs' => [[], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+        ];
+        foreach ($reads as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** Bytes and seconds as they are, at the smallest and the largest a plan has: a byte left is never the 0 of no limit. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * self::GIB), 1_000_000 * self::GIB] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $user = self::json(200, self::user(['data_limit' => $bytes, 'on_hold_expire_duration' => $seconds]));
+                $provider = $this->provider([$user, $user, $user]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds), ipLimit: 1);
+
+                foreach ([0 => $provider->createClient(['3'], $spec), 2 => $provider->updateClient($spec)] as $write => $client) {
+                    self::assertSame([$bytes, $seconds, 1], [$this->panel->params($write)['data_limit'], $this->panel->params($write)['on_hold_expire_duration'], $this->panel->params($write)['ip_limit']]);
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
+        }
+    }
+
     /** DELETE is Rebecca's soft delete (status «deleted»): gone for every read, its name free again. */
     public function testDeletingIsOneCallAndAMissingUserIsNotFound(): void
     {
@@ -448,6 +521,18 @@ final class RebeccaProviderTest extends TestCase
 
         $this->expectException(NotFoundException::class);
         $provider->configsOf('gone_1');
+    }
+
+    /** Read as none, they would tell a customer that the service has no configs, or that it is offline. */
+    public function testAnAnswerWithoutItsLinksOrItsListOfTheOnlineIsNoEmptyOne(): void
+    {
+        $user = self::user();
+        unset($user['links']);
+        $provider = $this->provider([self::json(200, $user)]);
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
+
+        $provider = $this->provider([self::json(200, self::user()), self::json(200, ['status' => 'ok'])]);
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->findClient('amir_1', presence: true)));
     }
 
     /** One host the panel cannot build fails the user's whole read (a 502): a failure as any read's, never "no configs". */
@@ -741,22 +826,41 @@ final class RebeccaProviderTest extends TestCase
     }
 
     /**
-     * FINDING (app/Modules/Providers/Drivers/Rebecca/RebeccaProvider.php note(), NOTE_MAX): the note is cut to 500
-     * characters, but Rebecca measures 500 bytes — internal/app/user/validation.go validateUserBase: `if len(note) > 500`,
-     * Go's len() of a string — and refuses a longer one with 400 «User's note can be a maximum of 500 character». A
-     * Persian comment past 250 letters is cut to too many bytes, and the whole create (or update) is refused. Not weakened:
-     * this test fails until the cut counts bytes.
+     * Rebecca measures a note in bytes — internal/app/user/validation.go validateUserBase: `if len(note) > 500`, Go's len()
+     * of a string — and refuses the whole user for a longer one: a Persian note is cut at 250 letters, between letters.
      */
     public function testANoteIsCutToTheBytesRebeccaKeeps(): void
     {
-        $provider = $this->provider([self::json(201, self::user())]);
+        $provider = $this->provider([self::json(201, self::user()), self::json(200, self::user()), self::json(200, self::user())]);
 
         $provider->createClient(['3'], new ClientSpec('amir_1', comment: str_repeat('ب', 400)));
+        $provider->updateClient(new ClientSpec('amir_1', comment: 'a' . str_repeat('ب', 400)));
 
-        $note = (string) $this->panel->params(0)['note'];
-        self::assertNotSame('', $note);
-        self::assertTrue(mb_check_encoding($note, 'UTF-8'), 'cut between letters, never inside one');
-        self::assertLessThanOrEqual(500, strlen($note), 'validation.go: len(note) > 500 is refused');
+        self::assertSame(str_repeat('ب', 250), $this->panel->params(0)['note']);
+        self::assertSame('a' . str_repeat('ب', 249), $this->panel->params(2)['note'], 'never inside a letter');
+    }
+
+    /**
+     * A success that names no user — an empty body, something in front of the panel — is no client: read as one, it would
+     * be without a name, a limit or an end, which the sync would write onto the service.
+     */
+    public function testAnAnswerWithoutTheUserIsNoClient(): void
+    {
+        $cases = [
+            'read' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'another user' => [[self::json(200, self::user(['username' => 'sara_2']))], static fn(ProviderInterface $panel): mixed => $panel->findClient('amir_1'), false],
+            'configs' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->configsOf('amir_1'), false],
+            'created' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->createClient(['3'], new ClientSpec('amir_1')), true],
+            'revoked' => [[self::json(200, [])], static fn(ProviderInterface $panel): mixed => $panel->rotateClientCredentials('amir_1'), true],
+        ];
+        foreach ($cases as $case => [$answers, $call, $done]) {
+            try {
+                $call($this->provider($answers));
+                self::fail("{$case}: no user was answered");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($done, $e->mayHaveBeenDone(), "{$case}: a write may have gone through; a read changed nothing");
+            }
+        }
     }
 
     /**

@@ -5,10 +5,9 @@ import { toast } from 'sonner'
 import { CheckList, optionsRead } from '@/components/check-list'
 import { Disclosure } from '@/components/disclosure'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Field, FieldGroup } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { MoneyField } from '@/components/money-field'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
 import { SwitchRow } from '@/components/switch-row'
@@ -16,12 +15,16 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { DiscountCodeRequest, DiscountCodeRow, DiscountType, OwnOrderType } from '@/lib/api-types'
+import { windowEnd, windowRequest, type WindowEnd } from '@/lib/discount-window'
 import { amountDraft, formatNumber } from '@/lib/format'
 import { planOptionsQuery } from '@/lib/queries'
+import { queryKeys } from '@/lib/query-keys'
 import { DISCOUNT_TYPE } from '@/lib/statuses'
-import { asAmount, asWhole, trimmed, useForm } from '@/lib/use-form'
+import { asAmount, asWhole, trimmed } from '@/lib/use-form'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface CodeFormProps {
+  /** The code as the list has it now (useRowForm). */
   code: DiscountCodeRow | null
   /** Other reads to refresh once it is saved (the codes list). */
   invalidates: readonly QueryKey[]
@@ -117,7 +120,8 @@ function readOf(draft: Draft): unknown {
 export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps) {
   const options = useQuery(planOptionsQuery)
   const everyPlan = code === null || (code.plans === null && code.categories === null)
-  const { values, set, patch, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(
+  const { values, set, patch, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<Draft>(
+    code,
     {
       code: code?.code ?? '',
       note: code?.note ?? '',
@@ -137,7 +141,7 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
       per_user: code?.per_user === null || code === null ? '' : String(code.per_user),
       enabled: code?.enabled ?? true,
     },
-    { reads: readOf },
+    { list: queryKeys.discountCodes, reads: readOf },
   )
 
   /** Another type: its own value back (blank for one not typed yet), the one typed for this type kept for a switch back. */
@@ -147,7 +151,7 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
 
   const save = handleSubmit(async () => {
     const body = requestOf(values)
-    const data = await submit(() => (code ? api.put(`/discount-codes/${code.id}`, body) : api.post('/discount-codes', body)), { invalidates })
+    const data = await submit(() => (code ? api.put(`/discount-codes/${code.id}`, { ...body, ...opened }) : api.post('/discount-codes', body)), { invalidates })
     if (data) {
       toast.success(code ? 'کد تخفیف ذخیره شد' : 'کد تخفیف ساخته شد')
       onSaved(data.code)
@@ -286,7 +290,8 @@ export function CodeForm({ code, invalidates, onSaved, onCancel }: CodeFormProps
         bordered={false}
       />
       {code && code.uses > 0 && <p className="text-footnote text-muted-foreground">این کد تا حالا {formatNumber(code.uses)} بار استفاده شده است؛ تغییرها روی سفارش‌های قبلی اثری ندارند.</p>}
-      <FormActions error={formError} onCancel={onCancel} submitLabel={code ? 'ذخیره تغییرات' : 'ساخت کد'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} onCancel={onCancel} submitLabel={code ? 'ذخیره تغییرات' : 'ساخت کد'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

@@ -51,6 +51,7 @@ interface RowProps {
   onClick?: () => void
   /** A row that warns (a sign-out, a removal). */
   danger?: boolean
+  /** It takes no tap now: held (aria-disabled), so the focus stays on the row pressed. */
   disabled?: boolean
 }
 
@@ -83,12 +84,13 @@ export function Row({ icon: Icon, tint, title, subtitle, value, to, onClick, dan
     return (
       <button
         type="button"
-        disabled={disabled}
+        aria-disabled={disabled || undefined}
         onClick={() => {
+          if (disabled) return
           tap()
           onClick()
         }}
-        className={cn(row, 'active:bg-fill disabled:opacity-50')}
+        className={cn(row, 'active:bg-fill aria-disabled:pointer-events-none aria-disabled:opacity-50')}
         style={inset}
       >
         {body}
@@ -125,12 +127,13 @@ export function SwitchRow({ icon: Icon, tint, title, subtitle, on, busy = false,
       type="button"
       role="switch"
       aria-checked={on}
-      disabled={busy}
+      aria-disabled={busy || undefined}
       onClick={() => {
+        if (busy) return
         selection()
         onChange(!on)
       }}
-      className="list-row flex min-h-12 w-full items-center gap-3 px-4 text-start transition-colors active:bg-fill disabled:opacity-60"
+      className="list-row flex min-h-12 w-full items-center gap-3 px-4 text-start transition-colors active:bg-fill aria-disabled:pointer-events-none aria-disabled:opacity-60"
       style={{ '--row-inset': Icon ? '3.75rem' : '1rem' } as CSSProperties}
     >
       {Icon && <IconTile icon={Icon} color={tint ?? ACCENT_FILL} />}

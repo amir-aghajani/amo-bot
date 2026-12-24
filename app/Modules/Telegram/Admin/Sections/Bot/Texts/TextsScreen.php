@@ -16,11 +16,13 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Persian;
+use App\Support\Text;
 
 /**
  * «📝 متن‌های ربات» (the owner's and an agent's): every text the bot sends, by where it shows — its groups a short list,
  * two a row where both fit, each its name and how many texts (✏️ where some are reworded), opening its texts paged
- * (TextGroupScreen); under them the panel's tabs «همه» and «تغییر یافته» as chips, each with what it counts —; and the
+ * (TextGroupScreen); under them the panel's tabs «همه» and «تغییریافته» as chips, each with what it counts —; and the
  * panel's search (title, what it is for, its wording, its key; Persian as typed: Arabic ی/ک, the half-space and the
  * direction marks ignored), whose finds are listed here, paged; then the premium emoji: the bot's library of them
  * (PremiumEmojisScreen) and the plain emoji every text draws premium (PremiumTextsScreen). The texts are the panel's one
@@ -37,6 +39,10 @@ final class TextsScreen extends BaseScreen
     /** The kinds' names (the panel's KIND_LABELS). */
     public const KINDS = ['message' => 'پیام', 'caption' => 'کپشن عکس', 'popup' => 'اعلان', 'button' => 'دکمه', 'part' => 'بخشی از پیام'];
 
+    /** The most of a search kept, and of one the list's first line repeats. */
+    private const SEARCH_MAX = 100;
+    private const SEARCH_SHOWN = 40;
+
     public function show(Admin $admin, array $args): View
     {
         $state = $admin->state(self::ID);
@@ -48,7 +54,7 @@ final class TextsScreen extends BaseScreen
 
         $shown = $changed ? self::reworded($found) : $found;
         $view = View::make(self::TITLE, ...BotScreens::PATH)
-            ->total(count($shown), 'متن', $changed ? 'فقط تغییر یافته' : ($customized > 0 ? Fmt::plain(Fmt::number($customized)) . ' تغییر یافته' : ''), $search !== '' ? '🔎 «' . $search . '»' : '');
+            ->total(count($shown), 'متن', $changed ? 'فقط تغییریافته' : ($customized > 0 ? Fmt::number($customized) . ' تغییریافته' : ''), $search !== '' ? '🔎 «' . Fmt::cut($search, self::SEARCH_SHOWN) . '»' : '');
         if ($shown === []) {
             $view->line()->line($changed && $search === ''
                 ? '<b>هنوز متنی تغییر نکرده است.</b> ربات همه متن‌ها را با متن پیش‌فرض فروشگاه می‌فرستد.'
@@ -71,13 +77,13 @@ final class TextsScreen extends BaseScreen
 
         $view->row(
             Button::to((!$changed ? Words::CHIP : '') . 'همه' . Fmt::badge(count($found)), self::ID, 'f', 'all'),
-            Button::to(($changed ? Words::CHIP : '') . 'تغییر یافته' . Fmt::badge($customized), self::ID, 'f', 'changed'),
+            Button::to(($changed ? Words::CHIP : '') . 'تغییریافته' . Fmt::badge($customized), self::ID, 'f', 'changed'),
         )->row(
             $search === '' ? Button::to(Words::SEARCH, self::ID, 'search') : Button::to(Words::CLEAR_SEARCH, self::ID, 'clear'),
             Button::to(PremiumEmojisScreen::TITLE, PremiumEmojisScreen::ID),
         )->row(Button::to(PremiumTextsScreen::TITLE, PremiumTextsScreen::ID));
 
-        return $view->help("هر پیامی که ربات برای مشتری می‌فرستد، با متن خودتان. متغیرهایی مثل \u{2068}%name%\u{2069} هنگام ارسال با مقدار واقعی پر می‌شوند. ✏️ کنار یک گروه یعنی متنی از آن تغییر کرده است؛ جستجو در عنوان، کاربرد، خود متن و کلید هر متن می‌گردد.")
+        return $view->help("متن هر پیامی را که ربات برای مشتری می‌فرستد اینجا عوض می‌کنید. ربات هنگام ارسال، مقدار واقعی را جای متغیرهایی مثل \u{2068}%name%\u{2069} می‌گذارد. ✏️ کنار یک گروه یعنی متنی از آن تغییر کرده است. جستجو در عنوان، کاربرد، خود متن و کلید هر متن می‌گردد.")
             ->back(BotScreens::MENU);
     }
 
@@ -103,7 +109,7 @@ final class TextsScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         if ($action === 'search') {
-            $admin->remember(self::ID, ['search' => mb_substr($answer->text(), 0, 100), 'page' => 1]);
+            $admin->remember(self::ID, ['search' => mb_substr($answer->text(), 0, self::SEARCH_MAX), 'page' => 1]);
         }
 
         return $this->show($admin, []);
@@ -128,7 +134,7 @@ final class TextsScreen extends BaseScreen
     }
 
     /**
-     * The texts of `$texts` that are reworded: the panel's tab «تغییر یافته».
+     * The texts of `$texts` that are reworded: the panel's tab «تغییریافته».
      *
      * @param list<array<string, mixed>> $texts
      * @return list<array<string, mixed>>
@@ -180,6 +186,6 @@ final class TextsScreen extends BaseScreen
     /** Persian as people type it: Arabic ی/ک as Persian; case, the half-space and the direction marks ignored. */
     private static function normalize(string $text): string
     {
-        return str_replace(['ي', 'ك', "\u{200C}", "\u{200E}", "\u{200F}"], ['ی', 'ک', '', '', ''], mb_strtolower($text));
+        return str_replace("\u{200C}", '', Persian::letters(Text::undirected(mb_strtolower($text))));
     }
 }

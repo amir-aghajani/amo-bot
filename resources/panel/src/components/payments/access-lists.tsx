@@ -1,15 +1,14 @@
-import { useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ban, Info, ShieldCheck, Trash2, TriangleAlert, UserPlus, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmActions } from '@/components/confirm-modal'
 import { CustomerPicker } from '@/components/customer-picker'
-import { ErrorState } from '@/components/error-state'
 import { FormError } from '@/components/form-footer'
 import { IconButton } from '@/components/icon-button'
 import { NoteLine } from '@/components/note-input'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Pagination } from '@/components/pagination'
 import { RULE_LISTS, RULE_NOTE_MAX } from '@/components/payments/access-rules'
 import { Reviewer } from '@/components/reviewer'
@@ -22,9 +21,12 @@ import { distinctUserLabel, UserIdentity, userLabel } from '@/components/user-id
 import { api, ApiError } from '@/lib/api'
 import type { MethodRule, PaymentMethodRow, PaymentMethodUserRow, PaymentMethodUsersResponse, UserPaymentMethodsResponse, UserRow } from '@/lib/api-types'
 import { messageOf } from '@/lib/failure'
+import { focusLost } from '@/lib/focus'
 import { formatDate, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { usePressHold } from '@/lib/use-press-hold'
 import { useSettled } from '@/lib/use-settled'
+import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
 
 /** Each list's mark beside its name. */
 const ICONS: Record<MethodRule, LucideIcon> = { allow: ShieldCheck, block: Ban }
@@ -100,6 +102,18 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
 
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<PaymentMethodUserRow | null>(null)
+  // The form or the question put away, the focus lost with it goes back to the button that opened it — the row gone, to
+  // «افزودن مشتری».
+  const section = useRef<HTMLElement>(null)
+  const opened = useRef<string | null>(null)
+  const opens = adding ? '[data-add]' : removing !== null ? `[data-remove="${removing.user.id}"]` : null
+  useEffect(() => {
+    const was = opened.current
+    opened.current = opens
+    if (was === null || opens !== null || !focusLost()) return
+    const button = section.current?.querySelector<HTMLElement>(was) ?? section.current?.querySelector<HTMLElement>('[data-add]')
+    button?.focus()
+  }, [opens])
   const remove = useMutation({
     mutationFn: (row: PaymentMethodUserRow) => api.delete(`/payment-methods/${method.id}/users/${row.user.id}`, new URLSearchParams({ rule })),
     meta: { quiet: true, invalidates: changedBy(method) },
@@ -117,6 +131,8 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
   })
 
   const rows = users.data?.users ?? []
+  // Rows a later read failed to refresh stay under its failure — not the last view's, which stand in while this one is read.
+  const readable = users.data !== undefined && !(failure.error !== null && users.isPlaceholderData)
   const meta = users.data?.meta
   // The last one of a later page taken off: back to the list's last page.
   if (meta !== undefined && !users.isPlaceholderData && page > 1 && page > meta.last_page) setPage(Math.max(1, meta.last_page))
@@ -124,7 +140,7 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
   const listed = search === '' && meta !== undefined && meta.last_page === 1 && !users.isPlaceholderData ? new Set(rows.map((row) => row.user.id)) : null
 
   return (
-    <section aria-labelledby={heading} className="grid gap-3">
+    <section ref={section} aria-labelledby={heading} className="grid gap-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="grid gap-0.5">
           <h3 id={heading} className="flex items-center gap-2 text-body font-medium">
@@ -135,7 +151,7 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
           <p className="text-footnote text-muted-foreground">{words.about}</p>
         </div>
         {!adding && (
-          <Button type="button" size="sm" variant="secondary" icon={UserPlus} onClick={() => setAdding(true)}>
+          <Button type="button" size="sm" variant="secondary" icon={UserPlus} data-add="" onClick={() => setAdding(true)}>
             افزودن مشتری
           </Button>
         )}
@@ -149,10 +165,9 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
         </div>
       )}
 
-      {failure.error ? (
-        <ErrorState variant="inline" what={words.title} error={failure.error} onRetry={() => void users.refetch()} retrying={failure.retrying} />
-      ) : users.data === undefined ? (
-        <Skeleton className="h-14 w-full rounded-lg" aria-busy="true" aria-label={`در حال بارگذاری ${words.title}`} />
+      <ReadFailure what={words.title} failure={failure} />
+      {!readable ? (
+        !failure.error && <Skeleton className="h-14 w-full rounded-lg" aria-busy="true" aria-label={`در حال بارگذاری ${words.title}`} />
       ) : rows.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border px-3 py-3 text-footnote text-muted-foreground">{search === '' ? words.empty : 'مشتری‌ای با این جستجو در این لیست نیست.'}</p>
       ) : (
@@ -169,6 +184,7 @@ function RuleList({ method, rule }: { method: PaymentMethodRow; rule: MethodRule
                   <IconButton
                     type="button"
                     icon={Trash2}
+                    data-remove={row.user.id}
                     aria-label={`برداشتن ${distinctUserLabel(row.user)} از ${words.title}`}
                     onClick={() => {
                       remove.reset()
@@ -288,10 +304,14 @@ function AddToList({ method, rule, listed, onDone }: { method: PaymentMethodRow;
       for (const queryKey of changedBy(method)) void queryClient.invalidateQueries({ queryKey })
     },
   })
+  // From the press on — «افزودن» or Enter: a second add sent before the first shows running would be refused as the customer moved.
+  const { press } = usePressHold()
+  // A note written and not saved is not dropped with the dialog without a question; one only filled in is no draft.
+  useUnsavedGuard(!add.isPending && (already !== undefined ? !unchanged : picked !== null && note.trim() !== ''))
   const failure = add.error instanceof ApiError ? add.error : null
   const placed = failure?.field('user_id') ?? failure?.field('note')
   const send = () => {
-    if (picked !== null && known && !add.isPending && !unchanged) add.mutate(picked)
+    if (picked !== null && known && !unchanged) press(() => add.mutate(picked))
   }
 
   return (
@@ -311,10 +331,10 @@ function AddToList({ method, rule, listed, onDone }: { method: PaymentMethodRow;
         mark={(customer) => (listed?.has(customer.id) ? ALREADY : undefined)}
         error={failure?.field('user_id')}
       />
-      {picked !== null && theirsFailure.error && <ErrorState what="قاعده‌های این مشتری" error={theirsFailure.error} onRetry={() => void theirs.refetch()} retrying={theirsFailure.retrying} />}
+      {picked !== null && <ReadFailure what="قاعده‌های این مشتری" failure={theirsFailure} />}
       {picked !== null && already !== undefined && (
         <Callout tone="info" icon={Info} role="status" className="text-footnote">
-          {userLabel(picked)} {ALREADY}؛ یادداشتش را این‌جا عوض کنید، یا انصراف بزنید تا همان‌طور بماند.
+          {userLabel(picked)} {ALREADY}؛ یادداشتش را اینجا عوض کنید، یا انصراف بزنید تا همان‌طور بماند.
         </Callout>
       )}
       {picked !== null && (
@@ -327,8 +347,13 @@ function AddToList({ method, rule, listed, onDone }: { method: PaymentMethodRow;
             onChange={(event) => setNote(event.target.value)}
             placeholder={words.placeholder}
             aria-invalid={failure?.field('note') !== undefined}
+            aria-describedby={failure?.field('note') === undefined ? undefined : `${ids}-note-error`}
           />
-          {failure?.field('note') !== undefined && <p className="text-footnote text-danger">{failure.field('note')}</p>}
+          {failure?.field('note') !== undefined && (
+            <p id={`${ids}-note-error`} className="text-footnote text-danger">
+              {failure.field('note')}
+            </p>
+          )}
         </div>
       )}
       {picked !== null && moving !== undefined && (

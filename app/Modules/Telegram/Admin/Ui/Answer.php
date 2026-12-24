@@ -30,16 +30,20 @@ final class Answer
         return trim((string) ($this->update->text() ?? $this->update->caption()));
     }
 
-    /** The words with Latin digits (a code, an address typed on a Persian keyboard). */
+    /**
+     * The words with Latin digits (a code, an address typed on a Persian keyboard), or a number for the API to read as
+     * typed: its thousands mark a comma. A number the bot reads itself comes from integer(), amount(), decimal(),
+     * fraction() or numbers(), never from this.
+     */
     public function latin(): string
     {
         return Persian::latinDigits($this->text());
     }
 
-    /** A whole number typed in either script, separators allowed; null for anything else. */
+    /** A whole number typed in either script, thousands separators allowed («۱٬۵» is no 15); null for anything else. */
     public function integer(): ?int
     {
-        return Input::wholeOf(str_replace([',', '٬', '،', ' '], '', $this->latin()));
+        return Input::wholeOf($this->text());
     }
 
     /** An amount of `$unit` as the bot's other steps read one («۲۰ گیگ», «۱۵۰٬۰۰۰ تومان»); null for anything else. */
@@ -48,10 +52,10 @@ final class Answer
         return Input::amountOf($this->text(), $unit);
     }
 
-    /** A decimal typed in either script ("12.5"); null for anything else. */
+    /** A decimal typed in either script ("12.5", «۱۲/۵»); null for anything else. */
     public function decimal(): ?string
     {
-        return Input::decimalOf(str_replace(['٫', '/'], '.', $this->latin()));
+        return Input::decimalOf(str_replace('/', '.', $this->text()));
     }
 
     /**
@@ -64,20 +68,23 @@ final class Answer
         if ($whole !== null) {
             return (string) $whole;
         }
-        $text = str_replace(['ي', 'ك'], ['ی', 'ک'], $this->latin());
-        $number = preg_replace('/[\s\x{200C}]*(?:' . $unit->words() . ')$/iu', '', $text) ?? '';
+        $text = Persian::letters(Input::numberOf($this->text()));
+        $number = preg_replace('/[\s\x{200C}]*(?:' . $unit->words() . ')\z/iu', '', $text) ?? '';
 
         return Input::decimalOf(str_replace('/', '.', $number));
     }
 
     /**
-     * The numbers typed, in order (a list: "50000, 100000"); a part that is no whole number is left out.
+     * The numbers typed, in order (a list: "50000, 100000"); none when a part is no whole number — never the list without it.
      *
      * @return list<int>
      */
     public function numbers(): array
     {
-        return array_values(array_filter(array_map(Input::wholeOf(...), Input::numbersOf($this->text())), is_int(...)));
+        $parts = Input::numbersOf($this->text());
+        $numbers = array_values(array_filter(array_map(Input::wholeOf(...), $parts), is_int(...)));
+
+        return count($numbers) === count($parts) ? $numbers : [];
     }
 
     /**

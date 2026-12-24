@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Models\WheelPrize;
 use App\Modules\Rewards\Services\LuckyWheel;
+use App\Modules\Rewards\Services\WheelSpins;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 
@@ -33,7 +35,7 @@ final class AdminWheelApiTest extends HttpTestCase
         $wallet = $this->postJson('/api/admin/wheel/prizes', ['label' => '۱۰ هزار تومان', 'kind' => 'wallet', 'amount' => '۱۰٬۰۰۰', 'weight' => '۵']);
         self::assertSame(201, $wallet->getStatusCode(), (string) $wallet->getBody());
         $walletRow = $this->decode($wallet)['prize'];
-        self::assertSame(['label' => '۱۰ هزار تومان', 'kind' => 'wallet', 'amount' => '10000.00', 'plan' => null, 'weight' => 5, 'enabled' => true], array_diff_key($walletRow, ['id' => 0, 'sort' => 0]));
+        self::assertSame(['label' => '۱۰ هزار تومان', 'kind' => 'wallet', 'amount' => '10000.00', 'plan' => null, 'plan_hidden' => false, 'weight' => 5, 'enabled' => true], array_diff_key($walletRow, ['id' => 0, 'sort' => 0, 'updated_at' => 0]));
 
         $traffic = $this->decode($this->postJson('/api/admin/wheel/prizes', ['label' => '۲.۵ گیگ', 'kind' => 'traffic', 'amount' => '2.5', 'weight' => 3, 'enabled' => false]))['prize'];
         self::assertSame(['2.50', false], [$traffic['amount'], $traffic['enabled']]);
@@ -77,12 +79,17 @@ final class AdminWheelApiTest extends HttpTestCase
             'kind' => 'wallet',
             'amount' => '10000.00',
             'given' => true,
+            'state' => 'given',
             'outcome' => null,
             'order' => null,
             'subscription' => null,
             'created_at' => '2026-10-08T12:00:00+00:00',
         ], $page['spins'][1], 'the slice as it was, deleted since');
-        self::assertSame([false, 'سرور در دسترس نبود.'], [$page['spins'][0]['given'], $page['spins'][0]['outcome']]);
+        self::assertSame([false, 'not_given', 'سرور در دسترس نبود.'], [$page['spins'][0]['given'], $page['spins'][0]['state'], $page['spins'][0]['outcome']]);
+
+        $failed->forceFill(['outcome' => PrizeState::Unsure->value])->save();
+        $unsure = $this->decode($this->get('/api/admin/wheel/spins'))['spins'][0];
+        self::assertSame([false, 'unsure', WheelSpins::UNSURE], [$unsure['given'], $unsure['state'], $unsure['outcome']], 'nobody can say yet');
 
         self::assertSame(2, $this->decode($this->get("/api/admin/wheel/spins?user={$ali->id}"))['meta']['total']);
         self::assertSame(0, $this->decode($this->get('/api/admin/wheel/spins?search=sara'))['meta']['total']);

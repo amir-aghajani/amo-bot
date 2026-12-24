@@ -23,6 +23,8 @@ final class MobileTest extends TestCase
         yield 'in Arabic digits' => ['٠٩١٢١٢٣٤٥٦٧'];
         yield 'with dashes and brackets' => ['(0912) 123-4567'];
         yield 'pasted with direction marks' => ["\u{200E}+98 912 123 4567\u{200F}"];
+        yield 'pasted out of an isolate, as a phone\'s contacts copy it' => ["\u{2068}+98 912 123 4567\u{2069}"];
+        yield 'with typographic dashes' => ["0912\u{2011}123\u{2013}4567"];
     }
 
     #[DataProvider('typed')]

@@ -37,20 +37,28 @@ export function isDay(text: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && dayAt(midnight(text)) === text
 }
 
-/** A moment's Gregorian date and hour in a zone, in Latin digits — made once per zone. */
+/** A moment's Gregorian date and time of day in a zone, in Latin digits — made once per zone. */
 const clocksIn = new Map<string, Intl.DateTimeFormat>()
 
-/** A moment (a Date, or the API's ISO text) on the shop's clock, whatever the browser's zone: its Gregorian day and its hour, 0–23. */
-export function shopClock(moment: Date | string): { day: Day; hour: number } {
+/** A moment (a Date, or the API's ISO text) on the shop's clock, whatever the browser's zone: its Gregorian day, its hour (0–23) and its minute. */
+export function shopClock(moment: Date | string): { day: Day; hour: number; minute: number } {
   const { zone } = shownTimeZone()
   let clock = clocksIn.get(zone)
   if (!clock) {
-    clock = new Intl.DateTimeFormat('en-u-ca-gregory-nu-latn', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+    clock = new Intl.DateTimeFormat('en-u-ca-gregory-nu-latn', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
     clocksIn.set(zone, clock)
   }
   const parts = clock.formatToParts(typeof moment === 'string' ? new Date(moment) : moment)
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((piece) => piece.type === type)?.value ?? ''
-  return { day: `${part('year')}-${part('month')}-${part('day')}`, hour: Number(part('hour')) % 24 }
+  return { day: `${part('year')}-${part('month')}-${part('day')}`, hour: Number(part('hour')), minute: Number(part('minute')) }
 }
 
 /** Today in the shop's zone, whatever the browser's: the day the server bounds a list's `from`/`to` by. */

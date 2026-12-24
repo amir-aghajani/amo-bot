@@ -36,7 +36,7 @@ return static function (Builder $schema, Connection $db): void {
             continue;
         }
         $renamed = array_values(array_unique(array_map(
-            static fn(mixed $id): mixed => is_string($id) ? (string) preg_replace('/#(daily_report|lottery)_hour$/', '#$1_time', $id) : $id,
+            static fn(mixed $id): mixed => is_string($id) ? (string) preg_replace('/#(daily_report|lottery)_hour\z/', '#$1_time', $id) : $id,
             $favorites,
         ), SORT_REGULAR));
         if ($renamed !== $favorites) {

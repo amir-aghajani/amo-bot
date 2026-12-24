@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Database\Ledger;
+use App\Core\Database\OpenedRow;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
@@ -35,9 +37,10 @@ final class AgentRestrictions
     public function __construct(private readonly ConnectionInterface $db) {}
 
     /**
-     * Every server of the installation and every plan of the shop, in their orders, each with whether it is kept from it.
+     * Every server of the installation and every plan of the shop, in their orders, each with whether it is kept from it,
+     * and when that was last changed (save()'s `updated_at`).
      *
-     * @return array{servers: list<array{id: int, name: string, is_active: bool, hidden: bool}>, plans: list<array{id: int, name: string, is_active: bool, hidden: bool}>}
+     * @return array{servers: list<array{id: int, name: string, is_active: bool, hidden: bool}>, plans: list<array{id: int, name: string, is_active: bool, hidden: bool}>, updated_at: string|null}
      */
     public function present(Bot $bot): array
     {
@@ -56,17 +59,38 @@ final class AgentRestrictions
                 'is_active' => $plan->is_active,
                 'hidden' => $plan->hidden_by_owner,
             ])->all()),
+            'updated_at' => $bot->hidden_saved_at?->toIso8601String(),
         ];
     }
 
     /**
      * Keeps exactly these from the shop, in one transaction: `server_ids` of the installation's servers, `plan_ids` of its
-     * own plans — both sent, an empty list for none: one left out is refused, never read as none.
+     * own plans — both sent, an empty list for none: one left out is refused, never read as none —, on the lists as they
+     * were opened (`updated_at`: OpenedRow, `bots.hidden_saved_at`).
      *
-     * @param array<string, mixed> $input {server_ids: list<int>, plan_ids: list<int>}
-     * @throws ValidationException every refusal at once, under its field
+     * @param array<string, mixed> $input {server_ids: list<int>, plan_ids: list<int>, updated_at?: string|null}
+     * @throws ValidationException on `updated_at` (changed since they were opened); else every refusal at once, under its field
      */
     public function save(Bot $bot, array $input): void
+    {
+        // Tried again on a deadlock: it holds the shop's row, which a plan or an order made meanwhile asks for by its key.
+        $this->db->transaction(static fn() => OpenedRow::save($bot, $input, static fn() => self::write($bot, $input), 'hidden_saved_at'), Ledger::ATTEMPTS);
+    }
+
+    /** A plan kept from the shop was copied, its copy kept too: a form open on the lists does not know it, and would show it. */
+    public static function copied(Bot $bot): void
+    {
+        $locked = Bot::query()->lockForUpdate()->findOrFail($bot->id);
+        $locked->forceFill(['hidden_saved_at' => OpenedRow::stamp($locked->hidden_saved_at)])->save();
+    }
+
+    /**
+     * save()'s checks and write, under the shop's lock.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException
+     */
+    private static function write(Bot $bot, array $input): void
     {
         $errors = [];
         $serverIds = self::ids($input, 'server_ids', $errors);
@@ -79,13 +103,15 @@ final class AgentRestrictions
         }
         ValidationException::ifAny($errors);
 
-        $this->db->transaction(static function () use ($bot, $serverIds, $planIds): void {
-            $bot->hideServers($serverIds);
-            self::plans($bot)->whereNotIn('id', $planIds)->where('hidden_by_owner', true)->update(['hidden_by_owner' => false]);
-            if ($planIds !== []) {
-                self::plans($bot)->whereIn('id', $planIds)->where('hidden_by_owner', false)->update(['hidden_by_owner' => true]);
-            }
-        });
+        $servers = $bot->hideServers($serverIds);
+        // No save of the plans: a form the agent has open on one holds nothing of it (OpenedRow).
+        $plans = self::plans($bot)->whereNotIn('id', $planIds)->where('hidden_by_owner', true)->toBase()->update(['hidden_by_owner' => false]);
+        if ($planIds !== []) {
+            $plans += self::plans($bot)->whereIn('id', $planIds)->where('hidden_by_owner', false)->toBase()->update(['hidden_by_owner' => true]);
+        }
+        if ($servers || $plans > 0) {
+            $bot->forceFill(['hidden_saved_at' => OpenedRow::stamp($bot->hidden_saved_at)])->save();
+        }
     }
 
     /**

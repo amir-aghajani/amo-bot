@@ -11,6 +11,7 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use GuzzleHttp\ClientInterface;
 
@@ -21,6 +22,8 @@ use GuzzleHttp\ClientInterface;
  */
 final class AbanDriver implements GatewayDriver
 {
+    use InToman;
+
     public function __construct(private readonly ClientInterface $http) {}
 
     public function key(): string

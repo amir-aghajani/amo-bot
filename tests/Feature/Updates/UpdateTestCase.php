@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace Tests\Feature\Updates;
 
 use App\Core\Application;
+use App\Core\Database\DatabaseVersion;
 use App\Core\Database\Upgrades;
 use App\Core\Installation;
 use App\Core\Scheduling\Budget;
+use App\Core\Scheduling\ShopWorks;
 use App\Core\Support\Sleeper;
 use App\Modules\Updates\AppFolders;
 use App\Modules\Updates\Controllers\UpdateController;
 use App\Modules\Updates\Disk;
 use App\Modules\Updates\GitHub;
 use App\Modules\Updates\Maintenance;
+use App\Modules\Updates\MissingKeys;
 use App\Modules\Updates\ReleaseKey;
 use App\Modules\Updates\Releases;
 use App\Modules\Updates\Updater;
@@ -73,7 +76,8 @@ abstract class UpdateTestCase extends HttpTestCase
         parent::setUp();
 
         $root = $this->scratchDir();
-        $this->folder = "{$root}/shop";
+        // A path a pattern would misread: an update works wherever the shop is installed.
+        $this->folder = "{$root}/shop [1]";
         $this->work = "{$this->folder}/storage/updates";
         $this->flag = "{$this->folder}/storage/updating.flag";
         $this->routes = "{$this->folder}/storage/cache/routes";
@@ -109,6 +113,29 @@ abstract class UpdateTestCase extends HttpTestCase
     protected function shopFile(string $path): string
     {
         return (string) file_get_contents("{$this->folder}/{$path}");
+    }
+
+    /**
+     * The whole installed shop — its version's files, its config.php, its customers' files, the flag that would hold it —
+     * as it is now, but for the updater's own folder and what the shop makes again by itself (storage/cache): each file's
+     * path => the sha256 of what it holds. What a refused update must leave exactly as it was.
+     *
+     * @return array<string, string>
+     */
+    protected function shop(): array
+    {
+        $files = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
+            /** @var \SplFileInfo $file */
+            $path = str_replace('\\', '/', substr($file->getPathname(), strlen($this->folder) + 1));
+            if (!str_starts_with($path, 'storage/updates/') && !str_starts_with($path, 'storage/cache/')) {
+                $files[$path] = (string) hash_file('sha256', $file->getPathname());
+            }
+        }
+        ksort($files);
+        self::assertArrayHasKey('app/Core/Application.php', $files, 'the shop was read');
+
+        return $files;
     }
 
     /**
@@ -179,11 +206,13 @@ abstract class UpdateTestCase extends HttpTestCase
             $this->service(Installation::class),
             $this->service(Connection::class),
             $this->service(Budget::class),
-            $this->service(Sleeper::class),
+            // The app's restores and imports, the test's own scheduler's lock.
+            new ShopWorks((string) $this->app()->container()->get('shop.works'), $this->schedulerLock, $this->service(Sleeper::class), $this->service(LoggerInterface::class)),
             $this->service(LoggerInterface::class),
             $this->folder,
-            $this->schedulerLock,
             $this->routes,
+            $this->service(DatabaseVersion::class),
+            $this->service(MissingKeys::class),
         );
     }
 }

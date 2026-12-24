@@ -35,6 +35,7 @@ final class ImportedReferrers
             return null;
         }
         $shop = CurrentBot::id();
+        // The links' index goes by shop, migrator, kind, then key: with each migrator named, the lookup follows it whole.
         $migrators = ImportLink::query()->where('bot_id', $shop)->distinct()->pluck('migrator')->all();
         $brought = $migrators === [] ? [] : ImportLink::query()->where('bot_id', $shop)->whereIn('migrator', $migrators)->where('kind', Links::CUSTOMER)
             ->where('source_key', $payload)->whereNotNull('target_id')->pluck('target_id')->all();

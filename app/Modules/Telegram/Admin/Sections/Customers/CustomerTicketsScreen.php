@@ -9,10 +9,12 @@ use App\Modules\Telegram\Admin\Sections\Support\TicketsScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
+use App\Support\Text;
 
 /**
  * «🎧 تیکت‌ها» of a customer's page: their tickets, latest activity first, each a button — its state, number and subject —
- * opening the ticket's screen (`tkv`).
+ * opening the ticket's screen.
  */
 final class CustomerTicketsScreen extends CustomerRowsScreen
 {
@@ -47,19 +49,19 @@ final class CustomerTicketsScreen extends CustomerRowsScreen
 
     protected function empty(): string
     {
-        return 'هنوز تیکتی باز نکرده است. تیکت‌هایی که این مشتری برای پشتیبانی باز کند این‌جا می‌آیند.';
+        return 'هنوز تیکتی باز نکرده است. تیکت‌هایی که این مشتری برای پشتیبانی باز کند اینجا می‌آیند.';
     }
 
     protected function legend(): string
     {
-        return implode(' · ', array_diff_key(TicketsScreen::STATUSES, [self::ANY => true]));
+        return implode(' · ', TicketsScreen::statuses());
     }
 
     protected function item(array $row): Button
     {
         return $this->open(
             // As the shop's tickets list has its rows, the customer left out: «chip #number · subject».
-            (TicketsScreen::MARK[(string) ($row['status'] ?? '')] ?? '•') . ' ' . Fmt::id(Customer::int($row, 'id')) . ' · ' . Fmt::cut(Customer::text($row, 'subject'), 30),
+            (TicketsScreen::MARK[(string) ($row['status'] ?? '')] ?? '•') . ' ' . Fmt::id(Customer::int($row, 'id')) . ' · ' . Text::isolated(Fmt::cut(Json::text($row, 'subject'), 30)),
             TicketScreen::ID,
             Customer::int($row, 'id'),
         );

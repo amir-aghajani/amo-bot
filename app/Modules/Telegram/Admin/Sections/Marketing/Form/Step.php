@@ -8,6 +8,7 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Moment;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Support\Persian;
 use App\Support\Unit;
@@ -15,9 +16,10 @@ use App\Support\Unit;
 /**
  * One field of a form the bot asks as a wizard (FormScreen), as the panel's form has it: the draft's key for it, the API's
  * field it is sent as, its label — the review card's — and its question — the step's title, a question («چند درصد؟») —,
- * its hint, and how it is set: typed (text, a code, a count, a percent, an amount of money, a decimal, a day and hour), a
+ * its hint, and how it is set: typed (text, a code, a count, a percent, an amount of money, gigabytes, a day and hour), a
  * choice among buttons, several of them (`all`: none named is every one — unless refusesNone(), «همه» then a button of
- * its own), or a switch — a record's «فعال» one said as its chip (active()). It may be sent as more than one of the
+ * its own), a switch — a record's «فعال» one said as its chip (active()) —, or rows of its own (rows(): an offer's gifts),
+ * each with a screen, that the form's screen draws (FormScreen::drawRows()). It may be sent as more than one of the
  * API's fields (as(): a code's plans and categories), a refusal under any marked on it. `when` shows it only while
  * another field's value is one of those; `optional` lets it be left empty (`none`: what empty means); a field not
  * `walked` is set from the review alone (the panel's «محدودیت‌های بیشتر»); `quick` offers values at a tap; a typed one
@@ -30,11 +32,12 @@ final class Step
     public const COUNT = 'count';
     public const PERCENT = 'percent';
     public const MONEY = 'money';
-    public const DECIMAL = 'decimal';
+    public const GIGABYTES = 'gigabytes';
     public const CHOICE = 'choice';
     public const MULTI = 'multi';
     public const TOGGLE = 'toggle';
     public const MOMENT = 'moment';
+    public const ROWS = 'rows';
 
     /** The API's field it is sent as (a refusal names it). */
     public string $field;
@@ -137,9 +140,10 @@ final class Step
         return new self(self::MONEY, $key, $label, $hint);
     }
 
-    public static function decimal(string $key, string $label, string $unit, string $hint = ''): self
+    /** Traffic, a fraction too: typed alone or with the bot's words for it («۲٫۵ گیگ», Answer::fraction()). */
+    public static function gigabytes(string $key, string $label, string $hint = ''): self
     {
-        return new self(self::DECIMAL, $key, $label, $hint, unit: $unit);
+        return new self(self::GIGABYTES, $key, $label, $hint, unit: 'گیگابایت');
     }
 
     /**
@@ -179,6 +183,12 @@ final class Step
         $step->hour = $hour;
 
         return $step;
+    }
+
+    /** Rows of its own, a list in the draft: the form's screen draws them, and what may be done with them. */
+    public static function rows(string $key, string $label, string $hint = ''): self
+    {
+        return new self(self::ROWS, $key, $label, $hint);
     }
 
     /** The step's title, a question: «چند درصد تخفیف؟». */
@@ -264,7 +274,7 @@ final class Step
         return array_values(array_filter(array_keys($this->options()), static fn(int|string $key): bool => in_array($key, $chosen, true)));
     }
 
-    /** A whole number from `$min` to `$max`. */
+    /** From `$min` to `$max`: a whole number or Toman; gigabytes, above zero whatever `$min` is. */
     public function range(int $min, int $max): self
     {
         $this->min = $min;
@@ -311,10 +321,10 @@ final class Step
         return $this->resolved ??= is_array($this->options) ? $this->options : ($this->options)();
     }
 
-    /** Whether it is set at a tap (its choices, or a switch), not typed. */
+    /** Whether it is set at a tap (its choices, a switch, its rows), not typed. */
     public function tapped(): bool
     {
-        return in_array($this->type, [self::CHOICE, self::TOGGLE, self::MULTI], true);
+        return in_array($this->type, [self::CHOICE, self::TOGGLE, self::MULTI, self::ROWS], true);
     }
 
     /**
@@ -345,6 +355,12 @@ final class Step
         if ($this->min === null || $this->max === null) {
             return '';
         }
+        if ($this->type === self::GIGABYTES) {
+            return 'حداکثر ' . Fmt::number($this->max) . ' ' . $this->unit;
+        }
+        if ($this->type === self::MONEY) {
+            return 'از ' . Fmt::plain(Fmt::money($this->min)) . ' تا ' . Fmt::plain(Fmt::money($this->max));
+        }
         $unit = match (true) {
             $this->unit !== '' => ' ' . $this->unit,
             $this->type === self::PERCENT => ' درصد',
@@ -373,7 +389,7 @@ final class Step
 
         return match ($this->type) {
             self::MOMENT => Moment::typed((string) $value),
-            self::COUNT, self::PERCENT, self::MONEY, self::DECIMAL => Persian::digits((string) $value),
+            self::COUNT, self::PERCENT, self::MONEY, self::GIGABYTES => Persian::digits((string) $value),
             default => (string) $value,
         };
     }
@@ -412,7 +428,7 @@ final class Step
             self::COUNT => Fmt::number($text) . $unit,
             self::PERCENT => Fmt::percent($text),
             self::MONEY => Fmt::money($text),
-            self::DECIMAL => Fmt::digits(str_replace('.', '٫', $text)) . $unit,
+            self::GIGABYTES => Fmt::digits(str_replace('.', '٫', $text)) . $unit,
             self::MOMENT => Moment::words($text),
             self::CHOICE => Fmt::e($this->options()[$value === null ? '' : $text] ?? ($value === null ? $this->none : $text)),
             default => Fmt::e(Fmt::cut($text, 120)),
@@ -429,9 +445,9 @@ final class Step
         return match ($this->type) {
             self::CODE => mb_strtoupper(str_replace(' ', '', $answer->latin())),
             self::COUNT, self::PERCENT => $this->whole($answer->integer()),
-            self::MONEY => $answer->amount(Unit::Toman) ?? throw $this->refused(Words::NOT_TOMAN),
-            self::DECIMAL => self::positive($this->typedDecimal($answer)) ?? throw $this->refused('یک عدد بنویسید، مثل ۵ یا ۲.۵.'),
-            self::MOMENT => Moment::parse($answer->text(), $this->hour) ?? throw $this->refused('روز را به تقویم شمسی بنویسید، مثل ' . Moment::example() . ' (ساعت بعد از روز، اگر بخواهید).'),
+            self::MONEY => $this->toman($answer->amount(Unit::Toman)),
+            self::GIGABYTES => $this->gigabytesIn($answer->fraction(Unit::Gigabyte)),
+            self::MOMENT => Moment::parse($answer->text(), $this->hour) ?? throw $this->refused('تاریخ شمسی را بنویسید، مثل ' . Moment::example() . '؛ نوشتن ساعت اختیاری است.'),
             default => $answer->text(),
         };
     }
@@ -447,19 +463,30 @@ final class Step
         return $value;
     }
 
-    /**
-     * A decimal typed: gigabytes with their unit after them allowed as the summary says it («۲٫۵ گیگابایت»), in any of
-     * the bot's words for them («۲٫۵ گیگ», Answer::fraction()); another unit's, the number alone. Null for anything else.
-     */
-    private function typedDecimal(Answer $answer): ?string
+    /** An amount in Toman, in its range when it has one. */
+    private function toman(?int $amount): int
     {
-        return $this->unit === 'گیگابایت' ? $answer->fraction(Unit::Gigabyte) : $answer->decimal();
+        if ($amount === null) {
+            throw $this->refused(Words::NOT_TOMAN);
+        }
+        if ($this->min !== null && $this->max !== null && ($amount < $this->min || $amount > $this->max)) {
+            throw $this->refused('مبلغ باید بین ' . Fmt::plain(Fmt::money($this->min)) . ' تا ' . Fmt::plain(Fmt::money($this->max)) . ' باشد.');
+        }
+
+        return $amount;
     }
 
-    /** A decimal above zero, without trailing zeros ("2.50" → "2.5"); null for none. */
-    private static function positive(?string $value): ?string
+    /** Gigabytes above zero, up to the most they may be when the step has a range, without trailing zeros ("2.50" → "2.5"). */
+    private function gigabytesIn(?string $value): string
     {
-        return $value === null || (float) $value <= 0 ? null : Marketing::trim($value);
+        if ($value === null || (float) $value <= 0) {
+            throw $this->refused('عددی بیشتر از صفر بنویسید، مثل ۵ یا ۲٫۵.');
+        }
+        if ($this->max !== null && (float) $value > $this->max) {
+            throw $this->refused('حجم باید حداکثر ' . Fmt::number($this->max) . ' گیگابایت باشد.');
+        }
+
+        return Marketing::trim($value);
     }
 
     private function refused(string $message): ApiRefusal

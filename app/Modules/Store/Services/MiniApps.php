@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Store\Services;
 
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Ruled;
@@ -11,6 +12,7 @@ use App\Core\Forms\Fields\Text;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\FieldType;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Core\Http\Urls;
 use App\Core\Support\Files;
 use App\Core\Support\Picture;
@@ -46,7 +48,7 @@ final class MiniApps implements MiniAppAddress
     public const MENU_BUTTON_TEXT = 'فروشگاه';
 
     /** What switching it on without an https address answers. */
-    public const HTTPS_NEEDED = 'تلگرام مینی‌اپ را فقط از آدرس https باز می‌کند؛ اول آدرس برنامه (APP_URL) را در تنظیمات پنل › برنامه با https بنویسید.';
+    public const HTTPS_NEEDED = 'تلگرام مینی‌اپ را فقط از آدرس https باز می‌کند؛ اول مالک فروشگاه باید آدرس برنامه (APP_URL) را در تنظیمات پنل › برنامه با https بنویسد.';
 
     /** Where the app is served under the shop's address: the panels' build writes it to public/app. */
     private const PATH = '/app/';
@@ -141,15 +143,19 @@ final class MiniApps implements MiniAppAddress
      * button could not be set (Telegram refused it or did not answer), null when it was.
      *
      * @param array<string, mixed> $input any of {enabled, title, accent_color, announcement, announcement_url, fullscreen, reviews_enabled, menu_button, menu_button_text}
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function update(MiniApp $app, array $input): ?string
     {
-        $values = $this->form($app)->checkSent($input, static fn(Field $field): mixed => $app->getAttribute($field->key));
-        foreach ($values as $key => $value) {
-            $app->setAttribute($key, $value === '' ? null : $value);
-        }
-        $app->save();
+        $app->getConnection()->transaction(function () use ($app, $input): void {
+            $app->setRawAttributes(MiniApp::query()->lockForUpdate()->findOrFail($app->id)->getAttributes(), sync: true);
+            $kept = static fn(Field $field): mixed => $app->getAttribute($field->key);
+            OpenedSettings::askForm($this->form($app), $input, $kept);
+            foreach ($this->form($app)->checkSent($input, $kept) as $key => $value) {
+                $app->setAttribute($key, $value === '' ? null : $value);
+            }
+            $app->save();
+        });
 
         return $this->applyMenuButton($app);
     }
@@ -183,11 +189,13 @@ final class MiniApps implements MiniAppAddress
      * The mini app as its panel shows it: its switch and address (and whether Telegram can open it there), how it looks
      * — with the shop's name its title falls back to —, its announcement, and the bot's menu button.
      *
-     * @return array{enabled: bool, url: string, secure: bool, bot: array{username: string, url: string}|null, title: string|null, shop_name: string, accent_color: string|null, logo: bool, announcement: string|null, announcement_url: string|null, fullscreen: bool, reviews_enabled: bool, menu_button: bool, menu_button_text: string|null, menu_button_default: string}
+     * @return array{enabled: bool, url: string, secure: bool, bot: array{username: string, url: string}|null, title: string|null, shop_name: string, accent_color: string|null, logo: bool, logo_mark: string|null, announcement: string|null, announcement_url: string|null, fullscreen: bool, reviews_enabled: bool, menu_button: bool, menu_button_text: string|null, menu_button_default: string}
      */
     public function present(MiniApp $app): array
     {
         $username = $this->bots->username($app->shop());
+        $logo = $this->logoPath($app);
+        $mark = $logo === null ? null : hash_file('sha256', $logo);
 
         return [
             'enabled' => $app->enabled,
@@ -198,6 +206,7 @@ final class MiniApps implements MiniAppAddress
             'shop_name' => $this->bots->name($app->shop()),
             'accent_color' => $app->accent_color,
             'logo' => $app->logo_path !== null,
+            'logo_mark' => is_string($mark) ? substr($mark, 0, 16) : null,
             'announcement' => $app->announcement,
             'announcement_url' => $app->announcement_url,
             'fullscreen' => $app->fullscreen,
@@ -275,8 +284,8 @@ final class MiniApps implements MiniAppAddress
     /**
      * The upload as kept: decoded once — one too large to decode in the memory PHP has left, or one GD cannot read, is
      * refused —, no larger than LOGO_SIDE a side, turned the way its camera held it (a JPEG's EXIF) and written again in
-     * its own type, so nothing of the sender's file but its pixels stays (no camera metadata). Without GD it stays as it
-     * came.
+     * its own type, so nothing of the sender's file but its pixels stays (no camera metadata). Without GD, or
+     * should it fail to write the picture again, the file stays as it came.
      *
      * @param array{int, int} $size Its width and height, off its header
      * @throws ValidationException 422 on `file`
@@ -339,9 +348,9 @@ final class MiniApps implements MiniAppAddress
             // Only switching it on asks for https: one already on is not refused because APP_URL changed since.
             new Ruled(new Toggle('enabled', 'enabled', false), fn(array $values): ?string => $values['enabled'] === true && !$app->enabled && !$this->secure() ? self::HTTPS_NEEDED : null),
             new Text('title', 'title', '', label: 'نام مینی‌اپ', max: self::TITLE_MAX),
-            new Text('accent_color', 'accent_color', '', label: 'رنگ', max: 7, pattern: '/^#[0-9a-f]{6}$/', mismatch: 'رنگ را به شکل #RRGGBB بنویسید؛ مثل #2481cc.', normalize: static fn(string $color): string => strtolower($color)),
+            new Text('accent_color', 'accent_color', '', label: 'رنگ', max: 7, pattern: '/^#[0-9a-f]{6}$/D', mismatch: 'رنگ را به شکل #RRGGBB بنویسید؛ مثل #2481cc.', normalize: static fn(string $color): string => strtolower($color)),
             new Text('announcement', 'announcement', '', label: 'اطلاعیه', max: self::ANNOUNCEMENT_MAX, type: FieldType::Textarea),
-            new Text('announcement_url', 'announcement_url', '', label: 'لینک اطلاعیه', max: self::LINK_MAX, pattern: '~^https://[^\s/?#]+\.[^\s]*$~i', mismatch: 'لینک اطلاعیه باید یک آدرس https باشد؛ مثل https://t.me/channel.'),
+            new Text('announcement_url', 'announcement_url', '', label: 'لینک اطلاعیه', max: self::LINK_MAX, pattern: '~^https://[^\s/?#]+\.[^\s]*$~iD', mismatch: 'لینک اطلاعیه باید یک آدرس https باشد؛ مثل https://t.me/channel.'),
             new Toggle('fullscreen', 'fullscreen', true),
             new Toggle('reviews_enabled', 'reviews_enabled', false),
             new Toggle('menu_button', 'menu_button', true),

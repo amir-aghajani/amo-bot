@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Guard;
 
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
-use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelSecrets;
+use App\Modules\Providers\Support\PanelSignIn;
+use App\Modules\Providers\Support\PanelTokens;
 use App\Modules\Providers\Support\Raw;
 use Psr\Http\Message\ResponseInterface;
 
@@ -20,11 +22,9 @@ use Psr\Http\Message\ResponseInterface;
  *
  * It signs in with an admin's API key (`X-API-Key`, from the admin's profile), or trades an admin's username and
  * password at POST /api/admins/token for the admin's own API key — or, when the answer carries none, its token as the
- * bearer, as the dashboard sends it. What a sign-in gave is kept for the client's life and, with a saved server's token
- * store (MarzbanTokens, encrypted under `panel.tokens`), across requests — a day for a key, until shortly before its
- * end for a token —, so the panel is not signed in to by every PHP request; one the panel refuses then (revoked,
- * expired) is dropped and renewed once. A failure of a sign-in is one before any write (beforeWrite()): the call it was
- * for was not sent.
+ * bearer, as the dashboard sends it. What a sign-in gave is kept for the client's life and, for a saved server, across
+ * requests (PanelSignIn, PanelTokens) — a day for a key, until shortly before its end for a token —, so the panel is not
+ * signed in to by every PHP request.
  *
  * Guard answers a path it does not have with its dashboard's page and a 200, a method it does not take with a plain-text
  * 404, and a key it does not take with a plain-text 401: any answer that is not JSON is a failure, never data.
@@ -46,25 +46,26 @@ final class GuardClient
     public const HINT_NOT_API = "این آدرس جواب داد، اما نه مثل \u{2068}API\u{2069} پنل \u{2068}Guard\u{2069}: آدرس پنل اشتباه است (مثلا آدرس یکی از صفحه‌های پنل یا سایتی دیگر)، یا پنل \u{2068}GuardCore\u{2069} قدیمی است که پشتیبانی نمی‌شود.";
 
     private const HINT_ADDRESS = "آدرس پنل همان آدرسی است که داشبورد \u{2068}Guard\u{2069} با آن باز می‌شود، بدون مسیر صفحه‌ها (مثل \u{2068}https://panel.example.com\u{2069})؛ پنل \u{2068}GuardCore\u{2069} قدیمی پشتیبانی نمی‌شود.";
-    private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}، یا آدرس دیگری برای پنل.";
+    private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به جای \u{2068}http\u{2069}، یا آدرس دیگری برای پنل.";
     private const HINT_KEY = "کلید \u{2068}API\u{2069} اشتباه است یا عوض شده (باطل کردن کلید در پروفایل ادمین کلید تازه‌ای می‌سازد)؛ کلید فعلی را از پروفایل ادمین در پنل کپی کنید.";
     private const HINT_LOGIN = 'نام کاربری و رمز یک ادمین پنل را بدهید؛ همان که با آن وارد داشبورد می‌شوید.';
     private const HINT_DISABLED = 'پنل ورود این ادمین را نپذیرفت؛ شاید ادمین در پنل غیرفعال است.';
 
-    /** The headers a kept sign-in may stand for: the admin's API key, or its token as the bearer. */
-    private const SIGNED_IN = ['X-API-Key', 'Authorization'];
+    /** What tells Guard's kept sign-ins from another panel's (PanelTokens::issuedFor()). */
+    private const KIND = 'guard';
 
-    /** @var array<string, string>|null The header the last sign-in gave, while the panel takes it: the admin's API key, or its token as the bearer. */
-    private ?array $signedIn = null;
+    private readonly PanelSignIn $signIn;
 
+    /** `$tokens`: where what a sign-in gave outlives the client, for the saved server `$server`; null: for its life alone. */
     public function __construct(
         private readonly PanelHttp $http,
         private readonly PanelConnection $connection,
         private readonly PanelCredentials $credentials,
-        /** Where what a sign-in gave outlives the client, for the saved server `$server`; null: for its life alone. */
-        private readonly ?MarzbanTokens $tokens = null,
-        private readonly ?int $server = null,
-    ) {}
+        ?PanelTokens $tokens = null,
+        ?int $server = null,
+    ) {
+        $this->signIn = new PanelSignIn('Guard', $http->logger, $connection, $credentials, $this->traded(...), $tokens, $server, self::KIND);
+    }
 
     /**
      * @param array<string, scalar> $query
@@ -87,7 +88,7 @@ final class GuardClient
     {
         $response = $this->authorized('GET', $path, []);
         $raw = trim((string) $response->getBody());
-        if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300 && $raw !== '' && !json_validate($raw) && !self::looksJson($raw)) {
+        if ($response->getStatusCode() >= 200 && $response->getStatusCode() < 300 && $raw !== '' && !json_validate($raw) && !PanelHttp::looksJson($raw)) {
             return null;
         }
 
@@ -137,9 +138,7 @@ final class GuardClient
     }
 
     /**
-     * Send with the API key, or with what a sign-in gave — the client's, else the one kept across requests —, signing in
-     * when there is none, and again once when the panel refuses the kept one (dropped then). Refused right after a
-     * sign-in is the end of it. Only what this client sent is dropped: one another request kept meanwhile stays.
+     * Send with the API key, or with the header a sign-in gave (PanelSignIn: kept as its line, "<name>: <value>").
      *
      * @param array<string, mixed> $options
      * @throws ProviderException
@@ -150,115 +149,22 @@ final class GuardClient
             return $this->send($method, $path, PanelHttp::withHeaders($options, ['X-API-Key' => (string) $this->credentials->token]));
         }
 
-        $kept = $this->signedIn ??= $this->kept();
-        $sent = $kept ?? $this->signIn();
-        $response = $this->send($method, $path, PanelHttp::withHeaders($options, $sent));
-        if ($response->getStatusCode() === 401 && $kept !== null) {
-            $this->http->logger->info('Guard at {host} refused the key of the last sign-in; signing in again', ['host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
-            $this->drop($kept);
-            $sent = $this->signIn();
-            $response = $this->send($method, $path, PanelHttp::withHeaders($options, $sent));
-        }
-        if ($response->getStatusCode() === 401) {
-            $this->drop($sent);
+        return $this->signIn->send(function (#[\SensitiveParameter] string $line) use ($method, $path, $options): ResponseInterface {
+            [$name, $value] = explode(': ', $line, 2);
 
-            throw AuthenticationException::sessionRejected(401);
-        }
-
-        return $response;
+            return $this->send($method, $path, PanelHttp::withHeaders($options, [$name => $value]));
+        });
     }
 
     /**
-     * Trade the admin's username and password for the header the calls then carry (traded()), and keep it — across
-     * requests too. The sign-in is never the write a call is for: any failure of it — a timeout, a 5xx, an answer cut
-     * short — sent none (beforeWrite()).
+     * The admin's username and password traded at POST /api/admins/token for the header the calls then carry, as its line:
+     * the admin's own API key when the answer has one, else its token as the bearer — whole in it, so PanelTokens reads
+     * the end a JWT names.
      *
-     * @return array<string, string>
      * @throws ProviderException
      */
-    private function signIn(): array
+    private function traded(): string
     {
-        $this->signedIn = null;
-        try {
-            $header = $this->traded();
-        } catch (ProviderException $e) {
-            throw $e->beforeWrite();
-        }
-        $issuedFor = $this->issuedFor();
-        if ($issuedFor !== null) {
-            $this->tokens?->keep($issuedFor, self::line($header));
-        }
-
-        return $this->signedIn = $header;
-    }
-
-    /** @return array<string, string>|null What a sign-in gave that is kept across requests for this server and these credentials, if any */
-    private function kept(): ?array
-    {
-        $issuedFor = $this->issuedFor();
-        $line = $issuedFor !== null ? $this->tokens?->find($issuedFor) : null;
-        if ($line === null) {
-            return null;
-        }
-
-        [$name, $value] = explode(': ', $line, 2) + ['', ''];
-
-        return in_array($name, self::SIGNED_IN, true) && $value !== '' ? [$name => $value] : null;
-    }
-
-    /**
-     * `$header`, which the panel refused, forgotten — by the client, and across requests while it is still the one kept.
-     *
-     * @param array<string, string> $header
-     */
-    private function drop(array $header): void
-    {
-        $this->signedIn = null;
-        $issuedFor = $this->issuedFor();
-        if ($issuedFor !== null) {
-            $this->tokens?->forget($issuedFor, self::line($header));
-        }
-    }
-
-    /**
-     * Everything a sign-in is for, as MarzbanTokens keys it: this panel's kind, the saved server, the panel's address, the
-     * way there (the proxy, its login included, and the TLS check) and the admin's username and password. Null without a
-     * store, a saved server or a login: nothing is kept then.
-     */
-    private function issuedFor(): ?string
-    {
-        if ($this->tokens === null || $this->server === null || !$this->credentials->canLogin()) {
-            return null;
-        }
-
-        return (string) json_encode(['guard', $this->server, $this->connection->baseUrl, $this->connection->proxy, $this->connection->verifyTls, $this->credentials->username, $this->credentials->password]);
-    }
-
-    /**
-     * A header as the store keeps it: "<name>: <value>" — a bearer's JWT whole in it, so MarzbanTokens reads its end.
-     *
-     * @param array<string, string> $header
-     */
-    private static function line(array $header): string
-    {
-        $name = (string) array_key_first($header);
-
-        return "{$name}: {$header[$name]}";
-    }
-
-    /**
-     * The admin's username and password traded at POST /api/admins/token for the header the calls then carry: the
-     * admin's own API key when the answer has one, else its token as the bearer.
-     *
-     * @return array<string, string>
-     * @throws ProviderException
-     */
-    private function traded(): array
-    {
-        if (!$this->credentials->canLogin()) {
-            throw AuthenticationException::missingCredentials();
-        }
-
         $response = $this->send('POST', self::SIGN_IN, ['json' => ['username' => (string) $this->credentials->username, 'password' => (string) $this->credentials->password]]);
 
         // 400: a field its validation refused; 401: a wrong username or password; 403: an admin it will not let in.
@@ -274,17 +180,16 @@ final class GuardClient
         $token = Raw::string($answer, 'token');
 
         return match (true) {
-            $key !== '' => ['X-API-Key' => $key],
-            $token !== '' => ['Authorization' => 'Bearer ' . $token],
+            $key !== '' => "X-API-Key: {$key}",
+            $token !== '' => "Authorization: Bearer {$token}",
             default => throw new UnexpectedResponseException($status, hint: self::HINT_NOT_API),
         };
     }
 
     /**
-     * The answer's JSON body — an object, or a list (a bulk call's subscriptions) —, or the typed failure it stands for.
-     * `$method` and `$path` name the call in the log (its query left out). A 401 is the credentials refused, whatever its
-     * body (unauthorized()). A success that cannot be read to a write is one after the write only when it is JSON cut
-     * short (the panel's own answer); a page is Guard's answer for a path it does not have.
+     * The answer's JSON body — an object, or a list (a bulk call's subscriptions) — as PanelHttp::json() reads it, or the
+     * typed failure it stands for. `$method` and `$path` name the call in the log (its query left out). A 401 is the
+     * credentials refused, whatever its body (unauthorized()).
      *
      * @return array<mixed>
      * @throws ProviderException
@@ -292,33 +197,17 @@ final class GuardClient
     private function decode(string $method, string $path, ResponseInterface $response): array
     {
         $status = $response->getStatusCode();
-        if (PanelHttp::isRedirect($response)) {
-            throw PanelHttp::redirected($response, self::HINT_REDIRECT);
-        }
-
-        $raw = trim((string) $response->getBody());
         if ($status === 401) {
-            throw $this->unauthorized($response, $raw);
+            throw $this->unauthorized($response, trim((string) $response->getBody()));
         }
-        if ($raw === '' && $status < 300) {
-            return [];
-        }
-        if ($raw === '' || !json_validate($raw)) {
-            $page = PanelHttp::notTheApi($response, self::HINT_ADDRESS, self::HINT_NOT_API);
-            $json = self::looksJson($raw);
-            $failure = new UnexpectedResponseException($status, $json ? '' : $page->excerpt, hint: $page->hint);
-
-            throw $json && $method !== 'GET' && $status < 300 ? $failure->afterWrite() : $failure;
-        }
-        $body = json_decode($raw, true);
+        $body = PanelHttp::json($response, $method !== 'GET', new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_ADDRESS, notApi: self::HINT_NOT_API));
         if ($status < 300) {
-            return is_array($body) ? $body : [];
+            return $body;
         }
 
-        $body = is_array($body) ? $body : [];
         // FastAPI's {"detail": …} — the older GuardCore's, or another panel's — is no answer of Guard's.
         if (array_key_exists('detail', $body) && !array_key_exists('message', $body)) {
-            throw new UnexpectedResponseException($status, is_scalar($body['detail']) ? mb_substr((string) $body['detail'], 0, 200) : '', hint: self::HINT_NOT_API);
+            throw new UnexpectedResponseException($status, is_scalar($body['detail']) ? mb_substr(PanelSecrets::hide((string) $body['detail']), 0, 200) : '', hint: self::HINT_NOT_API);
         }
 
         throw GuardApiException::refused($method, $path, $status, self::said($body), $body);
@@ -333,10 +222,10 @@ final class GuardClient
     {
         $body = $raw !== '' && json_validate($raw) ? json_decode($raw, true) : null;
         $fastApi = is_array($body) && array_key_exists('detail', $body) && !array_key_exists('message', $body);
-        $said = $fastApi ? (is_scalar($body['detail']) ? mb_substr((string) $body['detail'], 0, 200) : '') : self::words($response, $raw);
+        $said = $fastApi ? (is_scalar($body['detail']) ? mb_substr(PanelSecrets::hide((string) $body['detail']), 0, 200) : '') : self::words($raw);
 
         return $this->credentials->usesToken()
-            ? new AuthenticationException("The panel refused the API key (HTTP 401): {$said}", AuthenticationFailure::Token, $said, $fastApi ? self::HINT_NOT_API : self::HINT_KEY, httpStatus: 401)
+            ? AuthenticationException::rejectedToken(401, $fastApi ? self::HINT_NOT_API : self::HINT_KEY, $said)
             : AuthenticationException::loginFailed($said, false, $fastApi ? self::HINT_NOT_API : self::HINT_LOGIN);
     }
 
@@ -353,11 +242,11 @@ final class GuardClient
             return is_array($body) && !array_key_exists('detail', $body) ? self::said($body) : null;
         }
 
-        return $response->getStatusCode() === 401 && !self::looksJson($raw) && !str_contains($raw, '<') ? mb_substr($raw, 0, 200) : null;
+        return $response->getStatusCode() === 401 && !PanelHttp::looksJson($raw) && !str_contains($raw, '<') ? mb_substr(PanelSecrets::hide($raw), 0, 200) : null;
     }
 
     /** What an answer says in a line: its JSON `message`, or the start of its text; nothing of a body that looks like JSON. */
-    private static function words(ResponseInterface $response, string $raw): string
+    private static function words(string $raw): string
     {
         if ($raw !== '' && json_validate($raw)) {
             $body = json_decode($raw, true);
@@ -365,12 +254,7 @@ final class GuardClient
             return is_array($body) ? self::said($body) : '';
         }
 
-        return self::looksJson($raw) ? '' : PanelHttp::notTheApi($response, '', '')->excerpt;
-    }
-
-    private static function looksJson(string $raw): bool
-    {
-        return str_starts_with($raw, '{') || str_starts_with($raw, '[');
+        return PanelHttp::excerpt($raw);
     }
 
     /**

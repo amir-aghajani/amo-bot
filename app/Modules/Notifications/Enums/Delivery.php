@@ -22,6 +22,9 @@ enum Delivery: string
     /** Telegram (or, for an email, the mail server) was out of reach or asked to wait: this message is lost, the next may go. */
     case Unreachable = 'unreachable';
 
+    /** Telegram was reached and never answered: the message may have arrived, so it is never sent again by itself. */
+    case Unsure = 'unsure';
+
     /** Telegram refused what was sent. */
     case Refused = 'refused';
 

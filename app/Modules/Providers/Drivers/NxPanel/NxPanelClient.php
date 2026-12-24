@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\NxPanel;
 
-use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
+use App\Modules\Providers\Support\AnswerHints;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
@@ -38,14 +38,14 @@ final class NxPanelClient
     private const API = '/api/v1';
 
     /** A user's own routes — the user, its config links —, whose 404 is no such user; any other route's is not the API. */
-    private const USER_ROUTE = '#^/users/\d+(?:/links)?$#';
+    private const USER_ROUTE = '#^/users/\d+(?:/links)?\z#';
 
     /** How NX-Panel words a refusal for a scope a token lacks. */
     private const SCOPE = '/\bscope/i';
 
     private const HINT_TOKEN = "توکن \u{2068}API\u{2069} اشتباه است، حذف شده یا تاریخش گذشته (هر توکن می‌تواند مدت اعتبار داشته باشد)؛ در «\u{2068}Access ← API tokens\u{2069}» پنل توکن تازه‌ای بسازید.";
     private const HINT_ADDRESS = "آدرس پنل همان آدرسی است که پنل با آن باز می‌شود، با مسیر مخفی پنل و بدون مسیر صفحه‌ها (مثل \u{2068}https://panel.example.com:28431/secret-path\u{2069})، و نسخه پنل باید 0.1.0 یا بالاتر باشد.";
-    private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به‌جای \u{2068}http\u{2069}، یا آدرس دیگری برای پنل.";
+    private const HINT_REDIRECT = "معمولا \u{2068}https\u{2069} به جای \u{2068}http\u{2069}، یا آدرس دیگری برای پنل.";
     private const HINT_NOT_API = 'احتمالا آدرس پنل اشتباه است، مثلا بدون مسیر مخفی پنل، آدرس یکی از صفحه‌های پنل، صفحه اشتراک یا سایتی دیگر.';
 
     public function __construct(
@@ -102,9 +102,9 @@ final class NxPanelClient
      */
     public static function scopeHint(array $missing): string
     {
-        $named = $missing === [] ? '' : ' ' . implode('، ', $missing);
+        $named = $missing === [] ? 'لازم' : implode('، ', $missing);
 
-        return "توکن \u{2068}API\u{2069} دسترسی{$named} را ندارد؛ در «\u{2068}Access ← API tokens\u{2069}» پنل توکن تازه‌ای با دسترسی‌های \u{2068}users:read\u{2069}، \u{2068}users:write\u{2069} و \u{2068}templates:read\u{2069} بسازید (یا بدون محدودیت دسترسی).";
+        return "توکن \u{2068}API\u{2069} دسترسی {$named} را ندارد؛ در «\u{2068}Access ← API tokens\u{2069}» پنل توکن تازه‌ای با دسترسی‌های \u{2068}users:read\u{2069}، \u{2068}users:write\u{2069} و \u{2068}templates:read\u{2069} بسازید (یا بدون محدودیت دسترسی).";
     }
 
     /**
@@ -128,10 +128,11 @@ final class NxPanelClient
     }
 
     /**
-     * The answer's JSON body, or the typed failure it stands for. `$method` and `$path` name the call in the log (its
-     * query left out); `$secrets` are masked in whatever of the answer a failure quotes — a page's start or a redirect's
-     * address may repeat the query, the panel's words a value it refused. A success that is no object is an empty one;
-     * one that is no JSON at all, to a write, a failure after the write (ProviderException::afterWrite()).
+     * The answer's JSON body (PanelHttp::json()), or the typed failure it stands for. `$method` and `$path` name the call
+     * in the log (its query left out); `$secrets` are masked in whatever of the answer a failure quotes — a page's start or
+     * a redirect's address may repeat the query, the panel's words a value it refused. A success that is no JSON at all, to
+     * a write, is a failure after the write (ProviderException::afterWrite()) — a page too, which the other connectors take
+     * for a wrong address, the write not made: here the shop asks the panel, the safer of the two.
      *
      * @param list<string> $secrets
      * @return array<string, mixed>
@@ -141,62 +142,32 @@ final class NxPanelClient
     {
         $status = $response->getStatusCode();
         $hide = static fn(string $text): string => $secrets === [] ? $text : str_replace([...$secrets, ...array_map(rawurlencode(...), $secrets)], '…', $text);
-        if (PanelHttp::isRedirect($response)) {
-            throw new UnexpectedResponseException($status, location: $hide($response->getHeaderLine('Location')), hint: self::HINT_REDIRECT);
+        try {
+            $body = PanelHttp::json($response, $method !== 'GET', new AnswerHints(redirect: self::HINT_REDIRECT, unknownRoute: self::HINT_ADDRESS, notApi: self::HINT_NOT_API), $hide);
+        } catch (UnexpectedResponseException $e) {
+            throw match (true) {
+                // The token's calls a minute run out, said in no JSON (a limiter in front of the panel): still that.
+                $status === 429 => NxPanelApiException::rateLimited($method, $path, ''),
+                $method !== 'GET' && $status < 300 => $e->afterWrite(),
+                default => $e,
+            };
         }
-
-        // Every answer of the API is JSON, its refusals included; anything else came from something else.
-        $raw = trim((string) $response->getBody());
-        if ($raw === '' && $status < 300) {
-            return [];
-        }
-        // The token's calls a minute run out, said in no JSON (a limiter in front of the panel): still that.
-        if ($status === 429 && ($raw === '' || !json_validate($raw))) {
-            throw NxPanelApiException::rateLimited($method, $path, '');
-        }
-        if ($raw === '' || !json_validate($raw)) {
-            $page = PanelHttp::notTheApi($response, self::HINT_ADDRESS, self::HINT_NOT_API);
-
-            // JSON cut short is the panel's own answer — a user's, credentials and all —: none of it is quoted.
-            $json = str_starts_with($raw, '{') || str_starts_with($raw, '[');
-            $failure = new UnexpectedResponseException($status, $json ? '' : $hide($page->excerpt), hint: $page->hint);
-
-            // A write answered with a success that cannot be read (most likely the panel's answer cut short) may be done.
-            throw $method !== 'GET' && $status < 300 ? $failure->afterWrite() : $failure;
-        }
-        $body = json_decode($raw, true);
         if ($status < 300) {
-            return is_array($body) ? $body : [];
+            return $body;
         }
 
-        $body = is_array($body) ? $body : [];
-        $said = $hide(self::said($body));
+        $said = $hide(Raw::line($body['error'] ?? $body['message'] ?? null));
 
         throw match (true) {
-            $status === 401 => new AuthenticationException("The panel refused the API token (HTTP 401): {$said}", AuthenticationFailure::Token, $said, self::HINT_TOKEN, httpStatus: 401),
+            $status === 401 => AuthenticationException::rejectedToken(401, self::HINT_TOKEN, $said),
             $status === 403 && preg_match(self::SCOPE, $said) === 1 => AuthenticationException::insufficientScope($said, self::scopeHint([])),
-            $status === 404 && preg_match(self::USER_ROUTE, $path) === 1 => new NotFoundException("NX-Panel {$method} {$path}: {$said}"),
+            // In the panel's own shape: a gateway's 404 is no word on the user.
+            $status === 404 && is_string($body['error'] ?? null) && preg_match(self::USER_ROUTE, $path) === 1 => new NotFoundException("NX-Panel {$method} {$path}: {$said}"),
             // Another route the panel does not answer: a wrong address, or a panel without the API's v1 contract.
             $status === 404 => new UnexpectedResponseException(404, hint: self::HINT_ADDRESS),
             $status === 409 && Raw::bool($body, 'inProgress') => NxPanelApiException::inProgress($method, $path, $said),
             $status === 429 => NxPanelApiException::rateLimited($method, $path, $said),
             default => NxPanelApiException::refused($method, $path, $status, $said),
-        };
-    }
-
-    /**
-     * The panel's `error` as one line.
-     *
-     * @param array<mixed> $body
-     */
-    private static function said(array $body): string
-    {
-        $error = $body['error'] ?? $body['message'] ?? null;
-
-        return match (true) {
-            is_array($error) => implode('; ', Raw::stringsOf($error)),
-            is_scalar($error) => (string) $error,
-            default => '',
         };
     }
 }

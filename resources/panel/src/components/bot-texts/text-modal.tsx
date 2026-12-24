@@ -1,25 +1,23 @@
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useRef, type FormEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Check, RotateCcw, Sparkles, TriangleAlert } from 'lucide-react'
+import { Check, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
-import { iconPrefix, withButtonIcon, withoutButtonIcon } from '@/components/bot-texts/button-icon'
-import { emojiLookup, mapLabel, mapWording } from '@/components/bot-texts/emoji-map'
-import { FORMATS, wrapSelection } from '@/components/bot-texts/html-field'
+import { WordingToolbar, WordingWarning, wrapSelection } from '@/components/bot-texts/html-field'
 import { KIND_LABELS } from '@/components/bot-texts/kinds'
-import { PremiumEmojiPicker, premiumEmojiTag } from '@/components/bot-texts/premium-emoji-picker'
 import { PremiumIconField } from '@/components/bot-texts/premium-icon-field'
-import { fillSamples, visibleLength } from '@/components/bot-texts/telegram-html'
 import { TextPreview } from '@/components/bot-texts/text-preview'
 import { WithTokens } from '@/components/bot-texts/tokens'
-import { blankWording, keptWording, leadingPremium, plainShown, wordingProblem } from '@/components/bot-texts/wording-problem'
 import { Field } from '@/components/field'
 import { FormActions, FormError } from '@/components/form-footer'
-import { IconButton } from '@/components/icon-button'
 import { Modal } from '@/components/modal'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import type { BotTextKind, BotTextRow } from '@/lib/api-types'
+import { iconPrefix, withButtonIcon, withoutButtonIcon } from '@/lib/bot-texts/button-icon'
+import { emojiLookup, mapLabel, mapWording } from '@/lib/bot-texts/emoji-map'
+import { fillSamples } from '@/lib/bot-texts/samples'
+import { blankWording, keptWording, leadingPremium, plainShown, visibleLength, wordingProblem } from '@/lib/bot-texts/wording-problem'
 import { isolateMarkup } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { premiumTextsQuery } from '@/lib/queries'
@@ -60,18 +58,18 @@ const HINTS: Record<BotTextKind, ReactNode> = {
       تلگرام پیام را HTML می‌خواند: با دکمه‌های بالا، یا تگ‌هایی مثل <Tag>{'<b>…</b>'}</Tag>. برای نوشتن خود نماد <Tag>{'<'}</Tag> از <Tag>&amp;lt;</Tag> استفاده کنید.
     </>
   ),
-  caption: 'متن زیر عکس کد QR لینک؛ قالب‌بندی مثل پیام. تلگرام زیر عکس متن کوتاه‌تری از یک پیام جا می‌دهد؛ اگر متن با مقدارهای واقعی (مثلا یک لینک بلند) از آن بیشتر شود، بدون عکس فرستاده می‌شود.',
+  caption:
+    'متن زیر عکس کد QR لینک؛ مثل پیام قالب‌بندی می‌شود. تلگرام زیر عکس متن کوتاه‌تری از یک پیام جا می‌دهد؛ اگر متن با مقدارهای واقعی (مثلا یک لینک بلند) از آن بیشتر شود، بدون عکس فرستاده می‌شود.',
   popup:
     'اعلان کوتاه تلگرام روی دکمه‌ای که مشتری زده است؛ قالب‌بندی ندارد و همان‌طور که نوشته شود نشان داده می‌شود. تلگرام در اعلان ایموجی پرمیوم نشان نمی‌دهد و ایموجی معمولی آن دیده می‌شود؛ جاهایی که همین متن به صورت پیام فرستاده می‌شود، خود ایموجی پرمیوم.',
   button: 'متن روی دکمه؛ یک خط و بدون قالب‌بندی. ایموجی پرمیوم را با «آیکون دکمه» بگذارید: تلگرام آن را پیش از متن دکمه نشان می‌دهد.',
-  part: <>این بخش داخل متن دیگری می‌نشیند؛ خط‌های خالی اولش فاصله آن با متن بالایی است. قالب‌بندی مثل پیام؛ اگر متغیر لازمی ندارد، خالی بگذارید تا نشان داده نشود.</>,
+  part: <>این بخش داخل متن دیگری می‌نشیند و مثل پیام قالب‌بندی می‌شود. خط‌های خالی اولش فاصله آن با متن بالایی است. اگر متغیر لازمی ندارد، خالی بگذارید تا نشان داده نشود.</>,
 }
 
 function TextForm({ text, onCancel, onSaved }: { text: BotTextRow; onCancel: () => void; onSaved: (text: BotTextRow) => void }) {
   // Unsaved is a wording the server would keep otherwise — a space at its end is none; a part's leading line breaks are.
-  const { values, set, revert, error, formError, busy, dirty, submit } = useForm({ value: text.value }, { reads: ({ value }) => keptWording(text.kind, value) })
+  const { values, set, revert, error, formError, failure, busy, dirty, submit } = useForm({ value: text.value }, { reads: ({ value }) => keptWording(text.kind, value) })
   const field = useRef<HTMLTextAreaElement>(null)
-  const [emojiOpen, setEmojiOpen] = useState(false)
   const confirmDiscard = useConfirmDiscard()
   const samples = useMemo(() => Object.fromEntries(text.variables.map((variable) => [variable.name, variable])), [text.variables])
   // As Telegram counts, and the server with it: UTF-16 units (an emoji beyond the basic plane is two) of what the
@@ -133,33 +131,7 @@ function TextForm({ text, onCancel, onSaved }: { text: BotTextRow; onCancel: () 
           >
             {(control) => (
               <div className="grid gap-1.5">
-                {inserts && (
-                  <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-border p-0.5" role="toolbar" aria-label={text.html ? 'قالب‌بندی' : 'ایموجی'}>
-                    {text.html &&
-                      FORMATS.map(({ icon: Icon, label, open, close }) => (
-                        <IconButton key={label} aria-label={label} title={label} className="size-7 max-md:size-11" onClick={() => replaceSelection(open, close)}>
-                          <Icon className="size-3.5" aria-hidden />
-                        </IconButton>
-                      ))}
-                    <Button
-                      type="button"
-                      variant={emojiOpen ? 'secondary' : 'ghost'}
-                      size="sm"
-                      className="ms-auto h-7 gap-1.5 px-2 text-footnote max-md:h-11"
-                      aria-expanded={emojiOpen}
-                      aria-controls={emojiOpen ? 'premium_emoji_picker' : undefined}
-                      onClick={() => setEmojiOpen((open) => !open)}
-                    >
-                      <Sparkles className="size-3.5" aria-hidden />
-                      ایموجی پرمیوم
-                    </Button>
-                  </div>
-                )}
-                {inserts && emojiOpen && (
-                  <div id="premium_emoji_picker">
-                    <PremiumEmojiPicker onPick={(emoji) => insert(premiumEmojiTag(emoji))} />
-                  </div>
-                )}
+                {inserts && <WordingToolbar formatting={text.html} onWrap={replaceSelection} onInsert={insert} />}
                 <Textarea
                   {...control}
                   ref={field}
@@ -177,22 +149,14 @@ function TextForm({ text, onCancel, onSaved }: { text: BotTextRow; onCancel: () 
                 <p className={cn('text-end text-caption tabular', tooLong ? 'text-danger' : 'text-muted-foreground')}>
                   {formatNumber(length)} از {formatNumber(text.limit)} کاراکتر{counted}
                 </p>
-                {problem && !refused && (
-                  <p className="flex items-start gap-1.5 text-footnote text-warning">
-                    <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    <span>
-                      <span className="sr-only">پیش از ذخیره: </span>
-                      {isolateMarkup(problem)}
-                    </span>
-                  </p>
-                )}
+                {problem && !refused && <WordingWarning problem={problem} />}
               </div>
             )}
           </Field>
 
           {text.kind === 'button' && <ButtonIcon value={values.value} onChange={(value) => set('value', value)} />}
           <Variables text={text} value={values.value} onPick={insert} />
-          <FormError message={formError} />
+          <FormError message={formError} failure={failure} />
         </div>
 
         <div className="lg:sticky lg:top-0 lg:self-start">

@@ -82,7 +82,7 @@ final class SqliteDriverTest extends TestCase
 
         $probe = $driver->probe($env);
         self::assertFileExists($this->dir . '/shop.sqlite');
-        self::assertMatchesRegularExpression('/^SQLite 3\.\d+\.\d+$/', $probe->version);
+        self::assertMatchesRegularExpression('/^SQLite 3\.\d+\.\d+\z/', $probe->version);
         self::assertSame(0, $probe->tables);
 
         $db = self::open($driver->connection($env));
@@ -122,7 +122,7 @@ final class SqliteDriverTest extends TestCase
     public function testAServerOlderThanTheShopNeedsIsRefusedByName(): void
     {
         $this->expectException(ProbeFailedException::class);
-        $this->expectExceptionMessageMatches('/^نسخه SQLite این سرور 3\.\d+\.\d+ است؛ فروشگاه دست‌کم SQLite 99 می‌خواهد\.$/');
+        $this->expectExceptionMessageMatches('/^نسخه SQLite این سرور 3\.\d+\.\d+ است؛ فروشگاه دست‌کم SQLite 99 می‌خواهد\.\z/');
 
         ProbeResult::probe((new SqliteDriver($this->base))->connection(['DB_DATABASE' => SqliteDriver::MEMORY]), ['SQLite' => '99']);
     }

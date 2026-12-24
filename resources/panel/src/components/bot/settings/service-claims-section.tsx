@@ -1,4 +1,4 @@
-import { ReportedInPurchases, SwitchCard } from '@/components/bot/settings/switch-card'
+import { ReportedIn, SwitchCard } from '@/components/bot/settings/switch-card'
 import { TextLink } from '@/components/text-link'
 import { api } from '@/lib/api'
 import type { BotSettingsData } from '@/lib/api-types'
@@ -24,7 +24,7 @@ export function ServiceClaimsSection({ settings }: { settings: BotSettingsData }
     >
       <li>اولین کسی که لینک را بفرستد سرویس را می‌گیرد. سرویسی که در فروشگاه هست، به نام هر مشتری که باشد، دوباره اضافه نمی‌شود.</li>
       <li>
-        <ReportedInPurchases what="هر سرویسی که اضافه شود" />
+        <ReportedIn what="هر سرویسی که اضافه شود" topic="خریدها" />
       </li>
       <li>
         اگر سرویس به دست مشتری اشتباهی رسید، آن را در{' '}

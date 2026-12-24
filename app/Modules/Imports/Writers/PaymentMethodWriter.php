@@ -16,7 +16,9 @@ use App\Modules\Payments\GatewayRegistry;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentMethods;
+use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\Collection;
 
 /**
  * The payment methods stage: each gateway of the other bot made as the shop's method of that driver through its own form
@@ -46,10 +48,9 @@ final class PaymentMethodWriter
 
             return;
         }
-        $existing = PaymentMethod::query()->where('driver', $record->driver)->oldest('sort')->oldest('id')->value('id');
+        $existing = self::first($record->driver);
         if ($existing !== null) {
-            $this->links->add($run->import, Links::PAYMENT_METHOD, $record->key, (int) $existing);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::PAYMENT_METHOD, self::KIND, $record->key, $existing->id);
 
             return;
         }
@@ -67,11 +68,35 @@ final class PaymentMethodWriter
                 $this->links->add($run->import, Links::PAYMENT_METHOD, $record->key, $method->id);
             });
         } catch (ValidationException $e) {
-            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, Run::isolate($label) . ': ' . Run::words($e));
+            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, Text::isolated($label) . ': ' . Run::words($e));
 
             return;
         }
         $run->created(self::KIND);
+    }
+
+    /** The shop's first method of the driver, in the owner's order; null for none. */
+    public static function first(string $driver): ?PaymentMethod
+    {
+        return PaymentMethod::query()->where('driver', $driver)->oldest('sort')->oldest('id')->first();
+    }
+
+    /**
+     * A method's cards as its form sends them back unchanged — their `group_ids` left out, so each keeps its groups.
+     *
+     * @param Collection<int, PaymentCard> $cards
+     * @return list<array{id: int, number: string, holder: string, bank: string|null, enabled: bool, daily_cap: string|null}>
+     */
+    public static function cardRows(Collection $cards): array
+    {
+        return array_values($cards->map(static fn(PaymentCard $card): array => [
+            'id' => $card->id,
+            'number' => $card->number,
+            'holder' => $card->holder,
+            'bank' => $card->bank,
+            'enabled' => $card->enabled,
+            'daily_cap' => $card->daily_cap,
+        ])->all());
     }
 
     /**
@@ -99,12 +124,12 @@ final class PaymentMethodWriter
      */
     private function cards(Run $run, ImportedPaymentMethod $record): void
     {
-        if (!$run->choices->on('cards')) {
+        if ($run->cardsLeft(ImportedPaymentMethod::CARDS)) {
             $run->skipped(self::KIND, $record->key, ProblemReason::NotChosen);
 
             return;
         }
-        $method = PaymentMethod::query()->where('driver', ManualGateway::key())->oldest('sort')->oldest('id')->first();
+        $method = self::first(ManualGateway::key());
         if ($method === null) {
             $run->skipped(self::KIND, $record->key, ProblemReason::NoMethod);
 
@@ -112,8 +137,7 @@ final class PaymentMethodWriter
         }
         $input = self::madeHere($run->import, $method) ? $this->settings($method, $record) : null;
         if ($input === null) {
-            $this->links->add($run->import, Links::PAYMENT_METHOD, $record->key, $method->id);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::PAYMENT_METHOD, self::KIND, $record->key, $method->id);
 
             return;
         }
@@ -124,7 +148,7 @@ final class PaymentMethodWriter
             });
         } catch (ValidationException $e) {
             $this->links->add($run->import, Links::PAYMENT_METHOD, $record->key, $method->id);
-            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, Run::isolate($method->label) . ': ' . Run::words($e));
+            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, Text::isolated($method->label) . ': ' . Run::words($e));
 
             return;
         }
@@ -133,7 +157,7 @@ final class PaymentMethodWriter
 
     /**
      * The card method's whole form with what it lacks of the record — a bound, its help — filled in; null when it lacks
-     * none of it. Its cards go as they are, their `group_ids` left out so each keeps its groups.
+     * none of it. Its cards go as they are (cardRows()).
      *
      * @return array<string, mixed>|null
      */
@@ -152,14 +176,7 @@ final class PaymentMethodWriter
             'label' => $method->label,
             'instructions' => $help,
             ReviewWindow::NAME => (string) ReviewWindow::of($config),
-            'cards' => $method->cards()->get()->map(static fn(PaymentCard $card): array => [
-                'id' => $card->id,
-                'number' => $card->number,
-                'holder' => $card->holder,
-                'bank' => $card->bank,
-                'enabled' => $card->enabled,
-                'daily_cap' => $card->daily_cap,
-            ])->values()->all(),
+            'cards' => self::cardRows($method->cards()->get()),
         ];
     }
 

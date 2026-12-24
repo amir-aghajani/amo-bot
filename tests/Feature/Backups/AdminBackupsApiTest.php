@@ -4,23 +4,25 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
-use App\Core\Application;
-use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Backups\Backups;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
-use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Backups\Exceptions\BackupRefusals;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Settings\Models\Setting;
+use App\Modules\Subscriptions\Models\MigrationLeftover;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Users\Models\User;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * «پشتیبان‌گیری» through the panels: the owner in the main shop works the whole installation, an agent their shop alone;
@@ -31,6 +33,8 @@ use Tests\HttpTestCase;
  */
 final class AdminBackupsApiTest extends HttpTestCase
 {
+    use BackupFiles;
+
     private const MAIN_SECRET = 'MAINSECRET0123456789abcdef';
 
     private Server $berlin;
@@ -77,6 +81,8 @@ final class AdminBackupsApiTest extends HttpTestCase
         self::assertSame(422, $refused->getStatusCode(), 'a restore needs its yes');
         self::assertSame(['confirm'], array_keys($this->decode($refused)['errors']));
         self::assertSame(2, CurrentBot::run($this->shop, static fn(): int => User::query()->count()), 'nothing moved');
+        $garbled = $this->unchecked()->postJson('/api/agent/backups/restore', ['token' => [$inspection['token']], 'confirm' => true]);
+        self::assertSame([BackupRefusals::EXPIRED], $this->refusal($garbled), 'a token that is no text is no token');
 
         $restored = $this->decode($this->postJson('/api/agent/backups/restore', ['token' => $inspection['token'], 'confirm' => true]))['restore'];
         self::assertSame(1, $restored['rows']['users']);
@@ -89,7 +95,32 @@ final class AdminBackupsApiTest extends HttpTestCase
         self::assertSame(404, $this->get('/api/agent/backups/kept/nothing.json.gz')->getStatusCode());
 
         $again = $this->postJson('/api/agent/backups/restore', ['token' => $inspection['token'], 'confirm' => true]);
-        self::assertSame([BackupRefusedException::EXPIRED], $this->decode($again)['errors']['file'], 'a token restores once');
+        self::assertSame([BackupRefusals::EXPIRED], $this->decode($again)['errors']['file'], 'a token restores once');
+    }
+
+    public function testARestoreSaysWhichUsageServicesItRemovesAndIsRefusedWhenMoreWereSoldSince(): void
+    {
+        $server = $this->sellingServer();
+        $plan = CurrentBot::run($this->shop, fn(): Plan => $this->plan([], $server));
+        $sell = fn(string $name): Subscription => CurrentBot::run($this->shop, fn(): Subscription => $this->subscription(User::query()->firstOrFail(), $plan, $server, $name, ['metered' => true, 'meter_gb_price' => '5000.00']));
+        $this->loginAsAgent($this->shop);
+        $file = (string) $this->get('/api/agent/backups/download')->getBody();
+        $sell('usage_1');
+
+        $told = $this->decode($this->upload('/api/agent/backups/inspect', 'file', 'backup.json.gz', $file))['inspection'];
+        self::assertCount(1, $told['warnings']);
+        self::assertStringContainsString("۱ سرویس «پرداخت به ازای مصرف» که بعد از این پشتیبان فروخته شده: \u{2068}usage_1\u{2069}.", $told['warnings'][0]);
+        self::assertArrayNotHasKey('removed', $told);
+
+        $sell('usage_2');
+        $refused = $this->postJson('/api/agent/backups/restore', ['token' => $told['token'], 'confirm' => true]);
+        self::assertSame([sprintf(BackupRefusals::REMOVES_MORE, '۱')], $this->refusal($refused));
+        self::assertSame([2, 0, []], [Subscription::acrossShops()->count(), MigrationLeftover::query()->count(), $this->decode($this->get('/api/agent/backups'))['backups']['kept']], 'nothing moved');
+
+        $again = $this->decode($this->upload('/api/agent/backups/inspect', 'file', 'backup.json.gz', $file))['inspection'];
+        self::assertStringContainsString("\u{2068}usage_1\u{2069}، \u{2068}usage_2\u{2069}.", $again['warnings'][0]);
+        self::assertSame(200, $this->postJson('/api/agent/backups/restore', ['token' => $again['token'], 'confirm' => true])->getStatusCode());
+        self::assertSame([0, ['usage_1', 'usage_2']], [Subscription::acrossShops()->count(), MigrationLeftover::pending()->orderBy('id')->pluck('remote_name')->all()]);
     }
 
     public function testAFileOfAnotherScopeOrShopIsRefusedAndAnotherShopsTokenRestoresNothing(): void
@@ -98,17 +129,41 @@ final class AdminBackupsApiTest extends HttpTestCase
         $whole = (string) $this->get('/api/admin/backups/download')->getBody();
         $theirs = (string) $this->get('/api/admin/backups/download?shop=' . $this->shop->id)->getBody();
 
-        self::assertSame([BackupRefusedException::SHOP_ONLY], $this->refusal($this->upload('/api/admin/backups/inspect', 'file', 'b.json.gz', $theirs)), 'a shop\'s file in the owner\'s main panel');
+        self::assertSame([BackupRefusals::SHOP_ONLY], $this->refusal($this->upload('/api/admin/backups/inspect', 'file', 'b.json.gz', $theirs)), 'a shop\'s file in the owner\'s main panel');
 
         $this->loginAsAgent($this->shop);
-        self::assertSame([BackupRefusedException::WHOLE_ONLY], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', $whole)));
+        self::assertSame([BackupRefusals::WHOLE_ONLY], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', $whole)));
         $token = $this->decode($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', $theirs))['inspection']['token'];
 
         $other = $this->agentBot($this->agent(overrides: ['telegram_id' => 9002]), overrides: ['telegram_id' => 777001, 'username' => 'other_shop_bot']);
         self::assertSame(200, $this->postJson('/api/agent/auth/link', ['code' => $this->loginCode($other), 'replace' => true])->getStatusCode());
-        self::assertSame([sprintf(BackupRefusedException::OTHER_SHOP, '@' . $this->shop->username)], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', $theirs)));
-        self::assertSame([BackupRefusedException::EXPIRED], $this->refusal($this->postJson('/api/agent/backups/restore', ['token' => $token, 'confirm' => true])), 'another shop\'s upload is none of theirs');
-        self::assertSame([BackupRefusedException::NOT_A_BACKUP], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', 'hello')));
+        self::assertSame([sprintf(BackupRefusals::OTHER_SHOP, '@' . $this->shop->username)], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', $theirs)));
+        self::assertSame([BackupRefusals::EXPIRED], $this->refusal($this->postJson('/api/agent/backups/restore', ['token' => $token, 'confirm' => true])), 'another shop\'s upload is none of theirs');
+        self::assertSame([BackupRefusals::NOT_A_BACKUP], $this->refusal($this->upload('/api/agent/backups/inspect', 'file', 'b.json.gz', 'hello')));
+    }
+
+    /** A state kept from before a restore is its own scope's alone: named by another shop, or by a path that leads there, it is not found. */
+    public function testAStateKeptOfAnotherShopOrOfTheInstallationIsNotFound(): void
+    {
+        $other = $this->agentBot($this->agent(overrides: ['telegram_id' => 9002]), overrides: ['telegram_id' => 777001, 'username' => 'other_shop_bot']);
+        $installations = $this->keptNow(BackupScope::installation());
+        $theirs = $this->keptNow(BackupScope::shop($other->id));
+        $own = $this->keptNow(BackupScope::shop($this->shop->id));
+
+        $this->loginAsAgent($this->shop);
+        self::assertSame([$own], array_column($this->decode($this->get('/api/agent/backups'))['backups']['kept'], 'name'));
+        self::assertSame(200, $this->get('/api/agent/backups/kept/' . $own)->getStatusCode());
+        foreach ([$installations, $theirs] as $name) {
+            self::assertSame(404, $this->get('/api/agent/backups/kept/' . $name)->getStatusCode(), $name);
+        }
+        foreach (['..%2Finstallation%2F' . $installations, "..%2Fshop-{$other->id}%2F{$theirs}"] as $path) {
+            self::assertSame(404, $this->unchecked()->get('/api/agent/backups/kept/' . $path)->getStatusCode(), $path);
+        }
+
+        $this->loginAsAdmin();
+        self::assertSame(200, $this->get('/api/admin/backups/kept/' . $installations)->getStatusCode());
+        self::assertSame(404, $this->get('/api/admin/backups/kept/' . $own)->getStatusCode(), 'in the main shop, only the installation\'s');
+        self::assertSame(200, $this->get("/api/admin/backups/kept/{$own}?shop={$this->shop->id}")->getStatusCode(), 'with that shop open, its own');
     }
 
     public function testTheGroupsBackupIsTheReportTopicsSwitch(): void
@@ -137,7 +192,7 @@ final class AdminBackupsApiTest extends HttpTestCase
 
         $bytes = (string) file_get_contents($this->keptFolder(BackupScope::installation()) . '/' . $old);
         $this->assertOwnersBackup(static fn() => $bridge->upload('/backups/inspect', 'file', $old, $bytes, 'application/gzip'), 'not restored');
-        self::assertSame([], glob($this->app()->container()->get('backups.path') . '/uploads/*') ?: [], 'the upload not kept');
+        self::assertSame([], Files::in($this->app()->container()->get('backups.path') . '/uploads'), 'the upload not kept');
         self::assertFileExists($this->keptFolder(BackupScope::installation()) . '/' . $old, 'the owner\'s file left as it is');
 
         // Working an agent's shop from the bot, the same: the shop's old state holds its webhook's secret.
@@ -206,20 +261,10 @@ final class AdminBackupsApiTest extends HttpTestCase
         $address = $scope->isShop() ? 'https://shop.example.com/webhooks/telegram/bot/' . $scope->shop . '/AGENTSECRET0123456789' : 'https://shop.example.com/webhooks/telegram/' . self::MAIN_SECRET;
         $masked = (string) preg_replace('~[^/]+$~', '***', $address);
         Setting::query()->updateOrCreate(['bot_id' => $scope->shop ?? Bot::MAIN, 'key' => 'telegram.webhook_url'], ['value' => json_encode($masked, JSON_UNESCAPED_SLASHES)]);
-        $made = $this->scratchDir() . '/made.json.gz';
-        $this->service(BackupWriter::class)->write($scope, $made);
-
         // As a writer before 0.11.0 wrote it: the address whole, the header its version.
-        $lines = gzfile($made) ?: [];
-        array_pop($lines);
-        $lines = array_map(static fn(string $line): string => str_replace($masked, $address, $line), $lines);
-        $lines[0] = str_replace('"app_version":"' . Application::VERSION . '"', '"app_version":"0.10.4"', $lines[0]);
-        $signature = hash_init('sha256', HASH_HMAC, $this->service(Encrypter::class)->macKey(BackupWriter::PURPOSE));
-        foreach ($lines as $line) {
-            hash_update($signature, $line);
-        }
+        $made = $this->rewritten($this->olderFile($this->backup($scope), '0.10.4'), static fn(string $line): string => str_replace($masked, $address, $line));
         $name = 'amobot-backup-' . ($scope->isShop() ? 'shop-' . $scope->shop : 'installation') . '-before-restore-20261120-101010-abcd.json.gz';
-        file_put_contents($this->keptFolder($scope) . '/' . $name, (string) gzencode(implode('', $lines) . json_encode(['signature' => hash_final($signature)]) . "\n"));
+        copy($made, $this->keptFolder($scope) . '/' . $name);
         // Older than any kept since.
         touch($this->keptFolder($scope) . '/' . $name, time() - 3600);
 
@@ -230,7 +275,7 @@ final class AdminBackupsApiTest extends HttpTestCase
     private function keptNow(BackupScope $scope): string
     {
         $name = $this->service(Backups::class)->fileName($scope, 'before-restore');
-        $this->service(BackupWriter::class)->write($scope, $this->keptFolder($scope) . '/' . $name);
+        copy($this->backup($scope), $this->keptFolder($scope) . '/' . $name);
 
         return $name;
     }

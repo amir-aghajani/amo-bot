@@ -75,23 +75,17 @@ final class SettingsTest extends DatabaseTestCase
         $settings = $this->service(Settings::class);
         $group = new Form('pair', [new Toggle('first', 'test.first', default: false), new Toggle('second', 'test.second', default: false)]);
         // The database refuses the second write.
-        $refusal = $this->whileListening(
-            'eloquent.saving: ' . Setting::class,
-            static function (Setting $row): void {
-                if ($row->key === 'test.second') {
-                    throw new \RuntimeException('disk full');
-                }
-            },
-            static function () use ($settings, $group): ?string {
-                try {
-                    $settings->save($group, ['first' => true, 'second' => true]);
-                } catch (\RuntimeException $e) {
-                    return $e->getMessage();
-                }
-
-                return null;
-            },
-        );
+        $this->db()->beforeExecuting(static function (string $query, array $values): void {
+            if (str_starts_with($query, 'insert into ' . self::sqlTable('settings')) && in_array('test.second', $values, true)) {
+                throw new \RuntimeException('disk full');
+            }
+        });
+        $refusal = null;
+        try {
+            $settings->save($group, ['first' => true, 'second' => true]);
+        } catch (\RuntimeException $e) {
+            $refusal = $e->getMessage();
+        }
 
         self::assertSame('disk full', $refusal, 'the save fails as the database did');
         self::assertNull($settings->get('test.first'), 'what this process holds is what the table holds');
@@ -125,6 +119,32 @@ final class SettingsTest extends DatabaseTestCase
 
         $settings->refresh();
         self::assertSame('@support', $settings->get('bot.support_contact'));
+    }
+
+    public function testRowsTheDatabaseFailedToGiveAreReadAgainNotTakenForNone(): void
+    {
+        $settings = $this->service(Settings::class);
+        $settings->set('bot.enabled', false);
+        $settings->refresh();
+
+        $failed = $this->whileListening(
+            'eloquent.retrieved: ' . Setting::class,
+            static function (): void {
+                throw new \RuntimeException('gone away');
+            },
+            static function () use ($settings): ?string {
+                try {
+                    $settings->get('bot.enabled', true);
+                } catch (\RuntimeException $e) {
+                    return $e->getMessage();
+                }
+
+                return null;
+            },
+        );
+
+        self::assertSame('gone away', $failed);
+        self::assertFalse($settings->get('bot.enabled', true), 'what is kept, not the default');
     }
 
     public function testTheScreenSavesAGroupItHasAndHasOneFieldToAName(): void

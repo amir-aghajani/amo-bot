@@ -11,12 +11,20 @@ namespace App\Modules\Providers\Support;
  */
 final class Raw
 {
-    /** @param array<string, mixed> $raw */
+    /**
+     * A whole number, a fraction cut off; one past what an integer holds (1e30) is mistyped too.
+     *
+     * @param array<string, mixed> $raw
+     */
     public static function int(array $raw, string $key, int $default = 0): int
     {
         $value = $raw[$key] ?? null;
+        if (!is_numeric($value)) {
+            return $default;
+        }
+        $number = $value + 0;
 
-        return is_numeric($value) ? (int) $value : $default;
+        return is_int($number) || abs($number) < PHP_INT_MAX ? (int) $number : $default;
     }
 
     /** @param array<string, mixed> $raw */
@@ -118,6 +126,12 @@ final class Raw
         return $strings;
     }
 
+    /** A panel's words as one line: a sentence, or a list of them joined; '' for none. */
+    public static function line(mixed $words): string
+    {
+        return is_scalar($words) ? (string) $words : implode('; ', self::stringsOf($words));
+    }
+
     /**
      * An answer as the object it should be (empty when it is not one).
      *
@@ -126,6 +140,15 @@ final class Raw
     public static function objectOf(mixed $obj): array
     {
         return is_array($obj) ? $obj : [];
+    }
+
+    /** Base64 in either alphabet, padded or not; null when it is not. */
+    public static function base64(string $text): ?string
+    {
+        $text = strtr(trim($text), '-_', '+/');
+        $decoded = base64_decode($text . str_repeat('=', (4 - strlen($text) % 4) % 4), true);
+
+        return $decoded === false || $decoded === '' ? null : $decoded;
     }
 
     /** Unix milliseconds as a moment; 0 or less is none. */

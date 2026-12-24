@@ -97,9 +97,10 @@ final class BotWalletTransferTest extends BotTestCase
     {
         $this->walletTransfersOn();
         $this->customer(['telegram_id' => 7171, 'status' => UserStatus::Banned]);
+        CurrentBot::run($this->agentBot(), fn() => $this->customer(['telegram_id' => 7373]));
         $this->send($this->tap(WalletTransferHandler::PREFIX));
 
-        foreach (['sara' => CustomerLookup::NOT_AN_ID, '9999' => CustomerLookup::UNKNOWN, (string) self::CHAT => WalletTransfers::TO_THEMSELVES, '7171' => WalletTransfers::BANNED] as $typed => $reason) {
+        foreach (['@sara' => CustomerLookup::NOT_AN_ID, '-7070' => CustomerLookup::NOT_AN_ID, '7373' => CustomerLookup::UNKNOWN, '9999' => CustomerLookup::UNKNOWN, (string) self::CHAT => WalletTransfers::TO_THEMSELVES, '7171' => WalletTransfers::BANNED] as $typed => $reason) {
             $this->send($this->message((string) $typed));
             self::assertSame([self::text(BotText::WalletSendRecipientRefused, ['reason' => $reason])], $this->said(), (string) $typed);
             self::assertSame([MainMenu::WALLET], $this->callbacks(0));
@@ -116,14 +117,29 @@ final class BotWalletTransferTest extends BotTestCase
         $this->send($this->message((string) self::SARA));
 
         $invalid = self::text(BotText::WalletSendAmountInvalid, ['min' => '۱۰٬۰۰۰ تومان', 'sendable' => '۱۰۰٬۰۰۰ تومان']);
-        foreach (['سی هزار', '5000', '100001'] as $typed) {
-            $this->send($this->message($typed));
-            self::assertSame([$invalid], $this->said(), $typed);
+        foreach (['سی هزار', '5000', '100001', '-30000', '−30000', '۳۰،۰۰', '3e4', '50k', '30000.5', '۱۰۰۰۰۵ ریال', str_repeat('9', 4000), null] as $typed) {
+            $this->send($typed === null ? $this->message(null, ['sticker' => ['file_id' => 'st-1']]) : $this->message($typed));
+            self::assertSame([$invalid], $this->said(), substr($typed ?? 'a sticker', 0, 20));
             self::assertSame([MainMenu::WALLET], $this->callbacks(0));
         }
+        self::assertSame(['100000.00', '0.00'], [$this->ali->balance(), $this->sara->balance()]);
 
         $this->send($this->message('100000'));
         self::assertSame(WalletTransferHandler::PREFIX . $this->sara->id . ':100000', $this->callbacks(0)[1], 'the whole balance may go');
+    }
+
+    public function testTwoYesesServedInTheSameMomentSendOnce(): void
+    {
+        $this->walletTransfersOn();
+        $this->send($this->tap(WalletTransferHandler::PREFIX));
+        $this->send($this->message((string) self::SARA));
+        $this->send($this->message('30000'));
+        $yes = WalletTransferHandler::PREFIX . $this->sara->id . ':30000';
+
+        $this->whileAnotherUpdateArrives('telegram_sessions', fn() => $this->bot()->dispatch($this->tap($yes)), fn() => $this->send($this->tap($yes)));
+
+        self::assertSame(['70000.00', '30000.00', 1], [$this->ali->balance(), $this->sara->balance(), WalletTransfer::query()->count()]);
+        self::assertCount(1, $this->telegram()->sentTo(self::SARA), 'the recipient told once');
     }
 
     public function testAnotherAmountTypedAtTheQuestionAsksAboutThatOneInstead(): void

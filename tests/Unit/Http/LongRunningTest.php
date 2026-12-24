@@ -30,4 +30,19 @@ final class LongRunningTest extends TestCase
             set_time_limit((int) $limit);
         }
     }
+
+    public function testARequestsShareOfAWorkIsHalfOfPhpsLimitWhereThatIsLess(): void
+    {
+        $limit = (string) ini_get('max_execution_time');
+
+        try {
+            self::assertSame(15.0, LongRunning::share(15), 'no limit at all');
+            ini_set('max_execution_time', '300');
+            self::assertSame(15.0, LongRunning::share(15));
+            ini_set('max_execution_time', '20');
+            self::assertSame(10.0, LongRunning::share(15));
+        } finally {
+            ini_set('max_execution_time', $limit);
+        }
+    }
 }

@@ -10,6 +10,7 @@ use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Enums\WheelRefusal;
@@ -155,7 +156,8 @@ final class LuckyWheelTest extends DatabaseTestCase
         $this->wallet($this->ali, '5000');
         $service = $this->runningService();
         $this->wheelPrize('۵ گیگ', ['kind' => RewardKind::Traffic, 'amount' => '5']);
-        FakeProvider::$unreachable = true;
+        // Never reached: nothing was given for certain (a panel that took it and said nothing: GiftsGivenOnceTest).
+        FakeProvider::$failing[$this->server->id] = ['updateClient' => ConnectionFailure::Refused];
 
         $spun = $this->wheel()->spin($this->ali);
 
@@ -167,7 +169,7 @@ final class LuckyWheelTest extends DatabaseTestCase
         self::assertSame($spun->failure, WheelSpin::query()->sole()->outcome);
         self::assertSame(Traffic::bytesOfGb(30), $service->refresh()->traffic_limit_bytes);
 
-        FakeProvider::$unreachable = false;
+        FakeProvider::$failing = [];
         $this->server->forceFill(['last_error' => null])->save();
         $spun = $this->wheel()->spin($this->ali);
         self::assertNotNull($spun->given, 'the failed spin counted for no cooldown');

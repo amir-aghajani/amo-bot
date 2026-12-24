@@ -28,17 +28,17 @@ final class SmsScreen extends ConfigScreen
 {
     public const ID = 'ppn';
 
-    /** The owner themselves: whoever sets how SMS goes receives every code the shop texts (ConfigSettings refuses anyone else). */
-    public function allows(AdminSeat $seat): bool
-    {
-        return Access::theOwner($seat);
-    }
-
     /** No SMS at all: the first choice, and what it means. */
     private const NONE = [
         'label' => 'خاموش',
         'hint' => 'پیامکی فرستاده نمی‌شود: ورود با شماره موبایل در وب‌سایت‌ها روشن نمی‌شود.',
     ];
+
+    /** The owner themselves: whoever sets how SMS goes receives every code the shop texts (ConfigSettings refuses anyone else). */
+    public function allows(AdminSeat $seat): bool
+    {
+        return Access::theOwner($seat);
+    }
 
     protected function screen(): string
     {

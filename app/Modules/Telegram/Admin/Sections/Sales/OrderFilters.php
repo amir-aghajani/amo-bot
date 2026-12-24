@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Telegram\Admin\Ui\Admin;
 
 /**
@@ -13,6 +14,12 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 final class OrderFilters extends NarrowScreen
 {
     public const ID = 'orf';
+
+    /** What an order was for, in the order the panel's «نوع» filter offers them (ORDER_TYPE). */
+    private const TYPES = [
+        OrderType::Purchase, OrderType::Renewal, OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices,
+        OrderType::WalletTopUp, OrderType::Traffic, OrderType::Usage,
+    ];
 
     protected function screen(): string
     {
@@ -36,9 +43,11 @@ final class OrderFilters extends NarrowScreen
 
     protected function groups(Admin $admin): array
     {
-        $types = Sales::ORDER_TYPE;
-        if (!$admin->seat->shop()->isMain()) {
-            unset($types['traffic']);
+        $types = [];
+        foreach (self::TYPES as $type) {
+            if ($type !== OrderType::Traffic || $admin->seat->shop()->isMain()) {
+                $types[$type->value] = $type->label();
+            }
         }
 
         return [

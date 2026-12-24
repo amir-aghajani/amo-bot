@@ -52,6 +52,20 @@ final class MySqlDriverTest extends TestCase
         }
     }
 
+    /** The schema's key names have room for a prefix of PREFIX_MAX and no longer (SchemaTest). */
+    public function testAPrefixIsNoLongerThanTheKeysNamesHaveRoomFor(): void
+    {
+        $longest = str_repeat('p', MySqlDriver::PREFIX_MAX);
+        self::assertSame($longest, self::check(['prefix' => $longest] + self::INPUT, [])['DB_PREFIX']);
+
+        try {
+            self::check(['prefix' => $longest . 'p'] + self::INPUT, []);
+            self::fail('a letter more was taken');
+        } catch (ValidationException $e) {
+            self::assertSame(['prefix'], array_keys($e->errors()));
+        }
+    }
+
     public function testTheAnswersAreTheDriversSettingsWithASecretKeptReplacedOrCleared(): void
     {
         self::assertSame(

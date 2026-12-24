@@ -44,8 +44,13 @@ final class CustomPass
     /** Whether a run that passed for what `$server` holds now is the one it keeps. */
     public static function holds(Server $server): bool
     {
+        return self::keeps($server, self::of($server));
+    }
+
+    /** Whether the pass `$server` keeps is of fingerprint `$now` (what it holds now, of()'s, read once by the caller). */
+    public static function keeps(Server $server, ?string $now): bool
+    {
         $kept = $server->meta[self::META] ?? null;
-        $now = self::of($server);
 
         return is_string($kept) && $now !== null && hash_equals($kept, $now);
     }

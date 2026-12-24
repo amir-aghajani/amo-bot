@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Auth\Actor;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Exceptions\FirstPurchaseUsedException;
 use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
+use App\Modules\Payments\Enums\OnlineSettlement;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
@@ -219,8 +223,8 @@ final class PaymentSettlementTest extends DatabaseTestCase
         try {
             $this->payments()->approve($payment, 'root');
         } finally {
-            self::assertSame(PaymentStatus::AwaitingReview, $payment->status, 'the receipt still waits, for the admin to cancel');
-            self::assertNull($payment->reviewer);
+            self::assertSame([PaymentStatus::AwaitingReview, null], [$payment->status, $payment->reviewer], 'the caller sees the receipt still waiting, for the admin to cancel');
+            self::assertSame([PaymentStatus::AwaitingReview, null], [$payment->refresh()->status, $payment->reviewer], 'as its row says');
             self::assertSame('0.00', $this->ali->balance());
         }
     }
@@ -251,6 +255,65 @@ final class PaymentSettlementTest extends DatabaseTestCase
 
         self::assertSame([PaymentStatus::Cancelled, PaymentService::NOTE_PAID_OTHERWISE], [$left->refresh()->status, $left->note]);
         self::assertSame(PaymentStatus::AwaitingReview, $inReview->refresh()->status, 'a receipt in review stays for support: money may have moved');
+    }
+
+    /** A list's, the timer's or a retry's copy of an order, its customer's account merged into another since it was read. */
+    public function testWhatIsSettledOrDeliveredAsItsAccountIsMergedIsTheAccountsThatStays(): void
+    {
+        $merge = function (): array {
+            $old = $this->customer(['telegram_id' => 2000 + User::query()->count()]);
+            $old->forceFill(['created_at' => now()->subDay()])->save();
+            $new = $this->customer(['telegram_id' => null, 'email' => User::query()->count() . '@example.com']);
+
+            return [$old, $new, fn() => $this->service(AccountMerger::class)->merge($old, $new, 'admin')];
+        };
+
+        [$old, $new, $merged] = $merge();
+        $payment = $this->receipt($this->cardPayment($this->topUpOrder($new, '50000.00'), $this->card));
+        $read = Payment::query()->with('order.user')->findOrFail($payment->id);
+        $merged();
+        self::assertTrue($this->payments()->approve($read, 'root'));
+        self::assertSame([OrderStatus::Fulfilled, '50000.00'], [$payment->order->refresh()->status, $old->refresh()->balance()], 'a receipt approved');
+
+        [$old, $new, $merged] = $merge();
+        $online = $this->topUpOrder($new, '30000.00', ['status' => OrderStatus::Cancelled])->payments()->create(['payment_method_id' => $this->cubePayMethod()->id, 'status' => PaymentStatus::Pending, 'amount' => '30000.00', 'link' => 'https://cubevps.ir/pay']);
+        $read = Payment::query()->with('order.user')->findOrFail($online->id);
+        $merged();
+        self::assertSame(OnlineSettlement::Credited, $this->payments()->settleOnline($read, null));
+        self::assertSame('30000.00', $old->refresh()->balance(), 'an online payment that came late');
+
+        [$plan, $server] = $this->shop();
+        [$old, $new, $merged] = $merge();
+        $paid = $this->purchaseOrder($new, $plan, $server, ['status' => OrderStatus::Failed]);
+        $paid->payments()->create(['payment_method_id' => $this->card->id, 'status' => PaymentStatus::Paid, 'amount' => '50000.00', 'paid_at' => now()]);
+        $read = Order::query()->with(OrderService::DELIVERY_RELATIONS)->findOrFail($paid->id);
+        $merged();
+        self::assertTrue($this->orders()->deliver($read));
+        self::assertSame([OrderStatus::Fulfilled, $old->id], [$paid->refresh()->status, $paid->subscription?->user_id], 'a delivery tried again');
+
+        [$old, $new, $merged] = $merge();
+        $order = $this->purchaseOrder($new, $plan, $server, ['status' => OrderStatus::Failed]);
+        $kept = $order->payments()->create(['payment_method_id' => $this->card->id, 'status' => PaymentStatus::Paid, 'amount' => '50000.00', 'paid_at' => now()]);
+        $read = Payment::query()->with('order.user')->findOrFail($kept->id);
+        $merged();
+        self::assertTrue($this->payments()->refund($read, 'root', null));
+        self::assertSame('50000.00', $old->refresh()->balance(), 'a refund');
+    }
+
+    public function testAFirstPurchaseApprovedAsItsAccountIsMergedIntoABuyersIsNoFirstPurchase(): void
+    {
+        [$plan, $server] = $this->shop();
+        $this->ali->forceFill(['created_at' => now()->subDay()])->save();
+        $this->buy($this->ali, $plan, $server);
+        $new = $this->customer(['telegram_id' => null, 'email' => 'a@example.com']);
+        $order = $this->purchaseOrder($new, $plan, $server, ['pricing' => OrderPricing::FirstPurchase]);
+        $read = Payment::query()->with('order.user')->findOrFail($this->receipt($this->cardPayment($order, $this->card))->id);
+        $this->service(AccountMerger::class)->merge($this->ali, $new, 'admin');
+
+        $this->payments()->approve($read, 'root');
+
+        self::assertSame([OrderStatus::Cancelled, (new FirstPurchaseUsedException())->getMessage()], [$order->refresh()->status, $order->notes], 'their account had bought before');
+        self::assertSame($order->amount, $this->ali->balance(), 'the money on the account that stays');
     }
 
     /**

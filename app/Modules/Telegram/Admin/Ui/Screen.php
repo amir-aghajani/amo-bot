@@ -28,6 +28,15 @@ interface Screen
     public function show(Admin $admin, array $args): View;
 
     /**
+     * What show() takes to open where a button of it with `$args` was: the row they name first, if any. An older
+     * window's action is answered so, never done (AdminHandler::tapped()).
+     *
+     * @param list<string> $args
+     * @return list<string>
+     */
+    public function opensAt(array $args): array;
+
+    /**
      * A button pressed on it: `$action` with its arguments.
      *
      * @param list<string> $args

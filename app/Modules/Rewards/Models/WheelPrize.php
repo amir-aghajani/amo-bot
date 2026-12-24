@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Rewards\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Rewards\DTO\Reward;
@@ -31,6 +32,7 @@ use Illuminate\Support\Carbon;
 class WheelPrize extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'wheel_prizes';
 

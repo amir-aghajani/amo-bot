@@ -47,5 +47,6 @@ describe('normalize', () => {
     expect(starts[5]).toBe(6)
     expect(ends[6]).toBe(8)
     // The damma after «پ» is marked with it.
+    expect(ends[4]).toBe(6)
   })
 })

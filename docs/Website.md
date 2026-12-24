@@ -123,10 +123,8 @@ here: they change from the panel, or the bot's management.
   into a «همکار» group, whose members pay the agents' prices), «کیف پول مشتری», «بازپرداخت» (a payment given back, and
   money given back to the wallet with a service's delete — [Services](Services.md#money-back-with-a-delete)), «رسیدها و
   روش‌های پرداخت مشتری» (receipts waiting for review rejected in bulk — [Orders and payments](Orders-And-Payments.md#receipts)
-  —, and a customer's rules on the payment methods — [Payment methods](Payment-Methods.md#who-may-use-a-method); called
-  «رد یکجای رسیدها» before 0.11.1, when it covered the bulk rejection alone), «افزایش زمان
-  و حجم سرویس», «افزودن سفارش برای مشتری» (a
-  service made for a customer by hand and delivered at once —
+  —, and a customer's rules on the payment methods — [Payment methods](Payment-Methods.md#who-may-use-a-method)),
+  «افزایش زمان و حجم سرویس», «افزودن سفارش برای مشتری» (a service made for a customer by hand and delivered at once —
   [Orders and payments](Orders-And-Payments.md#orders-support-makes)), «حذف یا انتقال سرویس» (to another customer, as
   from a service's dialog), «امنیت حساب مشتری» (two-factor sign-in turned off, every device signed out). Each asks the
   admin to have signed in — or proven it again — in the last 15 minutes.
@@ -155,6 +153,13 @@ website's developer builds for them: [Store API: the shop's admins](Store-API-Ad
 - **With the bot switched off** («تنظیمات ربات › عمومی»), the website takes no orders; browsing and signing in still work.
 - **A new key, or another «آدرس سایت», breaks the site** until its developer gives it the new address.
 - **Telegram sign-in needs the site's address in BotFather** — a sign-in from an address it does not list fails there.
+- **What is new in the shop is not on the site by itself.** A site shows what its developer built. One built before 0.13.0:
+  - sells, but says nothing of the [gifts with a purchase](Purchase-Gifts.md): its customers get the first gift where they
+    could pick;
+  - is refused when it sells a [pay as you go](Pay-As-You-Go.md) plan, until it shows the price per GB;
+  - is refused when it renews a service that has a renewal ahead, until it shows what the new one replaces.
+
+  Send its developer the release's notes "For website developers" ([Releases](Releases.md)) before you switch these on.
 - **The site shows no reviews until «نظرات در وب‌سایت» is on**, and guests write none while «تایید امنیتی» is off.
 - **Sign-in by SMS spends your SMS credit**, and an agent's website spends it too once you let agents' websites send
   codes. With no credit left, nobody signs in by their number: keep the other ways in on as well.

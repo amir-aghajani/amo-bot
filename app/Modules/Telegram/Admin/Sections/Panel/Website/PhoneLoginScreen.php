@@ -14,8 +14,9 @@ use App\Modules\Telegram\Admin\Ui\View;
 
 /**
  * «ورود با موبایل» of the website: sign-in by a code texted to the customer — held off while no SMS goes out for the
- * site (none set up, or an agent's site the owner does not text for), warned of as the owner's doing to the owner, as
- * the owner's to an agent, with the way to the panel's SMS for the owner in the main shop.
+ * site (none set up, or an agent's site the owner does not text for), warned of to the owner with where to fix it, to
+ * anyone else (an agent, an admin: SMS is the owner's alone) as the owner's doing; with the way to the panel's SMS for the
+ * owner in the main shop.
  */
 final class PhoneLoginScreen extends WebsiteCard
 {
@@ -49,7 +50,7 @@ final class PhoneLoginScreen extends WebsiteCard
             return [];
         }
         $meanwhile = Json::on($values, 'phone_login') ? 'کسی نمی‌تواند با شماره موبایل وارد شود.' : 'این گزینه روشن نمی‌شود.';
-        $owner = $admin->seat->isOwner();
+        $owner = $admin->seat->principal->isTheOwner();
 
         return [match (true) {
             $sms === self::NOT_FOR_AGENTS && $owner => 'پیامک را برای سایت نماینده‌ها باز نکرده‌اید؛ تا آن را در «تنظیمات پنل › پیامک» باز نکنید، ' . $meanwhile,

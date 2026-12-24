@@ -11,6 +11,7 @@ use App\Modules\Catalog\Models\Plan;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerSubscriptions;
@@ -98,6 +99,8 @@ final class StoreSubscriptionsTest extends HttpTestCase
             'server' => ['id' => $this->server->id, 'name' => 'Berlin'],
             'link' => 'https://fake.test/sub/ali_1',
             'configs' => null,
+            'configs_offered' => true,
+            'configs_inside_link' => true,
             'credentials' => null,
             'delivery' => 'subscription',
             'traffic' => ['limit_bytes' => 30 * Traffic::GIGABYTE, 'used_bytes' => 3 * Traffic::GIGABYTE, 'remaining_bytes' => 27 * Traffic::GIGABYTE],
@@ -107,12 +110,18 @@ final class StoreSubscriptionsTest extends HttpTestCase
             'auto_renew' => ['on' => true, 'offered' => true, 'days_before' => 2],
             'renewable' => true,
             'picks_plan' => false,
+            'plan_change' => false,
+            'renewal_ahead' => null,
             'renewal_window' => ['open' => true, 'opens_at' => null, 'days_before' => null, 'traffic_percent' => null],
+            'early_renewal' => null,
             'devices' => 1,
             'extras' => ['traffic' => false, 'time' => false, 'devices' => false],
             'link_rotation' => true,
             'next_period' => null,
             'next_devices' => null,
+            'metered' => false,
+            'meter' => null,
+            'deletable' => false,
             'presence' => null,
             'synced_at' => '2026-10-07T11:57:00+00:00',
             'created_at' => '2026-10-07T12:00:00+00:00',
@@ -476,7 +485,7 @@ final class StoreSubscriptionsTest extends HttpTestCase
     {
         $subscription = $this->subscription($this->customer, $this->plan, $this->server, 'ali_1');
         FakeProvider::mirror($subscription);
-        FakeProvider::$down = [$this->server->id];
+        FakeProvider::$failing = [$this->server->id => ['rotateClientCredentials' => ConnectionFailure::Refused]];
 
         $response = $this->postJson($this->storeApi($this->website, "/subscriptions/{$subscription->id}/rotate-link"));
 

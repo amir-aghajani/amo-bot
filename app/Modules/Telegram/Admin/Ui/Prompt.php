@@ -28,6 +28,9 @@ final class Prompt
     /** Whether the value now is shown to copy (in <code>); a secret's «ذخیره شده» is not. */
     public bool $copyable = true;
 
+    /** Whether the answer is a secret (a token, a password): one Telegram would not delete is said to be still there. */
+    public bool $secret = false;
+
     /** What an answer looks like (plain text); '' for none. */
     public string $example = '';
 
@@ -81,6 +84,14 @@ final class Prompt
     {
         $this->current = $value ?? '';
         $this->copyable = $copyable;
+
+        return $this;
+    }
+
+    /** The answer is a secret (AdminHandler::answered()). */
+    public function secret(bool $secret = true): self
+    {
+        $this->secret = $secret;
 
         return $this;
     }
@@ -147,6 +158,7 @@ final class Prompt
             'choices' => array_map(static fn(Button $choice): array => $choice->markup(), $this->choices),
             'current' => $this->current,
             'copyable' => $this->copyable,
+            'secret' => $this->secret,
             'example' => $this->example,
             'limits' => $this->limits,
             'clear' => $this->clear?->markup(),
@@ -176,6 +188,7 @@ final class Prompt
         );
         $prompt->current = is_string($kept['current'] ?? null) ? $kept['current'] : null;
         $prompt->copyable = (bool) ($kept['copyable'] ?? true);
+        $prompt->secret = (bool) ($kept['secret'] ?? false);
         $prompt->example = is_string($kept['example'] ?? null) ? $kept['example'] : '';
         $prompt->limits = is_string($kept['limits'] ?? null) ? $kept['limits'] : '';
         $prompt->clear = is_array($kept['clear'] ?? null) ? Button::kept($kept['clear']) : null;

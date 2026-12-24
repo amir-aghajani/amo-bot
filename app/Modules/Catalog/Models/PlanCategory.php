@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -13,7 +14,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * A group of plans the customer picks first ("ماهانه", "اقتصادی" …), its name unique in its shop. One switched off is
- * not offered, and its plans are sold under «سایر پلن‌ها» with the uncategorised ones (PlanCategoryService::groups()).
+ * not offered, and its plans are sold under «سایر پلن‌ها» with the uncategorised ones (PlanCategoryService::catalogue()).
  *
  * @property int $id
  * @property string $name
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
 class PlanCategory extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'plan_categories';
 

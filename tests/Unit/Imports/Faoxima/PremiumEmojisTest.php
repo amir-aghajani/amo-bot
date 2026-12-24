@@ -24,6 +24,8 @@ final class PremiumEmojisTest extends TestCase
             ['id' => 4, 'emoji' => 'سلام', 'custom_emoji_id' => '5368324170671202300', 'label' => null],
             ['id' => 5, 'emoji' => '✅', 'custom_emoji_id' => 'abc', 'label' => null],
             ['id' => 6, 'emoji' => '🔥', 'custom_emoji_id' => '5368324170671202301', 'label' => null],
+            ['id' => 7, 'emoji' => '⚡', 'custom_emoji_id' => '0', 'label' => null],
+            ['id' => 8, 'emoji' => '💎', 'custom_emoji_id' => '99999999999999999999', 'label' => null],
         ]]);
 
         $emojis = iterator_to_array(PremiumEmojis::emojis($staged));

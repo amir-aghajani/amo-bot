@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderActions;
@@ -128,6 +129,24 @@ final class DeliveryRetryTest extends BotTestCase
         $this->send($this->groupTap('rt:999999', self::FAILURE_POST, $this->threads['errors']));
         self::assertSame([], $this->buttonsUnder(self::FAILURE_POST));
         self::assertSame('این سفارش پیدا نشد.', $this->popup());
+    }
+
+    public function testAnotherShopsFailedOrderIsNoneOfThisGroups(): void
+    {
+        $theirs = CurrentBot::run($this->agentBot(), function (): Order {
+            $server = $this->sellingServer('فرانسه');
+            $order = $this->purchaseOrder($this->customer(['telegram_id' => 7101]), $this->plan(['traffic_gb' => 10], $server), $server);
+            $this->paidByCard($order);
+
+            return $order;
+        });
+        FakeProvider::$unreachable = false;
+        $this->telegram()->reset();
+
+        $this->send($this->groupTap("rt:{$theirs->id}", self::FAILURE_POST, $this->threads['errors']));
+
+        self::assertSame('این سفارش پیدا نشد.', $this->popup());
+        self::assertSame([OrderStatus::Failed, []], [$theirs->refresh()->status, FakeProvider::$created], 'the agent\'s to retry');
     }
 
     public function testOfRetriesMadeAtOnceTheOneThatFoundTheOrderTakenTellsNoOne(): void

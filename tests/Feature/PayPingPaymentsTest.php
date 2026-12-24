@@ -91,7 +91,7 @@ final class PayPingPaymentsTest extends HttpTestCase
         $code = $this->payping->onlyPayment();
         self::assertSame(PayPingGateway::LIVE . PayPingGateway::START . $code, $result->payLink()->url);
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + PayPingGateway::PAGE_MINUTES * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(PayPingGateway::PAGE_MINUTES)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         $invoices = $this->service(OnlineInvoices::class);
@@ -104,7 +104,7 @@ final class PayPingPaymentsTest extends HttpTestCase
         self::assertSame('Bearer ' . FakePayPing::TOKEN, $this->payping->calls[0]['authorization']);
         self::assertSame([$code, PaymentStatus::Pending], [$payment->reference, $payment->status]);
         $invoice = $payment->invoice ?? [];
-        self::assertEqualsWithDelta(time() + (20 + 10 + 2) * 60, $invoice[OnlinePaymentsTask::ASK_UNTIL] ?? null, 5, 'asked at the open pace until PayPing\'s 10 minutes are over for a payment made as its page closes');
+        self::assertSame(now()->addMinutes(20 + 10 + 2)->getTimestamp(), $invoice[OnlinePaymentsTask::ASK_UNTIL] ?? null, 'asked at the open pace until PayPing\'s 10 minutes are over for a payment made as its page closes');
         unset($invoice[OnlinePaymentsTask::ASK_UNTIL]);
         self::assertSame(['code' => $code, 'amount' => 50000, 'fee' => null, 'order' => $invoices->orderId($payment)], $invoice, 'no test mode kept: PayPing has none');
     }
@@ -250,6 +250,27 @@ final class PayPingPaymentsTest extends HttpTestCase
         self::assertSame($paid, $this->payping->callsTo(PayPingGateway::VERIFY)[0]['body']['paymentRefId'] ?? null, 'the newest first');
     }
 
+    /** The other way round: a failed try's return came after the paid one's, and "no successful payment" of it is not the paid one's word. */
+    public function testAFailedTrysReferenceNeverHidesThePaidOneKeptBeforeIt(): void
+    {
+        $this->payping->readable = false;
+        $this->payping->failedTriesUnpaid = true;
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $code = $this->payping->onlyPayment();
+        $online = $this->service(OnlinePayments::class);
+        $this->payping->cancel($code);
+        $failed = $this->payping->payments[$code]['tries'][0]['id'];
+
+        $online->keepReturn($payment, ['paymentRefId' => (string) $failed]);
+        self::assertSame(OnlineState::Waiting, $online->check($payment), 'none paid yet');
+
+        $this->payping->pay($code);
+        $paid = $this->payping->paidTry($code);
+        $payment->forceFill(['invoice' => ['heard' => [['paymentRefId' => (string) $paid], ['paymentRefId' => (string) $failed]]] + ($payment->invoice ?? [])])->save();
+        self::assertSame(OnlineState::Paid, $online->check($payment));
+        self::assertSame([PaymentStatus::Paid, (string) $paid], [$payment->refresh()->status, $payment->reference]);
+    }
+
     public function testAReturnsReferenceIsVerifiedWhenTheTokenCannotReadTheReport(): void
     {
         $online = $this->service(OnlinePayments::class);
@@ -330,7 +351,7 @@ final class PayPingPaymentsTest extends HttpTestCase
 
         $this->service(OnlinePaymentsTask::class)->run();
 
-        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_LINK_CLOSED], [$payment->refresh()->status, $payment->note]);
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNANSWERED], [$payment->refresh()->status, $payment->note]);
     }
 
     /**

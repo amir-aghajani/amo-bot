@@ -13,9 +13,6 @@ use App\Modules\Providers\Drivers\Custom\Paths;
  */
 final readonly class Flag
 {
-    /** The most values listed. */
-    private const MOST = 20;
-
     /** @param list<mixed> $values Scalars */
     public function __construct(
         public string $path,
@@ -30,19 +27,9 @@ final readonly class Flag
             return null;
         }
         $path = $problems->path($raw['path'] ?? null, "{$where} › مسیر", required: true);
-        $listed = $raw['values'] ?? null;
-        if (!is_array($listed) || !array_is_list($listed) || $listed === [] || count($listed) > self::MOST) {
-            $problems->add("{$where} › {$valuesLabel}", sprintf('فهرست مقدارها را بدهید (مثل [true])، حداکثر %d تا.', self::MOST));
+        $values = $problems->scalars($raw['values'] ?? null, "{$where} › {$valuesLabel}", 'فهرست مقدارها را بدهید (مثل [true])');
 
-            return null;
-        }
-        $before = count($problems->all());
-        $values = [];
-        foreach ($listed as $value) {
-            $values[] = $problems->scalar($value, "{$where} › {$valuesLabel}");
-        }
-
-        return $path === null || count($problems->all()) > $before ? null : new self($path, $values);
+        return $path === null || $values === null ? null : new self($path, $values);
     }
 
     /** Whether `$answer` (decoded JSON) holds one of the values at the path. */

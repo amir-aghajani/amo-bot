@@ -7,40 +7,38 @@ namespace App\Modules\Backups;
 use App\Core\Application;
 use App\Core\Database\Schema;
 use App\Core\Database\Upgrades;
+use App\Core\Exceptions\ValidationException;
+use App\Core\Installation;
 use App\Modules\Auth\Services\Reviewers;
-use App\Modules\Backups\Exceptions\BackupRefusedException;
+use App\Modules\Backups\Contracts\AgentTraffic;
+use App\Modules\Backups\Exceptions\BackupRefusals;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Tutorials\Services\TutorialFiles;
+use App\Support\Text;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Psr\Log\LoggerInterface;
 
 /**
- * Puts a checked backup file (BackupReader::read()) back, in one transaction — all of it or nothing:
- * - the whole installation: every table it holds emptied and filled from the file; the sign-ins, the chats half-way and
- *   the queued reports emptied (BackupTables::TRANSIENT): every customer signs in again (the panels stay signed in);
- *   who is the owner in the bot stays as it is now (keepOwnerLinks()), and each bot's webhook secret (keepSignOuts());
- * - one shop: its own rows deleted and filled from the file, its sign-ins, chats half-way and queued reports emptied —
- *   its customers sign in again —, and nothing else touched — never the owner's (the shop's terms, traffic and
- *   servers; a plan the owner keeps from sale stays kept: OWNERS_COLUMNS; what only the owner reads, which the file
- *   left out, stays as it is: OWNER_ONLY_COLUMNS, REVIEWER_COLUMNS) nor another shop's. A row naming a server that is
- *   gone now goes as its key would have it (SHOP_REFERENCES); an owner's row naming a shop's row keeps it when the
- *   file brings it back, and names none when it does not (OWNERS_REFERENCES). All of it in statements over sets of
- *   rows, never one a row: a shop with many orders restores as a small one does.
- * Either way the bots' webhook addresses the restored settings keep lose their secret (maskWebhookAddresses()), and once
- * it is committed the guides' files of the scope are set straight with the restored rows (TutorialFiles::sweep()): one a
- * row names that an earlier restore put aside comes back, and one no row names is put aside — a state kept from before
- * this restore names it, and restoring that state brings it back. A file made before 0.11.1 holds none of «آموزش»'s
- * tables: the scope's devices, guides and media then stay as they are — what was built since is not lost to a restore
- * of the day before —, those of a shop the file does not bring back aside; nor the payment methods' allow and block
- * lists and least account age: those of a customer and a method it brings back stay too (keepMethodRules()). A file made
- * before 0.11.2 holds no card's customer groups: those of a card and a group it brings back stay, and a card it brings
- * back left in none of its groups is switched off — a card limited to groups is never shown to everyone
- * (keepCardGroups()).
- * Columns a later version dropped are left out, columns it added take their default; a file of an older version (no
- * older than BackupTables::OLDEST_RESTORABLE) then goes through the upgrades since (each safe to repeat), as a
- * database of that version would — after the restore's commit, not in it: an upgrade's own changes to a table commit
- * on MySQL as they run, so one that fails leaves the rows restored, and restoring the file again runs it again.
+ * Puts a checked backup file (BackupReader::read()) back in one transaction, all of it or nothing (docs/Backups.md):
+ * - the whole installation: every table it holds emptied and filled from the file, the sign-ins, chats half-way and
+ *   queued reports emptied (BackupTables::TRANSIENT); who is the owner in the bot (keepOwnerLinks()), each bot's webhook
+ *   secret and the panels' sign-outs (keepSignOuts()) stay as they are now;
+ * - one shop: the same for its own rows alone — never the owner's (OWNERS_COLUMNS, OWNER_ONLY_COLUMNS,
+ *   REVIEWER_COLUMNS), nor another shop's. A row naming a server that is gone now goes as its key would have it
+ *   (SHOP_REFERENCES), and its «پرداخت به ازای مصرف» services go on from their panels' counts (ShopMeters). All of it
+ *   in statements over sets of rows, never one a row: a shop with many orders restores as a small one does.
+ * What a file is too old to hold stays as it is now: «آموزش», the payment methods' rules, the cards' customer groups,
+ * «هدیه همراه خرید» (the before…() checks). Once committed, the guides' files are set straight with the restored rows
+ * (TutorialFiles::sweep()).
+ * Columns a later version dropped are left out, columns it added take their default; a file of an older version then goes
+ * through the upgrades since (each safe to repeat) — after the restore's commit, not in it: an upgrade's own changes to a
+ * table commit on MySQL as they run, so one that fails leaves the rows restored — the whole installation's shop held
+ * until its update screen runs what is left; one shop's file restored again runs it again.
  */
 final class Restorer
 {
@@ -59,6 +57,23 @@ final class Restorer
     /** The customer groups a card is shown to (0.11.2): a file made before them holds no such table. */
     private const CARD_GROUPS = 'payment_card_groups';
 
+    /**
+     * «هدیه همراه خرید»'s offers and their gifts (0.13.0), a parent before its children: a file made before them holds none,
+     * and they are left as they are.
+     */
+    private const GIFTS = ['gift_offers', 'gift_items'];
+
+    /** The version since which what a panel said is kept with its server's own secrets masked (`last_error`). */
+    private const MASKED_ERRORS = '0.13.0';
+
+    /** MySQL's errors for a value a row lacks, one too long or too large for its column, and one its column will not take. */
+    private const EMPTY_VALUES = [1048, 1364];
+    private const TOO_LONG_VALUES = [1264, 1406];
+    private const OTHER_VALUES = [1265, 1366, 1906, 3105];
+
+    /** The SQLSTATE classes of a value or a rule the row itself breaks: a data exception, an integrity constraint. */
+    private const VALUE_STATES = ['22', '23'];
+
     /** @var array<string, list<string>> */
     private array $columns = [];
 
@@ -72,15 +87,18 @@ final class Restorer
         private readonly Application $app,
         private readonly Reviewers $reviewers,
         private readonly TutorialFiles $tutorialFiles,
+        private readonly AgentTraffic $traffic,
+        private readonly Installation $installation,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /**
      * What restoring the file would leave out or change for what is gone since it was made — a shop's —, what it leaves as
-     * it is (a file made before 0.11.1, or 0.11.2), what it switches off (the cards keepCardGroups() would leave in no
-     * group that the file brings back switched on: one off already is not switched off), and whether it can be restored
-     * at all.
+     * it is (a file made before 0.11.1, 0.11.2 or 0.13.0), what it switches off (the cards keepCardGroups() would leave in no
+     * group that the file brings back switched on: one off already is not switched off), the «پرداخت به ازای مصرف»
+     * services it removes from their panels (ShopMeters), and whether it can be restored at all.
      *
-     * @throws \App\Core\Exceptions\ValidationException when it cannot: services on servers that are gone
+     * @throws ValidationException when it cannot: services on servers that are gone
      */
     public function analyse(string $path, BackupContents $contents): BackupAnalysis
     {
@@ -100,11 +118,15 @@ final class Restorer
             }
             $off = self::leftInNoGroup($cardGroups, $brought['payment_cards'], $brought['customer_groups']);
 
-            return new BackupAnalysis([], [], self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off));
+            return new BackupAnalysis([], [], self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off), keepsGifts: self::beforeGifts($contents));
         }
 
         $named = [];
+        $metered = [];
         foreach ($this->reader->rows($path) as [$table, $columns, $row]) {
+            if ($table === 'subscriptions' && filter_var(self::value($columns, $row, 'metered'), FILTER_VALIDATE_BOOL)) {
+                $metered[(int) self::value($columns, $row, 'id')] = ShopMeters::client(self::value($columns, $row, 'server_id'), self::value($columns, $row, 'remote_name'));
+            }
             foreach (BackupTables::SHOP_REFERENCES as $i => [$referring, $column]) {
                 if ($referring === $table && ($value = self::value($columns, $row, $column)) !== null) {
                     $named[$i][(string) $value] = ($named[$i][(string) $value] ?? 0) + 1;
@@ -125,38 +147,50 @@ final class Restorer
             $missing[$i] = $gone;
             $rows = array_sum(array_map(static fn(string $id): int => $named[$i][$id], $gone));
             if ($rule === 'refuse') {
-                throw BackupRefusedException::because(sprintf(BackupRefusedException::GONE_SERVERS, $rows, implode('، ', array_map(static fn(string $id): string => '#' . $id, $gone))));
+                throw BackupRefusals::because(sprintf(BackupRefusals::GONE_SERVERS, $rows, implode('، ', array_map(static fn(string $id): string => '#' . $id, $gone))));
             }
             $counts[$rule][$table] = ($counts[$rule][$table] ?? 0) + $rows;
         }
 
         $off = self::leftInNoGroup($cardGroups, $brought['payment_cards'], $brought['customer_groups']);
+        $removed = ShopMeters::read($this->db, (int) $contents->scope->shop, $metered)->removed();
 
-        return new BackupAnalysis($missing, $counts, self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off));
+        return new BackupAnalysis($missing, $counts, self::beforeTutorials($contents), self::beforeRules($contents), $keepsGroups, count($off), $metered, $removed, self::beforeGifts($contents));
     }
 
     /**
-     * Restore the file, all of it or nothing.
+     * Restore the file, all of it or nothing — but its rows naming one that is not there, which go as their key says
+     * (Orphans): in an emergency everything else must come back.
      *
-     * @return array<string, int> The rows put back, by table
+     * @return array{rows: array<string, int>, left_out: array<string, int>, unlinked: array<string, int>} By table: the
+     *                                                                                                     rows put back, those left out, and those with a reference emptied
+     * @throws ValidationException when the database will not take a row of the file (refusal())
      */
     public function restore(string $path, BackupContents $contents, BackupAnalysis $analysis): array
     {
         $scope = $contents->scope;
         $tables = BackupTables::of($scope, $this->schema->tables());
         $keptTutorials = self::beforeTutorials($contents) ? array_values(array_intersect($tables, self::TUTORIALS)) : [];
-        $tables = array_values(array_diff($tables, $keptTutorials));
+        $keptGifts = self::beforeGifts($contents) ? array_values(array_intersect($tables, self::GIFTS)) : [];
+        $tables = array_values(array_diff($tables, $keptTutorials, $keptGifts));
         $keepsRules = self::beforeRules($contents);
         $keepsCardGroups = self::beforeCardGroups($contents);
         $deleteActs = ForeignKeys::deleteActs($this->db);
         $this->fileColumns = [];
+        $older = version_compare($contents->appVersion, Application::VERSION, '<');
+        // One shop's restore, which an agent may ask, never holds the others.
+        $holds = $older && !$scope->isShop();
+        $at = $this->installation->version() ?? Application::VERSION;
 
-        $restored = ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keepsRules, $keepsCardGroups): array {
+        $restore = fn(): array => ForeignKeys::without($this->db, fn(): array => $this->db->transaction(function () use ($path, $scope, $tables, $analysis, $deleteActs, $keptTutorials, $keptGifts, $keepsRules, $keepsCardGroups, $contents, $holds): array {
+            // First: what the transaction reads from here on is as it is with the services' rows locked.
+            $meters = $scope->shop !== null ? ShopMeters::read($this->db, $scope->shop, $analysis->metered) : null;
             $owners = $scope->isShop() ? $this->ownersRows($scope, $deleteActs) : null;
             $bots = $scope->isShop() ? [] : $this->db->table('bots')->get(['id', 'panel_epoch', 'webhook_secret'])->all();
             $links = $scope->isShop() ? null : $this->ownerLinks();
             $methods = $this->methodsNow($scope, $keepsRules);
             $cardGroups = $this->cardGroupsNow($scope, $keepsCardGroups);
+            $giftPlans = $keptGifts === [] ? [] : $this->giftPlansNow($scope);
             foreach (array_diff(BackupTables::TRANSIENT, BackupTables::KEPT_ON_RESTORE, $scope->isShop() ? BackupTables::OWNERS_TRANSIENT : []) as $table) {
                 $this->db->table($table)->when($scope->shop !== null, static fn(Builder $query) => $query->where('bot_id', $scope->shop))->delete();
             }
@@ -164,29 +198,67 @@ final class Restorer
                 $this->rowsOf($table, $scope)->delete();
             }
 
-            $restored = $this->insertAll($path, $tables, $analysis);
+            $rows = $this->insertAll($path, $tables, $analysis, $meters);
+            // Before what is put back beside the file's rows: that looks for the rows it names.
+            $orphans = Orphans::settle($this->db, $tables, $scope);
+            foreach ($orphans['left_out'] as $table => $count) {
+                $rows[$table] -= $count;
+            }
+            if (array_filter($orphans) !== []) {
+                $this->logger->warning('A backup held rows naming ones that are not there: left out {left_out}; unlinked {unlinked}', array_map(static fn(array $counts): string => (string) json_encode((object) $counts), $orphans));
+            }
             $this->keepMethodRules($methods);
             $this->keepCardGroups($cardGroups, $scope);
+            $this->keepGiftPlans($giftPlans);
             if (!$scope->isShop()) {
                 $this->dropTutorialsOfBotsGone($keptTutorials);
+                // Telegram's updates stay answered once (BackupTables::KEPT_ON_RESTORE), but for a bot the file does not bring back.
+                $this->db->table('telegram_updates')->whereNotIn('bot_id', $this->db->table('bots')->select('id'))->delete();
+                if ($keptGifts !== []) {
+                    $this->dropGiftsOfBotsGone();
+                }
             }
             if ($owners !== null) {
                 $this->putBack($owners);
             } elseif ($links !== null) {
                 $this->keepSignOuts($bots);
                 $this->keepOwnerLinks($links);
+                $this->forgetPanelErrors($contents);
             }
+            $meters?->carryOver($this->traffic);
+            $this->restartOffClocks($scope);
             $this->maskWebhookAddresses($scope);
+            if ($holds) {
+                // Before the commit: from it until its upgrades are through the shop is held, a restore that dies between
+                // them too — finished then by the update screen's «ادامه به‌روزرسانی».
+                $this->installation->moveTo($contents->appVersion);
+            }
 
-            return $restored;
+            return ['rows' => $rows] + $orphans;
         }));
+        try {
+            $restored = $restore();
+        } catch (\Throwable $e) {
+            if ($holds) {
+                $this->installation->moveTo($at);
+            }
+
+            throw $e;
+        }
 
         // The guides' files are in no backup: the scope's set straight with the restored rows (never throws).
         $this->tutorialFiles->sweep($scope->shop);
 
         // Not part of the restore's transaction: the rows stand whether or not the upgrades go through (see above).
-        if (version_compare($contents->appVersion, Application::VERSION, '<')) {
-            (new Upgrades($this->db))->run($this->app->basePath('database/upgrades'), $contents->appVersion, Application::VERSION, static fn(string $version) => null);
+        if ($older) {
+            (new Upgrades($this->db))->run($this->app->basePath('database/upgrades'), $contents->appVersion, Application::VERSION, function (string $version) use ($holds): void {
+                if ($holds) {
+                    $this->installation->moveTo($version);
+                }
+            });
+            if ($holds) {
+                $this->installation->moveTo($at);
+            }
         }
 
         return $restored;
@@ -208,6 +280,55 @@ final class Restorer
     private static function beforeCardGroups(BackupContents $contents): bool
     {
         return !array_key_exists(self::CARD_GROUPS, $contents->rows);
+    }
+
+    /** Whether the file was made before «هدیه همراه خرید» (0.13.0): it holds no table of its offers. */
+    private static function beforeGifts(BackupContents $contents): bool
+    {
+        return array_intersect(self::GIFTS, array_keys($contents->rows)) === [];
+    }
+
+    /**
+     * The plans the scope's gifts give a free service of, each with those gifts, read before the plans' rows go (a delete
+     * may apply its key's rule: ForeignKeys::deleteActs()).
+     *
+     * @return array<int, list<int>> The gifts' ids, by plan
+     */
+    private function giftPlansNow(BackupScope $scope): array
+    {
+        $items = [];
+        foreach ($this->rowsOf('gift_items', $scope)->whereNotNull('plan_id')->get(['id', 'plan_id']) as $item) {
+            $items[(int) $item->plan_id][] = (int) $item->id;
+        }
+
+        return $items;
+    }
+
+    /**
+     * After the file's rows went in (giftPlansNow() read before): each gift kept names its plan again while the file
+     * brought that back, and no plan when it did not — as when the plan is deleted (its key's own rule).
+     *
+     * @param array<int, list<int>> $before
+     */
+    private function keepGiftPlans(array $before): void
+    {
+        foreach ($before as $plan => $items) {
+            $kept = $this->db->table('plans')->where('id', $plan)->exists() ? $plan : null;
+            foreach (array_chunk($items, self::INSERT_VALUES) as $chunk) {
+                $this->db->table('gift_items')->whereIn('id', $chunk)->update(['plan_id' => $kept]);
+            }
+        }
+    }
+
+    /**
+     * The gift offers a whole installation's restore kept (a file made before them) of a shop the file does not bring back
+     * go, their gifts first: no row names a bot that is not there.
+     */
+    private function dropGiftsOfBotsGone(): void
+    {
+        $gone = fn(): Builder => $this->db->table('gift_offers')->whereNotIn('bot_id', $this->db->table('bots')->select('id'));
+        $this->db->table('gift_items')->whereIn('gift_offer_id', $gone()->select('id'))->delete();
+        $gone()->delete();
     }
 
     /**
@@ -367,6 +488,29 @@ final class Restorer
     }
 
     /**
+     * What a panel said as it last failed, in a file made before its server's secrets were masked in it (MASKED_ERRORS), is
+     * not brought back: each such server reads as not asked yet, until its next contact. 0.13.0's upgrade does so for the
+     * database it finds from before it, never for one restored into.
+     */
+    private function forgetPanelErrors(BackupContents $contents): void
+    {
+        if (version_compare($contents->appVersion, self::MASKED_ERRORS, '<')) {
+            $this->db->table('servers')->whereNotNull('last_error')->update(['last_error' => null, 'last_checked_at' => null]);
+            $this->db->table('migration_leftovers')->whereNotNull('last_error')->update(['last_error' => null]);
+        }
+    }
+
+    /**
+     * A metered service that comes back switched off for its balance is off since now: its shop's «حذف سرویس خاموش‌شده»
+     * (Metering\Tasks\RollupUsageTask) counts its days from the restore, or it would delete at once one that was topped up
+     * since the backup and is off again only for what the restore took back.
+     */
+    private function restartOffClocks(BackupScope $scope): void
+    {
+        $this->rowsOf('subscriptions', $scope)->where('metered', true)->whereNotNull('meter_off_at')->update(['meter_off_at' => Carbon::now()]);
+    }
+
+    /**
      * Who is the owner in the bot now, read before the installation's rows go: the main shop's settings that say it
      * (OwnerLinks::KEYS), as their rows are, and the Telegram ids of its accounts that are admins now.
      *
@@ -419,13 +563,14 @@ final class Restorer
     }
 
     /**
-     * Every row of the file into its table, a batch at a time; a shop's row naming what is gone, as its key would have it.
+     * Every row of the file into its table, a batch at a time; a shop's row naming what is gone, as its key would have it,
+     * and its services' as `$meters` puts them right (ShopMeters::incoming()).
      * The columns the file holds of each table are noted (`fileColumns`).
      *
      * @param list<string> $tables
      * @return array<string, int>
      */
-    private function insertAll(string $path, array $tables, BackupAnalysis $analysis): array
+    private function insertAll(string $path, array $tables, BackupAnalysis $analysis, ?ShopMeters $meters): array
     {
         $restored = array_fill_keys($tables, 0);
         /** @var list<list<mixed>> $batch */
@@ -467,7 +612,7 @@ final class Restorer
                 $row[$at] = null;
             }
 
-            $batch[] = $row;
+            $batch[] = $table === 'subscriptions' && $meters !== null ? $meters->incoming($columns, $row) : $row;
             if (count($batch) * max(1, count($columns)) >= self::INSERT_VALUES) {
                 $this->flush($batchTable, $batchColumns, $batch, $restored);
             }
@@ -501,14 +646,40 @@ final class Restorer
      */
     private function insert(string $table, array $columns, array $rows): void
     {
-        $current = $this->columns[$table] ??= $this->db->getSchemaBuilder()->getColumnListing($table);
+        $current = $this->columns[$table] ??= $this->schema->writable($table);
         $kept = array_values(array_intersect($columns, $current));
         $at = array_map(static fn(string $column): int => (int) array_search($column, $columns, true), $kept);
         $assoc = array_map(static fn(array $row): array => array_combine($kept, array_map(static fn(int $i): mixed => $row[$i] ?? null, $at)), $rows);
 
         foreach (array_chunk($assoc, max(1, intdiv(self::INSERT_VALUES, max(1, count($kept))))) as $chunk) {
-            $this->db->table($table)->insert($chunk);
+            try {
+                $this->db->table($table)->insert($chunk);
+            } catch (QueryException $e) {
+                throw $this->refusal($table, $e) ?? $e;
+            }
         }
+    }
+
+    /**
+     * A row the database would not take, in the admin's words — the log has the database's own; null for a failure that is
+     * not the file's (the disk, the connection, a lock).
+     */
+    private function refusal(string $table, QueryException $e): ?ValidationException
+    {
+        $code = (int) ($e->errorInfo[1] ?? 0);
+        $reason = match (true) {
+            $e instanceof UniqueConstraintViolationException => BackupRefusals::TAKEN,
+            in_array($code, self::EMPTY_VALUES, true), str_contains($e->getMessage(), 'NOT NULL constraint failed') => BackupRefusals::EMPTY_VALUE,
+            in_array($code, self::TOO_LONG_VALUES, true) => BackupRefusals::TOO_LONG,
+            in_array(substr((string) ($e->errorInfo[0] ?? ''), 0, 2), self::VALUE_STATES, true) || in_array($code, self::OTHER_VALUES, true) => BackupRefusals::OTHER_VALUE,
+            default => null,
+        };
+        if ($reason === null) {
+            return null;
+        }
+        $this->logger->warning('A backup was not restored: {table} refused a row of it: {message}', ['table' => $table, 'message' => (string) ($e->errorInfo[2] ?? '')]);
+
+        return BackupRefusals::because(sprintf(BackupRefusals::ROW_REFUSED, Text::isolated($table), $reason));
     }
 
     /**
@@ -609,19 +780,10 @@ final class Restorer
         }
     }
 
-    /** A table's rows of `$scope`: all of them for the installation; a shop's by its `bot_id`, or its parent's. */
+    /** A table's rows of `$scope` (BackupTables::rows()). */
     private function rowsOf(string $table, BackupScope $scope): Builder
     {
-        $query = $this->db->table($table);
-        if ($scope->shop === null) {
-            return $query;
-        }
-        if (in_array($table, BackupTables::SHOP, true)) {
-            return $query->where('bot_id', $scope->shop);
-        }
-        [$column, $parent] = BackupTables::CHILDREN[$table] ?? throw new \LogicException("{$table} is no table of a shop's.");
-
-        return $query->whereIn($column, $this->rowsOf($parent, $scope)->select('id'));
+        return BackupTables::rows($this->db, $table, $scope);
     }
 
     /**

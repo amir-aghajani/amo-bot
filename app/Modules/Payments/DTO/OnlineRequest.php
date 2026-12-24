@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\DTO;
 
+use App\Modules\Rates\Enums\Currency;
+
 /**
  * What the shop tells an online gateway as it opens a payment there (Contracts\OnlineGateway::open()): the payment's id
  * at the gateway — one per payment, never another installation's (Services\OnlineInvoices::orderId()) —, the amount in
  * whole Toman, the address the gateway calls back (Services\OnlineInvoices::callbackUrl()), a line saying what it pays,
- * and who pays: their numeric Telegram id and username, when they have them.
+ * and who pays: their numeric Telegram id and username, when they have them. A gateway asked in another currency than
+ * Toman (Contracts\GatewayDriver::currency(): NOWPayments' dollars) is asked `currencyAmount` of `currency` — the
+ * payment's own (`payments.currency_amount`): the order's exact price in it, or its Toman at `currencyRate`.
  */
 final class OnlineRequest
 {
@@ -22,6 +26,11 @@ final class OnlineRequest
         public readonly string $description,
         public readonly ?string $telegramId = null,
         public readonly ?string $username = null,
+        public readonly Currency $currency = Currency::IRT,
+        /** @var numeric-string|null What it asks in `currency`, at that currency's scale; null for Toman */
+        public readonly ?string $currencyAmount = null,
+        /** @var numeric-string|null The Toman per unit it was converted at, or an exact price is worth at; null for Toman */
+        public readonly ?string $currencyRate = null,
     ) {}
 
     /**

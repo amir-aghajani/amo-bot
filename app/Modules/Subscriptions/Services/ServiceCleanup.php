@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Services;
 
 use App\Modules\Orders\Models\Order;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -15,7 +17,9 @@ use Illuminate\Support\Carbon;
  * — so many hours after one ended, off by default) and its free tests' (TestAccountSettings — so many hours after a test
  * ended, so many days after one never connected). The hours count from when a service ended (`ended_at`, or a deadline
  * passed before a sync said so). A service switched off by support is never removed, nor one about which an order is
- * open (Order::OPEN — a renewal waiting for its receipt, a delivery support must retry).
+ * open (Order::OPEN — a renewal waiting for its receipt, a delivery support must retry), nor a «پرداخت به ازای مصرف» one
+ * for having ended — it has no end; its own rule is Metering's (`delete_after_days`) — but once gone from its panel, for
+ * as long as it would be taken back at least (ProvisioningService::backUntil()).
  *
  * removesAt() says when a service goes, for every screen; due() lists the current shop's whose time came, and
  * stillDue() judges one again as its panel has it now (Tasks\CleanupServicesTask, through ProvisioningService::deleteIf()).
@@ -50,7 +54,19 @@ final class ServiceCleanup
             return $days > 0 && $subscription->isActive() && $subscription->awaitsFirstUse() ? $subscription->created_at?->copy()->addDays($days) : null;
         }
 
-        return $this->expired->enabled() ? self::endedAt($subscription, $now)?->copy()->addHours($this->expired->hours()) : null;
+        if ($subscription->metered && $subscription->status !== SubscriptionStatus::Deleted) {
+            return null;
+        }
+
+        $at = $this->expired->enabled() ? self::endedAt($subscription, $now)?->copy()->addHours($this->expired->hours()) : null;
+
+        return $at?->max(ProvisioningService::backUntil($subscription) ?? $at);
+    }
+
+    /** The sooner of two rules' dates (removesAt(), Metering's MeteringSettings::removesAt()): when the service goes; null for neither. */
+    public static function sooner(?Carbon $one, ?Carbon $other): ?Carbon
+    {
+        return $one === null || $other === null ? $one ?? $other : $one->min($other);
     }
 
     /**
@@ -71,7 +87,11 @@ final class ServiceCleanup
             }
         }
         if ($this->expired->enabled()) {
-            $due = $due->merge(self::ended(Subscription::query()->where('is_test', false), $now, $this->expired->hours())->get());
+            // A metered one only once gone from its panel, for good (removesAt()).
+            $services = Subscription::query()->where('is_test', false)
+                ->where(static fn(Builder $kept) => $kept->where('metered', false)->orWhere(static fn(Builder $gone) => $gone->where('status', SubscriptionStatus::Deleted->value)
+                    ->where(static fn(Builder $read) => $read->whereNull('last_synced_at')->orWhere('last_synced_at', '<=', $now->copy()->subSeconds(ProvisioningService::BACK_WITHIN_SECONDS)))));
+            $due = $due->merge(self::ended($services, $now, $this->expired->hours())->get());
         }
 
         return $due->load('server');
@@ -98,14 +118,18 @@ final class ServiceCleanup
     }
 
     /**
-     * At most BATCH of `$services`, none with an order open, the lowest id first.
+     * At most BATCH of `$services`, none with an order open, the lowest id first — after them those that need a panel
+     * that failed its last contact, so a server down for good never fills the batch and holds up the others.
      *
      * @param Builder<Subscription> $services
      * @return Builder<Subscription>
      */
     private static function batch(Builder $services): Builder
     {
-        return $services->whereNotIn('id', self::openOrders()->select('subscription_id'))->orderBy('id')->limit(self::BATCH);
+        $silent = Server::query()->selectRaw('COUNT(*)')->whereNotNull('last_error')->whereColumn('servers.id', 'subscriptions.server_id')
+            ->where('subscriptions.status', '!=', SubscriptionStatus::Deleted->value);
+
+        return $services->whereNotIn('id', self::openOrders()->select('subscription_id'))->orderBy($silent)->orderBy('id')->limit(self::BATCH);
     }
 
     /** @return Builder<Order> The orders about a service that are not finished with. */

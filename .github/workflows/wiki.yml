@@ -30,7 +30,10 @@ jobs:
     if: github.ref_name == github.event.repository.default_branch && github.event.repository.has_wiki
     runs-on: ubuntu-latest
     steps:
+      # Read only: the one checkout that is pushed is the wiki's, below.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # GitHub makes a wiki's own repository only with its first page, made by hand: until then there is nothing to
       # publish to, which the run says — a warning with the way out — rather than fail.

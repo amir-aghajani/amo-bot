@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Subscriptions;
 
+use App\Modules\Rates\Enums\Currency;
+use App\Modules\Rates\Support\Converter;
 use App\Modules\Subscriptions\DTO\ExtraOffer;
 use PHPUnit\Framework\TestCase;
 
@@ -57,6 +59,21 @@ final class ExtraOfferTest extends TestCase
 
         $short = (new ExtraOffer('3000.00', [10 => null], 5, 100))->upTo(3);
         self::assertFalse($short->sells(), 'less in the pool than the least typed and every amount offered: nothing');
+    }
+
+    /** A list priced in Tether: Toman a unit rounded up once, then times the amount; an amount's own price whole. */
+    public function testAListInAnotherCurrencyIsToldInTomanAndExactlyInItsOwn(): void
+    {
+        $toman = static fn(string $amount): string => Converter::toToman($amount, Currency::USDT, '100001.5', 1);
+        $offer = new ExtraOffer('0.24', [10 => '2.00', 20 => null], 1, 50, currency: Currency::USDT, toman: $toman);
+
+        self::assertSame(['24001.00', '200003.00', '480020.00'], [$offer->unitPrice(), $offer->priceOf(10), $offer->priceOf(20)], '24,000.36 up to 24,001, twenty times');
+        self::assertSame(['2.00', '4.80', '0.24', null], [$offer->exactOf(10), $offer->exactOf(20), $offer->exactOf(1), $offer->exactOf(51)]);
+        self::assertSame([true, false], [$offer->within(200_003), $offer->within(200_002)], 'its dearest price, an own one');
+
+        $week = $offer->prorated(7);
+        self::assertSame(['5601.00', '0.06'], [$week->priceOf(1), $week->exactOf(1)], '7 of 30 days, up in each currency: 5,600.24 and 0.056');
+        self::assertSame(['5601.00', '0.06'], [$week->upTo(10)->priceOf(1), $week->upTo(10)->exactOf(1)], 'held to a pool, still in its currency');
     }
 
     public function testProratedEveryPriceIsItsShareOfThirtyDaysRoundedUpOnceForTheWholeAmount(): void

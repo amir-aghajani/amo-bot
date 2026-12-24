@@ -23,6 +23,7 @@ use League\OpenAPIValidation\PSR7\PathFinder;
 use League\OpenAPIValidation\PSR7\ValidatorBuilder;
 use Slim\Routing\Route;
 use Slim\Routing\RouteGroup;
+use Symfony\Component\Yaml\Parser;
 use Tests\HttpTestCase;
 use Tests\Support\ApiDescription;
 use Tests\TestCase;
@@ -80,6 +81,19 @@ final class ApiDescriptionTest extends TestCase
      */
     private const STORE_EITHER = ['get /plans', 'get /plans/{id}', 'get /sales', 'post /reviews'];
 
+    /**
+     * The fields of the answers that come only sometimes: an error's field errors, and its trace while debugging; a custom
+     * panel's recipe as its owner wrote it; the areas the reader may see; what only some connectors do; what only the main
+     * shop has; what a restore could not bring back whole; an account to merge with, after a sign-in by SMS that found one.
+     */
+    private const SOMETIMES = '/^(ErrorResponse\.(errors|now|debug)'
+        . '|CustomPanel(Auth|Request|Login|Recipe|Requests|User|List|Packages|Balance|Match|Errors)\..+'
+        . '|ChangesResponse\.versions\..+'
+        . '|(ServerRow|Probe)\.capabilities\.(no_links|packages|add_days|credentials)|Probe\.capabilities'
+        . '|BotSettingsData\.(claim_enabled|report_agency|custom_(enabled|traffic_(tiers|min|max|options)|days_(tiers|min|max|options)|devices|servers|currency))'
+        . '|BackupRestoreResponse\.restore\.(left_out|unlinked)'
+        . '|StoreSignInResponse\.merge)\z/';
+
     public function testTheDescriptionIsValidOpenApi(): void
     {
         $description = self::description();
@@ -97,6 +111,22 @@ final class ApiDescriptionTest extends TestCase
         $validator = (new ValidatorBuilder())->fromYamlFile(ApiDescription::FILE)->getResponseValidator();
 
         self::assertArrayHasKey('/api/store/v1/{store}/me', $validator->getSchema()->paths->getPaths());
+    }
+
+    /**
+     * One alias past the YAML parser's 128 and nobody reads the file: every HTTP test fails at once, and so do the
+     * websites' tools. This fails first, while there is room to share by `$ref` instead.
+     */
+    public function testTheFileStaysWellUnderTheYamlParsersLimit(): void
+    {
+        $most = 96;
+        $beyond = ApiDescription::aliasesBeyond($most);
+
+        self::assertSame(0, $beyond, sprintf(
+            'resources/api/openapi.yaml has %d aliases of %d: share a schema by $ref, or a field\'s wording by an anchor on its text (docs/API-Contract.md, "YAML pitfalls").',
+            $most + $beyond,
+            Parser::DEFAULT_MAX_ALIASES_FOR_COLLECTIONS,
+        ));
     }
 
     public function testEveryRouteIsDescribedAndNothingElse(): void
@@ -154,22 +184,23 @@ final class ApiDescriptionTest extends TestCase
     }
 
     /**
-     * Every request of the owner's panel names the shop its tab shows (`X-Shop`, Auth\NamedShop): every path under
-     * /api/admin and every shared /api/{panel} path takes it, at the path's level — no agent's own path, no website's.
+     * Every request of a panel names the shop its tab shows (`X-Shop`, Auth\NamedShop): every path under /api/admin,
+     * /api/agent and the shared /api/{panel} takes it, at the path's level — not an agent's sign-in, which opens the shop
+     * its link names, and no website's.
      * What the panel draws or downloads by its address — an answer that is no JSON: a receipt, a picture, an animation
      * — carries no header, so it takes the shop in its query too.
      */
-    public function testEveryPathOfTheOwnersPanelTakesTheShopItsRequestNames(): void
+    public function testEveryPathOfThePanelsTakesTheShopItsRequestNames(): void
     {
         $media = 0;
         foreach (self::description()->paths->getPaths() as $path => $item) {
-            $owners = str_starts_with($path, '/api/admin/') || str_starts_with($path, '/api/{panel}/');
+            $panels = preg_match('#^/api/(admin|agent|\{panel\})/#', $path) === 1 && $path !== '/api/agent/auth/link';
             $shop = array_filter($item->parameters, static fn($parameter): bool => $parameter instanceof Parameter && $parameter->in === 'header' && $parameter->name === NamedShop::HEADER);
-            self::assertCount($owners ? 1 : 0, $shop, $path);
+            self::assertCount($panels ? 1 : 0, $shop, $path);
 
             $read = $item->get;
             $answer = $read?->responses?->getResponse('200');
-            if (!$owners || $read === null || $answer === null || isset($answer->content['application/json'])) {
+            if (!$panels || $read === null || $answer === null || isset($answer->content['application/json'])) {
                 continue;
             }
             $media++;
@@ -196,7 +227,7 @@ final class ApiDescriptionTest extends TestCase
             self::assertStringStartsWith('/api/store/v1/{store}', $path);
             $store = array_values(array_filter($item->parameters, static fn($parameter): bool => $parameter instanceof Parameter && $parameter->name === 'store'));
             self::assertCount(1, $store, $path);
-            self::assertSame(['path', '^[0-9a-f]{24}$'], [$store[0]->in, $store[0]->schema instanceof Schema ? $store[0]->schema->pattern : null], $path);
+            self::assertSame(['path', '^[0-9a-f]{24}\z'], [$store[0]->in, $store[0]->schema instanceof Schema ? $store[0]->schema->pattern : null], $path);
 
             foreach ($item->getOperations() as $method => $operation) {
                 $route = substr($path, strlen('/api/store/v1/{store}'));
@@ -227,7 +258,7 @@ final class ApiDescriptionTest extends TestCase
                 foreach ($body instanceof RequestBody ? $body->content : [] as $type => $media) {
                     // A $ref, once read, is the schema it names — where it sits says which.
                     $schema = $media instanceof MediaType ? $media->schema : null;
-                    self::assertMatchesRegularExpression('~^/components/schemas/\w+$~', (string) $schema?->getDocumentPosition()?->getPointer(), "{$method} {$path}: its {$type} body is a named schema");
+                    self::assertMatchesRegularExpression('~^/components/schemas/\w+\z~', (string) $schema?->getDocumentPosition()?->getPointer(), "{$method} {$path}: its {$type} body is a named schema");
                 }
             }
         }
@@ -268,6 +299,52 @@ final class ApiDescriptionTest extends TestCase
         }
 
         self::assertSame([], $open, 'every object of resources/api/openapi.yaml is closed, or a map');
+    }
+
+    /**
+     * The HTTP tests refuse an answer with a field the description lacks (its objects are closed) or without one it
+     * requires; a field that is neither always sent nor said here to come sometimes could be described and never sent.
+     */
+    public function testEveryFieldOfAnAnswerIsAlwaysSentOrOneOfThoseThatComeSometimes(): void
+    {
+        $description = ApiDescription::read();
+        $schemas = $description['components']['schemas'];
+        $optional = $read = [];
+        $walk = static function (array $schema, string $where) use (&$walk, &$optional, &$read, $schemas): void {
+            if (isset($schema['$ref'])) {
+                $name = basename($schema['$ref']);
+                if (!isset($read[$name])) {
+                    $read[$name] = true;
+                    $walk($schemas[$name], $name);
+                }
+
+                return;
+            }
+            foreach ($schema['properties'] ?? [] as $name => $property) {
+                if (!in_array($name, $schema['required'] ?? [], true)) {
+                    $optional[] = "{$where}.{$name}";
+                }
+                $walk($property, "{$where}.{$name}");
+            }
+            foreach ([$schema['items'] ?? null, $schema['additionalProperties'] ?? null, ...$schema['allOf'] ?? [], ...$schema['oneOf'] ?? [], ...$schema['anyOf'] ?? []] as $part) {
+                if (is_array($part)) {
+                    $walk($part, $where);
+                }
+            }
+        };
+        foreach ($description['paths'] as $path => $item) {
+            foreach (array_diff_key($item, ['parameters' => true]) as $method => $operation) {
+                foreach ($operation['responses'] as $status => $response) {
+                    $response = isset($response['$ref']) ? $description['components']['responses'][basename($response['$ref'])] : $response;
+                    foreach ($response['content'] ?? [] as $media) {
+                        $walk($media['schema'], "{$method} {$path} {$status}");
+                    }
+                }
+            }
+        }
+
+        $unsaid = array_filter($optional, static fn(string $field): bool => preg_match(self::SOMETIMES, $field) !== 1);
+        self::assertSame([], array_values($unsaid), 'require each of these in its answer, or say in SOMETIMES when it comes');
     }
 
     /**

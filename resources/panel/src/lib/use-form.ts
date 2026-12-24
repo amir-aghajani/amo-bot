@@ -160,10 +160,29 @@ function fresh<T>(values: T, baseline: T = values): Draft<T> {
   return { values, baseline, errors: {}, refusal: null, refused: null, newer: null, touched: false }
 }
 
-/** The draft with `changes` typed in; the errors of the changed fields go, since the admin is fixing them. */
+/**
+ * What a refusal's name points at in a form's values (`symbols.sarfe`, `links.1.label`): in a list, the row at that place,
+ * or the one that holds the name (`fixed_prices.USD`: the row of USD). Undefined where the values hold nothing by it.
+ */
+function valueAt(values: unknown, name: string): unknown {
+  return name.split('.').reduce<unknown>((value, part) => {
+    if (Array.isArray(value)) return /^\d+$/.test(part) ? value[Number(part)] : value.find((row) => isRecord(row) && Object.values(row).includes(part))
+    return isRecord(value) ? value[part] : undefined
+  }, values)
+}
+
+/**
+ * The draft with `changes` typed in; the errors of the changed fields go, since the admin is fixing them — and those under
+ * a nested name (`fixed_prices.USD`) once what they name changed, or where the values hold nothing by that name.
+ */
 function typed<T extends object>(current: Draft<T>, changes: Partial<T>): Draft<T> {
   const values = { ...current.values, ...changes }
-  const fixed = Object.keys(changes).filter((key) => key in current.errors)
+  const fixed = Object.keys(current.errors).filter((name) => {
+    if (name in changes) return true
+    if (!((name.split('.')[0] ?? name) in changes)) return false
+    const now = valueAt(values, name)
+    return now === undefined || !sameData(valueAt(current.values, name), now)
+  })
   if (fixed.length === 0) return { ...current, values, touched: true }
   const errors = { ...current.errors }
   for (const key of fixed) delete errors[key]
@@ -194,9 +213,12 @@ export function useForm<T extends object>(initial: T | (() => T), { follow = fal
     setSource(initial)
     const next = initial as T
     // Typed on: the copy as the server reads it is still where the draft started (this form's own save, a refresh that
-    // changed nothing it reads) — it becomes the baseline; else it waits, said, for the admin to take it.
-    setDraft(clean ? fresh(next) : same(next, draft.baseline) ? { ...draft, baseline: next, newer: null } : { ...draft, newer: next })
-  } else if (draft.newer !== null && clean) {
+    // changed nothing it reads) — it becomes the baseline; else it waits, said, for the admin to take it. A copy that says
+    // what is typed leaves nothing to say, nor to save.
+    // While a save is under way a clean draft is no sign of nothing to lose (typed back to its start since the press):
+    // what the save makes the start is not known yet, so another's copy waits for its end.
+    setDraft((clean && !busy) || same(next, draft.values) ? fresh(next) : same(next, draft.baseline) ? { ...draft, baseline: next, newer: null } : { ...draft, newer: next })
+  } else if (draft.newer !== null && clean && !busy) {
     setDraft(fresh(draft.newer))
   } else if (draft.refused !== null && clean && !same(draft.values, draft.refused)) {
     setDraft({ ...draft, errors: {}, refusal: null, refused: null })
@@ -283,6 +305,8 @@ export function useForm<T extends object>(initial: T | (() => T), { follow = fal
     busy,
     dirty: !clean,
     touched: draft.touched,
+    baseline: draft.baseline,
+    newer: draft.newer,
     elsewhere: draft.newer !== null,
     submit,
     handleSubmit,
@@ -310,6 +334,10 @@ export interface Form<T extends object> {
    * saved — even typed back to it, which leaves it clean.
    */
   touched: boolean
+  /** Where the form started: the copy it was opened on, or what it last saved. */
+  baseline: T
+  /** A form that follows the server's copy: that copy, changed under the draft; null while it did not. */
+  newer: T | null
   /** A form that follows the server's copy: that copy changed under the draft, which stays; `revert` takes the new copy. */
   elsewhere: boolean
   submit: <R>(request: () => Promise<R>, options?: SubmitOptions<T>) => Promise<R | undefined>

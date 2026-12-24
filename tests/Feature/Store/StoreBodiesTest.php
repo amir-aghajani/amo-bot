@@ -11,13 +11,11 @@ use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Tests\Fakes\RecordingMailTransport;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /** The Store API takes JSON bodies only (415 otherwise), except multipart forms on the routes that take a picture. */
 final class StoreBodiesTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
 
     private RecordingMailTransport $mail;
@@ -63,7 +61,7 @@ final class StoreBodiesTest extends HttpTestCase
     {
         $this->bearer($this->customerSession($this->webCustomer()));
 
-        $opened = $this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', (string) base64_decode(self::PNG), ['subject' => 'Slow', 'body' => 'It is slow.']);
+        $opened = $this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', Pixel::PNG, ['subject' => 'Slow', 'body' => 'It is slow.']);
         self::assertSame(201, $opened->getStatusCode(), (string) $opened->getBody());
 
         $text = $this->raw('POST', $this->storeApi($this->website, '/tickets'), 'text/plain', 'subject=Slow', null);

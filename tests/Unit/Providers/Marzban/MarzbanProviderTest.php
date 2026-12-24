@@ -18,13 +18,14 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -34,6 +35,8 @@ use Tests\TestCase;
  */
 final class MarzbanProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const MONTH = 30 * 86400;
 
     /** A user's proxies with every protocol on: each one's secret, a vless flow and a Shadowsocks method beside them. */
@@ -97,7 +100,7 @@ final class MarzbanProviderTest extends TestCase
             self::json(200, self::inbounds()),
             self::json(200, self::user(['status' => 'active', 'expire' => $deadline->getTimestamp(), 'on_hold_expire_duration' => null])),
             self::json(200, self::inbounds()),
-            self::json(200, self::user(['status' => 'active', 'on_hold_expire_duration' => null])),
+            self::json(200, self::user(['username' => 'amir_2', 'status' => 'active', 'on_hold_expire_duration' => null])),
         ]);
 
         $fixed = $provider->createClient(['VLESS TCP REALITY'], new ClientSpec('amir_1', expiry: Expiry::at($deadline)));
@@ -143,6 +146,7 @@ final class MarzbanProviderTest extends TestCase
             self::fail('the switch was refused');
         } catch (ProviderException $e) {
             self::assertSame(['GET /api/inbounds', 'POST /api/user', 'PUT /api/user/amir_1', 'DELETE /api/user/amir_1'], $this->sent());
+            self::assertFalse($e->mayHaveBeenDone(), 'taken back: nothing was made');
         }
 
         $provider = $this->provider([self::json(200, self::inbounds()), self::json(200, self::user()), self::json(422, ['detail' => ['status' => 'bad']]), self::json(422, ['detail' => ['username' => 'bad']])]);
@@ -311,6 +315,10 @@ final class MarzbanProviderTest extends TestCase
 
         $limited = $provider->findClient('amir_1');
         self::assertTrue($limited?->enabled, 'limited is ended by its traffic, not switched off');
+
+        foreach (['2026-10-05T11:59:00' => true, '2026-10-05T11:58:59' => false] as $seen => $online) {
+            self::assertSame($online, $this->provider([self::json(200, self::user(['online_at' => $seen]))])->findClient('amir_1', presence: true)?->online, "seen at {$seen}: a minute is the edge");
+        }
     }
 
     /**
@@ -563,7 +571,7 @@ final class MarzbanProviderTest extends TestCase
     {
         $address = 'https://mz.example:8000/sub/' . self::TOKEN . '/info';
         $provider = $this->provider([self::json(200, ['users' => [self::user()], 'total' => 1])]);
-        $this->panel->refuse(new ConnectException("cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}", new Request('GET', $address)));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT . " (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for {$address}"));
 
         try {
             $provider->findClientByLink(self::link('https://mz.example:8000/sub/' . self::TOKEN));
@@ -593,7 +601,7 @@ final class MarzbanProviderTest extends TestCase
             },
         ] as $case => $write) {
             $provider = $this->provider([]);
-            $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received', new Request('GET', 'https://mz.example:8000/api/user/amir_1')));
+            $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
 
             $thrown = null;
             try {
@@ -605,6 +613,85 @@ final class MarzbanProviderTest extends TestCase
             self::assertFalse($thrown->mayHaveBeenDone(), "{$case}: no write was sent");
             self::assertTrue($thrown->unavailable(), "{$case}: the panel out of reach, tried again later");
             self::assertCount(1, $this->sent(), "{$case}: the read alone");
+        }
+    }
+
+    /**
+     * Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. A
+     * delete the panel failed at is followed by one look at the user.
+     */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $writes = [
+            'create' => [[self::inbounds()], static fn(ProviderInterface $p) => $p->createClient(['VLESS TCP REALITY'], new ClientSpec('amir_1'))],
+            'update' => [[self::user()], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'rotate' => [[], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [[self::user()], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[self::user()], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[self::user()], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+                $looks = $write === 'delete' && $failure instanceof Response && $failure->getStatusCode() >= 500 ? 1 : 0;
+                $this->panel->raw(...array_fill(0, $looks, self::json(200, self::user())));
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider))->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1 + $looks, $this->sent(), "{$write}: {$case}: sent once");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such user", nor an empty panel. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $reads = [
+            'a user' => static fn(ProviderInterface $p) => $p->findClient('amir_1'),
+            'every user' => static fn(ProviderInterface $p) => $p->listClients(),
+            'a config\'s' => static fn(ProviderInterface $p) => $p->findClientByLink(self::link('trojan://Tr0jan-Pass-1@mz.example:443')),
+            'the inbounds' => static fn(ProviderInterface $p) => $p->listInbounds(),
+            'the configs' => static fn(ProviderInterface $p) => $p->configsOf('amir_1'),
+        ];
+        foreach ($reads as $read => $call) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider([]);
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider)), "{$read}: {$case}");
+            }
+        }
+    }
+
+    /** JSON of something else at that address is no Marzban: it connects no server, and is no panel without inbounds. */
+    public function testAnAnswerThatIsNotMarzbansConnectsNothingAndListsNoInbounds(): void
+    {
+        foreach (['the connection test' => static fn(ProviderInterface $p) => $p->testConnection(), 'the inbounds' => static fn(ProviderInterface $p) => $p->listInbounds()] as $case => $call) {
+            $provider = $this->provider([self::json(200, ['status' => 'ok'])]);
+
+            self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $call($provider)), $case);
+        }
+    }
+
+    /** Bytes and seconds as they are, at the smallest and the largest a plan has. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * 1024 ** 3), 1_000_000 * 1024 ** 3] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $user = self::json(200, self::user(['data_limit' => $bytes, 'on_hold_expire_duration' => $seconds]));
+                $provider = $this->provider([self::json(200, self::inbounds()), $user, $user, $user]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds));
+
+                $made = $provider->createClient(['VLESS TCP REALITY'], $spec);
+                $updated = $provider->updateClient($spec);
+
+                foreach ([1, 3] as $write) {
+                    self::assertSame([$bytes, $seconds, 0], [$this->body($write)['data_limit'], $this->body($write)['on_hold_expire_duration'], $this->body($write)['expire']]);
+                }
+                foreach ([$made, $updated] as $client) {
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
         }
     }
 
@@ -783,17 +870,15 @@ final class MarzbanProviderTest extends TestCase
     }
 
     /**
-     * KNOWN DEFECT (MarzbanProvider::deleteClient(), the look after a 5xx): a look that fails otherwise than "User not
-     * found" — the panel restarting after its 500, its port refusing — is thrown in place of the delete's 5xx, and a
-     * connection never made says the delete was not done (ConnectionException::mayHaveBeenDone()), though the DELETE's
-     * answer said it may have been: ProvisioningService::move() would then take the new client back while the old may be
-     * gone. The delete's 5xx is what goes on.
+     * A look after a 5xx that fails otherwise than "User not found" — the panel restarting, its port refusing — is not
+     * what goes on: a connection never made would say the delete was not done, and ProvisioningService::move() would take
+     * the new client back while the old may be gone. The delete's 5xx is.
      */
     public function testALookThatCannotReachThePanelAfterAServerErrorStillSaysTheDeleteMayHaveBeenDone(): void
     {
         $ownerless = self::user(['status' => 'active', 'admin' => null]);
         $provider = $this->provider([self::json(200, $ownerless), self::json(200, ['status' => 'disabled'] + $ownerless), self::plainError()]);
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to mz.example port 8000 after 0 ms: Connection refused', new Request('GET', 'https://mz.example:8000/api/user/amir_1')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to mz.example port 8000 after 0 ms: Connection refused'));
 
         try {
             $provider->deleteClient('amir_1');
@@ -803,6 +888,38 @@ final class MarzbanProviderTest extends TestCase
             self::assertInstanceOf(UnexpectedResponseException::class, $e, 'the delete\'s own answer');
             self::assertTrue($e->mayHaveBeenDone());
         }
+    }
+
+    public function testAServerErrorInJsonAfterWhichTheUserIsGoneIsTheDeleteDone(): void
+    {
+        $provider = $this->provider([self::json(200, self::user(['status' => 'active'])), self::json(500, ['detail' => 'Internal Server Error']), self::json(404, ['detail' => 'User not found'])]);
+
+        $provider->deleteClient('amir_1');
+
+        self::assertSame(['GET /api/user/amir_1', 'DELETE /api/user/amir_1', 'GET /api/user/amir_1'], $this->sent());
+    }
+
+    /** A success without the user asked for is no client: neither read as one without limits, nor taken for one switched already. */
+    public function testAnAnswerWithoutTheUserAskedForIsNoClient(): void
+    {
+        $calls = [
+            'a find' => [static fn(ProviderInterface $panel) => $panel->findClient('amir_1'), false, []],
+            'a switch' => [static fn(ProviderInterface $panel) => $panel->setClientEnabled('amir_1', true), false, []],
+            'a new link' => [static fn(ProviderInterface $panel) => $panel->rotateClientCredentials('amir_1'), true, []],
+            'a new user' => [static fn(ProviderInterface $panel) => $panel->createClient(['VMess WS'], new ClientSpec('amir_1')), true, [self::inbounds()]],
+            'an update' => [static fn(ProviderInterface $panel) => $panel->updateClient(new ClientSpec('amir_1')), true, [self::user()]],
+        ];
+        foreach ($calls as $case => [$call, $done, $before]) {
+            $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), [...$before, ['ok' => true]]));
+            try {
+                $call($provider);
+                self::fail("{$case}: no user answered");
+            } catch (UnexpectedResponseException $e) {
+                self::assertSame($done, $e->mayHaveBeenDone(), $case);
+            }
+        }
+
+        self::assertSame('amir_1', $this->provider([self::json(200, self::user())])->findClient('AMIR_1')?->name, 'Marzban compares names whatever their case');
     }
 
     public function testARefusedDeleteFailsWithoutAskingAgain(): void
@@ -994,6 +1111,15 @@ final class MarzbanProviderTest extends TestCase
         self::assertSame(['GET /api/user/amir_1', 'GET /api/user/amir_2'], $this->sent());
         $this->expectException(NotFoundException::class);
         $provider->configsOf('gone_1');
+    }
+
+    public function testAUserAnsweredWithoutItsLinksIsAFailureNeverAUserWithoutConfigs(): void
+    {
+        foreach (['no links' => array_diff_key(self::user(), ['links' => true]), 'no list' => self::user(['links' => 'vless://x'])] as $case => $user) {
+            $provider = $this->provider([self::json(200, $user)]);
+
+            self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')), $case);
+        }
     }
 
     public function testTheServersPrefixReplacesWhateverComesBeforeTheToken(): void

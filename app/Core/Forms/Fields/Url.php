@@ -6,6 +6,7 @@ namespace App\Core\Forms\Fields;
 
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\FieldType;
+use App\Core\Http\LinkLocal;
 use App\Core\Http\Origin;
 use App\Support\Input;
 use App\Support\Persian;
@@ -13,7 +14,8 @@ use App\Support\Validation;
 
 /**
  * A web address (the shop's, a website's, the Bot API's, a panel's): absolute http(s) with a host, kept without its
- * trailing slash, never with credentials (addresses are shown and logged), a query or a fragment. `pages` is a pattern
+ * trailing slash, never with credentials (addresses are shown and logged), a query or a fragment, nor a link-local one
+ * (Core\Http\LinkLocal). `pages` is a pattern
  * on the path for pages it must not point into (a panel's dashboard instead of its base).
  *
  * @extends Field<string>
@@ -60,7 +62,8 @@ final class Url extends Field
             $this->max !== null && mb_strlen($url) > $this->max => Validation::tooLong($this->label, $this->max),
             $this->credentials !== null && self::carriesCredentials($url) => $this->credentials,
             Origin::of($url) === null => $this->refusal,
-            str_contains($url, '?') || str_contains($url, '#') => "{$this->label} نباید شامل پارامتر (?) یا قطعه (#) باشد.",
+            LinkLocal::holds((string) parse_url($url, PHP_URL_HOST)) => "{$this->label} از آدرس‌های داخلی خود هاست است (\u{2068}169.254.x.x\u{2069} یا \u{2068}fe80::\u{2069}) و فروشگاه به آن وصل نمی‌شود؛ آدرس دیگری بنویسید.",
+            str_contains($url, '?') || str_contains($url, '#') => "{$this->label} نباید علامت ? یا # داشته باشد.",
             $this->pages !== null && preg_match($this->pages, (string) parse_url($url, PHP_URL_PATH)) === 1 => $this->pagesRefusal,
             default => null,
         };

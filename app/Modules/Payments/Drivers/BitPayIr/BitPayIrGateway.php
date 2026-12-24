@@ -87,7 +87,7 @@ final class BitPayIrGateway implements NamingByHand, CredentialBound
             'description' => mb_substr($request->description, 0, 255),
         ]);
         if ($status !== 200 || preg_match(self::ID, $said) !== 1) {
-            throw new GatewayUnavailableException(self::refusal('would not open a payment', $status, $said, self::code($said), self::SENT));
+            throw new GatewayUnavailableException(self::refusal('would not open a payment', $status, $said, GatewayHttp::code($said), self::SENT));
         }
 
         $print = $this->credentialPrint();
@@ -141,10 +141,10 @@ final class BitPayIrGateway implements NamingByHand, CredentialBound
         if ($this->api !== '' && $opened && !$testKey) {
             return OnlineVerdict::closed();
         }
-        $kept = self::kept($invoice);
+        $kept = self::returned($payment, 'trans_id', self::ID);
         if ($kept === []) {
             // Nothing to ask BitPay with: no return reached the shop — BitPay not asked, never its word.
-            return $payment->link_expires_at !== null && $payment->link_expires_at->isFuture() ? OnlineVerdict::waiting(unasked: true) : OnlineVerdict::closed(unasked: true);
+            return self::whilePageOpen($payment, unasked: true);
         }
         // Opened live, the test key on now: not asked while it is (the test service knows nothing of a live payment). No
         // key: call() says so.
@@ -192,7 +192,7 @@ final class BitPayIrGateway implements NamingByHand, CredentialBound
         [$status, $said] = $this->call($test, self::VERIFY, ['trans_id' => $trans, 'id_get' => $id, 'json' => 1]);
         $answer = json_decode($said, true);
         $answer = is_array($answer) && !array_is_list($answer) ? $answer : [];
-        $code = self::code($answer['status'] ?? null);
+        $code = GatewayHttp::code($answer['status'] ?? null);
         if ($status !== 200) {
             // BitPay answers in a 200, always: anything else (a proxy's page, an error) says nothing of the transaction.
             throw new GatewayUnavailableException(self::refusal("did not say what came of transaction {$trans} of payment {$id}", $status, $said, $code, self::VERIFIED));
@@ -243,36 +243,6 @@ final class BitPayIrGateway implements NamingByHand, CredentialBound
     private static function base(bool $test): string
     {
         return $test ? self::TEST : self::LIVE;
-    }
-
-    /**
-     * The transaction ids the payment's returns kept (`invoice.heard`, OnlinePayments::heardReturn()), each once.
-     *
-     * @param array<string, mixed> $invoice
-     * @return list<string>
-     */
-    private static function kept(array $invoice): array
-    {
-        $heard = $invoice['heard'] ?? null;
-        $kept = [];
-        foreach (is_array($heard) && array_is_list($heard) ? $heard : [] as $word) {
-            $trans = is_array($word) ? ($word['trans_id'] ?? null) : null;
-            if (is_string($trans) && preg_match(self::ID, $trans) === 1 && !in_array($trans, $kept, true)) {
-                $kept[] = $trans;
-            }
-        }
-
-        return $kept;
-    }
-
-    /** A code as BitPay writes one — a number, or its digits —; null for anything else. */
-    private static function code(mixed $value): ?int
-    {
-        return match (true) {
-            is_int($value) => $value,
-            is_string($value) && preg_match('/^-?\d{1,9}$/D', $value) === 1 => (int) $value,
-            default => null,
-        };
     }
 
     /**

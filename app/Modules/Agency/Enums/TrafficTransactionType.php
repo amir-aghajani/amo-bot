@@ -22,4 +22,23 @@ enum TrafficTransactionType: string
     case Refund = 'refund';
     /** Set right by the shop, either way. */
     case Adjust = 'adjust';
+    /**
+     * Drawn by the traffic their bot's «پرداخت به ازای مصرف» services used, as it was charged: never refused, so it may
+     * take the pool below zero; no order's (TrafficPool's sums by order pass it by).
+     */
+    case Usage = 'usage';
+
+    /** What the line was, as the traffic ledgers name it (the panels' lib/statuses.ts is held to it). */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Purchase => 'خرید حجم',
+            self::Sale => 'فروش',
+            self::Renewal => 'تمدید',
+            self::Extension => 'افزایش حجم',
+            self::Refund => 'بازگشت حجم',
+            self::Adjust => 'اصلاح پشتیبانی',
+            self::Usage => 'پرداخت به ازای مصرف',
+        };
+    }
 }

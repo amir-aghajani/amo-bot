@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { createBrowserRouter, createMemoryRouter, Link, Outlet, RouterProvider, useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { LeaveQuestion } from '@/components/leave-question'
-import { confirmLeave, NavigationGuard, UnsavedScope, useUnloadGuard, useUnsavedGuard, useUnsavedScope } from '@/lib/use-unsaved-guard'
+import { confirmLeave, NavigationGuard, UnsavedScope, useHolding, useUnloadGuard, useUnsavedGuard, useUnsavedScope, useUploadGuard } from '@/lib/use-unsaved-guard'
 import { until } from '@/test/render'
 
 /*
@@ -19,6 +19,11 @@ function Draft({ dirty }: { dirty: boolean }) {
 
 function Work({ running }: { running: boolean }) {
   useUnloadGuard(running)
+  return null
+}
+
+function Uploading({ running }: { running: boolean }) {
+  useUploadGuard(running)
   return null
 }
 
@@ -314,6 +319,165 @@ describe('closing or reloading the tab', () => {
   })
 })
 
+describe('whether anything holds the panel (a page that would move itself to another address)', () => {
+  function Holding() {
+    return <p data-testid="holding">{useHolding() ? 'held' : 'free'}</p>
+  }
+
+  /** The panel with what may hold it beside it: a draft, an upload, a page's work under way. */
+  function holds({ dirty = false, upload = false, work = false }: { dirty?: boolean; upload?: boolean; work?: boolean }) {
+    return (
+      <>
+        <LeaveQuestion />
+        <Holding />
+        <Draft dirty={dirty} />
+        <Uploading running={upload} />
+        <Work running={work} />
+      </>
+    )
+  }
+
+  const shown = () => screen.getByTestId('holding').textContent
+
+  it('is held while a draft is unsaved or an upload goes — and only then: a page’s own work holds no address', () => {
+    const view = render(holds({}))
+    expect(shown()).toBe('free')
+
+    view.rerender(holds({ dirty: true }))
+    expect(shown()).toBe('held')
+
+    view.rerender(holds({ upload: true }))
+    expect(shown()).toBe('held')
+
+    view.rerender(holds({ work: true }))
+    expect(shown()).toBe('free')
+  })
+
+  it('is free once the admin agreed to drop what held it', async () => {
+    render(holds({ dirty: true }))
+
+    const leaving = confirmLeave()
+    await answer(true)
+    await leaving
+
+    expect(shown()).toBe('free')
+  })
+})
+
+describe('an upload under way', () => {
+  /** The question about an upload, while it is on screen. */
+  const uploadQuestion = () => screen.queryByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+
+  /** The panel with an upload going — and, if asked, a dirty draft — beside it. */
+  function uploading(draft = false, at?: string[]) {
+    const routes = router(at)
+    const view = render(
+      <>
+        <Uploading running />
+        {draft && <Draft dirty />}
+        <RouterProvider router={routes} />
+      </>,
+    )
+    return {
+      routes,
+      finish: () =>
+        view.rerender(
+          <>
+            <Uploading running={false} />
+            {draft && <Draft dirty />}
+            <RouterProvider router={routes} />
+          </>,
+        ),
+    }
+  }
+
+  it('holds a navigation to another page with the upload’s own question, and goes on when the admin agrees', async () => {
+    uploading()
+
+    fireEvent.click(screen.getByText('پلن‌ها'))
+    const dialog = await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+    expect(within(dialog).getByText('با رفتن از این صفحه آپلود نیمه‌کاره می‌ماند و فایل ذخیره نمی‌شود.')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ماندن' }))
+    await until(() => expect(uploadQuestion()).toBeNull())
+    expect(address()).toBe('/users')
+
+    fireEvent.click(screen.getByText('پلن‌ها'))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })).getByRole('button', { name: 'لغو آپلود و رفتن' }))
+    await until(() => expect(address()).toBe('/plans'))
+  })
+
+  it('ended while its question is on screen, takes the question away and lets the navigation go on', async () => {
+    const { finish } = uploading()
+    fireEvent.click(screen.getByText('پلن‌ها'))
+    await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+
+    finish()
+
+    await until(() => expect(address()).toBe('/plans'))
+    expect(uploadQuestion()).toBeNull()
+  })
+
+  it('ended while its question is on screen, lets the browser’s back go on too', async () => {
+    const { routes, finish } = uploading(false, ['/admin/plans', '/admin/users'])
+    await act(() => routes.navigate(-1))
+    await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+
+    finish()
+
+    await until(() => expect(address()).toBe('/plans'))
+  })
+
+  it('ended with a draft still unsaved, leaves the question asked — about the draft now', async () => {
+    const { finish } = uploading(true)
+    fireEvent.click(screen.getByText('پلن‌ها'))
+    await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+
+    finish()
+
+    await answer(false)
+    expect(address()).toBe('/users')
+  })
+
+  it('speaks of the upload when a draft is unsaved too: leaving loses both', async () => {
+    uploading(true)
+
+    fireEvent.click(screen.getByText('پلن‌ها'))
+
+    const dialog = await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })
+    expect(question()).toBeNull()
+    // Answered, so no question is left asked for the next test.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'ماندن' }))
+    await until(() => expect(uploadQuestion()).toBeNull())
+    expect(address()).toBe('/users')
+  })
+
+  it('asks before the tab closes', () => {
+    uploading()
+
+    expect(unload()).toBe(true)
+  })
+
+  it('is asked about by an action that drops every draft', async () => {
+    uploading()
+
+    const leaving = confirmLeave()
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'فایلی هنوز آپلود می‌شود' })).getByRole('button', { name: 'ماندن' }))
+
+    expect(await leaving).toBeNull()
+  })
+
+  it('holds nothing once it ends', async () => {
+    const { routes, finish } = uploading()
+
+    finish()
+    await act(() => routes.navigate('/plans'))
+
+    expect(address()).toBe('/plans')
+    expect(uploadQuestion()).toBeNull()
+    expect(unload()).toBe(false)
+  })
+})
+
 describe('a modal', () => {
   it('asks before dropping a draft of its own, and closes as the admin answers', async () => {
     const handle = createRef<Discard>()
@@ -332,6 +496,25 @@ describe('a modal', () => {
     act(() => handle.current?.confirmDiscard(close))
     await answer(true)
     await until(() => expect(close).toHaveBeenCalledTimes(1))
+  })
+
+  it('closes by itself, the question gone, once its draft is saved while the question is on screen', async () => {
+    const handle = createRef<Discard>()
+    const close = vi.fn()
+    const modal = (dirty: boolean) => (
+      <>
+        <LeaveQuestion />
+        <Dialog dirty={dirty} handle={handle} />
+      </>
+    )
+    const view = render(modal(true))
+    act(() => handle.current?.confirmDiscard(close))
+    await screen.findByRole('dialog', { name: 'تغییرات ذخیره نشده‌اند' })
+
+    view.rerender(modal(false))
+
+    await until(() => expect(question()).toBeNull())
+    expect(close).toHaveBeenCalledTimes(1)
   })
 
   it('closes without asking when only a card behind it is dirty', () => {

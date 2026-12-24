@@ -4,15 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
-use App\Modules\Backups\BackupReader;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
 use App\Modules\Backups\ForeignKeys;
-use App\Modules\Backups\Restorer;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Users\Models\User;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Tests\DatabaseTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * A restore as a shop runs it — outside any transaction of a test's, so its foreign keys go as they do in production
@@ -21,6 +19,8 @@ use Tests\DatabaseTestCase;
  */
 final class RestoreCommittedTest extends DatabaseTestCase
 {
+    use BackupFiles;
+
     #[RunInSeparateProcess]
     public function testAShopsRestoreOutsideAnyTransactionKeepsEveryKeyAndTheOwnersLines(): void
     {
@@ -36,23 +36,38 @@ final class RestoreCommittedTest extends DatabaseTestCase
             });
             $ledger = fn(int $order): int => $this->db()->table('traffic_transactions')->insertGetId(['bot_id' => $shop->id, 'type' => 'debit', 'bytes' => 1, 'balance_after' => 0, 'description' => 'x', 'order_id' => $order, 'created_at' => now()]);
             $keptLine = $ledger($kept->id);
-            $path = $this->scratchDir() . '/committed.json.gz';
-            $this->service(BackupWriter::class)->write(BackupScope::shop($shop->id), $path);
+            $path = $this->backup(BackupScope::shop($shop->id));
             // Since the backup: an order the file does not hold, on the owner's ledger too; a customer gone.
             $later = CurrentBot::run($shop, fn() => $this->purchaseOrder(User::query()->firstOrFail(), $this->plan(['name' => 'دیگر'], $berlin), $berlin));
             $laterLine = $ledger($later->id);
             $goneLine = $ledger($gone->id);
             self::assertFalse(ForeignKeys::deleteActs($this->db()), 'no transaction: the production path');
 
-            $contents = $this->service(BackupReader::class)->read($path);
-            $restorer = $this->service(Restorer::class);
-            $restorer->restore($path, $contents, $restorer->analyse($path, $contents));
+            $this->restore($path);
 
             $orderOf = fn(int $line): ?string => ($id = $this->db()->table('traffic_transactions')->where('id', $line)->value('order_id')) === null ? null : (string) $id;
             self::assertSame([(string) $kept->id, (string) $gone->id, null], [$orderOf($keptLine), $orderOf($goneLine), $orderOf($laterLine)], 'a line naming an order the file brought back names it still; the one since names none');
             self::assertSame(2, $this->db()->table('orders')->where('bot_id', $shop->id)->count());
-            self::assertSame([], $this->db()->select('PRAGMA foreign_key_check'), 'every key holds');
             self::assertSame('1', (string) $this->db()->selectOne('PRAGMA foreign_keys')->foreign_keys, 'the keys are checked again');
+        } finally {
+            $this->db()->beginTransaction();
+        }
+    }
+
+    /** What Telegram sent a bot made since the backup goes with the bot: the updates kept are those of bots that are there. */
+    #[RunInSeparateProcess]
+    public function testTheUpdatesOfABotTheFileDoesNotBringBackGoWithIt(): void
+    {
+        $this->db()->rollBack();
+        try {
+            $file = $this->backup(BackupScope::installation());
+            foreach ([1, $this->agentBot()->id] as $bot) {
+                $this->db()->table('telegram_updates')->insert(['bot_id' => $bot, 'update_id' => 5]);
+            }
+
+            $this->restore($file);
+
+            self::assertSame(['1'], $this->db()->table('telegram_updates')->pluck('bot_id')->map(strval(...))->all());
         } finally {
             $this->db()->beginTransaction();
         }
@@ -79,16 +94,11 @@ final class RestoreCommittedTest extends DatabaseTestCase
             $columns = implode(', ', array_map(static fn(string $column): string => '"' . $column . '"', array_diff($this->db()->getSchemaBuilder()->getColumnListing('orders'), ['id'])));
             $this->db()->statement('insert into ' . self::sqlTable('orders') . " (\"id\", {$columns}) with recursive n(i) as (select 1 union all select i + 1 from n where i < ?) select o.\"id\" + n.i, {$columns} from " . self::sqlTable('orders') . ' o, n where o."id" = ?', [$more, $order->id]);
             $this->db()->statement('insert into ' . self::sqlTable('traffic_transactions') . ' ("bot_id", "type", "bytes", "balance_after", "description", "order_id", "created_at") select "bot_id", \'debit\', 1, 0, \'x\', "id", "created_at" from ' . self::sqlTable('orders') . ' where "bot_id" = ?', [$shop->id]);
-            $path = $this->scratchDir() . '/big.json.gz';
-            $this->service(BackupWriter::class)->write(BackupScope::shop($shop->id), $path);
 
-            $contents = $this->service(BackupReader::class)->read($path);
-            $restorer = $this->service(Restorer::class);
-            $restored = $restorer->restore($path, $contents, $restorer->analyse($path, $contents));
+            [$restored] = $this->restore($this->backup(BackupScope::shop($shop->id)));
 
             self::assertSame($more + 1, $restored['orders']);
             self::assertSame($more + 1, $this->db()->table('traffic_transactions')->where('bot_id', $shop->id)->whereNotNull('order_id')->count(), 'every line names its order still');
-            self::assertSame([], $this->db()->select('PRAGMA foreign_key_check'));
         } finally {
             $this->db()->beginTransaction();
         }

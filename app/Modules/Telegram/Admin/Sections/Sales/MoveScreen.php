@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Sales;
 
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -16,14 +17,16 @@ use App\Modules\Telegram\Admin\Ui\Words;
 
 /**
  * «🔀 انتقال چند سرویس» (the panel's selection on the services list and its MoveDialog): the active services — as the
- * services list is narrowed (server, kind, customer) —, each ticked at a tap or a page at once, then a server to move
+ * services list is narrowed (server, kind, customer) —, each ticked at a tap or a page at once (one on a server selling
+ * fixed packages cannot be moved: «🔒», a tap saying why), then a server to move
  * them to (those every ticked service is on already, or that cannot take one now, not offered), asked first. The move
  * goes one request a service, a few a tap so each is seen to go or fail: a previous server that does not answer pauses
  * it on the question whether to carry on without it (the rest on that server following the answer) or cancel; a target
  * that refuses one stops it, the next would fail the same way.
  *
- * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers; page), `to` (server: asks), `go` (server: starts —
- * a move kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's answer), `stop`, `end`.
+ * Actions: `t` (id), `pa` (the page), `pn` (none), `pick` (servers; page), `to` (server: asks), `go` (server, about the
+ * services ticked: starts — a move kept, until `end`, shown as it stands), `run` (on), `yes` / `nope` (the question's
+ * answer, about the service it was asked of), `stop`, `end`.
  */
 final class MoveScreen extends ListScreen
 {
@@ -35,8 +38,11 @@ final class MoveScreen extends ListScreen
     /** Services moved a tap: each asks two panels, and the tap waits for them. */
     private const CHUNK = 5;
 
-    /** What moving does (the panel's move dialog). */
-    private const MOVING = 'هر سرویس با زمان و حجم باقی‌مانده‌اش روی سرور مقصد ساخته و از سرور قبلی حذف می‌شود؛ لینکش عوض می‌شود و لینک جدید در تلگرام یا با ایمیل برای مشتری می‌رود. اگر سرور قبلی جواب ندهد، می‌پرسیم بدون حذف از آن ادامه دهیم یا انتقال لغو شود.';
+    /** Before a service that cannot be moved, in place of its tick. */
+    private const STAYS = '🔒 ';
+
+    /** What moving does to each. */
+    private const MOVING = 'هر ' . SubscriptionScreen::MOVING;
 
     /**
      * @var array<int, array{n: string, s: int, sn: string}> The services ticked (show())
@@ -127,7 +133,7 @@ final class MoveScreen extends ListScreen
     {
         $id = (int) ($row['id'] ?? 0);
 
-        return Button::to(Words::tick(isset($this->ticked[$id])) . (string) ($row['name'] ?? '') . ' · ' . Fmt::name((string) (Json::part($row, 'server')['name'] ?? '')) . ' · ' . Fmt::cut(Sales::customer(Json::part($row, 'user')), 14), self::ID, 't', $id);
+        return Button::to((self::movable($row) ? Words::tick(isset($this->ticked[$id])) : self::STAYS) . (string) ($row['name'] ?? '') . ' · ' . Fmt::name((string) (Json::part($row, 'server')['name'] ?? '')) . ' · ' . Fmt::cut(Sales::customer(Json::part($row, 'user')), 14), self::ID, 't', $id);
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -151,13 +157,18 @@ final class MoveScreen extends ListScreen
                 if (isset($ticked[$id])) {
                     unset($ticked[$id]);
                 } elseif (is_array($rows[$id] ?? null)) {
+                    if (!self::movable($rows[$id])) {
+                        // The list is of running services: what keeps one of them is its server.
+                        $admin->alert(SubscriptionActions::PACKAGE_MOVE_FROM);
+                        break;
+                    }
                     $ticked[$id] = self::kept($rows[$id]);
                 }
                 $admin->remember(self::ID, ['ticked' => $ticked]);
                 break;
             case 'pa':
                 foreach ($rows as $id => $row) {
-                    if (is_array($row)) {
+                    if (is_array($row) && self::movable($row)) {
                         $ticked[(int) $id] = self::kept($row);
                     }
                 }
@@ -179,7 +190,7 @@ final class MoveScreen extends ListScreen
                 }
                 $target = self::id($args);
                 $queue = array_values(array_filter(array_keys($ticked), static fn(int $id): bool => $ticked[$id]['s'] !== $target));
-                if ($queue === []) {
+                if ($queue === [] || !$admin->stillAbout($args, ...$queue)) {
                     break;
                 }
                 $admin->remember(self::ID, ['run' => ['to' => $target, 'name' => Sales::serverName($admin, $target), 'queue' => $queue, 'done' => [], 'left' => [], 'ask' => null, 'stopped' => null, 'over' => false]]);
@@ -189,7 +200,7 @@ final class MoveScreen extends ListScreen
                 return $this->step($admin);
             case 'yes':
             case 'nope':
-                return $this->answered($admin, $action === 'yes');
+                return $this->answered($admin, $action === 'yes', $args);
             case 'stop':
                 $run = self::run($admin);
                 if ($run !== null) {
@@ -204,6 +215,16 @@ final class MoveScreen extends ListScreen
         }
 
         return $this->show($admin, []);
+    }
+
+    /**
+     * Whether a listed service can be moved (the API's `actions.move`): not one on a server selling fixed packages.
+     *
+     * @param array<array-key, mixed> $row
+     */
+    private static function movable(array $row): bool
+    {
+        return Json::on(Json::part($row, 'actions'), 'move');
     }
 
     /**
@@ -297,7 +318,7 @@ final class MoveScreen extends ListScreen
     {
         $queue = array_filter($ticked, static fn(array $service): bool => $service['s'] !== $target);
         if ($queue === []) {
-            $admin->notice('همه سرویس‌های انتخاب‌شده همین حالا روی این سرور هستند');
+            $admin->notice('همه سرویس‌های انتخاب‌شده از قبل روی این سرور هستند');
 
             return $this->show($admin, []);
         }
@@ -306,9 +327,9 @@ final class MoveScreen extends ListScreen
         return Sales::choose(
             $admin,
             Fmt::number(count($queue)) . ' سرویس به «' . Sales::serverName($admin, $target) . '» منتقل شود؟',
-            Fmt::e(self::MOVING) . ($already > 0 ? "\n" . Fmt::number($already) . ' سرویس همین حالا روی این سرور است و منتقل نمی‌شود.' : ''),
+            Fmt::e(self::MOVING) . ($already > 0 ? "\n" . Fmt::number($already) . ' سرویس از قبل روی این سرور است و منتقل نمی‌شود.' : ''),
             false,
-            Button::to(Words::yes(Fmt::number(count($queue)) . ' سرویس منتقل شود'), self::ID, 'go', $target),
+            Button::to(Words::yes(Fmt::number(count($queue)) . ' سرویس منتقل شود'), self::ID, 'go', $target)->about(...array_keys($queue)),
             Button::to(Words::CANCEL, self::ID),
         );
     }
@@ -359,11 +380,12 @@ final class MoveScreen extends ListScreen
 
                 return $run;
             }
-            // The target refusing it refuses the next one too, and a refusal to leave the previous server's client
-            // refuses the rest of that server's: the move stops there.
+            // The target refusing it refuses the next one too, as the limit on panel work does (429), and a refusal to
+            // leave the previous server's client (on `status`) refuses the rest of that server's: the move stops there.
+            // Anything else is this service's own.
             $refused = $refusal->field('server_id') ?? $refusal->field('target');
             $run['done'][$id] = ['fail', $refused ?? $previous ?? $refusal->lines()];
-            if ($refused !== null || $leave) {
+            if ($refused !== null || $refusal->status === 429 || ($leave && $refusal->field('status') !== null)) {
                 $run['stopped'] = $id;
             }
         }
@@ -371,11 +393,16 @@ final class MoveScreen extends ListScreen
         return $run;
     }
 
-    /** The question answered: carry on without the previous server (the rest on it following), or cancel the move. */
-    private function answered(Admin $admin, bool $skip): View
+    /**
+     * The question answered: carry on without the previous server (the rest on it following), or cancel the move. The
+     * answer names the service it was asked of: a second tap never answers the next server's question, not read yet.
+     *
+     * @param list<string> $args The answer's
+     */
+    private function answered(Admin $admin, bool $skip, array $args): View
     {
         $run = self::run($admin);
-        if ($run === null || $run['ask'] === null) {
+        if ($run === null || $run['ask'] === null || !$admin->stillAbout($args, $run['ask']['id'])) {
             return $this->show($admin, []);
         }
         $id = $run['ask']['id'];
@@ -431,8 +458,8 @@ final class MoveScreen extends ListScreen
             return $view->line()->line('⚠️ ' . Fmt::e($run['ask']['reason']))->line(Fmt::e($others > 0
                 ? 'این سرویس و ' . Fmt::number($others) . ' سرویس دیگر همین سرور بدون حذف از «' . $server . '» منتقل شوند؟ کلاینت‌های قبلی روی آن سرور می‌مانند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شوند.'
                 : 'بدون حذف از «' . $server . '» منتقل شود؟ کلاینت قبلی روی آن سرور می‌ماند تا سرور دوباره جواب بدهد، بعد خودکار حذف می‌شود.'))
-                ->row(Button::to(Sales::MOVE . ' انتقال بدون حذف از سرور قبلی', self::ID, 'yes')->success())
-                ->row(Button::to(Sales::CANCEL . ' لغو انتقال این سرویس', self::ID, 'nope')->danger())
+                ->row(Button::to(Sales::MOVE . ' انتقال بدون حذف از سرور قبلی', self::ID, 'yes')->about($id)->success())
+                ->row(Button::to(Sales::CANCEL . ' لغو انتقال', self::ID, 'nope')->about($id)->danger())
                 ->back(SubscriptionsScreen::ID);
         }
         if ($run['stopped'] !== null) {

@@ -11,29 +11,41 @@ use App\Modules\Auth\PrincipalKind;
 use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Discounts\DTO\DiscountLine;
+use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\OnlinePayments;
+use App\Modules\Rewards\DTO\GiftLine;
+use App\Modules\Rewards\Enums\GiftVoid;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
+use App\Modules\Rewards\Models\OrderGift;
+use App\Modules\Rewards\Services\GiftGiving;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserDirectory;
 use App\Support\Money;
+use App\Support\Persian;
+use App\Support\Prices\PriceStyle;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Expression;
 
 /**
  * The orders screen («سفارش‌ها»): orders filtered by status (or the STUCK queue), type, customer and days, searched by
- * number, customer, plan or service, with the operations allowed now (`actions`, OrderActions::allowed()), and what the
- * listed orders sold: how many, and what they kept (each order's own row its whole amount, and what a service's delete
- * gave back of it).
+ * number, customer, plan or service, with the gifts each was promised (gifts()), the operations allowed now (`actions`,
+ * OrderActions::allowed()), and what the listed orders sold: how many, and what they kept (a row says its order's whole
+ * amount, and what a service's delete gave back of it). A renewal says which renewal replaced it before its period
+ * began, or which it replaced, and the plan it moved its service from.
  */
 final class OrderDirectory
 {
     /** What a row shows, loaded with it. */
-    public const RELATIONS = ['user', 'plan', 'server', 'subscription.server', 'payments.method'];
+    public const RELATIONS = ['user', 'plan', 'planWas', 'server', 'subscription.server', 'payments.method', ...self::GIFTS];
+
+    /** What gifts() reads of an order. */
+    public const GIFTS = ['gifts.discountCode'];
 
     /** The tab that is not a status: orders paid and not delivered — the queue that waits on support (Order::stuck()). */
     public const STUCK = 'stuck';
@@ -76,8 +88,9 @@ final class OrderDirectory
     }
 
     /**
-     * Rows of the screen, the names of the shop's admins who made orders by hand read once for them all
-     * (Reviewers::names()).
+     * Rows of the screen, what they need beyond their own relations read once for them all: the names of the shop's
+     * admins who made orders by hand (Reviewers::names()), the renewals each renewal replaced (replaced()) and the orders
+     * whose gifts its free services are (giftOf()).
      *
      * @param Collection<int, Order> $orders
      * @return list<array<string, mixed>>
@@ -85,17 +98,72 @@ final class OrderDirectory
     private function presentAll(Collection $orders): array
     {
         $names = $this->reviewers->names($orders->pluck('created_by'));
+        $replaced = self::replaced($orders);
+        $giftOf = self::giftOf($orders);
 
-        return array_values($orders->map(fn(Order $order): array => $this->row($order, $names))->all());
+        return array_values($orders->map(fn(Order $order): array => $this->row($order, $names, $replaced[$order->id] ?? [], $giftOf[$order->id] ?? null))->all());
     }
 
     /**
-     * present(), with the names of the admins who made orders by hand (`$names`, by reviewer).
+     * The orders whose gift («هدیه همراه خرید») a free service of `$orders` is, by its own order's id; none for a prize or
+     * a gift code's.
+     *
+     * @param iterable<Order> $orders
+     * @return array<int, int>
+     */
+    public static function giftOf(iterable $orders): array
+    {
+        $free = [];
+        foreach ($orders as $order) {
+            if ($order->pricing === OrderPricing::Gift) {
+                $free[] = $order->id;
+            }
+        }
+
+        return $free === [] ? [] : OrderGift::query()->whereIn('gift_order_id', $free)->pluck('order_id', 'gift_order_id')->all();
+    }
+
+    /**
+     * The renewals each renewal of `$orders` replaced — delivered before their period began, taken off by it, their money
+     * kept unless refunded since (ProvisioningService::renew()) —, by the replacing order's id, oldest first. One read
+     * for them all, through `replaced_by`'s index — the payments screen's too (PaymentDirectory), for its rows' orders.
+     *
+     * @param iterable<Order> $orders
+     * @return array<int, list<int>>
+     */
+    public static function replaced(iterable $orders): array
+    {
+        $renewals = [];
+        foreach ($orders as $order) {
+            if ($order->type === OrderType::Renewal) {
+                $renewals[$order->id] = $order->id;
+            }
+        }
+        if ($renewals === []) {
+            return [];
+        }
+        $byReplacing = [];
+        $rows = Order::query()
+            ->whereIn('replaced_by', array_values($renewals))
+            ->orderBy('id')
+            ->get(['id', 'replaced_by']);
+        foreach ($rows as $row) {
+            $byReplacing[(int) $row->replaced_by][] = (int) $row->id;
+        }
+
+        return $byReplacing;
+    }
+
+    /**
+     * present(), with the names of the admins who made orders by hand (`$names`, by reviewer), the renewals the order
+     * replaced (`$replaced`, their ids oldest first) and the order whose gift it is, when it is one (`$giftOf`), each read
+     * for the whole page.
      *
      * @param array<string, string> $names
+     * @param list<int> $replaced
      * @return array<string, mixed>
      */
-    private function row(Order $order, array $names): array
+    private function row(Order $order, array $names, array $replaced, ?int $giftOf): array
     {
         $subscription = $order->subscription;
         // A renewal, and extras, name no server of their own: they are where their service is.
@@ -111,12 +179,27 @@ final class OrderDirectory
             // A purchase or a renewal made at its plan's first-purchase or agent price: less than the plan's price.
             'pricing' => $order->pricing->value,
         ] + self::discounts($order) + [
+            // The gifts it was promised as it was made, and what became of each.
+            'gifts' => self::gifts($order),
+            // A free service that came with an order as its gift: that order.
+            'gift_of' => $giftOf,
+            // What it came to in currencies where its price was written exactly in them, by code — an object even when
+            // empty: a payment in one of them was asked that (Payments\Services\PaymentMethods::asks()).
+            'priced' => (object) $order->pricedIn(),
             'user' => UserDirectory::presentRef($order->user),
             'plan' => $order->plan === null ? null : ['id' => $order->plan->id, 'name' => $order->plan->name],
             // What a purchase or a renewal buys, in words: its plan's name, or a built service's GB and days.
             'package_name' => $order->packageName(),
             // How a renewal added its package; null for any other order.
             'renewal_method' => $order->renewal_method?->value,
+            // A renewal whose period had not begun when a newer one was delivered: that one, which took its days and
+            // traffic off; its money was kept (no refund) unless support refunded it since (`status` refunded: the
+            // money alone). The renewals this one replaced so, oldest first.
+            'replaced_by' => $order->replaced_by,
+            'replaced' => $replaced,
+            // The plan a renewal moved its service from onto its own («پلن: A ← B»); null when it changed none, or that
+            // plan is gone.
+            'plan_was' => $order->planWas === null ? null : ['id' => $order->planWas->id, 'name' => $order->planWas->name],
             'server' => $server === null ? null : ['id' => $server->id, 'name' => $server->name],
             'subscription' => $subscription === null ? null : ['id' => $subscription->id, 'name' => $subscription->remote_name, 'status' => $subscription->status->value],
             // What it brings in traffic (an agent's, a service's extra), in days (a service's extra time) or in
@@ -163,6 +246,73 @@ final class OrderDirectory
             'discounts' => DiscountLine::presentAll($order->discountLines()),
             'discount_code' => $code?->code === null ? null : ['id' => $order->discount_code_id, 'code' => $code->code],
         ];
+    }
+
+    /**
+     * The gifts the order was promised as it was made («هدیه همراه خرید»), in their offers' order (GIFTS loaded), as the
+     * panels list them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function gifts(Order $order): array
+    {
+        return array_values($order->gifts->map(static fn(OrderGift $gift): array => self::gift($gift, $order))->all());
+    }
+
+    /**
+     * One gift of the order (its `discountCode` loaded), the one presenter of them: for the panels — full Toman, why it
+     * was not given in the admin's words, with what it costs the shop, its offer and whether support can give it again —
+     * and, with a place's price style (`$style`), for what its customer reads, without those three. A lucky box not drawn
+     * yet has no kind: it is what it may be, in words (`options`). A cancelled order's gifts stay `promised` in the table;
+     * they read as closed with it.
+     *
+     * @return array<string, mixed>
+     */
+    public static function gift(OrderGift $gift, Order $order, ?PriceStyle $style = null): array
+    {
+        $line = $gift->line();
+        $options = $line === null ? array_map(static fn(GiftLine $option): string => $option->words($style), $gift->boxLines()) : [];
+        $closed = $order->status === OrderStatus::Cancelled && $gift->status === OrderGiftStatus::Promised;
+        [$status, $reason] = $closed ? [OrderGiftStatus::Void, GiftVoid::Closed] : [$gift->status, $gift->reason];
+        $row = [
+            'id' => $gift->id,
+            'offer_name' => $gift->offer_name,
+            'mode' => $gift->mode->value,
+            'kind' => $line?->kind->value,
+            'words' => $line?->words($style) ?? self::oneOf($options),
+            'amount' => $line?->apiAmount(),
+            'traffic_gb' => $line?->gb(),
+            'percent' => $line !== null && $line->percent,
+            'max_amount' => $line?->maxAmount,
+            'plan_name' => $line?->planName,
+            'code_days' => $line?->codeDays,
+            'for_friend' => $line !== null && $line->codeForFriend,
+            'options' => $options,
+            'status' => $status->value,
+            'reason' => $status !== OrderGiftStatus::Void ? null : ($style === null ? $reason?->label() : $reason?->words()),
+            'given_at' => $gift->given_at?->toIso8601String(),
+            'code' => $gift->discountCode?->code,
+            'code_ends_at' => $gift->discountCode?->ends_at?->toIso8601String(),
+            // A free service's own order, which its service is found through.
+            'order_id' => $gift->gift_order_id,
+        ];
+
+        return $style !== null ? $row : $row + [
+            'offer_id' => $gift->gift_offer_id,
+            'worth' => $gift->worth,
+            // Support's «دوباره بده» (GiftGiving::again()): an order delivered, its gift waiting still or given up on.
+            'retry' => GiftGiving::mayGive($gift, $order),
+        ];
+    }
+
+    /**
+     * What a lucky box may be, in words: «یکی از این‌ها: ۵ روز زمان اضافه، ۱۰ گیگابایت حجم اضافه یا ۱ کاربر اضافه».
+     *
+     * @param list<string> $options
+     */
+    private static function oneOf(array $options): string
+    {
+        return (count($options) > 1 ? 'یکی از این‌ها: ' : '') . Persian::either($options);
     }
 
     /**

@@ -74,6 +74,29 @@ final class StoreBotGatesTest extends HttpTestCase
         self::assertNull($this->decode($this->get($this->storeApi($this->website, '/test-account')))['refusal'], 'an Iranian number counts');
     }
 
+    public function testTheAccountSaysWhetherTheShopTakesItsNumber(): void
+    {
+        $refused = fn(): bool => $this->decode($this->get($this->storeApi($this->website, '/me')))['phone_refused'];
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true, 'phone_iran_only' => true]);
+        self::assertFalse($refused(), 'none on file: there is none to refuse');
+
+        $this->ali->forceFill(['phone' => '+491701234567'])->save();
+        self::assertTrue($refused(), "another country's");
+
+        $this->ali->forceFill(['phone_exempt' => true])->save();
+        self::assertFalse($refused(), 'never asked, whatever is on file');
+        $this->ali->forceFill(['phone_exempt' => false])->save();
+
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true, 'phone_iran_only' => false]);
+        self::assertFalse($refused(), 'any number counts');
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => false, 'phone_iran_only' => true]);
+        self::assertFalse($refused(), 'the shop asks no number');
+
+        $this->botSettings('general', ['enabled' => true, 'phone_required' => true, 'phone_iran_only' => true]);
+        $this->ali->forceFill(['phone' => '+989121234567'])->save();
+        self::assertFalse($refused(), 'an Iranian one');
+    }
+
     public function testTheShopsChannelsAreJoinedFirst(): void
     {
         $this->botSettings('channels', ['join_required' => true]);
@@ -235,6 +258,22 @@ final class StoreBotGatesTest extends HttpTestCase
 
         $this->assertRefusedUnder('status', CustomerGates::NO_PHONE, $buy($priced, 'priced'), message: 'something to pay through the card is a card payment');
         self::assertSame(1, Order::query()->count(), 'nothing more ordered');
+    }
+
+    /** An unpaid order asked again with its key is paid at its own amount: the number is asked by that, not by the price now. */
+    public function testAnUnpaidOrderAskedAgainIsACardPaymentByItsOwnAmount(): void
+    {
+        $app = $this->miniApp();
+        $server = Server::query()->firstOrFail();
+        $plan = $this->plan([], $server);
+        $card = $this->cardMethod();
+        $buy = fn(): ResponseInterface => $this->send('POST', $this->storeApi($app, '/orders'), ['plan_id' => $plan->id, 'server_id' => $server->id, 'method_id' => $card->id], ['Idempotency-Key' => 'one-wish']);
+        self::assertSame(200, $buy()->getStatusCode());
+
+        $this->phoneAt(card: true);
+        $plan->forceFill(['price' => '0.00'])->save();
+
+        $this->assertRefusedUnder('status', CustomerGates::NO_PHONE, $buy(), message: 'its order still costs what it did');
     }
 
     /**

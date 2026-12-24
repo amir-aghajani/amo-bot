@@ -20,19 +20,10 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * A customer's sign-ins on the website, one per device. open() hands the site a bearer token (64 hex characters, shown
- * once, only its sha256 kept) and find() knows a request by it, in the current shop only. A customer keeps the newest
- * MAX_SESSIONS. A session ends after IDLE_DAYS unused, LIFETIME_DAYS after the sign-in, when the customer signs out or
- * ends it, when a new password is set, or when support signs them out everywhere.
- *
- * `authenticated_at` is when a way in was last proven on the session (the sign-in, or POST /me/reauthenticate): changes
- * to how the account is signed in to ask it to be recent (isRecent()), so a leaked token alone changes nothing; the
- * website's admin API asks it over a working day (provenUntil()). `method` is how it was signed in (a strong way proven
- * since replaces a password, or a code by SMS, alone), which the admin API may ask to be strong (isStrong()) and refuses
- * when it is the mini app's launch data (isMiniApp()).
- *
- * A panel's preview of the mini app as one of the customers (openPreview(), isPreview()) is a session of theirs only in
- * what it reads: it is none of their devices — not listed, counted, ended by them, nor pushing one of theirs out.
+ * A customer's sign-ins on the website and the mini app, one per device: a bearer token known only by its sha256, good in
+ * its shop alone. `authenticated_at` is when a way in was last proven on it — what changes the account's ways in asks it
+ * to be recent (isRecent()) —; `method` is how it was signed in, or the strong way proven since. A panel's preview
+ * (openPreview()) is none of the customer's devices: not listed, counted, ended by them, nor pushing one of theirs out.
  */
 final class CustomerSessions
 {
@@ -131,15 +122,17 @@ final class CustomerSessions
     /**
      * A way in proven again on the session: recent from `$provenAt` (now, unless the proof was made before the request: a
      * mini app's launch data) — never less recent than it was: an older proof leaves a later one standing —, and upgraded
-     * to `$method` when that is strong and its own was not (a password alone proven again never downgrades it).
+     * to `$method` when that is strong and its own was not (a password alone proven again never downgrades it). Not on an
+     * account that holds a role in running the shop (`$staff`): how its session proved who it is is settled at the
+     * sign-in, so nothing done with a weak one, or by whoever else holds its token, makes it strong.
      */
-    public function reauthenticated(CustomerSession $session, SignInMethod $method, ?Carbon $provenAt = null): void
+    public function reauthenticated(CustomerSession $session, SignInMethod $method, bool $staff, ?Carbon $provenAt = null): void
     {
         $provenAt ??= now();
         if ($session->authenticated_at?->gt($provenAt) === true) {
             $provenAt = $session->authenticated_at;
         }
-        $upgrade = $method->strong() && $session->method?->strong() !== true;
+        $upgrade = !$staff && $method->strong() && $session->method?->strong() !== true;
         $session->forceFill(['authenticated_at' => $provenAt] + ($upgrade ? ['method' => $method] : []))->save();
     }
 
@@ -174,7 +167,7 @@ final class CustomerSessions
         return $session->biometric_hash !== null && $secret !== '' && hash_equals($session->biometric_hash, hash('sha256', $secret));
     }
 
-    /** Whether the session was signed in strongly, or a strong way was proven on it since. */
+    /** Whether the session was signed in strongly, or — a customer's — a strong way was proven on it since (reauthenticated()). */
     public static function isStrong(CustomerSession $session): bool
     {
         return $session->method?->strong() === true;
@@ -183,8 +176,7 @@ final class CustomerSessions
     /**
      * Whether the session's way in is the mini app's launch data: signed in by it, or a password (or a code by SMS) alone
      * made strong by it. It stays so for the session's life — a strong way proven since never replaces another
-     * (reauthenticated()) —,
-     * which the website's admin API refuses: the mini app is the customer side alone.
+     * (reauthenticated()) —, and the website's admin API refuses it: the mini app is the customer side alone.
      */
     public static function isMiniApp(CustomerSession $session): bool
     {
@@ -194,7 +186,7 @@ final class CustomerSessions
     /** The current shop's live session the token opens, with its customer; null for none. */
     public function find(string $token): ?CustomerSession
     {
-        if (preg_match('/^[0-9a-f]{64}$/', $token) !== 1) {
+        if (preg_match('/^[0-9a-f]{64}$/D', $token) !== 1) {
             return null;
         }
 
@@ -215,16 +207,21 @@ final class CustomerSessions
         CustomerSession::query()->whereKey($session->id)->delete();
     }
 
-    /** End every session of the customer's (a new password signs them out everywhere). */
+    /**
+     * End every session of the customer's (a new password signs them out everywhere), and every sign-in half-way at its
+     * second step: begun with the old password, it would open one.
+     */
     public function endAll(User $user): void
     {
         CustomerSession::query()->where('user_id', $user->id)->delete();
+        AuthChallenges::forgetSecondSteps($user);
     }
 
-    /** End every session of the customer's but `$keep` — the one that changed their password stays signed in. */
+    /** endAll() but for `$keep`: the session that changed their password stays signed in. */
     public function endOthers(User $user, CustomerSession $keep): void
     {
         CustomerSession::query()->where('user_id', $user->id)->whereKeyNot($keep->id)->delete();
+        AuthChallenges::forgetSecondSteps($user);
     }
 
     /** Support signs the customer out on every device (a panel, or a shop admin on the website); logged with who did. */

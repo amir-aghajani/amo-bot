@@ -74,7 +74,7 @@ export const FAILURE_KINDS: Record<FailureKind, KindSpec> = {
   },
   timeout: {
     title: 'سرور به‌موقع پاسخ نداد',
-    description: 'سرور در زمان مقرر پاسخ نداد؛ دوباره تلاش کنید.',
+    description: 'پاسخ سرور بیش از حد طول کشید؛ دوباره تلاش کنید.',
     serverWords: false,
     retry: true,
     reload: false,
@@ -323,6 +323,13 @@ export function messageOf(error: unknown, ...fields: string[]): string {
 
   return reference === null ? failure.message : `${failure.message} ${reference}`
 }
+
+/**
+ * No answer came (lib/api's unanswered()) to a change sent under an `Idempotency-Key` (lib/use-request-key), which goes
+ * with the form that sent it: sent again there it is made once, started over it would be another change.
+ */
+export const KEYED_NO_ANSWER =
+  'جوابی نرسید و معلوم نیست این کار انجام شد یا نه. همین‌جا، بدون تغییر، دوباره بفرستید؛ اگر بار اول انجام شده باشد، دو بار انجام نمی‌شود. ولی اگر اینجا را ببندید و از نو بفرستید، ممکن است دو بار انجام شود.'
 
 /**
  * A failure in a toast. The title is `what` failed («خروج انجام نشد») if given, else the server's message, else the

@@ -84,7 +84,8 @@ final class TutorialSender
      * linkButtons() and the caller's own («⬅️ بازگشت»). The text goes whatever its media did; turned down as asked (a
      * button Telegram will not take), once more without its URL buttons. The chat's own trouble (the customer blocked
      * the bot) goes up, and Telegram's when the text cannot go. How many of its files were left out: neither the host
-     * nor this bot holds them, they are being uploaded for another chat, or they did not go.
+     * nor this bot holds them, they are of a kind this version does not know, they are being uploaded for another chat,
+     * or they did not go.
      *
      * @param list<list<array<string, mixed>>> $keyboard
      * @throws TelegramApiException
@@ -95,7 +96,7 @@ final class TutorialSender
         $went = $this->sendMedia($chatId, $guide);
         $this->sendText($chatId, $guide, $keyboard);
 
-        return $guide->media->filter(static fn(TutorialMedia $media): bool => $media->kind !== MediaKind::Link)->count() - $went;
+        return $guide->media->filter(static fn(TutorialMedia $media): bool => $media->storedKind() !== MediaKind::Link)->count() - $went;
     }
 
     /**
@@ -141,7 +142,7 @@ final class TutorialSender
             $rows[] = [['text' => $link['label'], 'url' => $link['url']]];
         }
         foreach ($guide->media as $media) {
-            if ($media->kind === MediaKind::Link && $media->url !== null) {
+            if ($media->storedKind() === MediaKind::Link && $media->url !== null) {
                 $rows[] = [['text' => (string) ($media->label ?? GuideMedia::LINK_LABEL), 'url' => $media->url]];
             }
         }
@@ -177,7 +178,13 @@ final class TutorialSender
         $together = [];
         $alone = [];
         foreach ($guide->media as $media) {
-            if ($media->kind === MediaKind::Link) {
+            $kind = $media->storedKind();
+            if ($kind === MediaKind::Link) {
+                continue;
+            }
+            if ($kind === null) {
+                $this->logger->warning('Tutorial media #{id} was left out: its kind is not one this version knows', ['id' => $media->id]);
+
                 continue;
             }
             if (!$this->byId($media, $bot) && $this->files->pathOf($media) === null) {
@@ -340,14 +347,14 @@ final class TutorialSender
     /**
      * One item on its own — a picture that goes as a file as a document —: by its file id, else — or that turned down as
      * asked — uploaded from the host unless another chat's send is uploading it (mayUpload()), the chat shown first that
-     * a file is on its way (announce()), its file id kept. Whether it went; one that did not is left out (carryOn()).
+     * a file is on its way (announce()), its file id kept. One that does not go is left out (carryOn()).
      *
      * @throws TelegramApiException The chat's own refusal
      */
-    private function sendOne(int|string $chatId, TutorialMedia $media, ?int $bot): bool
+    private function sendOne(int|string $chatId, TutorialMedia $media, ?int $bot): void
     {
         if ($this->noMedia) {
-            return false;
+            return;
         }
         $kind = $this->sentAs($media);
         $options = $media->caption === null ? [] : ['caption' => $media->caption];
@@ -362,22 +369,22 @@ final class TutorialSender
                 };
                 $this->went++;
 
-                return true;
+                return;
             } catch (TelegramApiException $e) {
                 $this->carryOn($e, upload: false);
                 if ($e->errorCode === 400 && $kind === MediaKind::Photo && $this->files->pathOf($media) === null && $this->sentAsFileById($chatId, $media, $options)) {
-                    return true;
+                    return;
                 }
                 $this->logger->info('Tutorial media #{id} did not go by its file id ({message}); it is sent from the host if it is there', ['id' => $media->id, 'message' => $e->getMessage()]);
                 if ($e->errorCode !== 400) {
-                    return false;
+                    return;
                 }
             }
         }
 
         $path = $this->files->pathOf($media);
         if ($path === null || $this->noUploads || !$this->mayUpload($media)) {
-            return false;
+            return;
         }
         $bytes = (int) @filesize($path);
         $stream = new LazyOpenStream($path, 'rb');
@@ -393,13 +400,9 @@ final class TutorialSender
             };
             $this->remember($media, $message, $bot);
             $this->went++;
-
-            return true;
         } catch (TelegramApiException $e) {
             $this->carryOn($e, upload: true);
             $this->logger->warning('Tutorial media #{id} could not be sent: {message}', ['id' => $media->id, 'message' => $e->getMessage()]);
-
-            return false;
         } finally {
             $stream->close();
         }
@@ -497,11 +500,7 @@ final class TutorialSender
     private function letGo(): void
     {
         foreach ($this->uploads as $key) {
-            try {
-                $this->limiter->clear($key);
-            } catch (ThrottleUnavailableException) {
-                // Its folder went unwritable meanwhile: the hold runs out by itself.
-            }
+            $this->limiter->clear($key);
         }
         $this->uploads = [];
     }
@@ -515,7 +514,7 @@ final class TutorialSender
     /** Whether the item goes by its file id: one kept for this bot, as its token is now. */
     private function byId(TutorialMedia $media, ?int $bot): bool
     {
-        return $media->telegram_file_id !== null && $bot !== null && $media->telegram_bot === (string) $bot;
+        return $media->heldBy($bot);
     }
 
     /** @param list<TutorialMedia> $items */
@@ -532,7 +531,8 @@ final class TutorialSender
 
     /**
      * Keep the file id an upload got back for its item — this bot's, as what it went as —: the next send is by it. (One
-     * sent by its file id keeps the one it has: Telegram may answer with another spelling of it each time.)
+     * sent by its file id keeps the one it has: Telegram may answer with another spelling of it each time.) No save of the
+     * item: its `updated_at` stays, or an editor's form open on it would be refused (OpenedRow).
      *
      * @param array<string, mixed> $message
      */
@@ -545,10 +545,10 @@ final class TutorialSender
             default => $message['document'] ?? null,
         };
         $fileId = is_array($file) && is_string($file['file_id'] ?? null) ? $file['file_id'] : null;
-        if ($fileId === null || $bot === null || ($fileId === $media->telegram_file_id && $media->telegram_bot === (string) $bot)) {
+        if ($fileId === null || $bot === null || ($fileId === $media->telegram_file_id && $media->heldBy($bot))) {
             return;
         }
-        $media->forceFill(['telegram_file_id' => $fileId, 'telegram_bot' => (string) $bot])->save();
+        TutorialMedia::withoutTimestamps(static fn() => $media->forceFill(['telegram_file_id' => $fileId, 'telegram_bot' => (string) $bot])->save());
     }
 
     /**
@@ -562,8 +562,7 @@ final class TutorialSender
         LongRunning::keepGoing($seconds);
         foreach ([...($this->holding === null ? [] : [$this->holding]), ...$this->uploads] as $key) {
             try {
-                $this->limiter->clear($key);
-                $this->limiter->attempt([[$key, 1, max(self::SENDING_SECONDS, $seconds)]]);
+                $this->limiter->renew($key, max(self::SENDING_SECONDS, $seconds));
             } catch (ThrottleUnavailableException) {
                 // Its folder went unwritable meanwhile: the guide goes on unheld.
             }

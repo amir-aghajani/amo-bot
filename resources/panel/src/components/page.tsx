@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
+import { ErrorState } from '@/components/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
@@ -6,6 +7,15 @@ import { cn } from '@/lib/utils'
 interface Read {
   error: Error | null
   isFetching: boolean
+  refetch: () => unknown
+}
+
+/** A read's failure as a screen draws it (ReadFailure): none while `error` is null. */
+export interface FailedRead {
+  error: Error | null
+  retrying: boolean
+  /** Asks for the read again. */
+  retry: () => void
 }
 
 /**
@@ -15,13 +25,23 @@ interface Read {
  * state until the answer. `retrying` spins the button meanwhile, so a second press asks nothing more. `of` names the read
  * when it changes under the page (the dashboard's range): one read's failure is never kept for another.
  */
-export function useReadFailure(read: Read, of: unknown = null): { error: Error | null; retrying: boolean } {
+export function useReadFailure(read: Read, of: unknown = null): FailedRead {
   const [last, setLast] = useState<{ error: Error; of: unknown } | null>(null)
   if (read.error !== null && (last?.error !== read.error || last.of !== of)) setLast({ error: read.error, of })
   else if (read.error === null && !read.isFetching && last !== null) setLast(null)
   const error = read.error ?? (last !== null && last.of === of && read.isFetching ? last.error : null)
 
-  return { error, retrying: error !== null && read.isFetching }
+  return { error, retrying: error !== null && read.isFetching, retry: () => void read.refetch() }
+}
+
+/**
+ * The card of a read that failed (useReadFailure()), with «تلاش دوباره»; nothing while it has not. `what` begins its line:
+ * «لیست پلن‌ها بارگذاری نشد». In place of a read that has nothing yet, over what is on screen of one read before.
+ */
+export function ReadFailure({ what, failure, className }: { what: string; failure: FailedRead; className?: string }) {
+  if (failure.error === null) return null
+
+  return <ErrorState what={what} error={failure.error} onRetry={failure.retry} retrying={failure.retrying} className={className} />
 }
 
 /**

@@ -134,6 +134,7 @@ final class RikhtamConnectionTest extends HttpTestCase
             ['uid' => 'far', 'amount' => 90000, 'time' => 1_794_000_000, 'account' => '6037997700001119'],
             ['uid' => 'near', 'amount' => $toman, 'time' => 1_794_000_100, 'account' => '1119'],
             ['uid' => 'close', 'amount' => $toman + 2, 'time' => 1_794_000_200, 'account' => ''],
+            ['uid' => 'no-sum', 'amount' => '1e5', 'time' => 1_794_000_300, 'account' => ''],
         ];
 
         $listed = $this->decode($this->get($path));
@@ -164,7 +165,7 @@ final class RikhtamConnectionTest extends HttpTestCase
     {
         $this->connect();
         $payment = $this->openCardPayment();
-        $this->rikhtam->pending = [['uid' => 'dep-20', 'amount' => (int) $payment->amount, 'time' => time(), 'account' => '1119']];
+        $this->rikhtam->pending = [['uid' => 'dep-20', 'amount' => (int) $payment->amount, 'time' => now()->getTimestamp(), 'account' => '1119']];
         $level = $this->db()->transactionLevel();
         $held = null;
         $this->rikhtam->onAttach = function (string $uid, string $invoice) use ($payment, $level, &$held): int {
@@ -194,7 +195,7 @@ final class RikhtamConnectionTest extends HttpTestCase
     {
         $this->connect();
         $payment = $this->openCardPayment();
-        $this->rikhtam->pending = [['uid' => 'dep-21', 'amount' => 140000, 'time' => time(), 'account' => '1119']];
+        $this->rikhtam->pending = [['uid' => 'dep-21', 'amount' => 140000, 'time' => now()->getTimestamp(), 'account' => '1119']];
         $this->rikhtam->onAttach = fn(string $uid, string $invoice): int => $this->rikhtamSends($this->rikhtam->deposit(1_400_000, $uid, ['invoice' => $invoice, 'manual' => '1']))->getStatusCode();
 
         $refused = $this->postJson("/api/admin/payments/{$payment->id}/rikhtam", ['uid' => 'dep-21']);
@@ -213,7 +214,7 @@ final class RikhtamConnectionTest extends HttpTestCase
         $this->connect();
         $payment = $this->openCardPayment();
         $rial = (int) round((float) $payment->amount * 10);
-        $this->rikhtam->pending = [['uid' => 'dep-30', 'amount' => (int) $payment->amount, 'time' => time(), 'account' => '1119']];
+        $this->rikhtam->pending = [['uid' => 'dep-30', 'amount' => (int) $payment->amount, 'time' => now()->getTimestamp(), 'account' => '1119']];
         $this->rikhtam->onAttach = function (string $uid, string $invoice) use ($rial): int {
             $this->rikhtamSends($this->rikhtam->deposit($rial, $uid, ['invoice' => $invoice, 'manual' => '1']));
 
@@ -234,8 +235,8 @@ final class RikhtamConnectionTest extends HttpTestCase
         $payment = $this->openCardPayment();
         $rial = (int) round((float) $payment->amount * 10);
         $this->rikhtam->pending = [
-            ['uid' => 'dep-31', 'amount' => (int) $payment->amount, 'time' => time(), 'account' => '1119'],
-            ['uid' => 'dep-32', 'amount' => (int) $payment->amount, 'time' => time(), 'account' => '1119'],
+            ['uid' => 'dep-31', 'amount' => (int) $payment->amount, 'time' => now()->getTimestamp(), 'account' => '1119'],
+            ['uid' => 'dep-32', 'amount' => (int) $payment->amount, 'time' => now()->getTimestamp(), 'account' => '1119'],
         ];
         // Rikhtam stopped waiting while the shop was still deciding the deposit: nothing is known yet.
         $this->rikhtam->onAttach = static function (string $uid) use ($rial): int {

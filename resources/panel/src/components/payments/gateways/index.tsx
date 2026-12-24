@@ -31,11 +31,7 @@ import { formatMinutes } from '@/lib/format'
  * so nothing is cast. A new driver in the API is a type error here until it has an entry.
  */
 
-/**
- * A method of a driver the panel knows, by its driver: a card's (`manual`), the wallet, CubePay's, Zarinpal's,
- * AtlasPay's, AbanGateway's, AqayePardakht's, Variza's, Bluepal's, Rialit's, Rikhtam's (crypto), NOWPayments', Zibal's,
- * NextPay's, BitPay.ir's, Vandar's, PayPing's.
- */
+/** A method of a driver the panel knows, by its driver: the wallet's, a card's (`manual`), or an online gateway's. */
 type Registered = Exclude<PaymentMethodRow, UnregisteredMethodRow>
 type DriverKey = Registered['driver']
 type MethodOf<Key extends DriverKey> = Extract<Registered, { driver: Key }>

@@ -46,7 +46,10 @@ final class LotterySettings implements DeclaresSettings
 
     public function __construct(private readonly Settings $settings)
     {
-        $kinds = [RewardKind::Wallet, RewardKind::Traffic, RewardKind::Days, RewardKind::Plan];
+        $kinds = [];
+        foreach ([RewardKind::Wallet, RewardKind::Traffic, RewardKind::Days, RewardKind::Plan] as $kind) {
+            $kinds[$kind->value] = $kind->label();
+        }
         $this->enabled = new Toggle('lottery_enabled', 'lottery.enabled', default: false);
         // Kept under the key it had while it held the hour alone (0.11.5 and before): an hour kept then reads on the dot.
         $this->time = new Clock('lottery_time', 'lottery.hour', '22:00', 'ساعت قرعه‌کشی', 'ساعت قرعه‌کشی را به شکل ۲۲:۳۰ بنویسید، از ۰۰:۰۰ تا ۲۳:۵۹.');
@@ -55,9 +58,9 @@ final class LotterySettings implements DeclaresSettings
             'lottery_prize',
             'lottery.prize',
             RewardKind::Wallet->value,
-            array_map(static fn(RewardKind $kind): string => $kind->value, $kinds),
+            array_keys($kinds),
             'نوع جایزه را از گزینه‌ها انتخاب کنید.',
-            new FieldSpec('نوع جایزه', options: array_combine(array_map(static fn(RewardKind $kind): string => $kind->value, $kinds), array_map(static fn(RewardKind $kind): string => $kind->label(), $kinds))),
+            new FieldSpec('نوع جایزه', options: $kinds),
         );
         $this->wallet = new Amount('lottery_wallet', 'lottery.wallet', '50000', 'مبلغ جایزه', (string) Reward::WALLET_MIN, self::WALLET_MAX, new FieldSpec('مبلغ جایزه', when: ['lottery_prize' => [RewardKind::Wallet->value]]));
         $this->traffic = new Number('lottery_traffic_gb', 'lottery.traffic_gb', default: 10, label: 'حجم جایزه', min: 1, max: 10_000, unit: 'گیگابایت', spec: new FieldSpec('حجم جایزه', when: ['lottery_prize' => [RewardKind::Traffic->value]]));

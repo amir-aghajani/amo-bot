@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Tutorials;
 
+use App\Core\Exceptions\ValidationException;
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -16,22 +18,35 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Api\BotApi;
+use App\Modules\Tutorials\Models\TutorialMedia;
 use App\Modules\Tutorials\Services\GuideMedia;
 use App\Support\Persian;
 
 /**
  * One media item of a guide (the panels' media card): its kind, its file — name, size, and where it is to be had: on the
- * host (the mini app and the website show it too), «🤖 فقط در ربات» (why, as far as its size tells), or «⚠️ فایل در
- * دسترس نیست» — or a link's address and button, its caption and its place; a new caption (sent as a message, its
- * formatting kept, or as HTML code; emptied), a link's address and button label (put back as it comes), a place up or
- * down among the guide's, and «🗑 حذف رسانه», asked first — its file goes with it.
+ * host (the mini app and the website show it too), «🤖 فقط در ربات» (why, as far as its size tells), «⚠️ فایل در
+ * دسترس نیست», or «⚠️ وضعیت فایل خوانده نشد» (its check failed this time) — or a link's address and button, its caption
+ * and its place; a new caption (sent as a message, its formatting kept, or as HTML code; emptied), a link's address and
+ * button label (put back as it comes), a place up or down among the guide's, and «🗑 حذف رسانه», asked first — its file
+ * goes with it. A file's «🔁 جایگزینی فایل» waits for a photo, a video, a GIF or a file sent as «➕ افزودن رسانه» takes
+ * one (GuideMedia::replaceFromTelegram(): an album's first alone, the rest deleted from the chat as they come, its
+ * caption not read; one kept in the bot alone said why), in the bot of the shop on screen alone: a new item in the old
+ * one's place, its caption and place kept, whose page opens — the old one's buttons then find it gone.
  *
- * Actions (the id first): `cap`, `caph`, `url`, `lbl` (ask), `capx`, `lblr`, `up` / `down` (its place from 1 as drawn:
- * moved only from there), `del` (asks), `gone`. The answers: `cap`, `caph`, `url`, `lbl`.
+ * Actions (the id first): `cap`, `caph`, `url`, `lbl`, `rp` (ask), `capx`, `lblr`, `up` / `down` (its place from 1 as
+ * drawn: moved only from there), `del` (asks), `gone`. The answers: `cap`, `caph`, `url`, `lbl`, `rp`, `rpa` (the new
+ * item's id, the album: its later files).
  */
 final class MediaScreen extends BaseScreen
 {
     public const ID = 'tum';
+
+    /** «🔁 جایگزینی فایل»'s button. */
+    public const REPLACE = '🔁 جایگزینی فایل';
+
+    public function __construct(
+        private readonly GuideMedia $media,
+    ) {}
 
     public function show(Admin $admin, array $args): View
     {
@@ -54,22 +69,18 @@ final class MediaScreen extends BaseScreen
         if ($found === null) {
             return $this->show($admin, [(string) $id]);
         }
-        [$media, $guide] = $found;
+        [$media, $guide, $platform] = $found;
         $guideId = (int) ($guide['id'] ?? 0);
         $link = ($media['kind'] ?? null) === 'link';
         switch ($action) {
             case 'cap':
             case 'caph':
                 $caption = is_string($media['caption'] ?? null) ? $media['caption'] : null;
-                $prompt = TutorialsFmt::htmlPrompt('توضیح رسانه', self::ID, $action, [$id], $action === 'caph', $caption, GuideMedia::CAPTION_MAX, Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), $link ? 'لینک در ربات فقط یک دکمه است و توضیحش آن‌جا دیده نمی‌شود؛ مینی‌اپ و وب‌سایت توضیح را کنار لینک نشان می‌دهند.' : 'زیر عکس، ویدیو یا فایل دیده می‌شود.');
-                if ($action === 'cap') {
-                    $prompt->choices(Button::to("🧾 ویرایش با کد \u{2068}HTML\u{2069}", self::ID, 'caph', $id));
-                }
-                if ($caption !== null) {
-                    $prompt->clearable(self::ID, 'capx', $id);
-                }
+                $intro = $link
+                    ? 'لینک در ربات فقط یک دکمه است و توضیحش آنجا دیده نمی‌شود؛ مینی‌اپ و وب‌سایت توضیح را کنار لینک نشان می‌دهند.'
+                    : 'توضیح زیر عکس، ویدیو یا فایل دیده می‌شود.';
 
-                return $admin->ask($prompt);
+                return $admin->ask(TutorialsFmt::htmlPrompt('توضیح رسانه', self::ID, $action, [$id], $action === 'caph', $caption, GuideMedia::CAPTION_MAX, Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), $intro, asCode: 'caph', empty: 'capx'));
             case 'capx':
                 $admin->api->put("/tutorials/media/{$id}", ['caption' => '']);
                 $admin->notice('✅ توضیح برداشته شد');
@@ -83,7 +94,7 @@ final class MediaScreen extends BaseScreen
             case 'lbl':
                 if ($link) {
                     return $admin->ask((new Prompt('نام دکمه لینک', self::ID, 'lbl', [$id], 'زیر متن آموزش، دکمه‌ای با این نام لینک را باز می‌کند.', Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id)))
-                        ->current((string) ($media['label'] ?? ''))->example('🎬 ویدیوی نصب')->limits('حداکثر ' . Persian::number(GuideMedia::LABEL_MAX) . ' کاراکتر')
+                        ->current((string) ($media['label'] ?? ''))->example('🎬 ویدیوی نصب')->limits(TutorialsFmt::most(GuideMedia::LABEL_MAX))
                         ->resettable(self::ID, 'lblr', $id));
                 }
                 break;
@@ -93,15 +104,32 @@ final class MediaScreen extends BaseScreen
                     $admin->notice('✅ نام دکمه: ' . GuideMedia::LINK_LABEL);
                 }
                 break;
+            case 'rp':
+                if ($link) {
+                    $admin->alert(GuideMedia::NO_FILE_IN_A_LINK);
+                    break;
+                }
+                if (!TutorialsFmt::here($admin)) {
+                    $admin->alert(TutorialsFmt::OWN_BOT);
+                    break;
+                }
+                $admin->here(TutorialsFmt::within($platform, $guide));
+
+                return $admin->ask((new Prompt('جایگزینی فایل', self::ID, 'rp', [$id], implode("\n", [
+                    'فایل تازه را بفرستید: یک عکس، ویدیو، GIF یا فایل. عکس و ویدیو را عادی بفرستید، نه «به صورت فایل».',
+                    'فایل تازه جای همین رسانه می‌نشیند و توضیح و جایگاهش همین می‌ماند؛ متنی که زیر فایل تازه بنویسید خوانده نمی‌شود و فایل فعلی پاک می‌شود. اگر چند فایل را با هم (آلبوم) بفرستید، فقط اولی جایگزین می‌شود.',
+                    TutorialsFmt::SIZE_HINT,
+                ]), Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), file: true))
+                    ->current(TutorialsFmt::mediaWords($media, 60), false));
             case 'up':
             case 'down':
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the row shown where it now is.
                 $all = Json::rows($guide, 'media');
-                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($all, $id, static fn(array $row): bool => true)) ? CatalogFmt::moved($all, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
+                $ids = self::stillAt($args, 1, CatalogFmt::placeOf($all, $id)) ? CatalogFmt::moved($all, $id, $action) : null;
                 if ($ids !== null) {
                     $admin->api->post("/tutorials/guides/{$guideId}/media/reorder", ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'del':
@@ -125,6 +153,20 @@ final class MediaScreen extends BaseScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         $id = self::id($args);
+        if ($action === 'rp') {
+            return $this->replace($admin, $id, $answer);
+        }
+        if ($action === 'rpa') {
+            $album = $args[1] ?? '';
+            if ($album !== '' && ($answer->message()['media_group_id'] ?? null) === $album) {
+                // A later file of the album whose first took the item's place: deleted once read, the window left.
+                $this->awaitAlbum($admin, $id, $album);
+
+                return View::stay();
+            }
+
+            return $this->show($admin, [(string) $id]);
+        }
         $body = match ($action) {
             'cap', 'caph' => ['caption' => TutorialsFmt::html($answer, $action === 'caph')],
             'url' => ['url' => $answer->text()],
@@ -144,6 +186,56 @@ final class MediaScreen extends BaseScreen
     }
 
     /**
+     * What was sent at «🔁 جایگزینی فایل»: the file kept by its Telegram file id (in this bot's shop alone) as a new item
+     * in item `$id`'s place, whose page opens; an album's first alone — said, the rest deleted as they come
+     * (awaitAlbum()). The item gone meanwhile: its page, which says so, not the question again.
+     *
+     * @throws ApiRefusal 422: no file, another shop's bot, or what the service refuses (a link, a script or a page)
+     */
+    private function replace(Admin $admin, int $id, Answer $answer): View
+    {
+        $message = $answer->message();
+        $file = TutorialsFmt::file($message) ?? throw ApiRefusal::typed('file', 'یک عکس، ویدیو، GIF یا فایل بفرستید؛ جای فایل این رسانه فقط یک فایل می‌نشیند.');
+        if (!TutorialsFmt::here($admin)) {
+            throw ApiRefusal::typed('file', TutorialsFmt::OWN_BOT);
+        }
+        $old = TutorialMedia::query()->find($id);
+        if ($old === null) {
+            return $this->show($admin, [(string) $id]);
+        }
+        try {
+            TutorialsFmt::keepGoingFor($file['size']);
+            $new = $this->media->replaceFromTelegram($old, $file['kind'], $file['id'], $file['name'], $file['mime'], $file['size'], $botOnly);
+        } catch (ValidationException $refused) {
+            if (isset($refused->errors()['status'])) {
+                return $this->show($admin, [(string) $id]);
+            }
+
+            throw TutorialsFmt::refusal($refused);
+        }
+        $admin->notice('✅ فایل جایگزین شد' . ($botOnly === null ? '' : '؛ ' . $botOnly->reason() . '، پس فقط در ربات فرستاده می‌شود'));
+        $album = $message['media_group_id'] ?? null;
+        if (is_string($album) && $album !== '') {
+            $admin->notice('از آلبوم فقط فایل اول جایگزین شد؛ بقیه را با «➕ افزودن رسانه» در صفحه آموزش بگذارید.');
+            $this->awaitAlbum($admin, $new->id, $album);
+        }
+
+        return $this->show($admin, [(string) $new->id]);
+    }
+
+    /**
+     * The rest of album `$album`, whose file took item `$id`'s place: each its own update — some maybe sent before the
+     * first was done —, taken by a question left waiting unseen (`rpa`) and deleted once read, so none reaches the
+     * menu's «متوجه نشدم» or draws a window over the item's page. A tap, a command, a menu button or any other message
+     * ends it.
+     */
+    private function awaitAlbum(Admin $admin, int $id, string $album): void
+    {
+        // Asked for its waiting alone: the item's page stays the window, its words are never drawn.
+        $admin->ask(new Prompt('بقیه آلبوم', self::ID, 'rpa', [$id, $album], cancel: Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id), file: true));
+    }
+
+    /**
      * @param array<string, mixed> $media
      * @param array<string, mixed> $guide
      * @param array<string, mixed> $platform
@@ -152,27 +244,29 @@ final class MediaScreen extends BaseScreen
     {
         $id = (int) ($media['id'] ?? 0);
         $all = Json::rows($guide, 'media');
-        $at = array_search($id, array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $all), true);
+        $at = CatalogFmt::placeOf($all, $id);
+        $place = $at === null ? null : CatalogFmt::place($at, count($all));
         $link = ($media['kind'] ?? null) === 'link';
         $caption = is_string($media['caption'] ?? null) ? $media['caption'] : '';
         $availability = TutorialsFmt::availability($media);
 
-        $view = View::make(TutorialsFmt::kind($media) . ($at === false ? '' : ' ' . Persian::number($at + 1)), ...TutorialsFmt::under(Fmt::bare((string) ($platform['name'] ?? '')), (string) ($guide['title'] ?? '')))
+        $view = View::make(TutorialsFmt::kind($media) . ($at === null ? '' : ' ' . Persian::number($at)), ...TutorialsFmt::within($platform, $guide))
             ->card($link ? [
                 'آدرس' => Fmt::code((string) ($media['url'] ?? '')),
                 'نام دکمه' => Fmt::e((string) ($media['label'] ?? '')),
-                'جایگاه' => $at === false ? null : CatalogFmt::place($at + 1, count($all)),
+                'جایگاه' => $place,
             ] : [
                 'فایل' => Fmt::e((string) ($media['file_name'] ?? '')),
                 'حجم' => is_int($media['size'] ?? null) ? Fmt::bytes($media['size']) : null,
                 'کجا دیده می‌شود' => Fmt::e($availability ?? '✅ ربات، مینی‌اپ و وب‌سایت'),
-                'جایگاه' => $at === false ? null : CatalogFmt::place($at + 1, count($all)),
+                'جایگاه' => $place,
             ]);
         if ($availability !== null) {
             $view->note(match (true) {
-                !Json::on($media, 'in_telegram') => 'این فایل نه روی سرور هست و نه در ربات (مثلا بعد از بازگردانی پشتیبان یا عوض شدن ربات)؛ به مشتری فرستاده نمی‌شود. حذفش کنید و دوباره بگذارید.',
-                is_int($media['size'] ?? null) && $media['size'] > BotApi::MAX_DOWNLOAD => 'تلگرام این فایل را به ربات نداد، چون بیش از ۲۰ مگابایت است؛ ربات آن را می‌فرستد ولی مینی‌اپ و وب‌سایت نشانش نمی‌دهند. برای همه جا، فایل را در پنل بارگذاری کنید یا ویدیو را به صورت لینک بگذارید.',
-                default => 'کپی این فایل روی سرور نیست (فضای فایل‌های فروشگاه یا سرور پر بود، محتوای فایل با نوعش جور نبود، دانلود از تلگرام انجام نشد، یا بعد از بازگردانی پشتیبان)؛ ربات آن را می‌فرستد ولی مینی‌اپ و وب‌سایت نشانش نمی‌دهند. برای همه جا، فایل را در پنل بارگذاری کنید.',
+                Json::on($media, 'check_failed') => Fmt::e(TutorialsFmt::UNCHECKED_WHY),
+                !Json::on($media, 'in_telegram') => 'این فایل نه روی سرور هست و نه در ربات (مثلا بعد از بازگردانی پشتیبان یا عوض شدن ربات)؛ به مشتری فرستاده نمی‌شود. فایل را با «' . self::REPLACE . '» دوباره بگذارید.',
+                is_int($media['size'] ?? null) && $media['size'] > BotApi::MAX_DOWNLOAD => 'تلگرام این فایل را به ربات نداد، چون بیش از ۲۰ مگابایت است؛ ربات آن را می‌فرستد ولی مینی‌اپ و وب‌سایت نشانش نمی‌دهند. اگر می‌خواهید همه جا دیده شود، فایل را در پنل بارگذاری کنید یا ویدیو را به صورت لینک بگذارید.',
+                default => 'کپی این فایل روی سرور نیست (فضای فایل‌های فروشگاه یا سرور پر بود، محتوای فایل با نوعش جور نبود، دانلود از تلگرام انجام نشد، یا بعد از بازگردانی پشتیبان)؛ ربات آن را می‌فرستد ولی مینی‌اپ و وب‌سایت نشانش نمی‌دهند. اگر می‌خواهید همه جا دیده شود، فایل را در پنل بارگذاری کنید.',
             });
         }
         if (Json::on($media, 'as_file')) {
@@ -180,14 +274,11 @@ final class MediaScreen extends BaseScreen
         }
         // The caption is Telegram HTML the panel checked: shown as customers read it.
         $view->section('💬 توضیح')->line($caption === '' ? '<i>ندارد.</i>' : $caption);
-        $view->row(Button::to(Words::edit('توضیح'), self::ID, 'cap', $id)->primary());
+        $view->row(Button::to(Words::edit('توضیح'), self::ID, 'cap', $id)->primary(), $link ? null : Button::to(self::REPLACE, self::ID, 'rp', $id));
         if ($link) {
             $view->row(Button::to(Words::edit('آدرس لینک'), self::ID, 'url', $id), Button::to(Words::edit('نام دکمه'), self::ID, 'lbl', $id));
         }
-        $view->row(
-            $at !== false && $at > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $at + 1) : null,
-            $at !== false && $at < count($all) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $at + 1) : null,
-        )
+        $view->row(...self::movers($at, count($all), self::ID, $id))
             ->row(Button::to(Words::DELETE . ' رسانه', self::ID, 'del', $id)->danger());
 
         return $view->back(GuideScreen::ID, Nav::SHOW, (int) ($guide['id'] ?? 0));

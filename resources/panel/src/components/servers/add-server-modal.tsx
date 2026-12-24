@@ -53,7 +53,7 @@ export function AddServerModal({ open, onClose, onCreated }: AddServerModalProps
         title: (driver) => `افزودن سرور ${driver.label}`,
         description: (driver) =>
           driver.fields.some(isRecipeField)
-            ? 'آدرس و اطلاعات ورود به پنل را وارد کنید و API آن را در دستورها شرح دهید؛ «آزمایش کامل» دستورها را روی خود پنل آزمایش می‌کند و تا موفق نشود، سرور قابل فروش نیست.'
+            ? 'آدرس و اطلاعات ورود به پنل را وارد کنید و API آن را در دستورها شرح دهید؛ «آزمایش کامل» دستورها را روی خود پنل آزمایش می‌کند و تا موفق نشود، سرور قابل فروش نیست، مگر «بدون آزمایش کامل بفروش» را بزنید.'
             : 'اطلاعات اتصال به پنل را وارد کنید. قبل از ذخیره می‌توانید اتصال را تست کنید.',
         size: 'lg',
         render: (driver) => <ServerForm driver={driver} onSaved={onCreated} onCancel={onClose} />,

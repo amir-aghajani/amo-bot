@@ -4,20 +4,34 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Exceptions\DomainRuleException;
+use App\Core\Exceptions\KeyReusedException;
+use App\Core\Exceptions\RequestUnderWayException;
+use App\Core\Exceptions\RequestUnsureException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
+use App\Modules\Accounts\Models\AccountMerge;
 use App\Modules\Agency\Exceptions\TrafficShortException;
 use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Auth\StaffGrant;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Services\ServerSelector;
+use App\Modules\Metering\Enums\MeterState;
+use App\Modules\Metering\MeteredGates;
+use App\Modules\Metering\Services\MeteringSettings;
+use App\Modules\Metering\Services\UsageRollup;
 use App\Modules\Notifications\Services\CustomerNotifier;
+use App\Modules\Orders\Exceptions\ServiceChangedHandsException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\PanelFailedException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Models\Server;
@@ -27,11 +41,13 @@ use App\Modules\Subscriptions\DTO\Gift;
 use App\Modules\Subscriptions\DTO\RefundQuote;
 use App\Modules\Subscriptions\Enums\SubscriptionAction;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
+use App\Modules\Subscriptions\Exceptions\ChangeUnsureException;
 use App\Modules\Subscriptions\Exceptions\MoveException;
 use App\Modules\Subscriptions\Exceptions\ServiceBusyException;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Reports\ShopReports;
+use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -57,6 +73,12 @@ use Psr\Log\LoggerInterface;
  *
  * On a server that sells fixed packages (Capabilities::$packages) a service takes no traffic, days only where its panel
  * adds them (Capabilities::$addDays), and no move to or from it.
+ *
+ * A service the wallet pays as it is used («پرداخت به ازای مصرف», MeteredGates) takes no days nor traffic, goes to no
+ * other customer, gives nothing back with its delete and never leaves its client on its panel — and is the one service
+ * its own customer deletes (deleteOwn()). Whoever deletes one, what it used last is read and charged first
+ * (ProvisioningService::delete()), and once it was its customer's last, their charges are gathered into their usage order
+ * at once (UsageRollup::closeFor()).
  */
 final class SubscriptionActions
 {
@@ -71,18 +93,20 @@ final class SubscriptionActions
     public const PANEL_WORK_WINDOW = 60;
 
     /** The refusal past PANEL_WORK; TooManyAttemptsException::wait() adds the wait. */
-    public const TOO_MUCH_PANEL_WORK = 'درخواست زیادی به پنل سرورها فرستاده‌اید';
+    public const TOO_MUCH_PANEL_WORK = 'درخواست‌های زیادی به پنل سرورها فرستاده‌اید';
 
     /** Why a service is not deleted while an order of it is not finished with (%d: that order's number). */
     public const OPEN_ORDER = 'سفارش #%d این سرویس هنوز تمام نشده است (در انتظار پرداخت، در حال تحویل یا تحویل ناموفق)؛ اول آن را تحویل، لغو یا بازپرداخت کنید، بعد سرویس را حذف کنید.';
 
     /**
      * Refusals of money given back with a delete (`refund_amount`), the paid amount for each %s — and for QUOTE_STALE and
-     * QUOTE_CHANGED, what was paid now and the amount worked out now —; and of one sent without the fingerprint of the
-     * quote the amount was chosen from (`refund_fingerprint`).
+     * QUOTE_CHANGED, what was paid now and the amount worked out now —; of one sent without the fingerprint of the quote
+     * the amount was chosen from (`refund_fingerprint`); and of a delete that gives nothing back, asked while other orders
+     * counted (DELETE_STALE: a renewal paid since would go with nothing given back; the same two amounts).
      */
+    public const DELETE_STALE = 'بعد از این سوال، سفارش‌ها یا وضعیت سرویس عوض شده است؛ برای همین سرویس حذف نشد. پرداختی دوره فعلی الان %s و مبلغ محاسبه‌شده برای بازگشت وجه %s است؛ دوباره بررسی کنید.';
     public const REFUND_NOT_WHOLE = 'مبلغ بازگشت به کیف پول را به تومان و عدد صحیح بنویسید.';
-    public const NOTHING_PAID = 'برای دوره فعلی این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است (سرویس‌هایی که با لینک اضافه شده یا از ربات دیگر منتقل شده‌اند، هدیه یا خرید صاحب قبلی)؛ چیزی به کیف پول برنمی‌گردد.';
+    public const NOTHING_PAID = 'برای دوره فعلی این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است (مثلا سرویس با لینک اضافه شده، از ربات دیگری آمده، هدیه بوده یا صاحب قبلی‌اش آن را خریده است)؛ چیزی به کیف پول برنمی‌گردد.';
     public const ENDED = 'این سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)؛ برای سرویس تمام‌شده چیزی به کیف پول برنمی‌گردد.';
     public const ABOVE_PAID = 'مبلغ بازگشت به کیف پول از پرداختی دوره فعلی این سرویس (%s) بیشتر است.';
     public const QUOTE_STALE = 'محاسبه بازگشت وجه این سرویس از وقتی مبلغ را دیدید تغییر کرده است: پرداختی دوره فعلی الان %s و مبلغ محاسبه‌شده %s است. مبلغ را دوباره بررسی کنید.';
@@ -100,6 +124,25 @@ final class SubscriptionActions
     public const PACKAGE_DAYS = 'این سرور پکیجی است؛ زمان به سرویس‌هایش اضافه نمی‌شود.';
     public const PACKAGE_EXTEND = 'این سرور پکیجی است؛ زمان و حجم به سرویس‌هایش اضافه نمی‌شود.';
 
+    /** After a panel's failure, when the switch or the delete it was asked for may have been made: either is safe to ask again. */
+    public const MAYBE_DONE = 'معلوم نیست این کار روی پنل انجام شده باشد؛ چند دقیقه دیگر دوباره امتحان کنید تا وضعیتش مشخص شود.';
+
+    /** What an extension's Idempotency-Key came to once it was given (extend()): no more to say, the service shows it. */
+    private const EXTENDED = 'extended';
+
+    /** Days for a service that never ends. */
+    private const NO_END = 'این سرویس تاریخ پایان ندارد؛ نمی‌شود به آن روز اضافه کرد.';
+
+    /**
+     * Services a customer deletes themselves (deleteOwn()) per CUSTOMER_DELETE_WINDOW seconds: each asks its panel, and a
+     * new one may be bought for nothing but its creation fee.
+     */
+    public const CUSTOMER_DELETES = 10;
+    public const CUSTOMER_DELETE_WINDOW = 3600;
+
+    /** The refusal past CUSTOMER_DELETES; TooManyAttemptsException::wait() adds the wait. */
+    private const TOO_MANY_DELETES = 'سرویس‌های زیادی را حذف کرده‌اید';
+
     /** The column withOpenOrder() reads a service with: the number of its open order, or null. */
     private const OPEN_ORDER_COLUMN = 'open_order_id';
 
@@ -112,6 +155,9 @@ final class SubscriptionActions
         private readonly RefundQuotes $quotes,
         private readonly RateLimiter $limiter,
         private readonly ProviderRegistry $providers,
+        private readonly MeteringSettings $metering,
+        private readonly UsageRollup $rollup,
+        private readonly KeyedRequests $requests,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
@@ -140,25 +186,37 @@ final class SubscriptionActions
      * `traffic_gb` when short) and given back if the extension fails (TrafficPool::extending()); days cost nothing. The
      * customer is notified, with the note, unless `notify` is off.
      *
+     * Under the request's Idempotency-Key `$key`, when it sent one, the same extension asked again finds it given: nothing
+     * added, drawn or said again (KeyedRequests::once()). One whose panel gave no answer may have been given
+     * (mayHaveGiven()), and is refused under its key rather than added on top.
+     *
      * @param array<string, mixed> $input {days, traffic_gb, note?, notify?}
      * @throws ActorRefusedException 403 a shop admin's own service
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
+     * @throws RequestUnderWayException|RequestUnsureException 409: the first try is still at work, or may have been given
      * @throws ValidationException|PanelFailedException|ServiceBusyException|TooManyAttemptsException
      */
-    public function extend(Subscription $subscription, Actor $actor, array $input): void
+    public function extend(Subscription $subscription, Actor $actor, array $input, ?string $key = null): void
     {
         self::notTheirOwn($subscription, $actor);
+        $gift = Gift::fromInput($input, 'note');
+        $request = KeyedRequest::of($key, $subscription->shop()->id, 'extend', ['service' => $subscription->id, 'days' => $gift->days, 'bytes' => $gift->bytes, 'note' => $gift->note, 'notify' => $gift->notify]);
+        // Asked before the service's state: what the key gave it may be why it would take no more.
+        if ($this->requests->answered($request) !== null) {
+            return;
+        }
         $this->allow($subscription, SubscriptionAction::Extend);
         // An agent's shop whose selling is suspended gives nothing from its pool by hand either — but the owner may.
         if (!$actor->isOwner() && !$subscription->shop()->sells()) {
             throw ValidationException::on('status', SellingSuspendedException::STAFF);
         }
-        $gift = Gift::fromInput($input, 'note');
         $this->fits($subscription, $gift);
         $this->panelWork($subscription, $actor);
 
         $give = fn() => $this->onPanel($subscription, $actor, function () use ($subscription, $gift): void {
-            // The grant adds to what the panel says right now, so the service must still take it after the read.
-            $client = $this->provisioning->inspect($subscription);
+            // The grant adds to what the panel says right now, so the service must still take it after the read — a read
+            // that gets no answer has given nothing (mayHaveGiven()).
+            $client = ProviderException::readBefore(fn(): ?ClientInfo => $this->provisioning->inspect($subscription));
             $this->allow($subscription, SubscriptionAction::Extend);
             // grant() sends the client switched on: one switched off on the panel itself is left alone.
             if ($client?->enabled !== true) {
@@ -176,14 +234,21 @@ final class SubscriptionActions
                 throw $e;
             }
         });
-        if ($subscription->shop()->isMain() || $gift->bytes === 0) {
-            $give();
-        } else {
-            try {
-                $this->pool->extending($subscription, $actor, $gift->bytes, $give);
-            } catch (TrafficShortException $e) {
-                throw ValidationException::on('traffic_gb', $e->getMessage());
+        $earlier = $this->requests->once($request, function () use ($subscription, $actor, $gift, $give): string {
+            if ($subscription->shop()->isMain() || $gift->bytes === 0) {
+                $give();
+            } else {
+                try {
+                    $this->pool->extending($subscription, $actor, $gift->bytes, $give);
+                } catch (TrafficShortException $e) {
+                    throw ValidationException::on('traffic_gb', $e->getMessage());
+                }
             }
+
+            return self::EXTENDED;
+        }, self::mayHaveGiven(...));
+        if ($earlier !== null) {
+            return;
         }
 
         $this->logger->info('Subscription {id} ({name}) extended by {reviewer}: {days} days and {bytes} bytes', [
@@ -196,6 +261,22 @@ final class SubscriptionActions
         if ($gift->notify) {
             $this->notifier->serviceGranted($subscription, $gift->days, $gift->bytes, $gift->note);
         }
+    }
+
+    /**
+     * Whether an extension that failed so may have been given all the same: its panel may have taken the change though no
+     * answer came (ProviderException::mayHaveBeenDone()), or something of the shop's own failed after it. A refusal, or a
+     * service gone, gave nothing.
+     */
+    private static function mayHaveGiven(\Throwable $failure): bool
+    {
+        if ($failure instanceof PanelFailedException) {
+            $panel = $failure->getPrevious();
+
+            return $panel instanceof ProviderException && $panel->mayHaveBeenDone();
+        }
+
+        return !$failure instanceof DomainRuleException && !$failure instanceof ModelNotFoundException;
     }
 
     /**
@@ -222,12 +303,15 @@ final class SubscriptionActions
 
     /**
      * Move the service to another server with what is left of it (ProvisioningService::move()); the customer gets what the
-     * target hands over (its link, its configs). A refusal under `server_id` is about the target (no service can go there, so a batch stops); one under
-     * `status` is about this service alone (a batch moves on) — except LEAVE_REFUSED, which is about the previous server.
-     * Neither server may sell fixed packages: a package is the panel's to make, never carried over.
+     * target hands over (its link, its configs). A refusal under `server_id` is about the target (no service can go
+     * there, so a batch stops); one under `status` is about this service alone (a batch moves on) — except LEAVE_REFUSED,
+     * which is about the previous server. Neither server may sell fixed packages: a package is the panel's to make, never
+     * carried over. The service's own server is a target only after a move cut short that cannot be finished: its client is
+     * made anew there (`$leavePrevious`), whoever keeps that server from the shop.
      *
      * @param bool $leavePrevious do not contact the previous server (out of reach): its client stays there, written down
-     *                            to be removed once that panel answers (ProvisioningService::move())
+     *                            to be removed once that panel answers (ProvisioningService::move()) — the server a move
+     *                            cut short was to counts as it (waitsForSilentServer())
      * @throws ActorRefusedException 403 a shop admin's own service (a client left behind would be a second one)
      * @throws ValidationException|NoServerAvailableException|MoveException|ServiceBusyException|TooManyAttemptsException
      */
@@ -235,7 +319,7 @@ final class SubscriptionActions
     {
         self::notTheirOwn($subscription, $actor);
         $this->allow($subscription, SubscriptionAction::Move);
-        if ($leavePrevious) {
+        if ($leavePrevious && !ProvisioningService::waitsForSilentServer($subscription)) {
             $this->mayLeave($subscription, $actor);
         }
         $target = Server::query()->find($serverId ?? 0) ?? throw ValidationException::on('server_id', 'سرور مقصد را انتخاب کنید.');
@@ -243,13 +327,13 @@ final class SubscriptionActions
             throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, self::PACKAGE_MOVE_TO));
         }
         // A server the owner keeps from the service's shop takes none of its staff's moves; the owner's own may go there.
-        if (!$actor->isOwner() && $subscription->shop()->hidesServer($target->id)) {
+        if (!$actor->isOwner() && $target->id !== $subscription->server_id && $subscription->shop()->hidesServer($target->id)) {
             throw ValidationException::on('server_id', sprintf('«%s»: %s', $target->name, ServerSelector::HIDDEN_SERVER));
         }
 
         $this->panelWork($subscription, $actor);
         try {
-            $this->provisioning->move($subscription, $target, $leavePrevious);
+            $this->provisioning->move($subscription, $target, $leavePrevious, tells: true);
         } catch (MoveException $e) {
             throw $e->worded(static fn(ProviderException $panel): string => self::panelWords($actor, $panel));
         }
@@ -266,16 +350,19 @@ final class SubscriptionActions
      * asked of an actor who holds `refunds`, with the fingerprint of the quote the amount was chosen from, refused
      * (refusal()) before the panel is asked and again under the row lock with the orders locked; the credit and what goes
      * with it (RefundQuotes::give()) are written in the transaction that removes the row, never for a service kept, and
-     * logged with the amount and who gave it. In full: docs/Internals-Commerce.md, «Payments».
+     * logged with the amount and who gave it. In full: docs/Internals-Commerce.md, «Payments». A delete that gives nothing
+     * back is held to the fingerprint alike when one is sent: what its question said of the service's orders still holds.
      *
      * @param bool $leavePanel do not contact the panel (out of reach): the row goes and the client stays on the panel
      *                         for the admin to remove
      * @param Order|null $refunded the purchase whose refund takes the service back (RefundedDeliveries)
      * @param numeric-string|null $giveBack what to give back to the customer's wallet; null or 0 for nothing
-     * @param string|null $fingerprint the fingerprint of the quote the amount was chosen from (`refund_fingerprint`,
+     * @param string|null $fingerprint the fingerprint of the quote the question showed (`refund_fingerprint`,
      *                                 RefundQuotes::FINGERPRINT); asked with any `$giveBack` above 0
      * @throws ActorRefusedException 403 a shop admin's own service; money given back without `refunds`
-     * @throws ValidationException 422 on `status` (OPEN_ORDER), on `leave_panel`, on `refund_amount`, on `refund_fingerprint`
+     * @throws ValidationException 422 on `status` (OPEN_ORDER, mayLeave()), on `leave_panel` (a metered service's:
+     *                             MeteredGates::LEAVE_ON_PANEL), on `refund_amount` (refusal(); a metered service's:
+     *                             MeteredGates::PRORATED_REFUND), on `refund_fingerprint`
      * @throws PanelFailedException|ServiceBusyException|TooManyAttemptsException
      * @throws ModelNotFoundException when the service is gone meanwhile
      */
@@ -289,20 +376,30 @@ final class SubscriptionActions
         if ($giveBack !== null && !$actor->holds(StaffGrant::Refunds)) {
             throw ActorRefusedException::refundsNotGranted();
         }
+        if ($giveBack !== null && $subscription->isMetered()) {
+            throw ValidationException::on('refund_amount', MeteredGates::PRORATED_REFUND);
+        }
         // A quote's fingerprint as RefundQuotes makes it — a button's data that is anything else is no quote's.
-        if ($giveBack !== null && preg_match(RefundQuotes::FINGERPRINT, $fingerprint ?? '') !== 1) {
+        if (($giveBack !== null || ($fingerprint ?? '') !== '') && preg_match(RefundQuotes::FINGERPRINT, $fingerprint ?? '') !== 1) {
             throw ValidationException::on('refund_fingerprint', self::QUOTE_UNSEEN);
         }
-        self::unlessOpen($this->db->transaction(static function () use ($subscription): ?int {
-            $subscription->newModelQuery()->whereKey($subscription->id)->lockForUpdate()->value('id');
+        // Its client gone from the panel already leaves nothing there to read.
+        if ($leavePanel && $subscription->isMetered() && $subscription->status !== SubscriptionStatus::Deleted) {
+            throw ValidationException::on('leave_panel', MeteredGates::LEAVE_ON_PANEL);
+        }
+        $seen = (string) $fingerprint;
+        [$open, $refusal] = $this->db->transaction(function () use ($subscription, $giveBack, $seen): array {
+            // Its customer's of now: the quote counts their own orders, which a merge of their account moves.
+            $subscription->belongsNow();
 
-            return self::orderHolding($subscription, Order::OPEN);
-        }));
-        if ($giveBack !== null) {
-            $refusal = self::refusal($giveBack, (string) $fingerprint, $this->quotes->quote($subscription));
-            if ($refusal !== null) {
-                throw $refusal;
-            }
+            return [
+                self::orderHolding($subscription, Order::OPEN),
+                $seen === '' ? null : self::refusal($giveBack, $seen, $this->quotes->quote($subscription)),
+            ];
+        });
+        self::unlessOpen($open);
+        if ($refusal !== null) {
+            throw $refusal;
         }
         if ($leavePanel) {
             $this->mayLeave($subscription, $actor);
@@ -312,16 +409,16 @@ final class SubscriptionActions
         // A client the panel had lost already is left nowhere.
         $leftOnPanel = $leavePanel && $subscription->status !== SubscriptionStatus::Deleted;
         [$quote, $refused, $given] = [null, null, null];
-        $kept = function (Subscription $held) use ($giveBack, $fingerprint, &$quote, &$refused): bool {
+        $kept = function (Subscription $held) use ($giveBack, $seen, &$quote, &$refused): bool {
             if (self::orderHolding($held, Order::OPEN) !== null) {
                 return true;
             }
-            if ($giveBack === null) {
+            if ($seen === '') {
                 return false;
             }
             // Worked out again under the lock, its orders still the service's: what is counted may have changed.
             $quote = $this->quotes->held($held);
-            $refused = self::refusal($giveBack, (string) $fingerprint, $quote, removing: true);
+            $refused = self::refusal($giveBack, $seen, $quote, removing: true);
 
             return $refused !== null;
         };
@@ -353,16 +450,110 @@ final class SubscriptionActions
         if (($running && $refunded === null) || $given !== null) {
             $this->notifier->serviceDeleted($subscription, $note, $given);
         }
+        if ($subscription->isMetered()) {
+            $this->rollup->closeFor($subscription->user);
+        }
+    }
+
+    /**
+     * «🗑 حذف سرویس»: the customer deletes a service of their own — only one the wallet pays as it is used; any other is
+     * support's to delete —, from the bot, the website or the mini app: its client off its panel and its row gone. A panel
+     * that does not answer the read of its last usage keeps it, metered still. Refused while an order of it is not finished
+     * with — asked under the row's lock before its panel is, and again as the row is removed —, and as gone for one no
+     * longer theirs. The report group hears it; the customer is answered where they did it, nothing sent. Counted per
+     * customer once past the refusals it can see first: CUSTOMER_DELETES per CUSTOMER_DELETE_WINDOW — one refused at its
+     * panel (out of reach, busy, an order opened meanwhile) is given back, so only a delete made, or one whose panel took
+     * it, counts.
+     *
+     * @throws ValidationException 422 on `status`: not metered (MeteredGates::NOT_DELETABLE), an order of it open
+     *                             (MeteredGates::DELETE_OPEN_ORDER), or its panel in its backoff or not answering the
+     *                             read of its last usage (MeteredGates::PANEL_DOWN_CUSTOMER)
+     * @throws PanelFailedException 502 its panel failed the delete itself (MeteredGates::PANEL_DOWN_CUSTOMER), or gave no
+     *                              answer and may have made it (MeteredGates::DELETE_UNSURE_CUSTOMER)
+     * @throws ServiceBusyException 409 another change of it under way
+     * @throws TooManyAttemptsException 429
+     * @throws ModelNotFoundException 404: gone, or no longer theirs
+     */
+    public function deleteOwn(Subscription $subscription, User $customer): void
+    {
+        if ((int) $subscription->user_id !== $customer->id) {
+            throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
+        }
+        if (!$subscription->isMetered()) {
+            throw ValidationException::on('status', MeteredGates::NOT_DELETABLE);
+        }
+        // Its panel left alone after a failure: what it used last could not be read (ProvisioningService::delete()).
+        if ($subscription->status !== SubscriptionStatus::Deleted && $subscription->server->isBackingOff()) {
+            throw ValidationException::on('status', MeteredGates::PANEL_DOWN_CUSTOMER);
+        }
+        // Theirs still, and no order of it open, before its panel is asked.
+        [$owner, $open] = $this->db->transaction(static fn(): array => [
+            $subscription->newModelQuery()->whereKey($subscription->id)->lockForUpdate()->value('user_id'),
+            self::orderHolding($subscription, Order::OPEN),
+        ]);
+        if ($owner === null || (int) $owner !== $customer->id) {
+            throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
+        }
+        if ($open !== null) {
+            throw ValidationException::on('status', MeteredGates::DELETE_OPEN_ORDER);
+        }
+        $limit = 'subscriptions|delete|' . $customer->id;
+        $this->limiter->enforce([[$limit, self::CUSTOMER_DELETES, self::CUSTOMER_DELETE_WINDOW]], self::TOO_MANY_DELETES);
+
+        $actor = Actor::customer($customer);
+        [$handedOn, $ordered] = [false, false];
+        // Under the row's lock as it is removed: an order opened meanwhile, or the service no longer theirs, keeps it —
+        // which of the two is what its customer is told, whatever became of that order since. Their account merged into
+        // another meanwhile, it is theirs still.
+        $kept = static function (Subscription $held) use ($customer, &$handedOn, &$ordered): bool {
+            $handedOn = (int) $held->user_id !== $customer->id && AccountMerge::survivorOf($customer->id)?->id !== (int) $held->user_id;
+            $ordered = !$handedOn && self::orderHolding($held, Order::OPEN) !== null;
+
+            return $handedOn || $ordered;
+        };
+        $removed = fn(Subscription $gone) => $this->reports->serviceDeleted($gone, $actor, null, null, false);
+        try {
+            $deleted = $this->provisioning->delete($subscription, kept: $kept, removed: $removed);
+        } catch (ProviderException $e) {
+            $this->limiter->release($limit);
+            $this->logger->warning('Subscription {id} ({name}) was not deleted for its customer: its panel {server} failed: {message}', ['id' => $subscription->id, 'name' => $subscription->remote_name, 'server' => $subscription->server->name, 'message' => $e->getMessage()]);
+
+            throw new PanelFailedException($e instanceof ChangeUnsureException ? MeteredGates::DELETE_UNSURE_CUSTOMER : MeteredGates::PANEL_DOWN_CUSTOMER, $e);
+        } catch (ValidationException $e) {
+            $this->limiter->release($limit);
+            // Its panel did not answer the read of its last usage: in the customer's words.
+            throw ($e->errors()['status'] ?? null) === [MeteredGates::PANEL_DOWN] ? ValidationException::on('status', MeteredGates::PANEL_DOWN_CUSTOMER) : $e;
+        } catch (ServiceBusyException|ModelNotFoundException $e) {
+            $this->limiter->release($limit);
+
+            throw $e;
+        }
+        if (!$deleted) {
+            $this->limiter->release($limit);
+            if ($handedOn) {
+                throw (new ModelNotFoundException())->setModel(Subscription::class, [$subscription->id]);
+            }
+            if ($ordered) {
+                throw ValidationException::on('status', MeteredGates::DELETE_OPEN_ORDER);
+            }
+
+            // Its row went another way in the same moment, which gathers their charges: gone, as they asked.
+            return;
+        }
+        $this->logger->info('Subscription {id} ({name}) deleted by its customer, user {user}', ['id' => $subscription->id, 'name' => $subscription->remote_name, 'user' => $subscription->user_id]);
+        $this->rollup->closeFor($subscription->user);
     }
 
     /**
      * Why `$giveBack` may not go back by `$quote` — nothing paid, the service ended, the quote is not the one the admin saw
      * (`$fingerprint`: QUOTE_STALE, or QUOTE_CHANGED when found `$removing`, under the row lock), or more than was paid —,
-     * under `refund_amount`; null when it may.
+     * or why the service may not go with nothing given back (`$giveBack` null: DELETE_STALE), under `refund_amount`; null
+     * when it may.
      */
-    private static function refusal(string $giveBack, string $fingerprint, RefundQuote $quote, bool $removing = false): ?ValidationException
+    private static function refusal(?string $giveBack, string $fingerprint, RefundQuote $quote, bool $removing = false): ?ValidationException
     {
         $words = match (true) {
+            $giveBack === null => $quote->seenAs($fingerprint) ? null : sprintf(self::DELETE_STALE, Money::format($quote->paid), Money::format($quote->amount)),
             !$quote->hasPaid() => self::NOTHING_PAID,
             $quote->ended() => self::ENDED,
             !$quote->seenAs($fingerprint) => sprintf($removing ? self::QUOTE_CHANGED : self::QUOTE_STALE, Money::format($quote->paid), Money::format($quote->amount)),
@@ -391,6 +582,7 @@ final class SubscriptionActions
      * of it left on the service, or its panel no longer has the client.
      *
      * @throws PanelFailedException|ServiceBusyException|TooManyAttemptsException
+     * @throws ServiceChangedHandsException when it was handed to another customer meanwhile
      * @throws ModelNotFoundException when the service is gone meanwhile
      */
     public function takeBack(Order $order, Subscription $subscription, Actor $actor): bool
@@ -404,7 +596,8 @@ final class SubscriptionActions
      * What the modal may do with the service right now, by its state:
      * - sync: anything whose client the panel still had last time;
      * - extend: an active one (running, or waiting for its first connection) that can take days (it ends some day) or
-     *   traffic (it has a quota) — on a server selling fixed packages, days alone, where its panel adds them;
+     *   traffic (it has a quota) — on a server selling fixed packages, days alone, where its panel adds them —, and that
+     *   the wallet does not pay as it is used;
      * - disable: an active one;
      * - move: an active one, on a server selling no fixed packages;
      * - enable: one switched off here — an ended one needs a renewal, not a switch;
@@ -430,7 +623,7 @@ final class SubscriptionActions
     {
         return match ($action) {
             SubscriptionAction::Sync => $subscription->status !== SubscriptionStatus::Deleted,
-            SubscriptionAction::Extend => $subscription->isActive() && ($panel->packages
+            SubscriptionAction::Extend => $subscription->isActive() && !$subscription->isMetered() && ($panel->packages
                 ? $panel->addDays && $subscription->hasTerm()
                 : $subscription->hasTerm() || $subscription->traffic_limit_bytes > 0),
             SubscriptionAction::Disable => $subscription->isActive(),
@@ -486,7 +679,21 @@ final class SubscriptionActions
         if (!$this->onPanel($subscription, $actor, fn(): bool => $this->provisioning->setEnabled($subscription, $enabled))) {
             return;
         }
-        $enabled ? $this->notifier->serviceEnabled($subscription) : $this->notifier->serviceDisabled($subscription, $note);
+        if ($enabled) {
+            $this->notifier->serviceEnabled($subscription, wallet: $this->offForWallet($subscription));
+        } else {
+            $this->notifier->serviceDisabled($subscription, $note);
+        }
+    }
+
+    /**
+     * Whether the service, metered, is off for its customer's wallet, a top-up away, by its shop's rules: whose it is once
+     * its panel took the switch (Subscription::belongsNow()).
+     */
+    private function offForWallet(Subscription $subscription): bool
+    {
+        return $subscription->isMetered() && $subscription->belongsNow()
+            && CurrentBot::run($subscription->shop(), fn(): bool => $this->metering->stateOf($subscription, $subscription->user->spendable()) === MeterState::OffForBalance);
     }
 
     /**
@@ -505,13 +712,14 @@ final class SubscriptionActions
         throw ValidationException::on('status', match (true) {
             $subscription->status === SubscriptionStatus::Deleted => 'کلاینت این سرویس دیگر روی پنل نیست؛ فقط می‌شود حذفش کرد.',
             $subscription->status === SubscriptionStatus::Expired => 'این سرویس منقضی شده است و تمدید لازم دارد.',
+            $action === SubscriptionAction::Extend && $subscription->isMetered() => MeteredGates::EXTEND,
             $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Move => self::PACKAGE_MOVE_FROM,
             $subscription->isActive() && $panel->packages && $action === SubscriptionAction::Extend => $panel->addDays
-                ? 'این سرویس تاریخ پایان ندارد؛ روزی به آن اضافه نمی‌شود.'
+                ? self::NO_END
                 : self::PACKAGE_EXTEND,
             $subscription->isActive() => $action === SubscriptionAction::Enable
                 ? 'این سرویس فعال است.'
-                : 'این سرویس نه تاریخ پایان دارد نه سقف حجم؛ چیزی به آن اضافه نمی‌شود.',
+                : 'این سرویس نه تاریخ پایان دارد نه سقف حجم؛ نمی‌شود چیزی به آن اضافه کرد.',
             default => 'این سرویس غیرفعال شده است' . match ($action) {
                 SubscriptionAction::Move => '؛ فقط سرویس فعال به سرور دیگری منتقل می‌شود.',
                 SubscriptionAction::Extend => '؛ زمان و حجم فقط به سرویس فعال اضافه می‌شود.',
@@ -564,14 +772,14 @@ final class SubscriptionActions
         if ($gift->days > 0 && $panel->packages && !$panel->addDays) {
             $errors['days'][] = self::PACKAGE_DAYS;
         } elseif ($gift->days > 0 && !$subscription->hasTerm()) {
-            $errors['days'][] = 'این سرویس تاریخ پایان ندارد؛ روزی به آن اضافه نمی‌شود.';
+            $errors['days'][] = self::NO_END;
         } elseif ($gift->days > 0 && ServiceTerms::daysLeft($subscription) < $gift->days) {
             $errors['days'][] = TermTooLongException::message();
         }
         if ($gift->bytes > 0 && $panel->packages) {
             $errors['traffic_gb'][] = self::PACKAGE_TRAFFIC;
         } elseif ($gift->bytes > 0 && $subscription->traffic_limit_bytes === 0) {
-            $errors['traffic_gb'][] = 'حجم این سرویس نامحدود است؛ حجمی به آن اضافه نمی‌شود.';
+            $errors['traffic_gb'][] = 'حجم این سرویس نامحدود است؛ نمی‌شود به آن حجم اضافه کرد.';
         }
         ValidationException::ifAny($errors);
     }
@@ -608,7 +816,8 @@ final class SubscriptionActions
     }
 
     /**
-     * Run one operation's panel work; a panel that fails it is a 502 worded for the reader (panelWords()).
+     * Run one operation's panel work; a panel that fails it is a 502 worded for the reader (panelWords()) — with
+     * MAYBE_DONE after it for a switch or a delete nobody can say of whether the panel made it.
      *
      * @template T
      * @param \Closure(): T $work
@@ -620,6 +829,8 @@ final class SubscriptionActions
     {
         try {
             return $work();
+        } catch (ChangeUnsureException $e) {
+            throw new PanelFailedException("پنل «{$subscription->server->name}»: " . self::panelWords($actor, $e->why) . ' ' . self::MAYBE_DONE, $e);
         } catch (ProviderException $e) {
             throw new PanelFailedException("پنل «{$subscription->server->name}»: " . self::panelWords($actor, $e), $e);
         }

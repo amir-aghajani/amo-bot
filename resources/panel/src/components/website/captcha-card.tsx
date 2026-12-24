@@ -14,7 +14,7 @@ type Captcha = Website['captcha']
 const NONE = {
   value: 'none',
   label: 'خاموش',
-  hint: 'فرم‌های وب‌سایت تایید امنیتی نمی‌خواهند؛ ثبت‌نام، ورود با رمز عبور، بازیابی رمز و ثبت نظر فقط با محدودیت تعداد درخواست‌ها در برابر ربات‌ها نگه داشته می‌شوند.',
+  hint: 'فرم‌های وب‌سایت تایید امنیتی نمی‌خواهند؛ در ثبت‌نام، ورود با رمز عبور، بازیابی رمز و ثبت نظر، فقط محدودیت تعداد درخواست‌ها جلوی ربات‌ها را می‌گیرد.',
 }
 
 /** The card's draft: the captcha's driver — or `none` — and its form's fields as typed, under one key, as the server refuses them (`captcha.<field>`). */

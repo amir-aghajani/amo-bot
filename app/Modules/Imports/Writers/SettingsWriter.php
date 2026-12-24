@@ -6,16 +6,22 @@ namespace App\Modules\Imports\Writers;
 
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
+use App\Core\Forms\Fields\PricedRows;
 use App\Core\Forms\Form;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Catalog\Forms\CurrencyChoice;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedSettings;
+use App\Modules\Providers\Models\Server;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Settings\Exceptions\UnknownGroupException;
 use App\Modules\Settings\Models\Setting;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Settings\Services\Settings;
+use App\Modules\Subscriptions\Forms\UnitPrice;
 use App\Support\Input;
+use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -26,7 +32,9 @@ use Illuminate\Database\ConnectionInterface;
  * card while a long import runs, and written only where no row is yet, so a card saved meanwhile is never replaced. One
  * the form refuses is named with its words, the others of the group written all the same; one the group hides by a choice
  * of the shop's is not written either. Each is set once (Links::SETTING, by the shop's key), so a later import leaves the
- * owner's change of it alone.
+ * owner's change of it alone. A list's prices and its «ارز قیمت» (the extras', the builder's tiers) go together: while the
+ * shop keeps the list in another currency than the one they are written in, its prices are not written either — they
+ * would be read in that currency — and are named so (otherCurrency()).
  */
 final class SettingsWriter
 {
@@ -35,6 +43,9 @@ final class SettingsWriter
     private const NO_GROUP = 'این بخش از تنظیمات در این فروشگاه نیست.';
 
     private const HIDDEN = 'با انتخاب فعلی همین بخش در فروشگاه، این مورد پنهان است و منتقل نشد.';
+
+    /** A list's price written in one currency while the shop keeps the list in another: «… به تومان است و … دلار آمریکا …». */
+    private const OTHER_CURRENCY = 'این قیمت به %s است و «ارز قیمت» همین بخش در فروشگاه %s است؛ منتقل نشد تا با ارز دیگری خوانده نشود.';
 
     public function __construct(
         private readonly Settings $settings,
@@ -53,6 +64,7 @@ final class SettingsWriter
             $fields[$field->key] = $field;
         }
         $guarded = $record->guard !== null && $this->on($record->guard);
+        $apart = $this->otherCurrency($record, $fields);
 
         $bring = [];
         foreach ($record->keys() as $key) {
@@ -61,10 +73,12 @@ final class SettingsWriter
                 $run->linked(self::KIND);
             } elseif ($guarded || $this->kept($key)) {
                 $run->skipped(self::KIND, $source, ProblemReason::SetAlready);
+            } elseif ($apart !== null && isset($fields[$key]) && self::priced($fields[$key])) {
+                $run->skipped(self::KIND, $source, ProblemReason::Refused, $apart);
             } elseif (!isset($fields[$key])) {
                 $run->skipped(self::KIND, $source, ProblemReason::Refused, self::NO_GROUP);
             } elseif (array_key_exists($key, $record->servers)) {
-                $servers = self::servers($run, $record->servers[$key]);
+                $servers = array_map(static fn(Server $server): int => $server->id, $run->servers($record->servers[$key]));
                 if ($servers === []) {
                     $run->skipped(self::KIND, $source, ProblemReason::PanelSkipped);
                 } else {
@@ -108,7 +122,7 @@ final class SettingsWriter
                 $refused = $refused !== [] ? $refused : (self::tied($form, $fields, $bring, $kept, array_keys($errors)) ?: $bring);
                 foreach ($refused as $key => $value) {
                     $words = isset($errors[$fields[$key]->name]) ? implode(' ', $errors[$fields[$key]->name]) : Run::words($e);
-                    $run->skipped(self::KIND, $record->sources[$key] ?? $key, ProblemReason::Refused, (is_int($value) || is_string($value) ? Run::isolate((string) $value) . ': ' : '') . $words);
+                    $run->skipped(self::KIND, $record->sources[$key] ?? $key, ProblemReason::Refused, (is_int($value) || is_string($value) ? Text::isolated((string) $value) . ': ' : '') . $words);
                     unset($bring[$key]);
                 }
 
@@ -233,6 +247,40 @@ final class SettingsWriter
         return false;
     }
 
+    /**
+     * Why the record's prices of a list may not come: it brings the list's «ارز قیمت» (a CurrencyChoice of the group) and
+     * the shop keeps another — the owner's, or one an earlier save chose —, in the words naming both; null when they
+     * may (the same currency, or none kept).
+     *
+     * @param array<string, Field<mixed>> $fields The group's, by key
+     */
+    private function otherCurrency(ImportedSettings $record, array $fields): ?string
+    {
+        foreach ($fields as $key => $field) {
+            if (!$field instanceof CurrencyChoice || !array_key_exists($key, $record->values) || !$this->kept($key)) {
+                continue;
+            }
+            $kept = $this->settings->get($key);
+            if ($kept !== $record->values[$key]) {
+                $title = static fn(mixed $code): string => (is_string($code) ? Currency::tryFrom($code)?->title() : null) ?? Text::isolated(is_scalar($code) ? (string) $code : '?');
+
+                return sprintf(self::OTHER_CURRENCY, $title($record->values[$key]), $title($kept));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the field holds amounts read in its list's «ارز قیمت»: a price, or a list of prices.
+     *
+     * @param Field<mixed> $field
+     */
+    private static function priced(Field $field): bool
+    {
+        return $field instanceof UnitPrice || $field instanceof PricedRows;
+    }
+
     /** The group's form as the bot settings screen has it; null when the shop has no such group. */
     private function form(string $group): ?Form
     {
@@ -261,31 +309,16 @@ final class SettingsWriter
         return Input::isBoolean($value) && Input::truthy($value);
     }
 
-    /** Whether a switch is on as the table has it now, its row held till the writing ends. */
+    /**
+     * Whether a switch is on as the table has it now, its row held till the writing ends — found first, then locked by its
+     * id: a locking read that finds none would hold up other settings' rows.
+     */
     private function onNow(int $bot, string $key): bool
     {
-        $row = Setting::query()->where('bot_id', $bot)->where('key', $key)->lockForUpdate()->value('value');
+        $id = Setting::query()->where('bot_id', $bot)->where('key', $key)->value('id');
+        $row = $id === null ? null : Setting::query()->whereKey($id)->lockForUpdate()->value('value');
         $value = is_string($row) ? json_decode($row, true) : null;
 
         return Input::isBoolean($value) && Input::truthy($value);
-    }
-
-    /**
-     * The shop's servers the other bot's panels map to, each once; a panel that came to none is left out.
-     *
-     * @param list<string> $panels
-     * @return list<int>
-     */
-    private static function servers(Run $run, array $panels): array
-    {
-        $servers = [];
-        foreach ($panels as $panel) {
-            $server = $run->server($panel);
-            if ($server !== null) {
-                $servers[$server->id] = $server->id;
-            }
-        }
-
-        return array_values($servers);
     }
 }

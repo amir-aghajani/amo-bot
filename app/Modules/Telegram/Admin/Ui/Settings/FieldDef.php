@@ -235,7 +235,7 @@ final class FieldDef
     {
         return match ($this->type) {
             self::TOGGLE => Fmt::onOff((bool) $value),
-            self::CHOICE => Fmt::e($this->options[(string) (is_bool($value) ? (int) $value : $value)] ?? (string) ($value ?? Fmt::NONE)),
+            self::CHOICE => Fmt::e($this->options[(string) $value] ?? (string) ($value ?? Fmt::NONE)),
             self::MULTI => is_array($value) && $value !== [] ? Fmt::e(implode('، ', array_map(fn(mixed $v): string => $this->options[(string) $v] ?? (string) $v, $value))) : 'هیچ‌کدام',
             self::MONEY => $value === null || $value === '' ? Fmt::NONE : Fmt::money(is_scalar($value) ? (string) $value : '0'),
             self::NUMBER => $value === null || $value === '' ? Fmt::NONE : Fmt::number(is_numeric($value) ? $value : 0) . ($this->unit !== '' ? ' ' . Fmt::e($this->unit) : ''),

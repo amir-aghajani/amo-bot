@@ -6,31 +6,44 @@ namespace App\Modules\Telegram\Handlers;
 
 use App\Core\Exceptions\DomainRuleException;
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Bots\CurrentBot;
+use App\Modules\Catalog\Services\SellingCurrencies;
+use App\Modules\Metering\Enums\MeterState;
+use App\Modules\Metering\MeteredGates;
+use App\Modules\Metering\Services\Meter;
+use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\AutoRenewUnavailableException;
+use App\Modules\Subscriptions\Exceptions\ChangeUnsureException;
 use App\Modules\Subscriptions\Exceptions\ServiceNotReadException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\AutoRenewal;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\RenewalSettings;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
-use App\Modules\Telegram\Api\TelegramApiException;
+use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\EarlyRenewalGifts;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Notifications\ServiceCard;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
 use App\Modules\Telegram\Update\CallbackData;
-use App\Support\Money;
+use App\Modules\Users\Models\User;
 use App\Support\Persian;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -39,8 +52,14 @@ use Psr\Log\LoggerInterface;
  *                         of reach), with the username and password to copy while its server hands them over
  *   sub:{id}:refresh    → the same from the panel only: out of reach, a popup says so and the screen stays
  *   sub:{id}:link       → «لینک اشتراک»: the kept link (QR card or text) in place of the screen, no panel asked
- *   sub:{id}:configs    → «📄 کانفیگ‌ها», for a server delivering configs: the kept configs in place of the screen —
- *                         read from the panel once when none are kept (ServiceConfigs::refresh())
+ *   sub:{id}:configs    → «📄 کانفیگ‌ها», while the customer can open the service's configs (ServiceConfigs::offered():
+ *                         handed over by its server, or inside the link it hands): their list in place of the screen,
+ *                         a button each (ServiceConfigs::opened(): the ones inside the link read from the panel now)
+ *   sub:{id}:cfglist    → the same list as kept, no panel asked: the way back from what was drawn from it
+ *   sub:{id}:cfg:{i}:{h} → one config of the list (its place from 0, the first 8 hex of its sha1): its QR card with its
+ *                         link, or its link alone; a list changed since the button was drawn is redrawn, said in a popup
+ *   sub:{id}:cfgqr:{i}:{h} → «🖼️ کد QR» under a config whose words are too long for a caption: its QR card, in the chat
+ *   sub:{id}:cfglinks   → «📋 همه لینک‌ها» under a list too long for one message: every config as text in its place
  *   sub:{id}:qr         → «کد QR کانفیگ‌ها», under a configs message: a QR card of each config, in the chat
  *   sub:{id}:rotate     → «تغییر لینک» asks first; `rotate:yes` claims that confirmation once, so a second tap
  *                         cannot kill the link just delivered
@@ -48,8 +67,16 @@ use Psr\Log\LoggerInterface;
  *                         one, flips it); only the buttons are redrawn
  *   sub:{id}:renew      → the renewal's checkout, or the plans to pick for one without a plan (RenewalHandler)
  *   sub:{id}:report     → «ارسال گزارش اختلال»: a support ticket about the service (TicketHandler::report())
- * «🔁 انتقال سرویس», while the shop lets customers hand a service on, is ServiceTransferHandler's.
- * Showing the screen leaves whatever step the chat was at, so nothing typed next is taken as an old step's answer.
+ *   sub:{id}:delete     → «🗑️ حذف سرویس», for a service the wallet pays as it is used alone, asks first; `delete:yes`
+ *                         claims that confirmation once, and deletes it (SubscriptionActions::deleteOwn())
+ * A service the wallet pays as it is used («پرداخت به ازای مصرف», Subscription::isMetered()) has a screen of its own
+ * (usageDetails()): no renewal, extras, «تمدید خودکار» nor «انتقال سرویس» — a button of them drawn before is refused in
+ * MeteredGates' words (UsageRenewRefused, UsageAutoRenewRefused, UsageExtrasRefused; the transfer's own refusal says
+ * MeteredGates::TRANSFER) —, but «➕ افزایش موجودی» and «🗑️ حذف سرویس».
+ * «🔁 انتقال سرویس», while the shop lets customers hand a service on, is ServiceTransferHandler's; «📚 آموزش اتصال», while
+ * the shop's menu has «📚 آموزش» and a device customers see, is TutorialHandler's (its devices as a new message, the
+ * screen staying).
+ * Any of its screens leaves whatever step the chat was at, so nothing typed next is taken as an old step's answer.
  */
 final class SubscriptionHandler implements Handler
 {
@@ -58,11 +85,29 @@ final class SubscriptionHandler implements Handler
     /** «کد QR کانفیگ‌ها»'s action: `sub:{id}:qr` (ServiceCard draws the button under a configs message). */
     public const QR = 'qr';
 
+    /** One config of the list's action: `sub:{id}:cfg:{place}:{fingerprint}` (configCallback()). */
+    public const CONFIG = 'cfg';
+
+    /** «🖼️ کد QR»'s action under one config's words: `sub:{id}:cfgqr:{place}:{fingerprint}` (configCallback()). */
+    public const CONFIG_QR = 'cfgqr';
+
+    /** «📄 همه کانفیگ‌ها»'s action, back to the list as kept: `sub:{id}:cfglist`. */
+    public const CONFIG_LIST = 'cfglist';
+
+    /** «📋 همه لینک‌ها»'s action under the list: `sub:{id}:cfglinks`. */
+    public const CONFIG_LINKS = 'cfglinks';
+
     /** «📄 کانفیگ‌ها»'s action: `sub:{id}:configs`. */
     private const CONFIGS = 'configs';
 
     /** The conversation's state while «تغییر لینک» waits for its confirmation, the service's id after it. */
     private const ROTATING = 'sub.rotate.';
+
+    /** «🗑️ حذف سرویس»'s action: `sub:{id}:delete`, `sub:{id}:delete:yes` once confirmed. */
+    private const DELETE = 'delete';
+
+    /** The conversation's state while «حذف سرویس» waits for its confirmation, the service's id after it. */
+    private const DELETING = 'sub.delete.';
 
     /** What a «تمدید خودکار» button sets the switch to: `sub:{id}:autorenew:{on|off}`. */
     private const ON = 'on';
@@ -76,19 +121,36 @@ final class SubscriptionHandler implements Handler
         private readonly RenewalSettings $renewalSettings,
         private readonly ExtrasHandler $extras,
         private readonly ServiceTransferHandler $transfer,
+        private readonly TutorialHandler $tutorials,
         private readonly Pricing $pricing,
         private readonly ServiceCard $card,
+        private readonly OwedMessages $owed,
         private readonly ServiceConfigs $configs,
         private readonly CustomerServices $services,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
         private readonly LoggerInterface $logger,
+        private readonly PriceDisplay $prices,
+        private readonly CustomerRenewal $renewals,
+        private readonly SellingCurrencies $currencies,
+        private readonly SubscriptionActions $actions,
+        private readonly MeteringSettings $metering,
+        private readonly EarlyRenewalGifts $earlyGifts,
     ) {}
 
     /** The service's screen; `$action` one of its buttons (refresh, link, rotate…). */
     public static function serviceCallback(int $subscriptionId, string ...$action): string
     {
         return CallbackData::build(self::PREFIX, $subscriptionId, ...$action);
+    }
+
+    /**
+     * `$action` (CONFIG, CONFIG_QR) on the config at `$index` (from 0) of the service's list, with what tells it from
+     * another (fingerprint()): a list that changed since the button was drawn is told (configAt()).
+     */
+    public static function configCallback(int $subscriptionId, string $action, int $index, string $config): string
+    {
+        return self::serviceCallback($subscriptionId, $action, (string) $index, self::fingerprint($config));
     }
 
     /** The «تمدید خودکار» button that sets the service's switch `$on`. */
@@ -102,11 +164,14 @@ final class SubscriptionHandler implements Handler
         $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
         $action = $args[1] ?? 'show';
 
-        $subscription = CustomerServices::of($ctx->user)->find((int) ($args[0] ?? 0));
+        $subscription = $this->services->find($ctx, (int) ($args[0] ?? 0));
         if ($subscription === null) {
-            $this->notFound($ctx);
-
             return;
+        }
+        // Not for a confirmation, which claims the step that asked for it, nor for what opens no screen: the switch, and
+        // the QR cards under a message of configs.
+        if (!in_array($action, ['autorenew', self::QR], true) && ($args[2] ?? null) !== 'yes') {
+            $ctx->session->leave();
         }
 
         match (true) {
@@ -114,7 +179,11 @@ final class SubscriptionHandler implements Handler
             $action === 'rotate' && ($args[2] ?? null) === 'yes' => $this->rotate($ctx, $subscription),
             $action === 'rotate' => $this->confirmRotate($ctx, $subscription),
             $action === 'link' => $this->link($ctx, $subscription),
-            $action === self::CONFIGS => $this->configs($ctx, $subscription),
+            $action === self::CONFIGS => $this->configs($ctx, $subscription, fresh: true),
+            $action === self::CONFIG_LIST => $this->configs($ctx, $subscription, fresh: false),
+            $action === self::CONFIG => $this->config($ctx, $subscription, (int) ($args[2] ?? -1), $args[3] ?? ''),
+            $action === self::CONFIG_QR => $this->configQr($ctx, $subscription, (int) ($args[2] ?? -1), $args[3] ?? ''),
+            $action === self::CONFIG_LINKS => $this->configLinks($ctx, $subscription),
             $action === self::QR => $this->qrCards($ctx, $subscription),
             $action === 'autorenew' => $this->setAutoRenew($ctx, $subscription, match ($args[2] ?? null) {
                 self::ON => true,
@@ -123,6 +192,8 @@ final class SubscriptionHandler implements Handler
             }),
             $action === 'renew' => $this->renewal->checkout($ctx, $subscription),
             $action === 'report' => $this->tickets->report($ctx, $subscription),
+            $action === self::DELETE && ($args[2] ?? null) === 'yes' => $this->delete($ctx, $subscription),
+            $action === self::DELETE => $this->confirmDelete($ctx, $subscription),
             default => $this->show($ctx, $subscription),
         };
     }
@@ -136,7 +207,6 @@ final class SubscriptionHandler implements Handler
      */
     private function show(Context $ctx, Subscription $subscription, bool $refresh = false): void
     {
-        $ctx->session->clear();
         $client = null;
         $live = false;
         try {
@@ -152,12 +222,15 @@ final class SubscriptionHandler implements Handler
         }
 
         $gone = $subscription->status === SubscriptionStatus::Deleted;
-        $rotates = !$gone && $this->provisioning->rotates($subscription);
+        $rotates = !$gone && $this->rotates($subscription);
         if ($refresh) {
             $ctx->answer($this->texts->get(BotText::ServiceRefreshed));
         }
-        $keyboard = $gone ? InlineKeyboard::make()->row($this->backToList(MenuHandler::subscriptionsCallbackFor($subscription)))->build() : $this->keyboard($subscription, $rotates);
-        $ctx->edit($this->details($subscription, $client, $live, $rotates), ['reply_markup' => $keyboard]);
+        // Its customer is the one asking: what its meter's state reads of them is at hand.
+        $subscription->setRelation('user', $ctx->user);
+        $keyboard = $gone ? InlineKeyboard::make()->row($this->buttons->backToServices(MenuHandler::subscriptionsCallbackFor($subscription)))->build() : $this->keyboard($subscription, $rotates);
+        $text = $subscription->isMetered() ? $this->usageDetails($ctx->user, $subscription, $client, $live, $rotates) : $this->details($subscription, $client, $live, $rotates);
+        $ctx->edit($text, ['reply_markup' => $keyboard]);
     }
 
     /**
@@ -172,46 +245,127 @@ final class SubscriptionHandler implements Handler
 
             return;
         }
-        $this->card->show($ctx, $subscription, BotText::LinkRequested, ['reply_markup' => $this->buttons->backOnly(self::serviceCallback($subscription->id))]);
+        $this->card->show($ctx, $subscription, BotText::LinkRequested, $this->backToService($subscription));
     }
 
     /**
-     * «📄 کانفیگ‌ها»: the configs in place of the screen, with «بازگشت» to it (and their QR button) — or, none to be had,
-     * that they are not available now. A button drawn before its server stopped delivering configs redraws the screen
-     * (one of a service gone since is not found: handle()).
+     * «📄 کانفیگ‌ها»: the configs' list in place of the screen — read `$fresh` when entered from the screen (ServiceConfigs::
+     * opened(): the ones inside the link are read from the panel then alone), as kept on the way back from what was drawn
+     * from it (list()). A button drawn since they stopped being offered redraws the screen (one of a service gone since is
+     * not found: handle()).
      */
-    private function configs(Context $ctx, Subscription $subscription): void
+    private function configs(Context $ctx, Subscription $subscription, bool $fresh): void
     {
-        if (!$subscription->deliverable()->delivery->configs()) {
+        if (!$this->configs->offered($subscription)) {
             $this->show($ctx, $subscription);
 
             return;
         }
-        $back = $this->buttons->backOnly(self::serviceCallback($subscription->id));
-        $configs = $this->configsOf($subscription);
+        $this->list($ctx, $subscription, $fresh ? $this->configs->opened($subscription) : $this->configs->kept($subscription));
+    }
+
+    /**
+     * The list in place of the tapped message (ServiceCard::showConfigList()), with «بازگشت» to the screen — or, none to be
+     * had, that they are not available now.
+     *
+     * @param non-empty-list<string>|null $configs
+     */
+    private function list(Context $ctx, Subscription $subscription, ?array $configs): void
+    {
         if ($configs === null) {
-            $ctx->edit($this->texts->get(BotText::ConfigsUnavailable), ['reply_markup' => $back]);
+            $ctx->edit($this->texts->get(BotText::ConfigsUnavailable), $this->backToService($subscription));
 
             return;
         }
-        $this->card->showConfigs($ctx, $subscription, $configs, $back);
+        $this->card->showConfigList($ctx, $subscription, $configs, $this->configs->insideLink($subscription), $this->buttons->backOnly(self::serviceCallback($subscription->id)));
+    }
+
+    /** One config of the list in place of it (ServiceCard::showConfig()), with «بازگشت» to the screen. */
+    private function config(Context $ctx, Subscription $subscription, int $index, string $fingerprint): void
+    {
+        $configs = $this->configAt($ctx, $subscription, $index, $fingerprint);
+        if ($configs !== null) {
+            $this->card->showConfig($ctx, $subscription, $configs, $index, $this->buttons->backOnly(self::serviceCallback($subscription->id)));
+        }
+    }
+
+    /**
+     * «🖼️ کد QR» under a config whose words are too long for a caption: its QR card, named, under it — the tap answered
+     * first, as the card takes a moment to draw. A button left from before the QR card was switched off does nothing;
+     * the card not drawn says something went wrong.
+     */
+    private function configQr(Context $ctx, Subscription $subscription, int $index, string $fingerprint): void
+    {
+        $configs = $this->configAt($ctx, $subscription, $index, $fingerprint);
+        if ($configs === null) {
+            return;
+        }
+        $ctx->answer();
+        if ($this->card->qrOffered() && $this->card->sendConfigQrs($ctx->chatId(), $subscription, [$configs[$index]]) === 0) {
+            $ctx->reply($this->texts->message(BotText::Error));
+        }
+    }
+
+    /**
+     * The configs as kept (ServiceConfigs::kept(): the panel is not asked again) while they still have the one a button
+     * was drawn for at `$index`; else null, with the screen redrawn — the service's once they are not offered, else the
+     * list as kept (or that none are to be had), a popup saying it changed (ConfigChanged).
+     *
+     * @return non-empty-list<string>|null
+     */
+    private function configAt(Context $ctx, Subscription $subscription, int $index, string $fingerprint): ?array
+    {
+        if (!$this->configs->offered($subscription)) {
+            $this->show($ctx, $subscription);
+
+            return null;
+        }
+        $configs = $this->configs->kept($subscription);
+        if ($configs !== null && isset($configs[$index]) && self::fingerprint($configs[$index]) === $fingerprint) {
+            return $configs;
+        }
+        $ctx->answer($this->texts->get(BotText::ConfigChanged), alert: true);
+        $this->list($ctx, $subscription, $configs);
+
+        return null;
+    }
+
+    /**
+     * «📋 همه لینک‌ها» under the list: every config of it, as kept, as text in its place (ServiceCard::showConfigs()), with
+     * «بازگشت» to the list.
+     */
+    private function configLinks(Context $ctx, Subscription $subscription): void
+    {
+        if (!$this->configs->offered($subscription)) {
+            $this->show($ctx, $subscription);
+
+            return;
+        }
+        $configs = $this->configs->kept($subscription);
+        if ($configs === null) {
+            $this->list($ctx, $subscription, null);
+
+            return;
+        }
+        $this->card->showConfigs($ctx, $subscription, $configs, $this->buttons->backOnly(self::serviceCallback($subscription->id, self::CONFIG_LIST)));
     }
 
     /**
      * «کد QR کانفیگ‌ها»: a QR card of each config, under the message it was tapped on — the tap answered first, as the
-     * cards take a moment to draw. None to be had says so; none drawn (each too long for a code) says something went
-     * wrong. A button left from before the QR card was switched off does nothing; one from before its server stopped
-     * delivering configs says so in a popup — there is no later to try them in.
+     * cards take a moment to draw: the configs inside the link as kept with the list it was drawn under, handed ones as
+     * kept and read once when none are (ServiceConfigs::opened()). None to be had says so; none drawn (each too long for a
+     * code) says something went wrong. A button left from before the QR card was switched off does nothing; one left from
+     * before they stopped being offered says so in a popup — there is no later to try them in.
      */
     private function qrCards(Context $ctx, Subscription $subscription): void
     {
         $offered = $this->card->qrOffered();
-        $stale = $offered && !$subscription->deliverable()->delivery->configs();
+        $stale = $offered && !$this->configs->offered($subscription);
         $ctx->answer($stale ? $this->texts->get(BotText::ConfigsNotHandedOver) : null, alert: $stale);
         if (!$offered || $stale) {
             return;
         }
-        $configs = $this->configsOf($subscription);
+        $configs = $this->configs->insideLink($subscription) ? $this->configs->kept($subscription) : $this->configs->opened($subscription);
         if ($configs === null) {
             $ctx->reply($this->texts->get(BotText::ConfigsUnavailable));
 
@@ -223,39 +377,32 @@ final class SubscriptionHandler implements Handler
     }
 
     /**
-     * The configs the customer is handed now: the row's, read from the panel once when none are kept (ServiceConfigs::
-     * refresh(), which asks only while that is due); null when its server delivers none, or none could be had.
-     *
-     * @return non-empty-list<string>|null
-     */
-    private function configsOf(Subscription $subscription): ?array
-    {
-        if (!$subscription->deliverable()->delivery->configs() || $subscription->status === SubscriptionStatus::Deleted) {
-            return null;
-        }
-        $configs = $subscription->deliverable()->configs ?? [];
-        if ($configs === []) {
-            $this->configs->refresh($subscription);
-            $configs = $subscription->deliverable()->configs ?? [];
-        }
-
-        return $configs === [] ? null : $configs;
-    }
-
-    /**
      * «تمدید خودکار» set `$on`, as the button tapped says — so a second tap of it before the buttons were redrawn sets
      * the same again —: only the buttons are redrawn. Turning it on says when it renews and what the wallet pays.
-     * Refused, the popup says so: the buttons are redrawn without the switch — or, the service handed to someone else
-     * meanwhile, nothing of it is drawn: the screen says it was not found, as any of its buttons would.
+     * Refused, the popup says so — in its plan's currency's words while that is what stops it (a plan priced in a currency
+     * whose rate is not usable now renews nothing: SellingCurrencies::planRefusal()) —: the buttons are redrawn without the
+     * switch — or, the service handed to someone else meanwhile, nothing of it is drawn: the screen says it was not
+     * found, as any of its buttons would. A service the wallet pays as it is used has no switch, whatever the button sets
+     * (UsageAutoRenewRefused).
      */
     private function setAutoRenew(Context $ctx, Subscription $subscription, bool $on): void
     {
+        if ($subscription->isMetered()) {
+            $ctx->answer($this->texts->get(BotText::UsageAutoRenewRefused), alert: true);
+            $ctx->editKeyboard($this->keyboard($subscription, $this->rotates($subscription)));
+
+            return;
+        }
         try {
             $this->autoRenewal->set($subscription, $on);
         } catch (AutoRenewUnavailableException) {
-            $ctx->answer($this->texts->get(BotText::AutoRenewUnavailable), alert: true);
-            $still = CustomerServices::of($ctx->user)->find($subscription->id);
-            $still === null ? $this->notFound($ctx) : $ctx->editKeyboard($this->keyboard($still, $this->provisioning->rotates($still)));
+            $plan = $on ? $subscription->plan : null;
+            $paused = $plan !== null && $plan->for_renewal ? $this->currencies->planRefusal($plan)?->getMessage() : null;
+            $ctx->answer($paused ?? $this->texts->get(BotText::AutoRenewUnavailable), alert: true);
+            $still = $this->services->find($ctx, $subscription->id);
+            if ($still !== null) {
+                $ctx->editKeyboard($this->keyboard($still, $this->rotates($still)));
+            }
 
             return;
         }
@@ -264,16 +411,34 @@ final class SubscriptionHandler implements Handler
             'renews' => Messages::autoRenews($this->renewalSettings->defaultMethod(), $this->renewalSettings->autoRenewDays()),
             'days' => Persian::digits($this->renewalSettings->autoRenewDays()),
             // The customer's renewal price: an agent's at the agent price, less the automatic discount.
-            'amount' => Money::format($subscription->plan === null ? 0 : $this->pricing->renewal($ctx->user, $subscription, $subscription->plan)->amount()),
+            'amount' => $this->prices->messages()->format($subscription->plan === null ? 0 : $this->pricing->renewal($ctx->user, $subscription, $subscription->plan)->amount()),
         ]) : $this->texts->get(BotText::AutoRenewDisabled), alert: $on);
-        $ctx->editKeyboard($this->keyboard($subscription, $this->provisioning->rotates($subscription)));
+        $ctx->editKeyboard($this->keyboard($subscription, $this->rotates($subscription)));
     }
 
-    /** «تغییر لینک» asks first; the chat waits on that one confirmation, which rotate() claims. */
+    /**
+     * Whether «تغییر لینک» is offered: its panel can change a client's link — and the service is not switched off for its
+     * balance (`meter_off_at`: its panel may hand a switched-off client's notice configs, ProvisioningService::rotatable()).
+     */
+    private function rotates(Subscription $subscription): bool
+    {
+        return $subscription->meter_off_at === null && $this->provisioning->rotates($subscription);
+    }
+
+    /** Whether the service's link may change now: it is active, and not switched off for its balance. */
+    private static function changesLink(Subscription $subscription): bool
+    {
+        return $subscription->isActive() && $subscription->meter_off_at === null;
+    }
+
+    /**
+     * «تغییر لینک» asks first; the chat waits on that one confirmation, which rotate() claims. A service not active, or
+     * switched off for its balance, changes no link (ServiceInactive).
+     */
     private function confirmRotate(Context $ctx, Subscription $subscription): void
     {
-        if (!$subscription->isActive()) {
-            $ctx->edit($this->texts->message(BotText::ServiceInactive), ['reply_markup' => $this->buttons->backOnly(self::serviceCallback($subscription->id))]);
+        if (!self::changesLink($subscription)) {
+            $ctx->edit($this->texts->message(BotText::ServiceInactive), $this->backToService($subscription));
 
             return;
         }
@@ -288,8 +453,9 @@ final class SubscriptionHandler implements Handler
      * The confirmed change: new credentials on the panel, then the new link — or configs, the username and password, or
      * the link and them, as its server delivers (ServiceCard::deliver()) — sent like a delivery in place of the
      * confirmation. The confirmation is claimed first, so a second tap (or one after the chat moved on) changes nothing.
+     * A panel that failed it is said so; one nobody can say it of is said to have maybe changed it (ServiceRotateUnsure).
      * If the panel changed the link but Telegram refused the delivery, the customer gets a word and the buttons to get it
-     * again (the service's screen, for the username and password).
+     * again (the service's screen, for the username and password), or the delivery once Telegram takes it (OwedMessages).
      */
     private function rotate(Context $ctx, Subscription $subscription): void
     {
@@ -298,7 +464,7 @@ final class SubscriptionHandler implements Handler
 
             return;
         }
-        if (!$subscription->isActive()) {
+        if (!self::changesLink($subscription)) {
             $ctx->answer($this->texts->get(BotText::ServiceInactive), alert: true);
 
             return;
@@ -314,24 +480,79 @@ final class SubscriptionHandler implements Handler
                 return;
             }
             $this->logger->warning('Could not rotate the link of subscription {id} on {server}: {message}', ['id' => $subscription->id, 'server' => $subscription->server->name, 'message' => $e->getMessage()]);
-            $ctx->edit($this->texts->get(BotText::ServiceRotateFailed), ['reply_markup' => $this->buttons->backOnly(self::serviceCallback($subscription->id))]);
+            $ctx->edit($this->texts->get($e instanceof ChangeUnsureException ? BotText::ServiceRotateUnsure : BotText::ServiceRotateFailed), $this->backToService($subscription));
 
             return;
         }
 
+        $ctx->done();
         $ctx->answer($this->texts->get(BotText::ServiceRotated));
         $ctx->delete();
-        try {
-            $this->card->deliver($ctx->chatId(), $subscription, BotText::LinkRotated);
-        } catch (TelegramApiException $e) {
-            $this->logger->warning('Rotated the link of subscription {id} but could not send it: {message}', ['id' => $subscription->id, 'message' => $e->getMessage()]);
-            // The username and password are on the service's screen: «مشاهده سرویس» opens it.
-            $buttons = $this->deliveryButtons($subscription);
-            if ($subscription->deliverable()->delivery->credentials()) {
-                $buttons[] = InlineKeyboard::callback($this->texts->get(BotText::ReminderOpenService), self::serviceCallback($subscription->id), 'primary');
-            }
-            $ctx->reply($this->texts->get(BotText::ServiceRotatedUnsent), ['reply_markup' => InlineKeyboard::make()->row(...$buttons)->build()]);
+        // The username and password are on the service's screen: «مشاهده سرویس» opens it.
+        $buttons = $this->deliveryButtons($subscription);
+        if ($subscription->deliverable()->delivery->credentials()) {
+            $buttons[] = InlineKeyboard::callback($this->texts->get(BotText::ReminderOpenService), self::serviceCallback($subscription->id), 'primary');
         }
+        $this->owed->tell(
+            $ctx,
+            OwedMessage::link($subscription),
+            fn(): array => $this->card->deliver($ctx->chatId(), $subscription, BotText::LinkRotated),
+            $this->texts->get(BotText::ServiceRotatedUnsent),
+            ['reply_markup' => InlineKeyboard::make()->row(...$buttons)->build()],
+        );
+    }
+
+    /**
+     * «🗑️ حذف سرویس» asks first — what it deletes, that what it used last is charged first and nothing comes back —; the
+     * chat waits on that one confirmation, which delete() claims. Only a service the wallet pays as it is used is its
+     * customer's to delete: a button of any other (none is drawn) says so.
+     */
+    private function confirmDelete(Context $ctx, Subscription $subscription): void
+    {
+        if (!$subscription->isMetered()) {
+            $ctx->answer(MeteredGates::NOT_DELETABLE, alert: true);
+
+            return;
+        }
+        $ctx->session->enter(self::DELETING . $subscription->id);
+        $ctx->edit($this->texts->render(BotText::ServiceDeleteConfirm, ['client' => $subscription->shownAs()]), [
+            'reply_markup' => $this->buttons->confirmChange($subscription->id, BotText::ServiceDeleteYes, self::serviceCallback($subscription->id, self::DELETE, 'yes')),
+        ]);
+    }
+
+    /**
+     * The confirmed delete (SubscriptionActions::deleteOwn()), claimed first: a second tap, or one after the chat moved on,
+     * deletes nothing. Said in place of the confirmation with the balance as the last charge left it, and «بازگشت» to the
+     * list; refused, why in its place with the way back to its screen; no longer theirs, that it was not found.
+     */
+    private function delete(Context $ctx, Subscription $subscription): void
+    {
+        if (!$ctx->session->claim(self::DELETING . $subscription->id)) {
+            $ctx->answer($this->texts->get(BotText::ServiceDeleteExpired), alert: true);
+
+            return;
+        }
+        $shown = $subscription->shownAs();
+        try {
+            $this->actions->deleteOwn($subscription, $ctx->user);
+        } catch (ModelNotFoundException) {
+            $this->services->notFound($ctx);
+
+            return;
+        } catch (DomainRuleException $e) {
+            // An order of it open, its panel out of reach, another change of it under way, or too many deletes.
+            $ctx->edit($this->texts->render(BotText::ServiceDeleteFailed, ['reason' => $e->getMessage()]), $this->backToService($subscription));
+
+            return;
+        }
+
+        $ctx->done();
+        $words = $this->texts->render(BotText::ServiceDeleteDone, [
+            'client' => $shown,
+            'balance' => Messages::balance($ctx->user->balance(), $this->prices->messages()),
+        ]);
+        $back = ['reply_markup' => InlineKeyboard::make()->row($this->buttons->backToServices(MenuHandler::subscriptionsCallback(1)))->build()];
+        $this->owed->tell($ctx, OwedMessage::words($words), static fn(): ?int => $ctx->edit($words, $back), $this->texts->get(BotText::DoneUnsent), $back);
     }
 
     private function details(Subscription $subscription, ?ClientInfo $client, bool $live, bool $rotates): string
@@ -348,32 +569,127 @@ final class SubscriptionHandler implements Handler
             'remaining' => $remaining === null
                 ? Messages::UNLIMITED
                 : Messages::bytes($remaining) . ' (' . Messages::percent($remaining, $limit) . ')',
-            'last_online' => match (true) {
-                $client === null => $this->texts->part(BotText::ServiceUnknown),
-                $client->lastOnlineAt === null => $this->texts->part(BotText::ServiceNeverConnected),
-                default => Persian::date($client->lastOnlineAt, withTime: true),
-            },
-            'connection' => $this->texts->part(match ($client?->online) {
-                null => BotText::ServiceUnknown,
-                true => BotText::ServiceOnline,
-                false => BotText::ServiceOffline,
-            }),
+            'last_online' => $this->lastOnline($client),
+            'connection' => $this->connection($client),
         ]);
 
-        // The username and password the customer signs in with, while its server hands them over; the traffic that
-        // expires with the current period, when the shop removes the service, the link-change hint, and the stale flag.
-        $deliverable = $subscription->deliverable();
+        // A renewal of it whose period has not begun — or, while there is none, what renewing it early brings.
+        $ahead = $this->renewedAhead($subscription);
 
         return BotTexts::paragraphs(
             $text,
-            $deliverable->delivery->credentials() && $subscription->status !== SubscriptionStatus::Deleted
-                ? $this->texts->part(BotText::ServiceCredentials, ['credentials' => $this->card->credentials($deliverable->credentials)])
-                : '',
+            $this->credentials($subscription),
+            $ahead,
+            (string) $ahead === '' ? $this->earlyGifts->of($subscription) : '',
             $this->card->periodNote($subscription),
             $this->card->removal($subscription),
             $rotates ? $this->texts->part(BotText::ServiceRotateHint) : '',
             $live ? '' : $this->texts->part(BotText::ServiceStale),
         );
+    }
+
+    /** The username and password the customer signs in with, while its server hands them over; empty otherwise. */
+    private function credentials(Subscription $subscription): Html|string
+    {
+        $deliverable = $subscription->deliverable();
+
+        return $deliverable->delivery->credentials() && $subscription->status !== SubscriptionStatus::Deleted
+            ? $this->texts->part(BotText::ServiceCredentials, ['credentials' => $this->card->credentials($deliverable->credentials)])
+            : '';
+    }
+
+    /**
+     * That the service is renewed already, its renewed period not begun (CustomerRenewal::replaces(): what a renewal now
+     * would replace) — from when that period runs, the end of the one in use (CustomerRenewal::periodInUseEnd(),
+     * ServiceRenewedAhead), or after its first period, for one waiting for its first connection (ServiceRenewedAheadWaiting)
+     * —, so nobody renews it twice by mistake; empty otherwise, and for one its panel lost.
+     */
+    private function renewedAhead(Subscription $subscription): Html|string
+    {
+        if ($subscription->status === SubscriptionStatus::Deleted || $this->renewals->replaces($subscription)->orders === []) {
+            return '';
+        }
+        $starts = CustomerRenewal::periodInUseEnd($subscription);
+
+        // None while its term waits for the first connection.
+        return $starts === null
+            ? $this->texts->part(BotText::ServiceRenewedAheadWaiting)
+            : $this->texts->part(BotText::ServiceRenewedAhead, ['date' => Persian::date($starts)]);
+    }
+
+    /**
+     * The screen of a service the wallet pays as it is used («پرداخت به ازای مصرف»), as details() is any other's: its meter
+     * in place of the quota, the end and the renewal ahead it has none of, and — off for the wallet — the least top-up that
+     * switches it on and when the shop deletes it otherwise.
+     */
+    private function usageDetails(User $customer, Subscription $subscription, ?ClientInfo $client, bool $live, bool $rotates): string
+    {
+        // Its row read again, as the panel's reading just moved the meter — its plan and customer as the screen has them.
+        $meter = Subscription::query()->find($subscription->id) ?? $subscription;
+        $meter->setRelation('plan', $subscription->plan)->setRelation('user', $customer);
+        $style = $this->prices->messages();
+        $price = Meter::priceOf($meter);
+        $used = $meter->meteredBytes();
+        $state = $this->usageState($meter, $customer);
+        $removal = $state === BotText::ServiceStatusUsageOff ? $this->metering->removesAt($meter, $customer) : null;
+
+        $text = $this->texts->render(BotText::ServiceUsageDetails, array_intersect_key($this->card->values($subscription), array_flip(['client', 'plan', 'server'])) + [
+            'status' => $this->texts->part($state),
+            'unit_price' => $price === null ? $this->texts->part(BotText::ServiceUnknown) : $style->format($price),
+            'used' => $used > 0 ? Messages::bytes($used) : $this->texts->part(BotText::ServiceUnused),
+            'spent' => $style->format($meter->meter_spent),
+            'balance' => Messages::balance($customer->balance(), $style),
+            'devices' => Messages::devices($subscription->ip_limit),
+            'last_online' => $this->lastOnline($client),
+            'connection' => $this->connection($client),
+        ]);
+
+        return BotTexts::paragraphs(
+            $text,
+            $this->credentials($subscription),
+            $state === BotText::ServiceStatusUsageOff ? $this->texts->part(BotText::ServiceUsageOffHint, ['need' => $this->card->resumeNeed($meter)]) : '',
+            $removal === null ? '' : $this->texts->part(BotText::ServiceUsageRemoval, ['date' => Persian::date($removal, withTime: true)]),
+            $rotates ? $this->texts->part(BotText::ServiceRotateHint) : '',
+            $live ? '' : $this->texts->part(BotText::ServiceStale),
+        );
+    }
+
+    /**
+     * A metered service's state word, from its row (`$meter`, as just read): gone from its panel first, then where it
+     * stands (Meter::stateOf()).
+     */
+    private function usageState(Subscription $meter, User $customer): BotText
+    {
+        if ($meter->status === SubscriptionStatus::Deleted) {
+            return BotText::ServiceStatusDeleted;
+        }
+
+        return match ($this->metering->stateOf($meter, $customer->spendable())) {
+            MeterState::Disabled => BotText::ServiceStatusDisabled,
+            MeterState::Running => BotText::ServiceStatusUsageOn,
+            MeterState::OffForBalance => BotText::ServiceStatusUsageOff,
+            MeterState::Paused, MeterState::PoolOut => BotText::ServiceStatusUsagePaused,
+        };
+    }
+
+    /** `%last_online%`: when the panel last saw the client connected, that it never did, or that it cannot say. */
+    private function lastOnline(?ClientInfo $client): Html|string
+    {
+        return match (true) {
+            $client === null => $this->texts->part(BotText::ServiceUnknown),
+            $client->lastOnlineAt === null => $this->texts->part(BotText::ServiceNeverConnected),
+            default => Persian::date($client->lastOnlineAt, withTime: true),
+        };
+    }
+
+    /** `%connection%`: whether the client is connected now, as the panel says; unknown when it cannot say. */
+    private function connection(?ClientInfo $client): Html
+    {
+        return $this->texts->part(match ($client?->online) {
+            null => BotText::ServiceUnknown,
+            true => BotText::ServiceOnline,
+            false => BotText::ServiceOffline,
+        });
     }
 
     /** The service's status word: the row's state first, then the panel's own switch. */
@@ -394,7 +710,10 @@ final class SubscriptionHandler implements Handler
      * renew (none for a free test; one without a plan picks it there) | what it hands over (deliveryButtons(): the link,
      * the configs — both on a row of their own, renew under them); the extras; the «تمدید خودکار» switch while offered —
      * or while it is on, to switch it off —, each button carrying what it sets (autoRenewCallback()); report | change
-     * link (when the panel can); «انتقال سرویس» while offered; back to the list page the service is on.
+     * link (when the panel can); «📚 آموزش اتصال» while the menu has «📚 آموزش» and the shop a device customers see
+     * (TutorialHandler::offered()) — beside report in change link's place, else on a row of its own under the two —;
+     * «انتقال سرویس» while offered; back to the list page the service is on. A service the wallet pays as it is used has
+     * none of renew, the extras, the switch or «انتقال سرویس» (usageKeyboard()).
      *
      * @return array<string, mixed>
      */
@@ -402,6 +721,10 @@ final class SubscriptionHandler implements Handler
     {
         $id = $subscription->id;
         $report = InlineKeyboard::callback($this->texts->get(BotText::ServiceReport), self::serviceCallback($id, 'report'));
+        $tutorial = $this->tutorials->offered() ? [InlineKeyboard::callback($this->texts->get(BotText::ServiceTutorial), TutorialHandler::freshCallback())] : [];
+        if ($subscription->isMetered()) {
+            return $this->usageKeyboard($subscription, $rotates, $report, $tutorial);
+        }
         $autoRenew = $subscription->auto_renew
             ? InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOn), self::autoRenewCallback($id, false), 'success')
             : InlineKeyboard::callback($this->texts->get(BotText::ServiceAutoRenewOff), self::autoRenewCallback($id, true));
@@ -415,16 +738,49 @@ final class SubscriptionHandler implements Handler
             ->row(...$both ? $renew : [])
             ->row(...$this->extras->buttons($subscription))
             ->row(...$subscription->auto_renew || $this->autoRenewal->offeredFor($subscription) ? [$autoRenew] : [])
-            ->row(...$rotates ? [InlineKeyboard::callback($this->texts->get(BotText::ServiceRotate), self::serviceCallback($id, 'rotate')), $report] : [$report])
+            ->row(...$rotates ? [InlineKeyboard::callback($this->texts->get(BotText::ServiceRotate), self::serviceCallback($id, 'rotate')), $report] : [...$tutorial, $report])
+            ->row(...$rotates ? $tutorial : [])
             ->row(...$this->transfer->buttons($subscription))
-            ->row($this->backToList(MenuHandler::subscriptionsCallbackFor($subscription)))
+            ->row($this->buttons->backToServices(MenuHandler::subscriptionsCallbackFor($subscription)))
             ->build();
     }
 
     /**
+     * A metered service's buttons («پرداخت به ازای مصرف»): refresh; what it hands over (deliveryButtons()); «➕ افزایش
+     * موجودی», the wallet's top-up, while the shop takes top-ups (Bot::sells()) and the wallet is what keeps it running or
+     * switches it on (Meter::stateOf(): Running, OffForBalance — never while paused, nor switched off by support);
+     * report | change link, «📚 آموزش اتصال», as keyboard() lays them out; «🗑️ حذف سرویس»; back to the list page the
+     * service is on.
+     *
+     * @param array<string, mixed> $report
+     * @param list<array<string, mixed>> $tutorial
+     * @return array<string, mixed>
+     */
+    private function usageKeyboard(Subscription $subscription, bool $rotates, array $report, array $tutorial): array
+    {
+        $id = $subscription->id;
+
+        return InlineKeyboard::make()
+            ->row(InlineKeyboard::callback($this->texts->get(BotText::ServiceRefresh), self::serviceCallback($id, 'refresh'), 'primary'))
+            ->row(...$this->deliveryButtons($subscription))
+            ->row(...$this->topsUp($subscription) ? [$this->buttons->topUp()] : [])
+            ->row(...$rotates ? [InlineKeyboard::callback($this->texts->get(BotText::ServiceRotate), self::serviceCallback($id, 'rotate')), $report] : [...$tutorial, $report])
+            ->row(...$rotates ? $tutorial : [])
+            ->row(InlineKeyboard::callback($this->texts->get(BotText::ServiceDelete), self::serviceCallback($id, self::DELETE)))
+            ->row($this->buttons->backToServices(MenuHandler::subscriptionsCallbackFor($subscription)))
+            ->build();
+    }
+
+    /** Whether a metered service's screen offers «➕ افزایش موجودی» (usageKeyboard()). */
+    private function topsUp(Subscription $subscription): bool
+    {
+        return CurrentBot::get()->sells() && in_array($this->metering->stateOf($subscription, $subscription->user->spendable()), [MeterState::Running, MeterState::OffForBalance], true);
+    }
+
+    /**
      * What the service hands over, as its server delivers it (Subscription::deliverable()): «لینک اشتراک» while it has a
-     * link, «📄 کانفیگ‌ها» while its server delivers configs — none kept yet included: the button reads them. On the
-     * screen, and under a new link Telegram would not take.
+     * link, «📄 کانفیگ‌ها» while the customer can open its configs (ServiceConfigs::offered()) — none kept yet included:
+     * the button reads them. On the screen, and under a new link Telegram would not take.
      *
      * @return list<array<string, mixed>>
      */
@@ -435,22 +791,22 @@ final class SubscriptionHandler implements Handler
         if ($deliverable->link !== null) {
             $buttons[] = InlineKeyboard::callback($this->texts->get(BotText::ServiceLink), self::serviceCallback($subscription->id, 'link'), 'primary');
         }
-        if ($deliverable->delivery->configs() && $subscription->status !== SubscriptionStatus::Deleted) {
+        if ($this->configs->offered($subscription)) {
             $buttons[] = InlineKeyboard::callback($this->texts->get(BotText::ServiceConfigsButton), self::serviceCallback($subscription->id, self::CONFIGS), 'primary');
         }
 
         return $buttons;
     }
 
-    /** The service is not the customer's (any more): it was not found, with the way back to the list's first page. */
-    private function notFound(Context $ctx): void
+    /** What tells a config from another in its button: the first 8 hex of its sha1. */
+    private static function fingerprint(string $config): string
     {
-        $ctx->edit($this->texts->get(BotText::ServiceNotFound), ['reply_markup' => InlineKeyboard::make()->row($this->backToList(MenuHandler::subscriptionsCallback(1)))->build()]);
+        return substr(sha1($config), 0, 8);
     }
 
-    /** @return array<string, mixed> The red «بازگشت به لیست سرویس‌ها» button. */
-    private function backToList(string $screen): array
+    /** @return array{reply_markup: array<string, mixed>} «بازگشت» to the service's screen. */
+    private function backToService(Subscription $subscription): array
     {
-        return InlineKeyboard::callback($this->texts->get(BotText::ServiceBack), $screen, 'danger');
+        return ['reply_markup' => $this->buttons->backOnly(self::serviceCallback($subscription->id))];
     }
 }

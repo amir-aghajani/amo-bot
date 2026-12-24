@@ -17,10 +17,12 @@ use App\Core\Config\Repository as Config;
 use App\Core\Database\DatabaseManager;
 use App\Core\Database\Drivers\MySqlDriver;
 use App\Core\Database\Drivers\SqliteDriver;
+use App\Core\Database\KeyedRequests;
 use App\Core\Database\Schema;
 use App\Core\Drivers\Registry;
 use App\Core\Http\BasePath;
 use App\Core\Http\CorsPolicy;
+use App\Core\Http\LinkLocal;
 use App\Core\Http\Middleware\InstalledMiddleware;
 use App\Core\Http\RequestOrigin;
 use App\Core\Http\RouteCache;
@@ -33,9 +35,12 @@ use App\Core\Mail\Mailer;
 use App\Core\Mail\MailTransport;
 use App\Core\Scheduling\BackgroundRun;
 use App\Core\Scheduling\Budget;
+use App\Core\Scheduling\HeldTime;
 use App\Core\Scheduling\Intervals;
+use App\Core\Scheduling\Outcomes;
 use App\Core\Scheduling\Scheduler;
 use App\Core\Scheduling\Shops;
+use App\Core\Scheduling\ShopWorks;
 use App\Core\Security\Encrypter;
 use App\Core\Security\RateLimiter;
 use App\Core\Session\Session;
@@ -47,14 +52,18 @@ use App\Core\Support\FileCache;
 use App\Core\Support\Sleeper;
 use App\Core\Support\SystemSleeper;
 use App\Modules\Accounts\Oidc\Jwks;
+use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Auth\PanelAuthMiddleware;
 use App\Modules\Auth\Services\AgentAuth;
 use App\Modules\Auth\Services\OwnerAuth;
 use App\Modules\Auth\Services\RecoveryKey;
 use App\Modules\Backups\Backups;
+use App\Modules\Backups\Contracts\AgentTraffic;
 use App\Modules\Bots\Scheduling\BotShops;
 use App\Modules\Bots\ShopScopeMiddleware;
 use App\Modules\Catalog\Services\CustomServiceSettings;
+use App\Modules\Catalog\Services\PlanRepricer;
+use App\Modules\Catalog\Services\PlanService;
 use App\Modules\Discounts\Services\DiscountSettings;
 use App\Modules\Discounts\Services\LoyaltyStandings;
 use App\Modules\Imports\Imports;
@@ -62,6 +71,8 @@ use App\Modules\Imports\Migrators\Faoxima\FaoximaMigrator;
 use App\Modules\Imports\Migrators\MirzaBot\MirzaBotMigrator;
 use App\Modules\Imports\Sources\Stager;
 use App\Modules\Installer\Services\InstallKey;
+use App\Modules\Metering\Services\MeteringSettings;
+use App\Modules\Metering\Services\UnpaidUsageCharges;
 use App\Modules\Payments\Contracts\RefundedOrders;
 use App\Modules\Payments\Drivers\Aban\AbanDriver;
 use App\Modules\Payments\Drivers\AqayePardakht\AqayePardakhtDriver;
@@ -89,7 +100,6 @@ use App\Modules\Providers\Drivers\Guard\GuardDriver;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyDriver;
 use App\Modules\Providers\Drivers\HmPanel\HmPanelDriver;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\Drivers\NxPanel\NxPanelDriver;
 use App\Modules\Providers\Drivers\PasarGuard\PasarGuardDriver;
 use App\Modules\Providers\Drivers\Rebecca\RebeccaDriver;
@@ -98,14 +108,25 @@ use App\Modules\Providers\Drivers\Sui\SuiDriver;
 use App\Modules\Providers\Drivers\ThreeXui\ThreeXuiDriver;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelTokens;
+use App\Modules\Rates\Drivers\ManualSource;
+use App\Modules\Rates\Drivers\NobitexSource;
+use App\Modules\Rates\Drivers\SarfeSource;
+use App\Modules\Rates\Drivers\TgjuSource;
+use App\Modules\Rates\Drivers\WallexSource;
+use App\Modules\Rates\Services\RateSettings;
+use App\Modules\Rates\Services\RateUpdater;
 use App\Modules\Referrals\Services\ReferralSettings;
 use App\Modules\Rewards\Services\CashbackSettings;
 use App\Modules\Rewards\Services\GiftCodeSettings;
+use App\Modules\Rewards\Services\GiftPlans;
 use App\Modules\Rewards\Services\LotterySettings;
+use App\Modules\Rewards\Services\PrizePlans;
 use App\Modules\Rewards\Services\WheelSettings;
 use App\Modules\Settings\Services\BotSettingsScreen;
 use App\Modules\Settings\Services\DatabaseSettings;
 use App\Modules\Settings\Services\MailSettings;
+use App\Modules\Settings\Services\PriceSettings;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Settings\Services\SmsSettings;
@@ -114,6 +135,7 @@ use App\Modules\Store\Services\MiniApps;
 use App\Modules\Subscriptions\Services\ClientNameSettings;
 use App\Modules\Subscriptions\Services\ExpiredServicesSettings;
 use App\Modules\Subscriptions\Services\ExtrasSettings;
+use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\RefundedDeliveries;
 use App\Modules\Subscriptions\Services\RefundSettings;
 use App\Modules\Subscriptions\Services\ReminderSettings;
@@ -121,23 +143,29 @@ use App\Modules\Subscriptions\Services\RenewalSettings;
 use App\Modules\Subscriptions\Services\ServiceClaimSettings;
 use App\Modules\Subscriptions\Services\ServiceTransferSettings;
 use App\Modules\Subscriptions\Services\TestAccountSettings;
+use App\Modules\Telegram\Admin\Door\BotAdminDoor;
 use App\Modules\Telegram\Admin\Ui\AdminHandler;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\BotSettings;
 use App\Modules\Telegram\Contracts\MiniAppAddress;
 use App\Modules\Telegram\Emoji\PremiumEmojiStatus;
+use App\Modules\Telegram\Handlers\TicketMessageHandler;
 use App\Modules\Telegram\Polling\LongPolls;
 use App\Modules\Telegram\Polling\Poller;
 use App\Modules\Telegram\Qr\QrBackground;
 use App\Modules\Telegram\Reports\ReportSettings;
+use App\Modules\Telegram\Reports\TaskOutcomes;
 use App\Modules\Telegram\Update\Dispatcher;
 use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Updates\AppFolders;
+use App\Modules\Updates\HeldRequests;
+use App\Modules\Updates\Http\UpdatingMiddleware;
 use App\Modules\Updates\Maintenance;
 use App\Modules\Updates\ReleaseKey;
 use App\Modules\Updates\Updater;
 use App\Modules\Updates\Workspace;
 use App\Modules\Users\Contracts\CustomerTiers;
+use App\Modules\Users\Contracts\UnpaidUsage;
 use App\Modules\Users\Enums\PictureFolder;
 use App\Modules\Users\Services\CustomerPictures;
 use App\Modules\Users\Services\WalletSettings;
@@ -173,6 +201,13 @@ $outgoing = static fn(Config $config, HandlerStack $transport): GuzzleClient => 
     'headers' => ['User-Agent' => Application::NAME . '/' . Application::VERSION],
 ]);
 
+/** A transport that calls no link-local address, typed as one or led to by its name. */
+$guarded = static function (HandlerStack $transport): HandlerStack {
+    $transport->push(LinkLocal::guard(), 'link_local');
+
+    return $transport;
+};
+
 return [
     // --- PSR-7 factories -------------------------------------------------------------------
     ResponseFactoryInterface::class => autowire(ResponseFactory::class),
@@ -189,6 +224,8 @@ return [
     RequestOrigin::class => factory(fn(Config $config) => RequestOrigin::trusting((string) $config->get('app.trusted_proxies', ''))),
     // The installer's routes, open only until the shop is installed (the shop's routes: InstalledMiddleware itself).
     'installer.open' => autowire(InstalledMiddleware::class)->constructorParameter('installer', true),
+    // Around every route: the shop held while its database is behind the app's files.
+    'shop.updating' => autowire(UpdatingMiddleware::class)->constructorParameter('inside', BotAdminDoor::PATH),
     // Each panel's API behind its own session: the owner's (/api/admin) and the agents' (/api/agent).
     'panel.admin' => autowire(PanelAuthMiddleware::class)->constructorParameter('auth', get(OwnerAuth::class)),
     'panel.agent' => autowire(PanelAuthMiddleware::class)->constructorParameter('auth', get(AgentAuth::class)),
@@ -206,15 +243,15 @@ return [
 
     // Outgoing HTTP — the panels, the checks — and, apart, the Bot API's (and bot:poll's long polls', below): each sends
     // through a transport (a handler stack) of its own held here, the one place a test puts its fake (FakePanel,
-    // FakeTelegram) — so nothing built around a client is built again.
-    'http.transport' => factory(static fn(): HandlerStack => HandlerStack::create()),
-    'telegram.transport' => factory(static fn(): HandlerStack => HandlerStack::create()),
+    // FakeTelegram) — so nothing built around a client is built again. None reaches a link-local address (LinkLocal).
+    'http.transport' => factory(static fn(): HandlerStack => $guarded(HandlerStack::create())),
+    'telegram.transport' => factory(static fn(): HandlerStack => $guarded(HandlerStack::create())),
     ClientInterface::class => factory(static fn(Config $config, ContainerInterface $c): GuzzleClient => $outgoing($config, $c->get('http.transport'))),
 
     // The databases the shop can run on, by what DB_CONNECTION holds (Core\Database\Drivers): register additional drivers here.
     'database.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(MySqlDriver::class), $c->get(SqliteDriver::class)])),
     SqliteDriver::class => factory(fn(Application $app) => new SqliteDriver($app->basePath())),
-    DatabaseManager::class => autowire()->constructorParameter('drivers', get('database.drivers')),
+    DatabaseManager::class => autowire()->constructorParameter('drivers', get('database.drivers'))->constructorParameter('lockPath', get('installation.lock')),
     DatabaseSettings::class => autowire()->constructorParameter('drivers', get('database.drivers')),
 
     Connection::class => factory(fn(Capsule $capsule) => $capsule->getConnection()),
@@ -234,6 +271,8 @@ return [
         return new Session($settings);
     }),
 
+    // A request's work taken for dead past the longest a change of a service leaves unsaid that it is alive.
+    KeyedRequests::class => autowire()->constructorParameter('diedAfter', ProvisioningService::LONGEST_SILENCE),
     // Sign-in attempts, counted in files (shared hosting has no cache server).
     'throttle.path' => factory(fn(Application $app) => $app->storagePath('cache/throttle')),
     RateLimiter::class => autowire()->constructorParameter('directory', get('throttle.path')),
@@ -243,6 +282,9 @@ return [
     // The turns a chat's updates to the shop's management take (Telegram\Admin\Ui\AdminHandler), a lock file a chat.
     'bot_admin.turns' => factory(fn(Application $app) => $app->storagePath('cache/bot-admin-turns')),
     AdminHandler::class => autowire()->constructorParameter('turns', get('bot_admin.turns')),
+    // The turns a chat's messages in a support ticket take (Telegram\Handlers\TicketMessageHandler), 32 lock files.
+    'tickets.turns' => factory(fn(Application $app) => $app->storagePath('cache/ticket-turns')),
+    TicketMessageHandler::class => autowire()->constructorParameter('turns', get('tickets.turns')),
     // What another service hands over and would hand over again unchanged — a picture Telegram keeps — kept a short while.
     'files.cache' => factory(fn(Application $app) => $app->storagePath('cache/files')),
     FileCache::class => autowire()->constructorParameter('directory', get('files.cache')),
@@ -273,6 +315,11 @@ return [
 
     // The lock the installer writes once the shop is set up.
     'installation.lock' => factory(fn(Application $app) => $app->storagePath('installed.lock')),
+    // How long an update last held the shop, and what its gateways sent meanwhile (public/index.php writes both there too).
+    'held.time' => factory(fn(Application $app) => $app->basePath(HeldTime::FILE)),
+    HeldTime::class => autowire()->constructorParameter('path', get('held.time')),
+    'held.requests' => factory(fn(Application $app) => $app->basePath(HeldRequests::FOLDER)),
+    HeldRequests::class => autowire()->constructorParameter('folder', get('held.requests')),
     Installation::class => autowire()->constructorParameter('lockPath', get('installation.lock')),
     // The web installer's one-time key, read off the host's files by whoever installs the shop.
     'install.key' => factory(fn(Application $app) => $app->storagePath('install-key.txt')),
@@ -291,40 +338,52 @@ return [
     'updates.flag' => factory(fn(Application $app) => $app->basePath(Maintenance::FLAG)),
     'updates.app' => factory(fn(Application $app) => $app->basePath()),
     'release.key' => factory(fn(Application $app) => $app->basePath('resources/release-key.pub')),
-    // The scheduler's own lock (Core\Scheduling\Scheduler): an install holds it, so no scheduled run starts meanwhile.
+    // One install, restore or import at a time (Core\Scheduling\ShopWorks): their locks, and the scheduler's own, which an
+    // install and a restore hold so no scheduled run starts meanwhile.
     'schedule.lock' => factory(fn(ContainerInterface $c) => $c->get('schedule.state') . '.lock'),
+    'shop.works' => factory(fn(Application $app) => $app->storagePath('cache/works')),
+    ShopWorks::class => autowire()->constructorParameter('folder', get('shop.works'))->constructorParameter('schedulerLock', get('schedule.lock')),
     Workspace::class => autowire()->constructorParameter('folder', get('updates.path')),
     Maintenance::class => autowire()->constructorParameter('flag', get('updates.flag')),
     ReleaseKey::class => autowire()->constructorParameter('path', get('release.key')),
     AppFolders::class => factory(fn(ContainerInterface $c, Workspace $workspace) => new AppFolders($c->get('updates.app'), $workspace->previous())),
     Updater::class => autowire()
         ->constructorParameter('app', get('updates.app'))
-        ->constructorParameter('schedulerLock', get('schedule.lock'))
         ->constructorParameter('routes', get('routes.cache')),
 
     // A refund takes back what its order gave a service: the services' side of it (Payments names no service).
     RefundedOrders::class => autowire(RefundedDeliveries::class),
     // The users table's loyalty tiers: the discounts' side of them (Users names no discount).
     CustomerTiers::class => autowire(LoyaltyStandings::class),
+    // What a customer's metered services used, charged before money leaves their wallet: the meter's side of it (Users and
+    // Payments name no meter).
+    UnpaidUsage::class => autowire(UnpaidUsageCharges::class),
+    // What gives a plan free as a prize or a gift, asked before its kind changes: the referral program's and the rewards'
+    // side of it (Catalog names neither).
+    PlanService::class => autowire()->constructorParameter('givers', [get(ReferralSettings::class), get(PrizePlans::class), get(GiftPlans::class)]),
     // The bot's buttons open the mini app the Store module keeps; the logos the panels upload for it, each shop's its own.
     'miniapp.logos' => factory(fn(Application $app) => $app->storagePath('uploads/logos')),
+    MiniApps::class => autowire()->constructorParameter('logos', get('miniapp.logos')),
+    MiniAppAddress::class => get(MiniApps::class),
     // The backups: one made to download, uploads waiting to be restored, the states kept from before a restore.
     'backups.path' => factory(fn(Application $app) => $app->storagePath('backups')),
     Backups::class => autowire()->constructorParameter('folder', get('backups.path')),
+    // What a shop's restore draws from the agent's traffic: Agency's side of it (Backups names no agency).
+    AgentTraffic::class => get(TrafficPool::class),
     // «انتقال از ربات دیگر»: each import's uploaded backup file and what is unpacked of it, and its step's lock.
     'imports.path' => factory(fn(Application $app) => $app->storagePath('imports')),
     Stager::class => autowire()->constructorParameter('folder', get('imports.path')),
     Imports::class => autowire()->constructorParameter('migrators', get('import.migrators'))->constructorParameter('folder', get('imports.path')),
-    MiniApps::class => autowire()->constructorParameter('logos', get('miniapp.logos')),
-    MiniAppAddress::class => get(MiniApps::class),
 
     // Where the scheduler remembers when each task last ran; the shops it goes round are the bots'.
     'schedule.state' => factory(fn(Application $app) => $app->storagePath('cache/schedule.json')),
     Shops::class => autowire(BotShops::class),
     // How often each task runs: the owner's «زمان‌بندی کارها», kept with the main shop (the schedule's minutes the defaults).
     Intervals::class => get(ScheduleSettings::class),
+    // A task that breaks, told to the main bot's report group once.
+    Outcomes::class => get(TaskOutcomes::class),
     Scheduler::class => factory(function (Application $app, ContainerInterface $c, Shops $shops, Budget $budget, LoggerInterface $logger) {
-        $scheduler = new Scheduler($c, $shops, $budget, $logger, $c->get('schedule.state'), $c->get(Intervals::class));
+        $scheduler = new Scheduler($c, $shops, $budget, $logger, $c->get('schedule.state'), $c->get(Intervals::class), $c->get(Installation::class), $c->get(HeldTime::class), $c->get(Outcomes::class));
         $register = require $app->basePath('bootstrap/schedule.php');
         $register($scheduler);
 
@@ -335,10 +394,10 @@ return [
     // The panel connectors, by what servers.driver holds (Providers\Drivers) — and, on them, the client of each
     // server's panel, kept a while (ProviderRegistry).
     'panel.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(ThreeXuiDriver::class), $c->get(PasarGuardDriver::class), $c->get(HmPanelDriver::class), $c->get(MarzbanDriver::class), $c->get(RebeccaDriver::class), $c->get(RemnawaveDriver::class), $c->get(NxPanelDriver::class), $c->get(HiddifyDriver::class), $c->get(SuiDriver::class), $c->get(GuardDriver::class), $c->get(CustomDriver::class)])),
-    // What a panel's sign-in gives, kept encrypted across requests (MarzbanTokens: Marzban's bearer tokens, Guard's API
+    // What a panel's sign-in gives, kept encrypted across requests (PanelTokens: Marzban's bearer tokens, Guard's API
     // keys or tokens, and «پنل سفارشی»'s tokens or session cookies), and what else a panel tells that outlives a request.
     'panel.tokens' => factory(fn(Application $app) => $app->storagePath('cache/panel-tokens')),
-    MarzbanTokens::class => autowire()->constructorParameter('directory', get('panel.tokens')),
+    PanelTokens::class => autowire()->constructorParameter('directory', get('panel.tokens')),
     // Hiddify keeps the user path its panel tells for the links beside them (Drivers\Hiddify\HiddifyPaths).
     HiddifyDriver::class => autowire()->constructorParameter('pathsFolder', get('panel.tokens')),
     ProviderRegistry::class => factory(static function (PanelHttp $http, ContainerInterface $c): ProviderRegistry {
@@ -353,6 +412,17 @@ return [
     // The ways the shop takes money, by what payment_methods.driver holds (Payments\Drivers).
     'payment.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WalletDriver::class), $c->get(OutsideDriver::class), $c->get(ManualDriver::class), $c->get(CubePayDriver::class), $c->get(ZarinpalDriver::class), $c->get(AtlasPayDriver::class), $c->get(AbanDriver::class), $c->get(AqayePardakhtDriver::class), $c->get(VarizaDriver::class), $c->get(BluepalDriver::class), $c->get(RialitDriver::class), $c->get(RikhtamDriver::class), $c->get(NowPaymentsDriver::class), $c->get(NextPayDriver::class), $c->get(VandarDriver::class), $c->get(PayPingDriver::class), $c->get(BitPayIrDriver::class), $c->get(ZibalDriver::class)])),
     GatewayRegistry::class => autowire()->constructorParameter('drivers', get('payment.drivers')),
+    // Where «نرخ ارز» reads the exchange rates from, by what a currency's chain of sources names (Rates\Drivers); what is
+    // told when a currency's prices may come to other Toman (Rates\Contracts\PricingRateListener): register them here;
+    // and the lock one reading of the rates at a time holds (RateUpdater).
+    'rates.drivers' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(WallexSource::class), $c->get(NobitexSource::class), $c->get(TgjuSource::class), $c->get(SarfeSource::class), $c->get(ManualSource::class)])),
+    'rates.listeners' => factory(static fn(ContainerInterface $c): array => [$c->get(PlanRepricer::class)]),
+    'rates.lock' => factory(fn(Application $app) => $app->storagePath('cache/rates.lock')),
+    RateSettings::class => autowire()->constructorParameter('sources', get('rates.drivers')),
+    RateUpdater::class => autowire()
+        ->constructorParameter('sources', get('rates.drivers'))
+        ->constructorParameter('listeners', get('rates.listeners'))
+        ->constructorParameter('lock', get('rates.lock')),
     // The other bots an import reads, by what imports.migrator holds (Imports\Migrators).
     'import.migrators' => factory(static fn(ContainerInterface $c): Registry => new Registry([$c->get(FaoximaMigrator::class), $c->get(MirzaBotMigrator::class)])),
     // The pictures the shop is sent, each kind in a folder of its own (Users\Enums\PictureFolder): the receipts customers
@@ -383,6 +453,7 @@ return [
         $c->get(ServiceTransferSettings::class),
         $c->get(ClientNameSettings::class),
         $c->get(CustomServiceSettings::class),
+        $c->get(MeteringSettings::class),
         $c->get(ReferralSettings::class),
         $c->get(ReportSettings::class),
         $c->get(DiscountSettings::class),
@@ -390,6 +461,7 @@ return [
         $c->get(WheelSettings::class),
         $c->get(CashbackSettings::class),
         $c->get(LotterySettings::class),
+        $c->get(PriceSettings::class),
     ])),
 
     // The shop's configuration: config.php beside the app, as WordPress keeps wp-config.php — written by the
@@ -421,11 +493,11 @@ return [
 
     // bot:poll's long polls, over a curl multi handle of their own (LongPolls), and the file only one poller holds.
     'telegram.polling.curl' => factory(static fn(): CurlMultiHandler => new CurlMultiHandler(['select_timeout' => 1])),
-    'telegram.polling' => factory(static fn(ContainerInterface $c): HandlerStack => HandlerStack::create($c->get('telegram.polling.curl'))),
+    'telegram.polling' => factory(static fn(ContainerInterface $c): HandlerStack => $guarded(HandlerStack::create($c->get('telegram.polling.curl')))),
     LongPolls::class => autowire()->constructorParameter('transport', get('telegram.polling'))->constructorParameter('curl', get('telegram.polling.curl')),
     'poller.lock' => factory(fn(Application $app) => $app->storagePath('cache/bot-poll.lock')),
     BotPollCommand::class => autowire()->constructorParameter('lock', get('poller.lock')),
     // The poller's scheduler runs, each in a process of its own (`schedule:run`); none where PHP starts no process.
     'schedule.background' => factory(fn(Application $app) => BackgroundRun::available() ? new BackgroundRun([PHP_BINARY, $app->basePath('bin/console'), 'schedule:run']) : null),
-    Poller::class => autowire()->constructorParameter('background', get('schedule.background')),
+    Poller::class => autowire()->constructorParameter('background', get('schedule.background'))->constructorParameter('files', get('updates.app')),
 ];

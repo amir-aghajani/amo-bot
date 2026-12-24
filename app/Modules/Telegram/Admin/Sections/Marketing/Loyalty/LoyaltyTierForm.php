@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Validation;
 
 /**
  * «➕ افزودن سطح» / «✏️ ویرایش» (the panel's TierForm): the tier's name, its spending threshold, its discount and its
@@ -41,8 +42,8 @@ final class LoyaltyTierForm extends FormScreen
             Step::text('name', 'نام سطح', 'همان‌طور که مشتری در کیف پول ربات و در وب‌سایت می‌بیند.')->asks('اسم این سطح چه باشد؟')->example('طلایی'),
             Step::money('min_spent', 'حد خرید', 'جمع خرید، تمدید، حجم، زمان و کاربر اضافه — پرداخت‌شده و برگشت‌نخورده. صفر یعنی همه مشتری‌ها از ابتدا.')->asks('مشتری با چه مبلغ خریدی به این سطح برسد؟')->example('۵۰۰۰۰۰')
                 ->quick('۰ (همه از ابتدا)', 0)->says(static fn(mixed $value): ?string => $value === 0 ? 'از ابتدا (همه مشتری‌ها)' : null),
-            Step::percent('discount_percent', 'درصد تخفیف', 'روی هر خرید، تمدید و حجم، زمان و کاربر اضافه؛ از تخفیف‌های خودکار فقط بزرگ‌ترین اعمال می‌شود.')->asks('چند درصد تخفیف بگیرد؟')->range(0, 100)->quick('۰٪', 0)->quick('۵٪', 5)->quick('۱۰٪', 10),
-            Step::percent('cashback_percent', 'درصد کش‌بک اضافه', 'روی درصد قانون‌های کش‌بک اضافه می‌شود، تا وقتی کش‌بک روشن است.')->asks('چند درصد کش‌بک اضافه بگیرد؟')->range(0, 100)->quick('۰٪', 0)->quick('۲٪', 2)->quick('۵٪', 5),
+            Step::percent('discount_percent', 'درصد تخفیف', 'روی هر خرید، تمدید و حجم، زمان و کاربر اضافه؛ از تخفیف‌های خودکار فقط بزرگ‌ترین اعمال می‌شود.')->asks('چند درصد تخفیف بگیرد؟')->range(0, Validation::PERCENT_MAX)->quick('۰٪', 0)->quick('۵٪', 5)->quick('۱۰٪', 10),
+            Step::percent('cashback_percent', 'درصد کش‌بک اضافه', 'روی درصد قانون‌های کش‌بک اضافه می‌شود، تا وقتی کش‌بک روشن است.')->asks('چند درصد کش‌بک اضافه بگیرد؟')->range(0, Validation::PERCENT_MAX)->quick('۰٪', 0)->quick('۲٪', 2)->quick('۵٪', 5),
         ];
     }
 

@@ -31,11 +31,9 @@ final class DepositScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        $rows = (array) ($admin->state(DepositsScreen::ID)['rows'] ?? []);
-        $id = self::id($args);
-        $row = $rows[$id] ?? $rows[(string) $id] ?? null;
+        $deposit = DepositsScreen::keptRow($admin, DepositsScreen::ID, self::id($args));
 
-        return is_array($row) ? $this->view($admin, $row) : $admin->open(DepositsScreen::ID);
+        return $deposit === null ? $admin->open(DepositsScreen::ID) : $this->view($admin, $deposit);
     }
 
     /** @param array<string, mixed> $deposit */
@@ -52,7 +50,7 @@ final class DepositScreen extends BaseScreen
         $orderId = (int) ($payment['order_id'] ?? 0);
 
         $view = View::make(Icons::DEPOSITS . ' ' . ($amount === null ? 'بدون مبلغ' : Fmt::plain(Fmt::money($amount))), ...Sales::under(Sales::DEPOSITS))->card([
-            'وضعیت' => Fmt::e(Sales::word(Sales::DEPOSIT_STATUS, $deposit['status'] ?? '')),
+            'وضعیت' => Fmt::e(Sales::word(Sales::depositStatuses(), $deposit['status'] ?? '')),
             'توضیح' => Json::text($deposit, 'note') !== null ? Fmt::e((string) Json::text($deposit, 'note')) : null,
             'مبلغ' => ($amount === null ? 'بدون مبلغ' : Fmt::money($amount)) . ($rial !== null ? ' (' . Fmt::number($rial) . ' ریال)' : ''),
             'بانک' => $bank === null && $sender === null ? Fmt::NONE : trim(Fmt::e($bank) . ' ' . ($sender !== null ? Fmt::ltr($sender) : '')),

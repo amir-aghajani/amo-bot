@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Rewards\Services;
 
 use App\Core\Database\DateRange;
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
 use App\Core\Database\Ledger;
+use App\Core\Database\Unreachable;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\RateLimiter;
 use App\Core\Security\ReadableCode;
 use App\Modules\Bots\CurrentBot;
-use App\Modules\Catalog\Models\Plan;
+use App\Modules\Orders\Models\Order;
 use App\Modules\Rewards\DTO\Given;
 use App\Modules\Rewards\DTO\Redeemed;
 use App\Modules\Rewards\DTO\Reward;
@@ -19,6 +23,7 @@ use App\Modules\Rewards\Enums\GiftCodeKind;
 use App\Modules\Rewards\Enums\GiftCodeRefusal;
 use App\Modules\Rewards\Exceptions\GiftCodeRefusedException;
 use App\Modules\Rewards\Exceptions\RewardUnavailableException;
+use App\Modules\Rewards\Forms\PrizePlan;
 use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletSettings;
@@ -26,6 +31,7 @@ use App\Support\Input;
 use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
@@ -35,8 +41,8 @@ use Psr\Log\LoggerInterface;
  * Gift codes («کد هدیه»): made in batches on the panels and redeemed once by a customer in the bot or on the website.
  * Every try is counted against the customer (and the website's address network) before it is judged and given back when
  * the code exists, so only wrong codes spend the budget and codes cannot be guessed. A code is taken by one conditional
- * update, so two customers never both get it; Toman is credited in the same transaction, while a plan's service is given
- * after it — and a service not given (no server delivers the plan now) gives the code back.
+ * update, so two customers never both get it; Toman is credited, and a plan's free order made, in the same transaction —
+ * the order is settled and delivered after it, by resume() should the process die first.
  */
 final class GiftCodes
 {
@@ -61,8 +67,14 @@ final class GiftCodes
     /** The wallet line of a code's Toman. */
     public const REASON = 'کد هدیه %s';
 
-    private const TOO_MANY = 'کد اشتباه زیادی فرستاده‌اید';
-    private const SHAPE = '/^[A-Z0-9]{1,32}$/';
+    /** `orders.notes` of a plan code's order that could not be settled. */
+    public const NOTE_NOT_MADE = 'سرویس این کد هدیه ساخته نشد؛ کد دوباره قابل استفاده است';
+
+    private const TOO_MANY = 'کدهای اشتباه زیادی فرستاده‌اید';
+
+    /** What a code is made of, once normalize()d. */
+    public const SHAPE = '/^[A-Z0-9]{1,32}\z/';
+
     private const TAKEN_KEPT = 'این کد استفاده شده است و برای سابقه می‌ماند؛ حذف نمی‌شود.';
 
     public function __construct(
@@ -70,44 +82,56 @@ final class GiftCodes
         private readonly Rewards $rewards,
         private readonly Eligibility $eligibility,
         private readonly RateLimiter $limiter,
+        private readonly KeyedRequests $requests,
         private readonly ConnectionInterface $db,
         private readonly LoggerInterface $logger,
     ) {}
 
     /**
      * Makes a batch: `count` codes of `prefix` and a random part, each worth `amount` Toman or a service of `plan_id`
-     * (any plan, even one off sale), labelled `batch`, good until the end of `expires_on` (a shop day) or for ever.
+     * (even one off sale: PrizePlan::refusal()), labelled `batch`, good until the end of `expires_on` (a shop day) or for ever.
+     * Under the request's Idempotency-Key `$key`, when it sent one, the same batch asked again is the one the key made — its
+     * codes as they are now, one deleted since left out.
      *
      * @param array<string, mixed> $input
      * @return array{batch: string, codes: list<string>}
      * @throws ValidationException
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      */
-    public function make(array $input): array
+    public function make(array $input, ?string $key = null): array
     {
-        [$count, $kind, $amount, $plan, $batch, $prefix, $expiresAt] = $this->validate($input);
-
-        $codes = $this->fresh($prefix, $count);
-        $now = now()->utc();
+        [$count, $kind, $amount, $planId, $batch, $prefix, $expiresAt] = $this->validate($input);
         $bot = CurrentBot::forNewRow();
-        $rows = array_map(static fn(string $code): array => [
-            'bot_id' => $bot,
-            'code' => $code,
-            'batch' => $batch,
-            'kind' => $kind->value,
-            'amount' => $amount,
-            'plan_id' => $plan?->id,
-            'expires_at' => $expiresAt,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ], $codes);
-        $this->db->transaction(static function () use ($rows): void {
-            foreach (array_chunk($rows, 100) as $chunk) {
-                GiftCode::query()->insert($chunk);
-            }
+        $request = KeyedRequest::of($key, $bot, 'gift codes', ['count' => $count, 'kind' => $kind->value, 'amount' => $amount, 'plan' => $planId, 'batch' => $batch, 'prefix' => $prefix, 'expires' => $expiresAt?->toIso8601String()]);
+
+        $codes = [];
+        $earlier = $this->requests->record($request, function () use ($bot, $count, $kind, $amount, $planId, $batch, $prefix, $expiresAt, $key, &$codes): int {
+            $codes = $this->fresh($prefix, $count);
+            $this->insert($codes, ['bot_id' => $bot, 'batch' => $batch, 'kind' => $kind->value, 'amount' => $amount, 'plan_id' => $planId, 'expires_at' => $expiresAt, 'request_key' => $key]);
+
+            return $count;
         });
+        if ($earlier !== null) {
+            return ['batch' => $batch, 'codes' => array_values(GiftCode::query()->where('request_key', $key)->orderBy('id')->pluck('code')->map(strval(...))->all())];
+        }
         $this->logger->info('{count} gift codes made in the batch «{batch}»', ['count' => count($codes), 'batch' => $batch]);
 
         return ['batch' => $batch, 'codes' => $codes];
+    }
+
+    /**
+     * The codes' rows, each with what the batch's codes share.
+     *
+     * @param list<string> $codes
+     * @param array<string, mixed> $shared
+     */
+    private function insert(array $codes, array $shared): void
+    {
+        $now = now()->utc();
+        $rows = array_map(static fn(string $code): array => ['code' => $code, 'created_at' => $now, 'updated_at' => $now] + $shared, $codes);
+        foreach (array_chunk($rows, 100) as $chunk) {
+            GiftCode::query()->insert($chunk);
+        }
     }
 
     /**
@@ -143,11 +167,9 @@ final class GiftCodes
             $this->limiter->release($key);
         }
 
-        if ($gift->redeemed_at !== null) {
-            throw new GiftCodeRefusedException($gift->redeemed_by === $customer->id ? GiftCodeRefusal::Yours : GiftCodeRefusal::Taken);
-        }
-        if ($gift->isExpired()) {
-            throw new GiftCodeRefusedException(GiftCodeRefusal::Expired);
+        $refusal = self::refusal($gift, $customer);
+        if ($refusal !== null) {
+            throw new GiftCodeRefusedException($refusal);
         }
 
         $reward = $gift->reward();
@@ -198,6 +220,16 @@ final class GiftCodes
         return strtoupper($code);
     }
 
+    /** Why the code gives the customer nothing: taken — by them or by another —, or past its last day; null while it may be taken. */
+    private static function refusal(GiftCode $gift, User $customer): ?GiftCodeRefusal
+    {
+        return match (true) {
+            $gift->redeemed_at !== null => $gift->redeemed_by === $customer->id ? GiftCodeRefusal::Yours : GiftCodeRefusal::Taken,
+            $gift->isExpired() => GiftCodeRefusal::Expired,
+            default => null,
+        };
+    }
+
     /** Takes the code and credits its Toman in one transaction: both, or neither. */
     private function credit(GiftCode $gift, User $customer, Reward $reward): Given
     {
@@ -209,21 +241,39 @@ final class GiftCodes
     }
 
     /**
-     * Takes the code, then gives the plan's service and keeps its order on the code — sent to the customer only then
-     * (`$tell`), so a message that fails takes nothing back. A service not given — no server delivers the plan now, or
-     * its order could not be made (Rewards::give() throws only then) — gives the code back.
+     * Takes the code and makes its service's order in one transaction — both, or neither: no server delivers the plan now,
+     * or the shop's selling was just suspended —, then settles and delivers that order (deliver()). A process that dies in
+     * between leaves the order on the code for resume().
      */
     private function givePlan(GiftCode $gift, User $customer, Reward $reward, bool $tell): Given
     {
-        $this->take($gift, $customer);
+        $plan = $reward->plan ?? throw new \LogicException('A plan code without its plan.');
         try {
-            $given = $this->rewards->give($customer, $reward, sprintf(self::REASON, $gift->code), tell: false);
-        } catch (\Throwable $e) {
-            GiftCode::query()->whereKey($gift->id)->where('redeemed_by', $customer->id)->update(['redeemed_by' => null, 'redeemed_at' => null]);
+            $order = $this->db->transaction(function () use ($gift, $customer, $plan): Order {
+                $this->take($gift, $customer);
+                $order = $this->rewards->openPlan($customer, $plan);
+                GiftCode::query()->whereKey($gift->id)->update(['order_id' => $order->id]);
 
-            throw $e instanceof RewardUnavailableException ? new GiftCodeRefusedException(GiftCodeRefusal::Unavailable, $e->getMessage()) : $e;
+                return $order;
+            }, Ledger::ATTEMPTS);
+        } catch (RewardUnavailableException $e) {
+            throw new GiftCodeRefusedException(GiftCodeRefusal::Unavailable, $e->getMessage());
         }
-        $gift->forceFill(['order_id' => $given->order?->id])->save();
+        $gift->forceFill(['order_id' => $order->id])->syncOriginal();
+
+        return $this->deliver($gift, $order, $reward, $tell);
+    }
+
+    /**
+     * Settles the free order of a code taken and delivers it, whatever its delivery comes to — sent to the customer only
+     * after (`$tell`), so a message that fails takes nothing back. An order that could not be settled is cancelled and
+     * the code given back.
+     */
+    private function deliver(GiftCode $gift, Order $order, Reward $reward, bool $tell): Given
+    {
+        $payment = $this->rewards->settleOpened($order, self::NOTE_NOT_MADE, static fn(): int => GiftCode::query()
+            ->whereKey($gift->id)->where('order_id', $order->id)->update(['redeemed_by' => null, 'redeemed_at' => null, 'order_id' => null]));
+        $given = new Given($reward, subscription: $order->subscription, order: $order, payment: $payment);
         if ($tell) {
             $this->rewards->sendQuietly($given, 'gift code ' . $gift->code);
         }
@@ -232,9 +282,34 @@ final class GiftCodes
     }
 
     /**
+     * The current shop's codes whose service's order was made and never settled — the process died in between
+     * (Rewards::leftOpen()) —, until `$until` (microtime): settled, delivered and sent now (Tasks\GiveGiftsTask).
+     */
+    public function resume(float $until): void
+    {
+        foreach (Rewards::leftOpen(GiftCode::query()->whereNotNull('order_id')->select('order_id')) as $order) {
+            if (microtime(true) >= $until) {
+                return;
+            }
+            try {
+                $gift = GiftCode::query()->with('plan')->where('order_id', $order->id)->first();
+                $reward = $gift?->reward();
+                if ($gift === null || $reward === null) {
+                    continue;
+                }
+                $this->deliver($gift, $order, $reward, tell: true);
+                $this->logger->info('The service of gift code {code}, left by a process that died, was given by order {order}', ['code' => $gift->code, 'order' => $order->id]);
+            } catch (\Throwable $e) {
+                Unreachable::rethrow($e);
+                $this->logger->error('The service of a gift code, order {order}, left by a process that died, could not be given: {message}', ['order' => $order->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
+        }
+    }
+
+    /**
      * Takes the code for the customer by one conditional update, so of two takers at once only one wins.
      *
-     * @throws GiftCodeRefusedException the other took it a moment ago
+     * @throws GiftCodeRefusedException the other took it, or it ran out, a moment ago
      */
     private function take(GiftCode $gift, User $customer): void
     {
@@ -243,7 +318,8 @@ final class GiftCodes
         if (!$taken) {
             $gift->refresh();
 
-            throw new GiftCodeRefusedException($gift->redeemed_by === $customer->id ? GiftCodeRefusal::Yours : ($gift->redeemed_at !== null ? GiftCodeRefusal::Taken : GiftCodeRefusal::Expired));
+            // Free again already: whoever held it was given nothing (givePlan()).
+            throw new GiftCodeRefusedException(self::refusal($gift, $customer) ?? GiftCodeRefusal::Taken);
         }
         $gift->forceFill(['redeemed_by' => $customer->id, 'redeemed_at' => $now])->syncOriginal();
     }
@@ -271,7 +347,7 @@ final class GiftCodes
 
     /**
      * @param array<string, mixed> $input
-     * @return array{int, GiftCodeKind, string|null, Plan|null, string, string, Carbon|null}
+     * @return array{int, GiftCodeKind, string|null, int|null, string, string, Carbon|null}
      * @throws ValidationException
      */
     private function validate(array $input): array
@@ -285,27 +361,27 @@ final class GiftCodes
 
         $kind = GiftCodeKind::tryFrom(Input::text($input, 'kind'));
         $amount = null;
-        $plan = null;
+        $planId = null;
         if ($kind === null) {
             $errors['kind'][] = 'نوع کد را انتخاب کنید: شارژ کیف پول یا سرویس رایگان.';
         } elseif ($kind === GiftCodeKind::Wallet) {
             $value = Input::amount($input, 'amount');
             if ($value === null || $value < Reward::WALLET_MIN || $value > WalletSettings::TOPUP_MAX) {
-                $errors['amount'][] = sprintf('مبلغ کد باید مبلغی بین %s تا %s باشد.', Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX));
+                $errors['amount'][] = sprintf('مبلغ کد باید بین %s تا %s باشد.', Money::format(Reward::WALLET_MIN), Money::format(WalletSettings::TOPUP_MAX));
             } else {
                 $amount = Money::normalize($value);
             }
         } else {
-            $id = Input::integer($input, 'plan_id');
-            $plan = $id === null ? null : Plan::query()->find($id);
-            if ($plan === null) {
-                $errors['plan_id'][] = 'پلنی را انتخاب کنید که سرویسش هدیه داده می‌شود.';
+            $planId = Input::integer($input, 'plan_id');
+            $refusal = $planId === null ? 'پلنی را انتخاب کنید که سرویسش هدیه داده می‌شود.' : PrizePlan::refusal($planId);
+            if ($refusal !== null) {
+                $errors['plan_id'][] = $refusal;
             }
         }
 
         $batch = Input::text($input, 'batch');
         $message = match (true) {
-            $batch === '' => 'نام سری کدها را بنویسید؛ مثلا «نوروز ۱۴۰۵».',
+            Text::blank($batch) => 'نام سری کدها را بنویسید؛ مثلا «نوروز ۱۴۰۵».',
             mb_strlen($batch) > self::BATCH_MAX => Validation::tooLong('نام سری', self::BATCH_MAX),
             default => null,
         };
@@ -314,7 +390,7 @@ final class GiftCodes
         }
 
         $prefix = self::normalize(Input::text($input, 'prefix'));
-        if (preg_match('/^[A-Z0-9]{0,' . self::PREFIX_MAX . '}$/', $prefix) !== 1) {
+        if (preg_match('/^[A-Z0-9]{0,' . self::PREFIX_MAX . '}\z/', $prefix) !== 1) {
             $errors['prefix'][] = 'پیشوند فقط حرف انگلیسی و عدد است، حداکثر ' . self::PREFIX_MAX . ' کاراکتر.';
         }
 
@@ -333,6 +409,6 @@ final class GiftCodes
         }
         ValidationException::ifAny($errors);
 
-        return [(int) $count, $kind ?? GiftCodeKind::Wallet, $amount, $plan, $batch, $prefix, $expiresAt];
+        return [(int) $count, $kind ?? GiftCodeKind::Wallet, $amount, $planId, $batch, $prefix, $expiresAt];
     }
 }

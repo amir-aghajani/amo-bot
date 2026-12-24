@@ -24,6 +24,12 @@ final class Receipts
 
     private const NO_FILE = 'تصویر رسید را بفرستید.';
 
+    /**
+     * What whoever reviews a payment is told when its receipt's picture was sent for another too (%s: that one's number,
+     * Payment::samePicture()); the panels' dialog says the same (components/payments/review-modal.tsx).
+     */
+    public const SAME_PICTURE = 'همین تصویر رسید برای پرداخت %s هم فرستاده شده است؛ مطمئن شوید که برای هر دو جدا واریز شده است.';
+
     public function __construct(private readonly CustomerPictures $pictures) {}
 
     /**
@@ -50,6 +56,24 @@ final class Receipts
     public function keep(Payment $payment, string $bytes, string $extension): string
     {
         return $this->pictures->keep(PictureFolder::Receipts, $payment->bot_id . '-' . $payment->id, $bytes, $extension);
+    }
+
+    /**
+     * The fingerprint of an uploaded picture, kept as `receipt_digest`: the same bytes give the same one. A copy saved
+     * again or cropped is another picture, and one sent in the bot is compared with the bot's alone (ofTelegram()).
+     */
+    public static function fingerprint(string $bytes): string
+    {
+        return hash('sha256', 'upload|' . $bytes);
+    }
+
+    /**
+     * The fingerprint of a picture sent in the bot, by its Telegram file's `file_unique_id` — the same for a photo
+     * forwarded or sent again from Telegram, whichever bot receives it —; null without one.
+     */
+    public static function ofTelegram(?string $uniqueId): ?string
+    {
+        return $uniqueId === null || $uniqueId === '' ? null : hash('sha256', 'telegram|' . $uniqueId);
     }
 
     /** Uploaded receipts nobody needs any more, by their names (CustomerPictures::discard()). */

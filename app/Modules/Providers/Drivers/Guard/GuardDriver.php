@@ -8,19 +8,19 @@ use App\Core\Drivers\Descriptor;
 use App\Core\Forms\Form;
 use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\Contracts\ShapedPerServer;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\DTO\Capabilities;
 use App\Modules\Providers\DTO\ClientNameRule;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelTokens;
 
 /**
  * The Guard connector: ErfJab's panel of subscriptions served through services — the Go rewrite, not the older
  * GuardCore, whose API it no longer has. A server's connection is the panel's address (where its dashboard opens), an
  * admin's API key from its profile or the admin's username and password, and the shared options. Its client is
- * GuardProvider; what an admin's sign-in gives outlives a request (MarzbanTokens, the panels' shared token store). A
+ * GuardProvider; what an admin's sign-in gives outlives a request (PanelTokens, the panels' shared token store). A
  * server delivering configs renews no link (ShapedPerServer: capabilitiesOf()).
  */
 final class GuardDriver implements ShapedPerServer
@@ -28,9 +28,9 @@ final class GuardDriver implements ShapedPerServer
     private const KEY = 'guard';
 
     /** An admin's API key, as its profile shows it: Guard documents no shape for it, so printable characters without a space. */
-    private const KEY_PATTERN = '/^[!-~]{16,512}$/';
+    private const KEY_PATTERN = '/^[!-~]{16,512}$/D';
 
-    public function __construct(private readonly MarzbanTokens $tokens) {}
+    public function __construct(private readonly PanelTokens $tokens) {}
 
     public function key(): string
     {
@@ -42,13 +42,13 @@ final class GuardDriver implements ShapedPerServer
         return new Descriptor(
             key: self::KEY,
             label: 'Guard',
-            description: "پنل \u{2068}Guard\u{2069} از \u{2068}ErfJab\u{2069}، نسخه تازه‌ای که جای \u{2068}GuardCore\u{2069} را گرفته. کاربرها (اشتراک‌ها) از راه سرویس‌های پنل سرویس می‌گیرند؛ اینجا هر سرویس پنل یک اینباند قابل فروش است و هر پلن می‌تواند چند سرویس را با هم بدهد.",
+            description: "پنل \u{2068}Guard\u{2069} از \u{2068}ErfJab\u{2069}، نسخه تازه‌ای که جای \u{2068}GuardCore\u{2069} را گرفته. دسترسی هر کاربر (اشتراک) را سرویس‌های پنل تعیین می‌کنند؛ اینجا هر سرویس پنل یک اینباند قابل فروش است و هر پلن می‌تواند چند سرویس را با هم بدهد.",
             form: new Form(self::KEY, [
                 // Latin words and paths are wrapped in Unicode isolates (U+2068…U+2069): in a right-to-left line «/api» reads «api/».
                 PanelConnection::address(
                     hint: "آدرسی که داشبورد \u{2068}Guard\u{2069} با آن باز می‌شود، بدون مسیر صفحه‌ها (مثل \u{2068}https://panel.example.com\u{2069}).",
                     placeholder: 'https://panel.example.com',
-                    pages: '#/(api|docs|login|dashboard)(/|$)#i',
+                    pages: '#/(api|docs|login|dashboard)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ مسیرهایی مثل \u{2068}/api\u{2069}، \u{2068}/docs\u{2069}، \u{2068}/login\u{2069} یا \u{2068}/dashboard\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -118,6 +118,6 @@ final class GuardDriver implements ShapedPerServer
 
     private static function capabilitiesWith(bool $linkRotation): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: $linkRotation, ipLimit: false, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true), configs: true);
+        return new Capabilities(inbounds: true, linkRotation: $linkRotation, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true), configs: true, switches: true);
     }
 }

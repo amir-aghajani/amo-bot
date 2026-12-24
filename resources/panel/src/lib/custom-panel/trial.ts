@@ -1,4 +1,5 @@
 import type { CustomPanelStep } from '@/lib/api-types'
+import { requestLabel } from '@/lib/custom-panel/recipe'
 
 /*
  * «آزمایش کامل» and «دریافت جواب نمونه» as the editor shows them: the steps a run on the real panel took (secrets masked
@@ -34,7 +35,7 @@ const STEP_LABELS: Record<CustomPanelStep['step'], string> = {
 
 /** A step's name — a package panel's update named for what it changes there (`packages`); one the API adds later by its key. */
 export function stepLabel(step: string, packages = false): string {
-  if (packages && step === 'update') return 'ویرایش مشخصات'
+  if (packages && step === 'update') return requestLabel('update', packages)
   return STEP_LABELS[step as CustomPanelStep['step']] ?? step
 }
 
@@ -93,7 +94,7 @@ export function packagesRead(step: CustomPanelStep | null | undefined): PackageO
 
 /**
  * The package a run is set to buy once the catalogue is read: the one picked before while it is still listed — else,
- * when the run adds days (`addsDays`), the first of limited traffic, a panel such as Connectix adding no days to an
+ * when the run adds days (`addsDays`), the first of limited traffic, as some panels add no days to an
  * unlimited one; else none, for the owner to pick.
  */
 export function packageToTry(offers: readonly PackageOffer[], picked: string | null, addsDays: boolean): PackageOffer | null {

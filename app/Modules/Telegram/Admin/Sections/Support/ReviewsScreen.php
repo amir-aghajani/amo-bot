@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Reviews\Enums\ReviewStatus;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -12,11 +13,12 @@ use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
+use App\Support\Text;
 
 /**
  * «⭐️ نظرات» (the panel's «نظرات»): the reviews written on the website by the panel's tabs — the moderation queue
- * («در انتظار») first —, each a row «chip ⭐rating · signature · words» opening its own screen (ReviewScreen) to approve,
- * reject or delete it at a tap. The panel's list route alone: the page's rows are kept for it.
+ * («در انتظار بررسی») first —, each a row «chip ⭐rating · signature · words» opening its own screen (ReviewScreen) to
+ * approve, reject or delete it at a tap. The panel's list route alone: the page's rows are kept for it.
  */
 final class ReviewsScreen extends ListScreen
 {
@@ -24,11 +26,14 @@ final class ReviewsScreen extends ListScreen
 
     public const TITLE = Icons::REVIEWS . ' نظرات';
 
-    /** The panel's status tabs, the queue first, «همه» last. */
-    public const STATUSES = ['pending' => UiWords::PENDING, 'approved' => '✅ تاییدشده', 'rejected' => UiWords::REJECTED, self::ANY => 'همه'];
+    /** A review's state in its row's chip, the queue first. */
+    private const MARK = ['pending' => '🟡', 'approved' => '✅', 'rejected' => '🔴'];
 
-    /** A review's state in its row's chip. */
-    public const MARK = ['pending' => '🟡', 'approved' => '✅', 'rejected' => '🔴'];
+    /** @return array<string, string> A review's states as chips, by the API's value: the panel's tabs before «همه» */
+    public static function statuses(): array
+    {
+        return UiWords::chips(self::MARK, static fn(string $status): string => ReviewStatus::from($status)->label());
+    }
 
     protected function screen(): string
     {
@@ -57,7 +62,7 @@ final class ReviewsScreen extends ListScreen
 
     protected function filters(): array
     {
-        return ['status' => self::STATUSES];
+        return ['status' => [...self::statuses(), self::ANY => 'همه']];
     }
 
     protected function noun(): string
@@ -96,7 +101,7 @@ final class ReviewsScreen extends ListScreen
     protected function item(array $row): Button
     {
         return Button::to(
-            (self::MARK[(string) ($row['status'] ?? '')] ?? '•') . ' ⭐' . Fmt::digits((string) max(1, min(5, (int) ($row['rating'] ?? 0)))) . ' · ' . Fmt::cut((string) ($row['name'] ?? ''), 16) . ' · ' . Fmt::cut((string) ($row['body'] ?? ''), 24),
+            (self::MARK[(string) ($row['status'] ?? '')] ?? '•') . ' ⭐' . Fmt::digits((string) max(1, min(5, (int) ($row['rating'] ?? 0)))) . ' · ' . Text::isolated(Fmt::cut((string) ($row['name'] ?? ''), 16)) . ' · ' . Text::isolated(Fmt::cut((string) ($row['body'] ?? ''), 24)),
             ReviewScreen::ID,
             Nav::SHOW,
             (int) ($row['id'] ?? 0),

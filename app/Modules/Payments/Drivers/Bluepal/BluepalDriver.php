@@ -11,6 +11,7 @@ use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Support\Persian;
 use GuzzleHttp\ClientInterface;
@@ -23,6 +24,8 @@ use GuzzleHttp\ClientInterface;
  */
 final class BluepalDriver implements GatewayDriver
 {
+    use InToman;
+
     public function __construct(private readonly ClientInterface $http) {}
 
     public function key(): string
@@ -56,7 +59,7 @@ final class BluepalDriver implements GatewayDriver
                     pattern: '/^[\x21-\x7e]{8,255}$/D',
                     mismatch: 'کلید API را همان‌طور که داشبورد بلو پال نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.',
                     missing: 'کلید API بلو پال را وارد کنید.',
-                    spec: new FieldSpec('کلید API', hint: 'کلید درگاه در داشبورد بلو پال (sk_live_…)؛ برای آزمودن، کلید حالت آزمایشی (sandbox) درگاه را بگذارید. فقط فروشگاه آن را دارد و رمزنگاری‌شده نگه داشته می‌شود.', ltr: true),
+                    spec: new FieldSpec('کلید API', hint: "کلید درگاه در داشبورد بلو پال (\u{2068}sk_live_…\u{2069})؛ برای آزمودن، کلید حالت آزمایشی (sandbox) درگاه را بگذارید. فقط فروشگاه آن را دارد و رمزنگاری‌شده نگه داشته می‌شود.", ltr: true),
                 ),
             ]),
             notes: [

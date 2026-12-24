@@ -10,6 +10,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
@@ -101,7 +102,7 @@ final class AgentsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'نماینده‌ای نیست. با تایید اولین درخواست نمایندگی، نماینده این‌جا می‌آید.';
+        return 'نماینده‌ای نیست. با تایید اولین درخواست نمایندگی، نماینده اینجا می‌آید.';
     }
 
     protected function keepsRows(): bool
@@ -117,8 +118,8 @@ final class AgentsScreen extends ListScreen
     protected function item(array $row): Button
     {
         [$sort] = self::order($this->here?->state(self::ID) ?? []);
-        $bot = is_array($row['bot'] ?? null) ? $row['bot'] : null;
-        $standing = is_array($row['standing'] ?? null) ? $row['standing'] : null;
+        $bot = Json::object($row, 'bot');
+        $standing = Json::object($row, 'standing');
         $chip = match (true) {
             is_array($standing['suspension'] ?? null) => '⏸',
             AgentScreen::concern($row) !== null => '⚠️',
@@ -126,8 +127,8 @@ final class AgentsScreen extends ListScreen
         };
         $figure = match ($sort) {
             'balance' => Messages::balance((string) ($row['balance'] ?? '0')),
-            'sold' => Fmt::plain(Fmt::number((int) ($row['counts']['sold'] ?? 0))) . ' فروش',
-            default => $bot !== null ? Fmt::plain(Fmt::bytes((int) ($bot['traffic_balance'] ?? 0))) : 'بدون ربات',
+            'sold' => Fmt::number((int) ($row['counts']['sold'] ?? 0)) . ' فروش',
+            default => $bot !== null ? Fmt::plain(Fmt::trafficBalance((int) ($bot['traffic_balance'] ?? 0))) : 'بدون ربات',
         };
 
         return Button::to(
@@ -191,10 +192,8 @@ final class AgentsScreen extends ListScreen
         }
         if ($this->levelsOf !== $admin) {
             $this->levels = [];
-            foreach ((array) ($admin->api->get('/agency/levels')['levels'] ?? []) as $level) {
-                if (is_array($level)) {
-                    $this->levels[(string) ($level['id'] ?? '')] = Fmt::name((string) ($level['name'] ?? ''));
-                }
+            foreach (Json::rows($admin->api->get('/agency/levels'), 'levels') as $level) {
+                $this->levels[(string) ($level['id'] ?? '')] = Fmt::name((string) ($level['name'] ?? ''));
             }
             $this->levelsOf = $admin;
         }

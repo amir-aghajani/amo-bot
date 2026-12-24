@@ -31,23 +31,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Signing in on the website with a six-digit code texted to an Iranian mobile (App\Support\Mobile) — while the site
- * takes it (SignInSite::allowsPhoneSignIn()):
- * - start(): the code to the number, whether or not the number has an account — the answer is the same either way.
- * - verify(): the code typed back signs in the shop's customer whose verified mobile it is (holderOf()) — offered a merge
- *   with another account holding it too (mergeOffer()) —, or registers a newcomer with the number alone
- *   (Customers::byPhone(), as every newcomer). The number is a way in of its own, but a weaker one than Telegram's or
- *   Google's: a SIM swapped, or a number the carrier gave someone else, reads its code. So an account with two-factor
- *   sign-in is asked its second step, as a password is (secondStep()), and a session it opens alone is no strong one
- *   (SignInMethod::strong()).
- * - a signed-in customer's own: a number added to their account (sendLinkCode(), proveLink()) and theirs proven again
- *   (sendReauthCode(), proveReauth()), a code good on the session that asked for it alone.
- *
- * Every code lives CODE_SECONDS, is kept only as a keyed hash and takes AuthChallenges::CODE_ATTEMPTS tries; a new one for
- * the number replaces the last once the provider took it. Every SMS is held to its budgets before it goes, given back
- * when the provider did not take it (text()); a six-digit code typed while one waits is counted against the number's
- * budget of wrong codes before it is judged (code()), and a wrong one counts as a failed sign-in. The code is never
- * logged.
+ * Signing in on the website with a six-digit code texted to an Iranian mobile (App\Support\Mobile), while the site takes
+ * it, and a signed-in customer's own number: added, or proven again. The code goes whether or not the number has an
+ * account. A SIM swapped, or a number the carrier gave someone else, reads it: an account with two-factor sign-in is
+ * still asked its second step, and a session it opens alone is no strong one. Every SMS is held to its budgets before it
+ * goes (text()), every code typed while one waits is counted before it is judged (code()); a code is never logged.
  */
 final class PhoneSignIn
 {
@@ -121,7 +109,7 @@ final class PhoneSignIn
         }
         $signedIn = $this->provider->open($user, $request, SignInMethod::Phone);
 
-        return new SignedIn($signedIn->token, $signedIn->session, $this->mergeOffer($user, $phone));
+        return new SignedIn($signedIn->token, $signedIn->session, $this->mergeOffer(new Customer($signedIn->session, $user), $phone));
     }
 
     /**
@@ -130,15 +118,15 @@ final class PhoneSignIn
      * opens one) may have no other way in: a website newcomer by phone whose number the bot's phone gate later kept on a
      * new Telegram account. Offered as every merge is (MergeOffers, accepted by POST /me/merge on the session just
      * opened), never made unasked: a number given up passes to someone else, who sees what the other account holds before
-     * taking it on. The first holder in holderOf()'s order the rules let be one with `$user`; none when they refuse every
-     * one — a banned one, two of a kind of way in, two agents — or the other has two-factor sign-in on: the number takes
-     * nobody past its second step, as it takes no sign-in past it.
+     * taking it on. The first holder in holderOf()'s order the rules let be one with theirs; none when they refuse every
+     * one — a banned one, two of a kind of way in, two agents, a role in running the shop — or the other has two-factor
+     * sign-in on: the number takes nobody past its second step, as it takes no sign-in past it.
      */
-    public function mergeOffer(User $user, string $phone): ?MergeOffer
+    public function mergeOffer(Customer $customer, string $phone): ?MergeOffer
     {
-        foreach (self::holders($phone)->whereKeyNot($user->id)->get() as $other) {
+        foreach (self::holders($phone)->whereKeyNot($customer->user->id)->get() as $other) {
             try {
-                return $this->offers->offer($user, $other, ['phone' => $phone], byAddress: true);
+                return $this->offers->offer($customer, $other, ['phone' => $phone], byAddress: true);
             } catch (AccountRefusedException) {
                 // Not with this one: the next holder, if any.
             }
@@ -271,7 +259,7 @@ final class PhoneSignIn
         }
         $this->customers->seen($user);
 
-        return new TwoFactorChallenge($this->challenges->issue(ChallengePurpose::TwoFactor, null, $user, [TwoFactor::BY_PHONE => $phone], TwoFactor::CHALLENGE_SECONDS), TwoFactor::CHALLENGE_SECONDS);
+        return $this->challenges->secondStep($user, [TwoFactor::BY_PHONE => $phone]);
     }
 
     /**
@@ -338,7 +326,7 @@ final class PhoneSignIn
         }
         $this->throttle->check(SignInThrottle::WEBSITE, $request, $phone);
 
-        $waiting = preg_match('/^\d{6}$/', $code) === 1 && $this->challenges->liveCode($purpose, $subject, $holder) !== null;
+        $waiting = preg_match('/^\d{6}$/D', $code) === 1 && $this->challenges->liveCode($purpose, $subject, $holder) !== null;
         $opened = false;
         if ($waiting) {
             $this->throttle->textedCode($phone, $holder?->id);

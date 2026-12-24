@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Wheel;
 
+use App\Modules\Rewards\DTO\Reward;
+use App\Modules\Rewards\Services\WheelPrizes;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\FormScreen;
 use App\Modules\Telegram\Admin\Sections\Marketing\Form\Step;
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Users\Services\WalletSettings;
 
 /**
  * «➕ افزودن جایزه» / «✏️ ویرایش» (the panel's PrizeForm): the slice's label, what it gives — nothing, Toman, GB, days or a
@@ -39,20 +44,20 @@ final class WheelPrizeForm extends FormScreen
     protected function steps(Admin $admin): array
     {
         return [
-            Step::text('label', 'متن روی گردونه', 'همان چیزی که مشتری روی گردونه و در نتیجه چرخش می‌بیند؛ حداکثر ۳۲ کاراکتر.')->asks('روی گردونه چه نوشته شود؟')->example('۱۰ گیگ حجم'),
-            Step::choice('kind', 'جایزه', Marketing::PRIZES, '«پوچ» چیزی نمی‌دهد؛ برای این‌که هر چرخشی برنده نباشد.')->asks('این جایزه چه بدهد؟'),
-            Step::money('wallet', 'مبلغ جایزه', 'به کیف پول مشتری اضافه می‌شود.')->asks('چه مبلغی به کیف پول اضافه شود؟')->example('۱۰۰۰۰')->as('amount')->when('kind', ['wallet']),
-            Step::decimal('traffic', 'حجم جایزه', 'گیگابایت', 'به سرویس فعال مشتری اضافه می‌شود؛ اعشار هم می‌شود.')->asks('چند گیگابایت حجم بدهد؟')->example('۲.۵')->as('amount')->when('kind', ['traffic']),
-            Step::count('days', 'زمان جایزه', 'روز', 'به سرویس فعال مشتری اضافه می‌شود.')->asks('چند روز زمان بدهد؟')->as('amount')->range(1, 3650)->when('kind', ['days']),
-            Step::choice('plan_id', 'پلن جایزه', static fn(): array => Marketing::giftPlans($admin), 'یک سرویس رایگان از این پلن، روی اولین سروری که همان لحظه تحویل بدهد.')->asks('سرویس رایگان از کدام پلن؟')->when('kind', ['plan']),
-            Step::count('weight', 'وزن', '', 'شانس هر جایزه، وزن آن تقسیم بر جمع وزن جایزه‌های فعال است؛ جایزه پروزن‌تر بیشتر می‌آید.')->asks('وزن این جایزه چقدر باشد؟')->range(1, 10_000)->quick('۱', 1)->quick('۵', 5)->quick('۱۰', 10),
+            Step::text('label', 'متن روی گردونه', 'همان چیزی که مشتری روی گردونه و در نتیجه چرخش می‌بیند؛ حداکثر ' . Fmt::number(WheelPrizes::LABEL_MAX) . ' کاراکتر.')->asks('روی گردونه چه نوشته شود؟')->example('۱۰ گیگ حجم'),
+            Step::choice('kind', 'جایزه', Marketing::wheelPrizes(), '«پوچ» چیزی نمی‌دهد؛ برای این‌که هر چرخشی برنده نباشد.')->asks('این جایزه چه بدهد؟'),
+            Step::money('wallet', 'مبلغ جایزه', 'به کیف پول مشتری اضافه می‌شود.')->asks('چه مبلغی به کیف پول اضافه شود؟')->example('۱۰۰۰۰')->as('amount')->range(Reward::WALLET_MIN, WalletSettings::TOPUP_MAX)->when('kind', ['wallet']),
+            Step::gigabytes('traffic', 'حجم جایزه', 'به سرویس فعال مشتری اضافه می‌شود؛ عدد اعشاری هم می‌شود نوشت.')->asks('چند گیگابایت حجم بدهد؟')->example('۲٫۵')->as('amount')->range(0, WheelPrizes::TRAFFIC_MAX)->when('kind', ['traffic']),
+            Step::count('days', 'زمان جایزه', 'روز', 'به سرویس فعال مشتری اضافه می‌شود.')->asks('چند روز زمان بدهد؟')->as('amount')->range(1, WheelPrizes::DAYS_MAX)->when('kind', ['days']),
+            Step::choice('plan_id', 'پلن جایزه', fn(): array => Marketing::giftPlans($admin, $this->draft($admin)['plan_id'] ?? null), 'یک سرویس رایگان از این پلن، روی اولین سروری که همان لحظه تحویل بدهد.')->asks('سرویس رایگان از کدام پلن؟')->when('kind', ['plan']),
+            Step::count('weight', 'وزن', '', 'شانس هر جایزه، وزن آن تقسیم بر جمع وزن جایزه‌های فعال است؛ جایزه پروزن‌تر بیشتر می‌آید.')->asks('وزن این جایزه چقدر باشد؟')->range(1, WheelPrizes::WEIGHT_MAX)->quick('۱', 1)->quick('۵', 5)->quick('۱۰', 10),
             Step::active('enabled', 'جایزه غیرفعال روی گردونه نمی‌آید.')->later(),
         ];
     }
 
     protected function blank(Admin $admin): array
     {
-        return ['label' => '', 'kind' => 'wallet', 'wallet' => null, 'traffic' => null, 'days' => null, 'plan_id' => null, 'weight' => 1, 'enabled' => true];
+        return ['label' => '', 'kind' => 'wallet', 'wallet' => null, 'traffic' => null, 'days' => null, 'plan_id' => null, 'weight' => 1, 'enabled' => true, 'nonce' => bin2hex(random_bytes(8))];
     }
 
     protected function row(Admin $admin, int $id): ?array
@@ -96,9 +101,10 @@ final class WheelPrizeForm extends FormScreen
         return $body;
     }
 
+    /** A new one is made once, under the key its draft keeps for these very values. */
     protected function store(Admin $admin, int $id, array $body): array
     {
-        $answer = $id === 0 ? $admin->api->post('/wheel/prizes', $body) : $admin->api->put("/wheel/prizes/{$id}", $body);
+        $answer = $id === 0 ? $admin->api->post('/wheel/prizes', $body, Customer::onceKey($this->draft($admin), $body)) : $admin->api->put("/wheel/prizes/{$id}", $body);
 
         return Json::part($answer, 'prize');
     }

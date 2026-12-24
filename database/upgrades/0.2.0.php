@@ -294,10 +294,13 @@ return static function (Builder $schema, Connection $db): void {
     $addForeignKey('referral_alerts', 'referrer_id', 'users', 'cascade');
 
     // Renewals now earn a commission of their own (`referral.renewal_rate`). A shop that set its rate keeps renewals at
-    // that rate, as before, until its owner sets them apart.
-    $kept = $db->table('settings')->where('key', 'referral.renewal_rate')->pluck('bot_id')->all();
-    foreach ($db->table('settings')->where('key', 'referral.rate')->whereNotIn('bot_id', $kept)->get(['bot_id', 'value']) as $rate) {
-        $db->table('settings')->insert(['bot_id' => $rate->bot_id, 'key' => 'referral.renewal_rate', 'value' => $rate->value, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+    // that rate, as before, until its owner sets them apart. Only while the services' days are there, which the last step
+    // drops: a shop past 0.2.0 with no renewal rate kept has the default, not one to be written for it.
+    if ($schema->hasColumn('subscriptions', 'duration_days')) {
+        $kept = $db->table('settings')->where('key', 'referral.renewal_rate')->pluck('bot_id')->all();
+        foreach ($db->table('settings')->where('key', 'referral.rate')->whereNotIn('bot_id', $kept)->get(['bot_id', 'value']) as $rate) {
+            $db->table('settings')->insert(['bot_id' => $rate->bot_id, 'key' => 'referral.renewal_rate', 'value' => $rate->value, 'updated_at' => gmdate('Y-m-d H:i:s')]);
+        }
     }
 
     // Terms in hours (hourly plans): each table's days × 24, then the days' column dropped. While `duration_days` is

@@ -61,6 +61,7 @@ The shop's daily work; each operation answers like its panel counterpart (linked
 | [`GET /users/{id}/wallet`](#get-usersidwallet) | A customer's wallet balance and ledger |
 | [`POST /users/{id}/wallet`](#post-usersidwallet) | Credit or debit a customer's wallet |
 | [`POST /users/{id}/orders`](#post-usersidorders) | Make an order for a customer by hand («افزودن سفارش»), paid and delivered at once |
+| [`GET /users/{id}/orders/gifts`](#get-usersidordersgifts) | The gifts a paid order of a plan made for the customer by hand now would bring them («هدیه همراه خرید»), before it is made |
 | [`PUT /users/{id}/groups`](#put-usersidgroups) | Set a customer's groups |
 | [`PUT /users/{id}/phone-exempt`](#put-usersidphone-exempt) | Excuse a customer from the shop's phone rule, or hold them to it again |
 | [`GET /users/{id}/payment-methods`](#get-usersidpayment-methods) | «روش‌های پرداخت» on a customer's page |
@@ -98,6 +99,7 @@ The shop's daily work; each operation answers like its panel counterpart (linked
 | [`POST /subscriptions/{id}/disable`](#post-subscriptionsiddisable) | Switch a service off on its panel |
 | [`POST /subscriptions/{id}/enable`](#post-subscriptionsidenable) | Switch a service back on |
 | [`POST /subscriptions/{id}/move`](#post-subscriptionsidmove) | Move a service to another server |
+| [`GET /subscriptions/{id}/usage-charges`](#get-subscriptionsidusage-charges) | The wallet charges of a service the wallet pays as it is used («پرداخت به ازای مصرف», `SubscriptionRow.meter`), newest first |
 | [`GET /subscriptions/{id}/refund-quote`](#get-subscriptionsidrefund-quote) | What deleting the service would give back to its customer's wallet now («بازگشت به کیف پول» in the delete confirmation), worked out by the shop's rule («بازگشت وجه» |
 | [`POST /subscriptions/{id}/delete`](#post-subscriptionsiddelete) | Delete a service from its panel and from the shop |
 | [`GET /subscriptions/{id}/transfer`](#get-subscriptionsidtransfer) | «انتقال سرویس», before it is done |
@@ -198,7 +200,7 @@ All broadcast («ارسال همگانی») runs, newest first. Broadcasts are c
 
 ### POST /broadcasts/{id}/pause
 
-Pause a broadcast that is sending.
+Pause a broadcast that is sending. A 422 on `status` when it is not.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/broadcasts/{id}/pause`](Panels-API-Reference.md#post-apipanelbroadcastsidpause).
@@ -222,7 +224,7 @@ Pause a broadcast that is sending.
 
 ### POST /broadcasts/{id}/resume
 
-Resume a paused broadcast. The scheduler continues sending it.
+Resume a paused broadcast. The scheduler continues sending it. A 422 on `status` when it is not paused.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/broadcasts/{id}/resume`](Panels-API-Reference.md#post-apipanelbroadcastsidresume).
@@ -246,7 +248,7 @@ Resume a paused broadcast. The scheduler continues sending it.
 
 ### POST /broadcasts/{id}/cancel
 
-Cancel a broadcast. Messages already sent stay.
+Cancel a broadcast. Messages already sent stay. A 422 on `status` once it is over.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/broadcasts/{id}/cancel`](Panels-API-Reference.md#post-apipanelbroadcastsidcancel).
@@ -270,7 +272,7 @@ Cancel a broadcast. Messages already sent stay.
 
 ### POST /broadcasts/{id}/unpin
 
-Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run.
+Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run. A 422 on `status` when no message of it is pinned, or while it is being unpinned already.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/broadcasts/{id}/unpin`](Panels-API-Reference.md#post-apipanelbroadcastsidunpin).
@@ -321,24 +323,31 @@ A plan's whole form, to add or update it: its texts, its price, what it gives (0
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes |  |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `description` | string | no | Shown with the plan in the bot; blank for none. |
-| `price` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for a free plan. |
+| `price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) | yes | In `price_currency`: whole Toman, or at most that currency's decimals; 0 for a free plan. A `usage` plan's is its one-time creation fee: blank is 0. |
 | `duration_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in hours from the first connection (a daily plan's is days × 24); 0 never ends. This or `duration_days` is required; when both are sent, this one is used. |
 | `duration_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in whole days (the older alternative to `duration_hours`); 0 never ends. |
 | `traffic_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Gigabytes; 0 for unlimited, which an agent's shop refuses (its traffic is prepaid). |
 | `ip_limit` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Devices at once; 0 for unlimited. |
-| `first_purchase_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), whole Toman below `price`; 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `agent_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), whole Toman below `price`. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `first_purchase_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), in `price_currency` below `price` (in Toman too, after rounding); 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `agent_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), in `price_currency` below `price` (in Toman too, after rounding). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `checkout_note` | string or null | no | A note shown under the bot's checkout for this plan, at most 500 characters. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `button_style` | string: ``, `primary`, `success`, `danger`, `null` or null | no | The colour of its button in the bot's plan list: blue, green or red. Blank or null for the client's default. Left out: the default for a new plan, unchanged for an existing one. |
 | `button_row` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many buttons share its row there, 1 to 3. Left out: a row of its own for a new plan, unchanged for an existing one. |
 | `badge` | string: ``, `bestseller`, `recommended`, `vip`, `null` or null | no | The label its card wears in the mini app and on the website (a PlanBadge). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
+| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
 | `category_id` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | A category id (`PlanCategoryRow.id`); blank or 0 for none. |
 | `servers` | list of [PlanServerEntryInput](API-Schemas.md#planserverentryinput) | yes | At least one, each server once. |
 | `is_active` | boolean | no | Left out: on for a new plan, unchanged for an existing one. |
+| `for_purchase` | boolean or null | no | «در خرید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). Both off is refused — switch the plan off with `is_active` instead. |
+| `for_renewal` | boolean or null | no | «در تمدید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). |
+| `price_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | «ارز قیمت». Left out: IRT for a new plan, unchanged for an existing Toman one; an existing plan priced in another currency is refused without it (a 422 on `price_currency`: a form that knows of no currencies would send Toman as that currency's numbers). A currency whose rate is not usable now is refused (a 422 on `price_currency` saying why): its prices would come to no Toman. |
+| `fixed_prices` | map of [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت ثابت ارزی»: the regular price in other currencies, by code, each above zero at most at its decimals; not IRT nor `price_currency`. Null or {} for none. Left out: none for a new plan, unchanged for an existing one. Refusals under `fixed_prices.<CODE>`. |
+| `billing` | string: ``, `term`, `usage`, `null` or null | no | How the plan is paid for (PlanBilling). Blank, null or left out: `term` for a new plan, unchanged for an existing one. Changed only while no order or service points at the plan, and to `usage` only while no prize or gift gives it (else a 422 on `billing`, which says where it is given). A `usage` plan has no term (`duration_hours`/`duration_days` 0, blank or left out), no traffic (`traffic_gb` 0, blank or left out — in an agent's shop too), no renewals (`for_renewal` left out is off; on is a 422), no `extras` of its own (anything but null is a 422), and is sold only on servers whose panel switches a client off and on and sells no packages (a 422 on `servers`); `price` is its one-time creation fee (0: free). |
+| `gb_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت هر گیگابایت» of a `usage` plan, in `price_currency`, above zero: whole Toman, or up to that currency's decimals and 4 at least (0.025 dollars) — in Toman it comes to whole Toman, rounded up, at most 100,000,000 (more is a 422 on `gb_price`; past it at a later rate the plan is not sold). Required for a new usage plan; blank, null or left out, an existing usage plan keeps its own — but not one written in the currency the save changes from (a 422 on `gb_price`). Ignored for a plan by the term. |
 
 **Answers**
 
@@ -378,7 +387,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -407,7 +416,7 @@ A bulk change of several plans' prices: raise or lower the named prices by a per
 | `mode` | string: `percent`, `amount` | yes | A percent of each price (at most 1000, or 100 for a decrease), or a number of Toman. |
 | `value` | [AmountInput](API-Schemas.md#amountinput) | yes | The percent (decimals allowed) or whole Toman; above zero. |
 | `round_to` | integer: `1`, `100`, `1000`, `10000` | yes | Each new price is rounded to the nearest multiple of this; 1 means whole Toman. |
-| `prices` | list of string: `price`, `first_purchase_price`, `agent_price` | yes | Which prices change: the price, the first-purchase price, the agent price. |
+| `prices` | list of string: `price`, `first_purchase_price`, `agent_price`, `gb_price`, at least 1 | yes | Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). |
 
 **Answers**
 
@@ -420,7 +429,7 @@ A bulk change of several plans' prices: raise or lower the named prices by a per
 
 ### POST /plans/prices
 
-Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan.
+Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, one only its rounding makes free, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `catalog` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/plans/prices`](Panels-API-Reference.md#post-apipanelplansprices).
@@ -436,10 +445,14 @@ A bulk change of several plans' prices as it is made: the change previewed (Plan
 | `mode` | string: `percent`, `amount` | yes | A percent of each price (at most 1000, or 100 for a decrease), or a number of Toman. |
 | `value` | [AmountInput](API-Schemas.md#amountinput) | yes | The percent (decimals allowed) or whole Toman; above zero. |
 | `round_to` | integer: `1`, `100`, `1000`, `10000` | yes | Each new price is rounded to the nearest multiple of this; 1 means whole Toman. |
-| `prices` | list of string: `price`, `first_purchase_price`, `agent_price` | yes | Which prices change: the price, the first-purchase price, the agent price. |
+| `prices` | list of string: `price`, `first_purchase_price`, `agent_price`, `gb_price`, at least 1 | yes | Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). |
 | `previewed` | list of object, at most 1000 | no | Each plan's prices as the preview showed them: its `changes`' `id` and `before`. Sent, the change is the one previewed or none: a plan whose prices moved since (another change meanwhile, or this one sent again) is refused with a 422 on `plan_ids` naming it. Left out, the change is applied to the prices as they are. |
 | `previewed[].id` | integer | yes |  |
-| `previewed[].before` | [PlanPrices](API-Schemas.md#planprices) | yes |  |
+| `previewed[].before` | object | yes | The plan's prices as `before` of the preview gave them (PlanPrices). `gb_price` left out reads as null, as a plan by the term has none. |
+| `previewed[].before.price` | string | yes |  |
+| `previewed[].before.first_purchase_price` | string or null | yes |  |
+| `previewed[].before.agent_price` | string or null | yes |  |
+| `previewed[].before.gb_price` | string or null | no |  |
 
 **Answers**
 
@@ -469,24 +482,31 @@ A plan's whole form, to add or update it: its texts, its price, what it gives (0
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes |  |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `description` | string | no | Shown with the plan in the bot; blank for none. |
-| `price` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for a free plan. |
+| `price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) | yes | In `price_currency`: whole Toman, or at most that currency's decimals; 0 for a free plan. A `usage` plan's is its one-time creation fee: blank is 0. |
 | `duration_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in hours from the first connection (a daily plan's is days × 24); 0 never ends. This or `duration_days` is required; when both are sent, this one is used. |
 | `duration_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in whole days (the older alternative to `duration_hours`); 0 never ends. |
 | `traffic_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Gigabytes; 0 for unlimited, which an agent's shop refuses (its traffic is prepaid). |
 | `ip_limit` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Devices at once; 0 for unlimited. |
-| `first_purchase_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), whole Toman below `price`; 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `agent_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), whole Toman below `price`. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `first_purchase_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), in `price_currency` below `price` (in Toman too, after rounding); 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `agent_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), in `price_currency` below `price` (in Toman too, after rounding). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `checkout_note` | string or null | no | A note shown under the bot's checkout for this plan, at most 500 characters. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `button_style` | string: ``, `primary`, `success`, `danger`, `null` or null | no | The colour of its button in the bot's plan list: blue, green or red. Blank or null for the client's default. Left out: the default for a new plan, unchanged for an existing one. |
 | `button_row` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many buttons share its row there, 1 to 3. Left out: a row of its own for a new plan, unchanged for an existing one. |
 | `badge` | string: ``, `bestseller`, `recommended`, `vip`, `null` or null | no | The label its card wears in the mini app and on the website (a PlanBadge). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
+| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
 | `category_id` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | A category id (`PlanCategoryRow.id`); blank or 0 for none. |
 | `servers` | list of [PlanServerEntryInput](API-Schemas.md#planserverentryinput) | yes | At least one, each server once. |
 | `is_active` | boolean | no | Left out: on for a new plan, unchanged for an existing one. |
+| `for_purchase` | boolean or null | no | «در خرید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). Both off is refused — switch the plan off with `is_active` instead. |
+| `for_renewal` | boolean or null | no | «در تمدید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). |
+| `price_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | «ارز قیمت». Left out: IRT for a new plan, unchanged for an existing Toman one; an existing plan priced in another currency is refused without it (a 422 on `price_currency`: a form that knows of no currencies would send Toman as that currency's numbers). A currency whose rate is not usable now is refused (a 422 on `price_currency` saying why): its prices would come to no Toman. |
+| `fixed_prices` | map of [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت ثابت ارزی»: the regular price in other currencies, by code, each above zero at most at its decimals; not IRT nor `price_currency`. Null or {} for none. Left out: none for a new plan, unchanged for an existing one. Refusals under `fixed_prices.<CODE>`. |
+| `billing` | string: ``, `term`, `usage`, `null` or null | no | How the plan is paid for (PlanBilling). Blank, null or left out: `term` for a new plan, unchanged for an existing one. Changed only while no order or service points at the plan, and to `usage` only while no prize or gift gives it (else a 422 on `billing`, which says where it is given). A `usage` plan has no term (`duration_hours`/`duration_days` 0, blank or left out), no traffic (`traffic_gb` 0, blank or left out — in an agent's shop too), no renewals (`for_renewal` left out is off; on is a 422), no `extras` of its own (anything but null is a 422), and is sold only on servers whose panel switches a client off and on and sells no packages (a 422 on `servers`); `price` is its one-time creation fee (0: free). |
+| `gb_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت هر گیگابایت» of a `usage` plan, in `price_currency`, above zero: whole Toman, or up to that currency's decimals and 4 at least (0.025 dollars) — in Toman it comes to whole Toman, rounded up, at most 100,000,000 (more is a 422 on `gb_price`; past it at a later rate the plan is not sold). Required for a new usage plan; blank, null or left out, an existing usage plan keeps its own — but not one written in the currency the save changes from (a 422 on `gb_price`). Ignored for a plan by the term. |
 
 **Answers**
 
@@ -529,7 +549,7 @@ A row's on/off switch (a plan, a category). A JSON boolean only.
 
 ### DELETE /plans/{id}
 
-Delete a plan. Only a plan no order or service was ever made with; otherwise a 409 (switch it off instead).
+Delete a plan. Only a plan no order or service was ever made with, and that no gift offer («هدیه همراه خرید») gives nor any order is still promised as a free service; otherwise a 409 whose message says why, naming the offer (switch the plan off instead).
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `catalog` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`DELETE /api/{panel}/plans/{id}`](Panels-API-Reference.md#delete-apipanelplansid).
@@ -602,6 +622,7 @@ A plan category to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique in the shop. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `is_active` | boolean | no | Left out: on for a new category, unchanged for an existing one. |
@@ -628,7 +649,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -658,6 +679,7 @@ A plan category to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique in the shop. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `is_active` | boolean | no | Left out: on for a new category, unchanged for an existing one. |
@@ -849,6 +871,7 @@ A manual credit or debit, with the line the customer sees in their ledger. A deb
 | `type` | [WalletTransactionType](API-Schemas.md#wallettransactiontype) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, above zero. |
 | `description` | string | no | The ledger line, at most 190 characters. Blank for the default wording. |
+| `expected_balance` | string matching `^(-?[0-9]{1,12}(\.[0-9]{1,2})?)?$` | no | The balance the page showed the admin, as the API gave it (`balance`, "-20000.00" for a debt). Sent, the change is made at that balance alone: another one now is a 409 on `expected_balance` naming it («موجودی این کاربر از وقتی صفحه را دیدید عوض شده و الان …»), nothing written — read the wallet again and show it: a debit may leave a debt the page did not say. The same change sent again under its `Idempotency-Key` is still answered by the line it wrote. Left out or blank: at whatever the balance is. |
 
 **Answers**
 
@@ -881,6 +904,7 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `plan_id` | integer or null | no | A plan of the shop, switched on or off; left out or null for support's own numbers. |
+| `expected_gb_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | Required for a `usage` plan («پرداخت به ازای مصرف»), ignored for any other order: the price per GB the screen showed whoever makes the order, in Toman — the plan's `gb_price` —, since the customer's wallet will pay it for every GB. Left out (a client that does not know those plans reads one as free and unlimited), or another than it is now: a 422 on `expected_gb_price` saying the price now, with nothing made. A request repeated with its `Idempotency-Key` is answered by its order. |
 | `traffic_gb` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Whole gigabytes, 0 (unlimited) to 10000. Not in an agent's shop: 0, or more than the agent has left. |
 | `days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Whole days from the first connection, 0 (never ends) to 365. |
 | `devices` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Devices at once, 0 (unlimited) to 100. |
@@ -889,6 +913,9 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 | `payment` | [ManualPayment](API-Schemas.md#manualpayment) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | no | Whole Toman above zero, at most 100,000,000, for `wallet` and `outside`; ignored for `free`. |
 | `note` | string | no | Support's note, kept on the order and said in the report group; at most 300 characters. |
+| `with_gifts` | boolean | no | Whether the order gets the shop's gifts that hold for it («هدیه همراه خرید»); left out, true. A `free` order and one of support's own numbers get none. |
+| `gift_picks` | list of integer, at most 20 | no | The gifts picked where an offer lets the customer choose one (`PurchaseGift.mode` `choice`), by their ids (`PurchaseGiftItem.id`), one of each offer; an offer with none picked gives its first. Ignored without gifts (`with_gifts` false). |
+| `expected_gifts` | string or null | no | The `gifts_key` of the gifts the screen showed (`GET /users/{id}/orders/gifts` at this plan, server and amount): others now are a 409 on `expected_gifts`, nothing made. Left out, the order gets what holds as it is made. Ignored for an order that gets none. |
 
 **Answers**
 
@@ -896,6 +923,32 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 |---|---|---|
 | `200` | The order the key made before, as it is now | [ManualOrderResponse](API-Schemas.md#manualorderresponse) |
 | `201` | Made, paid and delivered — or paid with its delivery failed | [ManualOrderResponse](API-Schemas.md#manualorderresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /users/{id}/orders/gifts
+
+The gifts a paid order of a plan made for the customer by hand now would bring them («هدیه همراه خرید»), before it is made.
+
+- **Who:** an admin of the shop, signed in on its website, when the website grants `manual_orders` ([grants](#grants)) and the sign-in is at most 15 minutes old.
+- **In the panels:** [`GET /api/{panel}/users/{id}/orders/gifts`](Panels-API-Reference.md#get-apipanelusersidordersgifts).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `plan_id` | query | integer | yes | The plan the order is of |
+| `server_id` | query | integer | yes | The server its service goes to |
+| `amount` | query | string | no | What the order is paid at, in whole Toman; left out, the plan's price |
+| `gift_picks` | query | string | no | The gifts picked so far where an offer lets the customer choose, by their ids with commas between (`12,45`); an offer with none picked, or none of its gifts among them, gives its first |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [ManualOrderGiftsResponse](API-Schemas.md#manualordergiftsresponse) |
 | `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
@@ -1015,7 +1068,7 @@ A customer's rule on one payment method.
 
 ### POST /users/{id}/message
 
-Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.
+Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it. Repeated with the same `Idempotency-Key`, it answers what came of the first: the customer gets the message once.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/users/{id}/message`](Panels-API-Reference.md#post-apipanelusersidmessage).
@@ -1025,12 +1078,13 @@ Send a customer a message from support («ارسال پیام»). The shop's bot
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `text` | string | yes | Plain text, line breaks kept; 1 to 3,500 characters once trimmed, counted as Telegram counts them — an emoji is two (blank: 422). |
+| `text` | string, length at least 1, length at most 3500 | yes | Plain text, line breaks kept; 1 to 3,500 characters once trimmed, counted as Telegram counts them — an emoji is two (blank: 422). |
 
 **Answers**
 
@@ -1118,6 +1172,7 @@ A customer group to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
 | `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
@@ -1144,7 +1199,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -1174,6 +1229,7 @@ A customer group to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
 | `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
@@ -1263,7 +1319,7 @@ One order, as the list shows it.
 
 ### POST /orders/{id}/retry
 
-Retry delivering a paid order whose delivery failed or stalled.
+Retry delivering a paid order whose delivery failed or stalled. A delivery that fails again is a 200 with the order still `failed` (`notes` says why). A 422 on `status` for an order that is not stuck, or that is being delivered at that moment.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/orders/{id}/retry`](Panels-API-Reference.md#post-apipanelordersidretry).
@@ -1287,7 +1343,7 @@ Retry delivering a paid order whose delivery failed or stalled.
 
 ### POST /orders/{id}/cancel
 
-Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review.
+Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review. A 422 on `status` when it is no longer unpaid, or on `note` over 300 characters.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/orders/{id}/cancel`](Panels-API-Reference.md#post-apipanelordersidcancel).
@@ -1357,9 +1413,9 @@ Which receipts waiting for review to reject: the payments `ids` names, or `all` 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 100 | no | Payment ids, at most 100. Those no longer waiting for review are skipped. |
+| `ids` | list of integer, at least 1, at most 100 | no | Payment ids, at most 100. Those no longer waiting for review are skipped. |
 | `all` | boolean | no | True for every receipt waiting for review that had come by `until`, the oldest first — at most 100 a request (`left` says how many of them still wait). |
-| `until` | string (date-time) | no | With `all`: the previous answer's `until`, so the next round takes no receipt sent since the first began. Left out, now; never later than now. |
+| `until` | string (date-time) | no | With `all`: the `meta.as_of` of the list the admin saw (`GET /payments`), then each answer's `until`, so no round takes a receipt sent since. Left out, now; never later than now. |
 | `note` | string | no |  |
 
 **Answers**
@@ -1428,7 +1484,13 @@ Approve a payment and deliver what it paid for. With a receipt in review, or by 
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
 
-**Body:** none.
+**Body**, as JSON:
+
+What the screen an approval is made from showed.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `expected_status` | [PaymentStatus](API-Schemas.md#paymentstatus) or null | no | The payment's status as the screen showed it: another one now is a 409 on `status`, nothing changed. Left out, none is held to. |
 
 **Answers**
 
@@ -1491,7 +1553,7 @@ Attach one of those deposits to this payment: Rikhtam sends it to the shop again
 
 ### POST /payments/{id}/reject
 
-Reject a receipt.
+Reject a receipt. The payment fails with the note, its order stays open to be paid again, and the customer is told. A 422 on `status` for a payment with no receipt in review (another decision came first), or on `note` over 300 characters.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/reject`](Panels-API-Reference.md#post-apipanelpaymentsidreject).
@@ -1521,7 +1583,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /payments/{id}/cancel
 
-Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review.
+Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review. On an online payment held after its order closed (`held`, `cancelled` already) it is support's word that they settled it: nothing moves. A 422 on `status` when its state does not allow it (`actions.cancel`), or on `note` over 300 characters; a 409 on `status` when it is no longer in the `expected_status` sent, nothing changed.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/cancel`](Panels-API-Reference.md#post-apipanelpaymentsidcancel).
@@ -1534,11 +1596,12 @@ Cancel an unpaid payment and its open order. If another payment of the order has
 
 **Body**, as JSON:
 
-Support's note to the customer with a decision (a cancellation, a rejection, a service switched off, an agency refused or ended). It is a separate line of the message they get. At most 300 characters; blank for none.
+Support's note to the customer with a payment's cancellation, at most 300 characters (blank for none), and what the question showed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `note` | string | no |  |
+| `expected_status` | [PaymentStatus](API-Schemas.md#paymentstatus) or null | no | As `PaymentApproveRequest.expected_status`. |
 
 **Answers**
 
@@ -1551,7 +1614,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /payments/{id}/remind
 
-Remind the customer to pay. The answer says whether the reminder reached them.
+Remind the customer to pay. The answer says whether the reminder reached them (`delivery`). Repeated with the same `Idempotency-Key`, it answers what came of the first, and nothing more is sent. A 422 on `status` when the payment no longer waits for the customer (`actions.remind`).
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/remind`](Panels-API-Reference.md#post-apipanelpaymentsidremind).
@@ -1561,6 +1624,7 @@ Remind the customer to pay. The answer says whether the reminder reached them.
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body:** none.
 
@@ -1627,7 +1691,7 @@ Give an online payment's gateway the transaction id its own panel shows for this
 
 ### POST /payments/{id}/retry
 
-Retry the delivery of what a paid payment bought.
+Retry the delivery of what a paid payment bought. As `POST /orders/{id}/retry`: a delivery that fails again is a 200 with the order still `failed`, and a payment whose order is not stuck a 422 on `status`.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/retry`](Panels-API-Reference.md#post-apipanelpaymentsidretry).
@@ -1651,7 +1715,7 @@ Retry the delivery of what a paid payment bought.
 
 ### POST /payments/{id}/refund
 
-Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are.
+Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; the gifts the order came with too — free services deleted, discount codes switched off, wallet credit taken out of the amount —, but what a code used took off, and a free service paid for since or handed to another customer (`PaymentRow.gifts` says which); in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. A 403 for an admin's own payment. With `refund_fingerprint`, a 409 on `status`, nothing refunded, once what the refund takes back or gives is no longer what the row showed (the order delivered since): read the payment again. The service's own refusals come as they are, nothing refunded: a 409 while another change to it is running, a 429 past the shop's panel operations (as `POST /subscriptions/{id}/sync`).
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `refunds` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/payments/{id}/refund`](Panels-API-Reference.md#post-apipanelpaymentsidrefund).
@@ -1664,11 +1728,12 @@ Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amou
 
 **Body**, as JSON:
 
-Support's note on a refund. It is a line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none.
+A refund: support's note on it, and what its question showed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `note` | string | no |  |
+| `note` | string | no | A line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none. |
+| `refund_fingerprint` | string or null | no | The row's `refund_fingerprint` as the question showed it: a refund that would do otherwise by now — its order delivered since (its service would go), another amount, other gifts — is a 409 on `status`, nothing refunded: read the payment again and ask again. Left out, the refund is made as it stands. |
 
 **Answers**
 
@@ -1732,7 +1797,7 @@ One service, as the list shows it.
 
 ### POST /subscriptions/{id}/sync
 
-Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last).
+Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). A service its panel no longer has comes back `deleted`. A 422 on `status` for a service gone from its panel already; a 502 under `panel` when the panel does not answer; a 429 with `Retry-After` past the shop's 60 panel operations a minute (the owner in the main shop is not counted).
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/sync`](Panels-API-Reference.md#post-apipanelsubscriptionsidsync).
@@ -1756,7 +1821,7 @@ Refresh a service from its panel: its usage, term and link, and — on a server 
 
 ### POST /subscriptions/{id}/extend
 
-Add days and traffic to a service, on top of what it has.
+Add days and traffic to a service, on top of what it has. Each request adds what it asks, so send an `Idempotency-Key`: repeated with it, the request answers the service as it is and adds nothing. A 422 on `status` for a service that can take none (`actions.extend`), one switched off on its panel, or — asked by anyone but the owner — in an agent's shop whose selling is suspended; on `days` or `traffic_gb` for an amount out of bounds or one the service does not take, on `traffic_gb` too when it is more than the agent has left; on `grant` for neither days nor traffic; on `note` over 300 characters. A 403 for a shop admin's own service. A 502 under `panel` when the panel fails it — or gave no answer and may have added it: look at the service before adding again (the same request repeated with its key is then a 409). A 409 while another change to the service is running. A 429 as `POST …/sync`.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `extend` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/extend`](Panels-API-Reference.md#post-apipanelsubscriptionsidextend).
@@ -1766,6 +1831,7 @@ Add days and traffic to a service, on top of what it has.
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -1789,7 +1855,7 @@ Days and traffic to add to one service («افزایش زمان و حجم»), as
 
 ### POST /subscriptions/{id}/disable
 
-Switch a service off on its panel.
+Switch a service off on its panel. The customer is notified, with the note. A 422 on `status` when it is not active, or on `note` over 300 characters; a 403 for a shop admin's own service; a 409 while another change to it is running; a 502 under `panel` when the panel fails it (its message says so when the switch may have been made all the same: asking again is safe); a 429 as `POST …/sync`.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/disable`](Panels-API-Reference.md#post-apipanelsubscriptionsiddisable).
@@ -1819,7 +1885,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /subscriptions/{id}/enable
 
-Switch a service back on.
+Switch a service back on. The customer is notified. For one support switched off (a 422 on `status` otherwise: an ended one needs a renewal); refused besides as `POST …/disable` is (403, 409, 429, 502).
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/enable`](Panels-API-Reference.md#post-apipanelsubscriptionsidenable).
@@ -1843,7 +1909,7 @@ Switch a service back on.
 
 ### POST /subscriptions/{id}/move
 
-Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened.
+Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened. A 422 on `server_id` for a target that can take no service (none chosen, full, switched off, selling fixed packages, kept from the shop by the owner), or on `status` for a service that cannot be moved, or left on a panel that answers (`leave_previous`); a 502 under `previous` or `target`, whichever panel failed — under `previous`, `leave_previous` moves it without that panel; a 403 for a shop admin's own service; a 409 while another change to it is running; a 429 as `POST …/sync`.
 
 - **Who:** an admin of the shop, signed in on its website.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/move`](Panels-API-Reference.md#post-apipanelsubscriptionsidmove).
@@ -1856,7 +1922,7 @@ Move a service to another server. It keeps its remaining days and traffic. A tar
 
 **Body**, as JSON:
 
-Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable.
+Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable — or the one a move of it cut short was to (`SubscriptionRow.move_cut_short`), which alone lets a service be moved to its own server.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -1868,6 +1934,29 @@ Move an active service to another server, keeping its remaining days and traffic
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Moved | [SubscriptionResponse](API-Schemas.md#subscriptionresponse) |
+| `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /subscriptions/{id}/usage-charges
+
+The wallet charges of a service the wallet pays as it is used («پرداخت به ازای مصرف», `SubscriptionRow.meter`), newest first: each the traffic it charged for, the Toman and the price per GB, the agent's traffic it drew in an agent's shop, and the month's `usage` order that gathered it. An agent's shop has rows of the agent's traffic alone among them (`bytes` 0, `amount` "0.00", `pool_bytes` above 0): nothing was taken from the customer's wallet. Empty for any other service; a 404 for a service of another shop.
+
+- **Who:** an admin of the shop, signed in on its website.
+- **In the panels:** [`GET /api/{panel}/subscriptions/{id}/usage-charges`](Panels-API-Reference.md#get-apipanelsubscriptionsidusage-charges).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [UsageChargesResponse](API-Schemas.md#usagechargesresponse) |
 | `401` | [SignedOut](API-Schemas.md#response-signedout) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | `403` | [StaffRefused](API-Schemas.md#response-staffrefused) | [ErrorResponse](API-Schemas.md#errorresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
@@ -1896,7 +1985,7 @@ What deleting the service would give back to its customer's wallet now («باز
 
 ### POST /subscriptions/{id}/delete
 
-Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service.
+Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A `refund_fingerprint` sent with nothing given back holds the delete to its quote too: the same 422 on `refund_amount` once it changed (a renewal paid since). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. A service the wallet pays as it is used («پرداخت به ازای مصرف», `metered`) has what it used last read from its panel and charged before it goes: a 422 on `status` while its panel does not answer then (it stays, metered still: «پنل الان در دسترس نیست؛ …»), on `leave_panel` for one whose client is still on its panel, and on `refund_amount` above 0 (no period to take a share of). A 422 on `status` too for `leave_panel` while the panel answers (the owner in the main shop may always). A 502 under `panel` when the panel fails the delete — the service stays; its message says so when the client may be gone all the same: asking again is safe —, a 409 while another change to the service is running, and a 429 as `POST …/sync`.
 
 - **Who:** an admin of the shop, signed in on its website, when the website grants `delete` ([grants](#grants)) and the sign-in is at most 15 minutes old.
 - **In the panels:** [`POST /api/{panel}/subscriptions/{id}/delete`](Panels-API-Reference.md#post-apipanelsubscriptionsiddelete).
@@ -1916,7 +2005,7 @@ Delete a service from its panel and from the shop, permanently. The customer is 
 | `note` | string | no |  |
 | `leave_panel` | boolean | no |  |
 | `refund_amount` | string | no | What to give back to the customer's wallet with the delete, whole Toman from 0 to what was paid for its current period (`SubscriptionRefundQuote.paid`, worked out again now); the panels offer `SubscriptionRefundQuote.amount`. Left out, blank or 0: nothing. Refused for a service that ended. A refund above 0 also closes the service's other standing orders to a later full refund (`POST /payments/{id}/refund` refuses them). |
-| `refund_fingerprint` | string | no | With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. |
+| `refund_fingerprint` | string | no | With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Sent with nothing to give back too, the delete is held to it alike: a renewal paid since, or a service over that runs again, refuses it, nothing deleted. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. |
 
 **Answers**
 

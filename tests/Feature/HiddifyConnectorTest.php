@@ -16,12 +16,11 @@ use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Users\Services\WalletService;
-use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\PumpStream;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * A Hiddify Manager panel through the generic code, against a fake of its admin API: added and checked on the servers
@@ -58,7 +57,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Hiddify Manager', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'panel_timezone' => 'Asia/Tehran', 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'token', 'api_token' => true, 'panel_timezone' => 'Asia/Tehran', 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: the UUID, never shown, and the panel\'s zone',
         );
@@ -114,7 +113,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         self::assertSame(['GET ' . self::ADMIN . '/user/', 'POST ' . self::ADMIN . '/user/'], $this->panelHttp()->calls(), 'its name looked for; Hiddify answers the user it stored');
         $uuid = $this->panelHttp()->params(1)['uuid'];
         self::assertIsString($uuid);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $uuid);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $uuid);
         self::assertSame([
             'name' => 'amir_1',
             'uuid' => $uuid,
@@ -175,7 +174,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server);
         $customer = $this->customer(['username' => 'amir', 'telegram_id' => 4242]);
         $this->panelHttp()->raw(self::answer(['msg' => 'You have no user'], 404));
-        $this->panelHttp()->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'x')));
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panelHttp()->raw($this->echoed());
 
         $order = $this->buy($customer, $plan, $server);
@@ -199,9 +198,6 @@ final class HiddifyConnectorTest extends HttpTestCase
     /** The same for the read of the user path, on a server without «آدرس اشتراک»: the sale's look for its link meets it first. */
     public function testASaleWhoseUserPathTimedOutTakesNoUserOfItsName(): void
     {
-        foreach (glob($this->app()->container()->get('panel.tokens') . '/*.path') ?: [] as $kept) {
-            unlink($kept); // what an earlier test of this run kept
-        }
         $this->saleWhoseReadBeforeTheCreateTimesOut(null, 'GET /Ad7Pq2Lm9Xc/api/v2/panel/info/');
     }
 
@@ -211,15 +207,12 @@ final class HiddifyConnectorTest extends HttpTestCase
      */
     public function testAMoveWhoseUserPathTimedOutLeavesNothingOnTheTarget(): void
     {
-        foreach (glob($this->app()->container()->get('panel.tokens') . '/*.path') ?: [] as $kept) {
-            unlink($kept); // what an earlier test of this run kept
-        }
         $source = $this->panelServer('DE');
         $target = $this->panelServer('HD', ['driver' => 'hiddify', 'base_url' => 'https://hd.example/Ad7Pq2Lm9Xc', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'is_active' => true]);
         $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $source);
         $customer = $this->customer(['username' => 'amir', 'telegram_id' => 4242]);
         $subscription = $this->subscription($customer, $plan, $source, 'amir_1', ['expires_at' => now()->addDays(10)]);
-        $this->panelHttp()->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panelHttp()->raw(self::answer([self::user('c2d1f4a5-1234-4abc-8def-0123456789ab', ['id' => 3, 'comment' => 'made by hand', 'telegram_id' => null])]));
 
         try {
@@ -270,7 +263,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         $subscription = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720]), $server, 'amir_1', ['configs' => $kept]);
         // The look's read of the client by its name, then by the UUID it found; the configs' read times out.
         $this->panelHttp()->raw(self::answer([self::user($uuid, [])]), self::answer(self::user($uuid, [])));
-        $this->panelHttp()->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $provisioning = $this->service(ProvisioningService::class);
 
         self::assertNotNull($provisioning->look($subscription), 'the client read by the admin API');
@@ -295,7 +288,7 @@ final class HiddifyConnectorTest extends HttpTestCase
         $server = $this->panelServer('HD', ['driver' => 'hiddify', 'base_url' => 'https://hd.example/Ad7Pq2Lm9Xc', 'api_token' => self::KEY, 'serves_subscriptions' => true, 'meta' => $prefix === null ? [] : ['subscription_url' => $prefix]]);
         $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server);
         $customer = $this->customer(['username' => 'amir', 'telegram_id' => 4242]);
-        $this->panelHttp()->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('GET', 'x')));
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $this->panelHttp()->raw(self::answer([self::user('c2d1f4a5-1234-4abc-8def-0123456789ab', ['id' => 3, 'comment' => 'made by hand', 'telegram_id' => null])]));
 
         $logs = $this->logs();
@@ -326,7 +319,7 @@ final class HiddifyConnectorTest extends HttpTestCase
             $sent = $this->panelHttp()->params($index);
             $uuid = is_string($sent['uuid'] ?? null)
                 ? $sent['uuid']
-                : (preg_match('#/user/([0-9a-f-]{36})/$#', $this->panelHttp()->request($index)->getUri()->getPath(), $match) === 1 ? $match[1] : '');
+                : (preg_match('#/user/([0-9a-f-]{36})/\z#', $this->panelHttp()->request($index)->getUri()->getPath(), $match) === 1 ? $match[1] : '');
 
             return (string) json_encode(self::user($uuid, ['name' => $sent['name'] ?? 'amir_1']));
         }));

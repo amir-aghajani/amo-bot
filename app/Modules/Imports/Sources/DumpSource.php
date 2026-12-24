@@ -10,11 +10,12 @@ use App\Core\Support\Files;
 use App\Modules\Backups\Backups;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Contracts\Migrator;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Telegram\Messages;
 use App\Support\Persian;
+use App\Support\Validation;
 use Illuminate\Database\Connection;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
@@ -45,31 +46,31 @@ final class DumpSource
     ) {}
 
     /**
-     * Keep the file uploaded for `$import` in its folder, checked by its bytes to be a dump — plain, zipped or gzipped.
+     * Keep the file uploaded for `$import` in its folder, checked by its bytes to be a dump — plain, zipped or gzipped. The
+     * folder of one that fails is the caller's to clear (Stager).
      *
      * @throws ValidationException under `file`
      */
     public function keep(Import $import, string $folder, ?UploadedFileInterface $file): void
     {
         if ($file === null || $file->getError() === UPLOAD_ERR_NO_FILE) {
-            throw ImportRefusedException::on('file', ImportRefusedException::NO_FILE);
+            throw ImportRefusals::on('file', ImportRefusals::NO_FILE);
         }
         if (in_array($file->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
-            throw ImportRefusedException::on('file', sprintf(ImportRefusedException::TOO_LARGE, Messages::bytes(Backups::uploadLimit())));
+            throw ImportRefusals::on('file', sprintf(ImportRefusals::TOO_LARGE, Messages::bytes(Backups::uploadLimit())));
         }
-        if ($file->getError() !== UPLOAD_ERR_OK) {
-            throw ImportRefusedException::on('file', $file->getError() === UPLOAD_ERR_PARTIAL ? ImportRefusedException::BROKEN : ImportRefusedException::NOT_A_DUMP);
+        if ($file->getError() === UPLOAD_ERR_PARTIAL) {
+            throw ImportRefusals::on('file', ImportRefusals::BROKEN);
+        }
+        $failure = Validation::uploadFailure($file);
+        if ($failure !== null) {
+            // The host's own failure (no temporary folder, a full disk): nothing is said of the file.
+            throw ImportRefusals::on('file', $failure);
         }
 
         $upload = $folder . '/' . self::UPLOAD;
         $this->copy($file, $upload);
-        try {
-            [$kind, $entry] = BackupFile::inspect($upload);
-        } catch (ValidationException $e) {
-            Files::delete($upload);
-
-            throw $e;
-        }
+        [$kind, $entry] = BackupFile::inspect($upload);
         // A plain dump is read as it is.
         $dump = $folder . '/' . self::DUMP;
         if ($kind === BackupFile::SQL && !@rename($upload, $dump)) {
@@ -98,7 +99,7 @@ final class DumpSource
         if (!is_file($dump)) {
             $upload = $folder . '/' . self::UPLOAD;
             if (!is_file($upload)) {
-                throw ImportRefusedException::on('file', ImportRefusedException::GONE);
+                throw ImportRefusals::on('file', ImportRefusals::GONE);
             }
             $whole = BackupFile::unpack($upload, (string) ($reading['kind'] ?? ''), is_string($reading['entry'] ?? null) ? $reading['entry'] : null, $dump, $budget, $this->unpackedMost, $this->keepFree);
             if (!$whole) {
@@ -112,7 +113,7 @@ final class DumpSource
         }
         $file = @fopen($dump, 'rb');
         if ($file === false) {
-            throw ImportRefusedException::on('file', ImportRefusedException::GONE);
+            throw ImportRefusals::on('file', ImportRefusals::GONE);
         }
 
         try {
@@ -155,7 +156,7 @@ final class DumpSource
         $next = is_int($reading['row'] ?? null) ? $reading['row'] : null;
         $names = new Names($migrator->tables());
         $reader = new DumpReader($file, (int) ($reading['offset'] ?? 0), is_string($reading['delimiter'] ?? null) && $reading['delimiter'] !== '' ? $reading['delimiter'] : ';');
-        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['file', ImportRefusedException::ROW_TOO_LARGE]);
+        $rows = new RowWriter($this->db, $this->encrypter, $import, $migrator->tables(), ['file', ImportRefusals::ROW_TOO_LARGE]);
         // Where to go on from (`offset`, `skip` — and inside a long INSERT, `row`: where its next row starts), and how far
         // it read (`read`, past `offset` inside a long INSERT).
         $save = static function (int $offset, int $skip, bool $done) use (&$schema, &$data, &$unmapped, $reader, $rows, $size, $reading): void {
@@ -169,7 +170,7 @@ final class DumpSource
             $named = $table ?? $source;
             $columns = $statement->columns === null ? null : $names->columns($table, array_map(RowWriter::utf8(...), $statement->columns));
             if (!isset($schema[$named]) && ($statement->kind === DumpStatement::CREATE || $columns !== null) && count($schema) >= Schema::TABLES_MOST) {
-                throw ImportRefusedException::on('file', sprintf(ImportRefusedException::TOO_MANY_TABLES, Persian::number(Schema::TABLES_MOST)));
+                throw ImportRefusals::on('file', sprintf(ImportRefusals::TOO_MANY_TABLES, Persian::number(Schema::TABLES_MOST)));
             }
 
             if ($statement->kind === DumpStatement::CREATE) {
@@ -216,7 +217,7 @@ final class DumpSource
         }
 
         if (!$data) {
-            throw ImportRefusedException::on('file', ImportRefusedException::NOT_A_DUMP);
+            throw ImportRefusals::on('file', ImportRefusals::NOT_A_DUMP);
         }
         $save($reader->offset(), 0, true);
 
@@ -258,7 +259,7 @@ final class DumpSource
     {
         $free = Files::freeSpace($path);
         if ($free !== null && $free - (int) $upload->getSize() < $this->keepFree) {
-            throw ImportRefusedException::on('file', ImportRefusedException::NO_SPACE);
+            throw ImportRefusals::on('file', ImportRefusals::NO_SPACE);
         }
         $stream = $upload->getStream();
         if ($stream->isSeekable()) {
@@ -273,15 +274,11 @@ final class DumpSource
             while (!$stream->eof()) {
                 $piece = $stream->read(1_048_576);
                 if (@fwrite($out, $piece) !== strlen($piece)) {
-                    throw ImportRefusedException::on('file', ImportRefusedException::NO_SPACE);
+                    throw ImportRefusals::on('file', ImportRefusals::NO_SPACE);
                 }
             }
-        } catch (ValidationException $e) {
+        } finally {
             fclose($out);
-            Files::delete($path);
-
-            throw $e;
         }
-        fclose($out);
     }
 }

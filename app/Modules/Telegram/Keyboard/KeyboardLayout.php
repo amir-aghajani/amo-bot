@@ -30,9 +30,6 @@ final class KeyboardLayout
     /** The refusal of a plan's or a server's `button_row` other than 1 to ROW_MOST. */
     public const ROW_REFUSED = 'جای دکمه یک ردیف کامل، دو یا سه دکمه در ردیف است.';
 
-    /** A button's icon: a premium emoji's id, as Telegram numbers them (digits, a 64-bit number). */
-    public const ICON_PATTERN = '/^[0-9]{1,20}$/';
-
     /**
      * @param list<list<array{action: string, label: string, style: string|null, icon: string|null}>> $rows
      */

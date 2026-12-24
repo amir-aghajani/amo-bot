@@ -15,6 +15,7 @@ use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Users\Services\Customers;
+use App\Support\Input;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -67,7 +68,7 @@ final class MiniAppSignIn
      */
     public function launch(SignInSite $site, ServerRequestInterface $request, array $input, int $maxAgeSeconds, bool $signedIn): MiniAppLaunch
     {
-        $initData = is_string($input['init_data'] ?? null) ? trim($input['init_data']) : '';
+        $initData = Input::text($input, 'init_data');
         if ($initData === '') {
             throw ValidationException::on('init_data', 'init_data را بفرستید: همان Telegram.WebApp.initData که تلگرام به مینی‌اپ داده است.');
         }

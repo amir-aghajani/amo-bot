@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Agency;
 
+use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -79,12 +80,19 @@ final class AgencyApproveScreen extends TermsScreen
     protected function save(Admin $admin, array $state): View
     {
         $id = (int) $state['for'];
-        $row = (array) ($admin->api->post("/agency/requests/{$id}/approve", [
-            'level_id' => (string) ($state['level_id'] ?? ''),
-            'credit_limit' => (string) ($state['credit'] ?? '0'),
-            'expires_at' => self::moment($state),
-            'monthly_minimum' => (string) ($state['minimum'] ?? '0'),
-        ])['request'] ?? []);
+        try {
+            $row = (array) ($admin->api->post("/agency/requests/{$id}/approve", [
+                'level_id' => (string) ($state['level_id'] ?? ''),
+                'credit_limit' => (string) ($state['credit'] ?? '0'),
+                'expires_at' => self::moment($state),
+                'monthly_minimum' => (string) ($state['minimum'] ?? '0'),
+            ])['request'] ?? []);
+        } catch (ApiRefusal $refusal) {
+            $view = AgencyRequestScreen::decided($admin, $id, $refusal);
+            $admin->forget(self::ID);
+
+            return $view;
+        }
         AgencyRequestScreen::keep($admin, $row);
         $admin->forget(self::ID);
         $admin->notice('✅ ' . (string) ($state['name'] ?? '') . ' نماینده شد');

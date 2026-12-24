@@ -31,7 +31,7 @@ abstract class PricedRows extends Field
         protected readonly string $unit,
         protected readonly int $priceMax,
         /** The row's key for its amount: `from`, `quantity`. */
-        private readonly string $amountKey,
+        protected readonly string $amountKey,
         private readonly int $most,
     ) {
         parent::__construct($name, $key, []);
@@ -115,8 +115,9 @@ abstract class PricedRows extends Field
                 return $this->default;
             }
             $own = $row['price'] ?? null;
-            $price = $own === null && $this->blankPrice() ? null : $this->price($own);
-            if ($price === null && ($own !== null || !$this->blankPrice())) {
+            $blank = $own === null && $this->blankPrice();
+            $price = $blank ? null : $this->price($own);
+            if ($price === null && !$blank) {
                 return $this->default;
             }
             $priced[$amount] = $price;
@@ -141,8 +142,11 @@ abstract class PricedRows extends Field
         return Persian::number($amount) . ' ' . $this->unit;
     }
 
-    /** A price as kept, while it is whole Toman within its bounds; null otherwise. */
-    private function price(mixed $sent): ?string
+    /**
+     * A price as kept, while it is whole Toman within its bounds; null otherwise — a sent row's and a kept one's alike. A
+     * subclass whose list is priced in another currency reads it in that currency instead.
+     */
+    protected function price(mixed $sent): ?string
     {
         $price = Input::amountOf($sent, Unit::Toman);
 

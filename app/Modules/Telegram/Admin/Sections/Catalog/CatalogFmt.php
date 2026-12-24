@@ -4,31 +4,30 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
-use App\Modules\Telegram\Admin\Ui\Answer;
+use App\Modules\Catalog\Enums\PlanBadge;
+use App\Modules\Catalog\Support\Amounts;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
-use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Traffic;
 
 /**
  * How the catalogue's screens say a plan's things — its price («رایگان» for none to pay), traffic, term and devices, its
  * category, its button and badge, whose extras prices it sells at, in the panel's words — and the little they share: the
- * shop menu they are under, a row's chip, a name set apart for a Persian line, a name's premium emoji (whether it has
- * one, the one typed), a row moved among its neighbours.
+ * shop menu they are under, a row's chip, a currency to pick, a name's premium emoji (whether it has one, the one typed),
+ * a row moved among its neighbours.
  */
 final class CatalogFmt
 {
     /** The shop menu the catalogue is in («📦 فروشگاه», the home's): its screen, its lists' way back. */
-    public const HUB = 'hs';
+    public const HUB = Screens::SHOP;
 
     /** The shop menu's title. */
     public const SHOP = Icons::SHOP . ' فروشگاه';
-
-    /** The labels a plan's card may wear in the mini app and on the website (PlanBadge::label()). */
-    public const BADGES = ['bestseller' => 'پرفروش‌ترین', 'recommended' => 'پیشنهاد ما', 'vip' => "\u{2068}VIP\u{2069}"];
 
     /** A plan's button colour in the bot's plan list: the client's own, or one of Telegram's styles. */
     public const STYLES = ['' => 'پیش‌فرض (رنگ خودکار)', 'primary' => 'اصلی (آبی)', 'success' => 'موفقیت (سبز)', 'danger' => 'خطر (قرمز)'];
@@ -50,6 +49,21 @@ final class CatalogFmt
     }
 
     /**
+     * The labels a plan's card may wear in the mini app and on the website, by their values, «VIP» set apart as Latin is.
+     *
+     * @return array<string, string>
+     */
+    public static function badges(): array
+    {
+        $badges = [];
+        foreach (PlanBadge::cases() as $badge) {
+            $badges[$badge->value] = $badge === PlanBadge::Vip ? Text::isolated($badge->label()) : $badge->label();
+        }
+
+        return $badges;
+    }
+
+    /**
      * A row's state as a button's leading chip (its emoji alone, the label being short): active 🟢, inactive ⏸ — and ⚠️
      * for one active that the customer does not see now.
      */
@@ -68,12 +82,6 @@ final class CatalogFmt
         return explode(' ', $chip)[0];
     }
 
-    /** A plan's, a category's or a server's name in a Persian line (plain text), as every screen sets one (Fmt::name()). */
-    public static function name(string $name, int $most = PHP_INT_MAX): string
-    {
-        return Fmt::name($name, $most);
-    }
-
     /** What a plan costs: its amount, «رایگان» (FREE) for 0, «—» for none. */
     public static function price(string|int|null $amount): string
     {
@@ -81,7 +89,7 @@ final class CatalogFmt
             return Fmt::NONE;
         }
 
-        return (float) $amount == 0.0 ? self::FREE : Fmt::money($amount);
+        return Amounts::isNothing((string) $amount) ? self::FREE : Fmt::money($amount);
     }
 
     /** A plan's traffic in gigabytes as it holds them (decimals allowed): «۳۰ گیگابایت», «نامحدود» for 0. */
@@ -97,14 +105,14 @@ final class CatalogFmt
     }
 
     /**
-     * A plan's category as its card says it (plain text): its name (name()), «(غیرفعال)» after it while customers do not
+     * A plan's category as its card says it (plain text): its name (Fmt::name()), «(غیرفعال)» after it while customers do not
      * see it.
      *
      * @param array<string, mixed> $category
      */
     public static function category(array $category): string
     {
-        return self::name((string) ($category['name'] ?? '')) . ((bool) ($category['is_active'] ?? true) ? '' : ' (' . Fmt::bare(Words::INACTIVE) . ')');
+        return Fmt::name((string) ($category['name'] ?? '')) . ((bool) ($category['is_active'] ?? true) ? '' : ' (' . Fmt::bare(Words::INACTIVE) . ')');
     }
 
     /** Whose prices a plan's extras are sold at: «قیمت‌های این پلن» for its own list, else «قیمت‌های فروشگاه». */
@@ -113,10 +121,35 @@ final class CatalogFmt
         return $own ? 'قیمت‌های این پلن' : 'قیمت‌های فروشگاه';
     }
 
-    /** Whether a name has its premium emoji: «✨ دارد» / «ندارد». */
-    public static function hasPremium(bool $has): string
+    /**
+     * Whether a plan the panel lists is paid for as its service is used («پرداخت به ازای مصرف», `billing`): its price a
+     * creation fee, its price per GB (`gb_price`) what the wallet pays.
+     *
+     * @param array<string, mixed> $plan
+     */
+    public static function usage(array $plan): bool
     {
-        return $has ? '✨ دارد' : 'ندارد';
+        return ($plan['billing'] ?? null) === 'usage';
+    }
+
+    /**
+     * Where a plan the panel lists is sold, when it is not both: «فقط تمدید» (`for_purchase` off) or «فقط خرید»
+     * (`for_renewal` off); null for one sold in purchases and renewals — and for a usage plan, which is never renewed
+     * (usage()): its kind says it.
+     *
+     * @param array<string, mixed> $plan
+     */
+    public static function soldOnly(array $plan): ?string
+    {
+        if (self::usage($plan) && (bool) ($plan['for_purchase'] ?? true)) {
+            return null;
+        }
+
+        return match (false) {
+            (bool) ($plan['for_purchase'] ?? true) => 'فقط تمدید',
+            (bool) ($plan['for_renewal'] ?? true) => 'فقط خرید',
+            default => null,
+        };
     }
 
     /** An amount the API wrote ("120000.00") as a form starts from it ("120000"); null for none. */
@@ -127,57 +160,7 @@ final class CatalogFmt
         }
         $text = (string) $amount;
 
-        return preg_match('/^(-?\d+)(?:\.0+)?$/', $text, $match) === 1 ? $match[1] : $text;
-    }
-
-    /**
-     * The premium emoji in what was typed — the first one, with the plain emoji it stands for and whether it is the
-     * first thing in the text —; null for none.
-     *
-     * @return array{id: string, emoji: string, leading: bool}|null
-     */
-    public static function premium(Answer $answer): ?array
-    {
-        $message = $answer->message();
-        $text = (string) ($message['text'] ?? $message['caption'] ?? '');
-        $entities = $message['entities'] ?? $message['caption_entities'] ?? [];
-        foreach (is_array($entities) ? $entities : [] as $entity) {
-            if (!is_array($entity) || ($entity['type'] ?? null) !== 'custom_emoji' || !is_string($entity['custom_emoji_id'] ?? null)) {
-                continue;
-            }
-            $offset = (int) ($entity['offset'] ?? 0);
-            // Telegram counts in UTF-16 code units.
-            $utf16 = (string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
-            $emoji = (string) mb_convert_encoding(substr($utf16, $offset * 2, (int) ($entity['length'] ?? 0) * 2), 'UTF-8', 'UTF-16LE');
-            $before = (string) mb_convert_encoding(substr($utf16, 0, $offset * 2), 'UTF-8', 'UTF-16LE');
-
-            return ['id' => $entity['custom_emoji_id'], 'emoji' => $emoji, 'leading' => trim($before) === ''];
-        }
-
-        return null;
-    }
-
-    /**
-     * A name's premium emoji once it is typed anew: the one it starts with, typed; else the one it had while the name
-     * still starts with an emoji (the bot draws it in that emoji's place); none for a name without one.
-     */
-    public static function nameEmoji(Answer $answer, string $name, ?string $had): ?string
-    {
-        $premium = self::premium($answer);
-        if ($premium !== null && $premium['leading']) {
-            return $premium['id'];
-        }
-
-        return PremiumText::leadingEmoji($name) === null ? null : $had;
-    }
-
-    /** `$name` with `$emoji` as its leading emoji: in place of the one it starts with, or before it (the panel's own). */
-    public static function withLeading(string $name, string $emoji): string
-    {
-        $name = ltrim($name);
-        $leading = PremiumText::leadingEmoji($name);
-
-        return $emoji . ' ' . ltrim($leading === null ? $name : substr($name, strlen($leading)));
+        return preg_match('/^(-?\d+)(?:\.0+)?$/D', $text, $match) === 1 ? $match[1] : $text;
     }
 
     /**
@@ -198,22 +181,24 @@ final class CatalogFmt
     }
 
     /**
-     * The ids in their order with `$id` moved one place among the rows `$same` says are its kind (a plan among its
-     * category's): swapped with its neighbour there, the others where they were; null when it has none that way.
+     * The ids in their order with `$id` moved one place as its button says (`up` or `down`), among the rows `$same` says
+     * are its kind (a plan among its category's; all of them by default): swapped with its neighbour there, the others
+     * where they were; null when it has none that way.
      *
      * @param list<array<string, mixed>> $rows In their order
-     * @param \Closure(array<string, mixed>): bool $same
+     * @param (\Closure(array<string, mixed>): bool)|null $same
      * @return list<int>|null
      */
-    public static function moved(array $rows, int $id, int $by, \Closure $same): ?array
+    public static function moved(array $rows, int $id, string $action, ?\Closure $same = null): ?array
     {
+        $by = $action === 'up' ? -1 : 1;
         $ids = array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $rows);
         $at = array_search($id, $ids, true);
         if ($at === false) {
             return null;
         }
         for ($i = $at + $by; $i >= 0 && $i < count($rows); $i += $by) {
-            if ($same($rows[$i])) {
+            if ($same === null || $same($rows[$i])) {
                 [$ids[$at], $ids[$i]] = [$ids[$i], $ids[$at]];
 
                 return $ids;
@@ -224,15 +209,16 @@ final class CatalogFmt
     }
 
     /**
-     * Row `$id`'s place, from 1, among the rows `$same` says are its kind (a plan among its category's) — what its 🔼/🔽
-     * carry, so a tap from another place (a double tap, an older window) moves nothing —; null for a row not there.
+     * Row `$id`'s place, from 1, among the rows `$same` says are its kind (a plan among its category's; all of them by
+     * default) — what its 🔼/🔽 carry, so a tap from another place (a double tap, an older window) moves nothing —; null
+     * for a row not there.
      *
      * @param list<array<string, mixed>> $rows In their order
-     * @param \Closure(array<string, mixed>): bool $same
+     * @param (\Closure(array<string, mixed>): bool)|null $same
      */
-    public static function placeOf(array $rows, int $id, \Closure $same): ?int
+    public static function placeOf(array $rows, int $id, ?\Closure $same = null): ?int
     {
-        $ids = array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), array_values(array_filter($rows, $same)));
+        $ids = array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $same === null ? $rows : array_values(array_filter($rows, $same)));
         $at = array_search($id, $ids, true);
 
         return $at === false ? null : $at + 1;

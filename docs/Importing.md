@@ -6,10 +6,9 @@
 VPN services brings it over — its customers and their wallet balances, their services (still on the same VPN panels),
 its plans, discount and gift codes, required channels and bank cards, and whatever else of it the shop has a home for:
 its payment gateways, its settings, its tutorials, its support tickets and its premium emoji. The other bot's data is
-read once; you see what
-it holds and choose what comes; then it is written into the main shop. **Nothing changes on the VPN panels or in the
-other bot, and no customer is told anything.** Today AmoBot reads **Faoxima** (https://github.com/Mmd-Amir/Faoxima),
-its 1.x, and **MirzaBot** (https://github.com/mahdiMGF2/mirzabot), the bot Faoxima grew out of — any version, from its
+read once; you see what it holds and choose what comes; then it is written into the main shop. **Nothing changes on the
+VPN panels or in the other bot, and no customer is told anything.** AmoBot reads **Faoxima**
+(https://github.com/Mmd-Amir/Faoxima), its 1.x, and **MirzaBot** (https://github.com/mahdiMGF2/mirzabot), the bot Faoxima grew out of — any version, from its
 old 5.x line to 0.9.3 and later; another bot is a driver of its own ([for developers](#for-developers)).
 
 ## Before you start
@@ -28,6 +27,9 @@ old 5.x line to 0.9.3 and later; another bot is a driver of its own ([for develo
 - **Back the shop up first** when it sells already: an import writes many rows, and a restore is the way back
   ([Backups](Backups.md)).
 - **One import at a time**: one reading, in review or importing holds a new one off until it ends or is cancelled.
+- **Not beside a restore or an update's install**: while a backup is restored or a new version is installed, an import
+  neither starts nor goes on, and its page says which it waits for. It asks again by itself a few times; after that,
+  press its retry once the other is done.
 - **No console**: the panel does every step. Keep the page open while it reads and writes; closed, the import waits,
   and goes on when you come back.
 
@@ -85,9 +87,8 @@ The connection is kept encrypted with `APP_KEY` until the reading ends.
 
 «در حال خواندن داده‌ها»: the file (its bytes) or the database (its rows) is read into a copy of its own inside the shop
 — only the tables and columns the import uses, the panels' passwords and the gateways' keys encrypted —, a step at a
-time: the panel asks for
-the next step, some 15 seconds each, until it is through. A zipped or gzipped file is unpacked first, a step at a time
-too. Nothing is written into the shop yet.
+time: the panel asks for the next step, some 15 seconds each, until it is through. A zipped or gzipped file is unpacked
+first, a step at a time too. Nothing is written into the shop yet.
 
 - **Leave the page, and it waits**: back on «انتقال از ربات دیگر», it goes on where it stopped. A step another tab is
   taking meanwhile is waited for.
@@ -95,7 +96,8 @@ too. Nothing is written into the shop yet.
   «آخرین قدم انجام نشد؛ کمی بعد خودکار دوباره تلاش می‌شود.», with «تلاش دوباره» to try at once. After a few failures in a
   row, or at once for a step the shop refused, the page stops asking and says why — «انتقال متوقف ماند» —, until you
   press «تلاش دوباره».
-- **«لغو انتقال»** asks first, then stops it, and the file and what was read of it are deleted.
+- **«لغو انتقال»** asks first, then stops it, and the file and what was read of it are deleted. It is how an import
+  still open ends; «حذف گزارش», on one that ended, deletes its report ([the report](#the-report)).
 
 Read whole, the data is recognised as that bot's — or the import fails, saying which of the bot's tables it did not
 find, or, for the data of another bot AmoBot reads, whose it is ([when it fails](#when-it-is-refused-or-fails)) —, and
@@ -115,7 +117,7 @@ one).
 ### The panels
 
 «پنل‌ها» lists each panel of the other bot: its name, its kind in the other bot's word (`marzban`, `x-ui_single` …), its
-address and its services. A panel's services are found on one of the shop's servers by their client names, and the
+address (without a login or a key written in it) and its services. A panel's services are found on one of the shop's servers by their client names, and the
 plans that sold on it are sold there. For each, «سرویس‌های «…» کجا بروند»:
 
 - **«سرور «…»»** — one of the shop's servers of the same connector. The one at the panel's own address (its scheme,
@@ -147,7 +149,7 @@ hand, no clients: they are not listed.
 
 MirzaBot's become: `marzban` Marzban (or PasarGuard, for a panel MirzaBot added as PasarGuard — its «نسخه پنل» 1),
 `x-ui_single` 3X-UI — from the API token MirzaBot keeps: every panel of a MirzaBot later than 0.1.9 (its tables tell),
-and any it added without a username, as it adds them since. An older MirzaBot reached a 3X-UI panel by the admin's
+and any added without a username. An older MirzaBot reached a 3X-UI panel by the admin's
 login, the way of a panel before v3, whose services do not come: the review names such a panel —, `rebecca` Rebecca,
 from the `rk_…` API key MirzaBot kept for it, `hiddify` Hiddify Manager, `nexora` NX-Panel (Nexora is its name before
 0.1.0) and an old MirzaBot's `s_ui` S-UI ([below](#hiddify-nx-panel-and-s-ui-of-mirzabots)); `marzneshin`,
@@ -212,7 +214,7 @@ out, in the panel and the bot's «⚙️ مدیریت» alike:
 | «مسدودی‌ها» | on | The customers the other bot banned, banned here too |
 | «شماره موبایل‌ها» | on | The mobile number a customer gave the other bot — an Iranian mobile; anything else is left out —, or that its admin excused them from giving one ([customers](#customers)) |
 | «معرف‌ها» | on | Each customer under the one who brought them there; no referral gift is given |
-| «تخفیف شخصی» | on | A customer's own discount percent |
+| «تخفیف شخصی» | on | A customer's own discount percent, 1 to 100. Anything else kept there («150») is no percent: the customer comes without one, and the report names them |
 | «گروه‌ها» | on | The customer groups — the other bot's agents ([groups](#groups)) — listed with their customers; one the shop lacks is made. Shown when there are any |
 | «مدیرها» | off | Those who would become the bot's admins here, listed — the other bot's full admins ([admins](#admins)). Shown when there are any |
 | «مشتری‌های ربات‌های نماینده» | off | The customers of the other bot's resellers' bots alone ([customers](#customers)) — without their wallets, which those bots keep —, and the services sold through those bots. Shown when there are any |
@@ -265,8 +267,8 @@ screen of its own that lists it whole, a page at a time when it is long, with «
   card method pays with it; card-to-card that took customers to support's private chat without showing a card: here the
   cards are shown unless you switch on «هدایت پرداخت کارت به کارت به پیوی پشتیبانی» in «تنظیمات ربات › پرداخت کارت به
   کارت»;
-- a gateway's payment bounds that took no amount in the other bot (its least above its most, say): they stay behind,
-  named ([payment methods](#payment-methods));
+- a gateway's payment bounds that took no amount in the other bot (its least above its most, say), and a bound or
+  CubePay's fee that is no number: they stay behind, named ([payment methods](#payment-methods));
 - cashback it paid on every payment by a way of paying: here only an order paid with that very method earns it, never
   a wallet top-up nor a purchase from the wallet; the rules come switched off;
 - the settings: what came switched off, with its figures — free tests, the removal of ended services, the custom
@@ -292,7 +294,8 @@ Faoxima's alone:
 - a Rebecca panel, whose users Faoxima made in one Rebecca service («سرویس شماره …», or «اولین سرویس»): here each
   Rebecca service is an inbound, and plans and tests are made on every inbound marked «فروش» — mark that one alone
   ([inbounds](Servers.md#inbounds));
-- cards it showed to some customers only: here every card switched on is shown to all;
+- cards it showed to some customers only: here they come for everyone — limit them to customer groups with «نمایش به»
+  before you switch them on;
 - a Rialit method: its account still sends its notices to the other bot ([payment methods](#payment-methods));
 - its premium emoji switched on there: here switching them on is yours ([premium emoji](#premium-emoji)).
 
@@ -364,7 +367,8 @@ By their Telegram account:
 
 Each customer's balance comes as one wallet line, «موجودی منتقل‌شده از Faoxima» (or «… از MirzaBot»): a credit, or for
 a debt a line that takes the wallet below zero. **A balance is credited once**, however many times an import is run: a
-later change of it in the other bot does not come. What comes is the bot's balance itself — Faoxima's own wallet
+later change of it in the other bot does not come. One that is no number («12x») does not come: the customer comes with
+an empty wallet, and the report names them. What comes is the bot's balance itself — Faoxima's own wallet
 history is incomplete, and MirzaBot keeps none.
 
 ### Groups
@@ -386,10 +390,10 @@ them, and take the role from anyone who should not have it.
 
 ### Referrals
 
-Once every customer is in: who brought whom, set on a customer the shop knows no referrer of yet. What the other bot
-paid for it stays there: nothing is credited, and the referral's «هدیه شروع» counts as decided — neither side gets one
-for a first purchase here. A referral who bought in the other bot does not count toward their referrer's «جایزه دعوت»
-here ([Referrals](Referrals.md)). Nor does a tie bring anyone into a group whose «زیرمجموعه‌ها هم عضو شوند» is on
+Once every customer is in: who brought whom, set on a customer the shop knows no referrer of yet — never one they brought
+themselves, however far down. What the other bot paid for it stays there: nothing is credited, and the referral's
+«هدیه شروع» counts as decided — neither side gets one for a first purchase here. A referral who bought in the other bot does not count toward their referrer's «جایزه دعوت»
+here, but does count as a buyer for the alert on referrals who never buy ([Referrals](Referrals.md)). Nor does a tie bring anyone into a group whose «زیرمجموعه‌ها هم عضو شوند» is on
 ([Customers](Customers.md#groups)): the import brings the other bot's groups and ties as they were — that switch acts on
 sign-ups here and on what you change.
 
@@ -507,7 +511,9 @@ the shop has already is left as it is, and named in the report. What it was for 
 and servers it maps to. One the shop's codes cannot hold as it was comes **switched off**, a note saying why: one only
 for agents, only for regular customers or for some of the bot's audiences, or for one customer; one only for wallet
 top-ups (the shop's codes are not taken for them); and one the other bot could never take — so it never holds for more
-customers than it did. Its limit for one customer counts afresh here: the history of its uses stays behind.
+customers than it did. Its limit for one customer counts afresh here: the history of its uses stays behind. One whose
+limits or uses are no whole number from 0 up («1,5», «0.5», «-1»), or whose end cannot be read, does not come, never
+without the limit: the report names it («خوانده نشد»).
 
 **A code none of whose plans (or categories), panels or kinds of order came does not come**: the shop's codes cannot
 say «none» — an empty list is every one —, so it would hold for the whole shop the moment it was switched on. The
@@ -531,7 +537,7 @@ The shop's gift codes are spent once, by whoever has them ([Gift codes](Gift-Cod
 wallet code with **one use left**, switched on and not past its day comes as one of them, with its amount and last day,
 under the batch «منتقل‌شده از Faoxima» (or «… از MirzaBot»). One with more uses left (or no limit), or one the other
 bot kept for one customer, is named in the report — with its amount and the uses it had left, or whose it was — for you
-to give by hand. MirzaBot's have no last day, and always a limit: one with no use left is used up, never unlimited.
+to give by hand; so is one whose uses are no whole number from 0 up, or whose last day cannot be read. MirzaBot's have no last day, and always a limit: one with no use left is used up, never unlimited.
 A code is kept as the shop keeps its own: in capitals, its hyphens dropped (`GIFT-WELCOME` comes as `GIFTWELCOME`) —
 the shop drops them from what customers type too, so the code they have still redeems. It must then be Latin letters
 and digits, 32 at most, and its amount within the wallet's bounds: any other is refused.
@@ -565,18 +571,22 @@ Only with «روش‌های پرداخت», in three stages after the cards: the
   the bot added it). A fraction of a Toman in a bound is rounded inward, so every whole amount the bot took is still
   taken; bounds that took no amount at all — the least above the most, a most under 1, a least over 1,000,000,000 —
   stay behind, named («حد مبلغ پرداخت با …، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت»), and the method comes without
-  them. A method of that gateway the shop has already is linked and left as it is. From Faoxima:
+  them; so does a least, a most or CubePay's fee that is no number («حداقل مبلغ پرداخت با …، که عدد درستی در ربات قبلی
+  نداشت؛ …»): set it yourself. A method of that gateway the shop has already is linked and left as it is. From Faoxima:
   AbanGateway, AtlasPay, CubePay, Rialit, Variza and Zarinpal; from MirzaBot: AbanGateway, AqayePardakht, CubePay, Variza
   and Zarinpal. An AbanGateway comes only when the bot reached it at `abangateway.ir`, a Variza only with its webhook's
   secret, and MirzaBot's CubePay only from a MirzaBot that keeps its settings in `config` (0.9.3 and later) — before it,
   that slot held a Tronado key as well, and the review says to add CubePay yourself if the key is its.
 - **Rialit** still sends its notices to the other bot: press «جایگزین کردن با آدرس فروشگاه» in its dialog before you
   switch it on ([Rialit](Payment-Methods.md#rialit)).
-- **NOWPayments never comes**: neither bot keeps the dollar rate its form needs (nor MirzaBot its IPN secret); the
-  review names what is missing — add it in «روش‌های پرداخت». A gateway the shop has no driver for — either bot's Plisio;
-  MirzaBot's Tetra98, its rial gateway (melorinabeauty), direct TRX payments and Telegram Stars; Faoxima's Tronado,
-  TonPay, Tetraminator, BluPal (`blupal.net`, another service than the shop's Bluepal), TRX deposits and Telegram Stars;
-  either bot's «ریالی بدون تایید», a rial gateway nothing verifies — is named under what stays behind.
+- **NOWPayments** comes only from a bot that keeps its IPN secret — Faoxima does; from MirzaBot, which keeps none, the
+  review names the IPN secret as missing, and you add the method in «روش‌های پرداخت». It comes without a rate of its own
+  (`0`: the dollar's rate in «نرخ ارز», [NOWPayments](Payment-Methods.md#nowpayments)): switch «دلار آمریکا» on before
+  the method.
+- **A gateway the shop has no driver for** is named under what stays behind: either bot's Plisio; MirzaBot's Tetra98, its
+  rial gateway (melorinabeauty), direct TRX payments and Telegram Stars; Faoxima's Tronado, TonPay, Tetraminator, BluPal
+  (`blupal.net`, another service than the shop's Bluepal), TRX deposits and Telegram Stars; either bot's «ریالی بدون
+  تایید», a rial gateway nothing verifies.
 - **Card to card**: the method the cards stage made ([bank cards](#bank-cards)) takes the other bot's least and most
   amounts and its help in words («توضیحات برای مشتری»), each where it has none; the shop's own card method is left as it
   is. A help in a picture or video, or longer than 1000 characters, stays behind, and so does an automatic approval of
@@ -588,10 +598,10 @@ Only with «روش‌های پرداخت», in three stages after the cards: the
   while the other bot showed its cards to newcomers, a customer it kept from them goes on the card method's «لیست سیاه»;
   while it showed newcomers none, those it showed cards to — its card-to-card on — go on the method's «لیست سفید»
   instead: only on a card method this import made, still switched off, and not while this shop sends card payments to
-  support's private chat — an allow opens a switched-off method to them; else they are counted as «فقط روی روش کارت به
-  کارتی که انتقال ساخته می‌آید، و نه وقتی کارت به کارت به پیوی پشتیبانی می‌رود». A block goes onto the card method
-  whichever it is, the shop's own too: a customer the other bot kept from its cards is kept from the shop's. A Faoxima
-  customer it kept from every card it could have shown them goes on the «لیست سیاه» either way; one kept from some
+  support's private chat — an allow opens a switched-off method to them; else they are counted as «لیست سفید فقط روی روش
+  کارت به کارتی می‌آید که خود انتقال ساخته، آن هم وقتی پرداخت‌ها به پیوی پشتیبانی نمی‌رود». A block goes onto the card
+  method whichever it is, the shop's own too: a customer the other bot kept from its cards is kept from the shop's. A
+  Faoxima customer it kept from every card it could have shown them goes on the «لیست سیاه» either way; one kept from some
   cards alone stays behind. Each rule's note says why («در Faoxima این روش پرداخت به او نشان داده نمی‌شد»), and a customer on a
   list of the method already keeps their place. With «روش‌های پرداخت» off none of it comes, and every card switched on
   is shown to them too.
@@ -601,7 +611,8 @@ Only with «روش‌های پرداخت», in three stages after the cards: the
   (with «گروه‌ها»). Here a rule on a method is earned only by an order paid with that method itself — never a wallet
   top-up nor a purchase from the wallet, as the old bots paid it. Their top-up cashback stays behind, as does one only
   for a first payment or for newcomers, and the customers' renewal cashback while an agent level had less (a rule for
-  everyone reaches agents too). The shop's own cashback switch is never touched; a rule alike in all of it is linked.
+  everyone reaches agents too); and a percent that is no number is named («درصد کش‌بک …، که عدد درستی در ربات قبلی نداشت؛
+  …»): make its rule yourself. The shop's own cashback switch is never touched; a rule alike in all of it is linked.
 - **A rule whose method is not in the shop** — it did not come, or you deleted it after an import — is counted as «روش
   پرداختش در فروشگاه نیست (نیامد، یا بعد از انتقال حذف شد)», a customer's rule and a cashback rule alike.
 
@@ -652,6 +663,10 @@ over 100,000,000.
   come either, listed with the settings outside the shop's bounds. In MirzaBot, an extra-days switch it never saved
   reads as on, an extra-traffic one as off. Like every setting, the switch and the prices come only while you never
   set the extras: then they hold for every plan without a price list of its own — the plans you made yourself too.
+- **In Toman**: the custom service's and the extras' prices come with their list's «ارز قیمت» set to Toman. While the
+  shop keeps that list in another currency ([Exchange rates](Exchange-Rates.md)), its prices do not come — they would be
+  read in that currency —, and the report names each: «این قیمت به تومان است و «ارز قیمت» همین بخش در فروشگاه دلار آمریکا
+  است؛ منتقل نشد تا با ارز دیگری خوانده نشود.». Plans come priced in Toman too.
 - **Referrals** ([Referrals](Referrals.md)): the commission's percent of a purchase while it paid one — on the first
   alone when it did so, none on a renewal —, and the referrer's gift as someone joins.
 - **The nightly draw** ([the nightly draw](Loyalty-Cashback-And-Draws.md#the-nightly-draw)): as many winners as it gave
@@ -737,12 +752,12 @@ comes, and the card-to-card method for a card not brought before, the shop havin
 - Payments still on their way, requests to delete a service or have money back, and Faoxima's queued renewals: settle
   them there before the last backup ([warnings](#what-stays-behind-and-warnings)).
 - The panels' prices of the extras that do not become the shop's — every panel that sold a kind, when the panels
-  disagreed (one with a connector here not selling it among them), and the agents' own prices of a panel —, and the products' options no plan keeps: a device limit its
-  panels held apart (or Faoxima's HWID limit on 3X-UI or
-  PasarGuard), one purchase each, only for customers who never bought (MirzaBot's), traffic reset on a schedule.
-- Gateways the shop has no driver for (Plisio and the unverified «ریالی بدون تایید» among them), NOWPayments, a
-  gateway without a value its form needs, payment bounds that took no amount, card-to-card's automatic approval and a
-  help in pictures, AbanGateway's daily cap, cashback on top-ups or only for a first payment or newcomers, the regular
+  disagreed (one with a connector here not selling it among them), and the agents' own prices of a panel —, and the
+  products' options no plan keeps: a device limit its panels held apart (or Faoxima's HWID limit on 3X-UI or PasarGuard),
+  one purchase each, only for customers who never bought (MirzaBot's), traffic reset on a schedule.
+- Gateways the shop has no driver for (Plisio and the unverified «ریالی بدون تایید» among them), MirzaBot's NOWPayments, a
+  gateway without a value its form needs, payment bounds that took no amount or are no number, a CubePay fee that is no
+  number, card-to-card's automatic approval and a help in pictures, AbanGateway's daily cap, cashback on top-ups or only for a first payment or newcomers, the regular
   customers' renewal cashback while an agent level had less, and Faoxima's cards shown to chosen customers alone or
   kept from some customers ([payment methods](#payment-methods)).
 - The bot's texts, keyboards and languages, its report group and lucky wheel, the customers' points, and the settings
@@ -762,20 +777,26 @@ When an import ends — done, failed or cancelled — its report opens: «انت
   shop — the shop's own, or brought by an earlier import — and left as it is) and «نیامد» (left out).
 - **«آنچه نیامد»** — the reasons with how many each, then the things themselves, 50 a page, narrowed to a reason with
   «دلیل»: which thing (the other bot's own key for it — for a setting, its own name in the other bot) and what finds it
-  — a client's name and its server, a code, a card, the panel's or Telegram's words. A reason that is your own choice
-  («انتخاب نشده بود», «پنلش منتقل نشد», «از ربات‌های نماینده؛ انتخاب نشده بود», and «بعد از انتقال قبلی از فروشگاه حذف شده
-  بود؛ دوباره آورده نشد» for what you deleted since), yours already («در فروشگاه از قبل تنظیم شده بود؛ عوض نشد»: a
-  setting you set, a premium emoji you gave another), the shop's way («روش پرداختش در فروشگاه نیست (نیامد، یا بعد از
-  انتقال حذف شد)» for a rule whose method is not there, «فقط روی روش کارت به کارتی که انتقال ساخته می‌آید، و نه وقتی
-  کارت به کارت به پیوی پشتیبانی می‌رود» for a «لیست سفید» left to you) or nothing to act on («استفاده‌هایش تمام شده
-  بود», «مهلتش گذشته بود», «تمام شده بود») is counted, with no list.
+  — a client's name and its server, a code, a card, the panel's or Telegram's words.
+
+Some reasons are only counted, with no list, since there is nothing to do about them:
+
+- your own choice: «انتخاب نشده بود», «پنلش منتقل نشد», «از ربات‌های نماینده؛ انتخاب نشده بود», and «بعد از انتقال قبلی
+  از فروشگاه حذف شده بود؛ دوباره آورده نشد» for what you deleted since;
+- yours already: «در فروشگاه از قبل تنظیم شده بود؛ عوض نشد» — a setting you set, a premium emoji you gave another;
+- over in the other bot: «استفاده‌هایش تمام شده بود», «مهلتش گذشته بود», «تمام شده بود»;
+- a customer's rule or a cashback rule without its method: «روش پرداختش در فروشگاه نیست (نیامد، یا بعد از انتقال حذف
+  شد)»; and a «لیست سفید» left to you: «لیست سفید فقط روی روش کارت به کارتی می‌آید که خود انتقال ساخته، آن هم وقتی
+  پرداخت‌ها به پیوی پشتیبانی نمی‌رود».
+
+The rest, each thing named:
 
 | The report says | Why, and what to do |
 |---|---|
 | «روی پنلش پیدا نشد» | Its client is not on the panel: deleted there, or on another panel |
 | «پنلش جواب نداد» | The panel did not answer for three steps, or refused (why, in the detail — on a non-sudo Marzban admin's server, another admin's users are refused with what to do): run the import again once it answers |
 | «پنل لینک اشتراکی برایش نمی‌دهد» | The panel gave no subscription link for the client, on a server that hands over the link. Turn its subscription service on, or make the server's «تحویل سرویس» «کانفیگ» ([what customers get](Servers.md#what-customers-get)), then run the import again |
-| «این سرویس از قبل برای مشتری دیگری در فروشگاه هست» | The shop keeps that client already, for another customer — its service's number in the detail |
+| «این سرویس از قبل برای مشتری دیگری در فروشگاه هست» | The shop keeps that client already, for another customer — on this server or another of the same panel (the same address); its service's number in the detail |
 | «مشتری‌اش منتقل نشده بود» | Its customer did not come (no Telegram id, say) — a service, a customer's tests or rule, a ticket |
 | «پنلش به‌عنوان سرور اضافه نشد» | Adding the panel was refused, or it did not answer (why, in the detail); its services stayed behind. Add it in «سرورها» — a self-signed certificate with «بررسی گواهی TLS» off —, then run the import again choosing it |
 | «هیچ‌کدام از پنل‌هایش منتقل نشد؛ پلن بدون سرور آمد» | The plan came without a server, switched off: give it one |
@@ -788,9 +809,21 @@ When an import ends — done, failed or cancelled — its report opens: «انت
 | «شماره کارت معتبر نیست» | Not 16 digits, or failing the card-number check: add the right number by hand |
 | «روش پرداختش منتقل نشد» | The card-to-card settings, while the shop has no card method for them (the one an earlier import made, deleted since, say): add the method and its cards, then the settings, by hand |
 | «شناسه تلگرام معتبر ندارد» | A customer the other bot kept without a Telegram id |
-| «فروشگاه آن را نپذیرفت» | The shop's own form refused it — a plan's, a category's or a group's (a name the shop holds in another form among them), a code's, a card's, a payment method's, a cashback rule's, a setting's card, the tutorials' editor (an install link, the shop's devices full), the premium emoji's —, or a ticket kept its latest 200 messages alone: its words in the detail |
-| «خوانده نشد» | The other bot's row could not be read: a service without a client name, a code without its code |
+| «فروشگاه آن را نپذیرفت» | The shop's own form refused it — a plan's, a category's or a group's (a name the shop holds in another form among them), a code's, a card's, a payment method's, a cashback rule's, a setting's card, the tutorials' editor (an install link, the shop's devices full), the premium emoji's —: its words in the detail. Or a part of it alone was left out: a customer's own discount that is no percent from 1 to 100, the ban or the admin's role of your own Telegram account, a ticket's messages before its latest 200 |
+| «خوانده نشد» | What the other bot kept there makes no sense, so it is never guessed at: [below](#rows-that-could-not-be-read) |
 | «نوشتنش ناموفق بود؛ جزئیات در لاگ برنامه است» | Something the shop did not expect: the app's log has it ([Running in production](Running-In-Production.md#health-and-logs)) |
+
+### Rows that could not be read
+
+«خوانده نشد» names what the other bot kept in a way no one can tell the meaning of. Guessed at, a plan would come free or
+unlimited, and a code would hold for ever: so it is left out for you to make by hand, except where the table says more.
+
+| What | It could not be read when |
+|---|---|
+| A plan | Its price, traffic, days or device limit is no number («1,5», «2x»), is below zero, or is above zero and under the least a plan keeps: 1 Toman, 0.01 GB, 1 day, 1 device |
+| A discount or gift code | It has no code — it is then named by its row's number there («#12») —, a limit or a count of its uses is no whole number from 0 up («0.5», «-1»), or its end is no date |
+| A service | It has no client name to look for on the panel |
+| A customer's wallet | The balance is no number («12x»). The customer comes, with an empty wallet: add the balance on their page |
 
 «حذف گزارش» deletes the report alone: what came stays, and a later import still knows it. «انتقال تازه» goes back to
 the start, where «انتقال‌های قبلی» lists the imports that ended — when, from which bot, how — each with its «گزارش».
@@ -844,8 +877,7 @@ The sync reads every service from its panel within a quarter of an hour («هم�
 
 The uploaded file, its unpacked dump and the database's connection are deleted once the reading ends; the copy read and
 the panels' connections — the other bot's passwords and keys among them — as the import ends, done, failed or
-cancelled. An
-import left open and untouched for 7 days is cancelled, and deleted with them, by «پاک‌سازی انتقال‌ها», a daily task of
+cancelled. An import left open and untouched for 7 days is cancelled, and deleted with them, by «پاک‌سازی انتقال‌ها», a daily task of
 «زمان‌بندی کارها» ([the task schedule](Running-In-Production.md#the-task-schedule)), which also deletes the files left in
 `storage/imports/` by an import a restore took away. The report stays until you delete it, and what the imports brought
 is remembered for good. The whole installation's backup holds the reports and what imports brought, never the copy of
@@ -879,7 +911,7 @@ An owner whose host has a shell may also work an import's steps from it: `php bi
 | «پورت باید عددی بین 1 تا 65535 باشد.» | — |
 | «نام دیتابیس ربات قبلی را وارد کنید.» · «نام کاربری دیتابیس را وارد کنید.» | — |
 | «افزونه pdo_mysql روی این هاست فعال نیست …» | The host's PHP cannot speak to MySQL: upload a backup instead |
-| «به سرور دیتابیس وصل نشد؛ …» | The address or port is wrong, or the database's server is out of reach or refuses this host (*Remote MySQL*) |
+| «اتصال به سرور دیتابیس برقرار نشد؛ …» | The address or port is wrong, or the database's server is out of reach or refuses this host (*Remote MySQL*) |
 | «نام کاربری یا رمز دیتابیس پذیرفته نشد.» | — |
 | «این کاربر به این دیتابیس دسترسی ندارد.» | The user has no rights on that database |
 | «دیتابیسی با این نام روی این سرور نیست.» | — |
@@ -887,7 +919,9 @@ An owner whose host has a shell may also work an import's steps from it: `php bi
 | «خواندن دیتابیس ربات قبلی نیمه‌کاره ماند (…)؛ …» | The connection broke off while it was read, or a query took more than 20 seconds: start again |
 | «ربات قبلی را از فهرست انتخاب کنید.» | No bot of the list was chosen |
 | «یک انتقال دیگر در جریان است؛ اول آن را تمام یا لغو کنید.» | Another import is open — another tab's, say: the page shows it |
-| «این انتقال در این مرحله نیست.» | It moved on meanwhile — started or cancelled in another tab: the page reads it again |
+| «نسخه تازه همین حالا در حال نصب است؛ …» · «یک بازگردانی همین حالا در جریان است؛ …» | An update is being installed or a backup restored: the import waits for it, and goes on from where it stopped |
+| «این انتقال دیگر در این مرحله نیست؛ …» | It moved on meanwhile — started, cancelled or ended, in another tab, say: the page reads it again. A cancel that comes too late changes nothing, and the report stays |
+| «این انتقال هنوز تمام نشده و گزارشش حذف نمی‌شود؛ …» | Only the report of an import that ended is deleted: cancel this one first |
 | «آنچه این انتقال از آن خوانده می‌شد دیگر در دسترس نیست؛ …» | The uploaded file is gone before it was read: cancel the import and start again |
 | «داده‌های خوانده‌شده ربات قبلی دیگر در دسترس نیست؛ انتقال را از نو شروع کنید.» | The import's copy of the other bot's data is gone — a restore of the whole installation's backup empties it |
 | «داده‌های ربات قبلی در این مرحله خوانده نشد و انتقال نمی‌تواند ادامه پیدا کند؛ …» | The other bot's data is not as AmoBot expects it: the app's log has why ([Running in production](Running-In-Production.md#health-and-logs)) |

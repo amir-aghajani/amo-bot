@@ -36,11 +36,11 @@ final class TestServersScreen extends BaseScreen
         $view = View::make(self::TITLE, ...CatalogFmt::under(Fmt::bare(TestsScreen::TITLE)))
             ->total(count($servers), 'سرور', Fmt::number(count($giving)) . ' اکانت تست می‌دهد');
         if ($servers === []) {
-            $view->line()->line('هنوز سروری نیست؛ اکانت تست روی سرورهای فروشگاه ساخته می‌شود، اول سروری اضافه شود.');
+            $view->line()->line('هنوز سروری نیست؛ اکانت تست روی سرورهای فروشگاه ساخته می‌شود، پس اول باید سروری اضافه شود.');
         }
         $owner = $admin->seat->isOwner();
         foreach ($rows as $server) {
-            $label = self::chip($server) . ' ' . CatalogFmt::name((string) ($server['name'] ?? ''), 18) . ' · ' . self::terms($server);
+            $label = self::chip($server) . ' ' . Fmt::name((string) ($server['name'] ?? ''), 18) . ' · ' . self::terms($server);
             if ($owner) {
                 $view->row(Button::to($label, TestServerScreen::ID, 'srv', (int) ($server['id'] ?? 0)));
             } else {
@@ -49,7 +49,7 @@ final class TestServersScreen extends BaseScreen
         }
         $view->pager($page, $pages, self::ID, 'page');
 
-        return $view->help('حجم و مدت اکانت تست هر سرور، و این‌که خود سرور الان در این فروشگاه اکانت تست می‌دهد (' . CatalogFmt::emoji(Words::ACTIVE) . ') یا روشن است ولی فعلا نمی‌دهد (⚠️: غیرفعال است، لینک اشتراک یا کانفیگی که باید تحویل دهد نمی‌دهد، یا ظرفیتش پر است؛ در فروشگاه نماینده شاید حجم نماینده هم کافی نباشد) یا خاموش است؛ ⏳ یعنی ساعت‌ها از اولین اتصال مشتری شمرده می‌شوند. روشن بودن اکانت تست، سقف روزانه و سهمیه مشتری‌ها در «' . Fmt::e(Fmt::bare(TestSettingsScreen::TITLE)) . '» جدا حساب می‌شوند.' . ($owner ? '' : ' حجم و مدت هر سرور را مالک فروشگاه اصلی تعیین می‌کند.'))
+        return $view->help('حجم و مدت اکانت تست هر سرور، و وضعیتش در این فروشگاه: ' . CatalogFmt::emoji(Words::ACTIVE) . ' الان اکانت تست می‌دهد؛ ⚠️ اکانت تستش روشن است ولی فعلا نمی‌دهد، چون سرور غیرفعال یا پر است یا لینک اشتراک یا کانفیگی را که باید تحویل دهد ندارد (در فروشگاه نماینده شاید حجم نماینده هم کافی نباشد)؛ ' . CatalogFmt::emoji(Words::OFF) . ' خاموش است. ⏳ یعنی ساعت‌ها از اولین اتصال مشتری شمرده می‌شوند. روشن بودن اکانت تست، سقف روزانه و سهمیه مشتری‌ها در «' . Fmt::e(Fmt::bare(TestSettingsScreen::TITLE)) . '» جدا حساب می‌شوند.' . ($owner ? '' : ' حجم و مدت هر سرور را مالک فروشگاه اصلی تعیین می‌کند.'))
             ->back(TestsScreen::ID)
             ->refresh(self::ID);
     }

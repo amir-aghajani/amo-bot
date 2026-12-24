@@ -10,7 +10,7 @@ use App\Modules\Imports\Budget;
 use App\Modules\Imports\Choices;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportStage;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Models\Import;
@@ -20,9 +20,11 @@ use App\Modules\Imports\Models\ImportRow;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedPanel;
 use App\Modules\Imports\Sources\RowWriter;
+use App\Modules\Imports\Sources\Stager;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Tasks\PruneImportsTask;
 use App\Modules\Users\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\UploadedFile;
@@ -65,7 +67,7 @@ final class LifecycleTest extends ImportTestCase
         $import = $this->step($import, Budget::unlimited());
 
         self::assertSame(ImportPhase::Failed, $import->phase);
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}" . FakeMigrator::LABEL . "\u{2069}", "\u{2068}members\u{2069}"), $import->error);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}" . FakeMigrator::LABEL . "\u{2069}", "\u{2068}members\u{2069}"), $import->error);
         self::assertNotNull($import->finished_at);
         self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count());
         self::assertFalse(is_dir("{$this->folder}/{$import->id}"), 'its file gone');
@@ -77,7 +79,7 @@ final class LifecycleTest extends ImportTestCase
 
         $import = $this->step($import, Budget::unlimited());
 
-        self::assertSame([ImportPhase::Failed, ImportRefusedException::BROKEN], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, ImportRefusals::BROKEN], [$import->phase, $import->error]);
         self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count());
     }
 
@@ -94,7 +96,7 @@ final class LifecycleTest extends ImportTestCase
 
         $import = $this->step($import, Budget::unlimited());
 
-        self::assertSame([ImportPhase::Failed, ImportRefusedException::ROW_TOO_LARGE], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, ImportRefusals::ROW_TOO_LARGE], [$import->phase, $import->error]);
         self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count(), 'discarded');
     }
 
@@ -109,7 +111,7 @@ final class LifecycleTest extends ImportTestCase
 
         $import = $this->step($import, Budget::unlimited());
 
-        self::assertSame([ImportPhase::Failed, sprintf(ImportRefusedException::TOO_MANY_TABLES, '۱٬۰۰۰')], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, sprintf(ImportRefusals::TOO_MANY_TABLES, '۱٬۰۰۰')], [$import->phase, $import->error]);
     }
 
     public function testAReadingWhoseStagedRowsAreGoneSinceFailsRatherThanGoOnWithoutThem(): void
@@ -138,7 +140,7 @@ final class LifecycleTest extends ImportTestCase
         $import = $this->step($import, Budget::unlimited());
 
         self::assertSame(ImportPhase::Failed, $import->phase);
-        self::assertSame(sprintf(ImportRefusedException::NO_STRUCTURE, "\u{2068}members\u{2069}"), $import->error, 'the tables of its bot it could not read, and how to export it again');
+        self::assertSame(sprintf(ImportRefusals::NO_STRUCTURE, "\u{2068}members\u{2069}"), $import->error, 'the tables of its bot it could not read, and how to export it again');
     }
 
     public function testDataTheMigratorCannotReadFailsTheImportRatherThanStopEveryStep(): void
@@ -166,6 +168,44 @@ final class LifecycleTest extends ImportTestCase
         self::assertSame([1001], User::query()->pluck('telegram_id')->all(), 'what came before it stays');
     }
 
+    public function testTheShopsDatabaseLostForAMomentStopsTheStepNotTheImport(): void
+    {
+        $this->migrator->customers = [new ImportedCustomer('1', 1001), new ImportedCustomer('2', 1002)];
+        $import = $this->started();
+        foreach (['SQLSTATE[HY000]: General error: 2006 MySQL server has gone away', 'SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock'] as $words) {
+            $lost = new QueryException('mysql', 'select * from `import_rows`', [], new \PDOException($words));
+            $this->migrator->beforeEach = static fn(int $seq) => $seq === 2 ? throw $lost : null;
+            try {
+                $this->step($import, Budget::unlimited());
+                self::fail('The step went on without its database.');
+            } catch (QueryException $e) {
+                self::assertSame($lost, $e);
+            }
+            $import->refresh();
+            self::assertSame([ImportPhase::Importing, null, 1], [$import->phase, $import->error, $import->cursor], 'where the step got to');
+        }
+
+        $this->migrator->beforeEach = null;
+        self::assertSame(ImportPhase::Done, $this->step($import, Budget::unlimited())->phase);
+        self::assertSame([1001, 1002], User::query()->oldest('id')->pluck('telegram_id')->all());
+    }
+
+    public function testAnImportWhoseLockCannotBeMadeIsNotLeftOpen(): void
+    {
+        $id = (int) Import::query()->max('id') + 1;
+        mkdir("{$this->folder}/{$id}.lock", recursive: true);
+        try {
+            $this->uploaded(self::DUMP);
+            self::fail('The import began without its lock.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString("{$id}.lock", $e->getMessage());
+        } finally {
+            rmdir("{$this->folder}/{$id}.lock");
+        }
+
+        self::assertNull($this->imports()->current(), 'another may begin');
+    }
+
     public function testAnImportBegunIsSteppedOnlyOnceItsSourceIsKept(): void
     {
         $seen = [];
@@ -186,14 +226,14 @@ final class LifecycleTest extends ImportTestCase
 
     public function testAnImportIsRefusedForAnUnknownBotWhileAnotherIsOpenAndForAFileThatIsNoBackup(): void
     {
-        self::assertSame(['migrator' => [ImportRefusedException::UNKNOWN_MIGRATOR]], $this->refusedWith(fn() => $this->imports()->fromBackup('mirza', $this->file(self::DUMP), 'root')));
+        self::assertSame(['migrator' => [ImportRefusals::UNKNOWN_MIGRATOR]], $this->refusedWith(fn() => $this->imports()->fromBackup('mirza', $this->file(self::DUMP), 'root')));
 
         self::assertArrayHasKey('file', $this->refusedWith(fn() => $this->uploaded('Hello, this is no database.')));
         self::assertSame(0, Import::query()->count(), 'a refused file leaves no import behind');
 
         $this->uploaded(self::DUMP);
-        self::assertSame(['import' => [ImportRefusedException::BUSY]], $this->refusedWith(fn() => $this->uploaded(self::DUMP)));
-        self::assertSame(['import' => [ImportRefusedException::BUSY]], $this->refusedWith(fn() => $this->imports()->fromDatabase(FakeMigrator::KEY, ['host' => 'db'], 'root')));
+        self::assertSame(['import' => [ImportRefusals::BUSY]], $this->refusedWith(fn() => $this->uploaded(self::DUMP)));
+        self::assertSame(['import' => [ImportRefusals::BUSY]], $this->refusedWith(fn() => $this->imports()->fromDatabase(FakeMigrator::KEY, ['host' => 'db'], 'root')));
     }
 
     public function testOneStepAtATimeASecondFindsTheImportAsItStands(): void
@@ -220,8 +260,8 @@ final class LifecycleTest extends ImportTestCase
         self::assertSame([ImportPhase::Importing, ImportStage::Servers, 0], [$import->phase, $import->stage, $import->cursor]);
         self::assertNotNull($import->started_at);
         self::assertSame(array_diff_key(Choices::propose($import->survey ?? [])->toArray(), ['panels' => true]), array_diff_key($import->choices ?? [], ['panels' => true]), 'none saved: what the review proposed');
-        self::assertSame(['import' => [ImportRefusedException::NOT_NOW]], $this->refusedWith(fn() => $this->imports()->start($import)));
-        self::assertSame(['import' => [ImportRefusedException::NOT_NOW]], $this->refusedWith(fn() => $this->imports()->choose($import, [])));
+        self::assertSame(['import' => [ImportRefusals::NOT_NOW]], $this->refusedWith(fn() => $this->imports()->start($import)));
+        self::assertSame(['import' => [ImportRefusals::NOT_NOW]], $this->refusedWith(fn() => $this->imports()->choose($import, [])));
 
         $import = $this->step($import, Budget::unlimited());
         self::assertSame(ImportPhase::Done, $import->phase);
@@ -262,8 +302,8 @@ final class LifecycleTest extends ImportTestCase
         self::assertSame(1, ImportProblem::query()->where('import_id', $done->id)->count());
         $this->migrator->customers = [new ImportedCustomer('2', 2002)];
         $kept = $this->importAll();
-        $this->imports()->cancel($kept);
-        $this->imports()->cancel($done);
+        $this->imports()->delete($kept);
+        $this->imports()->delete($done);
         self::assertSame([], Import::query()->whereKey([$done->id, $kept->id])->pluck('id')->all());
         self::assertSame(0, ImportProblem::query()->count(), 'its problems with it');
         self::assertTrue(ImportLink::query()->where(['kind' => Links::CUSTOMER, 'source_key' => '2'])->exists(), 'what it brought stays known');
@@ -298,6 +338,30 @@ final class LifecycleTest extends ImportTestCase
         self::assertNull($import->refresh()->connection);
     }
 
+    public function testPruneClearsTheOtherImportsWhenOneCannotBeCleared(): void
+    {
+        [$broken, $next] = array_map(function (): Import {
+            $import = $this->uploaded(self::DUMP);
+            $this->step($import, Budget::unlimited());
+            Import::query()->whereKey($import->id)->update(['phase' => ImportPhase::Cancelled->value]);
+
+            return $import;
+        }, [1, 2]);
+        $logs = $this->logs();
+        $id = $broken->id;
+        $this->db()->beforeExecuting(static function (string $query, array $bindings) use ($id): void {
+            if (str_starts_with($query, 'delete from ' . self::sqlTable('import_rows')) && $bindings[0] === $id) {
+                throw new \LogicException('nobody foresaw this');
+            }
+        });
+
+        $this->imports()->prune();
+
+        self::assertTrue(ImportRow::query()->where('import_id', $id)->exists());
+        self::assertFalse(ImportRow::query()->where('import_id', $next->id)->exists(), 'the other bot\'s data, its passwords in it');
+        self::assertTrue($logs->hasErrorThatContains("What import {$id} keeps could not be cleared"));
+    }
+
     public function testPruneDeletesTheFolderAndLockOfAnImportARestoreTookAway(): void
     {
         $gone = $this->uploaded(self::DUMP);
@@ -313,6 +377,25 @@ final class LifecycleTest extends ImportTestCase
         self::assertFileDoesNotExist($this->folder . '/' . $gone->id . '.lock');
         self::assertDirectoryExists($this->folder . '/' . $open->id, 'an import still there keeps its own');
         self::assertFileExists($this->folder . '/begin.lock', 'and the folder\'s own lock stays');
+    }
+
+    /** A shop installed under a path holding [ ], which a pattern reads as one of the characters inside. */
+    public function testPruneDeletesWhatARestoreTookAwayFromAFolderWhosePathReadsAsAPattern(): void
+    {
+        $folder = $this->scratchDir() . '/a[1]';
+        $container = $this->app()->container();
+        $imports = $container->make(Imports::class, ['folder' => $folder, 'stager' => $container->make(Stager::class, ['folder' => $folder])]);
+        self::assertInstanceOf(Imports::class, $imports);
+        $gone = $imports->fromBackup(FakeMigrator::KEY, $this->file(self::DUMP), 'root');
+        touch("{$folder}/{$gone->id}.lock");
+        self::assertDirectoryExists("{$folder}/{$gone->id}");
+        Import::query()->whereKey($gone->id)->delete();
+
+        $imports->prune();
+
+        self::assertDirectoryDoesNotExist("{$folder}/{$gone->id}", 'the other bot\'s data, its passwords in it');
+        self::assertFileDoesNotExist("{$folder}/{$gone->id}.lock");
+        self::assertFileExists("{$folder}/begin.lock");
     }
 
     public function testTheImportAsThePanelsReadIt(): void
@@ -359,9 +442,9 @@ final class LifecycleTest extends ImportTestCase
         $page = $this->imports()->problems($import, 'not_telegram', 'customers', 2, 2);
         self::assertSame(5, $page['total']);
         self::assertSame(['c3', 'c4'], array_map(static fn(ImportProblem $problem): string => $problem->source_key, $page['problems']));
-        self::assertSame(0, $this->imports()->problems($import, 'used_up', null, 1)['total']);
-        self::assertSame(0, $this->imports()->problems($import, null, 'cards', 1)['total']);
-        self::assertSame(['total' => 5, 'by_reason' => [['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 5]], 'notes' => []], $this->imports()->present($import)['problems']);
+        self::assertSame(0, $this->imports()->problems($import, 'used_up', null, 1, 2)['total']);
+        self::assertSame(0, $this->imports()->problems($import, null, 'cards', 1, 2)['total']);
+        self::assertSame(['total' => 5, 'by_reason' => [['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 5, 'counted' => false]], 'notes' => []], $this->imports()->present($import)['problems']);
     }
 
     private function uploaded(string $dump): Import

@@ -4,21 +4,30 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Services;
 
+use App\Core\Database\Ledger;
+use App\Core\Database\OpenedRow;
+use App\Core\Database\Refused;
 use App\Core\Database\Sorting;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Catalog\Contracts\GivesPlans;
 use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Enums\PlanBadge;
+use App\Modules\Catalog\Enums\PlanBilling;
 use App\Modules\Catalog\Exceptions\PlanInUseException;
+use App\Modules\Catalog\Forms\CurrencyChoice;
+use App\Modules\Catalog\Forms\ListCurrency;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Catalog\Models\PlanServer;
+use App\Modules\Catalog\Support\Amounts;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ServerService;
+use App\Modules\Rates\Enums\Currency;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -29,6 +38,7 @@ use App\Modules\Telegram\Texts\PremiumText;
 use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Text;
 use App\Support\Traffic;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
@@ -39,7 +49,8 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * Plans as the panels keep them: validation, create/update/duplicate, ordering, deletion (refused once orders or
- * services point at it), presentation, and changing several plans' prices at once (previewPrices(), changePrices()).
+ * services point at it, or a gift gives it), presentation, and changing several plans' prices at once (previewPrices(),
+ * changePrices()).
  *
  * A plan is sold on one or more servers (PlanServer): the whole server or chosen inbounds — on a server that sells fixed
  * packages, exactly one of its packages, whose traffic, term and devices are the plan's (ServerSelector::matches()). The
@@ -51,39 +62,103 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * In an agent's shop the owner may keep a plan from sale (`hidden_by_owner`) and servers from the shop: only the owner's
  * agents screen sets them (AgentRestrictions) — nothing here does, and a copy of a plan stays kept —,
  * and the form neither offers nor takes a server kept from the shop that the plan was not on already.
+ *
+ * A plan's prices may be written in another currency than Toman («ارز قیمت», `price_currency`; prices()): its price and
+ * special prices as typed in it (`base_prices`), and its Toman — what every reader charges — what they come to at the
+ * currency's pricing rate, rounded up to the owner's step, worked out at each save and kept so by PlanRepricer as the rate
+ * moves; its own extras prices are in it too. Beside them, fixed prices in other currencies (`fixed_prices`), charged as
+ * they are by a payment method in that currency (ExactPrices).
+ *
+ * A plan is by the term or by usage («پرداخت به ازای مصرف», `billing`: PlanBilling), picked when it is made and fixed
+ * once an order or a service points at it; one given as a prize or a gift (GivesPlans) stays by the term, as no usage plan
+ * is given. A usage plan's price is a one-time creation fee and its price per GB
+ * (`gb_price`, in its currency as its prices, worked out to whole Toman) is what the wallet pays for each GB its service
+ * uses: it has no term, no traffic (in an agent's shop too: the agent's traffic is drawn as it is used), no renewal and
+ * no extras of its own, and is sold only on servers that switch a client off and on (Capabilities::$switches) and sell
+ * no packages.
  */
 final class PlanService
 {
-    private const NAME_MAX = 128;
+    public const NAME_MAX = 128;
     private const DESCRIPTION_MAX = 2000;
-    private const CHECKOUT_NOTE_MAX = 500;
-    /** The most a plan's price may be: what its column keeps. */
-    private const PRICE_MAX = '999999999999';
+    public const CHECKOUT_NOTE_MAX = 500;
 
-    /** The prices a change of several plans' prices may move: the plan's own, and the ones a customer may pay instead. */
-    private const PRICES = ['price', 'first_purchase_price', 'agent_price'];
+    /**
+     * The prices a change of several plans' prices may move: the plan's own, the ones a customer may pay instead, and a
+     * usage plan's price per GB.
+     */
+    private const PRICES = ['price', 'first_purchase_price', 'agent_price', 'gb_price'];
     /** The steps a changed price is rounded to (1: whole Toman). */
     private const ROUNDINGS = [1, 100, 1000, 10000];
     private const PERCENT_MAX = 1000;
     /** A change's `previewed` prices that cannot be read. */
     private const PREVIEWED_REFUSED = 'پیش‌نمایش همراه درخواست خوانده نشد؛ دوباره پیش‌نمایش بگیرید.';
 
-    private const PRICE_WORDS = ['price' => 'قیمت', 'first_purchase_price' => 'قیمت خرید اول', 'agent_price' => 'قیمت نماینده'];
-    private const MAX_DAYS = 3650;
+    /** What a refusal calls each of PRICES. */
+    private const PRICE_WORDS = ['price' => 'قیمت', 'first_purchase_price' => 'قیمت خرید اول', 'agent_price' => 'قیمت نماینده', 'gb_price' => 'قیمت هر گیگابایت'];
+    public const MAX_DAYS = 3650;
     private const MAX_HOURS = self::MAX_DAYS * ServiceTerms::HOURS_A_DAY;
-    private const MAX_GB = 100000;
-    private const MAX_DEVICES = 1000;
+    public const MAX_GB = 100000;
+    public const MAX_DEVICES = 1000;
+
+    /** What a copy's name ends with (duplicate()). */
+    private const COPY = ' (کپی)';
+
+    /** A `billing` that is none of PlanBilling's, in the words the form offers. */
+    private const BILLING_REFUSED = 'نوع پلن را از میان «زمانی» و «پرداخت به ازای مصرف» انتخاب کنید.';
+
+    /** A change of `billing` once an order or a service points at the plan. */
+    public const BILLING_FIXED = 'نوع این پلن دیگر عوض نمی‌شود: سفارش یا سرویسی با آن ثبت شده است. برای نوع دیگر، پلن تازه‌ای بسازید.';
+
+    /** A plan by the term turned to usage while a prize or a gift gives it: where it is given (GivesPlans). */
+    public const BILLING_GIVEN = 'نوع این پلن عوض نمی‌شود، چون هدیه داده می‌شود: %s. پلن «پرداخت به ازای مصرف» هدیه یا جایزه نمی‌شود؛ اول آنجا پلن دیگری بگذارید یا آن را حذف کنید، یا برای این نوع، پلن تازه‌ای بسازید.';
+
+    /** A delete of a plan a gift gives and keeps: where it is given (GivesPlans). */
+    public const DELETE_GIVEN = 'این پلن هدیه داده می‌شود و حذف نمی‌شود: %s. اگر نمی‌خواهید فروخته شود، آن را غیرفعال کنید؛ هدیه همچنان داده می‌شود.';
+
+    /** What a usage plan has none of: a term, traffic, renewals, its own extras. */
+    public const USAGE_NO_TERM = 'پلن «پرداخت به ازای مصرف» مدت ندارد: تا کیف پول مشتری موجودی دارد کار می‌کند. مدت را 0 بگذارید.';
+    public const USAGE_NO_TRAFFIC = 'پلن «پرداخت به ازای مصرف» حجم ندارد: هر گیگابایتی که سرویس مصرف کند با «قیمت هر گیگابایت» از کیف پول برداشته می‌شود. حجم را 0 بگذارید.';
+    public const USAGE_NO_RENEWAL = 'پلن «پرداخت به ازای مصرف» تمدید ندارد؛ «در تمدید» را خاموش بگذارید.';
+    public const USAGE_NO_EXTRAS = 'پلن «پرداخت به ازای مصرف» حجم، زمان و کاربر اضافه نمی‌فروشد؛ قیمت‌های اضافه را به فروشگاه بسپارید.';
+
+    /** A server a usage plan cannot be sold on: one that sells packages (and one that does not switch: ServerSelector's). */
+    public const USAGE_NO_PACKAGES = 'سرور پکیجی پلن «پرداخت به ازای مصرف» نمی‌فروشد.';
 
     /** A badge that is none of PlanBadge's, in the labels the form offers. */
     private const BADGE_REFUSED = 'برچسب را از میان «پرفروش‌ترین»، «پیشنهاد ما» و «VIP» انتخاب کنید، یا بدون برچسب بگذارید.';
 
+    /** A plan sold neither in the purchase lists nor in renewals (soldIn()). */
+    public const SOLD_NOWHERE = 'پلن باید دست‌کم در خرید یا در تمدید باشد؛ برای کنار گذاشتن پلن، «فعال» را خاموش کنید.';
+
+    /** A save of a plan priced in another currency that names no currency: a form made before currencies (its name). */
+    public const OUT_OF_DATE = 'قیمت این پلن به %s نوشته شده است ولی این فرم ارز قیمت را نفرستاد؛ فرم قدیمی است: صفحه را دوباره باز کنید و قیمت‌ها را به همان ارز بنویسید.';
+
+    /**
+     * A price sent as the Toman a plan lists while its prices as written cannot be read (its words, the currency's name):
+     * a form fallen back to the Toman.
+     */
+    public const TOMAN_SENT_BACK = 'قیمت‌های نوشته‌شده این پلن خوانده نشد و %s همان قیمت تومانی آن است؛ آن را به %s بنویسید.';
+
+    /** A change of several plans' prices by a number of Toman, of a plan priced in another currency: its currency's name. */
+    public const FIXED_ON_FOREIGN = 'قیمت این پلن به %s نوشته شده است و تغییر با مبلغ ثابت تومان روی آن انجام نمی‌شود؛ تغییر درصدی بزنید یا آن را از انتخاب بردارید.';
+
+    /** A changed price that only its rounding brings to nothing: what it is called (PRICE_WORDS). */
+    private const ROUNDED_AWAY = '%s با این گرد کردن صفر (رایگان) می‌شود؛ «گرد کردن به» را کوچک‌تر کنید یا این پلن را از انتخاب بردارید.';
+
+    /** The same of a price in another currency, to the nearest of its decimals: what it is called, the currency's name. */
+    private const ROUNDED_AWAY_FOREIGN = '%s با این تغییر به کمترین رقم %s هم نمی‌رسد و صفر (رایگان) می‌شود؛ تغییر را کمتر کنید یا این پلن را از انتخاب بردارید.';
+
     /** What the plans list and the form read along with a plan. */
     private const RELATIONS = ['category', 'servers.inbounds'];
 
+    /** @param list<GivesPlans> $givers */
     public function __construct(
         private readonly ProviderRegistry $providers,
         private readonly ServerSelector $selector,
         private readonly ConnectionInterface $db,
+        private readonly SellingCurrencies $currencies,
+        private readonly array $givers,
     ) {}
 
     /**
@@ -103,15 +178,18 @@ final class PlanService
     }
 
     /**
+     * Saved on the plan as its form was opened (OpenedRow), and over the row as it is now: a repricing since `$plan` was read
+     * (PlanRepricer) — no save of it — would leave the columns this one finds unchanged at the new rate beside those it
+     * writes at its own. Touched whatever changed: its servers alone are a save of it too.
+     *
      * @param array<string, mixed> $input
      * @throws ValidationException
      */
     public function update(Plan $plan, array $input): Plan
     {
-        [$attributes, $entries] = $this->validate($input, $plan);
-
-        return $this->db->transaction(function () use ($plan, $attributes, $entries): Plan {
-            $plan->fill($attributes)->save();
+        return OpenedRow::save($plan, $input, function () use ($plan, $input): Plan {
+            [$attributes, $entries] = $this->validate($input, $plan);
+            $plan->fill($attributes)->touch();
             $this->storeServers($plan, $entries);
 
             return $plan;
@@ -129,10 +207,14 @@ final class PlanService
     public function duplicate(Plan $plan): Plan
     {
         return $this->db->transaction(function () use ($plan): Plan {
-            Plan::query()->where('sort', '>', $plan->sort)->increment('sort');
+            if ($plan->hidden_by_owner) {
+                AgentRestrictions::copied($plan->shop());
+            }
+            // Their places alone: no save of them (OpenedRow).
+            Plan::query()->where('sort', '>', $plan->sort)->toBase()->increment('sort');
 
             $copy = $plan->replicate();
-            $copy->name = mb_substr($plan->name . ' (کپی)', 0, self::NAME_MAX);
+            $copy->name = mb_substr($plan->name, 0, self::NAME_MAX - mb_strlen(self::COPY)) . self::COPY;
             $copy->is_active = false;
             $copy->sort = $plan->sort + 1;
             $copy->save();
@@ -148,30 +230,72 @@ final class PlanService
 
     /**
      * Deleted while no order or service points at it — asked by the statement that deletes it, so one made since the
-     * screen read its counts (an order opened that moment) keeps it, rather than losing its plan to the foreign key.
+     * screen read its counts (an order opened that moment) keeps it, rather than losing its plan to the foreign key —,
+     * and no gift that keeps its plan gives it (GivesPlans::keepsPlan()): asked under the plan's lock, which a gift being
+     * saved with it waits for or is waited for. Tried again on a deadlock (Ledger::ATTEMPTS): an order being made on it
+     * holds its own row and waits for the plan's.
      *
      * @throws PlanInUseException once an order or a service points at it (its `counts`, which the screen reads to offer
-     *                            no delete): it is switched off instead
+     *                            no delete), or a gift gives it (DELETE_GIVEN): it is switched off instead
      */
     public function delete(Plan $plan): void
     {
-        $deleted = $plan->newModelQuery()->whereKey($plan->id)
-            ->whereNotExists(static fn(QueryBuilder $orders) => $orders->from('orders')->whereColumn('orders.plan_id', 'plans.id'))
-            ->whereNotExists(static fn(QueryBuilder $services) => $services->from('subscriptions')->whereColumn('subscriptions.plan_id', 'plans.id'))
-            ->delete();
-        if ($deleted === 1) {
-            return;
+        try {
+            $this->db->transaction(fn() => $this->deleteUnused($plan), Ledger::ATTEMPTS);
+        } catch (\PDOException $e) {
+            // An order made at this moment crosses it at each of its steps — made, paid, delivered —, and has it by now.
+            if (Refused::crossed($e)) {
+                self::refuseUsed($plan);
+            }
+
+            throw $e;
+        }
+    }
+
+    /** delete()'s transaction. */
+    private function deleteUnused(Plan $plan): void
+    {
+        Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
+        $given = $this->givenAs($plan, array_filter($this->givers, static fn(GivesPlans $giver): bool => $giver->keepsPlan()));
+        if ($given === []) {
+            $deleted = $plan->newModelQuery()->whereKey($plan->id)
+                ->whereNotExists(static fn(QueryBuilder $orders) => $orders->from('orders')->whereColumn('orders.plan_id', 'plans.id'))
+                ->whereNotExists(static fn(QueryBuilder $services) => $services->from('subscriptions')->whereColumn('subscriptions.plan_id', 'plans.id'))
+                ->delete();
+            if ($deleted === 1) {
+                return;
+            }
         }
 
+        self::refuseUsed($plan);
+        if ($given !== []) {
+            throw new PlanInUseException(sprintf(self::DELETE_GIVEN, implode('، ', $given)));
+        }
+        // Deleted meanwhile (another tab).
+    }
+
+    /** @throws PlanInUseException while an order or a service points at the plan */
+    private static function refuseUsed(Plan $plan): void
+    {
         ['orders' => $orders, 'subscriptions' => $subscriptions] = self::counts([$plan->id])[$plan->id];
         if ($orders > 0 || $subscriptions > 0) {
             throw new PlanInUseException(sprintf(
-                'این پلن در %s سفارش و %s اشتراک استفاده شده و برای حفظ تاریخچه قابل حذف نیست؛ به‌جای حذف، آن را غیرفعال کنید.',
+                'این پلن %s سفارش و %s سرویس دارد و حذف نمی‌شود تا سابقه آن‌ها بماند؛ به جای حذف، آن را غیرفعال کنید.',
                 Persian::number($orders),
                 Persian::number($subscriptions),
             ));
         }
-        // Deleted meanwhile (another tab).
+    }
+
+    /**
+     * Where `$givers` give the plan, in the owner's words (GivesPlans::givenAs()).
+     *
+     * @param array<GivesPlans> $givers
+     * @return list<string>
+     */
+    private function givenAs(Plan $plan, array $givers): array
+    {
+        return array_merge(...array_map(static fn(GivesPlans $giver): array => $giver->givenAs($plan), array_values($givers)));
     }
 
     /**
@@ -242,6 +366,12 @@ final class PlanService
             'ip_limit' => $plan->ip_limit,
             'first_purchase_price' => $plan->first_purchase_price,
             'agent_price' => $plan->agent_price,
+            'price_currency' => $plan->currency()->value,
+            'base_prices' => $plan->basePrices(),
+            'fixed_prices' => (object) $plan->fixedPrices(),
+            'priced_rate' => $plan->foreignPriced() ? $plan->priced_rate : null,
+            'billing' => $plan->billing->value,
+            'gb_price' => $plan->gbPrice(),
             'extras' => self::presentExtras($plan),
             'button_style' => $plan->button_style,
             'button_row' => $plan->button_row,
@@ -249,6 +379,8 @@ final class PlanService
             'servers' => $plan->servers->map(fn(PlanServer $entry): array => $this->presentEntry($entry, $plan))->values()->all(),
             'unsellable_reason' => $unsellable,
             'is_active' => $plan->is_active,
+            'for_purchase' => $plan->for_purchase,
+            'for_renewal' => $plan->for_renewal,
             'hidden_by_owner' => (bool) $plan->hidden_by_owner,
             'sort' => $plan->sort,
             'counts' => $counts,
@@ -258,7 +390,7 @@ final class PlanService
     }
 
     /**
-     * The plan's own prices of the extras, as its form shows them; null — it sells them at the shop's.
+     * The plan's own prices of the extras, as its form shows them (in its currency); null — it sells them at the shop's.
      *
      * @return array<string, mixed>|null
      */
@@ -266,13 +398,15 @@ final class PlanService
     {
         $own = $plan->extras;
 
-        return $own === null ? null : ExtrasSettings::planForm()->present(static fn(Field $field): mixed => $own[$field->key] ?? null);
+        return $own === null ? null : ExtrasSettings::planForm($plan->currency())->present(static fn(Field $field): mixed => $own[$field->key] ?? null);
     }
 
     /**
      * What the form needs: every server with its inbounds and whether it can sell now — but the servers the owner keeps
      * from this shop —, and the categories to file the plan under. A server whose panel has no inbounds is `sold_whole`;
-     * one that sells fixed packages is `sells_packages`, its inbounds those packages (each with its `package`).
+     * one that sells fixed packages is `sells_packages`, its inbounds those packages (each with its `package`); one whose
+     * panel switches a client off and on `switches` (a usage plan is sold only there, on no package server); one whose
+     * panel holds a service to its devices `limits_devices`; one whose connector this install lacks `connector_missing`.
      *
      * @return array<string, mixed>
      */
@@ -284,8 +418,12 @@ final class PlanService
             'categories' => PlanCategory::query()->oldest('sort')->oldest('id')->get()->map(static fn(PlanCategory $c): array => ['id' => $c->id, 'name' => $c->name, 'is_active' => $c->is_active])->values()->all(),
             'servers' => $servers->map(fn(Server $server): array => self::presentServer($server) + [
                 'driver_label' => $this->providers->has($server->driver) ? $this->providers->label($server->driver) : $server->driver,
+                'connector_missing' => !$this->providers->has($server->driver),
                 'sold_whole' => $this->soldWhole($server),
                 'sells_packages' => $this->sellsPackages($server),
+                'limits_devices' => $this->providers->capabilities($server)->ipLimit,
+                // What a usage plan's save asks of it (validateServers()): a connector this install lacks says nothing.
+                'switches' => $this->providers->capabilities($server)->switches,
                 'inbounds' => $server->inbounds->map(self::presentInbound(...))->values()->all(),
                 'unsellable_reason' => $this->selector->problem($server),
             ])->values()->all(),
@@ -293,13 +431,17 @@ final class PlanService
     }
 
     /**
-     * Replace the plan's server entries with the validated set.
+     * Replace the plan's server entries with the validated set. The old ones are deleted by their ids: a delete that finds
+     * none (a new plan's) would lock the gap another plan's new entries go into.
      *
      * @param list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}> $entries
      */
     private function storeServers(Plan $plan, array $entries): void
     {
-        $plan->servers()->delete();
+        $old = $plan->servers()->pluck('id')->all();
+        if ($old !== []) {
+            PlanServer::query()->whereKey($old)->delete();
+        }
 
         foreach ($entries as $position => $entry) {
             $row = $plan->servers()->create(['server_id' => $entry['server_id'], 'all_inbounds' => $entry['all_inbounds'], 'sort' => $position + 1]);
@@ -319,7 +461,7 @@ final class PlanService
         $errors = [];
 
         $name = Input::text($input, 'name');
-        if ($name === '') {
+        if (Text::blank($name)) {
             $errors['name'][] = 'نام پلن را وارد کنید.';
         } elseif (mb_strlen($name) > self::NAME_MAX) {
             $errors['name'][] = Validation::tooLong('نام پلن', self::NAME_MAX);
@@ -331,22 +473,20 @@ final class PlanService
             $errors['description'][] = Validation::tooLong('توضیحات', self::DESCRIPTION_MAX);
         }
 
-        $price = Input::amount($input, 'price');
-        if ($price === null) {
-            $errors['price'][] = 'قیمت را به تومان و بدون اعشار وارد کنید؛ برای پلن رایگان 0 بگذارید.';
-        }
+        $usage = $this->billing($input, $existing, $errors) === PlanBilling::Usage;
+        [$currency, $price] = self::price($input, $existing, $usage, $errors);
 
-        $duration = self::term($input, $errors);
+        $duration = $usage ? self::noTerm($input, $errors) : self::term($input, $errors);
 
         // An agent's bot sells from their prepaid traffic: a plan of unlimited traffic is nothing it could pay for, so
-        // there 0 is no "unlimited" either.
+        // there 0 is no "unlimited" either — but a usage plan, which has no traffic: its service draws what it uses.
         $agentShop = !CurrentBot::isMain();
-        $traffic = Input::decimal($input, 'traffic_gb');
+        $traffic = $usage ? self::noTraffic($input, $errors) : Input::decimal($input, 'traffic_gb');
         if ($traffic === null || (float) $traffic > self::MAX_GB) {
             $errors['traffic_gb'][] = $agentShop
                 ? sprintf('حجم پلن را به گیگابایت وارد کنید؛ بیشتر از 0 و حداکثر %d.', self::MAX_GB)
                 : sprintf('حجم را به گیگابایت وارد کنید؛ 0 یعنی نامحدود، حداکثر %d.', self::MAX_GB);
-        } elseif ($agentShop && (float) $traffic <= 0) {
+        } elseif ($agentShop && !$usage && (float) $traffic <= 0) {
             $errors['traffic_gb'][] = 'در فروشگاه نمایندگی حجم پلن باید مشخص باشد؛ پلن حجم نامحدود فروخته نمی‌شود.';
         }
 
@@ -363,14 +503,26 @@ final class PlanService
 
         // What a package the plan is paired with must equal: only once its own numbers are good.
         $terms = $duration === null || isset($errors['traffic_gb']) || isset($errors['ip_limit']) ? null : new Package($duration, Traffic::bytesOfGb(round((float) $traffic, 2)), (int) $devices);
-        $entries = $this->validateServers($input['servers'] ?? [], $existing, $terms, $errors);
-        // Left out, a plan keeps its own prices — a form made before them sends none —; a new one sells at the shop's.
-        $extras = array_key_exists('extras', $input) ? self::validateExtras($input['extras'], $errors) : $existing?->extras;
-        $firstPrice = self::otherPrice($input, 'first_purchase_price', $existing?->first_purchase_price, $price, $errors, 'قیمت خرید اول', 'برای خرید اول رایگان 0 بگذارید');
-        $agentPrice = self::otherPrice($input, 'agent_price', $existing?->agent_price, $price, $errors, 'قیمت نماینده', 'برای نماینده رایگان 0 بگذارید');
+        $entries = $this->validateServers($input['servers'] ?? [], $existing, $terms, $usage, $errors);
+        // Left out, a plan keeps its own prices — a form made before them sends none —; a new one sells at the shop's. Its
+        // own, in its currency: left out as its currency changes, they would be read in the new one. A usage plan sells
+        // none.
+        if ($usage) {
+            if (($input['extras'] ?? null) !== null) {
+                $errors['extras'][] = self::USAGE_NO_EXTRAS;
+            }
+            $extras = null;
+        } else {
+            $extras = array_key_exists('extras', $input) ? self::validateExtras($input['extras'], $this->currencies->list($currency, $existing?->currency()), $existing?->extras, $errors) : $existing?->extras;
+            if (!array_key_exists('extras', $input) && $extras !== null && $existing !== null && $existing->currency() !== $currency) {
+                $errors['extras'][] = 'قیمت‌های حجم، زمان و کاربر اضافه این پلن به ارز قبلی نوشته شده است؛ با تغییر ارز قیمت، آن‌ها را هم به ارز تازه بفرستید یا به قیمت‌های فروشگاه بسپارید.';
+            }
+        }
+        $prices = $this->prices($input, $existing, $currency, $price, self::gbPrice($input, $existing, $currency, $usage, $errors), $errors);
         $note = self::checkoutNote($input, $existing, $errors);
         [$style, $row] = self::button($input, $existing, $errors);
         $badge = self::badge($input, $existing, $errors);
+        [$forPurchase, $forRenewal] = self::soldIn($input, $existing, $usage, $errors);
 
         ValidationException::ifAny($errors);
 
@@ -380,47 +532,371 @@ final class PlanService
             'emoji_id' => $emoji,
             'description' => $description !== '' ? $description : null,
             'checkout_note' => $note,
-            'price' => Money::normalize((int) $price),
             'duration_hours' => $duration,
             'traffic_gb' => round((float) $traffic, 2),
             'ip_limit' => $devices,
             'extras' => $extras,
-            'first_purchase_price' => $firstPrice,
-            'agent_price' => $agentPrice,
+            ...$prices,
             'button_style' => $style,
             'button_row' => $row,
             'badge' => $badge,
             'is_active' => Input::active($input, $existing?->is_active),
+            'for_purchase' => $forPurchase,
+            'for_renewal' => $forRenewal,
+            'billing' => $usage ? PlanBilling::Usage : PlanBilling::Term,
         ], $entries];
     }
 
     /**
-     * A first-purchase or agent price: whole Toman below the price (0: free), blank or null for none; left out, the plan
-     * keeps its own (a new one has none).
+     * How the plan is paid for (`billing`: PlanBilling) — left out (or blank), by the term for a new one and the plan's
+     * own for an existing one —; a change refused once an order or a service points at the plan (BILLING_FIXED), and to
+     * usage while a prize or a gift gives it (BILLING_GIVEN), as an unknown kind is (each under `billing`, the kind kept).
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
      */
-    private static function otherPrice(array $input, string $field, ?string $kept, ?int $price, array &$errors, string $words, string $free): ?string
+    private function billing(array $input, ?Plan $existing, array &$errors): PlanBilling
+    {
+        $kept = $existing === null ? PlanBilling::Term : $existing->billing;
+        $sent = $input['billing'] ?? null;
+        if ($sent === null || $sent === '') {
+            return $kept;
+        }
+        $billing = is_string($sent) ? PlanBilling::tryFrom(trim($sent)) : null;
+        if ($billing === null) {
+            $errors['billing'][] = self::BILLING_REFUSED;
+
+            return $kept;
+        }
+        if ($existing !== null && $billing !== $kept && self::pointedAt($existing)) {
+            $errors['billing'][] = self::BILLING_FIXED;
+
+            return $kept;
+        }
+        if ($existing !== null && $billing !== $kept && $billing === PlanBilling::Usage) {
+            $given = $this->givenAs($existing, $this->givers);
+            if ($given !== []) {
+                $errors['billing'][] = sprintf(self::BILLING_GIVEN, implode('، ', $given));
+
+                return $kept;
+            }
+        }
+
+        return $billing;
+    }
+
+    /** Whether an order or a service — of any shop, ended ones too — points at the plan. */
+    private static function pointedAt(Plan $plan): bool
+    {
+        return Order::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('plan_id', $plan->id)->exists()
+            || Subscription::acrossShops()->where('plan_id', $plan->id)->exists();
+    }
+
+    /**
+     * A usage plan's term: none (0) — `duration_hours` or `duration_days` left out, blank or 0; any other refused under
+     * the field sent (USAGE_NO_TERM).
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     */
+    private static function noTerm(array $input, array &$errors): int
+    {
+        foreach (['duration_hours', 'duration_days'] as $field) {
+            if (Input::text($input, $field) !== '' && Input::integer($input, $field) !== 0) {
+                $errors[$field][] = self::USAGE_NO_TERM;
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * A usage plan's traffic: none ("0") — `traffic_gb` left out, blank or 0; any other refused (USAGE_NO_TRAFFIC).
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     */
+    private static function noTraffic(array $input, array &$errors): string
+    {
+        if (Input::text($input, 'traffic_gb') !== '' && bccomp(Input::decimal($input, 'traffic_gb') ?? '1', '0', 2) !== 0) {
+            $errors['traffic_gb'][] = self::USAGE_NO_TRAFFIC;
+        }
+
+        return '0';
+    }
+
+    /**
+     * «قیمت هر گیگابایت»: a usage plan's price per GB as typed in its currency (`$currency`; whole Toman, or up to
+     * Amounts::perGbScale() decimals — 0.025 dollars), above zero and at most PlanRepricer::GB_PRICE_MAX in Toman — left
+     * out, the plan's own, but one written in the currency the save leaves behind or by a plan that was by the term (to be
+     * typed). Each refusal under `gb_price`. Null for a plan by the term, whatever was sent.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     */
+    private static function gbPrice(array $input, ?Plan $existing, Currency $currency, bool $usage, array &$errors): ?string
+    {
+        if (!$usage) {
+            return null;
+        }
+        $words = self::PRICE_WORDS['gb_price'];
+        $sent = Input::text($input, 'gb_price');
+        if ($sent === '') {
+            $kept = $existing !== null && $existing->isUsage() && $existing->currency() === $currency ? self::keptPrice($existing, 'gb_price') : null;
+            $kept = $kept === null ? null : Amounts::kept($kept);
+            if ($kept === null) {
+                $errors['gb_price'][] = $existing !== null && $existing->isUsage() && $existing->currency() !== $currency
+                    ? "{$words} این پلن به ارز قبلی است؛ با تغییر ارز قیمت، آن را هم به ارز تازه بنویسید."
+                    : "{$words} را وارد کنید: آنچه کیف پول مشتری برای هر گیگابایت مصرف می‌پردازد.";
+            }
+
+            return $kept;
+        }
+        $amount = Amounts::typedPerGb($input['gb_price'], $currency);
+        if ($amount === null) {
+            $errors['gb_price'][] = $currency->isBase()
+                ? "{$words} را به تومان و بدون اعشار وارد کنید؛ بیشتر از 0."
+                : sprintf('%s را به %s وارد کنید، بیشتر از 0 و حداکثر با %s رقم اعشار.', $words, $currency->title(), Persian::digits(Amounts::perGbScale($currency)));
+        } elseif ($currency->isBase() && Money::compare($amount, PlanRepricer::GB_PRICE_MAX) > 0) {
+            $errors['gb_price'][] = self::gbPriceTooHigh();
+        } elseif ($existing !== null && self::written($existing, $currency)->sameAsBefore($amount, self::keptPrice($existing, 'gb_price'))) {
+            $errors['gb_price'][] = self::written($existing, $currency)->refusal($words);
+        } elseif ($existing !== null && self::tomanSentBack($existing, $currency, 'gb_price', $amount)) {
+            $errors['gb_price'][] = sprintf(self::TOMAN_SENT_BACK, $words, $currency->title());
+        }
+
+        return $amount;
+    }
+
+    /** A price per GB past PlanRepricer::GB_PRICE_MAX in Toman. */
+    private static function gbPriceTooHigh(): string
+    {
+        return sprintf('قیمت هر گیگابایت به تومان حداکثر %s است؛ آن را کمتر کنید.', Money::format(PlanRepricer::GB_PRICE_MAX));
+    }
+
+    /**
+     * «ارز قیمت» (`price_currency`: left out, Toman for a new one and the plan's own for a Toman plan — but a plan priced
+     * in another currency is refused without it (OUT_OF_DATE): a form made before currencies sends its Toman, which would
+     * be read in that currency —; anything but a currency of the catalog refused) and the price typed in it (0: free;
+     * null when refused) — a usage plan's is its creation fee, none when left blank. A change of currency that sends the
+     * price as it was kept in the old one is refused too (ListCurrency::sameAsBefore()).
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     * @return array{Currency, string|null}
+     */
+    private static function price(array $input, ?Plan $existing, bool $usage, array &$errors): array
+    {
+        $currency = $existing?->currency() ?? Currency::IRT;
+        if (($input['price_currency'] ?? null) !== null) {
+            $sent = is_string($input['price_currency']) ? Currency::tryFrom(strtoupper(trim($input['price_currency']))) : null;
+            if ($sent === null) {
+                $errors['price_currency'][] = CurrencyChoice::REFUSED;
+            }
+            $currency = $sent ?? $currency;
+        } elseif ($existing !== null && $existing->foreignPriced()) {
+            $errors['price_currency'][] = sprintf(self::OUT_OF_DATE, $existing->currency()->title());
+        }
+
+        $price = $usage && Input::text($input, 'price') === '' ? Amounts::typed('0', $currency, zero: true) : Amounts::typed($input['price'] ?? null, $currency, zero: true);
+        if ($price === null) {
+            [$name, $free] = $usage ? ['هزینه ساخت', 'ساخت رایگان'] : ['قیمت', 'پلن رایگان'];
+            $errors['price'][] = $currency->isBase()
+                ? "{$name} را به تومان و بدون اعشار وارد کنید؛ برای {$free} 0 بگذارید."
+                : sprintf('%s را به %s وارد کنید، حداکثر با %s رقم اعشار؛ برای %s 0 بگذارید.', $name, $currency->title(), Persian::digits($currency->scale()), $free);
+        } elseif ($existing !== null && self::written($existing, $currency)->sameAsBefore($price, self::keptPrice($existing, 'price'))) {
+            $errors['price'][] = self::written($existing, $currency)->refusal('قیمت');
+        } elseif ($existing !== null && self::tomanSentBack($existing, $currency, 'price', $price)) {
+            $errors['price'][] = sprintf(self::TOMAN_SENT_BACK, 'قیمت', $currency->title());
+        }
+
+        return [$currency, $price];
+    }
+
+    /**
+     * Whether `$sent` for `$field` is `$existing`'s Toman column sent back as a price in `$currency` (not Toman): a plan
+     * priced in another currency whose prices as written cannot be read, its form fallen back to the Toman it lists.
+     */
+    private static function tomanSentBack(Plan $existing, Currency $currency, string $field, ?string $sent): bool
+    {
+        if ($sent === null || $currency->isBase() || !$existing->foreignPriced() || $existing->basePrices() !== null) {
+            return false;
+        }
+        $toman = Amounts::kept($existing->getAttribute($field));
+
+        return $toman !== null && bccomp($sent, $toman, 8) === 0;
+    }
+
+    /** How the save reads `$existing`'s prices: in `$currency`, written before in the plan's own. */
+    private static function written(Plan $existing, Currency $currency): ListCurrency
+    {
+        return new ListCurrency($currency, $existing->currency());
+    }
+
+    /** `$existing`'s `$field` as it was written in its own currency: its Toman column for a Toman plan, else as typed. */
+    private static function keptPrice(Plan $existing, string $field): ?string
+    {
+        $kept = $existing->foreignPriced() ? ($existing->basePrices()[$field] ?? null) : $existing->getAttribute($field);
+
+        return $kept === null ? null : (string) $kept;
+    }
+
+    /**
+     * The plan's prices, as columns: its currency and price (price()), the first-purchase and agent prices typed in it
+     * (specialPrice()), and its fixed prices in other currencies (fixedPrices()). In Toman they are the columns
+     * themselves. In another currency they are kept as typed (`base_prices`), and the Toman columns are what they come to
+     * at its pricing rate now, rounded up to the owner's step, the rate and step stamped (PlanRepricer::inToman()) — a
+     * special price counting only while below the price once rounded too (refused otherwise), the Toman within
+     * PlanRepricer::PRICE_MAX. While the currency is not usable a plan's prices cannot come to Toman: a new plan, a change
+     * of currency or of the prices is refused under `price_currency`, saying why; a save that leaves them as they are keeps
+     * the Toman it had. A usage plan's price per GB (`$gbPrice`, as typed in the currency; null for a plan by the term) goes
+     * with them, worked out to whole Toman.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     * @return array{price_currency: Currency, price: string, first_purchase_price: string|null, agent_price: string|null, gb_price: string|null, base_prices: array<string, string|null>|null, fixed_prices: array<string, string>|null, priced_rate: string|null, priced_step: int|null}
+     */
+    private function prices(array $input, ?Plan $existing, Currency $currency, ?string $price, ?string $gbPrice, array &$errors): array
+    {
+        $changed = $existing !== null && $existing->currency() !== $currency;
+        $kept = static fn(string $field): ?string => match (true) {
+            $existing === null || $changed => null,
+            $currency->isBase() => $existing->getAttribute($field) === null ? null : Money::normalize($existing->getAttribute($field)),
+            default => $existing->basePrices()[$field] ?? null,
+        };
+        $special = static function (string $field, string $free) use ($input, $currency, $kept, $changed, $existing, $price, &$errors): ?string {
+            $words = self::PRICE_WORDS[$field];
+            $amount = self::specialPrice($input, $field, $currency, $kept($field), $changed && $existing?->getAttribute($field) !== null, $price, $errors, $words, $free);
+            if ($existing !== null && !isset($errors[$field]) && self::written($existing, $currency)->sameAsBefore($amount, self::keptPrice($existing, $field))) {
+                $errors[$field][] = self::written($existing, $currency)->refusal($words);
+            } elseif ($existing !== null && !isset($errors[$field]) && self::tomanSentBack($existing, $currency, $field, $amount)) {
+                $errors[$field][] = sprintf(self::TOMAN_SENT_BACK, $words, $currency->title());
+            }
+
+            return $amount;
+        };
+        $base = [
+            'price' => $price ?? Amounts::zero($currency),
+            'first_purchase_price' => $special('first_purchase_price', 'خرید اول رایگان'),
+            'agent_price' => $special('agent_price', 'پلن رایگان نماینده‌ها'),
+            'gb_price' => $gbPrice,
+        ];
+        $fixed = self::fixedPrices($input, $existing, $currency, $errors);
+
+        if ($currency->isBase()) {
+            return ['price_currency' => $currency, ...$base, 'base_prices' => null, 'fixed_prices' => $fixed, 'priced_rate' => null, 'priced_step' => null];
+        }
+
+        $now = $this->currencies->now($currency);
+        if ($now === null) {
+            if ($existing === null || $changed || $existing->basePrices() !== $base) {
+                $errors['price_currency'][] = (string) $this->currencies->reason($currency);
+            }
+
+            return ['price_currency' => $currency, 'price' => (string) $existing?->price, 'first_purchase_price' => $existing?->first_purchase_price, 'agent_price' => $existing?->agent_price, 'gb_price' => $existing?->gb_price, 'base_prices' => $base, 'fixed_prices' => $fixed, 'priced_rate' => $existing?->priced_rate, 'priced_step' => $existing?->priced_step];
+        }
+        $toman = PlanRepricer::inToman($base, $currency, ...$now);
+        if (!PlanRepricer::fits(['gb_price' => null] + $toman)) {
+            $errors['price'][] = 'قیمت‌های این پلن به تومان بیشتر از حد مجاز می‌شود؛ آن‌ها را کمتر کنید.';
+        }
+        if (!isset($errors['gb_price']) && !PlanRepricer::fits(['gb_price' => $toman['gb_price']])) {
+            $errors['gb_price'][] = self::gbPriceTooHigh();
+        }
+        foreach (['first_purchase_price', 'agent_price'] as $field) {
+            if (!isset($errors[$field]) && $price !== null && $toman[$field] !== null && Money::compare($toman[$field], $toman['price']) >= 0) {
+                $errors[$field][] = self::PRICE_WORDS[$field] . ' بعد از گرد شدن به تومان، دیگر کمتر از قیمت پلن نمی‌ماند؛ آن را کمتر کنید یا خالی بگذارید.';
+            }
+        }
+
+        return ['price_currency' => $currency, ...$toman, 'base_prices' => $base, 'fixed_prices' => $fixed, 'priced_rate' => $now[0], 'priced_step' => $now[1]];
+    }
+
+    /**
+     * A first-purchase or agent price in the plan's currency below the price (0: free), blank or null for none; left out,
+     * the plan keeps its own (`$kept`; a new one has none) — but not one written in the currency the save leaves behind
+     * (`$stale`): it is to be typed again.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     */
+    private static function specialPrice(array $input, string $field, Currency $currency, ?string $kept, bool $stale, ?string $price, array &$errors, string $words, string $free): ?string
     {
         $amount = $kept;
-        if (array_key_exists($field, $input)) {
+        if (!array_key_exists($field, $input)) {
+            if ($stale) {
+                $errors[$field][] = "{$words} این پلن به ارز قبلی است؛ با تغییر ارز قیمت، آن را هم به ارز تازه بنویسید یا خالی بگذارید.";
+
+                return null;
+            }
+        } else {
             $amount = null;
             if (Input::text($input, $field) !== '') {
-                $typed = Input::amount($input, $field);
-                if ($typed === null) {
-                    $errors[$field][] = "{$words} را به تومان و بدون اعشار وارد کنید؛ {$free}، و برای هیچ، خالی.";
+                $amount = Amounts::typed($input[$field], $currency, zero: true);
+                if ($amount === null) {
+                    $errors[$field][] = $currency->isBase()
+                        ? "{$words} را به تومان و بدون اعشار وارد کنید؛ برای {$free} 0 بنویسید و اگر این قیمت را نمی‌خواهید، خالی بگذارید."
+                        : sprintf('%s را به %s وارد کنید، حداکثر با %s رقم اعشار؛ برای %s 0 بنویسید و اگر این قیمت را نمی‌خواهید، خالی بگذارید.', $words, $currency->title(), Persian::digits($currency->scale()), $free);
 
                     return null;
                 }
-                $amount = Money::normalize($typed);
             }
         }
-        if ($amount !== null && $price !== null && Money::compare($amount, $price) >= 0) {
+        if ($amount !== null && $price !== null && Amounts::compare($amount, $price, $currency) >= 0) {
             $errors[$field][] = "{$words} باید کمتر از قیمت پلن باشد.";
         }
 
         return $amount;
+    }
+
+    /**
+     * «قیمت ثابت ارزی»: the plan's regular price in other currencies, by code — each a currency of the catalog, neither
+     * Toman nor the plan's own (`$currency`), above zero at most its decimals; one whose rate is not usable now is kept
+     * (it is passed by while so: ExactPrices). Null, {} or blank amounts for none; left out, the plan's own (none for a new
+     * one). Each refused under `fixed_prices.<CODE>`.
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     * @return array<string, string>|null
+     */
+    private static function fixedPrices(array $input, ?Plan $existing, Currency $currency, array &$errors): ?array
+    {
+        $sent = array_key_exists('fixed_prices', $input) ? $input['fixed_prices'] : $existing?->fixed_prices;
+        if ($sent === null || $sent === []) {
+            return null;
+        }
+        if (!is_array($sent) || array_is_list($sent)) {
+            $errors['fixed_prices'][] = 'قیمت‌های ثابت ارزی باید فهرستی از ارز و مبلغ باشد.';
+
+            return null;
+        }
+
+        $fixed = [];
+        foreach ($sent as $code => $amount) {
+            $field = 'fixed_prices.' . $code;
+            $fixedIn = Currency::tryFrom(strtoupper((string) $code));
+            if ($fixedIn === null || $fixedIn->isBase()) {
+                $errors[$field][] = 'قیمت ثابت فقط به ارزهای «نرخ ارز» نوشته می‌شود، نه به تومان.';
+
+                continue;
+            }
+            if ($fixedIn === $currency) {
+                $errors[$field][] = 'ارز قیمت پلن قیمت ثابت جدا نمی‌گیرد؛ آن را از قیمت‌های ثابت بردارید.';
+
+                continue;
+            }
+            if ($amount === null || (is_string($amount) && trim($amount) === '')) {
+                continue;
+            }
+            $typed = Amounts::typed($amount, $fixedIn);
+            if ($typed === null) {
+                $errors[$field][] = sprintf('قیمت ثابت به %s باید بیشتر از صفر باشد، با حداکثر %s رقم اعشار.', $fixedIn->title(), Persian::digits($fixedIn->scale()));
+
+                continue;
+            }
+            $fixed[$fixedIn->value] = $typed;
+        }
+
+        return $fixed === [] ? null : Amounts::inOrder($fixed);
     }
 
     /**
@@ -434,7 +910,7 @@ final class PlanService
         if (!array_key_exists('checkout_note', $input)) {
             return $existing?->checkout_note;
         }
-        $note = str_replace("\r\n", "\n", Input::text($input, 'checkout_note'));
+        $note = Input::lines($input, 'checkout_note');
         if (mb_strlen($note) > self::CHECKOUT_NOTE_MAX) {
             $errors['checkout_note'][] = Validation::tooLong('یادداشت پیش‌فاکتور', self::CHECKOUT_NOTE_MAX);
         }
@@ -471,6 +947,45 @@ final class PlanService
         }
 
         return [$style, $row];
+    }
+
+    /**
+     * Where the plan is sold: in the purchase lists («در خرید», `for_purchase`) and in renewals («در تمدید»,
+     * `for_renewal`) — each left out (or null, as `is_active`), on for a new plan and the plan's own for an existing one;
+     * anything but a switch is refused under its name, never read as off. One of them at least: a plan sold in neither
+     * is refused under `for_purchase` (it is switched off with «فعال» instead). A usage plan (`$usage`) is never renewed:
+     * «در تمدید» left out is off, on is refused (USAGE_NO_RENEWAL).
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, list<string>> $errors
+     * @return array{bool, bool}
+     */
+    private static function soldIn(array $input, ?Plan $existing, bool $usage, array &$errors): array
+    {
+        $switch = static function (string $field, ?bool $kept) use ($input, &$errors): bool {
+            $sent = $input[$field] ?? null;
+            if ($sent === null) {
+                return $kept ?? true;
+            }
+            if (!Input::isBoolean($sent)) {
+                $errors[$field][] = Validation::NOT_A_SWITCH;
+
+                return $kept ?? true;
+            }
+
+            return Input::truthy($sent);
+        };
+        $purchase = $switch('for_purchase', $existing?->for_purchase);
+        $renewal = $switch('for_renewal', $usage ? false : $existing?->for_renewal);
+        if ($usage && $renewal) {
+            $errors['for_renewal'][] = self::USAGE_NO_RENEWAL;
+            $renewal = false;
+        }
+        if (!$purchase && !$renewal) {
+            $errors['for_purchase'][] = self::SOLD_NOWHERE;
+        }
+
+        return [$purchase, $renewal];
     }
 
     /**
@@ -541,7 +1056,7 @@ final class PlanService
             ValidationException::ifAny($problems === [] ? [] : ['plan_ids' => $problems]);
 
             foreach ($changes as $change) {
-                $change['plan']->forceFill($change['after'])->save();
+                $change['plan']->forceFill($change['after'] + $change['written'])->save();
             }
         });
     }
@@ -552,7 +1067,7 @@ final class PlanService
      *
      * @param array<string, mixed> $input
      * @return array<int, array<string, string|null>>|null
-     * @throws ValidationException 422 on `previewed`: not a list of {id, before} with the three prices
+     * @throws ValidationException 422 on `previewed`: not a list of {id, before} with the prices
      */
     private static function previewed(array $input): ?array
     {
@@ -583,18 +1098,21 @@ final class PlanService
     }
 
     /**
-     * A change of several plans' prices, saving nothing: each plan's prices before and after, and the problem that keeps
-     * it from the change (a price below zero or too large, a special price no longer below the price). The change is
-     * `direction` by `mode` (percent or whole Toman) of `value`, rounded to `round_to`, on the `prices` named; the plans
-     * read locked for the change made (`$lock`, inside its transaction).
+     * A change of several plans' prices, saving nothing: each plan's prices before and after — in Toman —, the problem
+     * that keeps it from the change (a price below zero or too large, one only its rounding makes free, a special price no
+     * longer below the price, a price per GB down to nothing), and what else its row takes (`written`). The change is
+     * `direction` by `mode` (percent or whole Toman) of `value`, rounded to `round_to`, on the `prices` named — a plan by
+     * the term has no price per GB to move —; the plans read locked for the change made (`$lock`, inside its transaction).
+     * A plan priced in another currency takes a percent on its prices as written, its Toman worked out again at the rate
+     * now (foreignChange()); its fixed prices stay as they are.
      *
      * @param array<string, mixed> $input
-     * @return list<array{plan: Plan, before: array<string, string|null>, after: array<string, string|null>, problem: string|null}>
+     * @return list<array{plan: Plan, before: array<string, string|null>, after: array<string, string|null>, written: array<string, mixed>, problem: string|null}>
      * @throws ValidationException every refusal of the change at once
      */
     private function priceChanges(array $input, bool $lock = false): array
     {
-        ['plans' => $plans, 'change' => $change, 'prices' => $prices] = self::priceChange($input, $lock);
+        ['plans' => $plans, 'moved' => $moved, 'percent' => $percent, 'step' => $step, 'prices' => $prices] = self::priceChange($input, $lock);
 
         $changes = [];
         foreach ($plans as $plan) {
@@ -604,23 +1122,91 @@ final class PlanService
                 $before[$field] = $kept === null ? null : Money::normalize($kept);
             }
             $after = $before;
-            foreach ($prices as $field) {
-                if ($before[$field] !== null) {
-                    $after[$field] = $change($before[$field]);
+            $written = [];
+            $problem = null;
+            if ($plan->foreignPriced()) {
+                [$after, $written, $problem] = $this->foreignChange($plan, $before, $prices, $percent ? $moved : null);
+            } else {
+                foreach ($prices as $field) {
+                    if ($before[$field] !== null) {
+                        $exact = $moved($before[$field]);
+                        $after[$field] = self::rounded($exact, $step);
+                        // Judged before the rounding, which may bring a price below zero back to nothing: free.
+                        $problem ??= match (true) {
+                            bccomp($exact, '0', 12) < 0 => self::PRICE_WORDS[$field] . ' کمتر از صفر می‌شود.',
+                            self::roundedAway($exact, $after[$field]) => sprintf(self::ROUNDED_AWAY, self::PRICE_WORDS[$field]),
+                            default => null,
+                        };
+                    }
                 }
             }
-            $changes[] = ['plan' => $plan, 'before' => $before, 'after' => $after, 'problem' => self::priceProblem($after)];
+            $changes[] = ['plan' => $plan, 'before' => $before, 'after' => $after, 'written' => $written, 'problem' => $problem ?? self::priceProblem($after)];
         }
 
         return $changes;
     }
 
     /**
-     * Reads a price change, every refusal at once: the plans named, the change as a function of a price, and the prices
-     * it moves.
+     * A changed price in Toman to the nearest `$step`, a half going away from zero.
+     *
+     * @return numeric-string
+     */
+    private static function rounded(string $exact, int $step): string
+    {
+        $units = bcdiv($exact, (string) $step, 12);
+        $whole = bccomp($units, '0', 12) >= 0 ? bcadd($units, '0.5', 0) : bcsub($units, '0.5', 0);
+
+        return Money::normalize(bcmul($whole, (string) $step, 0));
+    }
+
+    /** Whether a changed price is free only because it was rounded: more than nothing before (all of it taken off is meant). */
+    private static function roundedAway(string $exact, string $rounded): bool
+    {
+        return bccomp($rounded, '0', 8) === 0 && bccomp($exact, '0', 12) > 0;
+    }
+
+    /**
+     * A change of a plan priced in another currency: by a percent (`$moved`, a price as the change leaves it; null for a
+     * number of Toman, refused — FIXED_ON_FOREIGN), on its prices as written named in `$prices`, each to the nearest of
+     * the currency's decimals — a price per GB, of the places it may have (Amounts::perGbScale()) —, its Toman worked out
+     * again at the currency's pricing rate now — refused while it is not usable. Its prices after in Toman, what else its
+     * row takes, and the problem.
+     *
+     * @param array<string, string|null> $before
+     * @param list<string> $prices
+     * @param (\Closure(string): string)|null $moved
+     * @return array{array<string, string|null>, array<string, mixed>, string|null}
+     */
+    private function foreignChange(Plan $plan, array $before, array $prices, ?\Closure $moved): array
+    {
+        $currency = $plan->currency();
+        if ($moved === null) {
+            return [$before, [], sprintf(self::FIXED_ON_FOREIGN, $currency->title())];
+        }
+        $base = $plan->basePrices();
+        $now = $this->currencies->now($currency);
+        if ($base === null || $now === null) {
+            return [$before, [], $this->currencies->reason($currency) ?? sprintf(SellingCurrencies::WRITE_AGAIN, $currency->title())];
+        }
+        $problem = null;
+        foreach ($prices as $field) {
+            if ($base[$field] !== null) {
+                $exact = $moved($base[$field]);
+                $base[$field] = $field === 'gb_price' ? Amounts::nearestPerGb($exact, $currency) : Amounts::nearest($exact, $currency);
+                $problem ??= self::roundedAway($exact, $base[$field]) ? sprintf(self::ROUNDED_AWAY_FOREIGN, self::PRICE_WORDS[$field], $currency->title()) : null;
+            }
+        }
+
+        // Every price worked out again at the rate now, the ones the change does not move too.
+        return [PlanRepricer::inToman($base, $currency, ...$now), ['base_prices' => $base, 'priced_rate' => $now[0], 'priced_step' => $now[1]], $problem];
+    }
+
+    /**
+     * Reads a price change, every refusal at once: the plans named, what the change leaves of a price (`moved`, not
+     * rounded yet), whether it is by a percent, the step of Toman it rounds to, and the prices it moves.
      *
      * @param array<string, mixed> $input
-     * @return array{plans: list<Plan>, change: \Closure(string): string, prices: list<string>}
+     * @return array{plans: list<Plan>, moved: \Closure(string): string, percent: bool, step: int, prices: list<string>}
      * @throws ValidationException
      */
     private static function priceChange(array $input, bool $lock): array
@@ -680,21 +1266,17 @@ final class PlanService
             throw new \LogicException('A change of prices without its value or its rounding passed its checks.');
         }
 
-        $change = static function (string $amount) use ($direction, $mode, $value, $step): string {
-            $delta = $mode === 'percent' ? bcdiv(bcmul($amount, $value, 6), '100', 6) : $value;
-            $moved = $direction === 'increase' ? bcadd($amount, $delta, 6) : bcsub($amount, $delta, 6);
-            $units = bcdiv($moved, (string) $step, 6);
-            // The nearest step, a half going away from zero.
-            $whole = bccomp($units, '0', 6) >= 0 ? bcadd($units, '0.5', 0) : bcsub($units, '0.5', 0);
+        $moved = static function (string $amount) use ($direction, $mode, $value): string {
+            $delta = $mode === 'percent' ? bcdiv(bcmul($amount, $value, 12), '100', 12) : $value;
 
-            return Money::normalize(bcmul($whole, (string) $step, 0));
+            return $direction === 'increase' ? bcadd($amount, $delta, 12) : bcsub($amount, $delta, 12);
         };
 
-        return ['plans' => $plans, 'change' => $change, 'prices' => array_values(array_intersect(self::PRICES, $prices))];
+        return ['plans' => $plans, 'moved' => $moved, 'percent' => $mode === 'percent', 'step' => $step, 'prices' => array_values(array_intersect(self::PRICES, $prices))];
     }
 
     /**
-     * Why a plan cannot take its prices as a change leaves them; null when it can.
+     * Why a plan cannot take its prices as a change leaves them, none below zero (priceChanges()); null when it can.
      *
      * @param array<string, string|null> $prices
      */
@@ -705,11 +1287,16 @@ final class PlanService
             if ($amount === null) {
                 continue;
             }
-            if (Money::compare($amount, 0) < 0) {
-                return self::PRICE_WORDS[$field] . ' کمتر از صفر می‌شود.';
-            }
-            if (Money::compare($amount, self::PRICE_MAX) > 0) {
+            if (Money::compare($amount, $field === 'gb_price' ? PlanRepricer::GB_PRICE_MAX : PlanRepricer::PRICE_MAX) > 0) {
                 return self::PRICE_WORDS[$field] . ' بیشتر از حد مجاز می‌شود.';
+            }
+            // A price per GB is no price instead of the plan's: above nothing, whatever its creation fee.
+            if ($field === 'gb_price') {
+                if (Money::compare($amount, 0) <= 0) {
+                    return self::PRICE_WORDS[$field] . ' باید بیشتر از صفر بماند.';
+                }
+
+                continue;
             }
             if ($field !== 'price' && Money::compare($amount, (string) $prices['price']) >= 0) {
                 return self::PRICE_WORDS[$field] . ' دیگر کمتر از قیمت پلن نمی‌ماند؛ آن را هم تغییر دهید یا خالی کنید.';
@@ -750,13 +1337,16 @@ final class PlanService
     }
 
     /**
-     * The plan's own extras price list (ExtrasSettings::planForm()), refused under `extras.<field>`; null: the shop's.
-     * A list sent as 0.3.0 sent it — no `devices_*` field — sells no devices, at the default bounds.
+     * The plan's own extras price list (ExtrasSettings::planForm()), its prices read as `$currency` says — the plan's
+     * currency, the one it had, what they come to in Toman — against the list it kept (`$kept`), refused under
+     * `extras.<field>`; null: the shop's. A list sent as 0.3.0 sent it — no `devices_*` field — sells no devices, at the
+     * default bounds.
      *
+     * @param array<string, mixed>|null $kept
      * @param array<string, list<string>> $errors
      * @return array<string, mixed>|null
      */
-    private static function validateExtras(mixed $input, array &$errors): ?array
+    private static function validateExtras(mixed $input, ListCurrency $currency, ?array $kept, array &$errors): ?array
     {
         if ($input === null) {
             return null;
@@ -767,7 +1357,7 @@ final class PlanService
             return null;
         }
 
-        $form = ExtrasSettings::planForm();
+        $form = ExtrasSettings::planForm($currency);
         foreach ($form->fields as $field) {
             if (str_starts_with($field->name, ExtraKind::Devices->value . '_') && !array_key_exists($field->name, $input)) {
                 $input[$field->name] = $field->default;
@@ -775,7 +1365,7 @@ final class PlanService
         }
 
         try {
-            return $form->check($input, static fn(): mixed => null);
+            return $form->check($input, static fn(Field $field): mixed => $kept[$field->key] ?? null);
         } catch (ValidationException $refused) {
             foreach ($refused->errors() as $field => $messages) {
                 $errors["extras.{$field}"] = $messages;
@@ -790,12 +1380,13 @@ final class PlanService
      * their own server and enabled. A server the owner keeps from this shop is not added; one the plan was on already
      * stays (nothing is sold on it). On a server that sells fixed packages the entry picks exactly one package, on sale,
      * whose traffic, term and devices are the plan's `$terms` (ServerSelector::matches(); not judged while those are
-     * refused themselves).
+     * refused themselves). A usage plan (`$usage`) is on no package server, nor on one whose panel does not switch a
+     * client off and on (Capabilities::$switches: a connector this install lacks says nothing).
      *
      * @param array<string, list<string>> $errors
      * @return list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}>
      */
-    private function validateServers(mixed $input, ?Plan $existing, ?Package $terms, array &$errors): array
+    private function validateServers(mixed $input, ?Plan $existing, ?Package $terms, bool $usage, array &$errors): array
     {
         if (!is_array($input) || $input === []) {
             $errors['servers'][] = 'دست‌کم یک سرور برای این پلن انتخاب کنید.';
@@ -826,6 +1417,10 @@ final class PlanService
 
             $all = Input::truthy($item['all_inbounds'] ?? false);
             $packages = $this->providers->sellsPackages($server);
+            if ($usage && ($packages || !$this->providers->capabilities($server)->switches)) {
+                $errors['servers'][] = sprintf('«%s»: %s', $server->name, $packages ? self::USAGE_NO_PACKAGES : ServerSelector::USAGE_NO_SWITCH);
+                continue;
+            }
             if ($packages && $all) {
                 $errors['servers'][] = "«{$server->name}»: " . ServerSelector::PACKAGE_ONE;
                 continue;
@@ -855,7 +1450,7 @@ final class PlanService
                 foreach ($requested as $id) {
                     $inbound = $inbounds->get($id);
                     if ($inbound === null) {
-                        $errors['servers'][] = "یکی از اینباندهای انتخاب‌شده متعلق به «{$server->name}» نیست.";
+                        $errors['servers'][] = "یکی از اینباندهای انتخاب‌شده روی «{$server->name}» نیست.";
                         continue 2;
                     }
                     $problem = match (true) {
@@ -944,8 +1539,9 @@ final class PlanService
 
     /**
      * One server entry of `$plan` as the screen shows it: the inbounds a purchase gets today (none on a panel without
-     * them, `sold_whole`; the one package on a server that sells them, `sells_packages`), and why customers are not
-     * offered it.
+     * them, `sold_whole`; the one package on a server that sells them, `sells_packages`), whether its panel holds a
+     * service to its devices, whether this install lacks its connector (then no gift reaches a service on it:
+     * Rewards\Services\GiftWarnings), and why customers are not offered it.
      *
      * @return array<string, mixed>
      */
@@ -956,8 +1552,10 @@ final class PlanService
         return [
             'server' => self::presentServer($entry->server),
             'all_inbounds' => $entry->all_inbounds,
+            'connector_missing' => !$this->providers->has($entry->server->driver),
             'sold_whole' => $this->soldWhole($entry->server),
             'sells_packages' => $this->sellsPackages($entry->server),
+            'limits_devices' => $this->providers->capabilities($entry->server)->ipLimit,
             'inbounds' => $inbounds->map(self::presentInbound(...))->values()->all(),
             'unsellable_reason' => $this->selector->problem($entry->server, $entry, $plan),
         ];

@@ -4,8 +4,8 @@
 
 What the shop does through someone else is a **driver** of a family: a VPN panel it sells on, a way it takes money, the
 database it runs on, the way its email goes out, the way its sign-in codes go out by SMS, the captcha a website's
-forms ask, the other bot an import brings a shop over from. Every family stands on one small
-kernel, so a new driver is a class, its registration and its request shape — the panels draw its form from its
+forms ask, the other bot an import brings a shop over from, the places «نرخ ارز» reads exchange rates from. Every
+family stands on one small kernel, so a new driver is a class, its registration and its request shape — the panels draw its form from its
 description, with no code of their own but where a family says so below.
 
 | Family | The interface | Registry (`bootstrap/container.php`) | Lives in | Today | Panel code for a new one |
@@ -17,6 +17,7 @@ description, with no code of their own but where a family says so below.
 | SMS | `Core\Sms\SmsDriver` | `sms.drivers` | `app/Core/Sms/Drivers/` | `ippanel` | none |
 | Captchas | `Core\Captcha\CaptchaDriver` | `captcha.drivers` | `app/Core/Captcha/Drivers/` | `turnstile`, `altcha` | none |
 | Migrators | `Imports\Contracts\Migrator` | `import.migrators` | `app/Modules/Imports/Migrators/<Name>/` | `faoxima`, `mirzabot` | none |
+| Exchange-rate sources | `Rates\Contracts\RateSource` | `rates.drivers` | `app/Modules/Rates/Drivers/` | `wallex`, `nobitex`, `tgju`, `sarfe`, `manual` | none |
 
 Beside the kernel, with no form or registry: where a bank's deposits reach the shop from («تایید خودکار واریز»), each a
 `Payments\Deposits\Contracts\DepositSource` that reads its sender's body (`app/Modules/Payments/Deposits/Sources/`,
@@ -31,8 +32,8 @@ of its own with a key of its own (`Controllers\RikhtamWebhookController`, the sh
 `describe()`, a `Descriptor`: its key, a Persian `label` and `description`, short `notes` (the versions it needs, its
 caveats), the `form` it asks the admin to fill in, and `traits` — what its family says of it beyond that (a database's
 `installable`, a mail driver's `sender`, a gateway's `kind` and `builtin`, a panel connector's `mark`, `vendor`,
-`docs_url` and capabilities, a migrator's `mark` and `vendor`). A family's drivers are one `Registry`, by key, in the order they are registered: two
-drivers of one key are a `LogicException` as the container builds it, and a key no driver has is an
+`docs_url` and capabilities, a migrator's `mark` and `vendor`). A family's drivers are one `Registry`, by key, in the
+order they are registered: two drivers of one key are a `LogicException` as the container builds it, and a key no driver has is an
 `UnknownDriverException` — the code's mistake, or a hand-edited `config.php`'s, never a request's.
 
 **`App\Core\Forms`** — a driver's form is a `Form` of typed fields: `Text` (a line, a path or a few lines), `Number`,
@@ -42,8 +43,8 @@ key of a row — its default, and a `FieldSpec` saying how a generic form draws 
 whether it is Latin (drawn left to right), whether it sits under «تنظیمات پیشرفته», a choice's options, and `when` — shown,
 read and required only while a field before it holds one of the values listed. A driver may bring a field of its own —
 the card-to-card driver's `CardNumber` — whose type is one of `Core\Forms\FieldType`'s, each of which the panels know
-how to draw (`card`: in groups of four, on a phone's number pad; `panel_recipe`: «پنل سفارشی»'s recipe, in its own
-editor — the bot draws none). Then:
+how to draw (`card`: in groups of four, on a phone's number pad; `host`: a host name or an IP, compared as the server
+keeps it; `panel_recipe`: «پنل سفارشی»'s recipe, in its own editor — the bot draws none). Then:
 
 - `Form::check()` reads a whole save: every field checked, every refusal at once under its field's name, in the admin's
   words, before anything is kept; `checkSent()` does the same for a partial save (a `PATCH`). `values()` is what a
@@ -88,7 +89,8 @@ folder but its registration and its request shape.
      shares: `Support\PanelConnection::address(hint, placeholder, pages, pagesRefusal)` (the panel's address, refusing
      the panel's own pages your connector names — 3X-UI's `/panel`, PasarGuard's `/dashboard`), then
      `...Support\PanelCredentials::fields(token, tokenHint, tokenPattern, tokenMismatch, loginHint)` (an API token, or
-     an admin's username and password — a `loginHint` of `null` offers the token alone), then fields of its own — one for the password way only takes
+     an admin's username and password — a `loginHint` of `null` offers the token alone, and
+     `PanelCredentials::loginAlone(loginHint)` the username and password alone, as Marzban's), then fields of its own — one for the password way only takes
      `when: PanelCredentials::WITH_PASSWORD`, a secret `boundTo: PanelConnection::bound()` (the panel's address by its
      origin, the proxy's host and port, and the TLS check; a proxy switched off changes nothing) with `moved` starting
      `PanelConnection::MOVED` —, then
@@ -98,116 +100,17 @@ folder but its registration and its request shape.
      `meta.<name>` for one that has none — a connector needs no column of its own. The server's own fields (its name,
      what its customers get — «تحویل سرویس», `meta.delivery` —, capacity, notes and switch) are `ServerService`'s,
      around yours;
-   - `capabilities()` — a `DTO\Capabilities`: `inbounds` (clients sit on inbounds the owner picks; without, a server is
-     sold whole), `linkRotation` (a client's credentials, and so its link, can be renewed — else no «تغییر لینک») and
-     `ipLimit` (the panel holds a client to `ClientSpec::$ipLimit` — else no «کاربر اضافه» is sold on it), and `names`
-     (a `DTO\ClientNameRule`: the length, characters and separators the panel takes in a client's name — any by default;
-     the shop makes its own names fit it and refuses a typed one it would not take), `oneInbound` (a client lives in one
-     inbound only, as Rebecca's in one service: a server sells from one at a time), `wholeDayTerms` (the panel keeps a
-     term waiting for the first connection in whole days, rounded up, its deadlines exact — S-UI's) and `wholeDays` (it
-     keeps deadlines in whole days too — Hiddify's; implies `wholeDayTerms`): an update whose answer never came counts as
-     taken when the panel shows the term waiting up to a day longer, or started meanwhile its whole days from a moment
-     while the call was out (up to a day later still with `wholeDays`, counted from the first connection's day), and with
-     `wholeDays` the end it was sent less than a day later (`ProvisioningService::tookTerm()`). A connector whose
-     `servesSubscriptions()` can answer false sets `noLinks`: why its panel serves none and what the owner does then, one
-     sentence the shop says wherever it says so — the server's reason, a refused sale, a check, the bot (3X-UI's, Hiddify's;
-     the description's `no_links` trait). `configs` says its client answers `configsOf()` (below): only then may a
-     server on it deliver configs ([what customers get](Servers.md#what-customers-get)); a server delivering them on
-     a connector without it is refused (`ServerReadiness::NO_CONFIGS`), and the description's `configs` trait tells
-     the panels. `credentials` says its client reads a client's username and password (`ClientInfo::$credentials`, a
-     `DTO\Credentials`, either part null when unknown): only then may a server on it hand them over — `Enums\Delivery`
-     `credentials` («نام کاربری و رمز») or `subscription_credentials`, beside the link (`Delivery::credentials()`) —, a
-     save otherwise refused (`ServerService::NO_CREDENTIALS`, which `ServerReadiness` says too of one saved before);
-     the shop keeps the last it read on the service, encrypted (`subscriptions.credentials`,
-     `Subscriptions\Services\ServiceCredentials::keep()`: a read without a password keeps the one kept). `packages` says
-     its panel sells fixed packages of its own (a reseller's plans), and its client implements
-     `Contracts\PackagePanel` beside `ProviderInterface`: its inbounds are those packages, each `InboundInfo` with its
-     `package` (a `DTO\PackageTerms`: the title, `totalBytes` with 0 unlimited, whole `days` with 0 never ending,
-     `ipLimit` with 0 none, and the panel's own `price` — shown to the owner, never compared), kept on the server's
-     inbounds (`server_inbounds.package_*`); `createClient()` gets exactly one of their keys and leaves the terms to the
-     package; `renewClient($name, $packageKey)` buys it again (the panel adds it at once or queues it) and
-     `addDays($name, $days)` adds whole days where `addDays` is claimed (else `UnsupportedOperationException`), each
-     answering the client as read after. Every one of those three costs the owner's credit there: a lost answer is
-     `mayHaveBeenDone()`, and the shop never sends it again. `ProviderRegistry::sellsPackages($server)` is the one
-     question the shop asks: it then pairs each plan with one package of the same traffic, days and devices, renews by
-     buying it again, and offers nothing that sets a service's traffic or end there. `traits()` names `packages`,
-     `add_days` and `credentials` only when true. What a connector does not claim, the shop does not offer. A connector
-     whose abilities depend on the server's own settings implements `Contracts\ShapedPerServer` beside `PanelDriver`:
-     `capabilitiesOf(Server)` — what that server's panel can do, while `capabilities()` stays the most any can, for the
-     add-server picker — and `problemOf(Server)`, a reason in the owner's words it cannot sell yet (asked first by
-     `ServerReadiness`), or null. Three connectors are: Hiddify Manager, whose configs come from under where its users'
-     links start, so a server gives them only once the shop knows where; Guard, whose servers delivering configs offer
-     no rotation — its revoke renews the link, not the key its configs carry; and «پنل سفارشی», each of whose servers
-     can do what its recipe says. Ask `ProviderRegistry::capabilities($server)` wherever you have the server — a key
-     alone (`capabilities('3x-ui')`) answers the connector's most;
+   - `capabilities()` — a `DTO\Capabilities`: what the panel can do beyond the contract's minimum
+     ([below](#what-a-connector-claims));
    - `connect(Server, PanelHttp)` — the client of one server's panel, built on `PanelConnection::of($server)` and
      `PanelCredentials::of($server)`. `ProviderRegistry::forServer()` keeps it five minutes while the server's connection
      stays the same, so a session or token it signed in for serves the calls that follow.
-2. **The client** — `<Name>Provider.php`, implementing `Providers\Contracts\ProviderInterface`: `testConnection()`,
-   `status()`, `listInbounds()`, `servesSubscriptions()`, `createClient()`, `updateClient()`,
-   `rotateClientCredentials()`, `setClientEnabled()`, `deleteClient()`, `findClient()`, `listClients()`,
-   `findClientByLink()`, `resetClientTraffic()`, `configsOf()`. Clients go in as a `ClientSpec` (name, quota, an
-   `Expiry` — counted from the first connection, fixed, or never —, an IP limit, the Telegram id or none, a comment, and
-   `enabled`: both `createClient()` and `updateClient()` leave the client on or off as that says — a service moved while
-   switched off is made switched off on its new server; a panel that only makes users switched on, as PasarGuard does,
-   switches the new one off at once, and takes it back if that is refused) and come out as a `ClientInfo` (name,
-   enabled, counters, quota, expiry, the subscription link, presence, the IP limit the panel keeps or none — the sync
-   copies it onto the service —, and the username and password where the connector claims `credentials`, every read
-   of them kept on the service); `findClientByLink()` says whose a `DTO\ClientLink` is — a subscription link's tokens,
-   or a config's credentials — for a customer claiming a client made by hand ([Services added by their
-   link](Service-Claims.md)): match whatever your panel's links carry, and never trust a token you cannot verify
-   yourself — PasarGuard signs its tokens, so its connector asks the panel's own subscription route (`…/{token}/info`)
-   whose user a token is, rather than reading the token; inbounds are `InboundInfo` with an opaque `key` your connector
-   understands. `configsOf(name)` gives the client's config links (`list<string>`) as its panel gives them now — one per
-   inbound or host it reaches, any scheme (`vless://`, `vmess://`, `hysteria2://`, `anytls://` …): the shop builds none
-   itself. Ask an admin route of the panel, never the customer's public subscription address, which counts a device,
-   records the read or changes its answer by the app asking. Pass what it gives through `Support\ConfigLinks::clean()` —
-   `fromBody()` for a subscription's body, base64 or plain lines —, which drops what is no config (a web address, a link
-   whose `url` option, or whose path after `import/` or `install-config/`, is a web address — one that only installs a
-   subscription in an app, `clash://install-config?url=…`, `hiddify://import/https://…` —, a `#…` line, a line that is
-   no UTF-8 text, a remark-only pseudo-config on host `x`, a loopback, `0.0.0.0` or 192.0.2.x, port 0 or 1, a
-   duplicate), percent-encodes the spaces of a remark, and keeps `MOST` (30) of at most `MAX_LENGTH` (4000) characters
-   each; `ConfigLinks::carrying()` keeps those that carry the client's own credentials, for a panel that may answer
-   stale configs (PasarGuard's cache after a new link) or ones of no client (an admin's notice configs). Give a status
-   the panel answers with placeholders in place of the client's own (an ended or limited user) an empty list. A panel
-   draws random parts on every read (Reality's sni and short id, host pools): never compare whole links between reads.
-   The shop calls it only through `Subscriptions\Services\ServiceConfigs` — for a running service, never by the sync.
-   Throws `NotFoundException` for a client the panel does not have, `UnsupportedOperationException` while the connector
-   gives none (a release of the panel without the route, as NX-Panel's and Guard's say), any other `ProviderException`
-   as a failed read. What a panel cannot answer is a `null` on the DTO, or an `UnsupportedOperationException`
-   (`status()`, `listClients()` — the sync then asks client by client —, `rotateClientCredentials()`, `configsOf()`).
-   Talk to the panel through `Support\PanelHttp`, the shop's one outgoing client with the connection's TLS rule,
-   timeouts and SOCKS5 proxy, no redirects followed, an answer read to 64 MiB (past it, `ResponseTooLargeException`) —
-   never another client, which would pass the server's proxy by; it also reads an answer that is not the API
-   (`PanelHttp::redirected()`, `notTheApi()`), and `Support\Raw` reads the panel's loosely typed JSON.
-3. **Its failures** are the typed exceptions of `Providers\Exceptions`: `ConnectionException` (built with
-   `fromTransport()`: dns, refused, timeout, TLS, the proxy — never repeating the panel's address or the proxy's login;
-   `withHint()` adds your panel's remedy for a cause only it knows, as Remnawave's for a request it drops),
-   `AuthenticationException` (its named constructors: a missing or refused token, a missing scope, a refused login, a
-   two-factor code, a session, a CSRF token), `UnexpectedResponseException` (a wrong base path, a redirect, HTML instead
-   of the API), `NotFoundException` (a client the panel does not have — never a route it does not have),
-   `UnsupportedOperationException`, and a
-   `PanelApiException` subclass of your own for "the panel said no, because …" — one with `httpStatus` 403 from
-   `findClient()` (another admin's user, on a panel whose admin sees only its own) is a name taken to the shop, which
-   gives a new client the next name — when its `hidesAnothersClient()` says the refusal means another admin's user: any
-   403 by default; override it when your panel also answers 403 for a permission its admin lacks, as PasarGuard's and
-   Rebecca's do (only their "You're not allowed" hides another's user). A refusal of a permission the admin lacks then
-   fails the sale at once. One with `httpStatus` 409 from `createClient()` (the panel's "already exists") is a taken name
-   without a look at the panel — which may hide another admin's user, as PasarGuard 5 does from an admin limited to its
-   own. A refusal that leaves the whole server out of use, not just the call, says so with `unavailable()` (HMPanel's
-   429, PasarGuard's admin with all access blocked): it is recorded on the server, which then backs off. Give the ones that describe a fixable
-   setup a `hint` in your panel's own words (its menus, its pages): `ProviderErrorPresenter` words every failure for the
-   owner, who runs the servers, and in one plain word for anyone else. A write that answers with the client
-   (`createClient()`, `updateClient()`, `rotateClientCredentials()`) and fails *after* the panel took it — the read of
-   the client that follows fails — throws its failure marked `->afterWrite()` (`ProviderException::afterWrite()`): its
-   `mayHaveBeenDone()` is then true, so the shop asks the panel how the client stands instead of taking the write for
-   one never made and making it again. The other way round, a read your `createClient()` makes *before* its write (a
-   name check, the panel's link path) that times out is no write that may have landed: throw it marked
-   `->beforeWrite()`, so the shop looks for no client — one of that name already on the panel is not the shop's. So
-   too a read any change makes before its write — the client to change looked up, the panel's inbounds —: wrap it in
-   `ProviderException::readBefore()`, which marks its failure so, and a timeout there is never counted as a change
-   maybe made. A refused token says its status in the owner's words: build it with `rejectedToken($httpStatus)` (or
-   give your own `AuthenticationException` its `httpStatus`).
+2. **The client** — `<Name>Provider.php`, implementing `Providers\Contracts\ProviderInterface`, whose docblocks say what
+   each method answers and throws. Clients go in as a `ClientSpec` and come out as a `ClientInfo`
+   ([below](#clients-in-and-out)); inbounds are `InboundInfo` with an opaque `key` your connector understands. Every
+   answer is read as [below](#reading-an-answer), so that what was not understood is never "nothing there".
+3. **Its failures** — the typed exceptions of `Providers\Exceptions`, each telling whether a write may have been done
+   ([below](#failures-and-writes-that-may-have-been-done)), and a `PanelApiException` subclass of your own.
 4. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Driver::class)` to `panel.drivers`.
 5. **Describe its requests** in `resources/api/openapi.yaml`: a `Server<Name>Request` in `ServerRequest`'s `oneOf` —
    `driver` with your key as its one value, `<<: *serverFormProperties`, and your own fields, each secret with its
@@ -222,23 +125,206 @@ folder but its registration and its request shape.
    - client and provider tests against the fake panel — `$this->panelHttp()` (`tests/Support/FakePanel`: queue answers
      with `ok()`, `fail()`, `raw()`, `refuse()`; read what was sent with `calls()`, `request(i)`, `params(i)`,
      `options(i)`) —, and, when the panel publishes a description of its API, a contract test that holds every request
-     your client sends to it (as `ThreeXuiContractTest` does with `tests/Fixtures/3x-ui-openapi.json`), `configsOf()`'s
-     route among them, with a pseudo-config, an empty answer and a client not found;
+     your client sends to it (as `ThreeXuiContractTest` does with `tests/Fixtures/3x-ui-openapi.json`, through
+     `tests/Support/PanelDescription`), `configsOf()`'s route among them, with a pseudo-config, an empty answer and a
+     client not found;
+   - every operation against the ways a call fails, `tests/Support/PanelFailures::all()`, each with whether a write that
+     met it may have been done; and a success without what was asked for, which is a failure too;
    - a feature test through the servers API and a sale (as `PasarGuardConnectorTest`);
-   - `DriverFormsTest` then holds your request shapes to your form by itself.
+   - `DriverFormsTest` then holds your request shapes to your form by itself, and `PanelSecretsTest` asks for a case of
+     each secret your form keeps.
 8. **Try it** on a real panel from a shell: `php bin/console panel:probe <key> <url> -t <token>`
    ([Console commands](Console-Commands.md)).
 
-The eleven that exist:
+### What a connector claims
+
+What a connector does not claim, the shop does not offer. Each part of `DTO\Capabilities` is false, null or "any" until
+the connector says otherwise:
+
+| Claim | The panel | The shop then |
+|---|---|---|
+| `inbounds` | seats clients on inbounds the owner picks | sells from those; without it a server is sold whole |
+| `oneInbound` | keeps a client in one inbound only (Rebecca's services) | sells from one at a time |
+| `names` | takes these lengths, characters and separators in a client's name (a `DTO\ClientNameRule`) | makes its own names fit, and refuses a typed one that does not |
+| `ipLimit` | holds a client to `ClientSpec::$ipLimit` | sells «کاربر اضافه» |
+| `linkRotation` | renews a client's credentials, and so its link | offers «تغییر لینک» |
+| `noLinks` | may serve no subscription links (`servesSubscriptions()` false): one sentence, why and what the owner does then | says it wherever it says so: the server's reason, a refused sale, a check, the bot |
+| `configs` | gives a client's config links (`configsOf()`) | lets a server deliver configs ([what customers get](Servers.md#what-customers-get)); else `ServerReadiness::NO_CONFIGS` |
+| `credentials` | gives a client's username and password (`ClientInfo::$credentials`, either part null when unknown) | lets a server hand them over (`Enums\Delivery`), else `ServerService::NO_CREDENTIALS`; keeps the last read, encrypted (`ServiceCredentials::keep()`: a read without a password keeps the one kept) |
+| `switches` | switches a client off and on again and keeps it so (`setClientEnabled()`) | sells a «پرداخت به ازای مصرف» plan on it, or moves such a service there ([the meter](Internals-Commerce.md#pay-as-you-go)) |
+| `wholeDayTerms` | keeps a term waiting for the first connection in whole days, rounded up (S-UI) | allows for that day as it looks for an update whose answer never came (`ProvisioningService::tookTerm()`) |
+| `wholeDays` | keeps deadlines in whole days too (Hiddify); implies `wholeDayTerms` | allows a deadline less than a day later as well |
+| `packages`, `addDays` | sells fixed packages (a reseller's plans); adds whole days to a term | below |
+
+**A package panel**'s client implements `Contracts\PackagePanel` beside `ProviderInterface`:
+
+- Its inbounds are its packages, each `InboundInfo` with a `DTO\PackageTerms`: the title, `totalBytes` (0 unlimited), whole
+  `days` (0 never ends), `ipLimit` (0 none) and the panel's own `price`, shown to the owner and never compared.
+- `createClient()` gets exactly one of their keys and leaves the terms to the package; `renewClient($name, $packageKey)`
+  buys it again (the panel adds it at once or queues it); `addDays($name, $days)` adds days where `addDays` is claimed,
+  else throws `UnsupportedOperationException`. Each answers the client as read after.
+- Each of the three costs the owner's credit there: a lost answer is `mayHaveBeenDone()`, and the shop never sends it
+  again.
+- `ProviderRegistry::sellsPackages($server)` is the one question the shop asks: it then pairs each plan with one package
+  of the same traffic, days and devices, renews by buying it again, and offers nothing that sets a service's traffic or
+  end there.
+
+More contracts, each only where the panel calls for it:
+
+- `Contracts\HasBalance` (the client's): `balance()`, what the shop's own account there has left and whether it is
+  blocked. The sync keeps it on the server, and a blocked one sells nothing.
+- `Contracts\EndsInTime` (the client's): `within()` and `ranOutOfTime()`, for one whose single question may take many
+  requests; the connection test gives them one time together.
+- `Contracts\SoldOnceTried` (the driver's): `passed()` and `soldUntriedSince()`, for one whose servers sell only once a
+  test run passed or the owner chose to sell without one.
+- `Contracts\ShapedPerServer` (the driver's): `capabilitiesOf(Server)`, for abilities that depend on the server's own
+  settings — `capabilities()` stays the most any can, for the add-server picker —, and `problemOf(Server)`, why it cannot
+  sell yet in the owner's words, or null. Hiddify Manager is one (its configs come from under where its users' links
+  start: only once the shop knows where), Guard (its revoke renews the link, not the key its configs carry: no rotation
+  on a server delivering configs) and «پنل سفارشی» (what its recipe says). So ask `ProviderRegistry::capabilities($server)`
+  wherever you have the server; a key alone (`capabilities('3x-ui')`) answers the connector's most.
+
+### Clients in and out
+
+- **`ClientSpec`**: the name, quota, an `Expiry` — counted from the first connection, fixed, or never —, an IP limit, the
+  Telegram id or none, a comment, and `enabled`. Both `createClient()` and `updateClient()` leave the client on or off as
+  `enabled` says: a service moved while switched off is made switched off on its new server. A panel that makes users
+  switched on only, as PasarGuard does, switches the new one off at once, and takes it back if that is refused.
+- **`ClientInfo`**: the name, whether it is on, counters, quota, expiry, the subscription link, presence, the IP limit the
+  panel keeps or none (the sync copies it onto the service), and the username and password where claimed.
+- **What a panel cannot answer** is a `null` there, or an `UnsupportedOperationException`: `status()`, `listClients()` (the
+  sync then asks client by client), `rotateClientCredentials()`, `configsOf()`.
+- **`findClientByLink()`** says whose a `DTO\ClientLink` is — a subscription link's tokens, or a config's credentials —
+  for a customer claiming a client made by hand ([Services added by their link](Service-Claims.md)). Match whatever your
+  panel's links carry, and never trust a token you cannot verify: PasarGuard signs its tokens, so its connector asks the
+  panel's own subscription route (`…/{token}/info`, found with `Support\SubscriptionPath`) whose user a token is. A
+  claim that met the panel's limit of calls throws its failure `->quiet()`: a customer's try puts no server in backoff.
+- **`configsOf()`** gives the client's config links as its panel gives them now, one per inbound or host it reaches, in any
+  scheme; the shop builds none itself, and asks only for a running service, never by the sync (`ServiceConfigs`).
+  - Ask an admin route, never the customer's public subscription address, which counts a device, records the read or
+    changes its answer by the app asking.
+  - Pass what it gives through `Support\ConfigLinks::clean()` — `fromBody()` for a subscription's body, base64 or plain
+    lines —: it drops what is no config (a web address, a link that only installs a subscription in an app, a remark-only
+    pseudo-config, a duplicate) and keeps `MOST` (30) of at most `MAX_LENGTH` (4000) characters each.
+    `ConfigLinks::carrying()` keeps those with the client's own credentials, for a panel that may answer stale configs or
+    ones of no client.
+  - A client the panel answers with placeholders (ended, limited) has an empty list; one it does not have is a
+    `NotFoundException`; a release of the panel without the route, an `UnsupportedOperationException`.
+  - A panel draws random parts on every read (Reality's sni and short id, host pools): never compare whole links.
+
+### Reading an answer
+
+Talk to the panel through `Support\PanelHttp` alone: the shop's one outgoing client with the connection's TLS rule,
+timeouts and SOCKS5 proxy, no redirect followed. An answer is read to what the memory PHP has left can decode
+(`PanelHttp::most()`: a twelfth of it, 64 MiB at most), and one past that is a `ResponseTooLargeException`. A list the
+panel does not page is then an `UnsupportedOperationException` from `listClients()`, so the shop asks for each client on
+its own; `UserPages::each()` asks for smaller pages by itself. A panel whose clients are found in that list alone marks
+the failure `findsClients()`: every call about a client fails so, and the server is recorded out of reach. Another client would pass the server's proxy by. Read the
+answer with it too. **An answer that was not understood is a failure, never "nothing there"**: read as none, it would
+tell the shop that a client, or every one, is gone.
+
+**"Gone" is final**: the service is marked deleted, and no later sync reads it. So answer null, or `NotFoundException`,
+only on the panel's own words for a missing client, matched whole — never on a word they hold ("no such" is in SQLite's
+"no such table" too) —, or on a list that shows it is whole: a total no larger than what was read. Where the words do
+not say which row is missing (gorm's "record not found" to a write), read the client before you call it gone.
+
+- `PanelHttp::json($response, $write, $hints, $hide)` gives an answer's JSON object or list — a refusal's too, which you
+  then read by its status and words. A redirect, a page, JSON cut short and, to a read, a success without a body or with a
+  bare value are an `UnexpectedResponseException`. To a write (`$write`) such a success is the write done, `[]`, and a
+  2xx with JSON cut short, or of another shape than the panel's (`unreadable()`), is a failure `afterWrite()`.
+- `$hints` is a `Support\AnswerHints`, your guesses at the cause in the panel's terms: a redirect, an unknown route, another
+  site's page, a status that says more.
+- A panel with an envelope of its own (3X-UI, S-UI) checks it first, and throws `PanelHttp::unreadable()` for anything else.
+- `PanelHttp::rows($answer, 'users')` gives a list an answer holds under a key: without the key it is a failure, with
+  `null` (Go's empty list) it is empty. `PanelHttp::strings()` does so for a list of words — a client's links — and
+  `Support\UserPages::each()` for a list read page after page.
+- A client asked for by name is held to that name: a success that does not name it is an `UnexpectedResponseException`,
+  never a client without limits — to a write, `afterWrite()`.
+- **A connection test is held to what it must find** — the panel's inbounds, its version, the admin's scopes —: one that
+  passes on any JSON says yes to another site.
+- `Support\Raw` reads loosely typed JSON, `PanelConnection::origin()` is the address without its path,
+  `Support\WireGuardKey` makes a private key, and `Support\MarzbanFamily` holds what Marzban's descendants share (a user's
+  term, note and shape, a refusal's `detail`, a new user switched off or taken back).
+
+**An admin's sign-in** goes through `Support\PanelSignIn`: you give it the sign-in (`$trade`: the username and password for
+a token) and each call as a closure of the token. It signs in once, keeps the token for the client's life and — given
+`Support\PanelTokens` and the saved server's id — across requests, drops one the panel answers with a 401 and signs in
+once more, and marks a sign-in's failure `beforeWrite()`. A connector that keeps a session of its own (3X-UI, S-UI:
+cookies) wraps its sign-in in `ProviderException::readBefore()`.
+
+**No secret in a failure.** A panel may write back what it was sent, and its words are shown, kept, reported and logged.
+The server's own secrets — its form's, its address's path, what the request signed in with — are masked for you:
+`PanelHttp::send()` tells `Support\PanelSecrets` whose panel is asked, and every `ProviderException` is masked as it is
+made. Three things are yours:
+
+- a form's secret kept in a column of its own joins `PanelSecrets::COLUMNS`;
+- a sign-in's header is known by its name, which must hold "auth", "key", "token" or "cookie";
+- a customer's secret the call carries is named to `send()` in the option `PanelHttp::CARRIES` (a link's token in a path
+  or a query), or masked by the `$hide` you give (new credentials).
+
+Nothing of a body that begins as JSON is ever quoted. Words are masked **before** they are cut — a cut through a secret
+leaves a part no mask finds —, and your rules read them **before** they are masked: a panel whose password is «admin»
+says "•••• is limited" in `panelMessage`. So an exception works out what its rules need as it is made.
+
+### Failures, and writes that may have been done
+
+| Exception | For |
+|---|---|
+| `ConnectionException` | nothing answered: built by `PanelHttp`; `withHint()` adds a remedy only your panel knows (Remnawave's, for a request it drops) |
+| `AuthenticationException` | the shop's credentials: a missing or refused token (`rejectedToken($httpStatus, $hint, $said)`), a missing scope, a refused login, a two-factor code, a session, a CSRF token |
+| `UnexpectedResponseException` | an answer that is not the API's |
+| `NotFoundException` | a client the panel does not have — never a route it does not have |
+| `UnsupportedOperationException` | what the panel, or this release of it, cannot do |
+| your `PanelApiException` | the panel said no, and why; a `hint` in the panel's own words (its menus, its pages) where the owner can fix it |
+
+`ProviderErrorPresenter` words each for the owner, who runs the servers, and in one plain word for anyone else. Two
+statuses of your `PanelApiException` mean something to a sale: a **409** from `createClient()` is a name taken, and so is a
+**403** that hides another admin's user (`hidesAnothersClient()`: any 403 by default — override it when your panel also
+answers 403 for a permission its admin lacks, as PasarGuard and Rebecca do). The shop then tries the next name. A refusal
+that leaves the whole server out of use says so with `unavailable()` (HMPanel's 429, PasarGuard's admin with all access
+blocked): it is recorded on the server, which backs off.
+
+**Whether a write was done** is what the shop asks of every failure, `mayHaveBeenDone()`: true, and it looks on the panel
+before it does anything again; false, and it takes the write for one never made. A failure answers by itself:
+
+| It may have been done | It was not |
+|---|---|
+| A timeout, or a connection cut, once the request was sent | A connection never made, a timeout while connecting among them |
+| A 5xx page (a proxy that gave up waiting) | Any other page or refusal |
+| A 5xx to a write, in JSON: build your exception with `write: $method !== 'GET'` | A 5xx in the own words of a panel known to roll a failed write back (Rebecca's `detail`), or whose envelope is its verdict (3X-UI's `msg`): say so in its exception. Without those words it is a gateway's |
+| A success in JSON of another shape, or cut short | A page with a success (but for NX-Panel's), or a redirect |
+
+What it cannot know, your connector marks:
+
+- `->afterWrite()` — the panel took the write and a later step failed: the read of the client that follows it, say.
+- `->beforeWrite()` — nothing of the write is on the panel: a read made before it failed (a name check, the client looked
+  up: wrap it in `ProviderException::readBefore()`), or the connector took the write back (a client made and deleted
+  again). Otherwise a client of that name already there would be taken for the shop's.
+- `->inPart()` — a change of several writes, of which some may be there and not the others (NX-Panel's new link): the shop
+  then never takes the new link it finds for the whole change.
+
+The last mark put on a failure counts: a sign-in that failed between two writes of one change is `beforeWrite()` for the
+second and, thrown on, `afterWrite()` for the change.
+
+### The connectors
+
+What each panel does its own way, and what its connector does about it: ten for a panel of their own, and
+[«پنل سفارشی»](#the-custom-panel) for any other.
 
 - **3X-UI** (`Drivers/ThreeXui`) targets the v3 panel API: `ThreeXuiClient` (an API token as a bearer, or a cookie
   login — the CSRF token replayed, a TOTP code when a secret is kept — signed in again once on a refusal), `ThreeXuiApi`
   (one method per endpoint the shop calls), `ThreeXuiProvider`. A term from the first connection is the panel's own
-  "expire on first use".
+  "expire on first use". Its envelope, `{success, msg, obj}`, is one other products answer in too, so each read's `obj` is
+  held to what was asked: `testConnection()` to the panel's inbounds (each with its id and protocol; none on a new
+  panel), a list to being one, the settings to `subEnable`, a client's traffic to `up` and `down`. A client is gone on
+  its "client not found" alone (`ThreeXuiApiException::$missing`); a write that missed a "record", or the client's
+  counters, has the client read first.
 - **PasarGuard** (`Drivers/PasarGuard`, 3.1+): `PasarGuardClient` (an API key, 5.1+, or an admin's username and
   password traded for a token it keeps) and `PasarGuardProvider`. Its **groups** are what a server sells (a user reaches
   inbounds only through groups), a term from the first connection is its *on hold*, and it has no per-user IP limit, so
-  a plan's device count is not enforced there. A username is 3 to 128 letters, digits and `_ - . @`, never two of
+  a plan's device count is not enforced there.
+
+  A username is 3 to 128 letters, digits and `_ - . @`, never two of
   those side by side; a user kept switched off by an update is `disabled` with its term (one still on hold keeps its
   duration for the switch back on). Its API cannot clear that duration either (0 is "no change", a negative one is
   refused), and PasarGuard 5.1 and later puts any switched-off user carrying one on hold when it is switched on: a
@@ -247,20 +333,47 @@ The eleven that exist:
   users (5.6's cleanup setting, `USERS_AUTODELETE_DAYS` before) never deletes it — PasarGuard sets a user's own days
   only as it is made —, and every update sends `data_limit_reset_strategy: no_reset`. A traffic reset is the panel's
   own `POST …/reset` (before 5.1 it makes a user on hold active; the update the shop sends right after a reset —
-  `ProvisioningService::applyTerms()` — puts the waiting term back). The note is cut to PasarGuard's 500 characters. A 403 is a missing right (`AuthenticationException::insufficientScope()`)
-  only when the panel says "Permission denied…" to an API key; "your account has been disabled" is a refused login;
-  every other is `PasarGuardApiException::refused()`, with a hint for what PasarGuard's words name — another admin's
-  user (3.x–4.x's "You're not allowed", the one 403 whose `hidesAnothersClient()` is true: a taken name to the shop), a
-  role's missing permission, an admin out of traffic, *Require template*, a role's limits, demands the shop never meets
+  `ProvisioningService::applyTerms()` — puts the waiting term back). The note is cut to PasarGuard's 500 characters.
+
+  A 403 is a missing right (`AuthenticationException::insufficientScope()`) only when the panel says "Permission denied…" to an API key; "your account has been disabled" is a refused login;
+  a 5xx in JSON to a write is `mayHaveBeenDone()`, as Marzban's; every other is `PasarGuardApiException::refused()`, with
+  a hint for what PasarGuard's words name — another admin's user (3.x–4.x's "You're not allowed", the one 403 whose
+  `hidesAnothersClient()` is true: a taken name to the shop), a role's missing permission, an admin out of traffic, *Require template*, a role's limits, demands the shop never meets
   (an on-hold timeout, a HWID limit), a group gone. "Admin is limited — all access blocked" is `unavailable()`: the
   server out of use until the admin gets traffic; "write actions blocked" refuses the call alone. From 5.0 an admin
   whose role reads only its own users (the built-in operator) is told "User not found" for another admin's: it reads
   as no client, and a name refused with a 409 is taken all the same (above). Such a role may read only
   `GET /api/groups/simple`: `listInbounds()` falls back to it on "Permission denied" (ids and names, each group on — a
   group switched off on the panel cannot be seen, and the card's notes say to take it off the server's plans, or a
-  service on it is made without configs). A link claimed is shown to the panel's own `…/{token}/info` under the subscription path read off a user's
-  link — of more than one folder, the last three are tried, longest first, by asking that user's own token. 5.6 marks
+  service on it is made without configs).
+
+  A link claimed is shown to the panel's own `…/{token}/info` under the subscription path read off a user's link — of
+  more than one folder, the last three are tried, longest first, by asking that user's own token. 5.6 marks
   the routes by username for removal in 6.0 (`/api/user/by-id` is the one that stays); the connector still uses them.
+
+  **Its API is assumed, not recorded**: it was written from PasarGuard's source, and the project has no description of it
+  and no answer of a real panel, so no contract test holds this connector to one. With such a panel at hand, check these
+  and report what differs:
+  - `POST /api/admin/token`, a form of `grant_type` (`password`), `username` and `password`, answers `access_token`, sent
+    as the bearer from then on; an API key goes as `X-Api-Key`;
+  - `GET /api/system` answers `cpu_usage`, `mem_used`, `mem_total`, `disk_used`, `disk_total` and `uptime_seconds`;
+  - `GET /api/groups` answers `groups`: `id`, `name`, `inbound_tags`, `is_disabled` and `total_users`;
+    `GET /api/groups/simple` the same list with `id` and `name` alone;
+  - `GET /api/users`, by `offset`, `limit`, `sort` (`username`) and `load_sub`, answers `users` and `total`;
+  - `POST /api/user` is sent `username`, `group_ids`, `data_limit` (bytes, 0 unlimited), `data_limit_reset_strategy`
+    (`no_reset`), `auto_delete_in_days` (-1), `status` (`active` or `on_hold`), `expire` (unix seconds, 0 for none),
+    `on_hold_expire_duration` (seconds) and `note`, and answers the user;
+  - `/api/user/by-username/{username}` answers the user to a `GET`; to a `PUT` of the same fields but `username`,
+    `group_ids` and `auto_delete_in_days` — a switch, `status`, with `on_hold_expire_duration` for a term still waiting — the
+    user as changed; `DELETE` deletes it; `POST …/revoke_sub` answers the user with a new link, `POST …/reset` sets its
+    usage to zero;
+  - `GET /api/user/{id}/subscription/links` answers plain text, a config a line;
+  - `GET {subscription path}/{token}/info`, without credentials, answers the user's `username`;
+  - a user is `id`, `username`, `status` (`active`, `on_hold`, `disabled`, `limited` or `expired`), `used_traffic`,
+    `data_limit`, `expire` (ISO 8601 or unix seconds), `on_hold_expire_duration`, `online_at`, `subscription_url` and
+    `proxy_settings`, by protocol: an `id`, a `password`, an `auth`, WireGuard's `private_key`;
+  - a refusal says why in `detail`: a 404 "User not found" is no such client, "Not Found" a route the panel lacks, a 409 a
+    name taken, and a 403 as above.
 - **HMPanel** (`Drivers/HmPanel`, 2.5+), a panel over several 3x-ui panels: `HmPanelClient` (its key API under
   `/api/v1`, an `hmp_…` key as the bearer — the one way in: `PanelCredentials::fields()` with no `loginHint` offers the
   token alone) and `HmPanelProvider`. A client is found by name through `/v1/clients/lookup` and then called by
@@ -270,31 +383,62 @@ The eleven that exist:
   link claimed is looked up by the panel and counts only by one of the client's secrets — its token, subscription id
   or UUID —, never its name. The key answers 60 calls a minute by default: a 429 is an `HmPanelApiException` that
   counts as the panel out of reach, so the server backs off — but met by a customer's link claim, it fails that claim
-  alone, quietly: a claim puts no server in backoff. A client's id looked up before a change is `readBefore()`'s.
+  alone, quietly: a claim puts no server in backoff. Another admin's client is a 404 to the key, never a 403, so
+  `hidesAnothersClient()` is false. A client's id looked up before a change is `readBefore()`'s.
+
+  **Its API is assumed, not recorded**: the project has no description of it and no answer of a real panel, so no
+  contract test holds this connector to one; its tests prove only that it does what it assumes. With such a panel at
+  hand, check these — each address under `/api` — and report what differs:
+  - `GET /v1/me` answers `scopes`, a list of words: `*`, or `clients.read`, `clients.write`, `clients.renew` and
+    `inbounds.read`;
+  - `GET /v1/inbounds` answers `data`, a list: `id`, `tag`, `remark`, `protocol`, `port`, `panel.id`, `panel.name` and
+    `panel.panelType` (`3x-ui`);
+  - `POST /v1/clients` is sent `email`, `inboundIds`, `total` (bytes, 0 unlimited), `expiryTime`, `limitIp` and `remark`,
+    and answers the new client's `id`;
+  - `GET /v1/clients/{id}` answers a client; `PATCH` there is sent `enable`, `total`, `expiryTime`, `limitIp` and `remark`
+    — a switch, `enable` alone —, and the client is read again; `DELETE` there deletes it;
+  - `POST /v1/clients/{id}/reset-usage`, without a body, sets its usage to zero;
+  - `GET /v1/clients/lookup?key=…` answers the client of a name, a token, a subscription id or a UUID;
+  - `GET /v1/clients/search`, by `page` (from 1), `search` and `limit` (200), answers `data`, a list of clients, the
+    newest first, and `total` (a name is searched for to the end of its matches, 5 pages at most: past them, or on a
+    search that does not page, the client is not known to be gone);
+  - `GET /subscriptions/{token}/nodes`, by the client's token or its `id`, answers a list, the config in each item's
+    `link`;
+  - a client is `id`, `email` (its name), `enable` (without it, a `status` other than `disabled`), `upBytes`,
+    `downBytes`, `totalBytes`, `expiryTime` (milliseconds; negative, a term from the first connection), `limitIp`,
+    `subscriptionUrl`, `subToken`, `subId` and `panel.type` (`3x-ui`);
+  - a refusal says why in `message`, or `error`: a 404 "Client not found" or "Subscription not found" is no such client,
+    one starting "Cannot GET /" a route the panel lacks, a 403 "Missing scope: …" names the scope, and a 429 is the key's
+    calls a minute run out.
 - **Marzban** (`Drivers/Marzban`, 0.8+): `MarzbanClient` (an admin's username and password, the one way in — Marzban's
-  API has no keys, so its form is `PanelCredentials::fields()`' password fields under a choice that offers that way
-  alone —, traded at `POST /api/admin/token` for a bearer token) and `MarzbanProvider`. The token outlives a request:
-  `MarzbanTokens` keeps it in `storage/cache/panel-tokens` (the container's `panel.tokens`), encrypted with `APP_KEY`, in
-  a file named by a keyed hash (`Encrypter::mac()`) of everything it was issued for — the saved server, the panel's
+  API has no keys, so its form is `PanelCredentials::loginAlone()` —, traded at `POST /api/admin/token` for a bearer
+  token, `Support\PanelSignIn`) and `MarzbanProvider`.
+
+  The token outlives a request: `Support\PanelTokens` keeps it in `storage/cache/panel-tokens` (the container's
+  `panel.tokens`), encrypted with `APP_KEY`, in a file named by a keyed hash (`Encrypter::mac()`) of everything it was issued for — the saved server, the panel's
   address, the proxy and the TLS check, the username and password —, until a margin before the `exp` its JWT names: 10
   minutes, or a tenth of its life when that is shorter (a day's life when it names none); a 401 drops it and signs in
   once again. Marzban reports every sign-in to its Telegram admins, so the shop signs in seldom; a server being tried
-  before it is saved keeps its token for the client's life alone. The same store keeps Guard's sign-ins (below). Inbounds are the Xray config's, keyed by their tag
-  (`GET /api/inbounds` lists them by protocol): a user is made with a proxy of each protocol its inbounds speak, its
+  before it is saved keeps its token for the client's life alone. The same store keeps Guard's sign-ins (below).
+
+  Inbounds are the Xray config's, keyed by their tag (`GET /api/inbounds` lists them by protocol): a user is made with a proxy of each protocol its inbounds speak, its
   settings left for the panel to mint, and the tags by protocol (which Marzban keeps as the inbounds of those protocols
   the user is left out of, so one added later reaches it) — a tag the panel lacks is a `MarzbanApiException` before
   anything is sent, and the panel's own refusal of an inbound gone or a protocol disabled carries the «Core Settings»
   hint (`MarzbanApiException::refused()`). A user is made with `auto_delete_in_days: -1`, so the panel's own clean-up
   of ended users (`USERS_AUTODELETE_DAYS`) never deletes it — the API sets that only as a user is made. A term from the
   first connection is its *on hold* (`on_hold_expire_duration`), a deadline its `expire` (0 for none); a user is made
-  active or on hold only, so one wanted off is made, then disabled — deleted again when that is refused. Every update
-  and switch reads the user first and sends its `next_plan` back (Marzban's update drops one it is not sent); an update
+  active or on hold only, so one wanted off is made, then disabled — deleted again when that is refused.
+
+  Every update and switch reads the user first and sends its `next_plan` back (Marzban's update drops one it is not sent); an update
   sends `data_limit_reset_strategy: no_reset` (the quota is once a term, whatever reset an adopted user had), and a
   switch back on that is no return to on hold sends the user's `data_limit` and `expire` too, which `update_user`
   judges at once (limited or expired) where a bare `active` would wait for the panel's next review. Marzban's API
   cannot clear an on-hold duration (it reads 0 as "no change"), so an update replacing a waiting term overwrites a
   duration left on the user with `-1`, which Marzban reads as none; a duration on a switched-off user without a
-  deadline is read as waiting, as the panel reads it. A delete reads the user first: one no admin owns (`admin` null —
+  deadline is read as waiting, as the panel reads it.
+
+  A delete reads the user first: one no admin owns (`admin` null —
   made by the `.env` sudo admin, or its admin removed) is switched off before it is deleted, since Marzban 0.8.2–0.8.4
   deletes such a user from its database and then fails with a 5xx (its issue #1634) before taking it off Xray; a 5xx
   after which the user is gone (a `NotFoundException` on reading it again) is the delete done. If the delete is
@@ -302,9 +446,10 @@ The eleven that exist:
   one the panel will not switch back on stays off, the refusal then a failure after the write
   (`ProviderException::afterWrite()`). A traffic reset puts a user's status back as it was — Marzban's own reset makes
   one on hold active with no end, and in 0.8.x a switched-off one active too (a misread status test, fixed in its
-  unreleased development line); a status it cannot put back is a failure after the write. No per-user IP limit; a username
-  of 3 to 32 `A-Za-z0-9_` (Marzban takes `- . @` after three of those, which the shop's names do without); rotation is `revoke_sub`. The link is `subscription_url`, made absolute on
-  the panel's address; a link claimed is shown to the panel's own `…/{token}/info` — the subscription path found off a
+  unreleased development line); a status it cannot put back is a failure after the write.
+
+  No per-user IP limit; a username of 3 to 32 `A-Za-z0-9_` (Marzban takes `- . @` after three of those, which the shop's
+  names do without); rotation is `revoke_sub`. The link is `subscription_url`, made absolute on the panel's address; a link claimed is shown to the panel's own `…/{token}/info` — the subscription path found off a
   user's link, the last three folders before its token tried when there are more —, three parts of the link at most,
   each of 15 characters or more; a config's credentials are matched against the users' proxies. Status from
   `/api/system` and `/api/core`, without disk or uptime. A sudo admin's panel is listed 500 users a page, 100 pages at
@@ -314,7 +459,11 @@ The eleven that exist:
 - **Rebecca** (`Drivers/Rebecca`, 1.0+, Marzban's descendant rewritten in Go): `RebeccaClient` (an admin's `rk_…` API key
   as the bearer — the one way Rebecca asks bots in: `PanelCredentials::fields()` with no `loginHint`; its `{"detail": …}`
   refusals become a `RebeccaApiException`, with hints for another admin's user, a permission the key's admin lacks and
-  a service gone or without hosts) and `RebeccaProvider`. A user belongs to exactly one **service**, so the services
+  a service gone or without hosts; one with a 5xx to a write is a refusal all the same — Rebecca rolls the change back —,
+  but a 5xx without `detail` is a gateway's, and the write maybe done)
+  and `RebeccaProvider`.
+
+  A user belongs to exactly one **service**, so the services
   are the inbounds (`GET /api/v2/services`, keyed by id; one without an active host or marked broken is disabled), and
   a sale naming several is refused before anything is sent (`RebeccaApiException::severalServices()`). A term from the
   first connection is its *on hold*; a user is made active or on hold only, so one wanted off is made, then disabled —
@@ -324,7 +473,9 @@ The eleven that exist:
   or, as `0`, to take off one the user had: a non-full-access admin needs a permission for unlimited validity, on hold
   or not (`term()`); `on_hold_expire_duration: 0` clears a waiting term, which Marzban's API cannot. A traffic reset
   is the panel's own (a limited user back to active, any other kept); rotation is `revoke_sub`; delete is the panel's
-  soft delete. The IP limit is held per user, but the user list leaves it (and a waiting term) out: `listClients()`
+  soft delete.
+
+  The IP limit is held per user, but the user list leaves it (and a waiting term) out: `listClients()`
   reads a user on hold, or switched off without a deadline, on its own, and says the rest's IP limit is unknown
   (`ClientInfo::$ipLimit` null — the import then reads each such client on its own). Only a `sudo` or `full_access`
   admin's panel is listed (`GET /api/admin`'s role), 500 users a page, 100 pages at most; a standard or reseller admin
@@ -336,38 +487,46 @@ The eleven that exist:
 - **Remnawave** (`Drivers/Remnawave`, 2.1+, 3.x included): `RemnawaveClient` (its NestJS API under `/api`, every answer
   inside `{"response": …}`; an API token made in the panel — an HS256 JWT, `eyJ…` — as the bearer, the one way in:
   Remnawave refuses an admin's own sign-in token for API calls, and its password sign-in wants a browser, so
-  `PanelCredentials::fields()` has no `loginHint`) and `RemnawaveProvider`. Remnawave drops, with no answer, a request
+  `PanelCredentials::fields()` has no `loginHint`) and `RemnawaveProvider`.
+
+  Remnawave drops, with no answer, a request
   that came through no HTTPS reverse proxy (no `X-Forwarded-For`, or an `X-Forwarded-Proto` other than https): to a
   plain `http://` address on the shop's host or its private network (`localhost`, a loopback, private or shared
   `100.64.0.0/10` IP, a host name of one word — a Docker service's —, or one under a private suffix such as `.lan`,
   `.local`, `.internal`) the client adds `X-Forwarded-For: 127.0.0.1` and `X-Forwarded-Proto: https`
   itself; across the internet, or to an https address, nothing — the token and customers' secrets must not travel
   unencrypted. A connection cut off with no answer, or a failed TLS handshake (cURL 35) on an https address naming a
-  port other than 443,
-  carries that rule as its hint (`ConnectionException::withHint()`); a proxy's 502 page says the panel is down or the
-  proxy sends no forwarded headers. For a panel behind an auth portal
-  (Caddy's, TinyAuth) the form's optional **gate key** (`gate_key`, a `Secret` bound like the token, kept encrypted in
+  port other than 443, carries that rule as its hint (`ConnectionException::withHint()`); a proxy's 502 page says the
+  panel is down or the proxy sends no forwarded headers.
+
+  For a panel behind an auth portal (Caddy's, TinyAuth) the form's optional **gate key** (`gate_key`, a `Secret` bound like the token, kept encrypted in
   `servers.password`, which a token-only connector has no other use for) goes as `X-Api-Key` on every call; a 401 or
   403 that is not Remnawave's — not JSON, or JSON with neither Nest's `statusCode` nor Remnawave's `errorCode`, as
   TinyAuth answers a caller that asks for JSON — is the portal's (`UnexpectedResponseException` with the gate-key
-  hint). Its refusals are typed:
-  401 a token refused, every 403 `AuthenticationException::insufficientScope()` (a scope missing, a token deleted, an
+  hint).
+
+  Its refusals are typed: 401 a token refused, every 403 `AuthenticationException::insufficientScope()` (a scope missing, a token deleted, an
   admin's sign-in token — Remnawave has one kind of admin, so a 403 is never another admin's user nor a taken name),
   404 with `A025`/`A063` the `NotFoundException`, Nest's "Cannot GET …" a route it lacks (a wrong address, a panel
-  before 2.1), the rest a `RemnawaveApiException` with its `errorCode`, marked `afterWrite()` for a 5xx to a write (its
+  before 2.1), the rest a `RemnawaveApiException` with its `errorCode`, `mayHaveBeenDone()` for a 5xx to a write (its
   create reads the new user back, and fails so when that read does). Every action reads the user by username first
   (`/api/users/by-username/{name}`, matched as written) and then addresses it by its `uuid` on 2.x or its numeric `id`
   on 3.x — in the action paths and the `PATCH /api/users` body. The inbounds are its **internal squads**
   (`GET /api/internal-squads`, keyed by uuid, tagged with their inbounds' tags, members as clients; one without an
-  inbound disabled), several per client, kept by an update. Remnawave keeps a deadline (`expireAt`, required) and no
+  inbound disabled), several per client, kept by an update.
+
+  Remnawave keeps a deadline (`expireAt`, required) and no
   term from the first connection: such a term starts at the sale (now + its seconds) and reads back as a deadline the
   shop mirrors; "never" is `2099-12-31T00:00:00.000Z`, and any `expireAt` from 2099 on reads as never. It refuses a
-  deadline not in the future: an update ending a term now cuts the user's own later deadline to now + 60 s, and sends
+  deadline not in the future. A create never has one: the shop sells terms that begin, and moves no service that ended
+  ([Servers](Servers.md)). An update ending a term now cuts the user's own later deadline to now + 60 s, and sends
   none when the user's already passed or ends sooner. An update whose answer never came is recognised on the panel by
   either shape (`ProvisioningService::tookTerm()`): a term from the first connection read back as a deadline that far
-  from a moment while the call was out, a deadline gone by as the soonest the panel takes, or left as it was. Create is one `POST /api/users`, `ACTIVE` or `DISABLED`
-  directly, `trafficLimitStrategy: NO_RESET`; an update is one `PATCH` with `NO_RESET` too, the squads left alone — kept off, an `EXPIRED` or `LIMITED` user is disabled by its action first (a `PATCH` of `DISABLED` switches
-  off only an `ACTIVE` one, and a higher limit would turn a `LIMITED` one on); kept on, a `DISABLED` one is sent
+  from a moment while the call was out, a deadline gone by as the soonest the panel takes, or left as it was.
+
+  Create is one `POST /api/users`, `ACTIVE` or `DISABLED` directly, `trafficLimitStrategy: NO_RESET`; an update is one
+  `PATCH` with `NO_RESET` too, the squads left alone — kept off, an `EXPIRED` or `LIMITED` user is disabled by its action
+  first (a `PATCH` of `DISABLED` switches off only an `ACTIVE` one, and a higher limit would turn a `LIMITED` one on); kept on, a `DISABLED` one is sent
   `ACTIVE`, an `EXPIRED` or `LIMITED` one only when the new term runs (traffic below the limit, a deadline 60 s away or
   more). `setClientEnabled()` is the enable and disable actions, "already so" (`A029`, `A030`) counting as done. The
   comment is the `description`, the Telegram id `telegramId` — sent as `null` for a customer without one, so a service
@@ -375,7 +534,9 @@ The eleven that exist:
   create and update (0 for none; `ipLimit` capability), read back as `ClientInfo::$ipLimit` — null, the panel's fallback,
   as unsaid; usage is `userTraffic.usedTrafficBytes` (on the user
   itself on 2.1–2.2), as download; rotation is `actions/revoke` (a new short id, uuid and passwords); a reset is the
-  panel's own (a `LIMITED` user back to active); delete is for good. The link is `subscriptionUrl`, or the server's own
+  panel's own (a `LIMITED` user back to active); delete is for good.
+
+  The link is `subscriptionUrl`, or the server's own
   prefix before the `shortUuid`. A link claimed asks up to four of its parts as a short id
   (`GET /api/users/by-short-uuid/{id}`, masked in the log and in whatever of an answer a failure quotes — a portal's
   redirect may repeat the path), else matches a config's credentials against the users
@@ -393,43 +554,56 @@ The eleven that exist:
   `testConnection()` reads `/me` and names whichever of `users:read`, `users:write` and `templates:read` its scopes
   lack (none at all is unrestricted within its role; a `:write` covers its `:read`), then holds `/panel/info`'s version
   to 0.1.0 — a token that may not read it is let through unchecked, and its `status()` is then unsupported (memory,
-  disk and uptime; a load average, so no CPU load; the core `Unknown`). Its failures are typed: 401 a token refused, a
-  403 that names a scope `insufficientScope()`, a 404 of `/users/{id}` the `NotFoundException` (of any other route, a
-  wrong address), a name taken a 409 whichever version said it (0.1's unique-constraint 400 among them), a 409 with
+  disk and uptime; a load average, so no CPU load; the core `Unknown`).
+
+  Its failures are typed: 401 a token refused, a
+  403 that names a scope `insufficientScope()`, a 404 of `/users/{id}` with the panel's `error` the `NotFoundException`
+  (of any other route, or a gateway's, a wrong address), a list whose `items` is null an empty one only beside a `total`
+  of 0, a name taken a 409 whichever version said it (0.1's unique-constraint 400 among them), a 409 with
   `inProgress` an `Idempotency-Key` whose first request still runs (maybe done, never a name taken), 402 the licence's
   or a reseller's cap of users with its hint, 429 the token's calls a minute (120 unless made with more) — `unavailable()`,
   as is a panel before the floor —, a 5xx to a write `mayHaveBeenDone()`, as is a 2xx to a write that is no JSON (an
   answer cut short: an `UnexpectedResponseException` `afterWrite()`); the token, a lookup's `q` and a rotation's
-  new credentials are masked in whatever a failure quotes. A client is a user by `name`, its routes taking the panel's
+  new credentials are masked in whatever a failure quotes.
+
+  A client is a user by `name`, its routes taking the panel's
   integer id: found by a search (`q`, read sorted by name until the exact name or a name it begins, three pages at
   most — every page, 50 at most, when the first page's `total` shows they end within them: a short name matches most
-  users' notes), kept while the client lives, read again before each write and held to the name. The inbounds are its **templates** (keyed by id, tagged with their
-  inbounds' tags; one without an inbound or endpoint disabled), named on create (`allTemplates: false`,
-  `templateIds`: left out, NX-Panel would put the user on all of them), several per user, kept by an update. Create is
-  one `POST /users` under a fresh `Idempotency-Key`; an update reads the user and sends one `PATCH` — never a `PUT`,
+  users' notes), kept while the client lives, read again before each write and held to the name. The inbounds are its
+  **templates** (keyed by id, tagged with their inbounds' tags; one without an inbound or endpoint disabled), named on create (`allTemplates: false`,
+  `templateIds`: left out, NX-Panel would put the user on all of them), several per user, kept by an update.
+
+  Create is one `POST /users` under a fresh `Idempotency-Key`; an update reads the user and sends one `PATCH` — never a `PUT`,
   which wipes what it leaves out — of the switch, `volume`, `ipLimit` (the `ipLimit` capability: source addresses at
   once, across nodes), the term, `desc` (the comment; `remark` would go before every config's name) and
-  `contact.telegram_id` beside the user's other contacts (dropped for a customer without one). The term is a deadline
+  `contact.telegram_id` beside the user's other contacts (dropped for a customer without one), and `autoReset: false`
+  when the user had an automatic reset (an adopted one's: the quota is once a term). The term is a deadline
   (`expiry`, unix seconds), a length from the first connection (`duration`, while `activatedAt` is 0), or neither; a
-  waiting term sent to a user that had started is re-armed with `activatedAt: 0`. "Enabled" is anything but a person's
+  waiting term sent to a user that had started is re-armed with `activatedAt: 0`.
+
+  "Enabled" is anything but a person's
   off: NX-Panel switches a user off itself (`enable` false with a `disabledReason` of its own — expiry, volume,
   resale…) and back on when a write puts it within its limits, so that off reads as on, and a user kept off that the
   panel had switched off itself is switched on first, so the off is `manual`; an update keeping a user on leaves the
   switch out for one the panel switched off itself that the new quota and term still leave outside its limits (a
-  reseller's allowance run out, `resale-…`, always does), so a change that is no switch never turns it on. Rotation sets a new `subId` and holds
-  the link the panel answers to it — one that does not carry it puts the old id back and throws
+  reseller's allowance run out, `resale-…`, always does), so a change that is no switch never turns it on.
+
+  Rotation sets a new `subId` and holds the link the panel answers to it — one that does not carry it puts the old id back and throws
   `UnsupportedOperationException` —, then new credentials (a UUID, a password, Shadowsocks 2022 keys of 16 and 32
   bytes, and a WireGuard private key, from which the panel derives the peer's public key) over the rest of the user's
   `config`, its flow and method kept — refused (no `mayHaveBeenDone()`, the user still there), the old id is put back
-  too, so the refusal changed nothing. A traffic reset is the bulk
-  reset on that user alone (the current cycle; `matched` 0 is a user gone); delete is for good. The link is `subUrl` —
+  too, so the refusal changed nothing. Either write whose answer was lost is looked for on the user, once: there, the
+  rotation goes on; not there, it is a refusal like any other; and where nobody can say, or the old id is not taken back,
+  the new link may stand over the old configs, which `inPart()` tells the shop.
+
+  A traffic reset is the bulk reset on that user alone (the current cycle; `matched` 0 is a user gone); delete is for good. The link is `subUrl` —
   one written as a path made absolute on the address's scheme, host and port, never its secret path — or the server's
   prefix before the `subId`. A link claimed searches up to four of its parts (`q`, which matches subscription ids),
   each answer held to the user's own `subId` or `subToken` (`ClientLink::hasToken()`); a config's credentials alone are
   matched against the UUID, password and Shadowsocks keys of the first three pages of users (3,000) — a web link of any
   site has parts shaped like a token, and a listing of the whole panel for each would spend the token's calls (a value
   that is the user's own name matches nothing). A 429 within `findClientByLink()` is rethrown as a plain
-  `ProviderException`, not `unavailable()`: customers' claims put no server in backoff. The listing is 1,000 a page by offset, 50 pages at most (beyond,
+  `ProviderException`, `quiet()`. The listing is 1,000 a page by offset, 50 pages at most (beyond,
   `UnsupportedOperationException`); presence is `onlineAt` within 90 seconds. A name is 3 to 64 `A-Za-z0-9_.@-`, a
   shorter one padded with zeros. Its contract test holds every request and answer to
   `tests/Fixtures/nxpanel-openapi.json`.
@@ -439,7 +613,9 @@ The eleven that exist:
   no `loginHint`; every call says `User-Agent: Amo-Connector/<version>`, since Hiddify refuses with a 400 «invalid» an
   agent its bot list knows, the shop's own «AmoBot/…» among them) and `HiddifyProvider`, with `HiddifyTerm` and
   `HiddifyKeys`. The address keeps the admin path (any other reaches Hiddify's decoy site behind its HAProxy: a page,
-  not JSON) and stops before the admin's UUID. Its failures: a 401 (14.x) or a 403 «Unathorized» (sic, before 14) a key
+  not JSON) and stops before the admin's UUID.
+
+  Its failures: a 401 (14.x) or a 403 «Unathorized» (sic, before 14) a key
   refused; any other 403 another admin's user (`hidesAnothersClient()`); only Hiddify's «User not found» a
   `NotFoundException`; a route it lacks (11.x answers one with a 500 quoting Werkzeug's 404) a wrong address; a 400
   «invalid request» (a path not the admin's) or «invalid» (the User-Agent) `unavailable()`, as are a 14.x child node's
@@ -447,9 +623,10 @@ The eleven that exist:
   «The user exists», or the database's duplicate key, a clash that made nothing; an admin's limit reached with its
   hint; a 5xx to any other write `mayHaveBeenDone()`, its words kept only when they are a short sentence of Hiddify's
   own (no statement, values or trace). No answer's body enters a failure — a listing carries every user's private keys
-  —, and a UUID in a path or a message is masked: it is the customer's credential. There are no inbounds
-  (`listInbounds()` is empty, so a server is sold whole) and no IP limit. A client is made under a fresh random UUID
-  every time (`HiddifyKeys::uuid4()`), so a name freed and made again never brings back an earlier client's link (13 and
+  —, and a UUID in a path or a message is masked: it is the customer's credential.
+
+  There are no inbounds (`listInbounds()` is empty, so a server is sold whole) and no IP limit. A client is made under a fresh random UUID
+  every time, so a name freed and made again never brings back an earlier client's link (13 and
   later drop a deleted user kept aside when its UUID is sent again) and no link is worked out from a name; and only
   while no user of the key's admin has its name — Hiddify takes any number by one name —: one that has it is refused
   before anything is sent, with the 409 the shop reads as a name taken (`HiddifyApiException::nameTaken()`). The UUID
@@ -459,22 +636,27 @@ The eleven that exist:
   one GET each. The client by a name is the user at the
   UUID kept for it while it has that name, else the one by that name in the key's admin's list — of several, the oldest
   by id (made before any other by that name: the shop's own), never one whose UUID is not a UUID's shape (it goes into
-  the path of every call by that name). The quota is GiB
-  as a float, Hiddify's cap of 1,000,000 GiB standing for none, `mode: no_reset`; usage is one total, as download. The
-  term is whole days on the panel's calendar (`HiddifyTerm`): `package_days` from `start_date` (null until the first
+  the path of every call by that name).
+
+  The quota is GiB as a float, Hiddify's cap of 1,000,000 GiB standing for none, `mode: no_reset`; usage is one total, as
+  download. The term is whole days on the panel's calendar (`HiddifyTerm`): `package_days` from `start_date` (null until the first
   traffic), the user active through `start_date + package_days`, "today" the date in the server's
   `meta.panel_timezone` («ساعت سرور پنل»: `Asia/Tehran` by default, `UTC`, `Europe/Moscow` or `Asia/Shanghai`); a
   deadline is rounded up to the end of its day and reads back as the midnight after it — written again, the same day,
   so a renewal on it stays exact —, a term from the first connection is whole days rounded up, counted from the end
   of the day of the first traffic (the `start_date` Hiddify sets then: a term of a day or less runs 24 to 48 hours),
-  "never" 10,000 days from today, and both fields always go together (before 13, `start_date` applies only with `package_days`). A last
-  traffic over a minute ahead of now is a zone set otherwise: unknown. Rotation is a fresh random UUID with fresh
+  "never" 10,000 days from today, and both fields always go together (before 13, `start_date` applies only with
+  `package_days`). A last traffic over a minute ahead of now is a zone set otherwise: unknown.
+
+  Rotation is a fresh random UUID with fresh
   WireGuard keys (`wg_pk`, `wg_pub`, `wg_psk`) and SSH keys (`ed25519_private_key` in OpenSSH's container,
   `ed25519_public_key`), minted as Hiddify mints them (`HiddifyKeys`, with PHP's sodium extension): Hiddify makes those
   only as a user is first stored, so without them the old WireGuard and SSH configs would keep working; without
   sodium, `linkRotation` is off. The comment and the Telegram id go each when there is one (Hiddify keeps what is
   absent, and cannot empty it). A traffic reset is `current_usage_GB: 0`; delete is Hiddify's own (13 and later keep the
-  user aside, its UUID taken). The link is `<domain>/<user path>/<UUID>/`: the server's prefix before the UUID, else
+  user aside, its UUID taken).
+
+  The link is `<domain>/<user path>/<UUID>/`: the server's prefix before the UUID, else
   the address's origin with the user path the panel tells — 14.x on its users page to any admin (its first link
   domain's path), earlier ones a super admin in all-configs (`proxy_path_client`) —, answers that carry every user, so
   the path is kept a day across requests (`HiddifyPaths`: a file under `storage/cache/panel-tokens`, named by a keyed
@@ -483,8 +665,9 @@ The eleven that exist:
   it: the path told before is served till then if it was told within a week past its day, else the failure is thrown as
   it came and the sales find no link at once; a panel that tells neither has
   `servesSubscriptions()` false until the server's prefix is set, and a new link (rotation) is refused before anything
-  changes while no link is known. A link claimed is the UUIDs its parts
-  carry — a subscription path, a config's id or password, a Shadowsocks 2022 key (base64 of the 16 bytes or of the 32
+  changes while no link is known.
+
+  A link claimed is the UUIDs its parts carry — a subscription path, a config's id or password, a Shadowsocks 2022 key (base64 of the 16 bytes or of the 32
   hex digits) —, four at most, each read as a user; another admin's is passed by, and one found counts only when it is
   the user its name finds (`named()`), since every later call by that name would reach that one. The listing is one GET of the
   admin's branch (Hiddify does not page); presence is `last_online` within two minutes; status is `/server_status/`
@@ -495,20 +678,25 @@ The eleven that exist:
   `/apiv2/<action>` with an API token in the `Token` header, or the same actions at `/api/<action>` on the session an
   admin's username and password open — `POST /api/login`, cookie `s-ui`, signed in again once when it expired —; every
   request marked XHR, with no Origin or Referer, as S-UI's same-origin guard wants; reads are GETs with a query, writes
-  POSTs of a `save` form) and `SuiProvider`, with `SuiConfig` and `SuiName`. Every answer is the envelope
-  `{success, msg, obj}` with HTTP 200, a refused token's too («invalid token»): a name in use is a `SuiApiException`
-  with 409 (a name taken), «record not found» the `NotFoundException`, an empty 403 the panel's domain setting, an
+  POSTs of a `save` form) and `SuiProvider`, with `SuiConfig` and `SuiName`.
+
+  Every answer is the envelope `{success, msg, obj}` with HTTP 200, a refused token's too («invalid token»): a name in use is a `SuiApiException`
+  with 409 (a name taken), a save's «record not found» the `NotFoundException` once the panel shows no client by that id, an empty 403 the panel's domain setting, an
   empty 404 a path outside its base path; no answer's rows reach a message or the log. `testConnection()` holds
   `status?r=sys`'s `appVersion` to 1.6.8 (before it, a client saved on several inbounds failed) and refuses a panel that
-  does not say it. The inbounds are S-UI's by id, tagged with their tag: those it lists `users` on (an empty list too), so not a
-  tun, direct or cloudflared one, a shadowtls before version 3 nor a managed Shadowsocks; a create asks them first, and
+  does not say it.
+
+  The inbounds are S-UI's by id, tagged with their tag: those it lists `users` on (an empty list too), so not a tun, direct or cloudflared one, a shadowtls before version 3 nor a managed Shadowsocks; a create asks them first, and
   one not among them is `SuiApiException::missingInbound()` before anything is sent (S-UI would save the client on it
-  all the same, with an empty subscription). **A client's S-UI name is the shop's name with a secret tail** (`SuiName`: a `~` and
-  12 lower-case letters and digits, some 62 bits — no name of the shop's has a `~`, so the tail is never mistaken): S-UI's name is also its subscription id and its sing-box user, so the
-  tail keeps links unguessable and a new tail is a new link; every answer reports the shop's name, the tail dropped.
+  all the same, with an empty subscription).
+
+  **A client's S-UI name is the shop's name with a secret tail** (`SuiName`: a `~` and 12 lower-case letters and digits,
+  some 62 bits — no name of the shop's has a `~`, so the tail is never mistaken): S-UI's name is also its subscription id
+  and its sing-box user, so the tail keeps links unguessable and a new tail is a new link; every answer reports the shop's name, the tail dropped.
   Calls take S-UI's numeric id, found in the client list — the tailed one, else the shop's name as it is (an older or
-  claimed client), then the newest — and kept while the client lives, held to the name at every read. S-UI makes no
-  credentials: a new client is sent all 15 sets (`SuiConfig`, as its own page makes them). A save writes the whole row
+  claimed client), then the newest — and kept while the client lives, held to the name at every read.
+
+  S-UI makes no credentials: a new client is sent all 15 sets (`SuiConfig`, as its own page makes them). A save writes the whole row
   — a column left out is zeroed —, so every change reads the full row and sends it back with only what it changes,
   never both counters 0 but for a reset; S-UI answers a save its database failed to commit as done, so the client is
   read back after every write and held to what was sent (`SuiApiException::notKept()`). `apiv2/resetTraffic` is never
@@ -526,25 +714,31 @@ The eleven that exist:
   name among the link's parts (when the subscription folder is 8 characters or more, the folder must be there too) — an
   untailed name, a client made by hand, is no secret, so such a client is found by a config alone —, else matches a
   config's credentials against the first 2,000 clients'; the client found counts only when it is the one its shop's name
-  stands for, since every later call by that name would reach that one (else the link claims nothing). Presence is S-UI's `onlines`; status is CPU, memory,
-  disk, uptime since boot and sing-box's state and version. A name is 1 to 51 `A-Za-z0-9._-` (with its tail, S-UI's
+  stands for, since every later call by that name would reach that one (else the link claims nothing).
+
+  Presence is S-UI's `onlines`; status is CPU, memory, disk, uptime since boot and sing-box's state and version. A name is 1 to 51 `A-Za-z0-9._-` (with its tail, S-UI's
   64). Its contract test holds every request to what S-UI 1.6.9's source takes.
 - **Guard** (`Drivers/Guard`, ErfJab's Go rewrite of GuardCore — the new Guard alone): its client (the Management API
   under `/api`; an admin's API key as `X-API-Key`, or the admin's username and password at `POST /api/admins/token`)
   and `GuardProvider`. A sign-in by password gives the admin's API key — or, when its answer carries none, a token sent
-  as the bearer —, which `GuardClient` keeps for its life and, for a saved server, in Marzban's token store
-  (`MarzbanTokens`, `panel.tokens`; Guard's own panel kind among what it was issued for): a key for a day, a JWT until
-  shortly before its end; one the panel refuses is dropped and the sign-in made once again. The older GuardCore's routes (`/api/subscriptions/{username}`, `service_ids`) are not this API,
-  and Guard answers a path it does not have with its dashboard's page and a 200: an answer that is not JSON is no data.
+  as the bearer —, which `PanelSignIn` keeps for the client's life and, for a saved server, in the store Marzban's tokens
+  are in (`PanelTokens`, `panel.tokens`; Guard's own panel kind among what it was issued for): a key for a day, a JWT until
+  shortly before its end; one the panel refuses is dropped and the sign-in made once again.
+
+  The older GuardCore's routes (`/api/subscriptions/{username}`, `service_ids`) are not this API, and Guard answers a path it does not have with its dashboard's page and a 200: an answer that is not JSON is no data.
   Its admins are an `owner` or a `seller`, and either works: a seller sees its own subscriptions and the services
-  assigned to it. The inbounds are its **services** (`GET /api/services`, keyed by id), several per client (a
+  assigned to it.
+
+  The inbounds are its **services** (`GET /api/services`, keyed by id), several per client (a
   subscription's `services`). A client is a subscription by `username`, read through
   `GET /api/subscriptions?usernames=…` and held to the exact name — two rows by the name, or a filter that matched
   more than a page without it, fail that call as a `GuardApiException`, which marks no server down —; the list is read
   oldest first (`sort_by=created_at`), to the total it reports, a page with no rows ending it; it is made by
   `POST /api/subscriptions` — a refusal naming the username as taken, in Guard's words or on its field, is the 409 the
   shop takes for a name taken, so it tries its next name —, changed by
-  one `PUT /api/subscriptions` of its `usernames` and only the fields it changes, reset and revoked by Guard's own
+  one `PUT /api/subscriptions` of its `usernames` and only the fields it changes — each held to the quota and the term it
+  sent: a new one the panel made with others (a seller's cap) is deleted again and the sale fails with a hint at the
+  cap —, reset and revoked by Guard's own
   bulk actions, and deleted by `DELETE /api/subscriptions`. A term from the first connection is Guard's on
   hold (a negative `limit_expire`, its seconds counted from the first use). Rotation is `revoke`: a new access key, so
   a new link. No IP limit, and no status (Guard has no route for the host's figures). Usage is `total_usage` less
@@ -553,88 +747,69 @@ The eleven that exist:
   `ClientNaming::asTyped()` before it is judged). A link claim matches a link's access key or a config's server key
   against every subscription: an access key's match wins over a server key's, and two at the same strength claim
   nothing.
-- **«پنل سفارشی»** (`Drivers/Custom`, key `custom`, registered last): no panel of its own — the panel's HTTP API as the
-  owner describes it in a recipe ([Custom panel](Custom-Panel.md)). `CustomDriver` is `ShapedPerServer` and
-  `Contracts\KeepsBesideItsForm`. Its form is `PanelConnection::address()` refusing no page, an optional `api_token`,
-  `username` and `password` (bound to the connection; which the recipe needs is `RecipeField::conflict()`'s: the token
-  for `auth.mode` token, the username and password for login and basic), the recipe — `RecipeField`, of
-  `FieldType::Recipe` (`panel_recipe`), kept under `meta.recipe`, a save without it (the bot's) keeping the one kept —,
-  then `PanelConnection::options()`; its requests are `ServerCustomRequest` and `ServerCustomTestRequest`, with `recipe`
-  and `recipe_pass`. `Recipe\Recipe::parse()` reads a recipe (`version: 1`, the API's `CustomPanelRecipe`) strictly into
-  typed parts — `Auth` and `Attach`, a `ClientNameRule`, `Values` and the `SecretRule` of `{{secret}}`, each `Request`
-  (its templates held to `Templates::allowed()`, a body of none, JSON, form or multipart rows), `UserMap` and `Value`
-  (with the second id, `ended` and `user.total`, a `Flag` and a `CredentialsMap`), `ListMap`, `ConfigsAnswer`,
-  `PackagesMap`, `BalanceMap`, `Errors` and `AnswerMatch` (`no_credit` among them), `Expect` —, refusing every problem
-  at once in the owner's words (`RecipeRefused`). A recipe with a `packages` part is a package panel's
-  (`sellsPackages()`): its requests are held to that kind (`PACKAGE_REQUIRED`, `PACKAGES_ONLY`, `TERMS_ONLY`), its
-  create and update to no terms placeholder, its create and renewal to `{{package}}`. `canonical()` is the one form it
-  is kept, compared and fingerprinted in — every part added since 0.12.0 left out while unused, so a recipe saved before
-  keeps its form and its pass (`tests/Unit/Providers/Custom/RecipeCompatTest`). `capabilitiesOf()` is the recipe's
-  (rotation with a `rotate` request, an IP limit with `user.ip_limit` read and `{{ip_limit}}` in create and update and
-  their on-hold forms (`CustomDriver::limitsDevices()`), configs with `user.configs` or a `configs` request, its name
-  rule, `noLinks` without `user.link`, `wholeDays` and `wholeDayTerms` for a recipe of whole days, `inbounds` and
-  `packages` for a package panel's, `addDays` with its `add_days` request, `credentials` with `user.credentials` or a
-  `secret` rule), while `capabilities()` — the card — claims `packages`, `add_days` and `credentials` at most and no
-  inbounds: ask a custom server's own. `problemOf()` names a recipe it cannot take, or a server without a pass.
-  `CustomClient` writes a request with a request's values (`Templates`, `Vars`: a JSON body's lone placeholder typed, a
-  path's values URL-encoded, "no limit" as `values` says, `{{page}}`/`{{offset}}`/`{{page_size}}` a page's) and sends it
-  through `PanelHttp` to the address alone, signed in as `auth` says — the form's username and password as HTTP Basic on
-  every request (a blank one a failure before any write; a test run shows `Basic ••••`), or a login's token or cookies
-  kept for a saved server in `MarzbanTokens`, a 401 or 403 to a kept one — or a redirect, to a kept session of cookies —
-  signing in again once; rows of a multipart body go between a boundary of its own, over any `Content-Type` the recipe
-  gives; every `{{secret}}` a request sent is masked as the form's secrets are for the client's life. A request a value
-  would break (a `{{id}}` or `{{second_id}}` get read none for, a value emptying a path) is never sent, its refusal
-  naming the request and the part. A web page where an answer should be (`AnswerMatch::isPage()`: a body that starts
-  with `<`) matches no `errors` match: a non-2xx one is an unexpected answer, never a user gone. `CustomProvider` is the
-  contract — and `PackagePanel` — over it: a user is read with get before every change (`readBefore()`), and back after
-  create, update, rotate, renewal and days added (`afterWrite()`), whose own answers it does not read; a switch without
-  enable and disable requests is the update, and a create or update that leaves the user switched otherwise than asked
-  is followed by the switch; a list or a catalogue holding a paging placeholder is asked page after page (`pages()`, to
-  `PAGES_MOST`, 100: past them a list reads client by client and a catalogue fails whole); `listClients()` needs a list
-  request (a `list.total` above the items is the client-by-client sync), and a get that lists users says by `user.total`
-  that a list cut short holds no word of the user (a plain `ProviderException`, no server down). A package panel's
-  `listInbounds()` is its catalogue (`packages()`, read by `Reader::package()`), `createClient()` takes one key as
-  `{{package}}`, `updateClient()` sends «ویرایش مشخصات» when the recipe has it and else reads (and switches),
-  `renewClient()` and `addDays()` send their request once; create and renewal go through `bought()`, where a refusal
-  `errors.no_credit` matches is `CustomApiException::noCreditFor()` (`NO_CREDIT`, nothing bought, never
-  `mayHaveBeenDone()`), days added never read so, and a 5xx to any write (`CustomApiException::WRITES`, renewal and days
-  added among them) may have been done. A secret the recipe makes is new for every create or rotation that sends it, and
-  answered in that client's `credentials` (`withSecret()`), the panel's own password standing over it. `balance()` reads
-  the «اعتبار پنل» request (`Reader::balance()`): `Services\PanelBalances` keeps it from
-  `Subscriptions\Tasks\SyncSubscriptionsTask`, every custom server after its sync, under `meta.panel_balance`
-  (`{available, blocked, read_at}`; a failed read keeps the last; `ProviderRegistry`'s fingerprint leaves it out, so a
-  read signs nothing in again), the admin API's server `panel_balance`, and a blocked one does not sell
-  (`ServerReadiness::BLOCKED`). `status()` and what the recipe lacks are `UnsupportedOperationException`, and
-  `findClientByLink()` answers null: a link finds no client on it. `Reader` reads a user by the `UserMap`'s paths and
-  units — a number too large for its column read as no limit or never, a user `ended` matches ended now, the username
-  and password where `user.credentials` says (a username without a path the shop's name) —; `UnreadyProvider` stands for
-  a server whose recipe is none it takes. **The test run** — `Trial\CustomTrial`, `POST /servers/custom/trial`
-  (`Admin\Api\CustomPanelsController`, the owner's, one every 10 seconds an admin, `LongRunning` so the test user is
-  deleted even when the caller hangs up) — steps a draft through the provider's public one-request methods,
-  `CustomClient::record()` handing each request and answer to `Trial\Steps` as an `Exchange` (secrets masked, an answer
-  cut to 16 KB, a JSON one kept JSON, a user's password masked in what a step read; the API's `CustomPanelStep`). A
-  package panel's draft needs `package` and `confirm_cost: true` (`CustomTrial::COST`, refused before the rate limiter
-  counts a run), reads the catalogue first, makes the test user on that package, adds a day where it can and renews it
-  once — one create and one renewal bought, never more — and skips `reset`. Every step passed, `CustomPass::token()`
-  signs with `APP_KEY` (`Encrypter::mac()`) the fingerprint of the recipe's canonical form, the address and the
-  delivery; a save sends it as `recipe_pass`, and `besideForm()` — which `ServerService` asks a `KeepsBesideItsForm`
-  driver as it saves — keeps the fingerprint under `meta.recipe_pass`. `Trial\CustomTry`, `POST /servers/custom/try` (30
-  a minute), sends one read-only request of a draft — login, get, list, configs, test, packages, balance; a list or a
-  catalogue that pages asked its first page — for the editor to map fields from. **The editor** is
-  `resources/panel/src/components/servers/custom-recipe/` (`CustomRecipeEditor`, a section a tab), drawn by
-  `DriverFields` for a `panel_recipe` field, lazily; `ServerForm` gives it the trial and the tries (`RecipeHost`) and
-  sends a pass with the save while the recipe, address and delivery are as the run had them — a package panel's run with
-  the package picked and the cost agreed. Its logic is `resources/panel/src/lib/custom-panel/`, with vitest tests: the
-  recipe's shape and defaults, and the switch between a terms panel's and a package panel's (`recipe.ts`,
-  `withPackages()`, `withoutPackages()`), the live hints mirroring the server's check (`check.ts`), the placeholders
-  each request may hold (`placeholders.ts`, as `Templates::allowed()`), paths, the tree's choices and the preview
-  (`paths.ts`, `fields.ts`, `preview.ts`), the file (`file.ts`) and what a pass stands for (`trial.ts`). The bot draws
-  no `panel_recipe` field (`Telegram\Admin\Sections\Owner\Forms\DescribedForm`): a custom server is added in the web
-  panel, and its other fields edit in the bot. Its tests are `tests/Unit/Providers/Custom/` and
-  `tests/Feature/CustomPanelConnectorTest`; `tests/Fixtures/custom-panel-marzban.json` is a recipe that passes a run,
-  and `tests/Fixtures/custom-panel-connectix.json` a package panel's that passes one against
-  `tests/Support/FakeConnectix` — Connectix's Seller External API 1.2.0 as its description says it, the transport of the
-  container's outgoing client —, through a sale, a renewal queued, days added, a switch, the sync and a delete.
+
+### The custom panel
+
+«پنل سفارشی» — `Drivers/Custom`, key `custom`, registered last: no panel of its own, but the panel's HTTP API as the owner describes it in
+a **recipe**. [Custom panel](Custom-Panel.md) is the owner's page — what a recipe holds, the test run, selling without
+one —; the classes' docblocks say the rest. What a contributor needs to know of it:
+
+- **The recipe** (`Recipe\Recipe`, the API's `CustomPanelRecipe`) is kept under the server's `meta.recipe`.
+  `Recipe::parse()` reads it strictly into typed parts and refuses every problem at once in the owner's words
+  (`RecipeRefused`). `canonical()` is the one form it is kept, compared and fingerprinted in: a part it does not use is
+  left out, so **a part you add must be left out while unused**, or every kept recipe loses its pass
+  (`RecipeCompatTest`). One with a `packages` part is a package panel's.
+- **Its abilities are its recipe's** (`CustomDriver::capabilitiesOf()`), while `capabilities()` — the picker's card —
+  claims little: ask a custom server's own. A save that would lose the switch while the server has services paid as they
+  are used is refused (`SWITCH_KEPT`).
+- **The client** (`CustomClient`) writes a request with its values (`Templates`, `Vars`) and sends it to the server's
+  address alone. A request a value would break — an id `get` read none for, a path left empty — is never sent. A write
+  answered with a redirect is never sent again, whatever the sign-in, and is `afterWrite()`, as is one whose 2xx the
+  `ok` test cannot be held to. A web page
+  where an answer should be matches none of the recipe's `errors`: it is an unexpected answer, never "user not found".
+- **The contract over it** (`CustomProvider`): every write reads the user first with `get` (`readBefore()`), and create,
+  update, rotation, renewal and days added are read back (`afterWrite()`), their own answers not trusted. What the recipe
+  lacks is an `UnsupportedOperationException`. A link finds no client on it.
+- **It sells only once tried** (`problemOf()`): with a pass or a waiver of exactly what it holds. A full test run
+  (`Trial\CustomTrial`) gives a pass, `CustomPass`: the fingerprint of the recipe, the address and the delivery, signed
+  with `APP_KEY`. The save that sends it as `recipe_pass` keeps the fingerprint beside the form (`KeepsBesideItsForm`,
+  `meta.recipe_pass`). The owner may choose to sell without one (`sell_untried`, `CustomWaiver`), once the read-only
+  checks pass; a save of another recipe, address or delivery drops either.
+- **A test run cleans up after itself**: it goes on even when its caller hangs up (`LongRunning`), so its test user is
+  deleted. On a package panel it buys a package and renews it once, so it wants `confirm_cost`.
+- **The connection test** asks for a name no user has, and passes on the recipe's own "not found"; what it says of
+  anything else is an answer's shape, never a value. Its requests end within `ServerService::PROBE_SECONDS` (45) together.
+- **The panel's credit** (`balance()`, `Services\PanelBalances`) is read after each sync and kept under
+  `meta.panel_balance`; `ProviderRegistry` leaves it out of what tells a changed connection.
+- **The editor** is `components/servers/custom-recipe/` over `lib/custom-panel/`, whose hints and placeholders mirror the
+  server's checks (`Templates::allowed()`): change both together. The bot draws no recipe: a custom server is added in
+  the web panel.
+- **Its tests**: `tests/Unit/Providers/Custom/`, `tests/Feature/CustomPanelConnectorTest`, and two recipes that pass a run
+  against a fake panel, `tests/Fixtures/custom-panel-marzban.json` and `custom-panel-package.json`
+  ([Testing](Testing.md#fakes)).
+
+**Building a recipe from the panel's API description** («ساخت خودکار», `Drivers/Custom/Detect/`) goes through five parts,
+which `CustomDetect` puts together behind `POST /servers/custom/detect`:
+
+1. `DescriptionFinder` looks for a description at the usual places of the panel's address, without any credential,
+   following a redirect only within the same host; or the owner uploads the file.
+2. `ApiDescription` reads it — OpenAPI 3.0, 3.1 or Swagger 2.0, JSON or YAML — into one OpenAPI 3.0 shape. **The text is
+   untrusted**: its size, collections and nesting are capped before a parser sees them (`DescriptionText`) and its nodes,
+   operations and memory while it is read (`DescriptionDocument`). YAML is read without objects, tags or merge keys, which
+   the parser would copy at every use.
+3. `RecipeBuilder` makes the recipe (`Roles`, `Access`, `Requests`, `Answers`, `Units`), with a `Finding` for each part:
+   `found`, `guessed`, `confirm` (the owner must) or `missing`. **Its rules key on words, shapes, formats and HTTP alone,
+   never on a panel's own names.** An operation is a read only when its own words say so (`Lexicon::notRead()`), and a
+   sign-in only when its path or id names one (`Lexicon::signsIn()`): a credential never goes to a guess. A required value
+   it has nothing for is written `{{fill_in}}`, which `Recipe::parse()` refuses until the owner replaces it.
+4. `ServerAddress` suggests «آدرس پنل», always on the origin given; `KnownPanels` names a connector the shop has for that
+   panel, for the owner to use instead.
+5. `LiveChecks` tries the recipe on the panel, **reads alone**: a GET whose operation is named as a read and shares its
+   path with no write, within 30 seconds — and nothing while the built sign-in is not sure.
+
+Its route takes a body of 3 MiB where others take 1 (`JsonBodyMiddleware::MOST_ARGUMENT`), decoded only once the request is
+signed in (`LargeJsonBodyMiddleware`). Its tests are `tests/Unit/Providers/Custom/Detect/`,
+`tests/Feature/CustomPanelDetectTest` and `CustomPanelDetectAcceptanceTest`.
 
 ## A payment gateway
 
@@ -655,6 +830,13 @@ driver, the label the checkout's button shows, and the driver's settings in the 
      method set to its gateway's test service, where no money moves, says `GatewayDriver::TEST_MODE`
      («حالت آزمایشی: پولی جابه‌جا نمی‌شود») — a payment opened so is closed unasked by the shop once its method is
      live ([below](#an-online-gateway));
+   - `currency(settings)` — the currency its gateway is asked in (`Rates\Enums\Currency`): Toman for nearly every one —
+     `use Drivers\InToman;` says so —; a driver in another currency (NOWPayments' US dollars) has each order asked its
+     exact price there or its Toman converted (`PaymentMethods::asks()`), offered only while that currency's rate is
+     usable — or while the method has a rate of its own: such a driver also implements `Contracts\OwnRate`,
+     `ownRate(settings)` its Toman per unit or null for the shop's (NOWPayments' `usd_rate`, 0 for none). Neither reads
+     a secret. Its gateway receives what to ask in `OnlineRequest`'s `currency`, `currencyAmount` and `currencyRate`, the
+     payment's own columns, never worked out again ([Internals: commerce](Internals-Commerce.md#prices-in-another-currency));
    - `gateway(settings)` — the gateway of one method row, implementing `GatewayInterface`: `initiate($payment)` says what
      the customer does next to pay that payment (`PaymentInitiation::instant()`, or `transfer()` with the card it was
      shown), and `settle()` is its part of a payment's settlement, inside the settlement's transaction — database work
@@ -686,7 +868,19 @@ mini app in Telegram (`Drivers\AtlasPay`), AbanGateway's (`Drivers\Aban`), Aqaye
 (`Drivers\AqayePardakht`), Variza's (`Drivers\Variza`), Bluepal's (`Drivers\Bluepal`), Rialit's (`Drivers\Rialit`),
 Rikhtam's crypto invoice (`Drivers\Rikhtam`), NOWPayments' (`Drivers\NowPayments`), Zibal's (`Drivers\Zibal`),
 NextPay's (`Drivers\NextPay`), BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Drivers\Vandar`), PayPing's
-(`Drivers\PayPing`), the fifteen in the box — and the gateway says what came of it. Its gateway implements `Contracts\OnlineGateway` (the kind `online`):
+(`Drivers\PayPing`), the fifteen in the box — and the gateway says what came of it. Its gateway implements
+`Contracts\OnlineGateway` (the kind `online`), and beside it what its own way calls for:
+
+| The gateway | Its class implements too |
+|---|---|
+| signs its webhook (Variza, NOWPayments) | `SignedWebhook` ([below](#a-gateways-webhook)) |
+| sends a webhook nothing signs, naming a payment (Rialit) | `NamingWebhook`; `RegistersWebhook` when the shop sets its address through the gateway's API |
+| can be asked only with what the customer's return names (BitPay.ir), or is helped by it (PayPing) | `NamingReturn` ([below](#what-the-customers-return-names)); `NamingByHand` when support may give that id |
+| may be asked only with the credential the payment was opened under (Zarinpal, Zibal, BitPay.ir) | `CredentialBound` ([below](#a-method-changed-since-its-payment-was-opened)) |
+| has a page that opens once (Vandar) | `SingleUsePage` ([below](#the-customers-return-and-the-page)) |
+| takes only a payer with a Telegram account (Rialit) | `TelegramPayer` |
+
+The two methods every online gateway writes, and the two it does not:
 
 - `open($payment, $request)` opens the payment on the gateway — the payment's id there (`$request->orderId`, the same
   every time for one payment, never another installation's), the amount in whole Toman, the address it calls back, a
@@ -708,7 +902,9 @@ NextPay's (`Drivers\NextPay`), BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Driv
   nothing was paid: a page so closed fails with its own note (`PaymentService::NOTE_UNASKED`), and every check says
   `asked` false (`OnlinePayments::checkAsked()`) — `OnlinePayments::closedUnasked()`, that note with nothing a return
   named kept since, is what the bot and the Store API's `unasked` read; an ask that later gets an answer notes it closed
-  as asked (`PaymentService::askedAfterAll()`, failed or cancelled since). A gateway that hands back money not verified
+  as asked (`PaymentService::askedAfterAll()`, failed or cancelled since). A payment the shop gives up on while `check()`
+  threw is closed with a note that says so (`NOTE_UNANSWERED`, `OnlinePayments::close()`) and reported
+  (`ShopReports::unansweredPayment()`), so a state the driver does not know is thrown, naming it, never `waiting()`. A gateway that hands back money not verified
   within minutes keeps `ask_until` (`Tasks\OnlinePaymentsTask::ASK_UNTIL`, a Unix time) among the invoice's details: the
   task asks the payment at the open page's pace until then (NextPay and PayPing: the page's end and 12 minutes; Vandar:
   42 minutes from the send — its page's 20, its verify's 20 and 2 to spare), each run taking those first and keeping
@@ -720,54 +916,92 @@ NextPay's (`Drivers\NextPay`), BitPay.ir's (`Drivers\BitPayIr`), Vandar's (`Driv
   `page()`) and, if the gateway gave one to show in the bot, a card —; `settle()` answers yes with the payment's
   reference (the gateway said paid before it runs).
 
+#### Asking the gateway
+
 `open()` and `check()` talk to the gateway through `Drivers\GatewayHttp::call()` — no redirect followed, JSON asked for,
-an answer past 1 MiB never read, its status and JSON object back — and throw `GatewayUnavailableException` with what it
-said as the detail (the log's; the customer reads the exception's own words) when it is out of reach or refuses — the
-gateway's own words cut short alike by `GatewayHttp::said()` —, with `held: true` when its answer does not fit the
-payment (another order or amount than asked). A hold the shop never verified says so with `unverified`
-(`Enums\UnverifiedHold`): `MoneyBack` for one the gateway hands back (`PaymentService::NOTE_HELD_MONEY_BACK`: Vandar's
-amount before its once-only verify, NextPay's -24, PayPing's 137 before a verify, PayPing giving back what it had said
-was being confirmed — the customer of an order closed meanwhile is told nothing, and the report group's line says to
-check the gateway and cancel it), `Unknown` for one the gateway would not say of (`NOTE_HELD_UNCONFIRMED`: NextPay's -25
-and -49, Zibal's amount before its verify, Zarinpal's -50, AqayePardakht's -10); without it the note is `NOTE_HELD`, the
-gateway's confirmation. The shop then **holds the payment for support** (`OnlinePayments::isHeld()`): asked about no
+an answer past 1 MiB never read, its status and JSON object back. What it answers is read by these rules:
+
+- **An answer without the gateway's own fields is no verdict.** A bare 404 or `{"status": "ok"}` may be any site's, so an
+  HTTP status alone never says paid, closed or waiting, and neither does a server's error (HTTP 5xx). Such an answer, a
+  refusal and a gateway out of reach are a `GatewayUnavailableException`: the shop asks again.
+- **A "paid" is held to the payment**: another order or amount than asked, or no amount where the gateway's answers name
+  one, throws it with `held: true`.
+- Its sums, codes, ids and page are read by `GatewayHttp::whole()`, `code()`, `id()` and `page()`, which take a number or
+  its digits alike and nothing else.
+- What the gateway said goes into the exception's detail, for the log, through `said()`; the customer reads the
+  exception's own words. The key the request carried is masked in it: a key sent in a field of a new name joins
+  `SECRET_FIELDS`.
+
+#### A payment held for support
+
+A hold says whether the gateway confirmed the money, by the exception's `unverified` (`Enums\UnverifiedHold`):
+
+- none — the gateway confirmed it (`PaymentService::NOTE_HELD`);
+- `MoneyBack` — the gateway hands it back (`NOTE_HELD_MONEY_BACK`: Vandar's amount before its once-only verify, NextPay's
+  -24, PayPing's 137 before a verify, PayPing giving back what it had said was being confirmed). The customer of an order
+  closed meanwhile is told nothing, and the report group's line says to check the gateway and cancel it;
+- `Unknown` — the gateway would not say (`NOTE_HELD_UNCONFIRMED`: NextPay's -25 and -49, Zibal's amount before its verify,
+  Zarinpal's -50, AqayePardakht's -10).
+
+The shop then **holds the payment** (`OnlinePayments::isHeld()`): asked about no
 more, the report group's «خطاها» told once, and — while it still waits, pending or failed with its page — its order
 neither expiring nor paid another way (`Checkout::pay()` throws `PaymentHeldException`, whose words — `words()` — tell
 the customer of a `MoneyBack` hold that the money is on its way back: `MONEY_BACK`, the bot's
-`BotText::PayOnlineHeldMoneyBack`, the return page's own heading). Everything else is the shop's
-(`Services\OnlinePayments`, `PaymentService::settleOnline()`): the asks about one payment taking turns — a lock file of
-32, picked by the payment's id; the payment read afresh once it is its turn, so `check()` and what the shop does with
-its answer are one step and two at once never settle what the other holds —, the callback address
-`/payments/callback/{payment}/{secret}` — a secret of the payment's own; a call there only makes the shop ask the
-gateway, a few times a minute at most for one payment, and one past that is answered from the payment as it stands —,
-the scheduler asking about every one not paid yet now and then (`Tasks\OnlinePaymentsTask`) until two hours after its
-page closed by default — a gateway may take money late —, the bot's and the website's «check» for the customer and the
-panels' for support; a paid one settles its order once and tells the customer once, and money the gateway took after its
-order closed goes to the customer's wallet. A test puts a fake of the gateway's API under the shop's outgoing client, as
-`Tests\Support\FakeCubePay`, `FakeZarinpal`, `FakeAtlasPay`, `FakeAban`, `FakeAqayePardakht`, `FakeVariza`,
-`FakeBluepal`, `FakeRialit`, `FakeRikhtam`, `FakeNowPayments`, `FakeZibal`, `FakeNextPay`, `FakeBitPayIr`, `FakeVandar`
-and `FakePayPing` do. A gateway that sends the customer's browser back to that address (Zarinpal, AbanGateway,
+`BotText::PayOnlineHeldMoneyBack`, the return page's own heading).
+
+#### What the shop does for every gateway
+
+Everything else is the shop's (`Services\OnlinePayments`, `PaymentService::settleOnline()`):
+
+- **The asks about one payment take turns** — a lock file of 32, picked by the payment's id —, and the payment is read
+  afresh at each turn, so `check()` and what the shop does with its answer are one step.
+- **The callback address** `/payments/callback/{payment}/{secret}` has a secret of the payment's own. A call there only
+  makes the shop ask the gateway, a few times a minute at most for one payment; one past that is answered from the payment
+  as it stands.
+- **The scheduler** asks about every one not paid yet (`Tasks\OnlinePaymentsTask`) until two hours after its page closed by
+  default, since a gateway may take money late; the customer and support may ask at any time.
+- A paid one settles its order once and tells the customer once; money the gateway took after its order closed goes to the
+  customer's wallet.
+
+A test puts a fake of the gateway's API under the shop's outgoing client, as `Tests\Support\FakeCubePay` and its like do
+([Testing](Testing.md#fakes)); `GatewayAnswersLostTest` fails until a new gateway has its line there, for an answer lost,
+unreadable or another site's.
+
+#### The customer's return, and the page
+
+A gateway that sends the customer's browser back to that address (Zarinpal, AbanGateway,
 AqayePardakht, Variza, Bluepal, NOWPayments, Zibal, NextPay, BitPay.ir, Vandar, PayPing; Rikhtam's on a shop whose
 address is `https://`, the only one it takes) gets the browser a page of what came of it (`Controllers\ReturnPage`, the
 one page PHP answers, with a policy that runs no script) — by a link or by a form the bank's page posts: any request
-that asks for HTML is a browser —; its server calls are answered JSON. One whose page opens only for a visitor from the
+that asks for HTML is a browser —; its server calls are answered JSON.
+
+One whose page opens only for a visitor from the
 shop's domain (AqayePardakht: Shaparak checks the referrer; Zibal and Vandar check it themselves) answers
 `$request->viaShop()` as its page and keeps its own in the invoice's details as `page`: the callback address with
 `?go=1` shows the customer a page leading on to it (`ReturnPage::go()`, whose button sends the shop's origin as the
-referrer) while it takes money, and what came of it after. One whose own page opens once (Vandar: its bank's address is
+referrer) while it takes money, and what came of it after.
+
+One whose own page opens once (Vandar: its bank's address is
 used once) implements `Contracts\SingleUsePage`, a marker: serving the `?go=1` page marks the payment's invoice `led`,
 and the order's next payment with the method — a tap in the bot, a keyed checkout sent again — closes that one
 (`PaymentService::openOnline()`, `NOTE_REPLACED`) and opens a new page. The closed one is still asked of its gateway a
 while — at the open page's pace until its `ask_until` —, which settles money paid on it; a gateway of such pages gives
 back what it never confirmed, so the note, worded to hold once the asking ends, says that it is settled if the gateway
 confirms it and given back if not. The old `?go=1` then answers `ReturnPage::REPLACED`, a page saying a new one was
-opened, in the same words. A payment opened in its gateway's test mode (`GatewayRegistry::openedInTest()`: the invoice's
+opened, in the same words.
+
+#### A method changed since its payment was opened
+
+A payment opened in its gateway's test mode (`GatewayRegistry::openedInTest()`: the invoice's
 `sandbox` or `test`) is closed unasked once its method is live (`OnlinePayments::askNow()`,
-`PaymentService::NOTE_OPENED_IN_TEST`). A gateway that may be asked only with the credential a payment was opened under
-implements `Contracts\CredentialBound` (Zibal, BitPay.ir): its `open()` keeps a fingerprint of the credential
+`PaymentService::NOTE_OPENED_IN_TEST`).
+
+A gateway that may be asked only with the credential a payment was opened under implements `Contracts\CredentialBound` (Zarinpal, Zibal, BitPay.ir): its `open()` keeps a fingerprint of the credential
 (`GatewayHttp::fingerprint()`, keyed from `APP_KEY`, the invoice's `credential_print`; `credentialPrint()` makes the one
 the method has now, which `GatewayRegistry::credentialPrint()` reads) and `check()` leaves a payment of another
-credential unasked, throwing `GatewayUnavailableException`. An ask that finds so while the shop's asks of the payment
+credential unasked, throwing `GatewayUnavailableException`.
+
+An ask that finds so while the shop's asks of the payment
 still run (`OnlinePayments::stillAsked()`: its late hours not past) marks its invoice `credential_moved`
 (`OnlinePayments::MOVED`, read by `foundMoved()`) — never one closed knowing nothing was paid
 (`OnlinePayments::closedKnownUnpaid()`: its note one of `PaymentService::CLOSED_KNOWN_UNPAID` — its gateway's own word
@@ -776,6 +1010,7 @@ kept when it is cancelled after —, or its invoice marked `closed_unpaid`, `Onl
 cancelled already under a note of its own, its order paid another way say, when its gateway answered it closed under
 that credential) —, and an answer under the credential it was opened with — one that holds it included, so the hold's
 report is no old credential's — takes the mark off (`unmarkMoved()`: that one key written, its `updated_at` as it was).
+
 `Tasks\OnlinePaymentsTask`'s late query takes such a payment past its late hours too — whatever its status, while its
 method still has another credential (the invoice's `credential_print` compared with each method's now, in SQL), support
 did not cancel it, and its asks ended within `OnlinePaymentsTask::MOVED_HOURS` (24) past its late hours (`moved()`: one
@@ -786,11 +1021,15 @@ up on before the change, one closed knowing nothing was paid, and one whose old 
 report says it was opened under another credential and may have been paid with the old code or key, whatever its order's
 state (`ShopReports::heldPayment()`, `OLD_CREDENTIAL`); its customer is told nothing unprompted — `hold()`'s `$money` is
 false for a failed or cancelled one, and a pending one still waits (`awaitsSupport()`), which brings no notice. A
-BitPay.ir payment still pending with ids its returns named is held as below. Meanwhile the customer reads that the shop
+BitPay.ir payment still pending with ids its returns named is held as below.
+
+Meanwhile the customer reads that the shop
 does not get its result by itself: the return page's `ReturnPage::MOVED`, the bot's `BotText::PayOnlineCredentialMoved`
 at «بررسی پرداخت», and the Store API's check a 503 (`CheckoutRefusedException::MOVED`). A checkout, and the website's
 order, show a page again only while `GatewayRegistry::offersAgain()` holds: opened in the mode its method is in now, and
 under the credential it has now (`credentialMoved()`).
+
+#### A gateway's webhook
 
 One that answers no question about a payment and signs its word instead (Variza) implements `Contracts\SignedWebhook`
 too: `hear($body, $headers)` answers a `WebhookWord` when the signature is its method's — the gateway's reference for
@@ -846,6 +1085,8 @@ by itself. It answers **404** as above, **400** («این درخواست وب‌
 gateway's, and **200** for anything of its shape, whatever it came to. `FakeRialit::webhook()` writes one with its
 headers for a test.
 
+#### What the customer's return names
+
 One whose own question about a payment needs what the customer's return names (BitPay.ir: its verify takes the
 transaction's id, which only the address it sends the customer back to carries, and it has no lookup by the shop's id),
 or is helped by it (PayPing: verify's `paymentRefId`, which its report may name too), implements
@@ -860,9 +1101,10 @@ payment's asks are throttled is kept unasked (`keepReturn()`), the one it drops 
 about again — dropped while throttled, not kept (other calls keeping theirs each time), or its gateway out of reach as
 it was asked beside the others — is said in the log and to the report group's «خطاها» (`OnlinePayments::unaskedReturn()`,
 `ShopReports::unaskedReturn()`: its id at the gateway, the transaction id named, why and where it came from — a return,
-support, or kept and dropped for a newer one), three times a payment a day at
-most on the rate limiter, for support to give by hand where the gateway takes it. The
-return is the customer's browser and anyone may write its address, so the word is never believed: `check()` only asks
+support, or kept and dropped for a newer one), three times a payment a day at most on the rate limiter, for support to
+give by hand where the gateway takes it.
+
+The return is the customer's browser and anyone may write its address, so the word is never believed: `check()` only asks
 the gateway with each word kept and takes an answer only when it names this payment. With none kept, BitPay.ir answers
 `waiting(unasked: true)` while the page is open and `closed(unasked: true)` after; PayPing asks its report instead.
 Words kept that the gateway still cannot answer about once the review hours have passed hold the payment
@@ -881,8 +1123,10 @@ kept (`PaymentsController::GATEWAY_DOWN_KEPT`, or `GATEWAY_DOWN_UNKEPT` when it 
 `GATEWAY_MOVED` in place of `GATEWAY_DOWN`), a payment it settles naming who gave it (`settleOnline()`'s reviewer,
 logged) —, the panels' «ثبت شماره تراکنش» and the bot's «🔢 ثبت شماره تراکنش».
 
+#### Rialit's payer and address, and Rikhtam
+
 A gateway that takes only a payer with a Telegram account (Rialit, which knows its payers by their Telegram id)
-implements `Contracts\TelegramPayer`, a marker with no methods: `GatewayRegistry::paidByTelegram()` reads it, the
+implements `Contracts\TelegramPayer`, a marker with no methods: `GatewayRegistry::lacksPayer()` reads it, the
 checkout's method list leaves such a method out for a customer with no Telegram account (one signed in to a website by
 SMS), and paying with it anyway is refused before an order is made (**422** on `method_id`). The gateway refuses such a
 payment itself too, should one reach it.
@@ -914,8 +1158,9 @@ A database the shop runs on: MySQL / MariaDB for a shop, SQLite for the tests an
 1. **The driver** — `app/Core/Database/Drivers/<Name>Driver.php`, implementing `DatabaseDriver`:
    - `key()` — what `DB_CONNECTION` holds;
    - `describe()` — its label, description and notes (the versions it needs), its form (its connection settings, each
-     kept under its own `config.php` setting — `DB_HOST`, `DB_PORT` …; `DB_DATABASE` is shared, MySQL's name and SQLite's
-     file —, the password a `Secret` bound to the fields that say where the database is), and the
+     kept under its own `config.php` setting — `DB_HOST`, `DB_PORT` …; `DB_DATABASE` (`DatabaseDriver::DATABASE`) is
+     shared, MySQL's name and SQLite's file, and until it is set nothing is connected to, whatever default its field
+     suggests —, the password a `Secret` bound to the fields that say where the database is), and the
      `DatabaseDriver::INSTALLABLE` trait: whether the web installer offers it;
    - `extensions()` — the PHP extensions it needs: the requirements list them, and a probe without one is refused;
    - `connection(config)` — the illuminate/database connection for those settings: charset, a UTC session, strict mode,
@@ -925,7 +1170,9 @@ A database the shop runs on: MySQL / MariaDB for a shop, SQLite for the tests an
      words (`ProbeFailedException`) — nothing is written to `config.php` before it says yes;
    - `localDate(column, offset)` — the SQL of a UTC column's day in the shop's zone, for the dashboard;
    - `releaseNames(schema, table)` — what `db:rebuild` drops before a table steps aside: the names that are the
-     database's rather than the table's (MySQL's foreign keys, SQLite's indexes).
+     database's rather than the table's (MySQL's foreign keys, SQLite's indexes);
+   - `keys(connection)` — every table's indexes and foreign keys, read at once: what a table an installation was cut
+     short in still lacks.
 2. **Register it** in `bootstrap/container.php`: add it to `database.drivers`. Add its PDO extension to `composer.json`'s
    `suggest`.
 3. **Describe its request**: a `Database<Name>Request` in `DatabaseRequest`'s `oneOf` (`driver` with your key, and your
@@ -1054,7 +1301,7 @@ import is run ([Architecture](Architecture.md#imports)). A new migrator is its f
      with your bot's tables and a relative's marks is `no([])`, missing nothing — MirzaBot's refuses a database with
      Faoxima's `wallet_ledger` or its panels' sign-in modes (`pasarguard_auth_mode`, `xui_api_mode`), one of which
      Faoxima's own needs. When the migrator picked refuses the data, the core asks every other one (`Imports::read()`):
-     one that takes it is named to the owner («این داده‌های … است، نه …؛ …», `ImportRefusedException::ANOTHER_BOT`); with
+     one that takes it is named to the owner («این داده‌های … است، نه …؛ …», `ImportRefusals::ANOTHER_BOT`); with
      none, `no([])` says only that the data is not that bot's (`NOT_ITS`) and `no($missing)` names what is missing
      (`NOT_THIS_BOT`). So a migrator of a relative of a bot read already teaches that bot's `recognize()` its own marks
      too;
@@ -1068,11 +1315,13 @@ import is run ([Architecture](Architecture.md#imports)). A new migrator is its f
      `cards()`, `testUsage()`, `paymentMethods()`, `methodRules()`, `cashbackRules()`, `settings()`, `tutorials()`,
      `tickets()` and `emojis()`, each `(Staged $staged, int $after = 0)` — yield the records of `Imports\Records` under
      keys strictly increasing, from after `$after` (a bot with nothing of the last eight kinds uses
-     `Contracts\GivesNothingElse`, which yields none of each until the migrator has its own): the core stops when its step's time is up and goes on later from the last key it
-     wrote. A key is the staged row the record comes from (`Staged::rows()`' seq), or — for a small table read whole
+     `Contracts\GivesNothingElse`, which yields none of each until the migrator has its own): the core stops when its
+     step's time is up and goes on later from the last key it wrote. A key is the staged row the record comes from (`Staged::rows()`' seq), or — for a small table read whole
      (`Staged::all()`) and put in an order of its own, as Faoxima's and MirzaBot's plans are — its place in that order,
-     from 1: the staged copy never changes, so either resumes alike. A row it cannot read is passed over, or yielded
-     with what it has — never a reason to stop.
+     from 1: the staged copy never changes, so either resumes alike. **A row it cannot read is yielded as unreadable**,
+     never as zero or none, which would come free or without its limit: `ImportedPlan::$readable`,
+     `ImportedDiscountCode::$readable` and `ImportedGiftCode::$readable` false, `ImportedCustomer::$balanceRefused`, an
+     empty client name — the report then names it «خوانده نشد». Never a reason to stop.
 
    Each record carries the other bot's own key for the thing (`$key`), which the core remembers with what it became: a
    later import of the same bot recognises it and brings it no more (nor brings it back once the owner deleted it) — so a
@@ -1082,8 +1331,7 @@ import is run ([Architecture](Architecture.md#imports)). A new migrator is its f
    (`ImportedPanel::$active`, `$capacity`), a plan only its agents saw or one it no longer sold
    (`ImportedPlan::$agentsOnly`, `$selling`: either comes switched off, whatever the owner says) — and the core decides
    what of it comes (the owner's switches, the shop's forms and rules: a card always comes switched off), counting and
-   reporting the rest (`Enums\ProblemReason`). A row it cannot
-   read is passed over; an exception out of `survey()` or a generator fails the whole import (`Imports::BROKEN`, logged),
+   reporting the rest (`Enums\ProblemReason`). An exception out of `survey()` or a generator fails the whole import (`Imports::BROKEN`, logged),
    since every step would stop at the same row.
 2. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Migrator::class)` to `import.migrators`.
 3. **The panels** need nothing: its card comes from your description. Where the bot's own backup is found may be said
@@ -1147,3 +1395,32 @@ and `Catalog` (its products as plans, through `Twins`, and what was sold under e
 0.9.3, and `Names` reads a name either way —, keeping no version in its database) and **Faoxima** (`Migrators/Faoxima`,
 its 1.x, which keeps none either). A migrator of another fork writes those three and its tests, and teaches its
 relatives' `recognize()` its marks.
+
+## An exchange-rate source
+
+A place «نرخ ارز» reads exchange rates from ([Internals: exchange rates](Internals-Rates.md#the-sources)): an exchange's
+or a price site's public API, or the owner's own number (`manual`). Only `Rates\Services\RateUpdater` asks one — the
+task «به‌روزرسانی نرخ ارز», the owner's «دریافت دوباره» and «تست» —, never a customer's request.
+
+1. **The driver** — `app/Modules/Rates/Drivers/<Name>Source.php`, implementing `Rates\Contracts\RateSource`:
+   - `key()` — what a currency's chain (`currencies.<CODE>.sources`) and the source's health name it by;
+   - `describe()` — its Persian label and description, notes, its form (an address it is asked at, as tgju's `base_url`;
+     most have none) and the trait `sides`: the `RateSide`s it offers;
+   - `symbols()` — the symbol it names each catalog currency by unless the owner names another (`USDT` → `USDTTMN`),
+     only the currencies it has a market for;
+   - `quotes($values, $symbols)` — one answer, its requests made with `Drivers\RateHttp::get()` (short timeouts, no
+     redirect, the answer capped, a generic User-Agent): a `RateQuote` per currency of `$symbols` it priced, **in Toman
+     per unit** — Rial divided by ten at this boundary, a price in Tether or dollars crossed with the same answer's
+     Tether or dollar in Toman (its own fixed market for it, `via` set) —, each side it gave as a positive decimal
+     string; a currency it priced in a unit it does not know left out; `RateSourceException` when it priced nothing
+     asked, could not be reached, or answered past the cap. A rate limit it states (`Retry-After`) is kept for the next
+     runs.
+2. **Register it** in `bootstrap/container.php`: add `$c->get(<Name>Source::class)` to `rates.drivers`. To be in a
+   currency's default chain, name it in `RateSettings::CHAIN` (by default Nobitex, Wallex and Sarfe, those with a
+   market for the currency).
+3. **The panels** draw its form from its description (`DriverFields` on the rates page's sources card); the bot's
+   sources screen asks its fields one by one. The settings' API takes its values as a map by field name
+   (`sources.<key>`), so no request shape is added; say its form in `RatesSettingsRequest`'s `sources` description.
+4. **Tests**: its real answer in `tests/Fixtures/rates/`, served by `tests/Support/FakeRates`, and its cases in
+   `tests/Unit/Rates/RateSourcesTest` — the unit of each price on the real answer, a missing or closed market, a
+   failure, the cap —; `DriverFormsTest` does not cover this family.

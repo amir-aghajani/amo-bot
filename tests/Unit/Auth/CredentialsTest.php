@@ -45,4 +45,38 @@ final class CredentialsTest extends TestCase
         self::assertSame([], $errors);
         self::assertNull($credentials->password, 'left blank, the kept one stays');
     }
+
+    public function testTheLeastIsCountedInCharactersSoEightPersianLettersDo(): void
+    {
+        $refused = static fn(string $password): array => array_keys(Credentials::fromInput(['username' => 'owner', 'password' => $password, 'password_confirmation' => $password])[1]);
+
+        self::assertSame([], $refused(str_repeat('ر', Password::MIN_LENGTH)));
+        self::assertSame(['password'], $refused(str_repeat('ر', Password::MIN_LENGTH - 1)), 'fourteen bytes, seven letters');
+    }
+
+    public function testAPasswordTypedTwiceDifferentlyIsRefusedUnderItsRepeatAndABlankOneIsKeptOnlyWhenAsked(): void
+    {
+        $refused = static fn(array $input, bool $keep = false): array => array_keys(Credentials::fromInput($input + ['username' => 'owner'], $keep)[1]);
+
+        self::assertSame(['password_confirmation'], $refused(['password' => 'long-enough', 'password_confirmation' => 'long-enougH']));
+        self::assertSame(['password'], $refused(['password' => '', 'password_confirmation' => '']), 'none, where none is kept');
+        self::assertSame(['password'], $refused(['password' => '', 'password_confirmation' => 'long-enough'], true), 'half typed is not left blank');
+        self::assertSame(['password'], $refused(['password' => "long\0enough", 'password_confirmation' => "long\0enough"]), 'bcrypt would read "long" alone');
+    }
+
+    public function testALoginNameIsLatinLettersDigitsAndAFewSignsTwoToSixtyFour(): void
+    {
+        foreach (['ab', 'Owner_1.x@shop-2', str_repeat('a', 64)] as $taken) {
+            self::assertSame([[], $taken], [self::named($taken)[1], self::named($taken)[0]->username]);
+        }
+        foreach (['', 'a', str_repeat('a', 65), 'مدیر', 'two words', "own\ner"] as $refused) {
+            self::assertSame(['username'], array_keys(self::named($refused)[1]), $refused);
+        }
+    }
+
+    /** @return array{Credentials, array<string, list<string>>} */
+    private static function named(string $username): array
+    {
+        return Credentials::fromInput(['username' => $username, 'password' => 'long-enough', 'password_confirmation' => 'long-enough']);
+    }
 }

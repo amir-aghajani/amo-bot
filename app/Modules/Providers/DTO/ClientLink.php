@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\DTO;
 
+use App\Modules\Providers\Support\Raw;
+
 /**
  * The links a panel gave out for one of its clients, as a customer sends them back to claim the service
  * (ServiceClaims): a subscription link — the parts of its path, where a panel puts the client's subscription id or
@@ -31,9 +33,9 @@ final class ClientLink
     private const MAX_LENGTH = 512;
 
     /** Punctuation a sentence puts after a link — Persian too —, never part of it. */
-    private const TRAILING = '/[.,;:!?)\]»،؛؟]+$/u';
+    private const TRAILING = '/[.,;:!?)\]»،؛؟]+\z/u';
 
-    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i';
 
     /**
      * @param list<string> $tokens A subscription link's path parts, the last first
@@ -70,6 +72,17 @@ final class ClientLink
         return array_map(static fn(string $link): string => preg_replace(self::TRAILING, '', $link) ?? $link, $matches[0]);
     }
 
+    /**
+     * What a VLESS id is matched by on a panel whose hosts may put a route's id in it (PasarGuard's vless_route,
+     * Remnawave's): the id without its third group, in lower case; '' for anything but an id.
+     */
+    public static function routeless(string $id): string
+    {
+        $id = strtolower($id);
+
+        return strlen($id) === 36 ? substr($id, 0, 14) . substr($id, 18) : '';
+    }
+
     /** Whether a subscription link among them carries `$id`: a client's subscription id, or its token. */
     public function hasToken(string $id): bool
     {
@@ -104,7 +117,7 @@ final class ClientLink
         }
 
         // What follows `?` is the config's options, and `#` its name.
-        $rest = (string) preg_replace('/[?#].*$/s', '', substr($link, strlen($scheme) + 3));
+        $rest = (string) preg_replace('/[?#].*\z/s', '', substr($link, strlen($scheme) + 3));
 
         return [[], match ($scheme) {
             'vmess' => self::vmess($rest),
@@ -135,7 +148,7 @@ final class ClientLink
         if (str_contains($rest, '@')) {
             return self::userinfo($rest);
         }
-        $config = json_decode((string) self::base64($rest), true);
+        $config = json_decode((string) Raw::base64($rest), true);
 
         return is_array($config) && is_string($config['id'] ?? null) ? [$config['id']] : [];
     }
@@ -151,12 +164,12 @@ final class ClientLink
     {
         $at = strrpos($rest, '@');
         if ($at === false) {
-            $decoded = (string) self::base64($rest);
+            $decoded = (string) Raw::base64($rest);
             $at = strrpos($decoded, '@');
             $info = $at === false ? '' : substr($decoded, 0, $at);
         } else {
             $raw = rawurldecode(substr($rest, 0, $at));
-            $decoded = self::base64($raw);
+            $decoded = Raw::base64($raw);
             $info = $decoded !== null && str_contains($decoded, ':') ? $decoded : $raw;
         }
         $colon = strpos($info, ':');
@@ -177,15 +190,6 @@ final class ClientLink
     private static function pieces(string $value): array
     {
         return str_contains($value, ':') ? [$value, ...explode(':', $value)] : [$value];
-    }
-
-    /** Base64 in either alphabet, padded or not; null when it is not. */
-    private static function base64(string $text): ?string
-    {
-        $text = strtr(trim($text), '-_', '+/');
-        $decoded = base64_decode($text . str_repeat('=', (4 - strlen($text) % 4) % 4), true);
-
-        return $decoded === false || $decoded === '' ? null : $decoded;
     }
 
     /** An id in lower case, as panels keep them; anything else as it is. */

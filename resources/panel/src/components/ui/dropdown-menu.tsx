@@ -34,23 +34,16 @@ function DropdownMenuContent({ className, sideOffset = 4, ...props }: React.Comp
 
 function DropdownMenuItem({
   className,
-  inset,
   variant = 'default',
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
-  inset?: boolean
   variant?: 'default' | 'destructive'
 }) {
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
-      data-inset={inset}
       data-variant={variant}
-      className={cn(
-        itemClasses,
-        'data-[inset]:ps-8 data-[variant=destructive]:text-danger data-[variant=destructive]:focus:bg-danger-soft data-[variant=destructive]:*:[svg]:text-danger!',
-        className,
-      )}
+      className={cn(itemClasses, 'data-[variant=destructive]:text-danger data-[variant=destructive]:focus:bg-danger-soft data-[variant=destructive]:*:[svg]:text-danger!', className)}
       {...props}
     />
   )
@@ -73,14 +66,8 @@ function DropdownMenuRadioItem({ className, children, ...props }: React.Componen
   )
 }
 
-function DropdownMenuLabel({
-  className,
-  inset,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Label> & {
-  inset?: boolean
-}) {
-  return <DropdownMenuPrimitive.Label data-slot="dropdown-menu-label" data-inset={inset} className={cn('px-2 pt-1.5 pb-1 text-caption text-faint data-[inset]:ps-8', className)} {...props} />
+function DropdownMenuLabel({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Label>) {
+  return <DropdownMenuPrimitive.Label data-slot="dropdown-menu-label" className={cn('px-2 pt-1.5 pb-1 text-caption text-faint', className)} {...props} />
 }
 
 function DropdownMenuSeparator({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {

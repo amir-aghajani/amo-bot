@@ -8,6 +8,7 @@ use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -38,14 +39,12 @@ final class ReferralAlertScreen extends KeptRowScreen
                     'هشدار رفع شود؟',
                     Button::to(UiWords::yes('رفع شود'), self::ID, 'clrd', $id),
                     Button::to(UiWords::CANCEL, self::ID, Nav::SHOW, $id),
-                    Words::person(is_array($row['referrer'] ?? null) ? $row['referrer'] : null) . "\n" . 'از این پس هدیه شروع و جایزه دعوت دوباره به این معرف داده می‌شود؛ آنچه تا حالا نگه داشته شد داده نمی‌شود. اگر هشدار دیگری هم روی او باشد، تا رفع آن هم چیزی داده نمی‌شود.',
+                    Words::person(Json::object($row, 'referrer')) . "\n" . 'از این پس هدیه شروع و جایزه دعوت دوباره به این معرف داده می‌شود؛ آنچه تا حالا نگه داشته شد داده نمی‌شود. اگر هشدار دیگری هم روی او باشد، تا رفع آن هم چیزی داده نمی‌شود.',
                     danger: false,
                 );
             case 'clrd':
                 $admin->api->post("/referrals/alerts/{$id}/clear");
-                $rows = (array) ($admin->state(ReferralAlertsScreen::ID)['rows'] ?? []);
-                unset($rows[$id]);
-                $admin->remember(ReferralAlertsScreen::ID, ['rows' => $rows]);
+                ListScreen::dropRow($admin, ReferralAlertsScreen::ID, $id);
                 $admin->notice('✅ هشدار رفع شد');
 
                 return $admin->open(ReferralAlertsScreen::ID);
@@ -62,8 +61,8 @@ final class ReferralAlertScreen extends KeptRowScreen
     protected function view(Admin $admin, array $row): View
     {
         $id = (int) ($row['id'] ?? 0);
-        $referrer = is_array($row['referrer'] ?? null) ? $row['referrer'] : null;
-        $created = is_string($row['created_at'] ?? null) ? $row['created_at'] : null;
+        $referrer = Json::object($row, 'referrer');
+        $created = Json::text($row, 'created_at');
         $view = View::make(ReferralsScreen::ALERT . ' هشدار ' . Fmt::id($id), ...ReferralsScreen::under(Fmt::bare(ReferralsScreen::ALERTS)))
             ->card([
                 'معرف' => Words::account($referrer) . Words::banned($row['status'] ?? null),

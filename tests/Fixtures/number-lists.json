@@ -1,0 +1,28 @@
+{
+  "about": "A typed list of whole numbers: Input::numbersOf() with Input::wholeOf() (app/Support/Input.php) and wholesOf() (resources/panel/src/lib/format.ts) must read each alike. Null: one part is no whole number, and the whole entry is refused.",
+  "lists": [
+    { "typed": "", "numbers": [] },
+    { "typed": "50,000, 100,000", "numbers": [50000, 100000] },
+    { "typed": "50000,100000", "numbers": [50000, 100000] },
+    { "typed": "50,000 100,000", "numbers": [50000, 100000] },
+    { "typed": "۵۰٬۰۰۰، ۱۰۰٬۰۰۰", "numbers": [50000, 100000] },
+    { "typed": " 100، 20 ,, 50 ", "numbers": [100, 20, 50] },
+    { "typed": "1,5", "numbers": [1, 5] },
+    { "typed": "۱۰۰،۲۰۰،۵۰۰", "numbers": [100, 200, 500] },
+    { "typed": "۱٬۵۰۰", "numbers": [1500] },
+    { "typed": "۱٬۵۰۰٬۰۰۰", "numbers": [1500000] },
+    { "typed": "1,500٬000", "numbers": [1500000] },
+    { "typed": "۱٬۵۰۰,۵", "numbers": [1500, 5] },
+    { "typed": "\u2068۱\u200e٬۵۰۰\u2069، ۵", "numbers": [1500, 5] },
+    { "typed": "۱٬۵", "numbers": null },
+    { "typed": "۱٬۵۰", "numbers": null },
+    { "typed": "۱٬۵۰۰۰", "numbers": null },
+    { "typed": "۵۰۰۰٬۰۰۰", "numbers": null },
+    { "typed": "۱٬۵۰۰٬۵", "numbers": null },
+    { "typed": "1,500٬5", "numbers": null },
+    { "typed": "۱۰٬ ۲۰", "numbers": null },
+    { "typed": "۱۰ ٬۲۰۰", "numbers": null },
+    { "typed": "۱۰، ۱٬۵، ۲۰", "numbers": null },
+    { "typed": "۵۰۰۰۰، پنجاه", "numbers": null }
+  ]
+}

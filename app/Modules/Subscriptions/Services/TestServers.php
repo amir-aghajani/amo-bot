@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Services;
 
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Providers\Models\Server;
@@ -66,25 +68,30 @@ final class TestServers
 
     /**
      * Save the server's test terms (the owner's form: every refusal at once, under its field); tests are not switched on
-     * for a server that sells fixed packages.
+     * for a server that sells fixed packages. A card of settings on the server's row, no save of the server's own form: its
+     * `updated_at` stays, or that form open meanwhile would be refused (OpenedRow).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function update(Server $server, array $input): Server
     {
-        $values = self::form()->check($input, self::kept($server));
-        if ($values['test_enabled'] === true && $this->providers->sellsPackages($server)) {
-            throw ValidationException::on('test_enabled', self::PACKAGE);
-        }
-        $server->forceFill([
-            'test_enabled' => $values['test_enabled'],
-            'test_traffic_bytes' => $values['test_traffic_mb'] * Traffic::MEGABYTE,
-            'test_duration_hours' => $values['test_duration_hours'],
-            'test_on_hold' => $values['test_on_hold'],
-        ])->save();
+        return $server->getConnection()->transaction(function () use ($server, $input): Server {
+            $server->setRawAttributes(Server::query()->lockForUpdate()->findOrFail($server->id)->getAttributes(), sync: true);
+            OpenedSettings::askForm(self::form(), $input, self::kept($server));
+            $values = self::form()->check($input, self::kept($server));
+            if ($values['test_enabled'] === true && $this->providers->sellsPackages($server)) {
+                throw ValidationException::on('test_enabled', self::PACKAGE);
+            }
+            Server::withoutTimestamps(static fn() => $server->forceFill([
+                'test_enabled' => $values['test_enabled'],
+                'test_traffic_bytes' => $values['test_traffic_mb'] * Traffic::MEGABYTE,
+                'test_duration_hours' => $values['test_duration_hours'],
+                'test_on_hold' => $values['test_on_hold'],
+            ])->save());
 
-        return $server;
+            return $server;
+        });
     }
 
     /**

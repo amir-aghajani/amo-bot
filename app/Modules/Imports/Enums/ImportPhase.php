@@ -18,6 +18,19 @@ enum ImportPhase: string
     case Failed = 'failed';
     case Cancelled = 'cancelled';
 
+    /** Its name on the owner's panel (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Reading => 'در حال خواندن',
+            self::Review => 'آماده بررسی',
+            self::Importing => 'در حال انتقال',
+            self::Done => 'انجام‌شده',
+            self::Failed => 'ناموفق',
+            self::Cancelled => 'لغوشده',
+        };
+    }
+
     /** Still under way: the installation's one import, which another cannot start beside. */
     public function open(): bool
     {

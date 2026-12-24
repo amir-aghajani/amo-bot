@@ -30,6 +30,9 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
 use App\Support\LocalTime;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceCurrency;
+use App\Support\Prices\PriceStyle;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
@@ -163,6 +166,16 @@ final class ServiceExtrasTest extends DatabaseTestCase
 
         $this->extrasOnSale(['extra_traffic_price' => '', 'extra_traffic_options' => [['quantity' => 10, 'price' => '18000']]]);
         self::assertSame(['gb' => ['این مقدار فروخته نمی‌شود؛ یکی از این‌ها را بخرید: ۱۰ گیگابایت (۱۸٬۰۰۰ تومان).']], $this->refusedWith(fn() => $this->extras->quote($service, ExtraKind::Traffic, 20)), 'no price of a GB: only the amounts priced');
+    }
+
+    public function testTheRefusalListsItsPricesInThePriceStyleOfTheCustomerItAnswers(): void
+    {
+        $this->extrasOnSale();
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1'));
+        $quote = fn() => $this->refusedWith(fn() => $this->extras->quote($service, ExtraKind::Traffic, 101));
+
+        self::assertSame(['gb' => ['این مقدار فروخته نمی‌شود؛ حجم اضافه بین ۱ تا ۱۰۰ گیگابایت بنویسید، یا یکی از این‌ها را بخرید: ۱۰ گیگابایت (۱۸۰٬۰۰۰ ریال)، ۵۰ گیگابایت (۱٬۰۰۰٬۰۰۰ ریال).']], CustomerPriceStyle::run(new PriceStyle(PriceCurrency::Rial, 0, 'ریال'), $quote));
+        self::assertSame(['gb' => ['این مقدار فروخته نمی‌شود؛ حجم اضافه بین ۱ تا ۱۰۰ گیگابایت بنویسید، یا یکی از این‌ها را بخرید: ۱۰ گیگابایت (۱۸٬۰۰۰ تومان)، ۵۰ گیگابایت (۱۰۰٬۰۰۰ تومان).']], $quote(), 'answering no customer: full Toman');
     }
 
     public function testExtraTrafficFromTheWalletGoesOnTopOfTheServiceAndNothingElseOfIt(): void

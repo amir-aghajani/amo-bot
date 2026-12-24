@@ -31,6 +31,19 @@ final class TextTest extends TestCase
         self::assertSame('یکدوسهچهارپ…', Text::fit('یکدوسهچهارپنج شش', 12, atWord: true), 'no space in the second half: cut where the room ends');
     }
 
+    public function testLatinTextIsSetApartInAPersianLine(): void
+    {
+        self::assertSame("سرویس \u{2068}@ali_1\u{2069} تمدید شد", 'سرویس ' . Text::isolated('@ali_1') . ' تمدید شد');
+        self::assertSame('@ali_1', Text::undirected(Text::isolated('@ali_1')), 'read back without its marks');
+    }
+
+    public function testDirectionMarksAreDroppedAndNothingElse(): void
+    {
+        self::assertSame('880 T', Text::undirected("\u{200F}\u{2068}880 T\u{2069}\u{200E}\u{061C}\u{202B}\u{202C}"));
+        self::assertSame("نیم\u{200C}فاصله 😀", Text::undirected("نیم\u{200C}فاصله 😀"), 'the half-space stays');
+        self::assertSame("50\xFF", Text::undirected("50\xFF"), 'text that is not UTF-8 is left for its reader to refuse');
+    }
+
     /** A Telegram name made to look empty is typed with spaces, zero-width characters or fillers: it shows nothing. */
     public function testTextOfInvisibleCharactersAloneIsBlank(): void
     {

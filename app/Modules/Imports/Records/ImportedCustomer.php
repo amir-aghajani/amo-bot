@@ -24,7 +24,7 @@ final class ImportedCustomer
         public readonly bool $banned = false,
         /** Their wallet in Toman, a decimal string; below zero for one in debt. */
         public readonly string $balance = '0',
-        /** A percent off everything they buy, theirs for good (users.discount_percent); 0 for none. */
+        /** A percent off everything they buy, theirs for good (users.discount_percent), 1 to 100; 0 for none. */
         public readonly int $discountPercent = 0,
         /** The `$key` of the customer who brought them; null for none. */
         public readonly ?string $referrerKey = null,
@@ -42,5 +42,9 @@ final class ImportedCustomer
         public readonly bool $boughtBefore = false,
         /** The other bot's admin excused them from giving a mobile: excused from the shop's phone rule (users.phone_exempt). */
         public readonly bool $phoneExempt = false,
+        /** What the other bot keeps as their discount when it is no percent («150»): they come without one, and are named. */
+        public readonly ?string $discountRefused = null,
+        /** What the other bot keeps as their wallet when it is no number («12x»): `$balance` is 0, and they are named. */
+        public readonly ?string $balanceRefused = null,
     ) {}
 }

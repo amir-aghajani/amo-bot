@@ -3,18 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, ChevronDown, CircleCheck, CircleHelp, Info, Plus, RefreshCw, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useRowFocus } from '@/components/add-row'
-import { leadingEmoji } from '@/components/bot-texts/button-icon'
 import { useCustomEmojis } from '@/components/bot-texts/custom-emojis'
-import { drawnAsEmoji, emojiKey, untailed } from '@/components/bot-texts/emoji-map'
 import { PremiumEmoji } from '@/components/bot-texts/premium-emoji'
 import { PremiumEmojiPicker } from '@/components/bot-texts/premium-emoji-picker'
 import { Callout } from '@/components/callout'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { FieldGroup } from '@/components/field'
 import { FormError } from '@/components/form-footer'
 import { IconButton } from '@/components/icon-button'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
 import { SectionCard } from '@/components/section-card'
 import { CountBadge } from '@/components/status-badge'
@@ -26,10 +23,13 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, type FieldErrors } from '@/lib/api'
 import type { CustomEmojiRow, PremiumTextItem, PremiumTextsResponse, PremiumTextUse } from '@/lib/api-types'
+import { leadingEmoji } from '@/lib/bot-texts/button-icon'
+import { drawnAsEmoji, emojiKey, untailed } from '@/lib/bot-texts/emoji-map'
 import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { premiumTextsQuery } from '@/lib/queries'
 import { queryKeys } from '@/lib/query-keys'
+import { usePressHold } from '@/lib/use-press-hold'
 import { useSettingsGroup } from '@/lib/use-settings-group'
 import { cn } from '@/lib/utils'
 
@@ -96,7 +96,7 @@ export function PremiumTextsCard() {
   const failure = useReadFailure(read)
   if (!read.data) {
     return failure.error ? (
-      <ErrorState what="ایموجی پرمیوم متن‌ها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+      <ReadFailure what="ایموجی پرمیوم متن‌ها" failure={failure} />
     ) : (
       <Skeleton className="h-56 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری ایموجی پرمیوم متن‌ها" />
     )
@@ -138,7 +138,7 @@ function PremiumTextsForm({ premium }: { premium: PremiumTexts }) {
     <SectionCard
       form={{ ...group, save }}
       title="ایموجی پرمیوم متن‌ها"
-      description="هر ایموجی معمولی که در فهرست زیر با یک ایموجی پرمیوم عوض کنید، در همه متن‌های ربات، پیش‌فرض و تغییر یافته، به شکل همان ایموجی پرمیوم فرستاده می‌شود؛ مثلا هر ❤️ همان قلب پرمیوم."
+      description="هر ایموجی معمولی که در فهرست زیر با یک ایموجی پرمیوم عوض کنید، در همه متن‌های ربات، پیش‌فرض و تغییریافته، به شکل همان ایموجی پرمیوم فرستاده می‌شود؛ مثلا هر ❤️ همان قلب پرمیوم."
     >
       <BotAbility premium={premium} />
       <SwitchRow
@@ -186,6 +186,8 @@ function BotAbility({ premium }: { premium: PremiumTexts }) {
     // The premium emoji picker warns by the same finding.
     onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.customEmojis }),
   })
+  // A double click sends one test message.
+  const { press } = usePressHold()
   const { status } = premium
   // Why the switch is held, while it is off: one on stays on.
   const held = premium.enabled ? null : <> تا وقتی ربات نتواند ایموجی پرمیوم بفرستد، این بخش روشن نمی‌شود.</>
@@ -208,7 +210,7 @@ function BotAbility({ premium }: { premium: PremiumTexts }) {
             </span>
           )}
         </span>
-        <Button variant="secondary" size="sm" icon={RefreshCw} busy={check.isPending} onClick={() => check.mutate()}>
+        <Button variant="secondary" size="sm" icon={RefreshCw} busy={check.isPending} onClick={() => press(() => check.mutate())}>
           بررسی دوباره
         </Button>
       </div>

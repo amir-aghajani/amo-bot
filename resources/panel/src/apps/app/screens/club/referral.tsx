@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Gift, HandCoins, Package, RefreshCw, UsersRound } from 'lucide-react'
+import { formatPrice, priceNumber } from '@/apps/app/lib/prices'
 import { keys } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
+import { useShop, useShownPriceStyle } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
 import { tap } from '@/apps/app/telegram/haptics'
 import { shareToChat } from '@/apps/app/telegram/webapp'
@@ -9,10 +10,11 @@ import { MainAction } from '@/apps/app/ui/button'
 import { CopyValue } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreReferralResponse } from '@/lib/api-types'
-import { formatAmount, formatMoney, formatNumber, formatPercent } from '@/lib/format'
+import { formatNumber, formatPercent } from '@/lib/format'
+import { priceUnit } from '@/lib/prices'
 
 /*
  * «دعوت دوستان»: the customer's invite link — copied, or sent to a chat through Telegram's share sheet — and its code;
@@ -37,19 +39,15 @@ function StatRule() {
 
 export default function ReferralScreen() {
   const { data: shop } = useShop()
+  const style = useShownPriceStyle()
   const referral = useQuery({ queryKey: keys.referral, queryFn: () => store.get<StoreReferralResponse>('/referral') })
 
-  if (referral.isError) {
-    return (
-      <Screen back title="دعوت دوستان">
-        <ErrorView error={referral.error} retry={() => void referral.refetch()} />
-      </Screen>
-    )
-  }
   if (referral.data === undefined) {
     return (
       <Screen back title="دعوت دوستان">
-        <LoadingBlocks count={3} />
+        <FirstRead of={referral}>
+          <LoadingBlocks count={3} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -57,8 +55,9 @@ export default function ReferralScreen() {
   const program = referral.data
   const title = shop?.app?.title ?? shop?.shop.name ?? 'فروشگاه'
   const gift = program.start_gift !== null && Number(program.start_gift.invitee) > 0 ? program.start_gift.invitee : null
-  const message = gift === null ? `با این لینک در ${title} عضو شو.` : `با این لینک در ${title} عضو شو و ${formatMoney(gift)} هدیه بگیر.`
+  const message = gift === null ? `با این لینک در ${title} عضو شو.` : `با این لینک در ${title} عضو شو و ${formatPrice(gift, style)} هدیه بگیر.`
   const link = program.bot_link
+  const unit = priceUnit(style)
 
   return (
     <Screen back title="دعوت دوستان">
@@ -76,7 +75,7 @@ export default function ReferralScreen() {
       <div className="card flex items-stretch">
         <Stat label="دعوت‌شده" value={formatNumber(program.invited)} />
         <StatRule />
-        <Stat label="درآمد (تومان)" value={formatAmount(program.earned)} />
+        <Stat label={unit === '' ? 'درآمد' : `درآمد (${unit})`} value={priceNumber(program.earned, style)} />
         <StatRule />
         <Stat label="جایزه دعوت" value={formatNumber(program.rewards)} />
       </div>
@@ -99,7 +98,7 @@ export default function ReferralScreen() {
             <Row
               icon={Gift}
               title="هدیه شروع"
-              subtitle={`${program.start_gift.trigger === 'join' ? 'وقتی دوستتان عضو شود' : 'با اولین خرید دوستتان'}: ${formatMoney(program.start_gift.referrer)} برای شما و ${formatMoney(program.start_gift.invitee)} برای او`}
+              subtitle={`${program.start_gift.trigger === 'join' ? 'وقتی دوستتان عضو شود' : 'با اولین خرید دوستتان'}: ${formatPrice(program.start_gift.referrer, style)} برای شما و ${formatPrice(program.start_gift.invitee, style)} برای او`}
             />
           )}
           {program.reward !== null && <Row icon={Package} title="جایزه دعوت" subtitle={`هر ${formatNumber(program.reward.every)} دوست خریدار: یک سرویس «${program.reward.plan.name}» رایگان`} />}

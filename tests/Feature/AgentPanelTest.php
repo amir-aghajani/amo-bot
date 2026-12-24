@@ -346,8 +346,10 @@ final class AgentPanelTest extends HttpTestCase
         $_SESSION = [];
         $this->loginAsAgent($this->bot);
         $phone = $_SESSION;
+        $unopened = $this->loginCode($this->bot);
 
         self::assertSame(204, $this->postJson('/api/agent/auth/sessions/end')->getStatusCode());
+        self::assertSame(401, $this->postJson('/api/agent/auth/link', ['code' => $unopened])->getStatusCode(), 'a link not opened yet ends with them');
 
         self::assertSame(['@agent_shop_bot', $this->bot->id], $this->session('agent'), 'this browser stays signed in');
         $_SESSION = $laptop;

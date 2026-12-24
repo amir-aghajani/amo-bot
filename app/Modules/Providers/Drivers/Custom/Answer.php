@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom;
 
+use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelSecrets;
 use Psr\Http\Message\ResponseInterface;
 
 /**
@@ -52,9 +54,20 @@ final readonly class Answer
         return $this->status >= 200 && $this->status < 300;
     }
 
-    /** The readable start of a body that is no JSON — a page's text, a plain-text message —, for a failure's detail. */
-    public function excerpt(): string
+    /**
+     * The readable start of a body that is no JSON — a page's text, a plain-text message —, for a failure's detail, what
+     * `$hide` masks masked before it is cut; '' for one that begins as JSON, cut short on its way (PanelHttp::excerpt()).
+     *
+     * @param \Closure(string): string $hide
+     */
+    public function excerpt(\Closure $hide): string
     {
-        return mb_substr(trim((string) preg_replace('/\s+/u', ' ', strip_tags($this->body))), 0, 200);
+        return PanelHttp::excerpt($this->body, $hide);
+    }
+
+    /** The same answer with its body unseen: a sign-in's that may be, or begin with, the token it gave. */
+    public function hidden(): self
+    {
+        return new self($this->status, PanelSecrets::MASK, cookies: $this->cookies, location: $this->location);
     }
 }

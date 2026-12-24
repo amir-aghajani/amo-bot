@@ -32,10 +32,10 @@ final class HiddifyDriver implements ShapedPerServer
     private const KEY = 'hiddify';
 
     /** The field of the panel server's clock's zone, kept in `meta`. */
-    public const ZONE = 'panel_timezone';
+    private const ZONE = 'panel_timezone';
 
     /** A usual install's zone (Hiddify's installer sets it unless the panel is for Russia or China). */
-    public const DEFAULT_ZONE = 'Asia/Tehran';
+    private const DEFAULT_ZONE = 'Asia/Tehran';
 
     /** The zones Hiddify's installs set, with how the owner knows theirs. */
     private const ZONES = [
@@ -49,13 +49,13 @@ final class HiddifyDriver implements ShapedPerServer
     private const NO_LINKS = 'پنل مسیر لینک کاربران را نگفت (به ادمین غیر سوپر ادمین در نسخه‌های پیش از 14 نمی‌گوید، و پنلی با کاربران خیلی زیاد ممکن است به‌موقع جواب ندهد): «آدرس اشتراک» را در تنظیمات پیشرفته سرور پر کنید و سرور را دوباره بررسی کنید.';
 
     /** An admin's UUID, in either case (sent in lower case). */
-    private const UUID_PATTERN = '/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/';
+    private const UUID_PATTERN = '/^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/D';
 
     /**
      * What the address must not be: the bare host (the admin path is needed: anything else reaches Hiddify's decoy site),
      * nor reach past the admin path — the admin's UUID, the panel's pages, its API.
      */
-    private const PAGES = '#^/*$|/(api|admin|static)(/|$)|/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/|$)#i';
+    private const PAGES = '#^/*\z|/(api|admin|static)(/|\z)|/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/|\z)#i';
 
     public function __construct(
         private readonly Encrypter $encrypter,
@@ -94,7 +94,7 @@ final class HiddifyDriver implements ShapedPerServer
                     'meta.' . self::ZONE,
                     self::DEFAULT_ZONE,
                     array_keys(self::ZONES),
-                    refusal: 'ساعت سرور پنل یکی از گزینه‌ها است.',
+                    refusal: 'یکی از گزینه‌های «ساعت سرور پنل» را انتخاب کنید.',
                     spec: new FieldSpec(
                         'ساعت سرور پنل',
                         hint: "\u{2068}Hiddify\u{2069} پایان سرویس و آخرین اتصال را با ساعت سرور پنل می‌نویسد. نصب معمولی آن را روی تهران می‌گذارد (برای روسیه مسکو و برای چین شانگهای)، نصب \u{2068}Docker\u{2069} روی \u{2068}UTC\u{2069}.",
@@ -112,7 +112,7 @@ final class HiddifyDriver implements ShapedPerServer
                 "نسخه 10.50 و بالاتر \u{2068}Hiddify Manager\u{2069} پشتیبانی می‌شود.",
                 'آدرس پنل لینک پنل ادمین است تا پیش از UUID ادمین، و «کلید API» همان UUID: مال یک سوپر ادمین، یا ادمینی که کاربران فروشگاه زیرمجموعه او هستند.',
                 "\u{2068}Hiddify\u{2069} اینباند جدا ندارد: هر کاربر همه پروتکل‌های روشن سرور را می‌گیرد، پس پلن کل سرور را می‌فروشد. محدودیت دستگاه هم ندارد.",
-                'زمان سرویس روزی است: پایان آن به آخر روز گرد می‌شود (هیچ وقت کمتر از خرید نیست). زمانی که از اولین اتصال شروع می‌شود روزهای کامل است به‌علاوه باقی روز اولین اتصال: تست 3 ساعته یا 24 ساعته بین 24 تا 48 ساعت کار می‌کند. «ساعت سرور پنل» را درست انتخاب کنید.',
+                'زمان سرویس روزی است: پایان آن به آخر روز گرد می‌شود (هیچ‌وقت کمتر از زمان خریده‌شده نیست). زمانی که از اولین اتصال شروع می‌شود روزهای کامل است به‌علاوه باقی روز اولین اتصال: تست 3 ساعته یا 24 ساعته بین 24 تا 48 ساعت کار می‌کند. «ساعت سرور پنل» را درست انتخاب کنید.',
                 'اگر پنل مسیر لینک کاربران را نگوید (ادمین غیر سوپر ادمین در نسخه‌های پیش از 14)، «آدرس اشتراک» را پر کنید؛ تا آن وقت این سرور فروخته نمی‌شود. برای دامنه‌ای که فقط برای لینک اشتراک است هم آن را پر کنید، و برای پنلی با کاربران خیلی زیاد: پنل این مسیر را در صفحه‌ای می‌گوید که همه کاربران را دارد و ممکن است به‌موقع جواب ندهد.',
                 'فروشگاه مسیر لینک کاربران را یک روز نگه می‌دارد، و وقتی پنل به‌موقع جواب ندهد مسیر قبلی را تا یک هفته به کار می‌برد؛ اگر آن را در پنل عوض کردید، «بررسی اتصال» را بزنید تا مسیر تازه خوانده شود.',
                 ...(HiddifyKeys::available() ? [] : ["«تغییر لینک» روی این سرور نیست: افزونه \u{2068}sodium\u{2069} در \u{2068}PHP\u{2069} هاست فعال نیست."]),
@@ -184,6 +184,7 @@ final class HiddifyDriver implements ShapedPerServer
             wholeDays: true,
             configs: $configs,
             noLinks: self::NO_LINKS,
+            switches: true,
         );
     }
 

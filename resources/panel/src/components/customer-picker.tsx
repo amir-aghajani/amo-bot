@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { useSectionShown } from '@/components/sectioned-page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,7 +9,6 @@ import { Label } from '@/components/ui/label'
 import { UserIdentity } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { UserRow, UsersResponse, UserStatus } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { PHONE } from '@/lib/use-media-query'
@@ -48,6 +48,7 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
     enabled: shown && picked === null,
     placeholderData: keepPreviousData,
   })
+  const failure = useReadFailure(found, search)
   const change = useRef<HTMLButtonElement>(null)
   const searching = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
@@ -109,16 +110,16 @@ export function CustomerPicker({ id, picked, onPick, status, error, mark }: Cust
         />
       </div>
       {line}
-      {found.isPending ? (
-        <p className="text-footnote text-muted-foreground">در حال خواندن مشتری‌ها…</p>
-      ) : found.isError ? (
-        <p className="text-footnote text-danger">{messageOf(found.error)}</p>
+      {/* Of a search with an answer already, a later read that failed keeps the customers it listed under the failure. */}
+      <ReadFailure what="لیست مشتری‌ها" failure={failure} />
+      {found.data === undefined ? (
+        !failure.error && <p className="text-footnote text-muted-foreground">در حال خواندن مشتری‌ها…</p>
       ) : users.length === 0 ? (
         <p className="text-footnote text-muted-foreground">{search === '' ? 'این فروشگاه هنوز مشتری‌ای ندارد.' : 'مشتری‌ای با این جستجو پیدا نشد.'}</p>
       ) : (
         // The last search's customers while the next one's are read: dimmed, as a list's rows are.
         <div aria-busy={found.isPlaceholderData || undefined} className={cn('grid gap-1 transition-opacity duration-150', found.isPlaceholderData && 'opacity-60')}>
-          <span className="text-caption text-faint">{search === '' ? 'تازه‌ترین مشتری‌ها' : 'مشتری‌های پیدا شده'}</span>
+          <span className="text-caption text-faint">{search === '' ? 'تازه‌ترین مشتری‌ها' : 'مشتری‌های پیداشده'}</span>
           <ul aria-label="مشتری‌ها" className="grid gap-0.5 rounded-lg border border-border p-1">
             {users.slice(0, SHOWN).map((user) => {
               const word = mark?.(user)

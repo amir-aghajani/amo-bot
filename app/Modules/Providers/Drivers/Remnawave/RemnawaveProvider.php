@@ -18,7 +18,9 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
+use App\Modules\Providers\Support\UserPages;
 
 /**
  * ProviderInterface for Remnawave panels (2.1 and later, 3.x included), on RemnawaveClient — the client of one server's
@@ -74,12 +76,12 @@ final class RemnawaveProvider implements ProviderInterface
     private const SOONEST = 60;
 
     /** What a subscription link's short id looks like: Remnawave's letters (a nanoid, a uuid, or its own pattern). */
-    private const SHORT_ID = '/^[A-Za-z0-9_-]{8,64}$/';
+    private const SHORT_ID = '/^[A-Za-z0-9_-]{8,64}\z/';
 
     /** The most parts of a link looked up as a short id at one try: each is a request. */
     private const SHORT_IDS_MAX = 4;
 
-    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
 
     private const HINT_VERSION = 'نسخه پنل باید 2.1 یا بالاتر باشد.';
 
@@ -88,10 +90,10 @@ final class RemnawaveProvider implements ProviderInterface
         private readonly PanelConnection $connection,
     ) {}
 
-    /** One user read: proves the token and its scope over users. */
+    /** One user read: proves the token and its scope over users. An answer without the list is no Remnawave's. */
     public function testConnection(): void
     {
-        $this->client->get(self::USERS, ['start' => 0, 'size' => 1]);
+        PanelHttp::rows($this->client->get(self::USERS, ['start' => 0, 'size' => 1]), 'users');
     }
 
     /**
@@ -131,7 +133,7 @@ final class RemnawaveProvider implements ProviderInterface
                 enabled: Raw::int($info, 'inboundsCount', count($inbounds)) > 0,
                 clientCount: Raw::int($info, 'membersCount'),
             );
-        }, Raw::objectsOf($this->client->get('/api/internal-squads')['internalSquads'] ?? null));
+        }, PanelHttp::rows($this->client->get('/api/internal-squads'), 'internalSquads'));
     }
 
     /** Remnawave has no switch for its subscriptions: every user it answers about carries a link. */
@@ -161,7 +163,7 @@ final class RemnawaveProvider implements ProviderInterface
             'hwidDeviceLimit' => max(0, $spec->ipLimit),
         ] + self::contact($spec));
 
-        return $this->clientOf($user, online: null);
+        return $this->written($user, $spec->name);
     }
 
     /**
@@ -199,13 +201,13 @@ final class RemnawaveProvider implements ProviderInterface
             throw $switched ? $e->afterWrite() : $e;
         }
 
-        return $this->clientOf($answer, online: null);
+        return $this->written($answer, $spec->name);
     }
 
     /** Its subscription revoked: a new short id — a new link —, uuid and passwords; every one handed out before stops working. */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        return $this->clientOf($this->client->post($this->path($this->userBefore($name)) . '/actions/revoke'), online: null);
+        return $this->written($this->client->post(self::path($this->userBefore($name)) . '/actions/revoke'), $name);
     }
 
     /**
@@ -226,7 +228,7 @@ final class RemnawaveProvider implements ProviderInterface
     /** Remnawave deletes a user for good: its name is free again. */
     public function deleteClient(string $name): void
     {
-        $this->client->delete($this->path($this->userBefore($name)));
+        $this->client->delete(self::path($this->userBefore($name)));
     }
 
     /** Presence comes with the user: traffic seen within Remnawave's own window. */
@@ -238,9 +240,9 @@ final class RemnawaveProvider implements ProviderInterface
             return null;
         }
 
-        $seen = self::onlineAt($user);
+        $seen = self::onlineAt($user)?->getTimestamp() ?? 0;
 
-        return $this->clientOf($user, online: $presence ? $seen !== null && $seen->getTimestamp() >= now()->getTimestamp() - self::ONLINE_WINDOW_SECONDS : null);
+        return $this->clientOf($user, online: $presence ? $seen >= now()->getTimestamp() - self::ONLINE_WINDOW_SECONDS : null);
     }
 
     /** Every user (users()), a client each: the listing carries all a user's own read does. */
@@ -264,6 +266,8 @@ final class RemnawaveProvider implements ProviderInterface
     public function findClientByLink(ClientLink $link): ?ClientInfo
     {
         $ids = array_slice(array_values(array_filter($link->tokens, static fn(string $token): bool => preg_match(self::SHORT_ID, $token) === 1)), 0, self::SHORT_IDS_MAX);
+        // A lookup answered with no user and no refusal: the link is nobody's only when none was.
+        $unread = false;
         foreach ($ids as $id) {
             try {
                 $user = $this->client->get(self::USERS . '/by-short-uuid/' . rawurlencode($id));
@@ -273,6 +277,7 @@ final class RemnawaveProvider implements ProviderInterface
             if (Raw::string($user, 'username') !== '') {
                 return $this->clientOf($user, online: null);
             }
+            $unread = true;
         }
 
         $uuids = self::uuidKeys($link);
@@ -282,13 +287,13 @@ final class RemnawaveProvider implements ProviderInterface
             }
         }
 
-        return null;
+        return $unread ? throw new UnexpectedResponseException(200, 'an answer without the user looked up') : null;
     }
 
     /** Usage set to zero; Remnawave puts a user it had limited for its traffic back to active, and leaves any other as it was. */
     public function resetClientTraffic(string $name): void
     {
-        $this->client->post($this->path($this->userBefore($name)) . '/actions/reset-traffic');
+        $this->client->post(self::path($this->userBefore($name)) . '/actions/reset-traffic');
     }
 
     /**
@@ -321,7 +326,7 @@ final class RemnawaveProvider implements ProviderInterface
             return [];
         }
 
-        return ConfigLinks::clean(array_filter(Raw::stringsOf($subscription['links'] ?? null), static function (string $config) use ($user): bool {
+        return ConfigLinks::clean(array_filter(PanelHttp::strings($subscription, 'links'), static function (string $config) use ($user): bool {
             $link = ClientLink::find($config);
 
             return $link !== null && self::carries($link, self::uuidKeys($link), $user);
@@ -337,11 +342,36 @@ final class RemnawaveProvider implements ProviderInterface
      */
     private function user(string $name): array
     {
-        $user = $this->client->get(self::USERS . '/by-username/' . rawurlencode($name));
+        return self::held($this->client->get(self::USERS . '/by-username/' . rawurlencode($name)), $name);
+    }
 
-        // Something in front of the panel answering with nothing is no user: read as one, it would be a client with no
-        // name, limit or end, which the sync would write onto the service.
-        return Raw::string($user, 'username') === $name ? $user : throw new UnexpectedResponseException(200, 'an answer without the user asked for');
+    /**
+     * A success as the user `$name` it must be about. One without it — something in front of the panel answering with
+     * nothing — is no user: read as one, it would be a client with no name, limit or end, which the sync would write onto
+     * the service.
+     *
+     * @param array<mixed> $answer
+     * @return array<string, mixed>
+     * @throws UnexpectedResponseException
+     */
+    private static function held(array $answer, string $name): array
+    {
+        return Raw::string($answer, 'username') === $name ? $answer : throw new UnexpectedResponseException(200, 'an answer without the user asked for');
+    }
+
+    /**
+     * The client a write answered with; an answer without it is a failure after the write (ProviderException::afterWrite()).
+     *
+     * @param array<mixed> $answer
+     * @throws ProviderException
+     */
+    private function written(array $answer, string $name): ClientInfo
+    {
+        try {
+            return $this->clientOf(self::held($answer, $name), online: null);
+        } catch (ProviderException $e) {
+            throw $e->afterWrite();
+        }
     }
 
     /**
@@ -366,7 +396,7 @@ final class RemnawaveProvider implements ProviderInterface
     private function switched(array $user, bool $enabled): void
     {
         try {
-            $this->client->post($this->path($user) . '/actions/' . ($enabled ? 'enable' : 'disable'));
+            $this->client->post(self::path($user) . '/actions/' . ($enabled ? 'enable' : 'disable'));
         } catch (RemnawaveApiException $e) {
             if (!$e->alreadySo()) {
                 throw $e;
@@ -400,39 +430,22 @@ final class RemnawaveProvider implements ProviderInterface
      * @param array<string, mixed> $user
      * @throws UnexpectedResponseException
      */
-    private function path(array $user): string
+    private static function path(array $user): string
     {
-        $identity = self::identity($user);
-
-        return self::USERS . '/' . rawurlencode((string) ($identity['uuid'] ?? $identity['id'] ?? ''));
+        return self::USERS . '/' . rawurlencode((string) current(self::identity($user)));
     }
 
     /**
-     * Every user, page by page, until a short page or the total the answer reports. Remnawave lists its newest first, so
-     * a user made meanwhile may come twice (each is one client) and none is skipped; one deleted meanwhile may shift
-     * another past a page — the sync asks for a client the list did not bring on its own. A panel past MAX_PAGES — or
-     * one that never stops answering full pages — is not listed at once: the sync then asks for each service.
+     * Every user, page by page (UserPages). Remnawave lists its newest first, so a user made meanwhile may come twice
+     * (each is one client) and none is skipped; one deleted meanwhile may shift another past a page — the sync asks for a
+     * client the list did not bring on its own.
      *
      * @return \Generator<int, array<string, mixed>>
      * @throws UnsupportedOperationException past MAX_PAGES
      */
     private function users(): \Generator
     {
-        $names = [];
-        for ($page = 0; $page < self::MAX_PAGES; $page++) {
-            $answer = $this->client->get(self::USERS, ['start' => $page * self::PAGE_SIZE, 'size' => self::PAGE_SIZE]);
-            $users = Raw::objectsOf($answer['users'] ?? null);
-            foreach ($users as $user) {
-                $names[Raw::string($user, 'username')] = true;
-
-                yield $user;
-            }
-            if (count($users) < self::PAGE_SIZE || count($names) >= Raw::int($answer, 'total', PHP_INT_MAX)) {
-                return;
-            }
-        }
-
-        throw new UnsupportedOperationException(sprintf('The Remnawave panel lists more than %d users; its clients are read one by one.', self::MAX_PAGES * self::PAGE_SIZE));
+        return UserPages::each('Remnawave', self::PAGE_SIZE, self::MAX_PAGES, fn(int $offset, int $size): array => $this->client->get(self::USERS, ['start' => $offset, 'size' => $size]));
     }
 
     /**
@@ -580,7 +593,7 @@ final class RemnawaveProvider implements ProviderInterface
 
     /**
      * Whether a config (as ClientLink reads it, its uuids as `$uuids`: uuidKeys()) carries the user's own credentials:
-     * its VLESS uuid — matched by vlessKey(), as a host's route id may have replaced its third group (Hysteria's auth is
+     * its VLESS uuid — matched by ClientLink::routeless(), as a host's route id may have replaced its third group (Hysteria's auth is
      * that uuid too) —, its Trojan password, its Shadowsocks password. A user without a uuid matches by its passwords
      * alone.
      *
@@ -589,29 +602,19 @@ final class RemnawaveProvider implements ProviderInterface
      */
     private static function carries(ClientLink $link, array $uuids, array $user): bool
     {
-        $key = self::vlessKey(Raw::string($user, 'vlessUuid'));
+        $key = ClientLink::routeless(Raw::string($user, 'vlessUuid'));
 
         return ($key !== '' && in_array($key, $uuids, true)) || $link->hasCredential(...self::passwordsOf($user));
     }
 
     /**
-     * The uuids a config carries, each as vlessKey() matches it: worked out once for a link matched against every user.
+     * The uuids a config carries, each as ClientLink::routeless() matches it: worked out once for a link matched against every user.
      *
      * @return list<string>
      */
     private static function uuidKeys(ClientLink $link): array
     {
-        return array_map(self::vlessKey(...), array_values(array_filter($link->credentials, static fn(string $credential): bool => preg_match(self::UUID, $credential) === 1)));
-    }
-
-    /**
-     * What a config's VLESS uuid is matched by: the uuid without its third group, which a host's route id replaces.
-     */
-    private static function vlessKey(string $uuid): string
-    {
-        $uuid = strtolower($uuid);
-
-        return strlen($uuid) === 36 ? substr($uuid, 0, 14) . substr($uuid, 18) : '';
+        return array_map(ClientLink::routeless(...), array_values(array_filter($link->credentials, static fn(string $credential): bool => preg_match(self::UUID, $credential) === 1)));
     }
 
     /**

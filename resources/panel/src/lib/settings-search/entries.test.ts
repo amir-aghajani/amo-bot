@@ -106,6 +106,12 @@ describe('searching a panel’s index', () => {
     expect(entryOf(buildIndex(navOfShop(ADMIN_NAV, false)), 'section:/settings/import')).toBeUndefined()
   })
 
+  it('finds «نمایش قیمت» by the words owners use for a price’s look, in either panel', () => {
+    for (const query of ['نمایش قیمت', 'هزار تومان', 'ریال', 'currency']) expect(first(query), query).toBe('section:/bot-settings/prices')
+    expect(first('حذف صفر')).toBe('setting:/bot-settings/prices#price_custom_zeros')
+    expect(first('واحد پول', AGENT)).toBe('setting:/bot-settings/prices#price_custom_currency')
+  })
+
   it('finds the wallet typed on an English keyboard («;dt» is «کیف»)', () => {
     expect(first(';dt')).toBe('section:/bot-settings/wallet')
     expect(first(';dt m,g')).toBe('section:/bot-settings/wallet')

@@ -26,7 +26,17 @@ final class CardPress
     /** The n-th argument after the customer's id, as a whole number; null when missing or not one. */
     public function int(int $index): ?int
     {
-        $arg = $this->args[$index] ?? '';
+        return self::whole($this->args, $index);
+    }
+
+    /**
+     * The n-th of `$args` as a whole number; null when missing or not one.
+     *
+     * @param list<string> $args
+     */
+    public static function whole(array $args, int $index): ?int
+    {
+        $arg = $args[$index] ?? '';
 
         return ctype_digit($arg) && strlen($arg) <= 18 ? (int) $arg : null;
     }

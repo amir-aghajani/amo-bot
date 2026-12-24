@@ -54,7 +54,7 @@ export function isolateMarkup(text: string): string {
  * the next.
  */
 export function unbrokenVersions(text: string): string {
-  return text.replace(/([A-Za-z][\w.+-]*) (?=\d)/g, '$1 ')
+  return text.replace(/([A-Za-z][\w.+-]*) (?=\d)/g, '$1\u00A0')
 }
 
 /** Whether the page reads right to left (the panels do; a test page may not). */

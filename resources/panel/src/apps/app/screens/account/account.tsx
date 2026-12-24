@@ -4,10 +4,10 @@ import { useAccount, useShop } from '@/apps/app/lib/session'
 import { PhoneSection } from '@/apps/app/screens/account/parts/phone'
 import { ProfileCard } from '@/apps/app/screens/account/parts/profile-card'
 import { clubOpen, perksReach, reviewsOpen } from '@/apps/app/screens/home/parts/programs'
-import { openAddress, openTelegramLink } from '@/apps/app/telegram/webapp'
+import { openAddress, openLink } from '@/apps/app/telegram/webapp'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { Badge } from '@/apps/app/ui/visuals'
 import { formatDate } from '@/lib/format'
 
@@ -27,23 +27,12 @@ export default function AccountScreen() {
   const account = useAccount()
   const shop = useShop()
 
-  if (account.isError || shop.isError) {
-    return (
-      <Screen title="حساب من" bottom="tabs">
-        <ErrorView
-          error={account.error ?? shop.error}
-          retry={() => {
-            void account.refetch()
-            void shop.refetch()
-          }}
-        />
-      </Screen>
-    )
-  }
   if (account.data === undefined || shop.data === undefined) {
     return (
       <Screen title="حساب من" bottom="tabs">
-        <LoadingBlocks count={4} />
+        <FirstRead of={[account, shop]}>
+          <LoadingBlocks count={4} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -59,7 +48,15 @@ export default function AccountScreen() {
       {/* The tier only while the club shows it: tiers run, and the perks reach the customer. */}
       <ProfileCard customer={customer} tier={about.programs.loyalty && perks ? (loyalty.tier?.name ?? null) : null} />
 
-      <PhoneSection phone={customer.phone} required={about.phone_required} moments={about.phone_moments} exempt={customer.phone_exempt} iranOnly={about.phone_iran_only} botUrl={bot?.url ?? null} />
+      <PhoneSection
+        phone={customer.phone}
+        required={about.phone_required}
+        moments={about.phone_moments}
+        exempt={customer.phone_exempt}
+        iranOnly={about.phone_iran_only}
+        refused={account.data.phone_refused}
+        botUrl={bot?.url ?? null}
+      />
 
       <Section title="روش‌های ورود" footer="حساب شما در ربات، مینی‌اپ و وب‌سایت فروشگاه یکی است.">
         <Row
@@ -105,7 +102,7 @@ export default function AccountScreen() {
               onClick={() => openAddress(support.url)}
             />
           )}
-          {bot !== null && <Row icon={Bot} tint="#2aabee" title="ربات فروشگاه" subtitle={<span className="ltr">@{bot.username}</span>} onClick={() => openTelegramLink(bot.url)} />}
+          {bot !== null && <Row icon={Bot} tint="#2aabee" title="ربات فروشگاه" subtitle={<span className="ltr">@{bot.username}</span>} onClick={() => openLink(bot.url)} />}
         </Section>
       )}
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
+use App\Modules\Catalog\DTO\Package;
+use App\Modules\Catalog\Services\PlanService;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -27,6 +29,10 @@ use App\Support\Traffic;
  * traffic, term (its days in hours) and devices to the package's, as the API's check requires, and says so — the API
  * still refuses a plan whose other package servers' packages differ, in its own words on the summary.
  *
+ * A usage plan's («پرداخت به ازای مصرف») servers are those that switch a client off and on and sell no packages: the
+ * others are not offered to add (how many, said), an older button for one refused in the API's words, and one on the
+ * draft already marked with why (unfit()) — the save refuses it too.
+ *
  * Every list of choices — the plan's servers, the servers to add, a server's inbounds — goes by pages (View::paged).
  *
  * Actions: `show` (page of the plan's servers), `add` (page), `pick` (server id), `all` (server id), `in` (server id:
@@ -46,9 +52,6 @@ final class PlanServersScreen extends BaseScreen
     /** Who sets a server up for an agent's seat, which has no servers' pages: the main shop's support. */
     private const SETS_UP = 'پشتیبانی';
 
-    /** A package's days in a plan's term: hours. */
-    private const HOURS_A_DAY = 24;
-
     /** What a server sold whole (its panel without inbounds, Hiddify's) gives a sale. */
     private const SOLD_WHOLE = 'این پنل اینباند ندارد و هر سرویس همه پروتکل‌های روشن پنل را می‌گیرد.';
 
@@ -63,17 +66,21 @@ final class PlanServersScreen extends BaseScreen
         $view = View::make(self::TITLE, ...PlanEditScreen::under())
             ->lines(...self::lines($admin, $draft, $servers));
         $taken = array_column($entries, 'server_id');
-        $remaining = array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], $taken, true));
+        $remaining = array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], $taken, true) && self::unfit($server, $draft) === null);
+        $unfit = count(array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], $taken, true) && self::unfit($server, $draft) !== null));
+        if ($unfit > 0) {
+            $view->note(Fmt::number($unfit) . ' سرور که پکیج می‌فروشد یا سرویس را خاموش و روشن نمی‌کند برای پلن «پرداخت به ازای مصرف» نیست.');
+        }
         if ($servers === []) {
             $view->line()->line($admin->seat->isOwner()
-                ? 'هنوز سروری ندارید؛ اول یک سرور اضافه کنید، بعد این‌جا انتخابش کنید.'
+                ? 'هنوز سروری ندارید؛ اول یک سرور اضافه کنید، بعد اینجا انتخابش کنید.'
                 : 'فروشگاه هنوز سروری ندارد که پلن روی آن فروخته شود؛ از ' . self::SETS_UP . ' بخواهید سروری اضافه کند.');
-        } elseif ($remaining === []) {
+        } elseif ($remaining === [] && $unfit === 0) {
             $view->note('همه سرورها به این پلن اضافه شده‌اند.');
         }
 
         if (PlanEditScreen::asking($admin)) {
-            $view->row(Button::to('✔️ ادامه', PlanEditScreen::ID, 'next')->primary());
+            $view->row(Button::to('✔️ ادامه', PlanEditScreen::ID, 'next', 'servers')->primary());
         }
         if ($remaining !== []) {
             $view->row(Button::to(Words::add('سرور'), self::ID, 'add')->success());
@@ -83,7 +90,11 @@ final class PlanServersScreen extends BaseScreen
         }
         $view->paged(1, array_map(static fn(array $entry): Button => Button::to('➖ برداشتن ' . self::name((int) $entry['server_id'], $servers, 36), self::ID, 'del', (int) $entry['server_id'])->danger(), $entries), self::page($args), static fn(int $page): array => [self::ID, Nav::SHOW, [$page]]);
 
-        return $view->help('مشتری هنگام خرید یکی از این سرورها را انتخاب می‌کند و یک اشتراک روی همه اینباندهای آن ردیف می‌گیرد. «کل سرور» یعنی هر اینباندی که روی سرور قابل فروش باشد، حالا و در آینده. روی سروری که پکیج می‌فروشد، پلن یکی از پکیج‌های آن را می‌فروشد و حجم، مدت و تعداد کاربرش همان پکیج است. تا پلن ذخیره نشود، چیزی ذخیره نمی‌شود.')
+        return $view->help('مشتری هنگام خرید یکی از این سرورها را انتخاب می‌کند و یک اشتراک روی همه اینباندهای آن ردیف می‌گیرد. «کل سرور» یعنی هر اینباندی که روی سرور قابل فروش باشد، حالا و در آینده. '
+            . (PlanDraft::usage($draft)
+                ? 'پلن «پرداخت به ازای مصرف» فقط روی سروری فروخته می‌شود که پنلش سرویس را خاموش و روشن کند و پکیج نفروشد: وقتی موجودی کیف پول مشتری تمام شود، سرویس روی پنل خاموش می‌شود.'
+                : 'روی سروری که پکیج می‌فروشد، پلن یکی از پکیج‌های آن را می‌فروشد و حجم، مدت و تعداد کاربرش همان پکیج است.')
+            . ' تا پلن ذخیره نشود، چیزی ذخیره نمی‌شود.')
             ->back(PlanEditScreen::ID, 'sum', 'servers');
     }
 
@@ -97,9 +108,16 @@ final class PlanServersScreen extends BaseScreen
         $servers = PlanEditScreen::options($admin)['servers'];
         $server = CatalogFmt::find($servers, $id);
         $entries = self::entries($draft);
+        // An older button for a server a usage plan is not sold on: refused in the API's words.
+        $unfit = $server === null || !in_array($action, ['pick', 'all', 'in'], true) ? null : self::unfit($server, $draft);
+        if ($unfit !== null) {
+            $admin->alert($unfit);
+
+            return $this->show($admin, []);
+        }
         switch ($action) {
             case 'add':
-                return $this->choices($entries, $servers, self::page($args));
+                return $this->choices($draft, $entries, $servers, self::page($args));
             case 'pick':
                 return $server === null ? $this->show($admin, []) : $this->mode($admin, $server, self::page($args, 1));
             case 'pk':
@@ -111,7 +129,7 @@ final class PlanServersScreen extends BaseScreen
                 }
                 if ($server !== null && !in_array($id, array_column($entries, 'server_id'), true)) {
                     PlanEditScreen::put($admin, ['servers' => [...$entries, ['server_id' => $id, 'all_inbounds' => true, 'inbound_ids' => []]]], 'servers');
-                    $admin->notice('✅ «' . CatalogFmt::name((string) $server['name']) . '» به پلن اضافه شد');
+                    $admin->notice('✅ «' . Fmt::name((string) $server['name']) . '» به پلن اضافه شد');
                 }
                 break;
             case 'in':
@@ -160,6 +178,12 @@ final class PlanServersScreen extends BaseScreen
                 if ($server === null) {
                     break;
                 }
+                $unfit = self::unfit($server, $draft);
+                if ($unfit !== null) {
+                    $admin->alert($unfit);
+                    $admin->forget(self::ID);
+                    break;
+                }
                 if (self::sellsPackages($server)) {
                     return $this->mode($admin, $server);
                 }
@@ -170,7 +194,7 @@ final class PlanServersScreen extends BaseScreen
                 }
                 if (!in_array((int) $server['id'], array_column($entries, 'server_id'), true)) {
                     PlanEditScreen::put($admin, ['servers' => [...$entries, ['server_id' => (int) $server['id'], 'all_inbounds' => false, 'inbound_ids' => $ids]]], 'servers');
-                    $admin->notice('✅ «' . CatalogFmt::name((string) $server['name']) . '» با ' . Persian::number(count($ids)) . ' اینباند به پلن اضافه شد');
+                    $admin->notice('✅ «' . Fmt::name((string) $server['name']) . '» با ' . Persian::number(count($ids)) . ' اینباند به پلن اضافه شد');
                 }
                 $admin->forget(self::ID);
                 break;
@@ -208,12 +232,18 @@ final class PlanServersScreen extends BaseScreen
                     : '⚠️ پشتیبانی فروشگاه اصلی این سرور را برای این فروشگاه پنهان کرده است؛ پلن روی آن فروخته نمی‌شود.';
                 continue;
             }
+            $unfit = self::unfit($server, $draft);
+            if ($unfit !== null) {
+                $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name']));
+                $lines[] = '⚠️ ' . Fmt::e($unfit . ' آن را از پلن بردارید.');
+                continue;
+            }
             if (self::sellsPackages($server)) {
                 $lines = [...$lines, ...self::packageLines($draft, $server, $entry['inbound_ids'])];
                 continue;
             }
             if (self::soldWhole($server)) {
-                $lines[] = '• ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ' · کل سرور';
+                $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name'])) . ' · کل سرور';
                 if (is_string($server['unsellable_reason'] ?? null)) {
                     $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
                 }
@@ -222,7 +252,7 @@ final class PlanServersScreen extends BaseScreen
             }
             $all = (bool) $entry['all_inbounds'];
             $inbounds = array_filter((array) ($server['inbounds'] ?? []), static fn(mixed $inbound): bool => is_array($inbound) && ($all ? self::sellable($inbound) : in_array((int) ($inbound['id'] ?? 0), $entry['inbound_ids'], true)));
-            $lines[] = '• ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
+            $lines[] = '• ' . Fmt::e(Fmt::name((string) $server['name'])) . ' · ' . ($all ? 'کل سرور · ' . Persian::number(count($inbounds)) . ' اینباند قابل فروش' : Persian::number(count($inbounds)) . ' اینباند انتخاب‌شده');
             if (is_string($server['unsellable_reason'] ?? null)) {
                 $lines[] = '⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این سرور را نمی‌بیند.');
             } elseif ($inbounds === []) {
@@ -234,24 +264,26 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * The servers not on the plan yet, to add one: page `$page` of them, each with what it sells now.
+     * The servers not on the plan yet, to add one: page `$page` of them, each with what it sells now — of a usage plan,
+     * only those it may be sold on (unfit()).
      *
+     * @param array<string, mixed> $draft
      * @param list<array{server_id: int, all_inbounds: bool, inbound_ids: list<int>}> $entries
      * @param list<array<string, mixed>> $servers
      */
-    private function choices(array $entries, array $servers, int $page): View
+    private function choices(array $draft, array $entries, array $servers, int $page): View
     {
         $view = View::make(Words::add('سرور'), ...PlanEditScreen::under(Fmt::bare(self::TITLE)))->line('کدام سرور؟');
-        $remaining = array_values(array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], array_column($entries, 'server_id'), true)));
+        $remaining = array_values(array_filter($servers, static fn(array $server): bool => !in_array((int) $server['id'], array_column($entries, 'server_id'), true) && self::unfit($server, $draft) === null));
         // Why a server of the page cannot sell now: its button says only that it cannot (paged() lays CHOICES_MOST a page the same way).
         [$shown, $page] = View::slice($remaining, $page, View::CHOICES_MOST);
         foreach ($shown as $server) {
             if (is_string($server['unsellable_reason'] ?? null)) {
-                $view->line('⚠️ ' . Fmt::e(CatalogFmt::name((string) $server['name'])) . ': ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
+                $view->line('⚠️ ' . Fmt::e(Fmt::name((string) $server['name'])) . ': ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
             }
         }
         $view->paged(1, array_map(static fn(array $server): Button => Button::to(
-            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . CatalogFmt::name((string) $server['name'], 24) . ' · ' . match (true) {
+            (is_string($server['unsellable_reason'] ?? null) ? '⚠️ ' : CatalogFmt::emoji(Words::ACTIVE) . ' ') . Fmt::name((string) $server['name'], 24) . ' · ' . match (true) {
                 self::soldWhole($server) => 'کل سرور',
                 self::sellsPackages($server) => Persian::number(self::sellableCount($server)) . ' پکیج',
                 default => Persian::number(self::sellableCount($server)) . ' اینباند',
@@ -272,7 +304,7 @@ final class PlanServersScreen extends BaseScreen
      */
     private function mode(Admin $admin, array $server, int $page = 1): View
     {
-        $view = View::make(Icons::SERVERS . ' ' . CatalogFmt::name((string) $server['name']), ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
+        $view = View::make(Icons::SERVERS . ' ' . Fmt::name((string) $server['name']), ...PlanEditScreen::under(Fmt::bare(self::TITLE)));
         if (is_string($server['unsellable_reason'] ?? null)) {
             $view->line('⚠️ ' . Fmt::e($server['unsellable_reason'] . ' تا درست نشود، مشتری این پلن را روی آن نمی‌بیند.'));
         }
@@ -300,7 +332,7 @@ final class PlanServersScreen extends BaseScreen
     {
         $pick = $admin->state(self::ID);
         $ticked = array_map(intval(...), (array) ($pick['ids'] ?? []));
-        $view = View::make('☑️ اینباندهای «' . CatalogFmt::name((string) $server['name']) . '»', ...PlanEditScreen::under(Fmt::bare(self::TITLE)))
+        $view = View::make('☑️ اینباندهای «' . Fmt::name((string) $server['name']) . '»', ...PlanEditScreen::under(Fmt::bare(self::TITLE)))
             ->line('اینباندهایی را که این پلن روی آن‌ها فروخته می‌شود علامت بزنید؛ 🚫 روی پنل غیرفعال است.');
         $buttons = [];
         foreach ((array) ($server['inbounds'] ?? []) as $inbound) {
@@ -369,6 +401,12 @@ final class PlanServersScreen extends BaseScreen
      */
     private function package(Admin $admin, array $servers, array $entries, int $id): View
     {
+        if (PlanDraft::usage(PlanEditScreen::draft($admin) ?? [])) {
+            // An older button: a usage plan is sold on no package.
+            $admin->alert(PlanService::USAGE_NO_PACKAGES);
+
+            return $this->show($admin, []);
+        }
         foreach ($servers as $server) {
             foreach (self::sellsPackages($server) ? (array) ($server['inbounds'] ?? []) : [] as $inbound) {
                 if (!is_array($inbound) || (int) ($inbound['id'] ?? 0) !== $id || !is_array($inbound['package'] ?? null)) {
@@ -391,10 +429,10 @@ final class PlanServersScreen extends BaseScreen
                 PlanEditScreen::put($admin, [
                     'servers' => [...array_values(array_filter($entries, static fn(array $entry): bool => $entry['server_id'] !== $serverId)), ['server_id' => $serverId, 'all_inbounds' => false, 'inbound_ids' => [$id]]],
                     'traffic_gb' => rtrim(rtrim(number_format($gb, 2, '.', ''), '0'), '.'),
-                    'duration_hours' => (int) ($inbound['package']['days'] ?? 0) * self::HOURS_A_DAY,
+                    'duration_hours' => (int) ($inbound['package']['days'] ?? 0) * Package::HOURS_A_DAY,
                     'ip_limit' => (int) ($inbound['package']['ip_limit'] ?? 0),
                 ], 'servers');
-                foreach (['traffic_gb', 'duration_hours', 'duration_days', 'ip_limit'] as $field) {
+                foreach (['traffic_gb', 'duration_hours', 'ip_limit'] as $field) {
                     PlanEditScreen::put($admin, [], $field);
                 }
                 $admin->notice('✅ پکیج «' . $name . '» انتخاب شد؛ حجم، مدت و تعداد کاربر پلن همان پکیج شد: ' . self::packageWords($inbound));
@@ -426,7 +464,7 @@ final class PlanServersScreen extends BaseScreen
             }
         }
         if ($package === null) {
-            return ['• ' . Fmt::e(CatalogFmt::name($name)), '⚠️ ' . Fmt::e(ServerSelector::PACKAGE_ONE)];
+            return ['• ' . Fmt::e(Fmt::name($name)), '⚠️ ' . Fmt::e(ServerSelector::PACKAGE_ONE)];
         }
         $title = self::inboundName($package);
         $problem = match (true) {
@@ -437,7 +475,7 @@ final class PlanServersScreen extends BaseScreen
             default => null,
         };
 
-        return ['• ' . Fmt::e(CatalogFmt::name($name)) . ' · پکیج «' . Fmt::e($title) . '» · ' . Fmt::e(self::packageWords($package)), ...$problem === null ? [] : ['⚠️ ' . Fmt::e($problem)]];
+        return ['• ' . Fmt::e(Fmt::name($name)) . ' · پکیج «' . Fmt::e($title) . '» · ' . Fmt::e(self::packageWords($package)), ...$problem === null ? [] : ['⚠️ ' . Fmt::e($problem)]];
     }
 
     /**
@@ -454,7 +492,7 @@ final class PlanServersScreen extends BaseScreen
 
         return $gb !== null
             && $gb === round((int) ($terms['total_bytes'] ?? -1) / Traffic::GIGABYTE, 2)
-            && (int) ($draft['duration_hours'] ?? 0) === (int) ($terms['days'] ?? 0) * self::HOURS_A_DAY
+            && (int) ($draft['duration_hours'] ?? 0) === (int) ($terms['days'] ?? 0) * Package::HOURS_A_DAY
             && (int) ($draft['ip_limit'] ?? -1) === (int) ($terms['ip_limit'] ?? 0);
     }
 
@@ -469,6 +507,24 @@ final class PlanServersScreen extends BaseScreen
         $devices = (int) ($terms['ip_limit'] ?? 0);
 
         return implode(' · ', [Messages::traffic((int) ($terms['total_bytes'] ?? 0)), Persian::number((int) ($terms['days'] ?? 0)) . ' روز', $devices > 0 ? Messages::devices($devices) : 'کاربر نامحدود']);
+    }
+
+    /**
+     * Why a usage plan («پرداخت به ازای مصرف», `$draft`'s kind) is not sold on the server, in the API's words: one that
+     * sells packages, or whose panel does not switch a client off and on (`switches`, where the form's choices say it);
+     * null for one it may be — and for any server of a plan by the term.
+     *
+     * @param array<string, mixed> $server
+     * @param array<string, mixed> $draft
+     */
+    private static function unfit(array $server, array $draft): ?string
+    {
+        return match (true) {
+            !PlanDraft::usage($draft) => null,
+            self::sellsPackages($server) => PlanService::USAGE_NO_PACKAGES,
+            ($server['switches'] ?? true) === false => ServerSelector::USAGE_NO_SWITCH,
+            default => null,
+        };
     }
 
     /**
@@ -502,7 +558,7 @@ final class PlanServersScreen extends BaseScreen
     }
 
     /**
-     * A server of the plan by its name, set apart for a Persian line and cut to `$most` (CatalogFmt::name()); one the
+     * A server of the plan by its name, set apart for a Persian line and cut to `$most` (Fmt::name()); one the
      * form's choices lack by its number.
      *
      * @param list<array<string, mixed>> $servers
@@ -511,7 +567,7 @@ final class PlanServersScreen extends BaseScreen
     {
         $server = CatalogFmt::find($servers, $id);
 
-        return $server !== null ? CatalogFmt::name((string) $server['name'], $most) : 'سرور ' . Persian::digits((string) $id);
+        return $server !== null ? Fmt::name((string) $server['name'], $most) : 'سرور ' . Persian::digits((string) $id);
     }
 
     /**

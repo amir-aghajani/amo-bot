@@ -10,6 +10,7 @@ use App\Modules\Payments\Services\PaymentMethodRules;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Admin\Sections\Customers\Customer;
+use App\Modules\Telegram\Admin\Sections\Customers\CustomerLookup;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -21,6 +22,7 @@ use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Text;
 
 /**
  * A payment method's allow list («✅ لیست سفید»: customers who may use it even while it is off or their account younger
@@ -31,7 +33,7 @@ use App\Modules\Telegram\Admin\Ui\Words;
  * takes no lists.
  *
  * «➕ افزودن مشتری» asks for one customer — «#number», a Telegram id, a @username, or a message of theirs forwarded —
- * and looks them up through the users list's search, an exact match first (as «🛡 مدیران ربات» does: lookup()); several
+ * and looks them up through the users list's search, an exact match first (CustomerLookup); several
  * are offered as buttons, none is said over the question, asked again; the seat's own account is refused (nobody allows
  * or blocks themselves), and a Telegram account linked as the owner unless the seat is the owner; one on this list
  * already opens their row, one on the other list is said to move. Then why («توضیح», optional: «⏭ رد شدن»), and they are
@@ -53,21 +55,12 @@ final class PaymentMethodUsersScreen extends ListScreen
 
     /** What each list does for the method `%s` (plain text): said over it, and on a customer's row. */
     public const ABOUT = [
-        'allow' => 'این مشتری‌ها «%s» را حتی وقتی خاموش است یا حسابشان جوان‌تر از حداقل عمر حساب است می‌بینند؛ مبلغ‌ها و سقف روزانه کارت‌ها برایشان همان است.',
+        'allow' => 'این مشتری‌ها «%s» را حتی وقتی خاموش است یا حسابشان جوان‌تر از حداقل عمر حساب است می‌بینند؛ کمترین و بیشترین مبلغ روش و سقف روزانه کارت‌ها برای آن‌ها هم هست.',
         'block' => '«%s» هرگز به این مشتری‌ها نشان داده نمی‌شود و پرداخت با آن برایشان رد می‌شود؛ رسیدشان خودکار تایید نمی‌شود و رسید تازه برای پرداخت بازشان پذیرفته نمی‌شود.',
     ];
 
-    /** The longest note a list keeps (PaymentMethodRules::NOTE_MAX). */
-    private const NOTE_MOST = 255;
-
     /** Where the customer was when «توضیح» was asked, as its question and «⏭ رد شدن» carry it: neither list, allow, block. */
     private const SEEN = ['n' => null, 'a' => 'allow', 'b' => 'block'];
-
-    /** The most customers one answer offers as buttons when it finds several. */
-    private const FOUND_MOST = 10;
-
-    /** The most pages of the users list's search read for the one typed exactly (BotAdminsScreen::LOOKUP_PAGES). */
-    private const LOOKUP_PAGES = 4;
 
     /** The most of a customer's name and of their note on their button. */
     private const NAME_SHOWN = 24;
@@ -220,20 +213,19 @@ final class PaymentMethodUsersScreen extends ListScreen
         if ($action !== 'add') {
             return $this->show($admin, []);
         }
-        [$term, $forwarded] = self::term($answer);
-        [$exact, $rows, $total] = $this->lookup($admin, $term, $forwarded);
-        if ($rows === [] || ($forwarded && $exact === [])) {
-            throw ApiRefusal::typed('user', $forwarded
+        $sender = self::forwarded($answer);
+        $term = CustomerLookup::term($answer);
+        if ($sender === null && $term === '') {
+            throw ApiRefusal::typed('user', 'شماره مشتری، شناسه تلگرام یا نام کاربری را بنویسید، یا پیامی از او را فوروارد کنید.');
+        }
+        $found = $sender !== null ? CustomerLookup::byTelegram($admin, $sender) : CustomerLookup::find($admin, $term);
+        if ($found->matches === []) {
+            throw ApiRefusal::typed('user', $sender !== null
                 ? 'فرستنده این پیام هنوز مشتری این فروشگاه نشده است.'
                 : 'مشتری‌ای با «' . $term . '» در این فروشگاه پیدا نشد؛ شماره را با # (مثل #۱۲)، شناسه عددی تلگرام یا نام کاربری را با @ بنویسید، یا پیامی از او را فوروارد کنید.');
         }
-        // What is exactly what was typed, else whatever the search found by a part of it.
-        [$matches, $count] = $exact !== [] ? [$exact, count($exact)] : [$rows, $total];
-        if ($count > 1 || count($matches) > 1) {
-            return $this->several($term, $matches, max($count, count($matches)));
-        }
 
-        return $this->found($admin, $matches[0]);
+        return $found->isSeveral() ? $this->several($term, $found) : $this->found($admin, $found->matches[0]);
     }
 
     /**
@@ -300,7 +292,7 @@ final class PaymentMethodUsersScreen extends ListScreen
         $listed = PaymentMethodUserScreen::row($admin, $id, $userId);
         $seen = (string) array_search($listed['rule'] ?? null, self::SEEN, true);
         if (($listed['rule'] ?? null) === $this->rule) {
-            $admin->notice('ℹ️ ' . Customer::name($user) . ' همین حالا در ' . Fmt::bare(self::TITLES[$this->rule]) . ' است.');
+            $admin->notice('ℹ️ ' . Customer::name($user) . ' از قبل در ' . Fmt::bare(self::TITLES[$this->rule]) . ' است.');
 
             return $admin->open(PaymentMethodUserScreen::ID, Nav::SHOW, [$id, $userId]);
         }
@@ -310,7 +302,7 @@ final class PaymentMethodUsersScreen extends ListScreen
             . "\n" . 'چرا؟ دلیلش کنار نامش می‌ماند' . ($this->rule === 'block' ? '، مثلا «رسید جعلی».' : '، مثلا «مشتری قدیمی و مطمئن».');
 
         return $admin->ask((new Prompt('توضیح', self::ID, 'note', [$id, $this->rule, $userId, $seen], $hint, Button::to(Words::CANCEL, self::ID, Nav::SHOW, $id, $this->rule)))
-            ->limits('اختیاری؛ حداکثر ' . Fmt::plain(Fmt::number(self::NOTE_MOST)) . ' نویسه')
+            ->limits('اختیاری؛ حداکثر ' . Fmt::number(PaymentMethodRules::NOTE_MAX) . ' کاراکتر')
             ->ways(Button::to(Words::SKIP, self::ID, 'skip', $id, $this->rule, $userId, $seen)));
     }
 
@@ -345,101 +337,37 @@ final class PaymentMethodUsersScreen extends ListScreen
     }
 
     /**
-     * What was sent at «➕ افزودن مشتری»: a forwarded message's sender's Telegram id (and that it was forwarded), else
-     * the words typed — refused for a sender Telegram hides, or a forward from a channel or a group.
+     * The Telegram id of who sent the message forwarded at «➕ افزودن مشتری»; null for words typed — refused for a sender
+     * Telegram hides, or a forward from a channel or a group.
      *
-     * @return array{0: string, 1: bool}
      * @throws ApiRefusal
      */
-    private static function term(Answer $answer): array
+    private static function forwarded(Answer $answer): ?int
     {
-        $message = $answer->message();
-        $origin = $message['forward_origin'] ?? null;
-        if (is_array($origin)) {
-            $sender = $origin['sender_user']['id'] ?? null;
-            if (($origin['type'] ?? null) === 'user' && is_int($sender)) {
-                return [(string) $sender, true];
-            }
-
-            throw ApiRefusal::typed('user', ($origin['type'] ?? null) === 'hidden_user'
-                ? 'فرستنده این پیام حسابش را در فوروارد پنهان کرده است؛ شناسه عددی تلگرام یا نام کاربری‌اش را بنویسید.'
-                : 'این پیام از یک کاربر نیست؛ پیامی را فوروارد کنید که خود او فرستاده، یا شناسه‌اش را بنویسید.');
+        $origin = $answer->message()['forward_origin'] ?? null;
+        if (!is_array($origin)) {
+            return null;
         }
-        $term = mb_substr(trim($answer->latin()), 0, 100);
-        if ($term === '') {
-            throw ApiRefusal::typed('user', 'شماره مشتری، شناسه تلگرام یا نام کاربری را بنویسید، یا پیامی از او را فوروارد کنید.');
+        $sender = $origin['sender_user']['id'] ?? null;
+        if (($origin['type'] ?? null) === 'user' && is_int($sender)) {
+            return $sender;
         }
 
-        return [$term, false];
+        throw ApiRefusal::typed('user', ($origin['type'] ?? null) === 'hidden_user'
+            ? 'فرستنده این پیام حسابش را در فوروارد پنهان کرده است؛ شناسه عددی تلگرام یا نام کاربری‌اش را بنویسید.'
+            : 'این پیام از یک کاربر نیست؛ پیامی را فوروارد کنید که خود او فرستاده، یا شناسه‌اش را بنویسید.');
     }
 
-    /**
-     * What `$term` finds among the shop's customers (GET /users' search): the rows exactly what was typed (exact()) —
-     * looked for page after page, up to LOOKUP_PAGES, as the search finds by a part, newest first —, the first page's rows
-     * and how many the search found. `$forwarded`: `$term` is a forwarded message's sender's Telegram id, matched as that
-     * alone.
-     *
-     * @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: int}
-     * @throws ApiRefusal
-     */
-    private function lookup(Admin $admin, string $term, bool $forwarded): array
-    {
-        $first = [];
-        $total = 0;
-        for ($page = 1; $page <= self::LOOKUP_PAGES; $page++) {
-            $found = $admin->api->get('/users', ['search' => $term, 'page' => $page]);
-            $rows = Json::rows($found, 'users');
-            $meta = Json::part($found, 'meta');
-            if ($page === 1) {
-                [$first, $total] = [$rows, (int) ($meta['total'] ?? count($rows))];
-            }
-            $exact = $forwarded
-                ? array_values(array_filter($rows, static fn(array $row): bool => ($row['telegram_id'] ?? null) === (int) $term))
-                : self::exact($rows, $term);
-            if ($exact !== [] || $page >= (int) ($meta['last_page'] ?? 1)) {
-                return [$exact, $first, $total];
-            }
-        }
-
-        return [[], $first, $total];
-    }
-
-    /**
-     * The rows that are exactly what was typed — «#number» as a customer's number alone, a bare number as a customer's
-     * number or Telegram id, a handle as the whole username (BotAdminsScreen's).
-     *
-     * @param list<array<string, mixed>> $rows
-     * @return list<array<string, mixed>>
-     */
-    private static function exact(array $rows, string $term): array
-    {
-        if (str_starts_with($term, '#')) {
-            $digits = substr($term, 1);
-
-            return ctype_digit($digits) ? array_values(array_filter($rows, static fn(array $row): bool => ($row['id'] ?? null) === (int) $digits)) : [];
-        }
-        $number = ctype_digit($term) ? (int) $term : null;
-        $handle = mb_strtolower(ltrim($term, '@'));
-
-        return array_values(array_filter($rows, static fn(array $row): bool => ($number !== null && (($row['id'] ?? null) === $number || ($row['telegram_id'] ?? null) === $number))
-            || ($handle !== '' && is_string($row['username'] ?? null) && mb_strtolower($row['username']) === $handle)));
-    }
-
-    /**
-     * The customers one answer found when it is not one alone: each a button that picks them, FOUND_MOST of them —
-     * `$total` how many there are —, and the question again.
-     *
-     * @param list<array<string, mixed>> $rows
-     */
-    private function several(string $term, array $rows, int $total): View
+    /** The customers one answer found when it is not one alone: each a button that picks them, and the question again. */
+    private function several(string $term, CustomerLookup $found): View
     {
         $id = (int) ($this->method['id'] ?? 0);
         $view = View::make(Icons::SEARCH . ' کدام مشتری؟', ...[...$this->path(), Fmt::bare(self::TITLES[$this->rule])])
-            ->line(Fmt::number($total) . ' مشتری با «' . Fmt::ltr($term) . '» پیدا شد؛ کسی را که می‌خواهید بزنید.');
-        if ($total > self::FOUND_MOST || count($rows) > self::FOUND_MOST) {
-            $view->note('همه پیداشده‌ها این‌جا نیستند؛ دقیق‌تر بنویسید: شماره مشتری با #، شناسه عددی تلگرام یا نام کاربری کامل با @.');
+            ->line(Fmt::number($found->total) . ' مشتری با «' . Fmt::ltr($term) . '» پیدا شد؛ روی نام کسی که می‌خواهید بزنید.');
+        if ($found->isCut()) {
+            $view->note('همه پیداشده‌ها اینجا نیستند؛ دقیق‌تر بنویسید: شماره مشتری با #، شناسه عددی تلگرام یا نام کاربری کامل با @.');
         }
-        $buttons = array_map(fn(array $row): Button => Button::to(Customer::label($row, 'last_seen'), self::ID, 'pick', $id, $this->rule, Customer::int($row, 'id')), array_slice($rows, 0, self::FOUND_MOST));
+        $buttons = array_map(fn(array $row): Button => Button::to(Customer::label($row, 'last_seen'), self::ID, 'pick', $id, $this->rule, Customer::int($row, 'id')), $found->shown());
 
         return $view->grid(1, ...$buttons)
             ->row(Button::to(Icons::SEARCH . ' جستجوی دیگر', self::ID, 'add', $id, $this->rule))
@@ -451,8 +379,8 @@ final class PaymentMethodUsersScreen extends ListScreen
      *
      * @param array<string, mixed> $user
      */
-    public static function who(array $user, int $most = 40): string
+    private static function who(array $user, int $most): string
     {
-        return Icons::CUSTOMER . ' ' . Customer::isolate(Fmt::cut(trim(Customer::name($user), "\u{2068}\u{2069}"), $most));
+        return Icons::CUSTOMER . ' ' . Text::isolated(Fmt::cut(trim(Customer::name($user), "\u{2068}\u{2069}"), $most));
     }
 }

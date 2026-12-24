@@ -7,11 +7,13 @@ namespace Tests\Feature\BotAdmin;
 use App\Core\Config\ConfigFile;
 use App\Core\Database\Drivers\ProbeFailedException;
 use App\Core\Database\Drivers\ProbeResult;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\BotState;
 use App\Modules\Users\Enums\UserRole;
+use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Fakes\ProbedDriver;
 
@@ -79,6 +81,43 @@ final class PanelConfigTest extends BotTestCase
         self::assertStringNotContainsString('ذخیره نشده', $this->said()[1] ?? $this->said()[0]);
     }
 
+    /** A draft holds what it changes alone: what changed elsewhere since it was begun is not put back by saving it. */
+    public function testADraftLeftOpenPutsBackNothingChangedElsewhere(): void
+    {
+        $this->file->setMany(['APP_URL' => 'https://old.example.com']);
+        $this->tapAs(Nav::to('ppa', 'e', 0));
+        $this->sayAs('فروشگاه تازه');
+
+        $this->file->setMany(['APP_URL' => 'https://new.example.com']);
+        $this->tapAs(Nav::to('ppa', 'save'));
+        self::assertSame(['فروشگاه تازه', 'https://new.example.com'], [$this->file->get('APP_NAME'), $this->file->get('APP_URL')]);
+    }
+
+    /** The setting the draft itself changes, changed elsewhere since: told once, with its value now, then saved over on purpose. */
+    public function testADraftOverSomeoneElsesChangeIsToldFirstAndSavedOverOnTheSecondTap(): void
+    {
+        $this->tapAs(Nav::to('ppa', 'e', 0));
+        $this->sayAs('نام من');
+        $this->file->setMany(['APP_NAME' => 'نام دیگری']);
+
+        $this->tapAs(Nav::to('ppa', 'save'));
+        self::assertSame(SettingsChangedException::CHANGED_SINCE, $this->popup());
+        self::assertStringContainsString('⚠️ نام برنامه الان: نام دیگری', $this->said()[0]);
+        self::assertStringContainsString('نام من', $this->said()[0], 'the draft stays');
+        self::assertContains(Nav::to('ppa', 'save'), $this->callbacks($this->buttonsCall()));
+        self::assertContains(Nav::to('ppa', 'drop'), $this->callbacks($this->buttonsCall()), 'or theirs is kept');
+        self::assertSame('نام دیگری', $this->file->get('APP_NAME'), 'nothing saved yet');
+
+        $this->tapAs(Nav::to('ppa', 'save'));
+        self::assertSame('نام من', $this->file->get('APP_NAME'));
+
+        $this->tapAs(Nav::to('ppa', 'e', 0));
+        $this->sayAs('نام تازه من');
+        $this->file->setMany(['APP_NAME' => 'باز هم دیگری']);
+        $this->tapAs(Nav::to('ppa', 'save'));
+        self::assertSame('باز هم دیگری', $this->file->get('APP_NAME'), 'another draft is asked anew');
+    }
+
     public function testTheTokenIsCheckedWithTelegramAndNeverShownBack(): void
     {
         $this->tapAs(Nav::to('ppt', 'e', 0));
@@ -94,6 +133,24 @@ final class PanelConfigTest extends BotTestCase
         $this->tapAs(Nav::to('ppt', 'save'));
         self::assertSame([self::TOKEN, 'new_shop_bot'], [$this->file->get('TELEGRAM_BOT_TOKEN'), $this->file->get('TELEGRAM_BOT_USERNAME')]);
         self::assertStringNotContainsString(self::TOKEN, implode("\n", $this->said()));
+    }
+
+    /** The site's address and the Bot API's: what is no http(s) address, or carries a login, is refused at the save and never written. */
+    public function testAnAddressThatIsNoneIsRefusedUnderItsFieldAndNothingIsSaved(): void
+    {
+        $this->file->setMany(['APP_URL' => 'https://shop.example', 'TELEGRAM_API_URL' => 'https://api.telegram.org']);
+        foreach (['ppa' => ['url', 'APP_URL', 'https://shop.example'], 'ppt' => ['api_url', 'TELEGRAM_API_URL', 'https://api.telegram.org']] as $screen => [$field, $line, $kept]) {
+            foreach (['shop.example', 'javascript:alert(1)', 'ftp://shop.example', 'https://root:s3cret@shop.example', "https://shop.example\nhttps://evil.example", 'https://shop.example/#a'] as $typed) {
+                Carbon::setTestNow(now()->addSeconds(10));
+                $this->tapAs(Nav::to($screen, 'e', $field));
+                $this->sayAs($typed);
+                $this->tapAs(Nav::to($screen, 'save'));
+                self::assertStringContainsString('ذخیره نشد', (string) $this->popup(), "{$line}: {$typed}");
+                self::assertStringContainsString('⚠️', $this->lastSaid());
+                self::assertSame($kept, $this->file->get($line), "{$line}: {$typed}");
+            }
+            $this->tapAs(Nav::to($screen, 'drop'));
+        }
     }
 
     public function testTheBotsCardSaysWhenASaveReachesTheMainBot(): void
@@ -173,6 +230,10 @@ final class PanelConfigTest extends BotTestCase
         $this->tapAs(Nav::to('ppv'));
         self::assertStringNotContainsString('cron-token-0123456789abcdef', $this->said()[0], 'kept nowhere');
 
+        $this->send($this->tap(Nav::to('ppv', 'cron'), chat: self::OWNER, message: ['message_id' => 41]));
+        self::assertStringContainsString(Words::OLD_WINDOW, $this->lastSaid());
+        self::assertStringNotContainsString('cron-token-0123456789abcdef', implode("\n", $this->said()) . json_encode($this->offered()), 'a message left from before shows it to nobody');
+
         $this->tapAs(Nav::to('ppv', 'cron'));
         self::assertContains(['text' => '📋 کپی آدرس', 'copy_text' => ['text' => 'http://localhost/cron/cron-token-0123456789abcdef']], array_merge(...$this->inlineKeyboard(0)), 'copied at a tap, on the view that shows it');
     }
@@ -183,7 +244,7 @@ final class PanelConfigTest extends BotTestCase
 
         $this->tapAs(Nav::to('ppa'));
         self::assertStringContainsString("حالت \u{2068}Debug\u{2069}: <b>" . Words::OFF . '</b>', $this->said()[0], 'its state in the summary, once');
-        self::assertContains(['text' => "▶️ روشن کردن «حالت \u{2068}Debug\u{2069}»", 'callback_data' => Nav::to('ppa', 'e', 3, 1)], array_merge(...$this->inlineKeyboard(0)));
+        self::assertContains(['text' => "▶️ روشن کردن «حالت \u{2068}Debug\u{2069}»", 'callback_data' => Nav::to('ppa', 'e', 'debug', 1)], array_merge(...$this->inlineKeyboard(0)));
 
         $this->tapAs(Nav::to('ppa', 'e', 3, 1));
         $this->tapAs(Nav::to('ppa', 'e', 3, 1));
@@ -205,10 +266,10 @@ final class PanelConfigTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ppt'), chat: 7100));
         self::assertStringContainsString('🔒 «توکن ربات اصلی»، «نام کاربری ربات اصلی»، «آدرس', $this->said()[0], 'each said to be the owner\'s');
-        foreach ([0, 1, 2, 5] as $field) {
+        foreach (['token', 'username', 'api_url', 'webhook_secret'] as $field) {
             self::assertNotContains(Nav::to('ppt', 'e', $field), $this->callbacks(0), "field {$field}: not offered");
         }
-        self::assertContains(Nav::to('ppt', 'e', 4), $this->callbacks(0), 'the polling timeout is theirs');
+        self::assertContains(Nav::to('ppt', 'e', 'poll_timeout'), $this->callbacks(0), 'the polling timeout is theirs');
 
         foreach ([0 => ActorRefusedException::OWNERS_BOT, 1 => ActorRefusedException::OWNERS_BOT, 2 => ActorRefusedException::OWNERS_API, 5 => ActorRefusedException::OWNERS_SECRET] as $field => $refusal) {
             $this->send($this->tap(Nav::to('ppt', 'e', $field), chat: 7100));
@@ -246,7 +307,7 @@ final class PanelConfigTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ppa'), chat: 7100));
         self::assertStringContainsString('🔒 «آدرس سایت» را فقط خود مالک عوض می‌کند.', $this->said()[0]);
-        self::assertNotContains(Nav::to('ppa', 'e', 1), $this->callbacks(0));
+        self::assertNotContains(Nav::to('ppa', 'e', 'url'), $this->callbacks(0));
         $this->send($this->tap(Nav::to('ppa', 'e', 1), chat: 7100));
         self::assertSame(ActorRefusedException::OWNERS_ADDRESS, $this->popup());
 
@@ -269,8 +330,8 @@ final class PanelConfigTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('ppv'), chat: 7100));
         self::assertStringContainsString("🔒 «طول \u{2068}Session\u{2069} پنل‌ها»، «کوکی \u{2068}Session\u{2069} همیشه امن» را فقط خود مالک عوض می‌کند.", $this->said()[0]);
-        self::assertNotContains(Nav::to('ppv', 'e', 1), $this->callbacks(0));
-        self::assertNotContains(Nav::to('ppv', 'e', 3, 1), $this->callbacks(0));
+        self::assertNotContains(Nav::to('ppv', 'e', 'session_lifetime'), $this->callbacks(0));
+        self::assertNotContains(Nav::to('ppv', 'e', 'session_secure_cookie', 1), $this->callbacks(0));
         foreach ([1, 3] as $field) {
             $this->send($this->tap(Nav::to('ppv', 'e', $field, 1), chat: 7100));
             self::assertSame(ActorRefusedException::OWNERS_SESSION, $this->popup(), "field {$field}");
@@ -293,9 +354,12 @@ final class PanelConfigTest extends BotTestCase
         self::assertContains(Nav::to('ppa'), $this->callbacks(0), 'the rest of config.php is still theirs');
 
         $this->mysql->probed = [];
-        $this->send($this->tap(Nav::to('ppd', 'test'), chat: 7100));
-        self::assertStringContainsString('مدیریت فروشگاه', $this->said()[0], 'a screen it may not open is the home');
-        self::assertSame([], $this->mysql->probed, 'nothing tried');
+        $before = $this->file->all();
+        foreach (['test', 'save'] as $action) {
+            $this->send($this->tap(Nav::to('ppd', $action), chat: 7100));
+            self::assertStringContainsString('مدیریت فروشگاه', $this->said()[0], 'a screen it may not open is the home');
+        }
+        self::assertSame([[], $before], [$this->mysql->probed, $this->file->all()], 'nothing tried, nothing saved');
 
         $this->tapAs(Nav::to('pp'));
         self::assertContains(Nav::to('ppd'), $this->callbacks(0), 'the owner\'s own linked account has it');

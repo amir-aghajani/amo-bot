@@ -8,21 +8,22 @@ use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
-use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
+use App\Modules\Providers\Support\MarzbanFamily;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
+use App\Modules\Providers\Support\UserPages;
 
 /**
  * ProviderInterface for PasarGuard panels (3.1 and later), on PasarGuardClient — the client of one server's panel,
@@ -58,27 +59,14 @@ final class PasarGuardProvider implements ProviderInterface
 
     private const USERS = '/api/user/by-username/';
 
-    /**
-     * What a subscription token looks like: base64url parts joined by dots (a signed payload, or a JWT), at least 16
-     * characters — PasarGuard signs nothing shorter.
-     */
-    private const TOKEN = '/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){0,2}$/';
+    /** The shortest subscription token PasarGuard signs. */
     private const TOKEN_MIN = 16;
-
-    /** The most parts of a link shown to the panel's subscription route at one try: each is a request. */
-    private const TOKENS_MAX = 3;
 
     /** The proxy settings that are credentials: a protocol's id or password. */
     private const CREDENTIALS = ['id', 'password', 'auth'];
 
     /** The statuses a user's configs are given for (configsOf()). */
     private const SERVED = ['active', 'on_hold'];
-
-    /** How PasarGuard's roles begin the 403 for an action the admin may not take: "Permission denied: groups.read". */
-    private const DENIED = 'Permission denied';
-
-    /** The longest note PasarGuard keeps (it refuses a longer one). */
-    private const NOTE_MAX = 500;
 
     /**
      * A user's auto-delete days that keep the panel from ever deleting it: its clean-up of ended users (the panel's
@@ -91,10 +79,10 @@ final class PasarGuardProvider implements ProviderInterface
         private readonly PanelConnection $connection,
     ) {}
 
-    /** One user read: proves the credentials and the users permission every sale needs. */
+    /** One user read: proves the credentials and the users permission every sale needs. An answer without the list is no PasarGuard's. */
     public function testConnection(): void
     {
-        $this->client->get('/api/users', ['limit' => 1]);
+        PanelHttp::rows($this->client->get('/api/users', ['limit' => 1]), 'users');
     }
 
     /**
@@ -125,9 +113,11 @@ final class PasarGuardProvider implements ProviderInterface
     public function listInbounds(): array
     {
         try {
-            $groups = Raw::objectsOf($this->client->get('/api/groups')['groups'] ?? null);
-        } catch (PanelApiException|AuthenticationException $e) {
-            if (!self::denied($e)) {
+            $groups = PanelHttp::rows($this->client->get('/api/groups'), 'groups');
+        } catch (PasarGuardApiException|AuthenticationException $e) {
+            // An admin's refusal, or its key's.
+            $denied = $e instanceof AuthenticationException ? $e->failure === AuthenticationFailure::Scope : $e->lacksPermission();
+            if (!$denied) {
                 throw $e;
             }
 
@@ -136,7 +126,7 @@ final class PasarGuardProvider implements ProviderInterface
                 tag: '',
                 remark: Raw::string($group, 'name'),
                 enabled: true,
-            ), Raw::objectsOf($this->client->get('/api/groups/simple')['groups'] ?? null));
+            ), PanelHttp::rows($this->client->get('/api/groups/simple'), 'groups'));
         }
 
         return array_map(static fn(array $group): InboundInfo => new InboundInfo(
@@ -168,37 +158,14 @@ final class PasarGuardProvider implements ProviderInterface
             // Never removed by the panel's own clean-up of ended users: the shop removes an ended service itself, after
             // its renewal window — a user's days are set only as it is made (an update does not touch them).
             'auto_delete_in_days' => self::NEVER_AUTODELETE,
-        ] + self::term($spec->expiry) + self::note($spec));
+        ] + MarzbanFamily::term($spec->expiry) + MarzbanFamily::note($spec));
         if (!$spec->enabled) {
-            $user = $this->switchedOff($spec->name);
+            // Its term is kept as it was made: a duration still waiting stays on it, for setClientEnabled().
+            $path = self::USERS . rawurlencode($spec->name);
+            $user = MarzbanFamily::switchedOff(fn(): array => $this->client->put($path, ['status' => 'disabled']), fn() => $this->client->delete($path));
         }
 
-        return $this->clientOf($user, online: null);
-    }
-
-    /**
-     * A user just made, switched off — PasarGuard makes a user active or on hold only —, its term kept as it was made (a
-     * duration still waiting stays on it, for setClientEnabled() to put back on hold). One the panel will not switch off
-     * is taken back: nothing was made. One it will not take back either is there switched on, a failure after the write
-     * (ProviderException::afterWrite()).
-     *
-     * @return array<string, mixed> The user as the panel has it then
-     * @throws ProviderException
-     */
-    private function switchedOff(string $name): array
-    {
-        $path = self::USERS . rawurlencode($name);
-        try {
-            return $this->client->put($path, ['status' => 'disabled']);
-        } catch (ProviderException $e) {
-            try {
-                $this->client->delete($path);
-            } catch (ProviderException) {
-                throw $e->afterWrite();
-            }
-
-            throw $e;
-        }
+        return $this->written($user, $spec->name);
     }
 
     /**
@@ -213,12 +180,12 @@ final class PasarGuardProvider implements ProviderInterface
         $user = $this->client->put($path, [
             'data_limit' => $spec->totalBytes,
             'data_limit_reset_strategy' => 'no_reset',
-        ] + self::term($spec->expiry, $spec->enabled) + self::note($spec));
+        ] + MarzbanFamily::term($spec->expiry, $spec->enabled) + MarzbanFamily::note($spec));
         if ($spec->enabled && $spec->expiry->pendingSeconds() === null) {
             $user = $this->activated($path, $user);
         }
 
-        return $this->clientOf($user, online: null);
+        return $this->written($user, $spec->name);
     }
 
     /**
@@ -249,7 +216,7 @@ final class PasarGuardProvider implements ProviderInterface
     /** revoke_sub: fresh proxy credentials and a new link; every link signed before stops working. */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        return $this->clientOf($this->client->post(self::USERS . rawurlencode($name) . '/revoke_sub'), online: null);
+        return $this->written($this->client->post(self::USERS . rawurlencode($name) . '/revoke_sub'), $name);
     }
 
     /**
@@ -267,12 +234,12 @@ final class PasarGuardProvider implements ProviderInterface
             return;
         }
 
-        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $user = ProviderException::readBefore(fn(): array => $this->user($name));
         if (Raw::string($user, 'status') !== 'disabled') {
             return;
         }
 
-        $pending = self::waitingTerm($user);
+        $pending = MarzbanFamily::waitingTerm($user, self::deadline($user));
         if ($pending !== null) {
             $this->client->put($path, ['status' => 'on_hold', 'on_hold_expire_duration' => $pending]);
 
@@ -295,14 +262,14 @@ final class PasarGuardProvider implements ProviderInterface
     public function findClient(string $name, bool $presence = false): ?ClientInfo
     {
         try {
-            $user = $this->client->get(self::USERS . rawurlencode($name));
+            $user = $this->user($name);
         } catch (NotFoundException) {
             return null;
         }
 
-        $seen = Raw::moment($user['online_at'] ?? null);
+        $seen = Raw::moment($user['online_at'] ?? null)?->getTimestamp() ?? 0;
 
-        return $this->clientOf($user, online: $presence ? $seen !== null && $seen->getTimestamp() >= now()->getTimestamp() - self::ONLINE_WINDOW_SECONDS : null);
+        return $this->clientOf($user, online: $presence ? $seen >= now()->getTimestamp() - self::ONLINE_WINDOW_SECONDS : null);
     }
 
     /**
@@ -323,21 +290,15 @@ final class PasarGuardProvider implements ProviderInterface
     /**
      * A subscription link's token is shown to the panel's own subscription route — `…/{token}/info`, under the path its
      * links use — which answers the user it was signed for: the shop cannot check PasarGuard's signature itself, and a
-     * token's payload is no proof. At most TOKENS_MAX parts that can be a token are asked about, first: they are cheap.
-     * A config's credentials are then matched against every user's proxy settings (users(), without their links: the
-     * one that matches is read on its own).
+     * token's payload is no proof. The few parts that can be a token (MarzbanFamily::tokens()) are asked about first: they
+     * are cheap. A config's credentials are then matched against every user's proxy settings (users(), without their
+     * links: the one that matches is read on its own).
      */
     public function findClientByLink(ClientLink $link): ?ClientInfo
     {
-        $tokens = array_slice(array_values(array_filter($link->tokens, static fn(string $token): bool => strlen($token) >= self::TOKEN_MIN && preg_match(self::TOKEN, $token) === 1)), 0, self::TOKENS_MAX);
-        $path = $tokens === [] ? null : $this->subscriptionPath();
-        if ($path !== null) {
-            foreach ($tokens as $token) {
-                $name = $this->owner($path, $token);
-                if ($name !== '') {
-                    return $this->findClient($name);
-                }
-            }
+        $name = SubscriptionPath::ownerOf(MarzbanFamily::tokens($link, self::TOKEN_MIN), $this->subscriptionPath(...), $this->owner(...));
+        if ($name !== '') {
+            return $this->findClient($name);
         }
 
         if ($link->credentials !== []) {
@@ -379,7 +340,7 @@ final class PasarGuardProvider implements ProviderInterface
      */
     public function configsOf(string $name): array
     {
-        $user = $this->client->get(self::USERS . rawurlencode($name));
+        $user = $this->user($name);
         if (!in_array(Raw::string($user, 'status'), self::SERVED, true)) {
             return [];
         }
@@ -393,41 +354,44 @@ final class PasarGuardProvider implements ProviderInterface
         return self::carrying(ConfigLinks::clean($lines), $user);
     }
 
-    /** Whether a failure is the panel's "Permission denied": a key's (AuthenticationException) or an admin's refusal. */
-    private static function denied(ProviderException $e): bool
+    /**
+     * The user `$name`, read by its username.
+     *
+     * @return array<string, mixed>
+     * @throws NotFoundException when the panel has none
+     * @throws ProviderException
+     */
+    private function user(string $name): array
     {
-        return $e instanceof AuthenticationException
-            ? $e->failure === AuthenticationFailure::Scope
-            : $e instanceof PanelApiException && $e->httpStatus === 403 && str_starts_with($e->panelMessage, self::DENIED);
+        return MarzbanFamily::held($this->client->get(self::USERS . rawurlencode($name)), $name);
     }
 
     /**
-     * Every user, page by page, ordered by the unique username so a page boundary never shifts on a stable panel, until a
-     * short page or the total the answer reports (an answer without one pages on). A panel past MAX_PAGES — or one that
-     * never stops answering full pages — is not listed at once: the sync then asks for each service on its own.
+     * The client a write answered with; an answer without it is a failure after the write (ProviderException::afterWrite()).
      *
-     * `$links`: with each user's subscription link (which PasarGuard signs for each answer), or without.
+     * @param array<string, mixed> $answer
+     * @throws ProviderException
+     */
+    private function written(array $answer, string $name): ClientInfo
+    {
+        return $this->clientOf(MarzbanFamily::written($answer, $name), online: null);
+    }
+
+    /**
+     * Every user, page by page (UserPages), ordered by the unique username so a page boundary never shifts on a stable
+     * panel. `$links`: with each user's subscription link (which PasarGuard signs for each answer), or without.
      *
      * @return \Generator<int, array<string, mixed>>
      * @throws UnsupportedOperationException past MAX_PAGES
      */
     private function users(bool $links = true): \Generator
     {
-        $names = [];
-        for ($page = 0; $page < self::MAX_PAGES; $page++) {
-            $answer = $this->client->get('/api/users', ['offset' => $page * self::PAGE_SIZE, 'limit' => self::PAGE_SIZE, 'sort' => 'username', 'load_sub' => $links ? 'true' : 'false']);
-            $users = Raw::objectsOf($answer['users'] ?? null);
-            foreach ($users as $user) {
-                $names[Raw::string($user, 'username')] = true;
-
-                yield $user;
-            }
-            if (count($users) < self::PAGE_SIZE || count($names) >= Raw::int($answer, 'total', PHP_INT_MAX)) {
-                return;
-            }
-        }
-
-        throw new UnsupportedOperationException(sprintf('The PasarGuard panel lists more than %d users; its clients are read one by one.', self::MAX_PAGES * self::PAGE_SIZE));
+        return UserPages::each('PasarGuard', self::PAGE_SIZE, self::MAX_PAGES, fn(int $offset, int $size): array => $this->client->get('/api/users', [
+            'offset' => $offset,
+            'limit' => $size,
+            'sort' => 'username',
+            'load_sub' => $links ? 'true' : 'false',
+        ]));
     }
 
     /**
@@ -437,7 +401,7 @@ final class PasarGuardProvider implements ProviderInterface
      */
     private function subscriptionPath(): ?string
     {
-        $user = Raw::objectsOf($this->client->get('/api/users', ['offset' => 0, 'limit' => 1, 'load_sub' => 'true'])['users'] ?? null)[0] ?? [];
+        $user = PanelHttp::rows($this->client->get('/api/users', ['offset' => 0, 'limit' => 1, 'load_sub' => 'true']), 'users')[0] ?? [];
         $name = Raw::string($user, 'username');
 
         return SubscriptionPath::find(Raw::string($user, 'subscription_url'), fn(string $path, string $token): bool => $this->owner($path, $token) === $name);
@@ -457,16 +421,7 @@ final class PasarGuardProvider implements ProviderInterface
      */
     private static function credentialsOf(array $user): array
     {
-        $credentials = [];
-        foreach (Raw::nullableArray($user, 'proxy_settings') ?? [] as $settings) {
-            foreach (is_array($settings) ? $settings : [] as $key => $value) {
-                if (is_string($value) && in_array($key, self::CREDENTIALS, true)) {
-                    $credentials[] = $value;
-                }
-            }
-        }
-
-        return $credentials;
+        return MarzbanFamily::credentials(Raw::nullableArray($user, 'proxy_settings'), self::CREDENTIALS);
     }
 
     /**
@@ -490,20 +445,12 @@ final class PasarGuardProvider implements ProviderInterface
             $hash = hash('sha256', $password, true);
             array_push($credentials, base64_encode(substr($hash, 0, 16)), base64_encode($hash));
         }
-        $vless = self::routeless(Raw::string(Raw::array($settings, 'vless'), 'id'));
+        $vless = ClientLink::routeless(Raw::string(Raw::array($settings, 'vless'), 'id'));
         $wireguard = Raw::string(Raw::array($settings, 'wireguard'), 'private_key');
 
         return array_values(array_filter($links, static fn(string $link): bool => ConfigLinks::carrying([$link], $credentials) !== []
-            || ($vless !== '' && stripos($link, 'vless://') === 0 && in_array($vless, array_map(self::routeless(...), ClientLink::find($link)->credentials ?? []), true))
+            || ($vless !== '' && stripos($link, 'vless://') === 0 && in_array($vless, array_map(ClientLink::routeless(...), ClientLink::find($link)->credentials ?? []), true))
             || ($wireguard !== '' && stripos($link, 'wireguard://') === 0 && self::wireguardKey($link) === $wireguard)));
-    }
-
-    /** A VLESS id without its third group, where a host's route goes; empty for anything but an id. */
-    private static function routeless(string $id): string
-    {
-        $id = strtolower($id);
-
-        return strlen($id) === 36 ? substr($id, 0, 14) . substr($id, 18) : '';
     }
 
     /** A WireGuard config's private key: what stands before its host, URL-encoded. */
@@ -516,81 +463,13 @@ final class PasarGuardProvider implements ProviderInterface
     }
 
     /**
-     * The term of a client, as PasarGuard words it: on hold with its duration, or active with a deadline — `expire: 0`
-     * says "none" (null would mean "leave it"). One kept switched off is `disabled` with its term all the same: a term
-     * still waiting keeps its duration, which setClientEnabled() puts back on hold.
-     *
-     * @return array<string, int|string>
-     */
-    private static function term(Expiry $expiry, bool $enabled = true): array
-    {
-        $pending = $expiry->pendingSeconds();
-
-        return [
-            'status' => match (true) {
-                !$enabled => 'disabled',
-                $pending !== null => 'on_hold',
-                default => 'active',
-            },
-            'expire' => $expiry->deadline()?->getTimestamp() ?? 0,
-        ] + ($pending !== null ? ['on_hold_expire_duration' => $pending] : []);
-    }
-
-    /**
-     * The comment (which carries the Telegram id) as the user's note, cut to what PasarGuard keeps — its users have no
-     * Telegram field; nothing to say leaves the panel's note alone.
-     *
-     * @return array{note?: string}
-     */
-    private static function note(ClientSpec $spec): array
-    {
-        $note = $spec->comment ?? ($spec->telegramId !== null ? (string) $spec->telegramId : null);
-
-        return $note !== null ? ['note' => mb_substr($note, 0, self::NOTE_MAX)] : [];
-    }
-
-    /**
-     * A user as the contract's client. PasarGuard counts one total, reported as download (the shop adds the two).
+     * A user as the contract's client.
      *
      * @param array<string, mixed> $user
      */
     private function clientOf(array $user, ?bool $online): ClientInfo
     {
-        $pending = self::waitingTerm($user);
-        $deadline = self::deadline($user);
-
-        return new ClientInfo(
-            name: Raw::string($user, 'username'),
-            enabled: Raw::string($user, 'status') !== 'disabled',
-            downloadBytes: Raw::int($user, 'used_traffic'),
-            totalBytes: Raw::int($user, 'data_limit'),
-            expiry: match (true) {
-                $pending !== null => Expiry::afterFirstUse($pending),
-                $deadline !== null => Expiry::at($deadline),
-                default => Expiry::never(),
-            },
-            subscriptionUrl: $this->connection->subscriptionLink(Raw::string($user, 'subscription_url')),
-            online: $online,
-            lastOnlineAt: Raw::moment($user['online_at'] ?? null),
-        );
-    }
-
-    /**
-     * The term still waiting for the user's first connection, in seconds: on hold, or switched off before its clock
-     * started (switched on, it goes back on hold); null otherwise. A duration on an active user, or beside a deadline, is
-     * a leftover the panel cannot clear, not a term. On a switched-off user without a deadline it is read as waiting, as
-     * PasarGuard reads it: the panel cannot tell it from a leftover — not by `online_at` either, since a term starts only
-     * at traffic since the user's last edit, and a user that connected before is put back on hold when an ended service
-     * is renewed.
-     *
-     * @param array<string, mixed> $user
-     */
-    private static function waitingTerm(array $user): ?int
-    {
-        $seconds = Raw::int($user, 'on_hold_expire_duration');
-        $waits = $seconds > 0 && self::deadline($user) === null && in_array(Raw::string($user, 'status'), ['on_hold', 'disabled'], true);
-
-        return $waits ? $seconds : null;
+        return MarzbanFamily::client($this->connection, $user, self::deadline($user), $online);
     }
 
     /**

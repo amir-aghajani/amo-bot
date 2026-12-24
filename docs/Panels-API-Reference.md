@@ -14,7 +14,7 @@ parameters every panel operation takes:
 | Parameter | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `panel` | path | string: `admin`, `agent` | yes | Which panel: the owner's (`admin`) or an agent's (`agent`). The operation is the same screen in both |
-| `X-Shop` | header | integer, at least 1 | no | The shop the request works in, by its bot's id (`ShopRef.id`; 1 is the main bot). The owner's panel sends the shop its tab shows, taken from the tab's address (`/admin/s/7/…`; `/admin/…` is the main bot), so the session remembers no shop and two tabs can work in two shops. Without it, the request works in the main shop. A value that is not a bot id is a 422 on `shop`; a bot that does not exist is a 404 on `shop` (never the main shop instead), for a sign-in too once its credentials are right. A sign-in returns the session in the shop named. Sections that cover the whole installation ignore it: servers work across every bot's services, and the agency, the panel settings and the imports from another bot always work in the main shop. An agent's panel sends none, since their shop is their bot; naming another bot is a 403 on `shop`. |
+| `X-Shop` | header | integer, at least 1 | no | The shop the request works in, by its bot's id (`ShopRef.id`; 1 is the main bot). The owner's panel sends the shop its tab shows, taken from the tab's address (`/admin/s/7/…`; `/admin/…` is the main bot), so the session remembers no shop and two tabs can work in two shops. Without it, the request works in the main shop. A value that is not a bot id is a 422 on `shop`; a bot that does not exist is a 404 on `shop` (never the main shop instead), for a sign-in too once its credentials are right. A sign-in returns the session in the shop named. Sections that cover the whole installation ignore it: servers work across every bot's services, and the agency, the panel settings and the imports from another bot always work in the main shop. An agent's panel sends the shop its session was opened in: an agent works in their own bot's shop alone, and naming another bot is a 403 on `shop` — what a tab gets once another agent's link replaced the session its browser holds. |
 
 Every operation may also return the common error shape. Objects are closed ([API schemas](API-Schemas.md)).
 
@@ -59,6 +59,7 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`GET /api/{panel}/users/{id}/wallet`](#get-apipanelusersidwallet) | A customer's wallet balance and ledger |
 | [`POST /api/{panel}/users/{id}/wallet`](#post-apipanelusersidwallet) | Credit or debit a customer's wallet |
 | [`POST /api/{panel}/users/{id}/orders`](#post-apipanelusersidorders) | Make an order for a customer by hand («افزودن سفارش»), paid and delivered at once |
+| [`GET /api/{panel}/users/{id}/orders/gifts`](#get-apipanelusersidordersgifts) | The gifts a paid order of a plan made for the customer by hand now would bring them («هدیه همراه خرید»), before it is made |
 | [`PUT /api/{panel}/users/{id}/groups`](#put-apipanelusersidgroups) | Set a customer's groups |
 | [`PUT /api/{panel}/users/{id}/phone-exempt`](#put-apipanelusersidphone-exempt) | Excuse a customer from the shop's phone rule, or hold them to it again |
 | [`GET /api/{panel}/users/{id}/payment-methods`](#get-apipanelusersidpayment-methods) | «روش‌های پرداخت» on a customer's page |
@@ -75,6 +76,7 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`GET /api/{panel}/orders/{id}`](#get-apipanelordersid) | One order, as the list shows it |
 | [`POST /api/{panel}/orders/{id}/retry`](#post-apipanelordersidretry) | Retry delivering a paid order whose delivery failed or stalled |
 | [`POST /api/{panel}/orders/{id}/cancel`](#post-apipanelordersidcancel) | Cancel an unpaid order |
+| [`POST /api/{panel}/orders/{id}/gifts/{gift}/give`](#post-apipanelordersidgiftsgiftgive) | Give an order's gift again («دوباره بده») |
 | [`GET /api/{panel}/payments`](#get-apipanelpayments) | All payments |
 | [`POST /api/{panel}/payments/dismiss`](#post-apipanelpaymentsdismiss) | Reject receipts waiting for review in bulk |
 | [`GET /api/{panel}/payments/{id}`](#get-apipanelpaymentsid) | One payment, as the list shows it |
@@ -96,6 +98,7 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`POST /api/{panel}/subscriptions/{id}/disable`](#post-apipanelsubscriptionsiddisable) | Switch a service off on its panel |
 | [`POST /api/{panel}/subscriptions/{id}/enable`](#post-apipanelsubscriptionsidenable) | Switch a service back on |
 | [`POST /api/{panel}/subscriptions/{id}/move`](#post-apipanelsubscriptionsidmove) | Move a service to another server |
+| [`GET /api/{panel}/subscriptions/{id}/usage-charges`](#get-apipanelsubscriptionsidusage-charges) | The wallet charges of a service the wallet pays as it is used («پرداخت به ازای مصرف», `SubscriptionRow.meter`), newest first |
 | [`GET /api/{panel}/subscriptions/{id}/refund-quote`](#get-apipanelsubscriptionsidrefund-quote) | What deleting the service would give back to its customer's wallet now («بازگشت به کیف پول» in the delete confirmation), worked out by the shop's rule («بازگشت وجه» |
 | [`POST /api/{panel}/subscriptions/{id}/delete`](#post-apipanelsubscriptionsiddelete) | Delete a service from its panel and from the shop |
 | [`GET /api/{panel}/subscriptions/{id}/transfer`](#get-apipanelsubscriptionsidtransfer) | «انتقال سرویس», before it is done |
@@ -162,6 +165,7 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`GET /api/{panel}/referrals/commissions`](#get-apipanelreferralscommissions) | Referral commissions paid |
 | [`GET /api/{panel}/referrals/alerts`](#get-apipanelreferralsalerts) | Alerts on referrers whose referrals look fake |
 | [`POST /api/{panel}/referrals/alerts/{id}/clear`](#post-apipanelreferralsalertsidclear) | Clear a referral alert |
+| [`GET /api/{panel}/currencies`](#get-apipanelcurrencies) | The currencies a price may be written in (a plan's `price_currency` and `fixed_prices`, the extras list's and the builder's currency), each with whether its rate is usable now and the pricing rate a price in it comes to Toman at, and the shop's rounding step |
 | [`GET /api/{panel}/bot/custom-emojis`](#get-apipanelbotcustom-emojis) | The premium emoji the text editor offers, and whether the bot may send them |
 | [`GET /api/{panel}/bot/custom-emojis/{id}/image`](#get-apipanelbotcustom-emojisidimage) | A premium emoji's still picture, fetched from Telegram |
 | [`GET /api/{panel}/bot/custom-emojis/{id}/animation`](#get-apipanelbotcustom-emojisidanimation) | A premium emoji's animation, fetched from Telegram |
@@ -184,10 +188,13 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`PUT /api/{panel}/tutorials/guides/{id}`](#put-apipaneltutorialsguidesid) | Update a guide |
 | [`PATCH /api/{panel}/tutorials/guides/{id}`](#patch-apipaneltutorialsguidesid) | Switch a guide on or off, or mark it ⭐ «پیشنهادی» or not |
 | [`DELETE /api/{panel}/tutorials/guides/{id}`](#delete-apipaneltutorialsguidesid) | Delete a guide with its media |
+| [`POST /api/{panel}/tutorials/guides/{id}/copy`](#post-apipaneltutorialsguidesidcopy) | Copy a guide to a platform of the shop |
 | [`POST /api/{panel}/tutorials/guides/{id}/media`](#post-apipaneltutorialsguidesidmedia) | Add a media item to a guide, after its others |
 | [`POST /api/{panel}/tutorials/guides/{id}/media/reorder`](#post-apipaneltutorialsguidesidmediareorder) | Reorder a guide's media, by the ids of its own items (any other id is passed over) |
 | [`PUT /api/{panel}/tutorials/media/{id}`](#put-apipaneltutorialsmediaid) | Change a media item's caption, and a link's address and label |
 | [`DELETE /api/{panel}/tutorials/media/{id}`](#delete-apipaneltutorialsmediaid) | Delete a media item |
+| [`POST /api/{panel}/tutorials/media/{id}/replace`](#post-apipaneltutorialsmediaidreplace) | Replace a file item's file with another, as a form (`file` |
+| [`POST /api/{panel}/tutorials/copy-main`](#post-apipaneltutorialscopy-main) | In an agent's shop |
 | [`GET /api/{panel}/tutorials/media/{id}/file`](#get-apipaneltutorialsmediaidfile) | A media item's file, for the panel's preview |
 | [`GET /api/{panel}/website`](#get-apipanelwebsite) | The shop's website settings |
 | [`PATCH /api/{panel}/website`](#patch-apipanelwebsite) | Update the website's settings |
@@ -198,7 +205,7 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`POST /api/{panel}/mini-app/logo`](#post-apipanelmini-applogo) | Upload the mini app's logo |
 | [`DELETE /api/{panel}/mini-app/logo`](#delete-apipanelmini-applogo) | Remove the mini app's logo |
 | [`POST /api/{panel}/mini-app/preview`](#post-apipanelmini-apppreview) | Open the mini app as one of the shop's customers sees it, to look and not to act |
-| [`GET /api/{panel}/discount-codes`](#get-apipaneldiscount-codes) | The discount codes, newest first, each with its uses |
+| [`GET /api/{panel}/discount-codes`](#get-apipaneldiscount-codes) | The discount codes the shop made, newest first, each with its uses |
 | [`POST /api/{panel}/discount-codes`](#post-apipaneldiscount-codes) | Create a discount code |
 | [`PUT /api/{panel}/discount-codes/{id}`](#put-apipaneldiscount-codesid) | Update a discount code |
 | [`PATCH /api/{panel}/discount-codes/{id}`](#patch-apipaneldiscount-codesid) | Switch a discount code on or off |
@@ -208,6 +215,13 @@ Screens both panels have: `{panel}` is `admin` in the owner's panel and `agent` 
 | [`PUT /api/{panel}/sales/{id}`](#put-apipanelsalesid) | Update a sale |
 | [`PATCH /api/{panel}/sales/{id}`](#patch-apipanelsalesid) | Switch a sale on or off |
 | [`DELETE /api/{panel}/sales/{id}`](#delete-apipanelsalesid) | Delete a sale |
+| [`GET /api/{panel}/purchase-gifts`](#get-apipanelpurchase-gifts) | The gifts that come with a purchase or a renewal («هدیه همراه خرید») |
+| [`POST /api/{panel}/purchase-gifts`](#post-apipanelpurchase-gifts) | Make an offer |
+| [`GET /api/{panel}/purchase-gifts/report`](#get-apipanelpurchase-giftsreport) | What the gifts given in a span of days came to |
+| [`GET /api/{panel}/purchase-gifts/given`](#get-apipanelpurchase-giftsgiven) | The gifts orders were given, newest first, each with its order, its customer and what became of it |
+| [`PUT /api/{panel}/purchase-gifts/{id}`](#put-apipanelpurchase-giftsid) | Update an offer |
+| [`PATCH /api/{panel}/purchase-gifts/{id}`](#patch-apipanelpurchase-giftsid) | Switch an offer on or off |
+| [`DELETE /api/{panel}/purchase-gifts/{id}`](#delete-apipanelpurchase-giftsid) | Delete an offer |
 | [`GET /api/{panel}/gift-codes`](#get-apipanelgift-codes) | The gift codes, newest first, each with who redeemed it and what it gave |
 | [`POST /api/{panel}/gift-codes`](#post-apipanelgift-codes) | Create a batch of gift codes |
 | [`POST /api/{panel}/gift-codes/discard`](#post-apipanelgift-codesdiscard) | Delete a batch's unredeemed codes, including expired ones |
@@ -348,7 +362,7 @@ All broadcast («ارسال همگانی») runs, newest first. Broadcasts are c
 
 ### POST /api/{panel}/broadcasts/{id}/pause
 
-Pause a broadcast that is sending.
+Pause a broadcast that is sending. A 422 on `status` when it is not.
 
 - **On the website:** the website's admins can also use it, as [`POST /broadcasts/{id}/pause`](Store-Admin-API-Reference.md#post-broadcastsidpause).
 
@@ -369,7 +383,7 @@ Pause a broadcast that is sending.
 
 ### POST /api/{panel}/broadcasts/{id}/resume
 
-Resume a paused broadcast. The scheduler continues sending it.
+Resume a paused broadcast. The scheduler continues sending it. A 422 on `status` when it is not paused.
 
 - **On the website:** the website's admins can also use it, as [`POST /broadcasts/{id}/resume`](Store-Admin-API-Reference.md#post-broadcastsidresume).
 
@@ -390,7 +404,7 @@ Resume a paused broadcast. The scheduler continues sending it.
 
 ### POST /api/{panel}/broadcasts/{id}/cancel
 
-Cancel a broadcast. Messages already sent stay.
+Cancel a broadcast. Messages already sent stay. A 422 on `status` once it is over.
 
 - **On the website:** the website's admins can also use it, as [`POST /broadcasts/{id}/cancel`](Store-Admin-API-Reference.md#post-broadcastsidcancel).
 
@@ -411,7 +425,7 @@ Cancel a broadcast. Messages already sent stay.
 
 ### POST /api/{panel}/broadcasts/{id}/unpin
 
-Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run.
+Unpin a finished pinned broadcast. Starts and returns a new unpin («لغو پین») run. A 422 on `status` when no message of it is pinned, or while it is being unpinned already.
 
 - **On the website:** the website's admins can also use it, as [`POST /broadcasts/{id}/unpin`](Store-Admin-API-Reference.md#post-broadcastsidunpin).
 
@@ -455,24 +469,31 @@ A plan's whole form, to add or update it: its texts, its price, what it gives (0
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes |  |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `description` | string | no | Shown with the plan in the bot; blank for none. |
-| `price` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for a free plan. |
+| `price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) | yes | In `price_currency`: whole Toman, or at most that currency's decimals; 0 for a free plan. A `usage` plan's is its one-time creation fee: blank is 0. |
 | `duration_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in hours from the first connection (a daily plan's is days × 24); 0 never ends. This or `duration_days` is required; when both are sent, this one is used. |
 | `duration_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in whole days (the older alternative to `duration_hours`); 0 never ends. |
 | `traffic_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Gigabytes; 0 for unlimited, which an agent's shop refuses (its traffic is prepaid). |
 | `ip_limit` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Devices at once; 0 for unlimited. |
-| `first_purchase_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), whole Toman below `price`; 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `agent_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), whole Toman below `price`. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `first_purchase_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), in `price_currency` below `price` (in Toman too, after rounding); 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `agent_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), in `price_currency` below `price` (in Toman too, after rounding). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `checkout_note` | string or null | no | A note shown under the bot's checkout for this plan, at most 500 characters. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `button_style` | string: ``, `primary`, `success`, `danger`, `null` or null | no | The colour of its button in the bot's plan list: blue, green or red. Blank or null for the client's default. Left out: the default for a new plan, unchanged for an existing one. |
 | `button_row` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many buttons share its row there, 1 to 3. Left out: a row of its own for a new plan, unchanged for an existing one. |
 | `badge` | string: ``, `bestseller`, `recommended`, `vip`, `null` or null | no | The label its card wears in the mini app and on the website (a PlanBadge). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
+| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
 | `category_id` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | A category id (`PlanCategoryRow.id`); blank or 0 for none. |
 | `servers` | list of [PlanServerEntryInput](API-Schemas.md#planserverentryinput) | yes | At least one, each server once. |
 | `is_active` | boolean | no | Left out: on for a new plan, unchanged for an existing one. |
+| `for_purchase` | boolean or null | no | «در خرید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). Both off is refused — switch the plan off with `is_active` instead. |
+| `for_renewal` | boolean or null | no | «در تمدید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). |
+| `price_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | «ارز قیمت». Left out: IRT for a new plan, unchanged for an existing Toman one; an existing plan priced in another currency is refused without it (a 422 on `price_currency`: a form that knows of no currencies would send Toman as that currency's numbers). A currency whose rate is not usable now is refused (a 422 on `price_currency` saying why): its prices would come to no Toman. |
+| `fixed_prices` | map of [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت ثابت ارزی»: the regular price in other currencies, by code, each above zero at most at its decimals; not IRT nor `price_currency`. Null or {} for none. Left out: none for a new plan, unchanged for an existing one. Refusals under `fixed_prices.<CODE>`. |
+| `billing` | string: ``, `term`, `usage`, `null` or null | no | How the plan is paid for (PlanBilling). Blank, null or left out: `term` for a new plan, unchanged for an existing one. Changed only while no order or service points at the plan, and to `usage` only while no prize or gift gives it (else a 422 on `billing`, which says where it is given). A `usage` plan has no term (`duration_hours`/`duration_days` 0, blank or left out), no traffic (`traffic_gb` 0, blank or left out — in an agent's shop too), no renewals (`for_renewal` left out is off; on is a 422), no `extras` of its own (anything but null is a 422), and is sold only on servers whose panel switches a client off and on and sells no packages (a 422 on `servers`); `price` is its one-time creation fee (0: free). |
+| `gb_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت هر گیگابایت» of a `usage` plan, in `price_currency`, above zero: whole Toman, or up to that currency's decimals and 4 at least (0.025 dollars) — in Toman it comes to whole Toman, rounded up, at most 100,000,000 (more is a 422 on `gb_price`; past it at a later rate the plan is not sold). Required for a new usage plan; blank, null or left out, an existing usage plan keeps its own — but not one written in the currency the save changes from (a 422 on `gb_price`). Ignored for a plan by the term. |
 
 **Answers**
 
@@ -506,7 +527,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -532,7 +553,7 @@ A bulk change of several plans' prices: raise or lower the named prices by a per
 | `mode` | string: `percent`, `amount` | yes | A percent of each price (at most 1000, or 100 for a decrease), or a number of Toman. |
 | `value` | [AmountInput](API-Schemas.md#amountinput) | yes | The percent (decimals allowed) or whole Toman; above zero. |
 | `round_to` | integer: `1`, `100`, `1000`, `10000` | yes | Each new price is rounded to the nearest multiple of this; 1 means whole Toman. |
-| `prices` | list of string: `price`, `first_purchase_price`, `agent_price` | yes | Which prices change: the price, the first-purchase price, the agent price. |
+| `prices` | list of string: `price`, `first_purchase_price`, `agent_price`, `gb_price`, at least 1 | yes | Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). |
 
 **Answers**
 
@@ -543,7 +564,7 @@ A bulk change of several plans' prices: raise or lower the named prices by a per
 
 ### POST /api/{panel}/plans/prices
 
-Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan.
+Raise or lower several plans' prices at once. All or nothing: if any plan cannot take the change (a price below zero, one only its rounding makes free, or a first-purchase or agent price no longer below the price) or, with `previewed`, its prices moved since the preview, nothing changes and a 422 on `plan_ids` names each such plan.
 
 - **On the website:** the website's admins can also use it, as [`POST /plans/prices`](Store-Admin-API-Reference.md#post-plansprices), when the website grants `catalog` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -558,10 +579,14 @@ A bulk change of several plans' prices as it is made: the change previewed (Plan
 | `mode` | string: `percent`, `amount` | yes | A percent of each price (at most 1000, or 100 for a decrease), or a number of Toman. |
 | `value` | [AmountInput](API-Schemas.md#amountinput) | yes | The percent (decimals allowed) or whole Toman; above zero. |
 | `round_to` | integer: `1`, `100`, `1000`, `10000` | yes | Each new price is rounded to the nearest multiple of this; 1 means whole Toman. |
-| `prices` | list of string: `price`, `first_purchase_price`, `agent_price` | yes | Which prices change: the price, the first-purchase price, the agent price. |
+| `prices` | list of string: `price`, `first_purchase_price`, `agent_price`, `gb_price`, at least 1 | yes | Which prices change: the price, the first-purchase price, the agent price, a `usage` plan's price per GB (a plan by the term has none to change; one brought to nothing is refused). A plan priced in another currency takes a percent on its price per GB as written to the nearest of its places (the currency's, 4 at least). |
 | `previewed` | list of object, at most 1000 | no | Each plan's prices as the preview showed them: its `changes`' `id` and `before`. Sent, the change is the one previewed or none: a plan whose prices moved since (another change meanwhile, or this one sent again) is refused with a 422 on `plan_ids` naming it. Left out, the change is applied to the prices as they are. |
 | `previewed[].id` | integer | yes |  |
-| `previewed[].before` | [PlanPrices](API-Schemas.md#planprices) | yes |  |
+| `previewed[].before` | object | yes | The plan's prices as `before` of the preview gave them (PlanPrices). `gb_price` left out reads as null, as a plan by the term has none. |
+| `previewed[].before.price` | string | yes |  |
+| `previewed[].before.first_purchase_price` | string or null | yes |  |
+| `previewed[].before.agent_price` | string or null | yes |  |
+| `previewed[].before.gb_price` | string or null | no |  |
 
 **Answers**
 
@@ -588,24 +613,31 @@ A plan's whole form, to add or update it: its texts, its price, what it gives (0
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes |  |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `description` | string | no | Shown with the plan in the bot; blank for none. |
-| `price` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for a free plan. |
+| `price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) | yes | In `price_currency`: whole Toman, or at most that currency's decimals; 0 for a free plan. A `usage` plan's is its one-time creation fee: blank is 0. |
 | `duration_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in hours from the first connection (a daily plan's is days × 24); 0 never ends. This or `duration_days` is required; when both are sent, this one is used. |
 | `duration_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | The term in whole days (the older alternative to `duration_hours`); 0 never ends. |
 | `traffic_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Gigabytes; 0 for unlimited, which an agent's shop refuses (its traffic is prepaid). |
 | `ip_limit` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Devices at once; 0 for unlimited. |
-| `first_purchase_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), whole Toman below `price`; 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `agent_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), whole Toman below `price`. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `first_purchase_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price of a customer's first purchase in the shop («قیمت خرید اول»), in `price_currency` below `price` (in Toman too, after rounding); 0 makes it free. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
+| `agent_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | The price for agents and members of groups with agent prices («قیمت نماینده»), in `price_currency` below `price` (in Toman too, after rounding). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `checkout_note` | string or null | no | A note shown under the bot's checkout for this plan, at most 500 characters. Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
 | `button_style` | string: ``, `primary`, `success`, `danger`, `null` or null | no | The colour of its button in the bot's plan list: blue, green or red. Blank or null for the client's default. Left out: the default for a new plan, unchanged for an existing one. |
 | `button_row` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many buttons share its row there, 1 to 3. Left out: a row of its own for a new plan, unchanged for an existing one. |
 | `badge` | string: ``, `bestseller`, `recommended`, `vip`, `null` or null | no | The label its card wears in the mini app and on the website (a PlanBadge). Blank or null for none. Left out: none for a new plan, unchanged for an existing one. |
-| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
+| `extras` | [ExtraPricesRequest](API-Schemas.md#extrapricesrequest) or null | no | The plan's own prices for extra traffic, time and devices, in `price_currency`; null to use the shop's. Left out: the shop's for a new plan, unchanged for an existing one. |
 | `category_id` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | A category id (`PlanCategoryRow.id`); blank or 0 for none. |
 | `servers` | list of [PlanServerEntryInput](API-Schemas.md#planserverentryinput) | yes | At least one, each server once. |
 | `is_active` | boolean | no | Left out: on for a new plan, unchanged for an existing one. |
+| `for_purchase` | boolean or null | no | «در خرید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). Both off is refused — switch the plan off with `is_active` instead. |
+| `for_renewal` | boolean or null | no | «در تمدید» (Left out or null: on for a new plan, unchanged for an existing one; anything but a boolean is a 422). |
+| `price_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | «ارز قیمت». Left out: IRT for a new plan, unchanged for an existing Toman one; an existing plan priced in another currency is refused without it (a 422 on `price_currency`: a form that knows of no currencies would send Toman as that currency's numbers). A currency whose rate is not usable now is refused (a 422 on `price_currency` saying why): its prices would come to no Toman. |
+| `fixed_prices` | map of [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت ثابت ارزی»: the regular price in other currencies, by code, each above zero at most at its decimals; not IRT nor `price_currency`. Null or {} for none. Left out: none for a new plan, unchanged for an existing one. Refusals under `fixed_prices.<CODE>`. |
+| `billing` | string: ``, `term`, `usage`, `null` or null | no | How the plan is paid for (PlanBilling). Blank, null or left out: `term` for a new plan, unchanged for an existing one. Changed only while no order or service points at the plan, and to `usage` only while no prize or gift gives it (else a 422 on `billing`, which says where it is given). A `usage` plan has no term (`duration_hours`/`duration_days` 0, blank or left out), no traffic (`traffic_gb` 0, blank or left out — in an agent's shop too), no renewals (`for_renewal` left out is off; on is a 422), no `extras` of its own (anything but null is a 422), and is sold only on servers whose panel switches a client off and on and sells no packages (a 422 on `servers`); `price` is its one-time creation fee (0: free). |
+| `gb_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | «قیمت هر گیگابایت» of a `usage` plan, in `price_currency`, above zero: whole Toman, or up to that currency's decimals and 4 at least (0.025 dollars) — in Toman it comes to whole Toman, rounded up, at most 100,000,000 (more is a 422 on `gb_price`; past it at a later rate the plan is not sold). Required for a new usage plan; blank, null or left out, an existing usage plan keeps its own — but not one written in the currency the save changes from (a 422 on `gb_price`). Ignored for a plan by the term. |
 
 **Answers**
 
@@ -643,7 +675,7 @@ A row's on/off switch (a plan, a category). A JSON boolean only.
 
 ### DELETE /api/{panel}/plans/{id}
 
-Delete a plan. Only a plan no order or service was ever made with; otherwise a 409 (switch it off instead).
+Delete a plan. Only a plan no order or service was ever made with, and that no gift offer («هدیه همراه خرید») gives nor any order is still promised as a free service; otherwise a 409 whose message says why, naming the offer (switch the plan off instead).
 
 - **On the website:** the website's admins can also use it, as [`DELETE /plans/{id}`](Store-Admin-API-Reference.md#delete-plansid), when the website grants `catalog` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -706,6 +738,7 @@ A plan category to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique in the shop. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `is_active` | boolean | no | Left out: on for a new category, unchanged for an existing one. |
@@ -729,7 +762,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -756,6 +789,7 @@ A plan category to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique in the shop. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `is_active` | boolean | no | Left out: on for a new category, unchanged for an existing one. |
@@ -887,7 +921,7 @@ Ban or unban a customer.
 
 ### PUT /api/{panel}/users/{id}/role
 
-Make a customer a bot admin, or take the role back. An admin manages the shop from the bot's private chat («⚙️ مدیریت», /admin) with the owner's access in the main bot and the agent's in an agent's bot while the agency stands, can use /broadcast and the report group's buttons and, while the website lets admins in, its admin API. Taking the role (or a ban) ends their management at their next message. The role of a Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is changed by the owner alone: anyone else — one of the main bot's admins among them — is refused (403 `نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.`).
+Make a customer a bot admin, or take the role back. An admin manages the shop from the bot's private chat («⚙️ مدیریت», /admin) with the owner's access in the main bot and the agent's in an agent's bot while the agency stands, can use /broadcast and the report group's buttons and, while the website lets admins in, its admin API. Taking the role (or a ban) ends their management at their next message. The role of a Telegram account linked as the owner in the main bot (`/settings/owner-telegram`) is changed by the owner alone: anyone else — one of the main bot's admins among them — is refused (403 `نقش حساب تلگرام مالک فروشگاه را فقط خود مالک عوض می‌کند.`). A role asked for in the very moment the account's Telegram account changes is a 409, nothing written: read the customer again.
 
 **Parameters**
 
@@ -976,6 +1010,7 @@ A manual credit or debit, with the line the customer sees in their ledger. A deb
 | `type` | [WalletTransactionType](API-Schemas.md#wallettransactiontype) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, above zero. |
 | `description` | string | no | The ledger line, at most 190 characters. Blank for the default wording. |
+| `expected_balance` | string matching `^(-?[0-9]{1,12}(\.[0-9]{1,2})?)?$` | no | The balance the page showed the admin, as the API gave it (`balance`, "-20000.00" for a debt). Sent, the change is made at that balance alone: another one now is a 409 on `expected_balance` naming it («موجودی این کاربر از وقتی صفحه را دیدید عوض شده و الان …»), nothing written — read the wallet again and show it: a debit may leave a debt the page did not say. The same change sent again under its `Idempotency-Key` is still answered by the line it wrote. Left out or blank: at whatever the balance is. |
 
 **Answers**
 
@@ -1005,6 +1040,7 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `plan_id` | integer or null | no | A plan of the shop, switched on or off; left out or null for support's own numbers. |
+| `expected_gb_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | Required for a `usage` plan («پرداخت به ازای مصرف»), ignored for any other order: the price per GB the screen showed whoever makes the order, in Toman — the plan's `gb_price` —, since the customer's wallet will pay it for every GB. Left out (a client that does not know those plans reads one as free and unlimited), or another than it is now: a 422 on `expected_gb_price` saying the price now, with nothing made. A request repeated with its `Idempotency-Key` is answered by its order. |
 | `traffic_gb` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Whole gigabytes, 0 (unlimited) to 10000. Not in an agent's shop: 0, or more than the agent has left. |
 | `days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Whole days from the first connection, 0 (never ends) to 365. |
 | `devices` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | Devices at once, 0 (unlimited) to 100. |
@@ -1013,6 +1049,9 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 | `payment` | [ManualPayment](API-Schemas.md#manualpayment) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | no | Whole Toman above zero, at most 100,000,000, for `wallet` and `outside`; ignored for `free`. |
 | `note` | string | no | Support's note, kept on the order and said in the report group; at most 300 characters. |
+| `with_gifts` | boolean | no | Whether the order gets the shop's gifts that hold for it («هدیه همراه خرید»); left out, true. A `free` order and one of support's own numbers get none. |
+| `gift_picks` | list of integer, at most 20 | no | The gifts picked where an offer lets the customer choose one (`PurchaseGift.mode` `choice`), by their ids (`PurchaseGiftItem.id`), one of each offer; an offer with none picked gives its first. Ignored without gifts (`with_gifts` false). |
+| `expected_gifts` | string or null | no | The `gifts_key` of the gifts the screen showed (`GET /users/{id}/orders/gifts` at this plan, server and amount): others now are a 409 on `expected_gifts`, nothing made. Left out, the order gets what holds as it is made. Ignored for an order that gets none. |
 
 **Answers**
 
@@ -1020,6 +1059,29 @@ An order support makes for a customer by hand: a plan (`plan_id`), or — withou
 |---|---|---|
 | `200` | The order the key made before, as it is now | [ManualOrderResponse](API-Schemas.md#manualorderresponse) |
 | `201` | Made, paid and delivered — or paid with its delivery failed | [ManualOrderResponse](API-Schemas.md#manualorderresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/{panel}/users/{id}/orders/gifts
+
+The gifts a paid order of a plan made for the customer by hand now would bring them («هدیه همراه خرید»), before it is made.
+
+- **On the website:** the website's admins can also use it, as [`GET /users/{id}/orders/gifts`](Store-Admin-API-Reference.md#get-usersidordersgifts), when the website grants `manual_orders` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `plan_id` | query | integer | yes | The plan the order is of |
+| `server_id` | query | integer | yes | The server its service goes to |
+| `amount` | query | string | no | What the order is paid at, in whole Toman; left out, the plan's price |
+| `gift_picks` | query | string | no | The gifts picked so far where an offer lets the customer choose, by their ids with commas between (`12,45`); an offer with none picked, or none of its gifts among them, gives its first |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [ManualOrderGiftsResponse](API-Schemas.md#manualordergiftsresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### PUT /api/{panel}/users/{id}/groups
@@ -1125,7 +1187,7 @@ A customer's rule on one payment method.
 
 ### POST /api/{panel}/users/{id}/message
 
-Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it.
+Send a customer a message from support («ارسال پیام»). The shop's bot sends it to their Telegram chat (an agent's customer hears from the agent's bot), under its text «پیام پشتیبانی به مشتری» (📩 پیام از طرف پشتیبانی) unless the bot settings' `support_header` is off; a customer with no Telegram, or who blocked the bot, gets it by email when they have one and the shop's email works. It is kept on their website either way. Plain text, at most 3,500 characters as Telegram counts them, an emoji two (422 on `text`, as for an empty one). On the website's admin API, an admin's account (their own included), an agent's, a Telegram account linked as the owner or the agent's own account in their bot is written to only from a panel (403). Answers what came of it; logged with who wrote it. Repeated with the same `Idempotency-Key`, it answers what came of the first: the customer gets the message once.
 
 - **On the website:** the website's admins can also use it, as [`POST /users/{id}/message`](Store-Admin-API-Reference.md#post-usersidmessage).
 
@@ -1134,12 +1196,13 @@ Send a customer a message from support («ارسال پیام»). The shop's bot
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `text` | string | yes | Plain text, line breaks kept; 1 to 3,500 characters once trimmed, counted as Telegram counts them — an emoji is two (blank: 422). |
+| `text` | string, length at least 1, length at most 3500 | yes | Plain text, line breaks kept; 1 to 3,500 characters once trimmed, counted as Telegram counts them — an emoji is two (blank: 422). |
 
 **Answers**
 
@@ -1215,6 +1278,7 @@ A customer group to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
 | `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
@@ -1238,7 +1302,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -1265,6 +1329,7 @@ A customer group to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Unique within the shop. |
 | `agent_pricing` | boolean | no | Its members pay the plans' agent prices. Left out: off for a new group, unchanged for an existing one. |
 | `with_referrals` | boolean | no | A member's referrals join it too (`CustomerGroupRow.with_referrals`). Left out: off for a new group, unchanged for an existing one. |
@@ -1343,7 +1408,7 @@ One order, as the list shows it.
 
 ### POST /api/{panel}/orders/{id}/retry
 
-Retry delivering a paid order whose delivery failed or stalled.
+Retry delivering a paid order whose delivery failed or stalled. A delivery that fails again is a 200 with the order still `failed` (`notes` says why). A 422 on `status` for an order that is not stuck, or that is being delivered at that moment.
 
 - **On the website:** the website's admins can also use it, as [`POST /orders/{id}/retry`](Store-Admin-API-Reference.md#post-ordersidretry).
 
@@ -1364,7 +1429,7 @@ Retry delivering a paid order whose delivery failed or stalled.
 
 ### POST /api/{panel}/orders/{id}/cancel
 
-Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review.
+Cancel an unpaid order. Its open payments are cancelled with it, including one whose receipt waits for review. A 422 on `status` when it is no longer unpaid, or on `note` over 300 characters.
 
 - **On the website:** the website's admins can also use it, as [`POST /orders/{id}/cancel`](Store-Admin-API-Reference.md#post-ordersidcancel).
 
@@ -1387,6 +1452,26 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Cancelled | [OrderResponse](API-Schemas.md#orderresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/{panel}/orders/{id}/gifts/{gift}/give
+
+Give an order's gift again («دوباره بده»): one still waiting, or one that could not be given (`OrderGift.retry`). A gift of any other status, or of an order not delivered, is refused, as is one nothing can give now: the message says why, and the gift stands as it did.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `gift` | path | integer | yes | A gift of the order (`OrderGift.id`) |
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Tried | [OrderResponse](API-Schemas.md#orderresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/{panel}/payments
@@ -1427,9 +1512,9 @@ Which receipts waiting for review to reject: the payments `ids` names, or `all` 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 100 | no | Payment ids, at most 100. Those no longer waiting for review are skipped. |
+| `ids` | list of integer, at least 1, at most 100 | no | Payment ids, at most 100. Those no longer waiting for review are skipped. |
 | `all` | boolean | no | True for every receipt waiting for review that had come by `until`, the oldest first — at most 100 a request (`left` says how many of them still wait). |
-| `until` | string (date-time) | no | With `all`: the previous answer's `until`, so the next round takes no receipt sent since the first began. Left out, now; never later than now. |
+| `until` | string (date-time) | no | With `all`: the `meta.as_of` of the list the admin saw (`GET /payments`), then each answer's `until`, so no round takes a receipt sent since. Left out, now; never later than now. |
 | `note` | string | no |  |
 
 **Answers**
@@ -1490,7 +1575,13 @@ Approve a payment and deliver what it paid for. With a receipt in review, or by 
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
 
-**Body:** none.
+**Body**, as JSON:
+
+What the screen an approval is made from showed.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `expected_status` | [PaymentStatus](API-Schemas.md#paymentstatus) or null | no | The payment's status as the screen showed it: another one now is a 409 on `status`, nothing changed. Left out, none is held to. |
 
 **Answers**
 
@@ -1545,7 +1636,7 @@ Attach one of those deposits to this payment: Rikhtam sends it to the shop again
 
 ### POST /api/{panel}/payments/{id}/reject
 
-Reject a receipt.
+Reject a receipt. The payment fails with the note, its order stays open to be paid again, and the customer is told. A 422 on `status` for a payment with no receipt in review (another decision came first), or on `note` over 300 characters.
 
 - **On the website:** the website's admins can also use it, as [`POST /payments/{id}/reject`](Store-Admin-API-Reference.md#post-paymentsidreject).
 
@@ -1572,7 +1663,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /api/{panel}/payments/{id}/cancel
 
-Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review.
+Cancel an unpaid payment and its open order. If another payment of the order has a receipt waiting for review, only this payment is cancelled and the order stays open for that review. On an online payment held after its order closed (`held`, `cancelled` already) it is support's word that they settled it: nothing moves. A 422 on `status` when its state does not allow it (`actions.cancel`), or on `note` over 300 characters; a 409 on `status` when it is no longer in the `expected_status` sent, nothing changed.
 
 - **On the website:** the website's admins can also use it, as [`POST /payments/{id}/cancel`](Store-Admin-API-Reference.md#post-paymentsidcancel).
 
@@ -1584,11 +1675,12 @@ Cancel an unpaid payment and its open order. If another payment of the order has
 
 **Body**, as JSON:
 
-Support's note to the customer with a decision (a cancellation, a rejection, a service switched off, an agency refused or ended). It is a separate line of the message they get. At most 300 characters; blank for none.
+Support's note to the customer with a payment's cancellation, at most 300 characters (blank for none), and what the question showed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `note` | string | no |  |
+| `expected_status` | [PaymentStatus](API-Schemas.md#paymentstatus) or null | no | As `PaymentApproveRequest.expected_status`. |
 
 **Answers**
 
@@ -1599,7 +1691,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /api/{panel}/payments/{id}/remind
 
-Remind the customer to pay. The answer says whether the reminder reached them.
+Remind the customer to pay. The answer says whether the reminder reached them (`delivery`). Repeated with the same `Idempotency-Key`, it answers what came of the first, and nothing more is sent. A 422 on `status` when the payment no longer waits for the customer (`actions.remind`).
 
 - **On the website:** the website's admins can also use it, as [`POST /payments/{id}/remind`](Store-Admin-API-Reference.md#post-paymentsidremind).
 
@@ -1608,6 +1700,7 @@ Remind the customer to pay. The answer says whether the reminder reached them.
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body:** none.
 
@@ -1666,7 +1759,7 @@ Give an online payment's gateway the transaction id its own panel shows for this
 
 ### POST /api/{panel}/payments/{id}/retry
 
-Retry the delivery of what a paid payment bought.
+Retry the delivery of what a paid payment bought. As `POST /orders/{id}/retry`: a delivery that fails again is a 200 with the order still `failed`, and a payment whose order is not stuck a 422 on `status`.
 
 - **On the website:** the website's admins can also use it, as [`POST /payments/{id}/retry`](Store-Admin-API-Reference.md#post-paymentsidretry).
 
@@ -1687,7 +1780,7 @@ Retry the delivery of what a paid payment bought.
 
 ### POST /api/{panel}/payments/{id}/refund
 
-Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. The service's own refusals (busy, too many panel operations) come as they are.
+Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amount goes to the customer's wallet; a wallet top-up is taken back out of the wallet, and the commission it earned the customer's referrer out of theirs (any other refund's commission stands: its money stays in the shop). What the order gave a service is taken back first: a purchase's service removed (its client off its panel, the service off the shop), a renewal's or an extra's term and traffic taken off the service and its device limit put back (an extra's devices while their period lasts), once; the gifts the order came with too — free services deleted, discount codes switched off, wallet credit taken out of the amount —, but what a code used took off, and a free service paid for since or handed to another customer (`PaymentRow.gifts` says which); in an agent's shop the traffic it drew goes back to the agent. A 422 on `note` over 190 characters (it becomes the wallet line's description) or on `status`, and also when what the order added is gone or cannot be taken back (a top-up already spent, or its commission by the referrer, an agent's traffic already sold, a service whose panel fails, a purchase's service another paid or open order holds, a service handed to another customer since): then nothing is refunded. Refused (422 on `status`) for an order of a service support deleted giving money back (`SubscriptionDeleteRequest.refund_amount`): part of it went back then («بخشی از این سفارش با حذف سرویسش برگردانده شده است.»), or — an order that delete did not count — it was closed with the service («این سفارش با حذف سرویسش بسته شده است؛ بازپرداخت کامل آن ممکن نیست.»). Refused too, nothing refunded, for a delivered renewal or extra of a service on a server that sells fixed packages, whose package is never taken back («این سرور پکیجی است؛ تمدید یا افزودنی روی آن پس گرفته نمی‌شود و چیزی بازپرداخت نشد. …»: delete the service and refund its purchase, or credit the wallet by hand; `actions.refund` false). A service switched off stays off. A 403 for an admin's own payment. With `refund_fingerprint`, a 409 on `status`, nothing refunded, once what the refund takes back or gives is no longer what the row showed (the order delivered since): read the payment again. The service's own refusals come as they are, nothing refunded: a 409 while another change to it is running, a 429 past the shop's panel operations (as `POST /subscriptions/{id}/sync`).
 
 - **On the website:** the website's admins can also use it, as [`POST /payments/{id}/refund`](Store-Admin-API-Reference.md#post-paymentsidrefund), when the website grants `refunds` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1699,11 +1792,12 @@ Refund a paid payment. For a purchase, a renewal or an agent's traffic, the amou
 
 **Body**, as JSON:
 
-Support's note on a refund. It is a line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none.
+A refund: support's note on it, and what its question showed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `note` | string | no |  |
+| `note` | string | no | A line of the message the customer gets and the description of the wallet line the refund writes, so at most 190 characters (a ledger line's limit). Blank for none. |
+| `refund_fingerprint` | string or null | no | The row's `refund_fingerprint` as the question showed it: a refund that would do otherwise by now — its order delivered since (its service would go), another amount, other gifts — is a 409 on `status`, nothing refunded: read the payment again and ask again. Left out, the refund is made as it stands. |
 
 **Answers**
 
@@ -1759,7 +1853,7 @@ One service, as the list shows it.
 
 ### POST /api/{panel}/subscriptions/{id}/sync
 
-Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last).
+Refresh a service from its panel: its usage, term and link, and — on a server that hands configs — its configs read again (one that could not be read keeps the configs read last). A service its panel no longer has comes back `deleted`. A 422 on `status` for a service gone from its panel already; a 502 under `panel` when the panel does not answer; a 429 with `Retry-After` past the shop's 60 panel operations a minute (the owner in the main shop is not counted).
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/sync`](Store-Admin-API-Reference.md#post-subscriptionsidsync).
 
@@ -1780,7 +1874,7 @@ Refresh a service from its panel: its usage, term and link, and — on a server 
 
 ### POST /api/{panel}/subscriptions/{id}/extend
 
-Add days and traffic to a service, on top of what it has.
+Add days and traffic to a service, on top of what it has. Each request adds what it asks, so send an `Idempotency-Key`: repeated with it, the request answers the service as it is and adds nothing. A 422 on `status` for a service that can take none (`actions.extend`), one switched off on its panel, or — asked by anyone but the owner — in an agent's shop whose selling is suspended; on `days` or `traffic_gb` for an amount out of bounds or one the service does not take, on `traffic_gb` too when it is more than the agent has left; on `grant` for neither days nor traffic; on `note` over 300 characters. A 403 for a shop admin's own service. A 502 under `panel` when the panel fails it — or gave no answer and may have added it: look at the service before adding again (the same request repeated with its key is then a 409). A 409 while another change to the service is running. A 429 as `POST …/sync`.
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/extend`](Store-Admin-API-Reference.md#post-subscriptionsidextend), when the website grants `extend` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1789,6 +1883,7 @@ Add days and traffic to a service, on top of what it has.
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -1810,7 +1905,7 @@ Days and traffic to add to one service («افزایش زمان و حجم»), as
 
 ### POST /api/{panel}/subscriptions/{id}/disable
 
-Switch a service off on its panel.
+Switch a service off on its panel. The customer is notified, with the note. A 422 on `status` when it is not active, or on `note` over 300 characters; a 403 for a shop admin's own service; a 409 while another change to it is running; a 502 under `panel` when the panel fails it (its message says so when the switch may have been made all the same: asking again is safe); a 429 as `POST …/sync`.
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/disable`](Store-Admin-API-Reference.md#post-subscriptionsiddisable).
 
@@ -1837,7 +1932,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### POST /api/{panel}/subscriptions/{id}/enable
 
-Switch a service back on.
+Switch a service back on. The customer is notified. For one support switched off (a 422 on `status` otherwise: an ended one needs a renewal); refused besides as `POST …/disable` is (403, 409, 429, 502).
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/enable`](Store-Admin-API-Reference.md#post-subscriptionsidenable).
 
@@ -1858,7 +1953,7 @@ Switch a service back on.
 
 ### POST /api/{panel}/subscriptions/{id}/move
 
-Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened.
+Move a service to another server. It keeps its remaining days and traffic. A target delivering configs alone that gives the new client none, or fails to, has that client taken back and the service stays: a 502 under `target` («سرور مقصد «…»: … کانفیگی نداد؛ …», then the panel's reason in the reader's words). A target delivering the link and configs takes the service without them; they are read when it is next opened. A 422 on `server_id` for a target that can take no service (none chosen, full, switched off, selling fixed packages, kept from the shop by the owner), or on `status` for a service that cannot be moved, or left on a panel that answers (`leave_previous`); a 502 under `previous` or `target`, whichever panel failed — under `previous`, `leave_previous` moves it without that panel; a 403 for a shop admin's own service; a 409 while another change to it is running; a 429 as `POST …/sync`.
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/move`](Store-Admin-API-Reference.md#post-subscriptionsidmove).
 
@@ -1870,7 +1965,7 @@ Move a service to another server. It keeps its remaining days and traffic. A tar
 
 **Body**, as JSON:
 
-Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable.
+Move an active service to another server, keeping its remaining days and traffic. `leave_previous` moves it without contacting the previous panel (when it is unreachable); the old client stays there until that panel answers again, then it is removed by itself (the owner's server page lists it meanwhile). In an agent's shop this is allowed only while that panel is unreachable — or the one a move of it cut short was to (`SubscriptionRow.move_cut_short`), which alone lets a service be moved to its own server.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -1882,6 +1977,26 @@ Move an active service to another server, keeping its remaining days and traffic
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Moved | [SubscriptionResponse](API-Schemas.md#subscriptionresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/{panel}/subscriptions/{id}/usage-charges
+
+The wallet charges of a service the wallet pays as it is used («پرداخت به ازای مصرف», `SubscriptionRow.meter`), newest first: each the traffic it charged for, the Toman and the price per GB, the agent's traffic it drew in an agent's shop, and the month's `usage` order that gathered it. An agent's shop has rows of the agent's traffic alone among them (`bytes` 0, `amount` "0.00", `pool_bytes` above 0): nothing was taken from the customer's wallet. Empty for any other service; a 404 for a service of another shop.
+
+- **On the website:** the website's admins can also use it, as [`GET /subscriptions/{id}/usage-charges`](Store-Admin-API-Reference.md#get-subscriptionsidusage-charges).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [UsageChargesResponse](API-Schemas.md#usagechargesresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/{panel}/subscriptions/{id}/refund-quote
@@ -1905,7 +2020,7 @@ What deleting the service would give back to its customer's wallet now («باز
 
 ### POST /api/{panel}/subscriptions/{id}/delete
 
-Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service.
+Delete a service from its panel and from the shop. With `refund_amount` above 0, that much of what was paid for its current period goes to the customer's wallet in the same commit as the delete takes the service off the shop — a wallet line naming the service and what was paid, «بازگشت وجه سرویس amir_1 (از ۳۰۰٬۰۰۰ تومان پرداختی دوره فعلی)» — and the delete notice says so; each counted order keeps its share (`orders.refunded_amount`), in an agent's shop the traffic left of what the counted orders delivered goes back to the agent's pool — unless the client stays on its panel (`leave_panel`): it goes on using that traffic —, and a full refund of their payments, and of the service's other standing orders, is refused after. What was paid is worked out again at the delete, as `GET /subscriptions/{id}/refund-quote` does: a 422 on `refund_amount` for one that is no whole Toman, above what was paid («… بیشتر است»), above 0 for a service with nothing paid or one that ended, or when the quote is no longer the one `refund_fingerprint` names — the quote's `fingerprint` the amount was chosen from: a renewal delivered or a payment refunded since, another order counted in place of one of the same price, the same orders counting otherwise, or the shop's rule or fee changed (`PUT /bot/settings/refunds`); the message names what was paid now and the amount worked out now, and the amount is to be chosen again (found as the service is removed, after its panel took the delete, the service stays in the shop, marked deleted when its client is gone). A `refund_fingerprint` sent with nothing given back holds the delete to its quote too: the same 422 on `refund_amount` once it changed (a renewal paid since). A 422 on `refund_fingerprint` for a `refund_amount` above 0 sent without one. On the website's admin API a `refund_amount` above 0 asks the `refunds` grant too (403 without). A 422 on `status` while an order of the service is not finished with — unpaid, being delivered, or failed and waiting for a retry (`pending`, `paid`, `processing`, `failed`) —, which it names: «سفارش #142 این سرویس هنوز تمام نشده است …»; deliver, cancel or refund that order first. A 403 for a shop admin's own service. A service the wallet pays as it is used («پرداخت به ازای مصرف», `metered`) has what it used last read from its panel and charged before it goes: a 422 on `status` while its panel does not answer then (it stays, metered still: «پنل الان در دسترس نیست؛ …»), on `leave_panel` for one whose client is still on its panel, and on `refund_amount` above 0 (no period to take a share of). A 422 on `status` too for `leave_panel` while the panel answers (the owner in the main shop may always). A 502 under `panel` when the panel fails the delete — the service stays; its message says so when the client may be gone all the same: asking again is safe —, a 409 while another change to the service is running, and a 429 as `POST …/sync`.
 
 - **On the website:** the website's admins can also use it, as [`POST /subscriptions/{id}/delete`](Store-Admin-API-Reference.md#post-subscriptionsiddelete), when the website grants `delete` ([grants](Store-Admin-API-Reference.md#grants)) and the sign-in is at most 15 minutes old.
 
@@ -1924,7 +2039,7 @@ Delete a service from its panel and from the shop, permanently. The customer is 
 | `note` | string | no |  |
 | `leave_panel` | boolean | no |  |
 | `refund_amount` | string | no | What to give back to the customer's wallet with the delete, whole Toman from 0 to what was paid for its current period (`SubscriptionRefundQuote.paid`, worked out again now); the panels offer `SubscriptionRefundQuote.amount`. Left out, blank or 0: nothing. Refused for a service that ended. A refund above 0 also closes the service's other standing orders to a later full refund (`POST /payments/{id}/refund` refuses them). |
-| `refund_fingerprint` | string | no | With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. |
+| `refund_fingerprint` | string | no | With a `refund_amount` above 0: `SubscriptionRefundQuote.fingerprint` of the quote the amount was chosen from — a delete whose quote counts other orders, counts them otherwise, or follows another rule or fee (`refund_basis`, `refund_fee_percent` changed since), is refused under `refund_amount`. Sent with nothing to give back too, the delete is held to it alike: a renewal paid since, or a service over that runs again, refuses it, nothing deleted. Usage read from the panel since does not change it. Ten characters, so a bot button carries it within Telegram's 64 bytes of button data. |
 
 **Answers**
 
@@ -2332,7 +2447,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `manual` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2346,7 +2462,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `cubepay` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2361,7 +2478,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `zarinpal` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2375,7 +2493,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `zibal` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2389,7 +2507,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `atlaspay` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2402,7 +2521,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `abangateway` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2416,7 +2536,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `aqayepardakht` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2429,7 +2550,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `bitpayir` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2442,7 +2564,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `payping` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2456,7 +2578,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `nextpay` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2469,7 +2591,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `vandar` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2482,7 +2604,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `variza` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2498,7 +2621,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `rikhtam` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2512,7 +2636,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `bluepal` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2526,7 +2651,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `rialit` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2539,7 +2664,8 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `nowpayments` | yes | A driver key (`DriverDescription.key`) from `GET /payment-methods/drivers`. |
-| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | yes | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2548,7 +2674,7 @@ One of:
 | `clear_api_key` | boolean | no | True empties the kept key, which is refused: a NOWPayments method cannot go without one (type another instead). |
 | `ipn_secret` | string | no | The secret NOWPayments signs its notices (IPN) with, from its dashboard (Settings › Payments › Instant payment notifications), which shows it whole only when it is made: 8 to 255 Latin letters, digits and signs. Only a notice it signs is believed. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `ipn_secret`). |
 | `clear_ipn_secret` | boolean | no | True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead). |
-| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars. |
+| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | This method's own Toman per US dollar, 1,000 to 100,000,000, or 0 to use the shop's dollar rate («نرخ ارز»). An order with an exact dollar price is asked exactly that. |
 | `coin` | string | no | NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case ("USDTTRC20" is "usdttrc20"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard. |
 
 **Answers**
@@ -2579,7 +2705,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -2608,7 +2734,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2622,7 +2749,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2636,7 +2764,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2649,7 +2778,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2662,7 +2792,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2674,7 +2805,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2687,7 +2819,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2699,7 +2832,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2711,7 +2845,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2724,7 +2859,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2739,7 +2875,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2752,7 +2889,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2765,7 +2903,8 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)». Left out on an update: unchanged. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `label` | string | no | The checkout button's text, such as «کارت به کارت (ملت)», at most 60 characters. Left out on an update: unchanged. |
 | `enabled` | boolean | no | Left out: on for a new method, unchanged for an existing one. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
 | `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The most amount to pay it is offered for (not less than `min_amount`): whole Toman, blank or null for no most. Left out on an update: unchanged. |
@@ -2774,7 +2913,7 @@ One of:
 | `clear_api_key` | boolean | no | True empties the kept key, which is refused: a NOWPayments method cannot go without one (type another instead). |
 | `ipn_secret` | string | no | The secret NOWPayments signs its notices (IPN) with, from its dashboard (Settings › Payments › Instant payment notifications), which shows it whole only when it is made: 8 to 255 Latin letters, digits and signs. Only a notice it signs is believed. Kept encrypted, never shown back. Left blank or out: the kept one stays; a new method, or one with none kept, is refused without one (a 422 on `ipn_secret`). |
 | `clear_ipn_secret` | boolean | no | True empties the kept secret, which is refused: a NOWPayments method cannot go without one (type another instead). |
-| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman a US dollar is, 1,000 to 100,000,000: what each order is converted at to be asked of NOWPayments in dollars. |
+| `usd_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | This method's own Toman per US dollar, 1,000 to 100,000,000, or 0 to use the shop's dollar rate («نرخ ارز»). An order with an exact dollar price is asked exactly that. |
 | `coin` | string | no | NOWPayments' ticker of the one coin its page asks for, 2 to 20 Latin letters and digits — any case, kept in lower case ("USDTTRC20" is "usdttrc20"); blank for the customer to pick among the coins switched on in NOWPayments' dashboard. |
 
 **Answers**
@@ -2796,7 +2935,7 @@ Switch a payment method on or off. A method whose driver is no longer installed 
 
 **Body**, as JSON:
 
-A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise).
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -2858,6 +2997,7 @@ Register the shop's webhook address with the method's gateway: where it has none
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `replace` | boolean | no | Put the shop's address in place of another the gateway sends its webhooks to — only when the gateway's account is this shop's alone. Left out: false, another address left as it is. |
+| `expected` | string | no | The other address the owner was asked about (`GatewayWebhookState.url` as the screen showed it): with `replace`, only that one is replaced. Another has taken its place since: nothing changes, and the answer is `elsewhere` with the new address and why (`message`). Left out or empty: whatever address is there is replaced. |
 
 **Answers**
 
@@ -2992,6 +3132,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `enabled` | boolean | yes |  |
 | `phone_required` | boolean | yes |  |
 | `phone_scope` | string: `everywhere`, `moments` | yes |  |
@@ -3007,12 +3148,14 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `join_required` | boolean | yes |  |
 
 **`BotWalletSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `topup_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman. Thousands separators are accepted only between groups of three digits ("10,000"). |
 | `topup_presets` | [NumbersInput](#numbersinput) | no | Toman, none below `topup_min`, at most 8. |
 | `topup_random_count` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 8. |
@@ -3025,6 +3168,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `refund_basis` | [RefundBasis](API-Schemas.md#refundbasis) | yes |  |
 | `refund_fee_percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Percent, 0 to 100. |
 
@@ -3032,6 +3176,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `wallet_transfer_enabled` | boolean | yes |  |
 | `wallet_transfer_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman, 1,000 to 500,000,000. |
 | `wallet_transfer_max` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Toman, not below `wallet_transfer_min`. |
@@ -3041,6 +3186,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `card_protect` | boolean | yes |  |
 | `card_to_support` | boolean | yes |  |
 | `receipt_single` | boolean | yes |  |
@@ -3049,6 +3195,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `carry_traffic` | boolean | yes |  |
 | `renew_window_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 365; 0 — any time. |
 | `renew_window_percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 100; 0 — off. |
@@ -3056,11 +3203,13 @@ One of:
 | `renew_reset_traffic` | boolean | yes |  |
 | `renew_reset_time` | boolean | yes |  |
 | `renew_default_method` | [RenewalMethod](API-Schemas.md#renewalmethod) | yes | One of the methods on (a 422 otherwise). |
+| `renewal_plan_change` | boolean | no | Left out, the shop keeps what it has (on by default). |
 
 **`BotAutoRenewSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `auto_renew_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 30. |
 | `auto_renew_default` | boolean | yes |  |
 
@@ -3068,24 +3217,27 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `extras_enabled` | boolean | yes |  |
-| `extra_traffic_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman per GB, above zero. Blank, null or left out for none: only the preset amounts with their own prices are sold. |
+| `extra_traffic_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | Whole Toman per GB, above zero. Blank, null or left out for none: only the preset amounts with their own prices are sold. |
 | `extra_traffic_options` | list of [ExtraOptionInput](API-Schemas.md#extraoptioninput) | no | GB amounts, 1 to 10000, each once, at most 8. Left out for none. |
 | `extra_traffic_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 10000 GB. |
 | `extra_traffic_max` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | `extra_traffic_min` to 10000 GB. |
-| `extra_time_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman per day, above zero. Blank, null or left out for none: only the preset periods with their own prices are sold. |
+| `extra_time_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | Whole Toman per day, above zero. Blank, null or left out for none: only the preset periods with their own prices are sold. |
 | `extra_time_options` | list of [ExtraOptionInput](API-Schemas.md#extraoptioninput) | no | Day counts, 1 to 365, each once, at most 8. Left out for none. |
 | `extra_time_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 365 days. |
 | `extra_time_max` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | `extra_time_min` to 365 days. |
-| `extra_devices_price` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman per device for 30 days, above zero. Blank, null or left out for none: only the preset counts with their own prices are sold. |
+| `extra_devices_price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) or null | no | Whole Toman per device for 30 days, above zero. Blank, null or left out for none: only the preset counts with their own prices are sold. |
 | `extra_devices_options` | list of [ExtraOptionInput](API-Schemas.md#extraoptioninput) | no | Device counts, 1 to 20, each once, at most 8. Left out for none. |
 | `extra_devices_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 20 devices. |
 | `extra_devices_max` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | `extra_devices_min` to 20 devices. |
+| `extras_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | The currency the `extra_…` prices are written in. Left out: unchanged (IRT at first). One whose rate is not usable now is refused, a 422 on `extras_currency`. The prices are read in it (whole Toman, or at most its decimals). |
 
 **`BotRemindersSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `expiry_reminder` | boolean | yes |  |
 | `expiry_reminder_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 30. |
 | `traffic_reminder` | boolean | yes |  |
@@ -3095,6 +3247,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `expired_cleanup` | boolean | yes |  |
 | `expired_cleanup_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 8760 (a year); 0 removes at once. |
 
@@ -3102,6 +3255,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `test_enabled` | boolean | yes |  |
 | `test_per_user` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 100. |
 | `test_period_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 365; 0 for good. |
@@ -3115,18 +3269,21 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `claim_enabled` | boolean | yes |  |
 
 **`BotServiceTransfersSettingsRequest`** — «انتقال سرویس»: the customers' switch (`BotSettingsData.transfer_enabled`).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `transfer_enabled` | boolean | yes |  |
 
 **`BotClientNamesSettingsRequest`** — «نام کاربری سرویس»: the patterns and the buyers' choices. A pattern left blank is its default; one with an unknown variable, another character, or neither `{n}` nor `{random}` nor `{seq}` beside `{username}`, `{tg_id}` or `{user_id}` (`{seq}` alone names every customer's first service alike) is refused under its field.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `name_pattern` | string | no | At most 48 characters. |
 | `test_name_pattern` | string | no | At most 48 characters. |
 | `name_random` | boolean | yes |  |
@@ -3136,6 +3293,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `custom_enabled` | boolean | yes |  |
 | `custom_traffic_tiers` | list of [PriceTierInput](#pricetierinput) | no | `from` 1 to 10000 GB, each once, at most 10; left out for none. |
 | `custom_traffic_min` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 10000 GB. |
@@ -3147,11 +3305,13 @@ One of:
 | `custom_days_options` | [NumbersInput](#numbersinput) | no | 1 to 365 days, at most 8. |
 | `custom_devices` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 100; 0 — unlimited. |
 | `custom_servers` | [NumbersInput](#numbersinput) | no | Server ids, at most 50. |
+| `custom_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | The currency the tiers' prices are written in. Left out: unchanged (IRT at first). One whose rate is not usable now is refused, a 422 on `custom_currency`. |
 
 **`BotReferralSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `referral_enabled` | boolean | yes |  |
 | `referral_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Percent, 1 to 100. |
 | `referral_renewal_rate` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Percent, 0 to 100: what a renewal earns instead of `referral_rate`. |
@@ -3169,6 +3329,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `report_purchases` | boolean | yes |  |
 | `report_renewals` | boolean | yes |  |
 | `report_tests` | boolean | yes |  |
@@ -3188,18 +3349,21 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `qr_enabled` | boolean | yes |  |
 
 **`BotGiftCodesSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `gift_codes_enabled` | boolean | yes |  |
 
 **`BotWheelSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `wheel_enabled` | boolean | yes |  |
 | `wheel_cooldown_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 720. |
 | `wheel_buyers_only` | boolean | yes |  |
@@ -3209,12 +3373,25 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `cashback_enabled` | boolean | yes |  |
+
+**`BotPaygSettingsRequest`** — «پرداخت به ازای مصرف».
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
+| `payg_enabled` | boolean | yes |  |
+| `payg_stop_balance` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, 0 to 100,000,000. |
+| `payg_least_charge` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, 1 to 100,000,000. |
+| `payg_warn_gb` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 1000 GB; 0 for no reminder. |
+| `payg_delete_after_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 365 days; 0 keeps them. |
 
 **`BotLotterySettingsRequest`** — «قرعه‌کشی شبانه»: only the amount field of the chosen prize kind is read; the other prize fields keep their values.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `lottery_enabled` | boolean | yes |  |
 | `lottery_time` | string | yes | "HH:MM" from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "9:5" is 09:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused). |
 | `lottery_winners` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 20. |
@@ -3230,13 +3407,30 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `hold_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 1440 minutes. |
 
 **`BotAgentPerksSettingsRequest`**
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `agents_without_perks` | boolean | yes |  |
+
+**`BotPricesSettingsRequest`** — «نمایش قیمت» (`BotSettingsData.price_*`): the two displays and where each shows.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
+| `price_custom_currency` | string: `toman`, `rial` | yes |  |
+| `price_custom_zeros` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 6. |
+| `price_custom_unit` | string | yes | At most 16 characters; blank for the number alone. |
+| `price_bot_messages` | string: `main`, `custom` | yes |  |
+| `price_bot_buttons` | string: `main`, `custom` | yes |  |
+| `price_web` | string: `main`, `custom` | yes |  |
+| `price_main_currency` | string: `toman`, `rial` | yes |  |
+| `price_main_zeros` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 6. |
+| `price_main_unit` | string | yes | At most 16 characters; blank for the number alone. |
 
 **Answers**
 
@@ -3332,7 +3526,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -3471,7 +3665,7 @@ A backup file to restore, as a browser form uploads it.
 
 ### POST /api/{panel}/backups/restore
 
-Restore the file an inspection kept, all of it or nothing — the state now kept first, to download (`kept`). A shop's restore touches its own rows alone and signs its customers out of its website and mini app; the whole installation's signs every shop's customers out. The panels' own sign-ins stay. The whole installation's keeps each bot's webhook secret as it is now (a bot deleted since comes back with none), and every restore keeps the webhook addresses it brings back without their secret. A file made before 0.11.0 is refused to an admin working a bot's management with its owner's or agent's seat, as at the inspection (403).
+Restore the file an inspection kept, all of it or nothing — the state now kept first, to download (`kept`). A shop's restore touches its own rows alone and signs its customers out of its website and mini app; the clients of its «پرداخت به ازای مصرف» services sold since the backup are removed from their panels, and with more of them now than the inspection's `warnings` said, it is refused (422 under `file`): inspect the file again; the whole installation's signs every shop's customers out. The panels' own sign-ins stay. The whole installation's keeps each bot's webhook secret as it is now (a bot deleted since comes back with none), and every restore keeps the webhook addresses it brings back without their secret. A file made before 0.11.0 is refused to an admin working a bot's management with its owner's or agent's seat, as at the inspection (403).
 
 **Body**, as JSON:
 
@@ -3593,6 +3787,7 @@ A new keyboard layout: its type and its rows in reading order (the first button 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `type` | [KeyboardType](#keyboardtype) | yes |  |
 | `rows` | list of list of [KeyboardButtonInput](#keyboardbuttoninput) | yes |  |
 
@@ -3743,6 +3938,17 @@ Clear a referral alert. The referrer earns start gifts and plan rewards again fr
 | `204` | [NoContent](API-Schemas.md#response-nocontent) | none |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### GET /api/{panel}/currencies
+
+The currencies a price may be written in (a plan's `price_currency` and `fixed_prices`, the extras list's and the builder's currency), each with whether its rate is usable now and the pricing rate a price in it comes to Toman at, and the shop's rounding step — so a form can say what a price comes to before it is saved (the save itself works it out). On both panels, an agent's too: the owner's rates («نرخ ارز») serve every shop.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [CurrenciesResponse](#currenciesresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### GET /api/{panel}/bot/custom-emojis
 
 The premium emoji the text editor offers, and whether the bot may send them.
@@ -3826,6 +4032,7 @@ Save the switch and the map. Turning it on is refused (422 on `enabled`) until t
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `enabled` | boolean | no | Left out: as it is. |
 | `items` | list of [PremiumTextItem](#premiumtextitem), at most 100 | no | The whole map, in order; left out: as it is. |
 
@@ -3944,6 +4151,7 @@ A platform to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | 1 to 64 characters, unique in the shop; a plain emoji may lead it («🤖 اندروید»). |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `kind` | string | no | A TutorialPlatformKind. Left out: `other` for a new platform, unchanged for an existing one. |
@@ -3967,7 +4175,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -3992,6 +4200,7 @@ A platform to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | 1 to 64 characters, unique in the shop; a plain emoji may lead it («🤖 اندروید»). |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): the name must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its name still starts with an emoji. |
 | `kind` | string | no | A TutorialPlatformKind. Left out: `other` for a new platform, unchanged for an existing one. |
@@ -4063,7 +4272,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -4082,6 +4291,7 @@ A guide to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `platform_id` | integer | yes | A platform of the shop. Another than the guide's own moves it there, after its guides. |
 | `title` | string | yes | 1 to 64 characters, unique on its platform. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the title's leading emoji (a custom emoji id, digits): the title must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its title still starts with an emoji. |
@@ -4114,6 +4324,7 @@ A guide to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `platform_id` | integer | yes | A platform of the shop. Another than the guide's own moves it there, after its guides. |
 | `title` | string | yes | 1 to 64 characters, unique on its platform. |
 | `emoji_id` | string or null | no | The premium emoji the bot draws for the title's leading emoji (a custom emoji id, digits): the title must start with an emoji while one is set. Blank or null for none. Left out: none for a new one; an existing one keeps its own while its title still starts with an emoji. |
@@ -4173,6 +4384,32 @@ Delete a guide with its media; their files go once the deletion is saved.
 | `204` | [NoContent](API-Schemas.md#response-nocontent) | none |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### POST /api/{panel}/tutorials/guides/{id}/copy
+
+Copy a guide to a platform of the shop — its own too —, after that platform's guides: its steps, install links, import address, premium emoji and media in order. The copy is switched off (a draft customers do not see until it is switched on) and not featured. Without a `title` it keeps the guide's when that is free on the platform, else «… (کپی)», «… (کپی ۲)» and on up to «… (کپی ۹)» — picked as the copy is saved, by the database's comparison of titles, so two copies at once get different ones. A file on the host is copied (an agent's shop: all of them within its quota, else nothing is copied: a 422 on `file`); one only the shop's bot holds keeps its Telegram file id; one neither holds, or whose state could not be read, is left out (`left_out`). A 422 on `platform_id` (no platform of the shop), on `title` (1 to 64 characters, unique on the platform; no free name found), or on `status` once the platform has 30 guides. A 503 while the host's disk is nearly full.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+Where a guide is copied to, and the copy's title.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `platform_id` | integer | yes | A platform of the shop: the guide's own, or another. |
+| `title` | string | no | 1 to 64 characters, unique on that platform. Left out or blank: the guide's own when free there, else «… (کپی)», «… (کپی ۲)» and on. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `201` | Copied | [TutorialGuideCopyResponse](#tutorialguidecopyresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### POST /api/{panel}/tutorials/guides/{id}/media
 
 Add a media item to a guide, after its others: a file as a form (`file`, with an optional `caption`), kept in the shop's own folder, or a link as JSON (`kind` link, its `url`, its button's `label`, a `caption`). A file's kind is told by its content: a JPEG, PNG or WebP picture is a `photo` (at most 10 MB), an MP4 a `video` and a GIF an `animation` (at most 50 MB each), any other file a `document` (at most 50 MB; an installer — apk, ipa, exe, msi, dmg, deb, AppImage —, an archive, a PDF; never a script or a page: php, phtml, phar, html, htm, xhtml, shtml, svg, js, mjs, cgi, pl, py, sh, bat or cmd). A picture is kept written again without its metadata (camera, location; its `size` what is kept); a video, a GIF and a document keep their bytes. A 422 on `file` for a form with no file, a file it refuses, one past its kind's most, one past what PHP takes on this host (`limits.upload_bytes`: «فایل بزرگ‌تر از حد مجاز سرور است.») or one that would take an agent's shop past its quota (`usage.quota`); on `kind` for a JSON body whose `kind` is not `link` (a file goes as a form); on `url` (an http or https address as TutorialMediaLinkRequest says), on `label` (at most 64 characters) or on `caption` (Telegram HTML as the bot texts take it, at most 1024 characters as shown); on `status` once the guide has 10 items. A 503 with no field while the file would leave the host's disk less than 200 MB free («فضای ذخیره سرور پر شده و فعلا فایلی پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.»), as an uploaded receipt's picture is refused then. A form larger than PHP accepts is a 413; a form field that is not UTF-8 is a 422 on that field.
@@ -4226,7 +4463,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -4237,7 +4474,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 ### PUT /api/{panel}/tutorials/media/{id}
 
-Change a media item's caption, and a link's address and label. A 422 on `caption`, `url` or `label` as when adding it, and on `url` or `label` for a file, which has neither.
+Change a media item's caption, and a link's address and label. A 422 on `caption`, `url` or `label` as when adding it, and on `url` or `label` for a file, which has neither; on `status` when the item was deleted or replaced meanwhile.
 
 **Parameters**
 
@@ -4251,6 +4488,7 @@ A media item's words: a field sent changes, one left out stays.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `caption` | string or null | no | Telegram HTML shown with it, at most 1024 characters as shown. Blank or null for none. |
 | `url` | string | no | A link's address: http or https, written whole (`https://…`), at most 512 characters, to a domain (not localhost, not an IP address), with no user name or password and no space or invisible character (a zero-width non-joiner in its path is fine). A file has none. |
 | `label` | string or null | no | A link's button text, at most 64 characters; blank or null for «🎬 دیدن ویدیو». A file has none. |
@@ -4277,6 +4515,45 @@ Delete a media item; its file goes once the deletion is saved.
 | Status | What it is | Body |
 |---|---|---|
 | `204` | [NoContent](API-Schemas.md#response-nocontent) | none |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/{panel}/tutorials/media/{id}/replace
+
+Replace a file item's file with another, as a form (`file`; a `caption` is ignored: the item keeps its own): a new item takes the old one's place — its caption, its place among the guide's media — and the old one is deleted, its file going once that is saved. A new id, so no cache keeps showing the old file. The file is judged as an upload is (`POST /tutorials/guides/{id}/media` says how), its kind following the new file; an agent's quota counts the old file as freed. A 422 on `file` for a link (it has no file: change its address), a form with no file or a file refused as an upload is; on `status` when the item was deleted meanwhile. A 503 while the host's disk is nearly full.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as a form (`multipart/form-data`):
+
+A file to add to a guide, as a browser form uploads it; its kind is told by its content (`POST /tutorials/guides/{id}/media` says how).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `file` | file | yes |  |
+| `caption` | string | no | Telegram HTML shown with it, at most 1024 characters as shown. Blank or left out: none. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `201` | Replaced | [TutorialMediaResponse](#tutorialmediaresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/{panel}/tutorials/copy-main
+
+In an agent's shop — the agent's own panel, or the owner's opened on it —: add the main shop's devices and guides it lacks — a device by name, a guide by title on its device, as «بازگرداندن پیش‌فرض‌ها» adds the defaults —, of the main shop's devices customers see (switched on, with a guide switched on) and their switched-on guides, switched on, after the shop's own. Nothing it has is changed, moved or deleted; what would pass the limits (20 devices, 30 guides a device) is left out. Each added guide's links are copied and its files on the host copied within the agent's quota (the rest left out: `no_room`); a file only the main bot holds is left out (`bot_only`: a Telegram file id is one bot's alone). A 422 on `status` in the main shop.
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Copied | [TutorialCopyMainResponse](#tutorialcopymainresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/{panel}/tutorials/media/{id}/file
@@ -4323,6 +4600,7 @@ A partial update of the website's settings; each panel card sends its own fields
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `enabled` | boolean | no | Switching on needs an address, sent now or already stored. |
 | `url` | string | no | The site's address: http(s) with a host, no ? or #, at most 255 characters. Blank for none, which is refused while the website is on. |
 | `origins` | list of string or string | no | Other allowed origins: a list, or text as the admin types it (one per line, or comma-separated). At most 10, each http(s) with a host and optionally a port, nothing after it. Empty for none. |
@@ -4380,6 +4658,7 @@ A partial update of the mini app's settings: a field sent changes, one left out 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `enabled` | boolean | no | Switching on needs APP_URL on https. |
 | `title` | string | no | At most 64 characters; blank for the shop's name. |
 | `accent_color` | string | no | #rrggbb; blank for the Telegram client's colour. |
@@ -4463,7 +4742,7 @@ Open the mini app as one of the shop's customers sees it, to look and not to act
 
 ### GET /api/{panel}/discount-codes
 
-The discount codes, newest first, each with its uses. Searchable by code or note (`#12` finds code number 12).
+The discount codes the shop made, newest first, each with its uses — or, with `gifted=1`, the ones its orders' gifts made («هدیه همراه خرید»), each with whose it is. Searchable by code or note (a gifted code's note names its order: «هدیه سفارش #12»): a search without `gifted` looks in both, each row saying which it is (`gifted`), as `#12` finds code number 12 whichever it is.
 
 **Parameters**
 
@@ -4471,6 +4750,7 @@ The discount codes, newest first, each with its uses. Searchable by code or note
 |---|---|---|---|---|
 | `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
 | `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
+| `gifted` | query | string: `1` | no | `1`: the codes given with orders alone. Left out: the shop's own — with a search, both. |
 
 **Answers**
 
@@ -4489,9 +4769,10 @@ A discount code's whole form. Every refusal is returned at once, under its field
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `code` | string | yes | 3 to 32 letters, digits, `-` and `_`, unique within the shop. Stored in upper case, with Persian digits converted. |
 | `note` | string or null | no | At most 191 characters. |
-| `type` | [DiscountType](#discounttype) | yes |  |
+| `type` | [DiscountType](API-Schemas.md#discounttype) | yes |  |
 | `value` | [AmountInput](API-Schemas.md#amountinput) or null | no | For `percent`: 1 to 100. For `fixed`: whole Toman above zero. Ignored for `free`. |
 | `max_discount` | [AmountInput](API-Schemas.md#amountinput) or null | no | For `percent`: the cap, whole Toman above zero; blank or null for none. Ignored for other types. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman; blank or null for none. |
@@ -4529,9 +4810,10 @@ A discount code's whole form. Every refusal is returned at once, under its field
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `code` | string | yes | 3 to 32 letters, digits, `-` and `_`, unique within the shop. Stored in upper case, with Persian digits converted. |
 | `note` | string or null | no | At most 191 characters. |
-| `type` | [DiscountType](#discounttype) | yes |  |
+| `type` | [DiscountType](API-Schemas.md#discounttype) | yes |  |
 | `value` | [AmountInput](API-Schemas.md#amountinput) or null | no | For `percent`: 1 to 100. For `fixed`: whole Toman above zero. Ignored for `free`. |
 | `max_discount` | [AmountInput](API-Schemas.md#amountinput) or null | no | For `percent`: the cap, whole Toman above zero; blank or null for none. Ignored for other types. |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | Whole Toman; blank or null for none. |
@@ -4565,7 +4847,7 @@ Switch a discount code on or off.
 
 **Body**, as JSON:
 
-A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise).
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -4608,7 +4890,13 @@ The timed sales («فروش ویژه»), newest first.
 
 ### POST /api/{panel}/sales
 
-Create a sale. Every refusal is returned at once, under its field.
+Create a sale. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the sale that key made, as it is now: never a second one.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -4616,6 +4904,7 @@ A sale's whole form. Every refusal is returned at once, under its field.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | At most 64 characters. |
 | `percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 100. |
 | `order_types` | list of [OwnOrderType](API-Schemas.md#ownordertype) or null | no | At least one; null (or all of them) for every type. |
@@ -4648,6 +4937,7 @@ A sale's whole form. Every refusal is returned at once, under its field.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | At most 64 characters. |
 | `percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 100. |
 | `order_types` | list of [OwnOrderType](API-Schemas.md#ownordertype) or null | no | At least one; null (or all of them) for every type. |
@@ -4676,7 +4966,7 @@ Switch a sale on or off.
 
 **Body**, as JSON:
 
-A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise).
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -4706,6 +4996,183 @@ Delete a sale. Orders it discounted keep their discount lines.
 | `204` | [NoContent](API-Schemas.md#response-nocontent) | none |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
+### GET /api/{panel}/purchase-gifts
+
+The gifts that come with a purchase or a renewal («هدیه همراه خرید»): every offer, newest first, with its uses and what to look at (`warnings`). Searched by name, filtered by state. A plan's form shows the offers of this list that reach the plan (`plans`, `categories`).
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
+| `state` | query | [DiscountState](#discountstate) | no | Only the offers in this state. Empty for all |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [PurchaseGiftsResponse](#purchasegiftsresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/{panel}/purchase-gifts
+
+Make an offer. Every refusal is returned at once, under its field (`items.2.amount` for the third gift's amount). Repeated with the same `Idempotency-Key`, it answers the offer that key made, as it is now: never a second one.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
+
+**Body**, as JSON:
+
+An offer's whole form. Every refusal is returned at once, under its field; a gift's under `items.<its place, from 0>.<field>`.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `name` | string | yes | At most 64 characters. |
+| `mode` | [GiftMode](API-Schemas.md#giftmode) | yes |  |
+| `on_purchase` | boolean | yes | At least one of `on_purchase` and `on_renewal` is needed. |
+| `on_renewal` | boolean | yes |  |
+| `early_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 to 365; blank or null for any renewal. Ignored without `on_renewal`. |
+| `plan_ids` | list of integer or null | no | Plan ids named one by one; null for none. With `category_ids` null too, every plan. A choice of nothing is refused under `plan_ids`: either list sent empty while the other is empty, null or left out (say every plan with null for both) — but for an offer whose own plans and categories were all deleted since, which stays so until others are named. |
+| `category_ids` | list of integer or null | no | Plan category ids: every plan filed under one at checkout, besides the plans of `plan_ids`. Null for none; a category deleted since is a 422 on it. |
+| `first_purchase_only` | boolean | yes | Refused with `on_renewal`: a renewal is no first purchase. |
+| `starts_at` | string or null | no | A local date and time in the shop's time zone, such as 2026-03-20T00:00. Blank or null: from now. |
+| `ends_at` | string or null | no | The same format, after `starts_at`. Blank or null: no end. |
+| `max_uses` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 or more; blank or null for no limit. |
+| `per_user` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 or more; blank or null for no limit. |
+| `enabled` | boolean | yes |  |
+| `items` | list of [PurchaseGiftItemRequest](#purchasegiftitemrequest) | yes | Its gifts in order, 1 to 10; at least 2 for `choice` and `random`. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `201` | Made | [PurchaseGiftResponse](#purchasegiftresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/{panel}/purchase-gifts/report
+
+What the gifts given in a span of days came to: how many orders got them and what those kept, what they cost the shop in Toman where that is known, the traffic and days given — in all and by offer, with how often each gift was given, picked or drawn. A gift taken back by its order's refund, or not given, counts nowhere.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `range` | query | [PurchaseGiftRange](#purchasegiftrange) | no | The span, in days up to today on the shop's clock, or `all`; left out, 30 |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [PurchaseGiftReportResponse](#purchasegiftreportresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/{panel}/purchase-gifts/given
+
+The gifts orders were given, newest first, each with its order, its customer and what became of it. Searchable by order number and customer. Without a status, those whose order's delivery began: given, waiting, not given and taken back.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `offer` | query | integer | no | An offer's id: only its gifts |
+| `kind` | query | [GiftKind](API-Schemas.md#giftkind) | no | Only the gifts of this kind. Empty for all |
+| `status` | query | string | no | An OrderGiftStatus, or `failed` (given up on after days of trying, and still for support to give again: wallet credit, a free service or a code of an order still delivered and not paid back; the rest is under `void`). `promised` lists those of orders still open. Empty for all but `promised` |
+| `user` | query | integer | no | A customer's id: only their rows (their page links here) |
+| `search` | query | string | no | The search text ("#12" finds by number; the subscriptions list reads a pasted config from up to 1024 characters) |
+| `page` | query | integer, at least 1 | no | The page, from 1 (`PageMeta.per_page` rows a page); a page past the last answers the last |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [GivenGiftsResponse](#givengiftsresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### PUT /api/{panel}/purchase-gifts/{id}
+
+Update an offer. Send the whole form, each gift it keeps with its `id`; one left out is removed. Orders already made keep what they were promised.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+An offer's whole form. Every refusal is returned at once, under its field; a gift's under `items.<its place, from 0>.<field>`.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `name` | string | yes | At most 64 characters. |
+| `mode` | [GiftMode](API-Schemas.md#giftmode) | yes |  |
+| `on_purchase` | boolean | yes | At least one of `on_purchase` and `on_renewal` is needed. |
+| `on_renewal` | boolean | yes |  |
+| `early_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 to 365; blank or null for any renewal. Ignored without `on_renewal`. |
+| `plan_ids` | list of integer or null | no | Plan ids named one by one; null for none. With `category_ids` null too, every plan. A choice of nothing is refused under `plan_ids`: either list sent empty while the other is empty, null or left out (say every plan with null for both) — but for an offer whose own plans and categories were all deleted since, which stays so until others are named. |
+| `category_ids` | list of integer or null | no | Plan category ids: every plan filed under one at checkout, besides the plans of `plan_ids`. Null for none; a category deleted since is a 422 on it. |
+| `first_purchase_only` | boolean | yes | Refused with `on_renewal`: a renewal is no first purchase. |
+| `starts_at` | string or null | no | A local date and time in the shop's time zone, such as 2026-03-20T00:00. Blank or null: from now. |
+| `ends_at` | string or null | no | The same format, after `starts_at`. Blank or null: no end. |
+| `max_uses` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 or more; blank or null for no limit. |
+| `per_user` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | 1 or more; blank or null for no limit. |
+| `enabled` | boolean | yes |  |
+| `items` | list of [PurchaseGiftItemRequest](#purchasegiftitemrequest) | yes | Its gifts in order, 1 to 10; at least 2 for `choice` and `random`. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Saved | [PurchaseGiftResponse](#purchasegiftresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### PATCH /api/{panel}/purchase-gifts/{id}
+
+Switch an offer on or off.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body**, as JSON:
+
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `enabled` | boolean | yes |  |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Switched | [PurchaseGiftResponse](#purchasegiftresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### DELETE /api/{panel}/purchase-gifts/{id}
+
+Delete an offer. Orders it promised or gave gifts keep them as they are; the answer says how many.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Deleted | [PurchaseGiftDeletedResponse](#purchasegiftdeletedresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
 ### GET /api/{panel}/gift-codes
 
 The gift codes, newest first, each with who redeemed it and what it gave. Filter by batch and by status.
@@ -4728,7 +5195,13 @@ The gift codes, newest first, each with who redeemed it and what it gave. Filter
 
 ### POST /api/{panel}/gift-codes
 
-Create a batch of gift codes. Every refusal is returned at once, under its field.
+Create a batch of gift codes. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the codes that key made (but for one deleted since): never a second batch.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -4826,7 +5299,13 @@ The lucky wheel's slices, in their order.
 
 ### POST /api/{panel}/wheel/prizes
 
-Add a wheel slice.
+Add a wheel slice. Repeated with the same `Idempotency-Key`, it answers the slice that key made, as it is now: never a second one.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -4834,10 +5313,11 @@ A wheel slice to add or update. Every refusal is returned at once, under its fie
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `label` | string | yes | The text the wheel shows, at most 32 characters. |
 | `kind` | [WheelPrizeKind](API-Schemas.md#wheelprizekind) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | no | For wallet: whole Toman, at least 1,000. For traffic: GB above zero, up to two decimals, at most 10000. For days: whole days, 1 to 3650. Ignored for nothing and plan. |
-| `plan_id` | integer | no | For a plan slice: the plan whose service it gives. |
+| `plan_id` | integer | no | For a plan slice: the plan whose service it gives — one of this shop, on sale or not, that the wallet does not pay as it is used and, unless the slice had it already, the owner has not hidden from the shop. |
 | `weight` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 10000. |
 | `enabled` | boolean | no | Left out: on for a new slice, unchanged for an existing one. |
 
@@ -4858,7 +5338,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -4883,10 +5363,11 @@ A wheel slice to add or update. Every refusal is returned at once, under its fie
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `label` | string | yes | The text the wheel shows, at most 32 characters. |
 | `kind` | [WheelPrizeKind](API-Schemas.md#wheelprizekind) | yes |  |
 | `amount` | [AmountInput](API-Schemas.md#amountinput) | no | For wallet: whole Toman, at least 1,000. For traffic: GB above zero, up to two decimals, at most 10000. For days: whole days, 1 to 3650. Ignored for nothing and plan. |
-| `plan_id` | integer | no | For a plan slice: the plan whose service it gives. |
+| `plan_id` | integer | no | For a plan slice: the plan whose service it gives — one of this shop, on sale or not, that the wallet does not pay as it is used and, unless the slice had it already, the owner has not hidden from the shop. |
 | `weight` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 10000. |
 | `enabled` | boolean | no | Left out: on for a new slice, unchanged for an existing one. |
 
@@ -4909,7 +5390,7 @@ Switch a wheel slice on or off.
 
 **Body**, as JSON:
 
-A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise).
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -5010,6 +5491,7 @@ A loyalty tier to add or update. Every refusal is returned at once, under its fi
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | At most 32 characters, unique within the shop. |
 | `min_spent` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, 0 or more; no two tiers may share a threshold. 0 puts every customer on it from the start. |
 | `discount_percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 100. |
@@ -5038,6 +5520,7 @@ A loyalty tier to add or update. Every refusal is returned at once, under its fi
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | At most 32 characters, unique within the shop. |
 | `min_spent` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman, 0 or more; no two tiers may share a threshold. 0 puts every customer on it from the start. |
 | `discount_percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 0 to 100. |
@@ -5080,7 +5563,13 @@ The cashback rules, in creation order.
 
 ### POST /api/{panel}/cashback/rules
 
-Add a cashback rule. Every refusal is returned at once, under its field.
+Add a cashback rule. Every refusal is returned at once, under its field. Repeated with the same `Idempotency-Key`, it answers the rule that key made, as it is now: never a second one.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -5088,6 +5577,7 @@ A cashback rule to add or update. Every refusal is returned at once, under its f
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 100. |
 | `order_types` | list of [OwnOrderType](API-Schemas.md#ownordertype) | yes | At least one. |
 | `customer_group_id` | integer or null | no | A customer group of the shop; null or left out for anyone. |
@@ -5117,6 +5607,7 @@ A cashback rule to add or update. Every refusal is returned at once, under its f
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `percent` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 100. |
 | `order_types` | list of [OwnOrderType](API-Schemas.md#ownordertype) | yes | At least one. |
 | `customer_group_id` | integer or null | no | A customer group of the shop; null or left out for anyone. |
@@ -5142,7 +5633,7 @@ Switch a cashback rule on or off.
 
 **Body**, as JSON:
 
-A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code or a sale. A JSON boolean only (a 422 on `enabled` otherwise).
+A row's on/off switch, as its list's toggle sends it: a payment method, a wheel slice, a cashback rule, a discount code, a sale or a gift offer. A JSON boolean only (a 422 on `enabled` otherwise).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -5215,6 +5706,7 @@ Operations only the owner's panel has.
 | [`POST /api/admin/servers/test`](#post-apiadminserverstest) | Test a connection before saving it |
 | [`POST /api/admin/servers/custom/trial`](#post-apiadminserverscustomtrial) | Run «آزمایش کامل» of a «پنل سفارشی» draft on its panel |
 | [`POST /api/admin/servers/custom/try`](#post-apiadminserverscustomtry) | Send one read-only request of a «پنل سفارشی» draft to its panel |
+| [`POST /api/admin/servers/custom/detect`](#post-apiadminserverscustomdetect) | «ساخت خودکار» of a «پنل سفارشی» recipe from the panel's API description (OpenAPI 3.0 / 3.1 or Swagger 2.0, JSON or YAML) |
 | [`GET /api/admin/servers/{id}`](#get-apiadminserversid) | One server, with its inbounds |
 | [`PUT /api/admin/servers/{id}`](#put-apiadminserversid) | Update a server |
 | [`DELETE /api/admin/servers/{id}`](#delete-apiadminserversid) | Delete a server |
@@ -5245,6 +5737,11 @@ Operations only the owner's panel has.
 | [`GET /api/admin/agency`](#get-apiadminagency) | The agency program's numbers |
 | [`GET /api/admin/schedule`](#get-apiadminschedule) | «زمان‌بندی کارها» |
 | [`PUT /api/admin/schedule`](#put-apiadminschedule) | Save the schedule |
+| [`GET /api/admin/rates`](#get-apiadminrates) | «نرخ ارز» |
+| [`PATCH /api/admin/rates/settings`](#patch-apiadminratessettings) | Save any part of the settings |
+| [`POST /api/admin/rates/refresh`](#post-apiadminratesrefresh) | «دریافت دوباره» |
+| [`POST /api/admin/rates/test`](#post-apiadminratestest) | «تست» |
+| [`POST /api/admin/rates/accept`](#post-apiadminratesaccept) | «پذیرفتن» |
 | [`GET /api/admin/agency/settings`](#get-apiadminagencysettings) | The agency program's settings |
 | [`PUT /api/admin/agency/settings`](#put-apiadminagencysettings) | Save the agency program's settings |
 | [`GET /api/admin/agency/requests`](#get-apiadminagencyrequests) | Requests to become an agent, and agents' renewal requests |
@@ -5280,7 +5777,8 @@ Operations only the owner's panel has.
 | [`POST /api/admin/imports`](#post-apiadminimports) | Start an import from the other bot's backup file |
 | [`POST /api/admin/imports/database`](#post-apiadminimportsdatabase) | Start an import from the other bot's MySQL database, read once over this connection and only read |
 | [`GET /api/admin/imports/{id}`](#get-apiadminimportsid) | An import as it stands |
-| [`DELETE /api/admin/imports/{id}`](#delete-apiadminimportsid) | An import under way (`reading`, `review`, `importing`) is cancelled |
+| [`DELETE /api/admin/imports/{id}`](#delete-apiadminimportsid) | Delete an ended import's record with its report (`done`, `failed`, `cancelled`) |
+| [`POST /api/admin/imports/{id}/cancel`](#post-apiadminimportsidcancel) | Cancel an import under way (`reading`, `review`, `importing`) |
 | [`POST /api/admin/imports/{id}/continue`](#post-apiadminimportsidcontinue) | One step of reading (`reading`) or writing (`importing`), about 15 seconds |
 | [`PUT /api/admin/imports/{id}/choices`](#put-apiadminimportsidchoices) | Save the owner's choices in the review |
 | [`POST /api/admin/imports/{id}/start`](#post-apiadminimportsidstart) | From the review to writing (`importing`) with the choices saved |
@@ -5452,7 +5950,7 @@ Start updating to the newest release. A 422 on `version` when it is not the newe
 
 ### POST /api/admin/system/update/step
 
-Run the update's next step. Does as much of the step as one request has time for: download the release and check its signature, unpack it, check the host, then install it in one request while every other request gets a 503 with `Retry-After`. A refusal is kept on the run (`run.error`). A 409 while another request is working on the update or a scheduled run does not finish in time; a 502 when GitHub does not answer.
+Run the update's next step. Does as much of the step as one request has time for: download the release and check its signature, unpack it, check the host, then install it while every other request gets a 503 with `Retry-After`. A long database upgrade takes several requests: the step stays `install` and the shop held until it is done, so call again while the run is under way. A refusal is kept on the run (`run.error`). A 409 while another request is working on the update or a scheduled run does not finish in time; a 502 when GitHub does not answer.
 
 **Body:** none.
 
@@ -5526,6 +6024,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `3x-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5542,6 +6041,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5558,6 +6058,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `pasarguard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5574,6 +6075,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5588,6 +6090,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `hmpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5604,6 +6107,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5615,6 +6119,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `marzban` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Marzban's /dashboard, /api or /docs). |
@@ -5632,6 +6137,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5643,6 +6149,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `rebecca` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5659,6 +6166,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5670,6 +6178,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `remnawave` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5686,6 +6195,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5699,6 +6209,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `nxpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5715,6 +6226,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5726,6 +6238,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `hiddify` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5742,6 +6255,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5754,6 +6268,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `s-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5770,6 +6285,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5784,6 +6300,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `guard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5800,6 +6317,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5809,11 +6327,12 @@ One of:
 | `password` | string | no | For `password`. Left out or blank: the stored password stays. |
 | `clear_password` | boolean | no | True empties the stored password. |
 
-**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save.
+**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with — send the run's `pass` as `recipe_pass` with the save —, or once it is saved with `sell_untried` and the read-only checks passed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
@@ -5833,12 +6352,14 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
 | `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
 | `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
 | `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `sell_untried` | boolean | no | «بدون آزمایش کامل بفروش»: sell on the server without a full test run (on a package panel that run buys a package and renews it once). True, on a server no pass sells: unless it was chosen already for the very recipe, address and delivery saved and the panel is reached the same way (the same token, username and password, TLS, timeout and proxy), the save first asks the panel, on the form's credentials, read-only — the connection test, the packages when the recipe sells them (one at least read), the credit when it reads one, and, when none of them proves the address (no `test` request, «کاربر پیدا نشد» a status alone, neither packages nor credit), the list's first page as the recipe reads it (no list either: refused, asking for the panel's «کاربر پیدا نشد» words or a list or test request); within 60 seconds together —, and a failure refuses the save (422 on `sell_untried`, the panel's failure as a check of the server says it; the 60 seconds run out, said so); all passed, the server sells (`sold_untried` says since when; who chose it is kept), the credit read kept as the sync keeps it (`panel_balance`: a blocked account sells nothing). False: the choice is dropped. Left out (the bot's save): the choice kept stays while the recipe, address and delivery stay. A change of any of them drops it; a pass saved takes its place. A save that checks the panel lets go of the session first; a new server's first check then has what is left of 85 seconds (45 at most, 10 at least). |
 
 **Answers**
 
@@ -5863,6 +6384,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `3x-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5879,6 +6401,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5896,6 +6419,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `pasarguard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5912,6 +6436,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5927,6 +6452,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `hmpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -5943,6 +6469,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5955,6 +6482,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `marzban` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Marzban's /dashboard, /api or /docs). |
@@ -5972,6 +6500,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -5984,6 +6513,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `rebecca` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6000,6 +6530,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6012,6 +6543,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `remnawave` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6028,6 +6560,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6042,6 +6575,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `nxpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6058,6 +6592,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6070,6 +6605,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `hiddify` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6086,6 +6622,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6099,6 +6636,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `s-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6115,6 +6653,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6130,6 +6669,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `guard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6146,6 +6686,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6161,6 +6702,7 @@ One of:
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
@@ -6180,12 +6722,14 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
 | `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
 | `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
-| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `recipe_pass` | string | no | Not read here: a pass is kept by a save of the server alone. |
+| `sell_untried` | boolean | no | Not read here: a save of the server alone takes it. |
 
 **Answers**
 
@@ -6206,6 +6750,7 @@ A «پنل سفارشی» draft to run in full (`POST /servers/custom/trial`): t
 |---|---|---|---|
 | `id` | integer | no | The saved server this form belongs to. |
 | `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
@@ -6225,12 +6770,14 @@ A «پنل سفارشی» draft to run in full (`POST /servers/custom/trial`): t
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
 | `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
 | `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
-| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `recipe_pass` | string | no | Not read here: a pass is kept by a save of the server alone. |
+| `sell_untried` | boolean | no | Not read here: a save of the server alone takes it. |
 | `package` | string | no | For a package panel's recipe (required there): the key of the package the test user is made on and renewed with, one the packages request lists. Not read for any other recipe. |
 | `confirm_cost` | boolean | no | For a package panel's recipe (true required there): the owner agrees the run buys that package and renews it once, on the shop's credit on the panel. Not read for any other recipe. |
 
@@ -6252,6 +6799,7 @@ One read-only request to try on a «پنل سفارشی» draft, to see a real a
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | no | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
@@ -6271,12 +6819,14 @@ One read-only request to try on a «پنل سفارشی» draft, to see a real a
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | no | Off: no new service is placed on it. |
 | `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
 | `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
-| `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `recipe_pass` | string | no | Not read here: a pass is kept by a save of the server alone. |
+| `sell_untried` | boolean | no | Not read here: a save of the server alone takes it. |
 | `id` | integer | no | The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. |
 | `request` | string: `login`, `get`, `list`, `configs`, `test`, `packages`, `balance` | yes |  |
 | `user` | string | no | For `get` and `configs`: the name of the user to read, as it is on the panel. |
@@ -6286,6 +6836,57 @@ One read-only request to try on a «پنل سفارشی» draft, to see a real a
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Tried | [CustomPanelTryResponse](#custompaneltryresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/servers/custom/detect
+
+«ساخت خودکار» of a «پنل سفارشی» recipe from the panel's API description (OpenAPI 3.0 / 3.1 or Swagger 2.0, JSON or YAML) — uploaded, or found at the panel's address —: the recipe built, each part as found, guessed, to confirm or missing, the address its paths are joined to, the shop's own connector when the panel is one, and the reads of the recipe tried on the panel. Nothing is saved, and no write is ever sent.
+
+**Body**, as JSON:
+
+A «پنل سفارشی» recipe to build from the panel's API description (`POST /servers/custom/detect`): the server form's connection as for `POST /servers/custom/try` (its recipe not read), the source of the description, and whether to try the built recipe's reads on the panel.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
+| `name` | string | no | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
+| `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
+| `base_url` | string | no | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
+| `api_token` | string | no | For a recipe signing in with a token (`auth.mode` token): the panel's API token or key, what `{{token}}` stands for; printable, without a line break. Left out or blank: the stored token stays while the panel's address stays on the same host (after a host change it must be typed again). |
+| `clear_api_token` | boolean | no | True empties the stored token. |
+| `username` | string | no | For a recipe signing in with a username and password (`auth.mode` login or basic): a panel admin's username, what the sign-in request's `{{username}}` stands for (or what HTTP Basic sends); at most 128 characters. |
+| `password` | string | no | For `auth.mode` login or basic: the admin's password, what `{{password}}` stands for (or what HTTP Basic sends). Left out or blank: the stored password stays while the panel's address stays on the same host. |
+| `clear_password` | boolean | no | True empties the stored password. |
+| `recipe` | object | no | Not read: the recipe is built from the description. |
+| `verify_tls` | boolean | yes | Whether to verify the panel's TLS certificate; off for a self-signed one. |
+| `timeout` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Request timeout in seconds, 5 to 120. |
+| `subscription_url` | string | no | A base address to use before the last part of a client's subscription link (as the recipe reads it) instead of the panel's own: a full address without credentials, query or fragment. Blank: the link as read. |
+| `proxy_enabled` | boolean | yes | Every request to the panel goes through a SOCKS5 proxy (the panel's name looked up by the proxy), for a panel the shop's host cannot reach directly. Off: straight to the panel, and the proxy's fields are emptied. |
+| `proxy_host` | string | no | With `proxy_enabled`: the proxy's host name or IP address, without a scheme or a port (an IPv6 address may be in brackets); at most 255 characters. |
+| `proxy_port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | With `proxy_enabled`: the proxy's port, 1 to 65535. |
+| `proxy_username` | string | no | With `proxy_enabled`: the proxy's username, at most 255 characters; blank for a proxy without a login. |
+| `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
+| `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
+| `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
+| `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
+| `notes` | string | no | The owner's notes, at most 1000 characters. |
+| `is_active` | boolean | no | Off: no new service is placed on it. |
+| `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
+| `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
+| `recipe_pass` | string | no | Not read here: a pass is kept by a save of the server alone. |
+| `sell_untried` | boolean | no | Not read here: a save of the server alone takes it. |
+| `id` | integer | no | The saved server this form belongs to: its kept secrets fill in blank ones while the address stays on the same host. |
+| `source` | string: `file`, `address` | yes | `file`: the description is `document`. `address`: it is looked for at `base_url` (required then). |
+| `document` | string | no | For `file` (required there): the API description's text as the file holds it — OpenAPI 3.0 / 3.1 or Swagger 2.0, JSON or YAML —, at most 2 MiB (the route takes a body of up to 3 MiB, for the JSON escaping of it). Not read for `address`. |
+| `check` | boolean | no | Whether to try the built recipe's reads on the panel (the sign-in, the connection test, the list's first page, the packages, the credit) when the form has the credentials its sign-in needs and an address. Left out: true. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Built | [CustomPanelDetectResponse](#custompaneldetectresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/admin/servers/{id}
@@ -6326,6 +6927,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `3x-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6342,6 +6944,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6358,6 +6961,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `pasarguard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6374,6 +6978,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6388,6 +6993,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `hmpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6404,6 +7010,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6415,6 +7022,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `marzban` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (Marzban's /dashboard, /api or /docs). |
@@ -6432,6 +7040,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6443,6 +7052,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `rebecca` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6459,6 +7069,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6470,6 +7081,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `remnawave` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6486,6 +7098,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6499,6 +7112,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `nxpanel` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6515,6 +7129,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6526,6 +7141,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `hiddify` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6542,6 +7158,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6554,6 +7171,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `s-ui` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6570,6 +7188,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6584,6 +7203,7 @@ One of:
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `guard` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address, including its path: http(s), without credentials, query or fragment, and not one of the panel's own pages (3X-UI's /panel, PasarGuard's /dashboard, HMPanel's /api or /dashboard, Rebecca's /dashboard, /api or /docs, Remnawave's /api, /auth or /dashboard). NX-Panel's is the address it opens at with its secret panel path (`https://panel.example.com:28431/secret-path`), without /api, /sub or a page; Hiddify Manager's is the admin link up to the admin's UUID — the host and the admin path (`https://panel.example.com/AdminPath`) —, never the bare host, the UUID, /admin or /api; S-UI's carries its web base path (`/app` unless the panel was set otherwise: `https://panel.example.com:2095/app`), without /apiv2, /api or a page after it; Guard's is where its dashboard opens, without /api, /docs, /login or /dashboard. |
@@ -6600,6 +7220,7 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): `subscription` the client's subscription link (one link that carries every config and follows the panel's changes); `configs` the client's config links each on its own (vless://, vmess:// …, as its panel gives them — only on a connector that gives them, `configs` among its traits; a panel that serves no subscription links can sell so); `both` the link and the configs under it; `credentials` the username and password the customer signs in with (an SSH or OpenVPN account, an app login — only on a connector that gives them, `credentials` among its traits; none of these connectors does); `subscription_credentials` the link and the username and password. Left out: `subscription`. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
@@ -6609,11 +7230,12 @@ One of:
 | `password` | string | no | For `password`. Left out or blank: the stored password stays. |
 | `clear_password` | boolean | no | True empties the stored password. |
 
-**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells only once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with: send the run's `pass` as `recipe_pass` with the save.
+**`ServerCustomRequest`** — A server on «پنل سفارشی»: a panel none of the connectors speaks, whose HTTP API the owner describes in `recipe` (CustomPanelRecipe). Its credentials are those the recipe's sign-in uses — the API token for `auth.mode` token, an admin's username and password for login and basic, none for none —, each optional here and kept encrypted: the recipe is refused when its mode needs one the form does not keep. It sells once a full test run (`POST /servers/custom/trial`) passed for the recipe, address and delivery it is saved with — send the run's `pass` as `recipe_pass` with the save —, or once it is saved with `sell_untried` and the read-only checks passed.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `driver` | string: `custom` | yes |  |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | The location's name, as customers see it in the bot; at most 100 characters. Never a premium emoji's tag: one is chosen in `emoji_id`. |
 | `emoji_id` | string | no | The premium emoji the bot draws for the name's leading emoji (a custom emoji id, digits): on its location button as the icon, in its texts in the emoji's place. The name must start with an emoji while one is set. Blank or left out: none. |
 | `base_url` | string | yes | The panel's address its recipe's paths are joined to (`https://panel.example.com`, a path prefix kept): http(s), without credentials, query or fragment. Every request goes to it alone. |
@@ -6633,12 +7255,14 @@ One of:
 | `proxy_password` | string | no | With `proxy_enabled`: the proxy's password, only with a username. Left out or blank: the stored password stays while the proxy's host and port stay (after a change it must be typed again). |
 | `clear_proxy_password` | boolean | no | True empties the stored proxy password. |
 | `delivery` | string: `subscription`, `configs`, `both`, `credentials`, `subscription_credentials` | no | What its customers get for a service («تحویل سرویس»): the subscription link, the client's config links each on its own, both, the username and password they sign in with (`credentials`: the recipe reads them, `user.credentials` mapped — a password from the panel, or the `secret` the shop sent), or the link and the username and password (`subscription_credentials`). Left out: the subscription link. |
+| `link_configs` | boolean | no | «کانفیگ‌های داخل لینک»: whether customers may open the configs inside the link this server hands, each with its own link and QR code (only on a connector that gives configs, `configs` among its traits; read from the panel only when a customer opens them). Left out: on. |
 | `capacity` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | How many active services it takes. Blank for no limit; 0 for full. |
 | `notes` | string | no | The owner's notes, at most 1000 characters. |
 | `is_active` | boolean | yes | Off: no new service is placed on it. |
 | `button_style` | string: ``, `primary`, `success`, `danger` | no | The colour of its button among a plan's locations in the bot: blue, green or red. Blank or left out: the client's default. |
 | `button_row` | string: `1`, `2`, `3` | no | How many location buttons share its row in the bot. Left out: a row of its own. |
 | `recipe_pass` | string | no | The `pass` of a full test run that passed (`POST /servers/custom/trial`): kept with the server when it was given for the very recipe, address and delivery saved — the server then sells. A pass for anything else is refused (422 on `recipe_pass`: run the test again). Left out: the server keeps the pass it had, which no longer counts once the recipe, address or delivery changed. |
+| `sell_untried` | boolean | no | «بدون آزمایش کامل بفروش»: sell on the server without a full test run (on a package panel that run buys a package and renews it once). True, on a server no pass sells: unless it was chosen already for the very recipe, address and delivery saved and the panel is reached the same way (the same token, username and password, TLS, timeout and proxy), the save first asks the panel, on the form's credentials, read-only — the connection test, the packages when the recipe sells them (one at least read), the credit when it reads one, and, when none of them proves the address (no `test` request, «کاربر پیدا نشد» a status alone, neither packages nor credit), the list's first page as the recipe reads it (no list either: refused, asking for the panel's «کاربر پیدا نشد» words or a list or test request); within 60 seconds together —, and a failure refuses the save (422 on `sell_untried`, the panel's failure as a check of the server says it; the 60 seconds run out, said so); all passed, the server sells (`sold_untried` says since when; who chose it is kept), the credit read kept as the sync keeps it (`panel_balance`: a blocked account sells nothing). False: the choice is dropped. Left out (the bot's save): the choice kept stays while the recipe, address and delivery stay. A change of any of them drops it; a pass saved takes its place. A save that checks the panel lets go of the session first; a new server's first check then has what is left of 85 seconds (45 at most, 10 at least). |
 
 **Answers**
 
@@ -6761,6 +7385,7 @@ A server's test terms, saved whole. Every refusal is returned at once, under its
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `test_enabled` | boolean | yes |  |
 | `test_traffic_mb` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 102,400 MB. |
 | `test_duration_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 720 hours. |
@@ -6792,13 +7417,14 @@ A server's latest grants. Also how many services a new grant would reach.
 
 ### POST /api/admin/servers/{id}/grants
 
-Give days and traffic to the services on a server.
+Give days and traffic to the services on a server. Repeated with the same `Idempotency-Key`, it answers the grant that key made, as it is now.
 
 **Parameters**
 
 | Name | In | Type | Required | What it is |
 |---|---|---|---|---|
 | `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -6841,7 +7467,7 @@ Apply a grant to the next few services.
 
 ### POST /api/admin/servers/{id}/grants/{grant}/cancel
 
-Stop a grant. Services already given it keep it.
+Stop a grant. Services already given it keep it. A 422 on `status` when it is no longer running.
 
 **Parameters**
 
@@ -7099,7 +7725,13 @@ The latest mass gifts. Each has a part per server; also how many services a new 
 
 ### POST /api/admin/mass-grants
 
-Give days and traffic to running services. On every server, or only the agents' services, one customer group's, or one server's.
+Give days and traffic to running services. On every server, or only the agents' services, one customer group's, or one server's. Repeated with the same `Idempotency-Key`, it answers the gift that key made, as it is now.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `Idempotency-Key` | header | string matching `^[A-Za-z0-9_-]{1,64}$` | no | A key the caller makes for each time it means this (a UUID; the panels send one with every such request, and a new one once it went through or the form was edited): 1 to 64 Latin letters, digits, `-` and `_`. Without one, every request is done. Repeating the request with the same key (a network retry, its answer lost) answers with what the first came to, as it is now: nothing is done or sent a second time, even when two arrive at the same moment, and it is never refused for what the first changed. The same key with another request — other values, another row, another operation — is a 422 on `idempotency_key`; so is a malformed key. A 409 while the first is still at work (send it again a little later), and a 409 when nobody can say whether the first was done: a VPN panel that gave no answer, or a server process that died in it. Look at the result then, and send it under a new key only if it was not done. A request that was refused, or reached nobody for now (`delivery` `unreachable`), leaves its key free. A key is remembered for 7 days. |
 
 **Body**, as JSON:
 
@@ -7144,7 +7776,7 @@ Apply a mass gift for a few seconds. The screen keeps calling this while it is o
 
 ### POST /api/admin/mass-grants/{id}/cancel
 
-Stop a mass gift. What was already given stays.
+Stop a mass gift. What was already given stays. A 422 on `status` when no part of it is running.
 
 **Parameters**
 
@@ -7193,19 +7825,23 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `auto_approve_receipts_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `auto_approve_receipts`, 1 to 10080; 1 by default. |
 | `online_payments_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `online_payments`, 1 to 10080; 1 by default. |
 | `resume_deliveries_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `resume_deliveries`, 1 to 10080; 1 by default. |
+| `give_gifts_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `give_gifts`, 1 to 10080; 1 by default. |
 | `expire_orders_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `expire_orders`, 1 to 10080; 10 by default. |
 | `send_broadcasts_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `send_broadcasts`, 1 to 10080; 1 by default. |
 | `auto_renew_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `auto_renew`, 1 to 10080; 30 by default. |
 | `next_period_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `next_period`, 1 to 10080; 10 by default. |
 | `grants_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `grants`, 1 to 10080; 1 by default. |
 | `migrations_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `migrations`, 1 to 10080; 1 by default. |
+| `meter_usage_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `meter_usage`, 1 to 10080; 1 by default. |
 | `sync_subscriptions_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `sync_subscriptions`, 1 to 10080; 15 by default. |
 | `send_reminders_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `send_reminders`, 1 to 10080; 15 by default. |
 | `cleanup_services_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `cleanup_services`, 1 to 10080; 15 by default. |
 | `agency_standing_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `agency_standing`, 1 to 10080; 60 by default. |
+| `rollup_usage_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `rollup_usage`, 1 to 10080; 5 by default. |
 | `prune_updates_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `prune_updates`, 1 to 10080; 60 by default. |
 | `prune_accounts_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `prune_accounts`, 1 to 10080; 60 by default. |
 | `prune_tickets_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `prune_tickets`, 1 to 10080; 60 by default. |
@@ -7214,20 +7850,24 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 | `prune_imports_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `prune_imports`, 1 to 10080; 1440 by default. |
 | `daily_report_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `daily_report`, 1 to 10080; 10 by default. |
 | `check_releases_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `check_releases`, 1 to 10080; 1440 by default. |
+| `update_rates_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `update_rates`, 1 to half the rates' `max_age_hours` (refused past it, with the form's other refusals: a rate would grow too old between two runs); 5 by default. |
 | `send_reports_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two runs of `send_reports`, 1 to 10080; 1 by default. |
 | `auto_approve_receipts_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `auto_approve_receipts`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `online_payments_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `online_payments`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `resume_deliveries_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `resume_deliveries`'s runs are counted from (ScheduleStart); 00:00 by default. |
+| `give_gifts_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `give_gifts`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `expire_orders_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `expire_orders`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `send_broadcasts_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_broadcasts`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `auto_renew_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `auto_renew`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `next_period_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `next_period`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `grants_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `grants`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `migrations_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `migrations`'s runs are counted from (ScheduleStart); 00:00 by default. |
+| `meter_usage_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `meter_usage`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `sync_subscriptions_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `sync_subscriptions`'s runs are counted from (ScheduleStart); 00:05 by default. |
 | `send_reminders_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_reminders`'s runs are counted from (ScheduleStart); 00:05 by default. |
 | `cleanup_services_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `cleanup_services`'s runs are counted from (ScheduleStart); 00:05 by default. |
 | `agency_standing_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `agency_standing`'s runs are counted from (ScheduleStart); 00:10 by default. |
+| `rollup_usage_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `rollup_usage`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `prune_updates_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_updates`'s runs are counted from (ScheduleStart); 00:25 by default. |
 | `prune_accounts_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_accounts`'s runs are counted from (ScheduleStart); 00:40 by default. |
 | `prune_tickets_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_tickets`'s runs are counted from (ScheduleStart); 00:55 by default. |
@@ -7236,8 +7876,9 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 | `prune_imports_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `prune_imports`'s runs are counted from (ScheduleStart); 03:00 by default. |
 | `daily_report_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `daily_report`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `check_releases_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `check_releases`'s runs are counted from (ScheduleStart); 03:30 by default. |
+| `update_rates_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `update_rates`'s runs are counted from (ScheduleStart); 00:00 by default. |
 | `send_reports_start` | string | yes | "HH:MM" on the shop's clock from 00:00 to 23:59 (Persian digits, one digit for the hour or the minute — "3:5" is 03:05 —, a bare hour — "9" is 09:00 —, and «٫», ".", "：", "," or «،» for the colon taken too, any space — a tab, a non-breaking one — left out; blank is refused): the time `send_reports`'s runs are counted from (ScheduleStart); 00:00 by default. |
-| `expire_orders_after_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | «مهلت سفارش پرداخت‌نشده»: minutes an unpaid order nobody touched waits before it is dropped — never while one of its payments may still settle: its money with support (a receipt in review, a card transfer taken in support's private chat, an online payment held for support, a bank deposit held for a customer on the method's block list), money its online gateway holds unsettled, or an online page that is open or that the shop still asks its gateway about once it closed (within `online_payments_late_hours`, or still pending with its last ask due, no longer than `online_payments_review_hours`); a renewal or an extra of a service handed to another customer since only while its page is open —, checked each time `expire_orders` runs — so up to its interval (`expire_orders_minutes`) later. 10 to 43200 (30 days); 2880 (two days) by default. Before 0.11.1 it was `expire_orders_hours`: hours kept then are read times 60 (48 hours reads as 2880 minutes) until the schedule is saved again. |
+| `expire_orders_after_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | «مهلت سفارش پرداخت‌نشده»: minutes an unpaid order nobody touched waits before it is dropped — never while one of its payments may still settle: its money with support (a receipt in review, a card transfer taken in support's private chat, an online payment held for support, a bank deposit held for a customer on the method's block list), money its online gateway holds unsettled, or an online page that is open or that the shop still asks its gateway about once it closed (within `online_payments_late_hours`, or still pending with its last ask due, no longer than `online_payments_review_hours`); a renewal or an extra of a service handed to another customer since only while its page is open —, checked each time `expire_orders` runs — so up to its interval (`expire_orders_minutes`) later. 10 to 43200 (30 days); 2880 (two days) by default. |
 | `online_payments_check_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two asks to its gateway about an online payment whose page still takes money. 1 to 60; 3 by default. |
 | `online_payments_late_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Hours after its page closed that an online payment is still asked about (a gateway may take money late). 0 to 72; 2 by default. |
 | `online_payments_late_check_minutes` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes between two asks about an online payment whose page closed. 1 to 1440; 15 by default. |
@@ -7252,6 +7893,92 @@ Every task's fields, saved whole (a missing one is refused), each by its Schedul
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Saved | [ScheduleResponse](#scheduleresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### GET /api/admin/rates
+
+«نرخ ارز»: the installation's one set of exchange rates, the owner's (the main shop's; never an agent's) — each foreign currency with where its rate stands and how it is made, the global numbers, and the sources with their forms, the symbols they read the catalog by and how they fared. Only the task «به‌روزرسانی نرخ ارز», «دریافت دوباره» and «تست» ask a source.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | OK | [RatesResponse](#ratesresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### PATCH /api/admin/rates/settings
+
+Save any part of the settings: a currency's fields (only those sent), a global number, a source's form. Checked against the settings as they stand, every refusal at once under its field (`currencies.USDT.sources`, `currencies.USD.symbols.wallex`, `sources.tgju.base_url`, `threshold`…; `currencies` or `sources` that is no object under its own name; `max_age_hours` below twice the `update_rates` task's interval), nothing kept until all of it passes. Saved between two readings of the rates: a reading at it is waited for up to a minute, then a 409 (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`) with nothing kept. A manual rate is used at once.
+
+**Body**, as JSON:
+
+Any part of the settings.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
+| `currencies` | map of [RateCurrencySettingsInput](#ratecurrencysettingsinput) | no | By currency code. |
+| `rounding_step` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | 1, 100, 1000 or 10000. |
+| `threshold` | [PercentInput](#percentinput) | no | 0 to 50, below `spike`. |
+| `max_age_hours` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no | 1 to 72. |
+| `spike` | [PercentInput](#percentinput) | no | 1 to 100. |
+| `agreement` | [PercentInput](#percentinput) | no | 0.1 to 20. |
+| `sources` | map of map of string | no | By source key: its form's values by field name (tgju's `base_url`: an http(s) address with a host, no user or password, no query; once set it can be changed but not cleared — blank keeps the saved address; take tgju out of a currency's `sources` to stop asking it). |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Saved | [RatesResponse](#ratesresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/rates/refresh
+
+«دریافت دوباره»: the rates read from their sources now, as the task reads them. A 409 while another reading is at it (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`).
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Read | [RatesResponse](#ratesresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/rates/test
+
+«تست»: one source asked now, with its saved settings or the form values sent, for every currency of the catalog it reads (its symbols, the owner's where named) — its quotes in Toman, or its failure in the owner's words (`error`). Nothing is kept. A 422 on `source` for no such source, or the manual rate (`نرخ دستی را خودتان وارد می‌کنید و چیزی برای تست کردن ندارد.`); on `values.<field>` for a form value refused.
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `source` | string | yes | A source's key, not `manual`. |
+| `values` | map of string | no | Its form's values by field name, to try before saving them; left out: the saved ones. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Asked | [RatesTestResponse](#ratestestresponse) |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/rates/accept
+
+«پذیرفتن»: the rate held (past the spike bound) or the first rate waiting accepted — the one the owner saw, `rate` as `held_rate` shows it, or the one a reading put there since when it is within `agreement` percent of it: that one, as it is now, becomes the live and the pricing rate, dated when it was read (or priced by its source, if earlier). A 409 on `rate` when a reading put one further than that there meanwhile (`نرخ پیشنهادی همین حالا عوض شد؛ صفحه را تازه کنید و نرخ تازه را ببینید.`), or no field while a reading is at it (`نرخ‌ها همین حالا در حال دریافت‌اند؛ چند ثانیه دیگر صفحه را تازه کنید.`); a 422 on `currency` for a currency switched off (`این ارز خاموش است؛ اول آن را در «نرخ ارز» روشن کنید.`) or with nothing to accept, on `rate` for one older than the owner's limit (`نرخ پیشنهادی قدیمی است؛ اول «دریافت دوباره» را بزنید.`).
+
+**Body**, as JSON:
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `currency` | string | yes |  |
+| `rate` | string | yes | The `held_rate` the screen showed, as text: a rate with decimals sent as a JSON number may not come back as it was. |
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | Accepted | [RatesResponse](#ratesresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/admin/agency/settings
@@ -7275,6 +8002,7 @@ The agency settings, saved whole, with the fields named as in AgencySettings. Th
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `enabled` | boolean | yes |  |
 | `default_credit` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman. |
 | `traffic_presets` | [NumbersInput](#numbersinput) | no | Gigabytes, none below `traffic_min`, at most 8. |
@@ -7331,7 +8059,7 @@ One agency request as the list shows it, as it stands now — read again before 
 
 ### POST /api/admin/agency/requests/{id}/approve
 
-Approve an agency request; the customer is notified. A request to become an agent (`kind` join) takes `AgencyTermsRequest`: the level and the starting credit, and the terms of selling — `expires_at` and `monthly_minimum`, the program's (`term_days`, `monthly_minimum`) while left out. A renewal (`kind` renewal) takes `AgencyRenewalRequest`: the agent's new end.
+Approve an agency request; the customer is notified. A request to become an agent (`kind` join) takes `AgencyTermsRequest`: the level and the starting credit, and the terms of selling — `expires_at` and `monthly_minimum`, the program's (`term_days`, `monthly_minimum`) while left out. A renewal (`kind` renewal) takes `AgencyRenewalRequest`: the agent's new end. A request to become an agent approved in the very moment its customer's Telegram account changes is a 409, the request still waiting.
 
 **Parameters**
 
@@ -7353,6 +8081,7 @@ One of:
 | `credit_limit` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for none. |
 | `expires_at` | string or null | no | When their agency ends — their selling stops then —, as a day and an hour on the shop's clock ("2026-10-12T18:00", whatever the browser's zone); blank or null for never. |
 | `monthly_minimum` | [AmountInput](API-Schemas.md#amountinput) | no | The Toman of traffic they buy each Jalali month at least: whole Toman, 0 for none — the program's own field (AgencySettings `monthly_minimum`), refused in its words. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 
 **`AgencyRenewalRequest`** — A renewal's approval: the agent's new end.
 
@@ -7394,7 +8123,7 @@ Support's note to the customer with a decision (a cancellation, a rejection, a s
 
 ### GET /api/admin/agency/agents
 
-The agents. Newest first, or sorted by `sort` and `dir`; on one level or all.
+The agents. Newest first, or sorted by `sort` and `dir`; on one level or all. Searchable by name, username, email or Telegram id, or `#12` for the agent whose customer number is 12.
 
 **Parameters**
 
@@ -7433,6 +8162,7 @@ An agent's terms, when approving a request or changing an agent: their level, ho
 | `credit_limit` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman; 0 for none. |
 | `expires_at` | string or null | no | When their agency ends — their selling stops then —, as a day and an hour on the shop's clock ("2026-10-12T18:00", whatever the browser's zone); blank or null for never. |
 | `monthly_minimum` | [AmountInput](API-Schemas.md#amountinput) | no | The Toman of traffic they buy each Jalali month at least: whole Toman, 0 for none — the program's own field (AgencySettings `monthly_minimum`), refused in its words. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 
 **Answers**
 
@@ -7590,6 +8320,7 @@ Exactly the servers and plans to keep from the agent's shop; an empty list for n
 |---|---|---|---|
 | `server_ids` | list of integer, at most 1000 | yes | Server ids. |
 | `plan_ids` | list of integer, at most 1000 | yes | The agent's own plan ids. |
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 
 **Answers**
 
@@ -7619,6 +8350,7 @@ An agency level to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Must be unique. |
 | `price_per_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman that agents on this level pay per GB of their bot's traffic. |
 
@@ -7639,7 +8371,7 @@ The rows of an admin-ordered list in their new order, by id: 1 to 1000. A 422 on
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `ids` | list of integer, at most 1000 | yes |  |
+| `ids` | list of integer, at least 1, at most 1000 | yes |  |
 
 **Answers**
 
@@ -7664,6 +8396,7 @@ An agency level to add or update.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `name` | string | yes | Must be unique. |
 | `price_per_gb` | [AmountInput](API-Schemas.md#amountinput) | yes | Whole Toman that agents on this level pay per GB of their bot's traffic. |
 
@@ -7746,6 +8479,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `mysql` | yes |  |
 | `host` | string | yes |  |
 | `port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes |  |
@@ -7760,6 +8494,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `sqlite` | yes |  |
 | `path` | string | yes | The file's path, relative to the application folder or absolute; never under public/. |
 
@@ -7839,6 +8574,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `name` | string | yes |  |
 | `url` | string | yes |  |
 | `debug` | boolean | yes |  |
@@ -7848,6 +8584,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `token` | string | no | Left out or blank: the stored token stays, as long as the Bot API address (`api_url`) stays on the same host. |
 | `clear_token` | boolean | no |  |
 | `username` | string | no | The bot's username, with or without the @; blank for none. |
@@ -7865,12 +8602,14 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `transport` | string: `none` | yes |  |
 
 **`MailSmtpRequest`** — An account on a mail server, over SMTP.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `transport` | string: `smtp` | yes |  |
 | `host` | string | yes | Such as mail.example.com, without scheme or port. |
 | `port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | 1 to 65535: usually 587 with tls, 465 with ssl, 25 without. |
@@ -7885,6 +8624,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `transport` | string: `native` | yes |  |
 | `from_address` | string | yes | An email address (stored in lower case). |
 | `from_name` | string | no | At most 64 characters; blank for the shop's name. |
@@ -7893,6 +8633,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `transport` | string: `resend` | yes |  |
 | `resend_key` | string | no | Resend's API key (re_…, from resend.com › API Keys). Left out or blank: the stored key stays. A key is required. |
 | `clear_resend_key` | boolean | no | True empties the stored key. |
@@ -7907,12 +8648,14 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `none` | yes |  |
 
 **`SmsIppanelRequest`** — IPPanel's pattern sending (its Edge API).
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `ippanel` | yes |  |
 | `api_key` | string | no | IPPanel's access key (its panel's «توسعه‌دهندگان ← کلیدهای دسترسی»), sent as it is. Left out or blank: the stored key stays, as long as `api_url` stays on the same origin. A key is required. |
 | `clear_api_key` | boolean | no | True empties the stored key. |
@@ -7926,6 +8669,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `log_level` | string | yes | One of `meta.log_levels`; anything else is refused. |
 | `session_lifetime` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes | Minutes, 5 to 43200. A change is the owner's themselves alone: an admin of the main bot is refused it (403). |
 | `session_secure_cookie` | boolean | yes | A change is the owner's themselves alone: an admin of the main bot is refused it (403). |
@@ -7941,6 +8685,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `mysql` | yes |  |
 | `host` | string | yes |  |
 | `port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes |  |
@@ -7955,6 +8700,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `sqlite` | yes |  |
 | `path` | string | yes | The file's path, relative to the application folder or absolute; never under public/. |
 
@@ -8086,7 +8832,7 @@ An import as it stands.
 
 ### DELETE /api/admin/imports/{id}
 
-An import under way (`reading`, `review`, `importing`) is cancelled: what it already wrote stays, and its uploaded file and the staged copy of the other bot's data are deleted. An ended one's record is deleted with its report; what it brought stays, and a later import still knows it.
+Delete an ended import's record with its report (`done`, `failed`, `cancelled`); what it brought stays, and a later import still knows it. A 422 under `import` while it is under way: `POST /imports/{id}/cancel` ends that one.
 
 **Parameters**
 
@@ -8099,6 +8845,25 @@ An import under way (`reading`, `review`, `importing`) is cancelled: what it alr
 | Status | What it is | Body |
 |---|---|---|
 | `204` | [NoContent](API-Schemas.md#response-nocontent) | none |
+| any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
+
+### POST /api/admin/imports/{id}/cancel
+
+Cancel an import under way (`reading`, `review`, `importing`): what it already wrote stays, and its uploaded file and the staged copy of the other bot's data are deleted. Its record stays, with its report. A 422 under `import` when it has ended, by itself or by another cancel.
+
+**Parameters**
+
+| Name | In | Type | Required | What it is |
+|---|---|---|---|---|
+| `id` | path | integer | yes | The row's id. A row of another shop, or on the Store API another customer's, is a 404 as a missing one is |
+
+**Body:** none.
+
+**Answers**
+
+| Status | What it is | Body |
+|---|---|---|
+| `200` | The import, cancelled | [ImportResponse](#importresponse) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### POST /api/admin/imports/{id}/continue
@@ -8306,6 +9071,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `mysql` | yes |  |
 | `host` | string | yes |  |
 | `port` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | yes |  |
@@ -8320,6 +9086,7 @@ One of:
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `opened` | [OpenedSettings](#openedsettings) | no |  |
 | `driver` | string: `sqlite` | yes |  |
 | `path` | string | yes | The file's path, relative to the application folder or absolute; never under public/. |
 
@@ -8332,7 +9099,7 @@ One of:
 
 ### POST /api/install/tables
 
-Create the shop's tables. Creates the tables missing from the database the previous step saved.
+Create the shop's tables. Creates the tables missing from the database the previous step saved, and finishes one an earlier request was cut short in. On a slow server one request makes some of them (`database.tables` is still false), so send it again.
 
 **Body:** none.
 
@@ -8416,7 +9183,7 @@ Health check for uptime monitors. Says whether the app and its database answer.
 | Status | What it is | Body |
 |---|---|---|
 | `200` | Up | [Health](#health) |
-| `503` | The database does not answer | [Health](#health) |
+| `503` | The database does not answer, or waits for its upgrades | [Health](#health) |
 | any other | [Error](API-Schemas.md#response-error) | [ErrorResponse](API-Schemas.md#errorresponse) |
 
 ### GET /api/app
@@ -8466,7 +9233,7 @@ An AbanGateway method (abangateway.ir), an online gateway: the customer transfer
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### AccountResponse
 
@@ -8509,7 +9276,7 @@ An agency level.
 | `counts` | object | yes |  |
 | `counts.agents` | integer | yes |  |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### AgencyLevelsResponse
 
@@ -8624,12 +9391,13 @@ The agency program's numbers, shown above the lists (its settings are AgencySett
 
 ### AgentHidden
 
-What the owner keeps from an agent's shop: every server of the installation and every plan of the shop, each with `hidden`.
+What the owner keeps from an agent's shop: every server of the installation and every plan of the shop, each with `hidden`. `updated_at` is when what is kept was last changed; null while no such change is on record.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `servers` | list of [AgentHiddenItem](#agenthiddenitem) | yes |  |
 | `plans` | list of [AgentHiddenItem](#agenthiddenitem) | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### AgentHiddenItem
 
@@ -8688,6 +9456,7 @@ The answer of `GET /api/app`, which the panels call first.
 |---|---|---|---|
 | `name` | string | yes | The shop's name (APP_NAME). |
 | `installed` | boolean | yes | False until the web installer has finished; the panel then shows the installer. |
+| `updating` | boolean | yes | The database is older than the app's files: its upgrades are running, were cut short, or wait for files put in place by hand. Until they are done every other request gets a 503 with `Retry-After`, but the owner's sign-in and `/api/admin/system/update`; the owner's panel then shows the update screen alone. |
 | `timezone` | string | yes | The shop's time zone (APP_TIMEZONE, an IANA name such as Asia/Tehran). The panels show every date and time in it, as the bot does. |
 
 ### AqayePardakhtGatewayConfig
@@ -8723,7 +9492,7 @@ An AqayePardakht method (aqayepardakht.ir), an online gateway: the customer pays
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### AtlasPayGatewayConfig
 
@@ -8758,7 +9527,7 @@ An AtlasPay method (atlaspay.space), an online gateway: the customer pays by car
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### BackupInspection
 
@@ -8775,7 +9544,7 @@ A backup file checked and described, waiting under `token` to be restored.
 | `tables[].table` | string | yes |  |
 | `tables[].rows` | integer | yes |  |
 | `rows` | integer | yes | Every table's rows together. |
-| `warnings` | list of string | yes | What a restore leaves out or changes for what is gone since — a plan's entry on a server that is gone —, a sentence each. |
+| `warnings` | list of string | yes | What a restore leaves out or changes for what is gone since — a plan's entry on a server that is gone —, and what it removes: a shop's «پرداخت به ازای مصرف» services sold since the backup, how many and a few of their names, their clients removed from the panel for good. A sentence each. |
 | `expires_at` | string (date-time) | yes |  |
 
 ### BackupInspectionResponse
@@ -8801,6 +9570,8 @@ A state kept from before a restore (the last 3 of this scope), to save.
 | `restore` | object | yes |  |
 | `restore.rows` | map of integer | yes | The rows put back, by table. |
 | `restore.kept` | string | yes | The state just before, kept: its BackupKept `name`. |
+| `restore.left_out` | map of integer | no | The file's rows not put back, by table: each depended on a row that is not there. Only when there are some. |
+| `restore.unlinked` | map of integer | no | The rows put back with a reference emptied, by table: it named a row that is not there. Only when there are some. |
 
 ### BackupShop
 
@@ -8831,7 +9602,7 @@ The shop a backup is of.
 | `auto.group` | boolean | yes | Whether a report group is connected. |
 | `auto.every_minutes` | integer | yes | How often it goes: the owner's «زمان‌بندی کارها» (`send_backups_minutes`), a day by default. |
 | `auto.last_sent_at` | string (date-time) or null | yes | When it last tried; null when it never did. |
-| `auto.last_problem` | string or null | yes | What kept that one from going (Telegram's words); null when it went. |
+| `auto.last_problem` | string or null | yes | What kept that one from going: Telegram's words, or that the file could not be made (a full disk); null when it went. |
 | `kept` | list of [BackupKept](#backupkept) | yes | Newest first — without those kept before 0.11.0 to an admin working a bot's management with its owner's or agent's seat. |
 | `upload_max_bytes` | integer | yes | The largest file this host takes in one upload (PHP's smaller limit); 0 when it does not say. |
 
@@ -8868,7 +9639,7 @@ A BitPay.ir method (bitpay.ir, «بیت‌پی» — not bitpay.com), an online 
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### BluepalGatewayConfig
 
@@ -8904,7 +9675,7 @@ A Bluepal method (bluepal.ir), an online gateway: the customer pays with any ban
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### BotChannelResponse
 
@@ -8970,9 +9741,18 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `price_custom_currency` | string: `toman`, `rial` | yes | «نمایش سفارشی»: what a number counts before zeros are dropped — Toman, or Rial (ten to the Toman). Toman by default. |
+| `price_custom_zeros` | integer | yes | «نمایش سفارشی»: trailing zeros dropped, 0 to 6 (3: 880000 Toman shows «۸۸۰»). 3 by default. |
+| `price_custom_unit` | string | yes | «نمایش سفارشی»: the words after the number, at most 16 characters; blank for the number alone. «هزار تومان» by default. |
+| `price_bot_messages` | string: `main`, `custom` | yes | Which display customers see in the bot's messages: «اصلی» (main) or «سفارشی» (custom). main by default. |
+| `price_bot_buttons` | string: `main`, `custom` | yes | Which display the bot's buttons show prices in. main by default. |
+| `price_web` | string: `main`, `custom` | yes | Which display the mini app and websites show prices in — the Store API's `price_display` and its messages to customers, under either key. main by default. |
+| `price_main_currency` | string: `toman`, `rial` | yes | «نمایش اصلی»: Toman or Rial. Toman by default. |
+| `price_main_zeros` | integer | yes | «نمایش اصلی»: trailing zeros dropped, 0 to 6. 0 by default. |
+| `price_main_unit` | string | yes | «نمایش اصلی»: the words after the number, at most 16 characters; blank for the number alone. «تومان» by default. |
 | `refund_basis` | [RefundBasis](API-Schemas.md#refundbasis) | yes | «بازگشت وجه»: what of a service support deletes is left to give back to its customer's wallet, of what was paid for its current period — the less of the traffic and the time left (`both`, the default), or one of them alone (`GET /subscriptions/{id}/refund-quote`). |
 | `refund_fee_percent` | integer | yes | «کسر کارمزد (٪)»: the percent taken off what a delete would give back, 0 to 100; 0 by default. |
-| `hold_minutes` | integer | yes | «کدهای تخفیف»: how many minutes an order made with a discount code may stay unpaid. After that, if untouched, no receipt is with support and no money is in at its online gateway unsettled (a part paid, a receipt in the gateway's review, confirmations awaited), it is cancelled and the code's use is freed. 0: as long as any unpaid order (two days by default). |
+| `hold_minutes` | integer | yes | «کدهای تخفیف»: how many minutes an order made with a discount code, or promised a gift that only so many orders in all may have («هدیه همراه خرید»; a cap for each customer alone holds nothing), may stay unpaid. After that, if untouched, no receipt is with support and no money is in at its online gateway unsettled (a part paid, a receipt in the gateway's review, confirmations awaited), it is cancelled and the code's (or the gift's) use is freed. 0: as long as any unpaid order (two days by default). |
 | `agents_without_perks` | boolean | yes | «همکارها فقط با قیمت همکاری»: whoever pays agent prices (an agent, or in a «همکار» group) goes without the customers' perks, whatever they buy — no sale, loyalty tier, discount code, first-purchase price, cashback, lucky wheel or nightly draw; a plan's agent price where it has one, the regular price elsewhere (a plan without one, extras, a built service); their own discount stays. |
 | `enabled` | boolean | yes |  |
 | `phone_required` | boolean | yes |  |
@@ -9000,25 +9780,26 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `card_to_support` | boolean | yes | A card-to-card payment sends the customer to support's private chat (`support_contact`) instead of showing a card: no card is picked for it (its `summary` on the payments screen says so), none of the cards' switches or daily caps holds a method back, and no receipt is awaited in the bot. Only while `support_contact` is set: emptied since, the cards are shown again. Off by default. |
 | `receipt_single` | boolean | yes | A customer waits for their receipt's review before sending another. On by default. |
 | `qr_enabled` | boolean | yes | Whether a delivered service comes with a QR code of its link. |
-| `carry_traffic` | boolean | yes | «تمدید سرویس»: whether a period's unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («تمدید پلن فعلی»). |
-| `renew_window_days` | integer | yes | «تمدید سرویس»: a customer may renew a running service only within this many days of its deadline (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days. |
-| `renew_window_percent` | integer | yes | A customer may renew a running service once at most this percent of its traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date. |
-| `renew_extend` | boolean | yes | Renewal method «تمدید پلن فعلی» offered: the term on top of what is left, the traffic as `carry_traffic` says. |
+| `carry_traffic` | boolean | yes | «تمدید سرویس»: whether a period's unused traffic is added to the renewed period (otherwise it expires when the period ends) — by the renewal method `extend` («افزایش روز و حجم»). |
+| `renew_window_days` | integer | yes | «تمدید سرویس»: a customer may renew a running service only within this many days of the end of its period in use (or with at most `renew_window_percent` of its traffic left, or once it ended); 0 — no such rule, and with `renew_window_percent` 0 too, any time. A service with no deadline yet (waiting for its first connection) or none at all is let in by its traffic alone. Automatic renewal goes by its own days. |
+| `renew_window_percent` | integer | yes | A customer may renew a running service once at most this percent of its period in use's traffic is left (beside `renew_window_days`); 0 — however much is left. A service with unlimited traffic has no share of it to fall to: while `renew_window_days` is 0, it counts the share of its term left instead — let in once at most this percent of its term is left before its end date. |
+| `renew_extend` | boolean | yes | Renewal method «افزایش روز و حجم» offered: the term on top of what is left, the traffic as `carry_traffic` says. |
 | `renew_reset_traffic` | boolean | yes | Renewal method «ریست حجم + افزایش روز» offered: the term on top of what is left, the traffic counted afresh (what was left is lost). |
 | `renew_reset_time` | boolean | yes | Renewal method «ریست زمان + انتقال حجم» offered: the term starts afresh (what was left of it is lost), the traffic left carries over. With more than one method on, the customer picks; with none on, `extend` is what renews. |
 | `renew_default_method` | [RenewalMethod](API-Schemas.md#renewalmethod) | yes | The method automatic renewal uses (the first one offered while this one is not). By `reset_time` it waits for the last half hour before the end, so the days left are not lost; a wallet short of it is still told `auto_renew_days` ahead. |
+| `renewal_plan_change` | boolean | yes | «تغییر پلن در تمدید»: whether a customer may renew a service with a plan onto another plan on sale on its server that is sold on the same inbounds (its client stays where it is), at that plan's price; the service is on that plan from then on. On by default. |
 | `auto_renew_days` | integer | yes | «تمدید خودکار»: how many days before its end a service is renewed from the wallet. |
 | `auto_renew_default` | boolean | yes | Whether a new service starts with auto-renewal on. |
 | `extras_enabled` | boolean | yes | «حجم، زمان و کاربر اضافه»: whether customers can buy extra traffic, time and devices («کاربر اضافه») for their services, at these prices or a plan's own (`PlanRow.extras`). When off, none is sold. |
-| `extra_traffic_price` | string or null | yes | The shop's price per GB of extra traffic, in Toman; null when only the preset amounts with their own prices are sold (no custom amount). |
+| `extra_traffic_price` | string or null | yes | The shop's price per GB of extra traffic, in `extras_currency`; null when only the preset amounts with their own prices are sold (no custom amount). |
 | `extra_traffic_options` | list of [ExtraOption](API-Schemas.md#extraoption) | yes | The GB amounts offered as buttons, smallest first. |
 | `extra_traffic_min` | integer | yes | The smallest custom GB amount (needs a price per GB). |
 | `extra_traffic_max` | integer | yes | The largest custom GB amount. |
-| `extra_time_price` | string or null | yes | The shop's price per day of extra time, in Toman; null when only the preset periods with their own prices are sold (no custom amount). |
+| `extra_time_price` | string or null | yes | The shop's price per day of extra time, in `extras_currency`; null when only the preset periods with their own prices are sold (no custom amount). |
 | `extra_time_options` | list of [ExtraOption](API-Schemas.md#extraoption) | yes | The day counts offered as buttons, fewest first. |
 | `extra_time_min` | integer | yes | The fewest custom days (needs a price per day). |
 | `extra_time_max` | integer | yes | The most custom days. |
-| `extra_devices_price` | string or null | yes | The shop's price per extra device (the service's IP limit) for 30 days, in Toman, charged for the days left of a service's period in use, which they last; null when only the preset counts with their own prices are sold (no custom count). |
+| `extra_devices_price` | string or null | yes | The shop's price per extra device (the service's IP limit) for 30 days, in `extras_currency`, charged for the days left of a service's period in use, which they last; null when only the preset counts with their own prices are sold (no custom count). |
 | `extra_devices_options` | list of [ExtraOption](API-Schemas.md#extraoption) | yes | The device counts offered as buttons, fewest first. |
 | `extra_devices_min` | integer | yes | The fewest custom devices (needs a price per device). |
 | `extra_devices_max` | integer | yes | The most custom devices. |
@@ -9032,7 +9813,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `test_per_user` | integer | yes | How many tests a customer may take: for good, or within `test_period_days`. Bot admins have no quota. |
 | `test_period_days` | integer | yes | The window `test_per_user` counts over, in days; 0 for good. |
 | `test_daily_limit` | integer | yes | The most tests the shop gives in one day of its time zone; 0 for no cap. |
-| `test_newcomers_only` | boolean | yes | Only customers who never bought a service with a price can take one. |
+| `test_newcomers_only` | boolean | yes | Only customers who never bought a service with a price, nor paid for a GB or more of usage, can take one. |
 | `test_cleanup` | boolean | yes | Tests that ended are removed from their panels by themselves (checked every 15 minutes by default, «زمان‌بندی کارها»). A removed test still counts in the quota. |
 | `test_cleanup_hours` | integer | yes | How many hours an ended test is kept before it is removed; 0 at once. |
 | `test_unused_days` | integer | yes | While `test_cleanup` is on, after how many days a test that never connected is removed (its hours wait for the first connection); 0 never. |
@@ -9078,7 +9859,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `report_reviews` | boolean | yes | Reviews written on the website (in every shop). |
 | `report_backups` | boolean | yes | The shop's backup file, sent once a day by default (the owner's «زمان‌بندی کارها»): the main shop's group gets the whole installation's, an agent's group its own shop's. |
 | `report_daily` | boolean | yes | «گزارش روزانه»: once a day, the shop's day before in figures — its income (money that came in, as the dashboard counts it) by payment method and against the day before, its sales by kind of order (wallet-paid ones too; a service given free — a prize, a referral's gift, support's free order — is no sale), the plans and servers sold most, new customers, buyers and free tests, the services running and what waits on support; in the main shop's group, what each agent's bot sold, in an agent's its traffic left. A day with no sale says so, its income still shown. |
-| `daily_report_time` | string | yes | "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default (a whole hour an older version kept reads on the dot: 9 as 09:00). The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. |
+| `daily_report_time` | string | yes | "HH:MM" on the shop's clock from which the daily report of the day before is sent; 00:00, just after midnight, by default. The `daily_report` task looks every 10 minutes by default: the report goes at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still sent then, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later. |
 | `gift_codes_enabled` | boolean | yes | «کد هدیه»: customers can redeem gift codes, with the bot's «🎁 کد هدیه» button or on the website. Codes can be created either way. |
 | `wheel_enabled` | boolean | yes | «گردونه شانس»: customers can spin the lucky wheel with the bot's «🎡 گردونه شانس» button. |
 | `wheel_cooldown_hours` | integer | yes | Hours a customer waits between two spins that gave a prize. |
@@ -9086,7 +9867,7 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `wheel_cost` | integer | yes | The cost of a spin from the wallet, in whole Toman; 0 for free. |
 | `cashback_enabled` | boolean | yes | «کش‌بک»: whether delivered orders earn cashback, from the cashback rules (`GET /cashback/rules`) and the customer's loyalty tier. When off, none is earned. |
 | `lottery_enabled` | boolean | yes | «قرعه‌کشی شبانه»: whether a draw among buyers runs every night. |
-| `lottery_time` | string | yes | "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default (a whole hour an older version kept reads on the dot: 21 as 21:00). The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. |
+| `lottery_time` | string | yes | "HH:MM" on the shop's clock from which the night's draw runs; 22:00 by default. The `nightly_draw` task looks every 10 minutes by default: the draw is made at its first look from this time that day, or later that day after a stop; a time whose next look falls after midnight is still drawn then, for its own day, within an hour of it (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that night not counted —, and not later; never for a day before one already drawn. |
 | `lottery_winners` | integer | yes | Winners per draw, 1 to 20. |
 | `lottery_prize` | [LotteryPrizeKind](#lotteryprizekind) | yes |  |
 | `lottery_wallet` | string | yes | The prize in Toman, for a wallet prize. |
@@ -9095,10 +9876,17 @@ How a bot runs. The main bot's mode applies to the whole installation: every bot
 | `lottery_plan_id` | integer or null | yes | For a plan prize: the plan whose service it gives; null while none is chosen. |
 | `lottery_entries` | string: `order`, `buyer` | yes | One entry per paid order, or one per buyer. |
 | `lottery_exclude_agents` | boolean | yes | Leave agents out of the draw (bot admins and banned customers are always left out). |
+| `payg_enabled` | boolean | yes | «پرداخت به ازای مصرف»: whether the shop sells its `usage` plans. Off (the default): none is offered, and the services sold go on being charged. On, none is offered either while the shop's wallet is switched off as a payment method (`enabled` of its `wallet` row, `GET /payment-methods`): it is what pays for them. |
+| `payg_stop_balance` | string | yes | Toman: a usage service is switched off on its panel while what the customer's wallet can pay (an agent's credit counted) is at or below this, on again once it is above it again (by a least charge). 0 by default. |
+| `payg_least_charge` | string | yes | Toman: the least a wallet line of usage charges — what a service owes waits until it comes to this much, its last line is a day old, or the balance would reach `payg_stop_balance`. 1,000 by default. |
+| `payg_warn_gb` | integer | yes | The low-balance reminder: told once the balance pays for fewer GB than this at the service's price per GB (again after a top-up); 0 for none. 1 by default. |
+| `payg_delete_after_days` | integer | yes | A usage service switched off for the balance this many days is deleted from its panel; 0 (the default) keeps it. |
+| `extras_currency` | [CurrencyCode](API-Schemas.md#currencycode) | yes | «ارز قیمت» of the shop's extras list (`extra_…` prices and their options): IRT for Toman. Sold in Toman at its pricing rate, each unit (or a built service's total) to the whole Toman, rounded up — not the shop's rounding step, which is for plans; paused while its rate is not usable. |
+| `custom_currency` | [CurrencyCode](API-Schemas.md#currencycode) | no | «ارز قیمت» of «سرویس دلخواه»'s tiers — main shop only, always present there, absent in an agent's shop (as the other `custom_…` fields): IRT for Toman. Sold in Toman at its pricing rate, each unit (or a built service's total) to the whole Toman, rounded up — not the shop's rounding step, which is for plans; paused while its rate is not usable. |
 
 ### BotSettingsGroup
 
-String: `general`, `channels`, `wallet`, `refunds`, `wallet_transfers`, `payments`, `renewal`, `auto_renew`, `extras`, `reminders`, `expired_services`, `test_accounts`, `service_claims`, `service_transfers`, `client_names`, `custom_services`, `referral`, `reports`, `qr`, `gift_codes`, `wheel`, `cashback`, `lottery`, `discounts`, `agent_perks`.
+String: `general`, `channels`, `wallet`, `refunds`, `wallet_transfers`, `payments`, `renewal`, `auto_renew`, `extras`, `reminders`, `expired_services`, `test_accounts`, `service_claims`, `service_transfers`, `client_names`, `custom_services`, `payg`, `referral`, `reports`, `qr`, `gift_codes`, `wheel`, `cashback`, `lottery`, `discounts`, `agent_perks`, `prices`.
 
 ### BotSettingsResponse
 
@@ -9106,6 +9894,9 @@ String: `general`, `channels`, `wallet`, `refunds`, `wallet_transfers`, `payment
 |---|---|---|---|
 | `settings` | [BotSettingsData](#botsettingsdata) | yes |  |
 | `qr_background` | [QrBackgroundInfo](#qrbackgroundinfo) | yes |  |
+| `name_defaults` | object | yes | «نام کاربری سرویس»: what each pattern is kept as when it is left blank. |
+| `name_defaults.name_pattern` | string | yes |  |
+| `name_defaults.test_name_pattern` | string | yes |  |
 | `name_variables` | list of object | yes | «نام کاربری سرویس»: the variables `name_pattern` and `test_name_pattern` may hold, in the order a hint lists them. A pattern must hold `n` or `random`, or `seq` beside `username`, `tg_id` or `user_id`, so no two services are named alike. |
 | `name_variables[].name` | string | yes | Written in braces in a pattern: `{username}`. |
 | `name_variables[].description` | string | yes | What it stands for, in Persian. |
@@ -9185,6 +9976,7 @@ A cashback rule («کش‌بک»): this percent of what a delivered order paid g
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `id` | integer | yes |  |
 | `percent` | integer | yes |  |
 | `order_types` | list of [OwnOrderType](API-Schemas.md#ownordertype) | yes |  |
@@ -9322,7 +10114,28 @@ A CubePay method (cubevps.ir), an online gateway: the customer pays on CubePay's
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
+
+### CurrenciesResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `currencies` | list of [CurrencyOption](#currencyoption) | yes | IRT first, then the catalog in its order: every currency, usable or not (a plan already priced in one not usable now still shows it). |
+| `rounding_step` | integer | yes | Toman a converted price is rounded up to (1, 100, 1000 or 10000). |
+
+### CurrencyOption
+
+A currency of the catalog as a price form offers it.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `code` | [CurrencyCode](API-Schemas.md#currencycode) | yes |  |
+| `name` | string | yes | Its Persian name («تومان», «دلار آمریکا», «تتر»…). |
+| `symbol` | string | yes | Its sign in Latin script ($, €, or its code). |
+| `scale` | integer | yes | Decimals an amount in it may carry (0 for the Toman). |
+| `usable` | boolean | yes | Whether its rate is usable now: a price may be saved in it, and things priced in it are sold. Always true for IRT. |
+| `reason` | string or null | yes | Why it is not usable now (switched off in «نرخ ارز», stale, held, waiting for the owner), in the owner's words; null when usable. |
+| `pricing_rate` | string or null | yes | Toman per unit a price in it comes to now, before the shop's rounding; "1" for IRT; null while not usable. |
 
 ### CustomEmojiRow
 
@@ -9357,7 +10170,7 @@ How the shop signs in: `none`; `token` — the form's `api_token`, sent as `toke
 
 ### CustomPanelBalance
 
-Where the shop's credit is in the answer of the «اعتبار پنل» request (required with `requests.balance`): what is left to spend (`available`, the panel's own number, shown as it is) and whether the panel blocks the shop's account (`blocked`, an unpaid invoice: the server then sells nothing) — one of the two at least. Read by the 15-minute sync into the server's `panel_balance`.
+Where the shop's credit is in the answer of the «اعتبار پنل» request (required with `requests.balance`): what is left to spend (`available`, the panel's own number, shown as it is) and whether the panel blocks the shop's account (`blocked`, an unpaid invoice: the server then sells nothing) — one of the two at least. Read by the scheduled sync into the server's `panel_balance`.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -9391,6 +10204,56 @@ Where a count is (the IP limit; 0 unlimited).
 |---|---|---|---|
 | `path` | string | yes |  |
 
+### CustomPanelDetectCheck
+
+One read of a built recipe tried on the panel (CustomPanelDetectResponse): `sign_in`, `test` (the connection test), `list` (its first page), `packages`, `balance`. `request` is what was sent, its method and its path and query under the panel's address (null when nothing was: a token sign-in, a request whose time was gone); `status` and `excerpt` the panel's answer (null when none came) — the start of its body, every secret masked (••••). `note` says what was read when it passed, why it failed when not.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `step` | string: `sign_in`, `test`, `list`, `packages`, `balance` | yes |  |
+| `label` | string | yes |  |
+| `ok` | boolean | yes |  |
+| `note` | string | yes |  |
+| `request` | string or null | yes |  |
+| `status` | integer or null | yes |  |
+| `excerpt` | string or null | yes |  |
+
+### CustomPanelDetectFinding
+
+How one part of a built recipe was found (CustomPanelDetectResponse).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `part` | string | yes | The recipe's place: `auth`, `requests.create`, `user.used`, `user.used.unit`, `errors.not_found`, `names` … |
+| `label` | string | yes | The editor's words for it. |
+| `state` | string: `found`, `guessed`, `confirm`, `missing` | yes |  |
+| `note` | string | yes | Why, or what to do, in the owner's words. |
+| `source` | string or null | yes | The description's operation or component it came from (`POST /clients/store`, `components.securitySchemes.BearerAuth`); null for none. |
+
+### CustomPanelDetectResponse
+
+A «پنل سفارشی» recipe built from the panel's API description. `source` is where the description came from (`url`: where it was found at the panel's address; null for a file). `panel` is what the description says of itself (`standard` as written: `OpenAPI 3.0.3`, `OpenAPI 3.1.0`, `Swagger 2.0`). `connector` names the shop's own connector the description seems to be of — by that panel's own routes, its title breaking a tie — (its key, as `driver` takes it, and its label): recognition alone, the recipe is built and checked the same. `address.suggested` is the address the recipe's paths are joined to, from the description's first server not on a developer's machine (absolute, or relative to where it was found or to the given address's origin): never another origin than the one given — its scheme, host and port keep, the server's path taken —; with no address given, an absolute server as it is. Null when the given address already fits or none can be told — `note` says why either way. `recipe` is the recipe as built (CustomPanelRecipe, parts of it unfinished where a finding is `missing`; null when the description has no users at all), corrected by the checks' real answers. `findings` say how each part was found: `found` (the description says it plainly), `guessed` (by names and shapes, or from the panel's real answer), `confirm` (the owner must confirm it: a unit or a format the description does not state, a guessed convention), `missing` (to fill in the editor) — `part` the recipe's place, `label` the editor's words, `source` the operation or component it came from. `checks` are the reads tried on the panel, in order (null when none ran: `check` false, no address, a credential the sign-in needs missing, a sign-in not whole or not sure, the suggested address on another origin — a note says which; an empty list when the recipe makes no sign-in request and every read was passed over — POSTs, reads named as writes —, the notes saying why). `notes` are what was left out of the description and anything passed over.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `source` | object | yes |  |
+| `source.kind` | string: `file`, `address` | yes |  |
+| `source.url` | string or null | yes |  |
+| `panel` | object | yes |  |
+| `panel.title` | string | yes |  |
+| `panel.version` | string | yes |  |
+| `panel.standard` | string | yes |  |
+| `connector` | object or null | yes |  |
+| `connector.key` | string | yes |  |
+| `connector.label` | string | yes |  |
+| `address` | object | yes |  |
+| `address.suggested` | string or null | yes |  |
+| `address.note` | string | yes |  |
+| `recipe` | object or null | yes |  |
+| `findings` | list of [CustomPanelDetectFinding](#custompaneldetectfinding) | yes |  |
+| `checks` | list of [CustomPanelDetectCheck](#custompaneldetectcheck) or null | yes |  |
+| `notes` | list of string | yes |  |
+
 ### CustomPanelErrors
 
 How the panel says what went wrong: how get says there is no such user (required), how create says the name is taken (the shop then tries its next name), how a create or a renewal — what buys — says the shop's account has not credit enough (`no_credit`, «اعتبار کافی نیست»: the change fails as «اعتبار حساب فروشگاه در پنل برای این کار کافی نیست.», the panel's words after it, and nothing was bought; days added buy nothing, so their refusals are the panel's own, whatever this says), and where its own words of a refusal are.
@@ -9409,7 +10272,7 @@ A yes or no an answer says by a value: yes while the value at `path` is one of `
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `path` | string | yes |  |
-| `values` | list of [CustomPanelScalar](#custompanelscalar), at most 20 | yes |  |
+| `values` | list of [CustomPanelScalar](#custompanelscalar), at least 1, at most 20 | yes |  |
 
 ### CustomPanelList
 
@@ -9419,7 +10282,7 @@ Where the users are in the list request's answer (required with `requests.list`)
 |---|---|---|---|
 | `items` | string | yes |  |
 | `total` | string | no |  |
-| `page_size` | integer, at least 1 | no | How many users a page holds, 1 to 500: required when the list request holds `{{page}}` or `{{offset}}`, and not kept without them. |
+| `page_size` | integer, at least 1, at most 500 | no | How many users a page holds, 1 to 500: required when the list request holds `{{page}}` or `{{offset}}`, and not kept without them. |
 
 ### CustomPanelLogin
 
@@ -9430,7 +10293,7 @@ The sign-in by the form's username and password.
 | `request` | [CustomPanelRequest](#custompanelrequest) | yes |  |
 | `token_path` | string | yes | Where the token is in its answer (`access_token`); "" for a session the answer sets as cookies (Set-Cookie), sent back as they are. |
 | `send` | [CustomPanelSend](#custompanelsend) | no |  |
-| `minutes` | integer, at least 1 | yes | How long a sign-in is kept and reused, 1 to 1440 minutes (a token whose JWT ends sooner is kept until shortly before its end). |
+| `minutes` | integer, at least 1, at most 1440 | yes | How long a sign-in is kept and reused, 1 to 1440 minutes (a token whose JWT ends sooner is kept until shortly before its end). |
 
 ### CustomPanelMatch
 
@@ -9438,7 +10301,7 @@ An answer says it when its status is one in `status`, and/or the value at `path`
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `status` | list of integer, at least 100, at most 20 | no |  |
+| `status` | list of integer, at least 100, at most 599, at most 20 | no |  |
 | `path` | string | no |  |
 | `contains` | string | no |  |
 
@@ -9457,8 +10320,8 @@ What the panel takes as a user's name: its length, characters and case. The shop
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `min` | integer, at least 1 | yes | At most 32: what a buyer can type. |
-| `max` | integer, at least 1 | yes | Not less than `min`. |
+| `min` | integer, at least 1, at most 32 | yes | At most 32: what a buyer can type. |
+| `max` | integer, at least 1, at most 128 | yes | Not less than `min`. |
 | `chars` | string: `a-z0-9_`, `a-zA-Z0-9_`, `a-zA-Z0-9_-`, `a-zA-Z0-9_.-` | yes | The characters it takes, as a character class. |
 | `lowercase` | boolean | yes | Lower-case letters alone: the shop's names are lowered, and so is a typed one. |
 
@@ -9485,13 +10348,13 @@ Where the packages are in the answer of the «خواندن پکیج‌ها» req
 | `days` | string | yes | Where its whole days are (`full_period_days`); 0 or missing is a term without end. |
 | `devices` | string | no | Where its device limit is; 0 or missing is none kept. |
 | `price` | string | no | Where its price is, in the panel's own currency: shown to the owner, never compared with the shop's prices. |
-| `page_size` | integer, at least 1 | no | How many packages a page holds, 1 to 500: required when the packages request holds `{{page}}` or `{{offset}}`, and not kept without them. |
+| `page_size` | integer, at least 1, at most 500 | no | How many packages a page holds, 1 to 500: required when the packages request holds `{{page}}` or `{{offset}}`, and not kept without them. |
 
 ### CustomPanelPair
 
 A row of a query, the headers or a form: its name (at most 200 characters, no placeholder) and its value's template.
 
-List of string, at most 2.
+List of string, at least 2, at most 2.
 
 ### CustomPanelPresence
 
@@ -9504,7 +10367,7 @@ Where presence is: true/false, or the moment last seen (unix seconds or millisec
 
 ### CustomPanelRecipe
 
-«پنل سفارشی»'s recipe, `version: 1`: how the shop works an HTTP API none of the connectors speaks — the owner's description, never code. Kept under the server's `meta.recipe` as the check writes it (the optional parts only when given, a body's other kinds and the other sign-in modes' parts left out), and never holds a secret: the token, username and password are the form's own fields. Requests are templates: `{{name}}` placeholders, only these. A client's create and update (and their `_on_hold` forms) may use `username`, `traffic_bytes`, `traffic_kb`, `traffic_mb`, `traffic_gb` (binary units; 1 GB is 1024³ bytes), `expire_unix`, `expire_unix_ms`, `expire_iso` (UTC, `2026-12-31T20:30:00Z`), `expire_date` (`Y-m-d`, UTC), `expire_days` (whole days left, rounded up, at least 1), `on_hold_seconds`, `on_hold_days` (rounded up), `ip_limit` (0 = unlimited), `telegram_id` (null without one), `comment`, `enabled` (true/false), `status` (`values.on`/`values.off`), `uuid` (a random v4, new for every request), `random` (16 hex digits), `now_unix` — and the update `id` too. get may use `username`, `uuid`, `random`, `now_unix`; delete, enable, disable, reset, rotate and configs those and `id` (the user's id on the panel, read by get first: `user.id` must be mapped, and a request using it is never sent when get read none); list and test `random` and `now_unix`; the sign-in request `username`, `password`, `uuid`, `random`, `now_unix`; `auth.token.value` and `auth.login.send.value` `token` alone. An unknown or misplaced one is refused as the recipe is saved. The server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`. Beside those: renew and add_days may use what delete does, packages and balance what list does; `second_id` (what `user.second_id` read — a package panel's current plan, say; read by get first, as `id` is) in update, delete, enable, disable, reset, rotate, configs, renew and add_days; `secret` (a new random secret by the recipe's `secret` rule for every request that sends it — the one sent is kept as the user's password) in create, create_on_hold and rotate, and only with `secret`; `page`, `offset` (from 1 and from 0) and `page_size` in list and packages (`page_size` only beside one of the other two): a request holding `page` or `offset` is asked page after page — `list.page_size` or `packages.page_size` items each, which it then needs — until a page gives fewer items than that, none, the total (`list.total`) is reached, or 100 pages were asked — past them a list is read client by client by the sync, and a catalogue fails whole, never taken in part; without them it is asked once, as before. In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of none and a term without end are sent as `values` says: `zero` 0, `null` null, `omit` the key holding such a placeholder left out (a list's item too; a query or form parameter that is such a placeholder alone too) — safe for create; on an update the panel then keeps its old quota or end. A path's values are URL-encoded; a header's may hold no line break; query and form values are text. A term waiting for the first connection is sent by `create_on_hold`/`update_on_hold` when the recipe has them (its deadline then "never", `on_hold_*` its length; `user.on_hold` must then be mapped, or the recipe is refused), else as a deadline that far from now (`on_hold_*` 0). Without `enable`/`disable` a switch is the update sent with the client's values as get read them and the switch changed: its comment and Telegram id are left out as `omit` leaves a value out (the panel keeps them), and so is its device limit when get reads none. A create or update that leaves the user switched otherwise than asked is followed by the switch. Without `reset` a traffic reset is not possible (a renewal that resets counters fails); without `rotate` no «تغییر لینک»; without `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and expects `errors.not_found`. Paths into answers (`user.*`, `list.*`, `packages.*`, `balance.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions. A package panel's recipe (`packages` given: a reseller selling its own fixed packages) sells each plan as the package it is paired with and never sets a user's traffic or term: its create says `package` (the package's key, `packages.key`) and none of the terms (`traffic_*`, `expire_*`, `on_hold_*`, `ip_limit`), its update («ویرایش مشخصات», optional) the details alone (the comment, Telegram id, switch); it needs `enable`, `disable`, `packages` and `renew` (which says `package` too), may have `add_days` (with `add_days`, the whole days to add, 1 or more) and `balance`, and never has `reset`, `create_on_hold` or `update_on_hold`. A terms panel's recipe has none of `packages`, `renew` and `add_days`. A create, renewal or days added whose answer may have been lost is never sent again. Every part added since the first recipes (`secret`, `packages`, `balance`, a request's new kinds, `auth.mode` basic, a multipart body, `user.total`, `user.second_id`, `user.ended`, `user.credentials`, `list.page_size`, `errors.no_credit`) is left out of the kept recipe while unused, so a recipe saved before them is kept as it was, and the pass of its test run (`recipe_pass`) still counts.
+«پنل سفارشی»'s recipe, `version: 1`: how the shop works an HTTP API none of the connectors speaks — the owner's description, never code. Kept under the server's `meta.recipe` as the check writes it (the optional parts only when given, a body's other kinds and the other sign-in modes' parts left out), and never holds a secret: the token, username and password are the form's own fields. Requests are templates: `{{name}}` placeholders, only these. A client's create and update (and their `_on_hold` forms) may use `username`, `traffic_bytes`, `traffic_kb`, `traffic_mb`, `traffic_gb` (binary units; 1 GB is 1024³ bytes), `expire_unix`, `expire_unix_ms`, `expire_iso` (UTC, `2026-12-31T20:30:00Z`), `expire_date` (`Y-m-d`, UTC), `expire_days` (whole days left, rounded up, at least 1), `on_hold_seconds`, `on_hold_days` (rounded up), `ip_limit` (0 = unlimited), `telegram_id` (null without one), `comment`, `enabled` (true/false), `status` (`values.on`/`values.off`), `uuid` (a random v4, new for every request), `random` (16 hex digits), `now_unix` — and the update `id` too. get may use `username`, `uuid`, `random`, `now_unix`; delete, enable, disable, reset, rotate and configs those and `id` (the user's id on the panel, read by get first: `user.id` must be mapped, and a request using it is never sent when get read none); list and test `random` and `now_unix`; the sign-in request `username`, `password`, `uuid`, `random`, `now_unix`; `auth.token.value` and `auth.login.send.value` `token` alone. An unknown or misplaced one is refused as the recipe is saved. The server limits devices (and sells «کاربر اضافه») only when `user.ip_limit` is mapped and create and update — and their `_on_hold` forms, when the recipe has them — all send `{{ip_limit}}`. Beside those: renew and add_days may use what delete does, packages and balance what list does; `second_id` (what `user.second_id` read — a package panel's current plan, say; read by get first, as `id` is) in update, delete, enable, disable, reset, rotate, configs, renew and add_days; `secret` (a new random secret by the recipe's `secret` rule for every request that sends it — the one sent is kept as the user's password) in create, create_on_hold and rotate, and only with `secret`; `page`, `offset` (from 1 and from 0) and `page_size` in list and packages (`page_size` only beside one of the other two): a request holding `page` or `offset` is asked page after page — `list.page_size` or `packages.page_size` items each, which it then needs — until a page gives fewer items than that, none, the total (`list.total`) is reached, or 100 pages were asked — past them a list is read client by client by the sync, and a catalogue fails whole, never taken in part; without them it is asked once. In a JSON body (`body.json`, text: placeholders inside its strings, never in a key) a string that is one placeholder alone becomes the typed value — a number, true/false, null, text; `status` true/false when its word is "true"/"false", a number when it is digits — and inside a longer string it is written as text. A quota of none and a term without end are sent as `values` says: `zero` 0, `null` null, `omit` the key holding such a placeholder left out (a list's item too; a query or form parameter that is such a placeholder alone too) — safe for create; on an update the panel then keeps its old quota or end. A path's values are URL-encoded; a header's may hold no line break; query and form values are text. A term waiting for the first connection is sent by `create_on_hold`/`update_on_hold` when the recipe has them (its deadline then "never", `on_hold_*` its length; `user.on_hold` must then be mapped, or the recipe is refused), else as a deadline that far from now (`on_hold_*` 0). Without `enable`/`disable` a switch is the update sent with the client's values as get read them and the switch changed: its comment and Telegram id are left out as `omit` leaves a value out (the panel keeps them), and so is its device limit when get reads none. A create or update that leaves the user switched otherwise than asked is followed by the switch. Without `reset` a traffic reset is not possible (a renewal that resets counters fails); without `rotate` no «تغییر لینک»; without `list` the sync reads client by client; without `test` the connection test reads a name that cannot exist and expects `errors.not_found`. Paths into answers (`user.*`, `list.*`, `packages.*`, `balance.*`, `errors.message`, `ok.path`, a match's `path`): dot segments, a segment of digits an item of a list (`data.users.0.name`), "" the whole answer. No wildcards, no expressions. A package panel's recipe (`packages` given: a reseller selling its own fixed packages) sells each plan as the package it is paired with and never sets a user's traffic or term: its create says `package` (the package's key, `packages.key`) and none of the terms (`traffic_*`, `expire_*`, `on_hold_*`, `ip_limit`), its update («ویرایش مشخصات», optional) the details alone (the comment, Telegram id, switch); it needs `enable`, `disable`, `packages` and `renew` (which says `package` too), may have `add_days` (with `add_days`, the whole days to add, 1 or more) and `balance`, and never has `reset`, `create_on_hold` or `update_on_hold`. A terms panel's recipe has none of `packages`, `renew` and `add_days`. A create, renewal or days added whose answer may have been lost is never sent again. The optional parts (`secret`, `packages`, `balance`, `user.total`, `user.second_id`, `user.ended`, `user.credentials`, `list.page_size`, `errors.no_credit`) are left out of the kept recipe while unused: a recipe without them is kept the same by every save, and the pass of its test run (`recipe_pass`) goes on counting.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -9528,7 +10391,7 @@ One HTTP request to the panel. Kept with every part present (a body's other kind
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `method` | string: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` | yes | get, list, configs, test, packages and balance only read: GET or POST, never PUT, PATCH or DELETE. |
-| `path` | string | yes | A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. |
+| `path` | string | yes | A template from `/`, joined to the server's address (`/api/user/{{username}}`): never a scheme, a host, a `.` or `..` segment (written `%2e` or not, between slashes, encoded slashes or backslashes), `//`, a space, `?` or `#`; at most 1000 characters. A value put into it is URL-encoded, and one that comes out empty or only dots (an `{{id}}` not read) fails the request before it is sent. |
 | `query` | list of [CustomPanelPair](#custompanelpair), at most 30 | yes | Query parameters: [name, template]. |
 | `headers` | list of [CustomPanelPair](#custompanelpair), at most 30 | yes | Headers: [name, template]; never Host, Content-Length, Transfer-Encoding or Connection. |
 | `body` | [CustomPanelBody](#custompanelbody) | yes |  |
@@ -9556,7 +10419,7 @@ The request for each action: `create`, `get`, `delete` always, and `update` in a
 | `packages` | [CustomPanelRequest](#custompanelrequest) | no | «خواندن پکیج‌ها»: the packages the panel sells the shop now (read with `packages`), its catalogue: the server's inbounds. A package panel's recipe only, and required there. |
 | `renew` | [CustomPanelRequest](#custompanelrequest) | no | «تمدید با پکیج»: the package `{{package}}` bought again for the user — the panel adds it at once or queues it behind the one in use. A package panel's recipe only, and required there. |
 | `add_days` | [CustomPanelRequest](#custompanelrequest) | no | «افزودن روز»: `{{add_days}}` whole days added to the user's term — extra days and grants of days on a package panel. A package panel's recipe only; without it neither is offered there. |
-| `balance` | [CustomPanelRequest](#custompanelrequest) | no | «اعتبار پنل»: the shop's credit on the panel (read with `balance`), read by the 15-minute sync and shown on the server (`panel_balance`); an account blocked stops its sales. |
+| `balance` | [CustomPanelRequest](#custompanelrequest) | no | «اعتبار پنل»: the shop's credit on the panel (read with `balance`), read by the scheduled sync and shown on the server (`panel_balance`); an account blocked stops its sales. |
 
 ### CustomPanelScalar
 
@@ -9573,7 +10436,7 @@ How the shop makes a user's secret, what `{{secret}}` stands for (required by a 
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `length` | integer, at least 4 | yes | 4 to 64 characters. |
+| `length` | integer, at least 4, at most 64 | yes | 4 to 64 characters. |
 | `chars` | string: `0-9`, `a-z0-9`, `a-zA-Z0-9` | yes |  |
 
 ### CustomPanelSend
@@ -9588,7 +10451,7 @@ How every request carries the token the sign-in gave (required while `token_path
 
 ### CustomPanelStep
 
-One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB, a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read — the id too when `user.id` is mapped, the second id when `user.second_id` is; not read as ended; the quota and deadline as sent, the deadline within a day's rounding; switched on; that IP limit; a link when the delivery has one, configs when it has them, a username and password when it hands them over), `configs` (the configs request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit of 2 when sent) and `get_updated` (those read back, still switched on), `disable` and `get_disabled` (switched off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (what the customer is handed changed: the link where `user.link` is mapped, else the configs' credentials — those of the configs request read again when they come from it —; for a delivery of the username and password, that or the username and password: either changed passes, and where neither a link nor configs are read the username and password must have changed), `list` (holds the test user, read page by page when its request pages, unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete` and `get_deleted` (not found); `test` for a tried connection test, `balance` for a tried «اعتبار پنل». A package panel's run (CustomPanelRecipe: `packages`) has `packages` first after the sign-in (the catalogue read, every item, the chosen package among them), its `create` on that package with a new `secret` when the recipe has one, its `get` reading the package's traffic, an end within a day of its days from now, switched on, what the delivery hands over and `second_id` when mapped, its `update` and `get_updated` only with «ویرایش مشخصات» (the details read back), then `add_days` (one day) and `get_extended` (the end a day later, give or take a day) when the recipe has `add_days`, `renew` and `get_renewed` (found and switched on — the panel may queue the package), and no `reset`. `ok` it ran and passed; `skipped` it did not run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it shows). `request` is what was sent (null when nothing was: a token sign-in, a step skipped, a request whose time was gone or that a value would break): the address, every header and the body as text, secrets masked (••••). `status` and `answer` are the panel's (null when no answer came): the body as text, secrets masked — a JSON one past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`, `ip_limit`, `second_id`, `ended`, `credentials` (the password masked) — a number too large for its column read as no limit or never; the catalogue's `count` and `packages`, each as read — its `key`, `title`, `total_bytes` (0 unlimited), `days` (0 never ends), `ip_limit` (0 none) and `price` (null when not mapped), as an inbound's `package` names them —; the credit's `available` and `blocked`; a sign-in's `session`, what it kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null when nothing) — a step that failed may carry it too, what it read all the same (a catalogue without the package chosen, one with an untitled package). `problem` says why it failed, in the owner's words, with the panel's own after it — anything secret in them shown as •••• —; null when it did not.
+One step of a test run, or a request tried. `step`: `login` (the sign-in), `create` (the test user: a name that fits the recipe's rule, `amotest` and random characters, the random part kept under a short longest name; 1 GB, a deadline a day ahead, an IP limit of 1 when the recipe keeps a device limit — `user.ip_limit` mapped, and every create and update sending `{{ip_limit}}`), `get` (every mapped value read — the id too when `user.id` is mapped, the second id when `user.second_id` is; not read as ended; the quota and deadline as sent, the deadline within a day's rounding; switched on; that IP limit; a link when the delivery has one, configs when it has them, a username and password when it hands them over), `configs` (the configs request, for a delivery of configs whose configs get does not read), `update` (2 GB, two days ahead, an IP limit of 2 when sent) and `get_updated` (those read back, the deadline moved on, still switched on), `disable` and `get_disabled` (switched off), `enable` and `get_enabled`, `reset`, `rotate` and `get_rotated` (what the customer is handed changed: the link where `user.link` is mapped, else the configs' credentials — those of the configs request read again when they come from it —; for a delivery of the username and password, that or the username and password: either changed passes, and where neither a link nor configs are read the username and password must have changed), `list` (holds the test user, read page by page when its request pages, unless its total says more users than it gave: then the sync reads the rest one by one, `one_by_one`), `delete` and `get_deleted` (not found); `test` for a tried connection test, `balance` for a tried «اعتبار پنل». A package panel's run (CustomPanelRecipe: `packages`) has `packages` first after the sign-in (the catalogue read, every item, the chosen package among them), its `create` on that package with a new `secret` when the recipe has one, its `get` reading the package's traffic, an end within a day of its days from now, switched on, what the delivery hands over and `second_id` when mapped, its `update` and `get_updated` only with «ویرایش مشخصات» (the details read back), then `add_days` (one day) and `get_extended` (the end a day later, give or take a day) when the recipe has `add_days`, `renew` and `get_renewed` (found and switched on — the panel may queue the package), and no `reset`. `ok` it ran and passed; `skipped` it did not run (the recipe has no such request, or a step before it failed — a failure stops the run but for the test user's delete: a create answered by a 2xx its `ok` test fails, by a 2xx that is no JSON or by a redirect may have made the user, which is then looked for and deleted, and an error no step expects deletes it too before it shows). `request` is what was sent (null when nothing was: a token sign-in, a step skipped, a request whose time was gone or that a value would break): the address, every header and the body as text, secrets masked (••••). `status` and `answer` are the panel's (null when no answer came): the body as text, secrets masked — a JSON one past 16 KB shortened and still JSON (lists keep their first items, long strings their start: `cut`). `read` is what the shop read from it (a user's `name`, `id`, `used`, `upload`, `download`, `limit` in bytes, `expire` an ISO moment or null for never, `on_hold` seconds, `enabled`, `link`, `configs`, `online`, `last_online`, `ip_limit`, `second_id`, `ended`, `credentials` (the password masked) — a number too large for its column read as no limit or never; the catalogue's `count` and `packages`, each as read — its `key`, `title`, `total_bytes` (0 unlimited), `days` (0 never ends), `ip_limit` (0 none) and `price` (null when not mapped), as an inbound's `package` names them —; the credit's `available` and `blocked`; a sign-in's `session`, what it kept: `token` or `cookie`; a list's `count`, `total`, `holds_test_user` and `one_by_one`; for a tried get or configs that found no such user, `found` false; for a tried list, `first`, its first item read as a user; null when nothing) — a step that failed may carry it too, what it read all the same (a catalogue without the package chosen, one with an untitled package). `problem` says why it failed, in the owner's words, with the panel's own after it — anything secret in them shown as •••• —; null when it did not.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -9671,7 +10534,7 @@ Where a user is in get's answer (`root`; with `many`, a list in which the user i
 | `on_hold` | [CustomPanelTerm](#custompanelterm) | no |  |
 | `enabled` | object | yes | Where its switch is, and the values (JSON scalars, 1 to 20) that mean switched on. |
 | `enabled.path` | string | yes |  |
-| `enabled.on` | list of [CustomPanelScalar](#custompanelscalar), at most 20 | yes |  |
+| `enabled.on` | list of [CustomPanelScalar](#custompanelscalar), at least 1, at most 20 | yes |  |
 | `link` | object | no | Where its subscription link is (without it, the server delivers no link); a relative one is put after `prefix` (an http(s) address), else after the panel's address's origin. |
 | `link.path` | string | yes |  |
 | `link.prefix` | string | no |  |
@@ -9759,10 +10622,11 @@ A discount code («کد تخفیف») a customer types at checkout, in the bot o
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `id` | integer | yes |  |
 | `code` | string | yes |  |
-| `note` | string or null | yes | The admin's private note about it. |
-| `type` | [DiscountType](#discounttype) | yes |  |
+| `note` | string or null | yes | The admin's private note about it; a gifted code's names the order it came with. |
+| `type` | [DiscountType](API-Schemas.md#discounttype) | yes |  |
 | `value` | string or null | yes | For `percent`: the whole percent; for `fixed`: Toman; null for `free`. |
 | `max_discount` | string or null | yes | For `percent`: the most Toman it takes off; null for no cap. |
 | `min_amount` | string or null | yes | The minimum order amount (after the automatic discount) for the code to apply; null for none. |
@@ -9779,6 +10643,9 @@ A discount code («کد تخفیف») a customer types at checkout, in the bot o
 | `uses` | integer | yes | Orders made with it that are neither cancelled nor refunded. An unpaid order frees its use when it is cancelled or expires (see the `hold_minutes` bot setting); a refunded one gives it back. |
 | `deletable` | boolean | yes | Whether `DELETE /discount-codes/{id}` would delete it: false while any order but a cancelled one names it — refunded ones too, which count no use — and it is kept for their history (switch it off instead). The delete is a 409 then. |
 | `state` | [DiscountState](#discountstate) | yes |  |
+| `gifted` | boolean | yes | Whether an order's gift made it («هدیه همراه خرید») rather than an admin. |
+| `user` | [UserRef](API-Schemas.md#userref) or null | yes | The one customer who may use it: a gift for their own next order. To anyone else it is no code at all. Null for any other code. |
+| `giver` | [UserRef](API-Schemas.md#userref) or null | yes | The customer who was given it for a friend, and may not use it themselves: anyone else may, on a first purchase. Null for any other code. |
 | `created_at` | string (date-time) or null | yes |  |
 
 ### DiscountCodesResponse
@@ -9790,15 +10657,9 @@ A discount code («کد تخفیف») a customer types at checkout, in the bot o
 
 ### DiscountState
 
-A code's or sale's current state: `active`, switched `off`, `scheduled` (not started), `ended`, or (codes only) `used_up`.
+A code's, sale's or gift offer's current state: `active`, switched `off`, `scheduled` (not started), `ended`, or (never a sale) `used_up`.
 
 String: `active`, `off`, `scheduled`, `ended`, `used_up`.
-
-### DiscountType
-
-What a discount code takes off: a `percent` of the amount (capped at `max_discount` Toman when set), a `fixed` number of Toman (never more than the amount), or the whole amount (`free`).
-
-String: `percent`, `fixed`, `free`.
 
 ### DriverDescription
 
@@ -9847,9 +10708,9 @@ One field of a driver's form, described for a generic form (`Field::describe()`)
 
 ### FieldType
 
-A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it).
+A field's kind, which decides how a generic form draws it: a line of text, a whole number, an amount of Toman, a short list of numbers typed as text, an on/off switch, one of a few values, a secret, an email address, a web address, a host (`host`: a host name or an IP address alone, kept in lower case, an IPv6 address without its brackets), a file path, a few lines of text, a bank card number (drawn in groups of four and sent as digits), or a premium emoji picked from the bot's list for the name field in its `bound_to` (sent as its id; picking one puts its plain emoji at that name's start), or «پنل سفارشی»'s recipe (`panel_recipe`: a CustomPanelRecipe object, drawn by its own editor; the bot does not draw it).
 
-String: `text`, `number`, `amount`, `list`, `toggle`, `choice`, `secret`, `email`, `url`, `path`, `textarea`, `card`, `premium_emoji`, `panel_recipe`.
+String: `text`, `number`, `amount`, `list`, `toggle`, `choice`, `secret`, `email`, `url`, `host`, `path`, `textarea`, `card`, `premium_emoji`, `panel_recipe`.
 
 ### GatewayWebhookState
 
@@ -9930,6 +10791,26 @@ String: `unused`, `redeemed`, `expired`.
 |---|---|---|---|
 | `codes` | list of string | yes |  |
 
+### GivenGiftRow
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `gift` | [OrderGift](API-Schemas.md#ordergift) | yes |  |
+| `order` | object | yes | The order it came with. |
+| `order.id` | integer | yes |  |
+| `order.type` | [OrderType](API-Schemas.md#ordertype) | yes |  |
+| `order.status` | [OrderStatus](API-Schemas.md#orderstatus) | yes |  |
+| `order.amount` | string | yes | Its whole price, in Toman. |
+| `customer` | [UserRef](API-Schemas.md#userref) | yes |  |
+| `created_at` | string (date-time) or null | yes | When it was promised: as the order was made. |
+
+### GivenGiftsResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `gifts` | list of [GivenGiftRow](#givengiftrow) | yes |  |
+| `meta` | [PageMeta](API-Schemas.md#pagemeta) | yes |  |
+
 ### GrantReach
 
 How many services a grant would reach, from the stored data: running ones, and ones still waiting for their first connection.
@@ -9943,10 +10824,10 @@ How many services a grant would reach, from the stored data: running ones, and o
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
-| `status` | string: `ok`, `degraded` | yes |  |
+| `status` | string: `ok`, `degraded`, `updating` | yes | `degraded`: the database does not answer, or none is set. `updating`: the shop answers that it is updating until its database's upgrades are done. |
 | `version` | string | yes |  |
 | `installed` | boolean | yes |  |
-| `database` | string: `ok`, `unavailable` | yes | Never the reason; that is in the log. |
+| `database` | string: `ok`, `unavailable`, `not_set` | yes | `not_set`: `config.php` names no database yet, and none is connected to. `unavailable`: never the reason; that is in the log. |
 
 ### ImportChoices
 
@@ -10096,6 +10977,7 @@ How far the current phase is. Reading: no stage, `done` the bytes of the backup 
 | `reason` | [ImportProblemReason](#importproblemreason) | yes |  |
 | `label` | string | yes | The reason in the owner's words. |
 | `count` | integer | yes |  |
+| `counted` | boolean | yes | Only counted: `GET /imports/{id}/problems` has no rows of it to list (the owner's own choice, nothing to act on, or a note). |
 
 ### ImportResponse
 
@@ -10156,7 +11038,7 @@ What the other bot's data holds, for the owner to review before anything is writ
 | `panels` | list of [ImportSurveyPanel](#importsurveypanel) | yes |  |
 | `groups` | list of [ImportSurveyGroup](#importsurveygroup) | yes |  |
 | `admins` | list of [ImportSurveyAdmin](#importsurveyadmin) | yes |  |
-| `left` | list of [ImportLeftBehind](#importleftbehind) | yes | What the import leaves behind: payment history, tickets, the bot's settings and texts … |
+| `left` | list of [ImportLeftBehind](#importleftbehind) | yes | What the import leaves behind: payment history, the agents' own bots, services on panels no connector speaks to, settings with no home here … |
 | `warnings` | list of string | yes | Worth reading before starting, in the owner's words. |
 
 ### ImportSurveyAdmin
@@ -10261,7 +11143,8 @@ The installation's progress. The answer of `GET /api/install` and of every insta
 | `database.drivers` | list of [DriverDescription](#driverdescription) | yes | The installable drivers, plus the one the shop runs on |
 | `database.values` | [DriverValues](#drivervalues) | yes |  |
 | `database.connected` | boolean | yes |  |
-| `database.tables` | boolean | yes | Every table of database/schema.php exists. |
+| `database.tables` | boolean | yes | Every table of database/schema.php exists with its indexes and keys, or the database is an older version's (`older`). |
+| `database.older` | string or null | yes | The version the database is at when it already holds a shop of an older version: no table is made, and its upgrades run from the update screen after the first sign-in. Null for a new database, or one at the running version. |
 | `database.error` | string or null | yes | Why the database does not answer, for the admin |
 | `admin` | object | yes |  |
 | `admin.configured` | boolean | yes |  |
@@ -10302,7 +11185,7 @@ A button as the editor sends it (a KeyboardButtonSpec). Each action and each lab
 | `action` | string | yes | A bot action (`KeyboardAction.key`). |
 | `label` | string | yes | The button text, one line: a line break with the spaces around it, or any other control character, is saved as one space, and the label trimmed. On a reply keyboard, also what a tap sends. |
 | `style` | [ButtonStyle](API-Schemas.md#buttonstyle) or null | yes |  |
-| `icon` | string matching `^[0-9]{1,20}$` or null | yes | A premium emoji's id (see CustomEmojiRow), shown before the label (Telegram's `icon_custom_emoji_id`). It shows only while the bot's owner has Telegram Premium. Null for none. |
+| `icon` | string matching `^[1-9][0-9]{0,18}$` or null | yes | A premium emoji's id (see CustomEmojiRow), at most 9223372036854775807, shown before the label (Telegram's `icon_custom_emoji_id`). It shows only while the bot's owner has Telegram Premium. Null for none. |
 
 ### KeyboardLayoutData
 
@@ -10374,7 +11257,8 @@ String: `wallet`, `traffic`, `days`, `plan`.
 |---|---|---|---|
 | `id` | integer | yes |  |
 | `customer` | [UserRef](API-Schemas.md#userref) | yes |  |
-| `outcome` | string or null | yes | What they were given, as they read it. |
+| `state` | [PrizeState](#prizestate) | yes |  |
+| `outcome` | string or null | yes | What they were given, as they read it; for another `state`, what is known of it, for the admin. |
 | `order_id` | integer or null | yes | For a plan prize: the order that delivered its service. |
 | `subscription_id` | integer or null | yes | The service that got the traffic or days, or the plan's new service. |
 
@@ -10390,6 +11274,7 @@ A loyalty tier («سطح وفاداری»). A customer is on the highest tier wh
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `id` | integer | yes |  |
 | `name` | string | yes |  |
 | `min_spent` | string | yes | Toman a customer must have spent: paid and unrefunded purchases, renewals and extras. |
@@ -10455,7 +11340,7 @@ A card-to-card method, with its cards: each payment is shown one of them at rand
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `cards` | list of [PaymentCardRow](#paymentcardrow) | yes | In their order. None switched on with room left: the method is not offered — unless `to_support`. |
 | `to_support` | boolean | yes | The shop takes card payments in support's private chat now (`BotSettingsData.card_to_support`, with a support contact): no card is shown nor picked, so the cards' switches and daily caps do not hold the method back. |
 
@@ -10478,6 +11363,7 @@ A mass gift's part on one server: a server grant, applied separately.
 | `granted` | integer | yes |  |
 | `skipped` | integer | yes |  |
 | `failed` | integer | yes |  |
+| `moved` | integer | yes | Same as `ServerGrantRow.moved`. |
 | `waiting_reason` | string or null | yes | Same as `ServerGrantRow.waiting_reason`. |
 | `last_failure` | string or null | yes |  |
 
@@ -10507,6 +11393,7 @@ A grant: days and traffic for the running services on every server, or only the 
 | `granted` | integer | yes |  |
 | `skipped` | integer | yes |  |
 | `failed` | integer | yes |  |
+| `moved` | integer | yes | Same as `ServerGrantRow.moved`. |
 | `parts` | list of [MassGrantPart](#massgrantpart) | yes |  |
 | `reviewer` | string or null | yes |  |
 | `reviewer_name` | string or null | yes | The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. |
@@ -10559,6 +11446,7 @@ The shop's Telegram mini app, as the panel shows it.
 | `shop_name` | string | yes | The shop's own name, which a blank title falls back to. |
 | `accent_color` | string or null | yes | Its colour, #rrggbb; null for the Telegram client's button colour. |
 | `logo` | boolean | yes | It has a logo (`GET /mini-app/logo`). |
+| `logo_mark` | string or null | yes | Which logo it is: another picture has another mark. Null without one, or while its file is gone from the host. |
 | `announcement` | string or null | yes | A word to every customer on its home screen; null for none. |
 | `announcement_url` | string or null | yes | Where the announcement leads; null for nowhere. |
 | `fullscreen` | boolean | yes | It opens full screen on a phone. |
@@ -10607,7 +11495,7 @@ A NextPay method (nextpay.org), an online gateway: the customer pays with any Sh
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### NowPaymentsGatewayConfig
 
@@ -10617,12 +11505,12 @@ A NOWPayments method's settings (`NowPaymentsMethodRow.config`): the merchant's 
 |---|---|---|---|
 | `api_key` | [SecretState](#secretstate) | yes |  |
 | `ipn_secret` | [SecretState](#secretstate) | yes |  |
-| `usd_rate` | integer | yes | Toman a US dollar is: an order's Toman are asked of NOWPayments in dollars at this rate, a cent rounded up. The owner keeps it up with the market; 0 for a method saved without one, which opens no invoice. |
+| `usd_rate` | integer | yes | This method's own Toman per US dollar, or 0 to use the shop's dollar rate («نرخ ارز», USD). An order with an exact dollar price (`OrderRow.priced`, a plan's `fixed_prices` or a dollar-priced plan) is asked exactly that; any other is its Toman in dollars at this rate (or the shop's), a cent rounded up. While it is 0 and the shop's dollar rate is not usable, the method is not offered. |
 | `coin` | string | yes | The one coin its page asks for, by NOWPayments' ticker ("usdttrc20", "btc"); "" for the customer to pick among the coins switched on in NOWPayments' dashboard. |
 
 ### NowPaymentsMethodRow
 
-A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars, at the owner's rate; its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name.
+A NOWPayments method (nowpayments.io), an online gateway for crypto: the customer pays a coin of their choice — or the owner's — on NOWPayments' page and NOWPayments confirms it on its chain, with no receipt and no review. An order is asked of NOWPayments in US dollars: its exact dollar price when it has one (`OrderRow.priced`), else its Toman at the method's own rate (`usd_rate`) or the shop's dollar rate («نرخ ارز»); its notices, signed with the merchant's IPN secret, come to the shop's address for it (`/payments/webhooks/nowpayments`, given with each invoice), and the shop asks NOWPayments about the payment they name.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -10645,7 +11533,7 @@ A NOWPayments method (nowpayments.io), an online gateway for crypto: the custome
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### NumbersInput
 
@@ -10654,6 +11542,15 @@ A short list of whole numbers, such as the amounts a screen offers as buttons. A
 One of:
 - list of [WholeNumberInput](API-Schemas.md#wholenumberinput)
 - string
+
+### OpenedSettings
+
+For a settings form: what it was opened on. A setting it sends that changed since — in the bot, in another tab, by another admin — refuses the save, a 422 on `opened` alone, nothing kept, with the settings as they are now in `now`; one that already holds what the form sends does not. A secret is never compared. Left out, not asked: the last save wins.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `values` | object | yes | The form as it would be sent untouched: this request's own fields, as they were when it was opened — or, to save over a change its reader was shown, as that newer copy has them: only what changed since then refuses the save. |
+| `save_over` | boolean | no | True once the person saving was told of the change and chose their own values: they replace it, whatever it is now. |
 
 ### OwnerTelegramAccount
 
@@ -10686,7 +11583,7 @@ A Telegram account that is the owner in the main bot, as the main bot knows it.
 
 A settings search entry's id: `page:/plans`, `section:/bot-settings/wallet`, `setting:/bot-settings/wallet#wallet_topup_min`.
 
-String matching `^(page|section|setting):/\S*$`.
+String matching `^(page|section|setting):/\S*$`, length at least 1, length at most 200.
 
 ### PanelPreferences
 
@@ -10750,7 +11647,7 @@ A PayPing method (payping.ir), an online gateway: the customer pays with any ban
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### PaymentCardInput
 
@@ -10868,6 +11765,14 @@ A customer on a payment method's allow list or block list.
 |---|---|---|---|
 | `methods` | list of [PaymentMethodRow](#paymentmethodrow) | yes |  |
 
+### PercentInput
+
+A percent as a form sends it: a JSON number, or text (Persian digits and «٫» accepted), at most two decimals, a minus sign for one below zero.
+
+One of:
+- number
+- string
+
 ### PremiumTextItem
 
 A plain emoji the bot's texts draw as a premium one.
@@ -10904,7 +11809,7 @@ A plain emoji the shop's texts carry where the map would draw it premium, and th
 |---|---|---|---|
 | `premium_texts` | object | yes |  |
 | `premium_texts.enabled` | boolean | yes | The texts draw the mapped emoji premium — every text's own words, the default and the reworded alike; a premium emoji a text carries itself wins. |
-| `premium_texts.items` | list of [PremiumTextRow](#premiumtextrow) | yes | In the admin’s order. |
+| `premium_texts.items` | list of [PremiumTextRow](#premiumtextrow) | yes | In the admin's order. |
 | `premium_texts.emojis` | list of [PremiumTextUse](#premiumtextuse) | yes | Every plain emoji the shop's texts and its inline start menu carry, the most carried first, with the premium emoji swapped in; then the map's emoji nothing carries any more, in its order. |
 | `premium_texts.status` | object or null | yes | Whether the bot can send premium emoji, as last found — by the check, /emoji or a message Telegram answered —; null before it was ever found. |
 | `premium_texts.status.ok` | boolean | yes |  |
@@ -10917,7 +11822,13 @@ A plain emoji the shop's texts carry where the map would draw it premium, and th
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `from` | [WholeNumberInput](API-Schemas.md#wholenumberinput) | no |  |
-| `price` | [AmountInput](API-Schemas.md#amountinput) | no |  |
+| `price` | [CurrencyAmountInput](API-Schemas.md#currencyamountinput) | no |  |
+
+### PrizeState
+
+What became of a prize of the wheel or the draw: `given`; `not_given` — a spin's cost was refunded and the spin counts for no cooldown; a winner's is for support to add by hand —; or `unsure`: the service's panel did not say whether it took the traffic or days, or the shop stopped in the middle. It is held then, neither given again nor given back: the panel is asked a few minutes later and it becomes one of the two (on a panel that sells packages it stays, for support).
+
+String: `given`, `unsure`, `not_given`.
 
 ### Probe
 
@@ -10964,6 +11875,139 @@ An inbound as the panel reports it, from a probe or from the stored copy.
 |---|---|---|---|
 | `probe` | [Probe](#probe) | yes |  |
 
+### PurchaseGift
+
+An offer of gifts that come with a purchase or a renewal («هدیه همراه خرید»). Every offer that holds for an order gives its gifts, together. An order keeps what it was promised as it was made, whatever its offer says since.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `name` | string | yes | What the customer reads it as, such as «هدیه نوروز». |
+| `mode` | [GiftMode](API-Schemas.md#giftmode) | yes |  |
+| `on_purchase` | boolean | yes | It holds for a purchase of the plans. |
+| `on_renewal` | boolean | yes | It holds for a renewal on the plans. |
+| `early_days` | integer or null | yes | «تمدید زودهنگام»: a renewal takes it only while the period in use has at least this many days left, and when it replaces no renewal ahead; null for any renewal. |
+| `plans` | list of [NamedRef](API-Schemas.md#namedref) or null | yes | The plans it names one by one; null for none. With `categories` null too, every plan (a service the customer builds is no plan, and gets none). |
+| `categories` | list of [NamedRef](API-Schemas.md#namedref) or null | yes | The plan categories it names: it holds for every plan filed under one at checkout; null for none. Plans and categories deleted since are left out; an offer whose own are all gone reaches no plan (an empty list is not null). |
+| `first_purchase_only` | boolean | yes | Only for customers who have not bought a service yet. |
+| `starts_at` | string (date-time) or null | yes |  |
+| `ends_at` | string (date-time) or null | yes |  |
+| `max_uses` | integer or null | yes | How many orders may take it in all; null for no limit. |
+| `per_user` | integer or null | yes | How many orders of one customer may take it; null for no limit. |
+| `enabled` | boolean | yes |  |
+| `state` | [DiscountState](#discountstate) | yes |  |
+| `uses` | integer | yes | Orders that take it: those it gave its gifts, or promised them while they are neither cancelled nor refunded. |
+| `items` | list of [PurchaseGiftItem](#purchasegiftitem) | yes | Its gifts, in the owner's order. |
+| `warnings` | list of string | yes | What makes it, or one of its gifts, reach nobody or cost more than it looks, in words for the owner; no refusals. Empty for none, and for an offer switched off or ended. |
+| `created_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
+
+### PurchaseGiftDeletedResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `orders` | integer | yes | How many orders took it (`PurchaseGift.uses` as it was deleted); they keep their gifts. |
+
+### PurchaseGiftItem
+
+One gift of an offer, as the owner wrote it.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer | yes |  |
+| `kind` | [GiftKind](API-Schemas.md#giftkind) | yes |  |
+| `amount` | string or null | yes | Whole days or devices, GB (`traffic`), Toman (`wallet`, `code`) — or, with `percent`, a whole percent. Null for a `service`. |
+| `percent` | boolean | yes | `amount` is a percent: of the plan's traffic (`traffic`), of what is paid (`wallet`), or off an order (`code`). |
+| `max_amount` | string or null | yes | The most Toman a percent of what is paid, or a percent code, comes to; null for no limit. |
+| `plan` | [NamedRef](API-Schemas.md#namedref) or null | yes | A `service`'s plan, on sale or not; null for another kind, and once that plan is deleted (the gift is given no more). |
+| `code_days` | integer or null | yes | How many days a `code` is good for, from when it is given; null for another kind. |
+| `code_for_friend` | boolean | yes | A `code` for the first purchase of a friend of the buyer's, not for the buyer's next order. |
+| `weight` | integer | yes | Its weight in a lucky box's draw (`mode` `random`); 1 otherwise. |
+| `words` | string | yes | It in words: «۵ روز زمان اضافه», «۲۰٪ حجم اضافه», «سرویس رایگان «یک‌ماهه»». |
+
+### PurchaseGiftItemRequest
+
+One gift of the form. A field that does not belong to its kind, or to the offer's mode, is ignored.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `id` | integer or null | no | The gift it is, when it was the offer's already; left out or null for a new one. An id that is not one of the offer's gifts is refused. |
+| `kind` | [GiftKind](API-Schemas.md#giftkind) | yes |  |
+| `amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | For `days`: 1 to 365. `traffic`: 0.01 to 10000 GB, up to two decimals, or 1 to 500 percent. `devices`: 1 to 100. `wallet`: whole Toman, at least 1,000, or 1 to 100 percent. `code`: whole Toman, at least 1,000, or 1 to 100 percent. Ignored for `service`. |
+| `percent` | boolean | no | Left out, false. Read for `traffic`, `wallet` and `code`. |
+| `max_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The ceiling of a percent `wallet` or `code`: whole Toman, at least 1,000; blank or null for none. |
+| `plan_id` | integer or null | no | A `service`'s plan: one of this shop, on sale or not, that the owner has not hidden from it and that the wallet does not pay as it is used. The one the gift had already is never refused, gone (null) or not. |
+| `code_days` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | For a `code`: 1 to 365 days. |
+| `code_for_friend` | boolean | no | For a `code`; left out, false. |
+| `weight` | [WholeNumberInput](API-Schemas.md#wholenumberinput) or null | no | In a lucky box (`mode` `random`): 1 to 1000. Ignored otherwise. |
+
+### PurchaseGiftRange
+
+The span of the gifts' report: so many days up to today, or all there is.
+
+String: `7`, `30`, `90`, `all`.
+
+### PurchaseGiftReport
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `range` | [PurchaseGiftRange](#purchasegiftrange) | yes |  |
+| `from` | string (date) or null | yes | The first day counted, on the shop's calendar; null for `all`. |
+| `orders` | integer | yes | How many orders got gifts in the span, each once. |
+| `sales` | string | yes | What those orders kept, in Toman (`meta.sold_amount` of `GET /orders` counts them the same way). |
+| `cost` | string | yes | What the gifts cost in Toman, where that is known: `wallet_cost`, `service_cost` and `code_cost` together. Traffic, days and devices have no Toman of their own. |
+| `wallet_cost` | string | yes | Wallet credit given and not taken back. |
+| `service_cost` | string | yes | Free services, each at its plan's price as it was promised. |
+| `code_cost` | string | yes | What the discount codes given really took off paid orders, so far. |
+| `traffic_gb` | number | yes | Traffic given on services, in GB. |
+| `days` | integer | yes | Days given on services. |
+| `devices` | integer | yes | Devices given on services. |
+| `failed` | integer | yes | Gifts given up on that support can still give, whatever the span (`GET /purchase-gifts/given?status=failed`). |
+| `offers` | list of [PurchaseGiftReportOffer](#purchasegiftreportoffer) | yes | The offers that gave gifts in the span, the most orders first. |
+
+### PurchaseGiftReportItem
+
+How often one gift of an offer was given in the span.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `item_id` | integer or null | yes | Null for gifts that were removed from the offer since, or whose offer was deleted, counted together by kind. |
+| `kind` | [GiftKind](API-Schemas.md#giftkind) | yes |  |
+| `words` | string | yes | The gift as it is now; for a removed one, its kind. |
+| `given` | integer | yes | How many times it was given: with every order of an `all` offer, as often as it was picked of a `choice`, or drawn of a `random`. |
+| `share` | number | yes | The percent of the offer's orders that got it, each counted once however many of a kind it got, to one decimal. |
+
+### PurchaseGiftReportOffer
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `offer_id` | integer or null | yes | Null for an offer deleted since, by the name it had. |
+| `name` | string | yes |  |
+| `mode` | [GiftMode](API-Schemas.md#giftmode) | yes |  |
+| `orders` | integer | yes | How many orders it gave gifts. |
+| `sales` | string | yes | What those orders kept, in Toman. An order several offers gave to is counted under each. |
+| `cost` | string | yes | What its gifts cost in Toman, where that is known (`PurchaseGiftReport.cost`). |
+| `given` | integer | yes | How many gifts it gave. |
+| `items` | list of [PurchaseGiftReportItem](#purchasegiftreportitem) | yes | Its gifts in the owner's order — those nobody got too —, then the removed ones. |
+
+### PurchaseGiftReportResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `report` | [PurchaseGiftReport](#purchasegiftreport) | yes |  |
+
+### PurchaseGiftResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `offer` | [PurchaseGift](#purchasegift) | yes |  |
+
+### PurchaseGiftsResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `offers` | list of [PurchaseGift](#purchasegift) | yes |  |
+
 ### QrBackgroundInfo
 
 The background picture QR cards are drawn on.
@@ -10984,6 +12028,157 @@ The background picture QR cards are drawn on.
 |---|---|---|---|
 | `qr_background` | [QrBackgroundInfo](#qrbackgroundinfo) | yes |  |
 
+### RateCurrency
+
+One foreign currency of the catalog: what it is, where its rate stands now, and how it is made. Rates are Toman per unit as decimal text ("296112", "13868410175", "13865.1").
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `code` | string | yes | USD, EUR, GBP, AED, TRY, USDT, USDC, BTC, ETH, TRX, TON, LTC or DOGE, as stored. |
+| `name` | string | yes | Its Persian name. The dollar (the cash market's) and Tether are two currencies. |
+| `symbol` | string | yes | Its sign in Latin script: $, €, £, ₺, or its code. |
+| `scale` | integer | yes | Decimals an amount of it carries (2 for money and most coins, 4 TON, 8 BTC, ETH and LTC): what a customer pays in it is rounded up to them. |
+| `kind` | string: `fiat`, `crypto` | yes |  |
+| `status` | [RateStatus](#ratestatus) | yes |  |
+| `status_label` | string | yes |  |
+| `usable` | boolean | yes | Prices in it may be turned into Toman, and payments asked in it. |
+| `reason` | string or null | yes | Why it is not plainly fresh, in the owner's words; null while it is. |
+| `live_rate` | string or null | yes | The last good read of its sources, before the markup; null while none. |
+| `pricing_rate` | string or null | yes | What its prices come to Toman at: it follows the live rate once that moved `threshold` percent or more from it; the markup in it (a manual rate as it is). |
+| `source` | string or null | yes | The source the live rate came from (`manual` for the manual rate). |
+| `fetched_at` | string (date-time) or null | yes | When the live rate was read (a manual rate: set). |
+| `source_time` | string (date-time) or null | yes | When the source priced it, where it says (tgju); its age counts from the earlier of the two. |
+| `stale_at` | string (date-time) or null | yes | When the accepted rate grows too old (`max_age_hours` after it); null for a manual rate, or no rate. |
+| `held_rate` | string or null | yes | A new rate held past the spike bound (`held`), or a first rate waiting (`waiting`): what `/rates/accept` takes as `rate`. |
+| `held_source` | string or null | yes |  |
+| `held_at` | string (date-time) or null | yes | When the held or waiting rate dates from: when it was read, or priced by its source if earlier. |
+| `last_error` | string or null | yes | Why the last reading took nothing new from the sources before the one it used, or from all of them, in the owner's words. |
+| `settings` | [RateCurrencySettings](#ratecurrencysettings) | yes |  |
+
+### RateCurrencySettings
+
+How the owner has one currency's rate made.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `enabled` | boolean | yes |  |
+| `sources` | list of string | yes | Source keys (`RateSource.driver.key`) in the order they are asked — each next one only when those before it gave nothing —, or `manual` alone. Its default: the exchanges, then Sarfe, those that price it. |
+| `symbols` | map of string | yes | The symbol a source reads it by where the owner names another than the source's own (`RateSource.symbols`), by source key. |
+| `side` | [RateSide](#rateside) | yes |  |
+| `markup` | string | yes | Percent the rate is moved by before prices are computed: "1.5", "-2" (below zero takes off), "0". Not on a manual rate; never in what the spike guard compares. |
+| `manual_rate` | string or null | yes | The manual rate, Toman per unit ("290000"), used as it is when `sources` is `manual`; null for none. |
+
+### RateCurrencySettingsInput
+
+A currency's fields to change; one left out keeps what it holds. Switched on, it needs a source, a symbol for each source (its own or the owner's), the manual rate when its source is `manual`, and tgju's address when tgju is among them.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `enabled` | boolean | no |  |
+| `sources` | list of string | no | Registered source keys, each once; `manual` alone. |
+| `symbols` | map of string or null | no | By source key: the symbol to read it by (Latin letters and digits, . _ / -, at most 64), or null for the source's own. |
+| `side` | [RateSide](#rateside) | no |  |
+| `markup` | [PercentInput](#percentinput) | no | -50 to 100. |
+| `manual_rate` | number or string or null | no | Toman per unit, above zero, at most eight decimals; null or blank for none. |
+
+### RateQuote
+
+One currency's prices in a source's answer, Toman per unit by side (those the source gave, each above zero): a price in Tether — on tgju, a coin's price in dollars — crossed with the same answer's Tether in Toman (`via`), Rial divided by ten.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `currency` | string | yes |  |
+| `symbol` | string | yes | What the source named it by. |
+| `via` | string or null | yes | USDT when it was priced in Tether (or tgju's dollars) and crossed. |
+| `prices` | map of string | yes | By RateSide. |
+| `source_time` | string (date-time) or null | yes |  |
+
+### RateSide
+
+Which of a source's prices a rate is read from: `last` the last trade, `buy` an exchange's best bid, `sell` its best ask, `mid` their middle; `higher` and `lower` the higher and the lower of two prices a source gives without naming them (Sarfe's money). A source without the side asked gives its last price, else its middle.
+
+String: `last`, `buy`, `sell`, `mid`, `higher`, `lower`.
+
+### RateSideOption
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `value` | [RateSide](#rateside) | yes |  |
+| `label` | string | yes |  |
+
+### RateSource
+
+A place rates are read from: its description and form (`driver`; its traits: `sides` it gives, `manual` for the owner's own number), the symbol it reads each catalog currency by unless the owner names another (`symbols`, by currency code), its form's values, and how it fared (null: never asked).
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `driver` | [DriverDescription](#driverdescription) | yes |  |
+| `symbols` | map of string | yes |  |
+| `values` | [DriverValues](#drivervalues) | yes |  |
+| `health` | [RateSourceHealth](#ratesourcehealth) or null | yes |  |
+
+### RateSourceHealth
+
+How a source fared in the readings: failures in a row (the report group is told at 3), its last failure, and until when it is left alone because it asked to wait. Only a source a reading needed is asked.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `failures` | integer | yes |  |
+| `error` | string or null | yes |  |
+| `failed_at` | string (date-time) or null | yes |  |
+| `ok_at` | string (date-time) or null | yes |  |
+| `wait_until` | string (date-time) or null | yes |  |
+
+### RateSourceTest
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `source` | string | yes |  |
+| `error` | string or null | yes | Why it gave no prices, in the owner's words; null when it answered. |
+| `quotes` | list of [RateQuote](#ratequote) | yes |  |
+
+### RateStatus
+
+Where a currency's rate stands: `off` switched off; `missing` no rate read yet; `waiting` a first rate its sources did not agree on, waiting for the owner (`held_rate`); `fresh`; `held` a new rate past the spike bound held (`held_rate`), the accepted one still used; `stale` the accepted rate older than `max_age_hours`. Only `fresh` and `held` are usable: anything priced or paid in another currency waits.
+
+String: `off`, `missing`, `waiting`, `fresh`, `held`, `stale`.
+
+### Rates
+
+«نرخ ارز»: one set of rates for the whole installation, kept with the main shop.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `currencies` | list of [RateCurrency](#ratecurrency) | yes | Every foreign currency, in the catalog's order; Toman is the base, at one. |
+| `settings` | [RatesGlobalSettings](#ratesglobalsettings) | yes |  |
+| `sources` | list of [RateSource](#ratesource) | yes |  |
+| `sides` | list of [RateSideOption](#ratesideoption) | yes |  |
+| `roundings` | list of integer | yes | The steps `rounding_step` takes. |
+
+### RatesGlobalSettings
+
+The numbers every currency's rate is judged by.
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `rounding_step` | integer | yes | Toman prices in a currency are rounded up to a multiple of it: 1, 100, 1000 (the default) or 10000. |
+| `threshold` | string | yes | Percent the live rate moves from the pricing rate before prices follow: 0 to 50, below `spike`; "1" by default, "0" every move. |
+| `max_age_hours` | integer | yes | Hours an accepted rate is used after it was read (or priced by its source, if earlier): 1 to 72, and at least twice the `update_rates` task's interval; 6 by default. A manual rate never grows old. Past it, a currency needs a first rate again: two sources agreeing, or the owner's acceptance; and the spike guard compares a new rate with the rate in force this long ago too, so steps each within `spike` cannot ramp past it. |
+| `spike` | string | yes | Percent a new rate may be from the accepted one before it is held for the owner: 1 to 100; "20" by default. |
+| `agreement` | string | yes | Percent two sources of a currency may be apart for its first rate to stand on its own: 0.1 to 20; "3" by default. |
+
+### RatesResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `rates` | [Rates](#rates) | yes |  |
+
+### RatesTestResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `test` | [RateSourceTest](#ratesourcetest) | yes |  |
+
 ### RecoveryKeyResponse
 
 | Field | Type | Required | What it is |
@@ -10999,7 +12194,8 @@ A release as GitHub lists it.
 |---|---|---|---|
 | `version` | string | yes | Its version (the tag without the v). |
 | `published_at` | string (date-time) or null | yes |  |
-| `notes` | string | yes | Its release notes as plain text, line breaks kept. Never render them as HTML. |
+| `notes` | string | yes | Its release notes as plain text, line breaks kept, 125,000 characters at most. Never render them as HTML. |
+| `notes_cut` | boolean | yes | Whether `notes` are only the start of them, cut at the end of a paragraph or a list item: the whole is on its page (`url`). |
 | `url` | string | yes | Its page on GitHub. |
 
 ### ReportGroupData
@@ -11098,7 +12294,7 @@ A Rialit method (rialit.io), an online gateway: the customer pays on Rialit's pa
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### RikhtamGatewayConfig
 
@@ -11134,7 +12330,7 @@ A Rikhtam crypto method (rikhtam.com), an online gateway for crypto: the custome
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### SaleResponse
 
@@ -11148,6 +12344,7 @@ A timed sale («فروش ویژه»): a percent off the listed plans and the pla
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `id` | integer | yes |  |
 | `name` | string | yes | The name customers see, such as «فروش ویژه نوروز». |
 | `percent` | integer | yes |  |
@@ -11283,11 +12480,12 @@ A grant's part on one server («افزودن زمان و حجم»): the grant's 
 | `notify` | boolean | yes | Whether customers are notified in the bot. |
 | `include_unstarted` | boolean | yes | Services still waiting for their first connection get it too, not only running ones. |
 | `status` | [ServerGrantStatus](#servergrantstatus) | yes |  |
-| `total` | integer | yes | The active services it goes through, counted when issued. The panel decides for each one, at its turn, whether it takes the grant. granted + skipped + failed is the progress. |
+| `total` | integer | yes | The active services it goes through: those on the server when it was issued, wherever they move meanwhile. The panel decides for each one, at its turn, whether it takes the grant. granted + skipped + failed is the progress. |
 | `granted` | integer | yes |  |
 | `skipped` | integer | yes | Services it did not apply to when their turn came (switched off, gone, ended, or still waiting for their first connection without `include_unstarted`). |
 | `failed` | integer | yes |  |
-| `waiting_reason` | string or null | yes | Why it is paused at its current service: what keeps the shop from using the panel (unreachable, a credential refused or missing…). It retries by itself. Null while it is moving. |
+| `moved` | integer | yes | Of granted, skipped and failed, how many had been moved to another server by their turn; each was dealt with there and is counted here alone. |
+| `waiting_reason` | string or null | yes | Why some of its services wait: what keeps the shop from using their panel (unreachable, a credential refused or missing…). It retries by itself; the other services go on. Null when none waits. |
 | `last_failure` | string or null | yes | The last service the panel refused, and why. |
 | `reviewer` | string or null | yes |  |
 | `reviewer_name` | string or null | yes | The name of the bot admin `reviewer` is, as their account has it (their first and last name), to show beside it. Null for the owner, an agent, an admin whose account is gone or shows no name, a handle no admin of the shop has now, and while `reviewer` is null. |
@@ -11347,7 +12545,7 @@ A service a move could not carry, and why.
 
 ### ServerMigrationLeftovers
 
-The old clients that moves of services left on the server's panel (a rescue's, mostly), still to remove: they would work again once it answers. The scheduler removes them once the panel answers again.
+The old clients that moves of services left on the server's panel (a rescue's, mostly), and those of the «پرداخت به ازای مصرف» services that a restore of a shop's backup left out, still to remove: they would work again once it answers. The scheduler removes them once the panel answers again.
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
@@ -11411,7 +12609,7 @@ A move of a server's services, every shop's, to another server («انتقال �
 | `failed` | integer | yes | Services it could not move; its details list each with why. |
 | `skipped` | integer | yes | Services it had nothing to carry for when their turn came: ended by time or traffic, gone from their panel, moved or deleted meanwhile. |
 | `left_behind` | integer | yes | The clients it left on a panel still there to be removed — the old ones a rescue left on the source's, any a panel did not say it deleted or made. Those removed since no longer count. |
-| `waiting_reason` | string or null | yes | Why it is held at its current service: a panel out of reach (the target's, or the source's in a migration). It tries again by itself. Null while it moves. |
+| `waiting_reason` | string or null | yes | Why it is held at its current service: a panel out of reach (the target's, or the source's in a migration), and that service's client by name. It tries again by itself. Null while it moves. |
 | `waiting_on` | string: `source`, `target` or null | yes | Whose panel it waits for: `target`, or — in a migration only — `source`. When both are down, a panel in backoff is named before one whose last request failed, and the target before the source. Only a wait on the source is helped by «ادامه با حالت نجات» (`POST …/rescue`), since a rescue never asks the source. Null while it moves, or once the panel it waited for answers again (it goes on at its next turn). |
 | `reason` | string or null | yes | Why it failed: what keeps the target from taking more. |
 | `last_failure` | string or null | yes | The latest service it could not move, and why. |
@@ -11470,7 +12668,11 @@ A server's «انتقال سرویس‌ها» card: its latest moves (from it), 
 | `capabilities.add_days` | boolean: `true` | no |  |
 | `capabilities.credentials` | boolean: `true` | no |  |
 | `unsellable_reason` | string or null | yes | Why nothing can be sold on or moved to the server now (switched off, no subscription links for a server delivering them, configs or a username and password on a connector that gives none, its account on a package panel blocked for an unpaid invoice, full, connector missing…); null when it can. |
-| `panel_balance` | object or null | yes | The shop's credit on a package panel («اعتبار پنل»: every sale and renewal there buys a package with it), as the 15-minute sync last read it — on a «پنل سفارشی» whose recipe has the `balance` request; null on every other server, and until first read. |
+| `unsellable_code` | string: `no_connector`, `connector`, `switched_off`, `unchecked`, `no_links`, `no_configs`, `no_credentials`, `blocked`, `full`, `null` or null | yes | What `unsellable_reason` says, to tell the reasons apart by: its connector is not in this installation; its connector's own word (a «پنل سفارشی» without a full test run); switched off; never checked; no subscription links, configs or username and password though it hands them over; the shop's account on its panel blocked; full. Null when it can take a client. Unknown values may be added. |
+| `recipe_passed` | boolean | yes | A «پنل سفارشی» server a pass of a full test run sells: one kept with it (`recipe_pass`) for the recipe, address and delivery it holds now. False otherwise — on every other server too. |
+| `sold_untried` | object or null | yes | A «پنل سفارشی» server its owner chose to sell without a full test run («بدون آزمایش کامل بفروش», `sell_untried` on a save), while that is what lets it sell: kept for the recipe, address and delivery it was chosen with (a change of any drops it), and a pass of a full test run saved since takes its place. Null otherwise — on every other server too. |
+| `sold_untried.at` | string (date-time) | yes | When it was chosen (by the owner: who chose it is kept, not shown). |
+| `panel_balance` | object or null | yes | The shop's credit on a package panel («اعتبار پنل»: every sale and renewal there buys a package with it), as the scheduled sync (every 15 minutes by default) last read it — on a «پنل سفارشی» whose recipe has the `balance` request; null on every other server, and until first read. |
 | `panel_balance.available` | string or null | yes | The credit left, as the panel writes it, in the panel's own currency (shown, never compared); null when the recipe does not map it. |
 | `panel_balance.blocked` | boolean | yes | The panel blocks the shop's account (an unpaid invoice): nothing is sold on the server meanwhile (`unsellable_reason`). False when the recipe does not map it. |
 | `panel_balance.read_at` | string (date-time) | yes | When it was read. |
@@ -11480,7 +12682,7 @@ A server's «انتقال سرویس‌ها» card: its latest moves (from it), 
 | `counts.active_subscriptions` | integer | yes | Its active services across all shops (the main bot's and the agents'); this is what its capacity counts. |
 | `counts.shop_active_subscriptions` | integer | yes | Of those, the ones in the shop the panel has open: what its subscriptions screen lists with `?server=`. |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### ServerTestAccount
 
@@ -11591,8 +12793,9 @@ The system's health: the version, PHP, the bots and the scheduler. Owner only.
 | `bot.last_update_at` | string (date-time) or null | yes |  |
 | `main_bot` | [BotRuntime](#botruntime) | yes |  |
 | `cron` | object | yes |  |
-| `cron.last_run_at` | string (date-time) or null | yes |  |
-| `cron.tasks` | integer | yes |  |
+| `cron.last_run_at` | string (date-time) or null | yes | When the scheduler last ran; null when it never did. |
+| `cron.running` | boolean | yes | Whether the scheduler runs: false once its last run is 90 minutes old — the host's cron stopped —, or when it never ran. |
+| `cron.tasks` | integer | yes | How many tasks it runs. |
 
 ### TestAccountRow
 
@@ -11616,7 +12819,7 @@ A free test account («اکانت تست») the shop gave, with the terms it got
 | `subscription.traffic.used` | integer | yes |  |
 | `subscription.starts_at` | string (date-time) or null | yes | When the first connection started its hours; null until then. |
 | `subscription.expires_at` | string (date-time) or null | yes | Null while it waits for the first connection. |
-| `bought_after` | boolean | yes | The customer bought a service with a price after taking it. |
+| `bought_after` | boolean | yes | The customer bought a service with a price after taking it, or paid for a GB or more of usage since. |
 | `created_at` | string (date-time) or null | yes |  |
 | `issued_at` | string (date-time) or null | yes | When its service was made; null while it is being made. |
 | `ended_at` | string (date-time) or null | yes | When it ended — its deadline, or when the shop found its traffic used up or its client gone (its removal is counted from then); null while it runs (and past its deadline until the shop next reads its panel), and once it is removed. |
@@ -11661,9 +12864,9 @@ One line of an agent's traffic ledger.
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `id` | integer | yes |  |
-| `type` | string: `purchase`, `sale`, `renewal`, `extension`, `refund`, `adjust` | yes | `purchase`: bought. `sale`, `renewal`, `extension`: used by a sale or renewal of their bot, or by traffic the shop added to one of its services. `refund`: returned after a failed delivery or extension. `adjust`: corrected by the shop. |
+| `type` | string: `purchase`, `sale`, `renewal`, `extension`, `refund`, `adjust`, `usage` | yes | `purchase`: bought. `sale`, `renewal`, `extension`: used by a sale or renewal of their bot, or by traffic the shop added to one of its services. `refund`: returned after a failed delivery or extension. `adjust`: corrected by the shop. `usage`: used by their bot's «پرداخت به ازای مصرف» services, as it was charged — never refused, so the balance may go below zero by it. |
 | `bytes` | integer | yes | Signed: added (+) or used (-). |
-| `balance_after` | integer | yes |  |
+| `balance_after` | integer | yes | The traffic left after this line, in bytes: below zero a debt, as `traffic_balance`. |
 | `description` | string or null | yes |  |
 | `order_id` | integer or null | yes |  |
 | `reviewer` | string or null | yes | Who made the change, for an adjustment or extension: the agent's bot, the owner's login (which anyone but the owner sees as «پشتیبانی»), or a website admin. |
@@ -11676,6 +12879,18 @@ One line of an agent's traffic ledger.
 |---|---|---|---|
 | `lines` | list of [TrafficLine](#trafficline) | yes |  |
 | `meta` | [PageMeta](API-Schemas.md#pagemeta) | yes |  |
+
+### TutorialCopyMainResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `added` | object | yes | What «کپی از فروشگاه اصلی» added to the agent's shop. |
+| `added.platforms` | integer | yes |  |
+| `added.guides` | integer | yes | To the platforms it added and to the shop's own. |
+| `added.media` | integer | yes |  |
+| `left_out` | object | yes | The added guides' media items not copied. |
+| `left_out.bot_only` | integer | yes | Files only the main bot holds (its Telegram file id is no other bot's). |
+| `left_out.no_room` | integer | yes | Files past the agent's 300 MB. |
 
 ### TutorialDefaultsResponse
 
@@ -11692,6 +12907,7 @@ A guide of a platform, usually one VPN app: its steps, where it is installed fro
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `id` | integer | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `platform_id` | integer | yes | The platform it is under. |
 | `title` | string | yes | The app's name (v2rayNG), unique on its platform. |
 | `emoji_id` | string or null | yes | The premium emoji the bot draws for the title's leading emoji (Telegram's custom emoji id): on its button as its icon, in its text in the emoji's place. Null for none. |
@@ -11702,6 +12918,13 @@ A guide of a platform, usually one VPN app: its steps, where it is installed fro
 | `is_active` | boolean | yes |  |
 | `sort` | integer | yes |  |
 | `media` | list of [TutorialMedia](#tutorialmedia) | yes | Its pictures, videos, GIFs, files and links, in order. |
+
+### TutorialGuideCopyResponse
+
+| Field | Type | Required | What it is |
+|---|---|---|---|
+| `guide` | [TutorialGuide](#tutorialguide) | yes |  |
+| `left_out` | integer | yes | Media items not copied: their file is neither on the host nor held by the bot (or could not be checked). |
 
 ### TutorialGuideResponse
 
@@ -11716,6 +12939,7 @@ A guide's picture, video, GIF, file or link, as the editors show it. A file item
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `id` | integer | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `kind` | [TutorialMediaKind](API-Schemas.md#tutorialmediakind) | yes |  |
 | `file_name` | string or null | yes | The name the file was uploaded, or sent to the bot, with (cleaned); null for a link or a file sent with none. |
 | `mime` | string or null | yes | The file's type as it is served (`image/jpeg`, `video/mp4`, `application/octet-stream` for a document…); null for a link. |
@@ -11723,6 +12947,7 @@ A guide's picture, video, GIF, file or link, as the editors show it. A file item
 | `has_file` | boolean | yes | The file is on the host: its preview is `GET /tutorials/media/{id}/file`, and the mini app and the website show it. False for a link. |
 | `in_telegram` | boolean | yes | The shop's bot, with its token now, holds the file by a Telegram file id and sends it by that. Without the file on the host it is «فقط در ربات»: the bot sends it, and the mini app and the website say to see it in the bot. False for a link. |
 | `as_file` | boolean | yes | A picture on the host Telegram takes as no photo for its size — width and height together over 10000 pixels, or one side over 20 times the other (a long scrolling screenshot) —: the bot sends it as a file, on its own, never in the album; the mini app and the website show it as a picture. False for anything else. |
+| `check_failed` | boolean | yes | Where its file is could not be read this time (the host refused a check; the shop's log says why): `has_file`, `in_telegram` and `as_file` are false for it, which says nothing of the file itself — «وضعیت فایل خوانده نشد», not «فایل در دسترس نیست». False for a link. |
 | `url` | string or null | yes | A link's address; null for a file. |
 | `label` | string or null | yes | A link's button text («🎬 دیدن ویدیو» when left blank); null for a file. |
 | `caption` | string or null | yes | Telegram HTML shown with it; null for none. |
@@ -11741,6 +12966,7 @@ A device customers pick under «📚 آموزش» («دستگاه»), with its g
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `id` | integer | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `name` | string | yes | Unique in the shop; a plain emoji may lead it («🤖 اندروید»). |
 | `emoji_id` | string or null | yes | The premium emoji the bot draws for the name's leading emoji (Telegram's custom emoji id): on its button as its icon, in its text in the emoji's place. Null for none. |
 | `kind` | [TutorialPlatformKind](API-Schemas.md#tutorialplatformkind) | yes |  |
@@ -11760,6 +12986,7 @@ A device customers pick under «📚 آموزش» («دستگاه»), with its g
 | Field | Type | Required | What it is |
 |---|---|---|---|
 | `platforms` | list of [TutorialPlatform](#tutorialplatform) | yes | Every platform, switched off ones too, in the shop's order. |
+| `from_main` | boolean | yes | An agent's shop — the agent's own panel, or the owner's opened on it —: «کپی از فروشگاه اصلی» (`POST /tutorials/copy-main`) is offered. False in the main shop. |
 | `limits` | object | yes | What the shop's «آموزش» holds at most; past it, a change is refused (a 422). |
 | `limits.platforms` | integer | yes | Platforms a shop: 20. |
 | `limits.guides` | integer | yes | Guides a platform: 30. |
@@ -11770,7 +12997,7 @@ A device customers pick under «📚 آموزش» («دستگاه»), with its g
 | `limits.document_bytes` | integer | yes | Any other file: 50 MB. |
 | `limits.upload_bytes` | integer | yes | The most PHP takes in one upload on this host (the smaller of its upload_max_filesize and post_max_size): a larger file is refused before the limits above. 0 when PHP sets none. |
 | `usage` | object | yes | What the shop's files on the host take. |
-| `usage.bytes` | integer | yes | Their bytes, all together. |
+| `usage.bytes` | integer or null | yes | Their bytes, all together; null when they could not be measured this time (the shop's log says why). |
 | `usage.quota` | integer or null | yes | The most an agent's shop's files may take in all (300 MB); null for the main shop, which has no quota. |
 | `kinds` | list of object | yes | The platform kinds the editors offer, in order, each with its name. |
 | `kinds[].kind` | [TutorialPlatformKind](API-Schemas.md#tutorialplatformkind) | yes |  |
@@ -11801,7 +13028,7 @@ A method whose driver is no longer installed. No checkout offers it, even when s
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### UpdateResponse
 
@@ -11816,7 +13043,7 @@ A method whose driver is no longer installed. No checkout offers it, even when s
 | `version` | string | yes | The version being installed. |
 | `from` | string | yes | The version running when it started; a rollback restores it. |
 | `step` | [UpdateStep](#updatestep) | yes |  |
-| `progress` | integer, at least 0 | yes | Progress of the current step, in percent. |
+| `progress` | integer, at least 0, at most 100 | yes | Progress of the current step, in percent; of an install, how far its longest database upgrade is (0 until one says). |
 | `error` | string or null | yes | Why the step last failed; null when nothing is wrong. |
 | `cancel` | boolean | yes | It can still be cancelled: none of the app's files were replaced yet. |
 | `rollback` | boolean | yes | It can be rolled back: it is installed, the replaced version is kept, and it did not change the database. |
@@ -11833,6 +13060,8 @@ AmoBot's update status: the running version, the newest release on GitHub, and t
 | `checked_at` | string (date-time) or null | yes | When GitHub was last checked; null before the first check. |
 | `available` | boolean | yes | The newest release is newer than the running version, and no update is running or has just installed it. |
 | `blocker` | string or null | yes | Why the shop cannot update itself (no release key, PHP without the sodium or zip extension, PHP not allowed to change the app's files, or a release without its signed files), with the alternative: a manual update (docs/Upgrading.md). Null when nothing blocks it. |
+| `mismatch` | string or null | yes | What is wrong, and the way out: the app's files are older than the database (an older version put in place by hand; the shop goes on meanwhile), or `storage/installed.lock` does not say the database's version (the shop is held until it does, and `run` is null). Null when they agree, and while an update is running. |
+| `missing_keys` | string or null | yes | The unique and foreign keys an update could not add to a table, since its rows already break them: which table lacks which and how many rows stand in the way, a line each. The shop goes on without them. Null when none is missing, and while an update is running. |
 | `run` | [UpdateRun](#updaterun) or null | yes | The current or last update; null when there is none. |
 
 ### UpdateStep
@@ -11874,7 +13103,7 @@ A Vandar method (vandar.io), an online gateway: the customer pays with any bank 
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### VarizaGatewayConfig
 
@@ -11911,7 +13140,7 @@ A Variza method (variza.ir), an online gateway: the customer transfers the exact
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### WalletMethodRequest
 
@@ -11919,6 +13148,7 @@ The wallet, the built-in method: its label, its switch and the amounts it is off
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [OpenedAt](API-Schemas.md#openedat) | no |  |
 | `label` | string | no |  |
 | `enabled` | boolean | no |  |
 | `min_amount` | [AmountInput](API-Schemas.md#amountinput) or null | no | The least amount to pay it is offered for: whole Toman, blank or null for no least. Left out on an update: unchanged. |
@@ -11949,7 +13179,7 @@ The wallet, the built-in method.
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### WebhookOutcome
 
@@ -12001,7 +13231,7 @@ The website's settings, as the panel shows them. Secrets are never included, onl
 | `reviews.enabled` | boolean | yes | The website shows approved reviews and accepts new ones (the Store API's `GET` and `POST /reviews`, which answer 404 while off). Guests can write only while a captcha is set. Off by default. |
 | `staff` | object | yes | Access for the shop's admins (customers whose role is admin) to the website's admin API, `/api/store/v1/{store}/admin/*`: the panels' daily-work operations. |
 | `staff.enabled` | boolean | yes | Admins can use the admin API. Off by default. |
-| `staff.strong_sign_in` | boolean | yes | Admins must sign in strongly: Telegram, Google, a code to their mobile, or a password with its second step. On by default. |
+| `staff.strong_sign_in` | boolean | yes | Admins must sign in strongly: Telegram, Google, or a password or a code to their mobile with its second step. On by default. |
 | `staff.grants` | list of [StaffGrant](API-Schemas.md#staffgrant) | yes | What admins may do beyond the daily work, in the grants' order. None by default. |
 
 ### WebsiteAltchaRequest
@@ -12058,11 +13288,13 @@ A lucky wheel («گردونه شانس») slice. Its chance is its weight divide
 
 | Field | Type | Required | What it is |
 |---|---|---|---|
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 | `id` | integer | yes |  |
 | `label` | string | yes | The text the wheel shows. |
 | `kind` | [WheelPrizeKind](API-Schemas.md#wheelprizekind) | yes |  |
 | `amount` | string or null | yes | Toman (wallet), GB (traffic) or days (days); null for nothing and plan. |
 | `plan` | [NamedRef](API-Schemas.md#namedref) or null | yes | For a plan slice: the plan; null once the plan is deleted (then nobody can win it). |
+| `plan_hidden` | boolean | yes | Whether the plan was hidden from the agent's sale after it was picked: nobody can win the slice until another plan is picked, and its share goes to the rest. |
 | `weight` | integer | yes |  |
 | `enabled` | boolean | yes |  |
 | `sort` | integer | yes |  |
@@ -12084,8 +13316,9 @@ A lucky wheel spin: the slice it landed on (as the slice was then) and the resul
 | `label` | string | yes |  |
 | `kind` | [WheelPrizeKind](API-Schemas.md#wheelprizekind) | yes |  |
 | `amount` | string or null | yes |  |
-| `given` | boolean | yes | The prize was given (for a plan: ordered). False when it could not be: the cost was refunded and the spin does not count for the cooldown. |
-| `outcome` | string or null | yes | Why it was not given; null when it was. |
+| `given` | boolean | yes | The prize was given (for a plan: ordered): `state` is `given`. |
+| `state` | [PrizeState](#prizestate) | yes |  |
+| `outcome` | string or null | yes | Why it was not given, or that it is not known; null when it was given. |
 | `order` | [RewardOrderRef](#rewardorderref) or null | yes | For a plan slice: the order that delivered its service. |
 | `subscription` | [NamedRef](API-Schemas.md#namedref) or null | yes | The service that got the traffic or days, or the plan's new service, by its client's name on the panel. |
 | `created_at` | string (date-time) or null | yes |  |
@@ -12131,7 +13364,7 @@ A Zarinpal method (zarinpal.com), an online gateway: the customer pays with any 
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |
 
 ### ZibalGatewayConfig
 
@@ -12167,4 +13400,4 @@ A Zibal method (zibal.ir), an online gateway: the customer pays with any bank ca
 | `counts.allowed` | integer | yes | Customers on its allow list («لیست سفید»): offered it even while it is switched off, whatever their account's age (`GET /payment-methods/{id}/users?rule=allow`). |
 | `counts.blocked` | integer | yes | Customers on its block list («لیست سیاه»): never offered it (`GET /payment-methods/{id}/users?rule=block`). |
 | `created_at` | string (date-time) or null | yes |  |
-| `updated_at` | string (date-time) or null | yes |  |
+| `updated_at` | [SavedAt](API-Schemas.md#savedat) | yes |  |

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tutorials\Services;
 
 use App\Core\Database\Sorting;
+use App\Modules\Tutorials\Models\TutorialGuide;
 use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Tutorials\Support\Defaults;
 use App\Modules\Tutorials\Support\Limits;
@@ -49,7 +50,7 @@ final class DefaultTutorials
                     }
                     $platform->guides()->create([
                         'title' => $guide['title'], 'body' => $guide['body'], 'links' => $guide['links'], 'import_url' => $guide['import_url'],
-                        'featured' => $guide['featured'], 'is_active' => true, 'sort' => (int) $platform->guides()->max('sort') + 1,
+                        'featured' => $guide['featured'], 'is_active' => true, 'sort' => TutorialGuide::nextSort($platform->id),
                     ]);
                     $added['guides']++;
                 }

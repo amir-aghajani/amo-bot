@@ -1,5 +1,6 @@
 import { Dices } from 'lucide-react'
 import { useBotSettingsGroup } from '@/components/bot/settings/use-bot-settings-group'
+import { CustomerPriceHint } from '@/components/customer-price-hint'
 import { Field, FormPart } from '@/components/field'
 import { MoneyField } from '@/components/money-field'
 import { SectionCard } from '@/components/section-card'
@@ -9,6 +10,7 @@ import { api } from '@/lib/api'
 import type { BotRefundsSettingsRequest, BotSettingsData, BotWalletSettingsRequest, RefundBasis } from '@/lib/api-types'
 import { formatMoney, formatPercent, wholeNumberOf, wholesOf } from '@/lib/format'
 import { WALLET_SETTINGS } from '@/lib/limits'
+import type { PriceSurface } from '@/lib/price-display'
 import { REFUND_BASIS } from '@/lib/statuses'
 import { asNumbers, asSet } from '@/lib/use-form'
 
@@ -21,6 +23,12 @@ export function WalletSection({ settings }: { settings: BotSettingsData }) {
     </>
   )
 }
+
+/**
+ * Where customers see the amounts offered: in the bot in its messages' display — the one a typed amount is read in on the
+ * same screen (TopUpHandler) —, and the mini app's.
+ */
+const PRESET_SURFACES: readonly PriceSurface[] = ['bot_messages', 'web']
 
 /**
  * The top-up amounts: the smallest the bot accepts, the buttons it offers before "any amount" — the presets and those
@@ -44,7 +52,7 @@ function TopUpsCard({ settings }: { settings: BotSettingsData }) {
   )
   const { values, set, error } = group
   // What the typed amounts read as, under them — read as the server reads its whole numbers (a comma between groups of
-  // three sets thousands apart), and nothing said of what it would refuse.
+  // three sets thousands apart), and nothing said of what it would refuse —, and what customers see of them.
   const presets = wholesOf(values.topup_presets) ?? []
 
   return (
@@ -63,7 +71,16 @@ function TopUpsCard({ settings }: { settings: BotSettingsData }) {
           id="wallet_topup_presets"
           label="مبلغ‌های پیشنهادی (تومان)"
           error={error('topup_presets')}
-          hint={presets.length > 0 ? presets.map((amount) => formatMoney(amount)).join(' · ') : 'با کاما جدا کنید؛ خالی باشد فقط «مبلغ دلخواه» می‌ماند.'}
+          hint={
+            presets.length > 0 ? (
+              <>
+                {presets.map((amount) => formatMoney(amount)).join(' · ')}
+                <CustomerPriceHint amounts={presets} surfaces={PRESET_SURFACES} />
+              </>
+            ) : (
+              'با کاما جدا کنید؛ خالی باشد فقط «مبلغ دلخواه» می‌ماند.'
+            )
+          }
         >
           <Input dir="ltr" autoComplete="off" placeholder="50000, 100000, 200000, 500000" value={values.topup_presets} onChange={(e) => set('topup_presets', e.target.value)} />
         </Field>
@@ -72,7 +89,7 @@ function TopUpsCard({ settings }: { settings: BotSettingsData }) {
       <FormPart
         icon={Dices}
         title="دکمه‌های مبلغ تصادفی"
-        about="کنار مبلغ‌های پیشنهادی، دکمه‌هایی با مبلغ تصادفی؛ هر بار که صفحه شارژ باز می‌شود مبلغ‌های تازه‌ای کشیده می‌شود، هر کدام بین کمترین و بیشترین مبلغ، گردشده و هیچ‌کدام تکراری یا برابر یک مبلغ پیشنهادی نیست."
+        about="کنار مبلغ‌های پیشنهادی، دکمه‌هایی با مبلغ تصادفی. هر بار که صفحه شارژ باز می‌شود، مبلغ این دکمه‌ها عوض می‌شود: مبلغ‌هایی گردشده بین کمترین و بیشترین، که نه تکراری‌اند و نه برابر یکی از مبلغ‌های پیشنهادی."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="wallet_topup_random_count" label="تعداد دکمه‌ها" error={error('topup_random_count')} hint={`0 یعنی بدون دکمه تصادفی؛ حداکثر ${WALLET_SETTINGS.RANDOM_BUTTONS_MOST}.`}>
@@ -113,7 +130,11 @@ function TopUpsCard({ settings }: { settings: BotSettingsData }) {
         label="مبلغ تصادفی افزوده به شارژ کارت به کارت (تومان)"
         value={values.topup_unique_max}
         onChange={(amount) => set('topup_unique_max', amount)}
-        reads={wholeNumberOf}
+        // Past the most the server takes, the line is the hint with that bound: nothing is said of what it would refuse.
+        reads={(typed) => {
+          const amount = wholeNumberOf(typed)
+          return amount !== null && amount <= WALLET_SETTINGS.UNIQUE_MAX ? amount : null
+        }}
         error={error('topup_unique_max')}
         says={(money) =>
           `به هر شارژ کیف پول با کارت به کارت، مبلغی تصادفی بین ۱ تا ${money} اضافه می‌شود تا هر واریز مبلغی متفاوت داشته باشد و رسیدش راحت پیدا شود؛ مشتری همه مبلغ را واریز می‌کند و همه به کیف پولش می‌رود.`

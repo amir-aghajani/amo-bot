@@ -63,7 +63,7 @@ final class ScheduleScreen extends BaseScreen
         return $view->grid(1, ...$buttons)
             ->row($ran === null ? Button::to(Icons::ADVANCED . " راه‌اندازی \u{2068}Cron\u{2069}", AdvancedScreen::ID)->primary() : null)
             ->row($changed > 0 ? Button::to('↩️ بازگشت به همه پیش‌فرض‌ها', self::ID, 'reset')->danger() : null)
-            ->help('هر کار زمان‌بندی‌شده هر چند وقت یک بار اجرا شود، از چه ساعتی («ساعت شروع»: اجراها از این ساعت شمرده می‌شوند)، و زمان‌هایی که بر اساسشان تصمیم می‌گیرد. برای همه فروشگاه‌ها یکی است و در دیتابیس ذخیره می‌شود؛ پیش‌فرض‌ها همان‌هایی هستند که فروشگاه تا امروز با آن‌ها کار می‌کرد.'
+            ->help('هر کار زمان‌بندی‌شده هر چند وقت یک بار اجرا شود، از چه ساعتی («ساعت شروع»: اجراها از این ساعت شمرده می‌شوند)، و زمان‌هایی که بر اساسشان تصمیم می‌گیرد. برای همه فروشگاه‌ها یکی است و در دیتابیس ذخیره می‌شود.'
                 . "\n\nکارها به ترتیبی آمده‌اند که اجرا می‌شوند: \u{2068}Cron\u{2069} هر دقیقه اجرا می‌شود و هر کاری را که موعدش رسیده، به همین ترتیب انجام می‌دهد. کاری که نشان «🏪» دارد، در فروشگاه اصلی و فروشگاه هر نماینده یکی پس از دیگری اجرا می‌شود؛ بقیه («⚙️») یک بار برای همه. «✏️» یعنی زمانی از آن کار با پیش‌فرض فرق دارد.")
             ->back(PanelSettingsScreen::ID);
     }
@@ -74,22 +74,18 @@ final class ScheduleScreen extends BaseScreen
             case 'reset':
                 return $admin->confirm(
                     'همه زمان‌ها به پیش‌فرض برگردند؟',
-                    Button::to(Words::yes('همه پیش‌فرض شوند'), self::ID, 'defaults'),
+                    Button::to(Words::yes('همه پیش‌فرض شوند'), self::ID, 'defaults')->about(self::kept(self::tasks(self::read($admin)))),
                     Button::to(Words::CANCEL, self::ID),
-                    'هر کار و هر زمانی که تغییر داده‌اید، به همان پیش‌فرضی برمی‌گردد که فروشگاه تا امروز با آن کار می‌کرد.',
+                    'هر فاصله، ساعت و مهلتی که برای کارها عوض کرده‌اید، به پیش‌فرض خودش برمی‌گردد.',
                     danger: true,
                 );
             case 'defaults':
+                // Timings saved since are not those asked to be put aside: they would not come back.
                 $tasks = self::tasks(self::read($admin));
-                $body = [];
-                foreach ($tasks as $task) {
-                    foreach (self::fields($task) as $field) {
-                        $body[(string) ($field['name'] ?? '')] = (int) ($field['default'] ?? 0);
-                    }
-                    $start = self::start($task);
-                    $body[$start['name']] = $start['default'];
+                if (!$admin->stillAbout($args, self::kept($tasks))) {
+                    break;
                 }
-                $admin->api->put('/schedule', $body);
+                $admin->api->put('/schedule', self::body($tasks, 'default'));
                 $admin->notice('✅ زمان‌بندی ذخیره شد.');
                 break;
         }
@@ -104,7 +100,7 @@ final class ScheduleScreen extends BaseScreen
      */
     public static function read(Admin $admin): array
     {
-        return (array) ($admin->api->get('/schedule')['schedule'] ?? []);
+        return Json::part($admin->api->get('/schedule'), 'schedule');
     }
 
     /**
@@ -115,7 +111,7 @@ final class ScheduleScreen extends BaseScreen
      */
     public static function tasks(array $schedule): array
     {
-        return array_values(array_filter(Json::part($schedule, 'tasks'), is_array(...)));
+        return Json::rows($schedule, 'tasks');
     }
 
     /**
@@ -126,7 +122,7 @@ final class ScheduleScreen extends BaseScreen
      */
     public static function fields(array $task): array
     {
-        return array_values(array_filter(Json::part($task, 'fields'), is_array(...)));
+        return Json::rows($task, 'fields');
     }
 
     /**
@@ -149,23 +145,34 @@ final class ScheduleScreen extends BaseScreen
     }
 
     /**
-     * Every field and start of every task, by its name: what PUT /schedule takes whole.
+     * Every field and start of every task, by its name — as it stands, or its default —: what PUT /schedule takes whole.
      *
      * @param list<array<string, mixed>> $tasks
+     * @param 'value'|'default' $of
      * @return array<string, int|string>
      */
-    public static function body(array $tasks): array
+    public static function body(array $tasks, string $of = 'value'): array
     {
         $body = [];
         foreach ($tasks as $task) {
             foreach (self::fields($task) as $field) {
-                $body[(string) ($field['name'] ?? '')] = (int) ($field['value'] ?? 0);
+                $body[(string) ($field['name'] ?? '')] = (int) ($field[$of] ?? 0);
             }
             $start = self::start($task);
-            $body[$start['name']] = $start['value'];
+            $body[$start['name']] = $start[$of];
         }
 
         return $body;
+    }
+
+    /**
+     * The timings as they stand, for the yes that puts them aside.
+     *
+     * @param list<array<string, mixed>> $tasks
+     */
+    private static function kept(array $tasks): string
+    {
+        return (string) json_encode(self::body($tasks));
     }
 
     /**
@@ -175,7 +182,8 @@ final class ScheduleScreen extends BaseScreen
      */
     private static function atDefault(array $task): bool
     {
-        if (self::start($task)['value'] !== self::start($task)['default']) {
+        $start = self::start($task);
+        if ($start['value'] !== $start['default']) {
             return false;
         }
         foreach (self::fields($task) as $field) {

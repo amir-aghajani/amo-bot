@@ -6,7 +6,6 @@ import { agencyEndWords } from '@/components/agency/agency-standing'
 import { AgencyTermsFields, termsBody, termsRead, type AgencyTerms } from '@/components/agency/agency-terms-fields'
 import { sellingTermsBody, sellingTermsDraft, SellingTermsFields, sellingTermsRead, type SellingTermsDraft } from '@/components/agency/selling-terms-fields'
 import { Callout } from '@/components/callout'
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Fact, FactList } from '@/components/fact-list'
 import { FormActions } from '@/components/form-footer'
@@ -15,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { userLabel } from '@/components/user-identity'
 import { api, type FieldErrors } from '@/lib/api'
 import type { AgencyRequestRow } from '@/lib/api-types'
+import { windowEnd, windowRequest, type WindowEnd } from '@/lib/discount-window'
 import { amountDraft, formatDate, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
@@ -70,7 +70,7 @@ function defaultEnd(days: number): string | null {
 function ApproveForm({ request, defaultCredit, defaultLevel, defaultTermDays, defaultMinimum, onClose, onDone }: Omit<ApproveModalProps, 'request'> & { request: AgencyRequestRow }) {
   const queryClient = useQueryClient()
   // What was typed over the program's terms is asked about before the dialog closes on it (`dirty`, as the server reads it).
-  const { values, set, error, formError, busy, dirty, submit, handleSubmit } = useForm<AgencyTerms & SellingTermsDraft>(
+  const { values, set, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<AgencyTerms & SellingTermsDraft>(
     () => ({
       level_id: defaultLevel === null ? '' : String(defaultLevel),
       credit_limit: amountDraft(defaultCredit),
@@ -103,7 +103,8 @@ function ApproveForm({ request, defaultCredit, defaultLevel, defaultTermDays, de
       <AgencyTermsFields values={values} set={set} error={error} />
       <SellingTermsFields values={values} onExpires={(expires) => set('expires', expires)} onMinimum={(minimum) => set('monthly_minimum', minimum)} error={error} />
       <p className="text-footnote leading-relaxed text-muted-foreground">پیام تایید، با سطح، قیمت هر گیگابایت، اعتبار و شرایط فروش، در ربات برای مشتری فرستاده می‌شود.</p>
-      <FormActions error={formError} onCancel={onClose} submitLabel="تایید و نماینده کردن" busy={busy} dirty={dirty} icon={Check} />
+      {/* Held while no level is chosen: the levels still being read, unread (said over the fields), or none made yet. */}
+      <FormActions error={formError} failure={failure} onCancel={onClose} submitLabel="تایید و نماینده کردن" busy={busy} held={values.level_id === ''} dirty={dirty} icon={Check} />
     </form>
   )
 }
@@ -133,7 +134,7 @@ function renewalEnd(values: RenewalDraft): string | null | undefined {
 function RenewalForm({ request, onClose, onDone }: { request: AgencyRequestRow; onClose: () => void; onDone: (request: AgencyRequestRow) => void }) {
   const hint = useId()
   const queryClient = useQueryClient()
-  const { values, set, error, formError, busy, dirty, submit, handleSubmit } = useForm<RenewalDraft>(() => ({ expires_at: windowEnd(request.term_end, '23:00'), endless: false }), {
+  const { values, set, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<RenewalDraft>(() => ({ expires_at: windowEnd(request.term_end, '23:00'), endless: false }), {
     // «بدون پایان» ticked over a blank day is a change too (null and nothing chosen read alike).
     reads: (draft) => ({ endless: draft.endless, expires_at: renewalEnd(draft) }),
   })
@@ -195,7 +196,7 @@ function RenewalForm({ request, onClose, onDone }: { request: AgencyRequestRow; 
       </p>
       {/* Held — not disabled — while no day is typed and «بدون پایان» is not ticked (the field's line says what it waits
           for), or for an agent no more (the callout says why). */}
-      <FormActions error={formError} onCancel={onClose} submitLabel={end === null ? 'تایید بدون پایان' : 'تایید تمدید'} busy={busy} held={!ready} dirty={dirty} icon={Check} />
+      <FormActions error={formError} failure={failure} onCancel={onClose} submitLabel={end === null ? 'تایید بدون پایان' : 'تایید تمدید'} busy={busy} held={!ready} dirty={dirty} icon={Check} />
     </form>
   )
 }

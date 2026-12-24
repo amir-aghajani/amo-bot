@@ -4,14 +4,13 @@ import { History } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmModal } from '@/components/confirm-modal'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { ProgressCard, SourceWords } from '@/components/imports/progress-card'
 import { Outcome } from '@/components/imports/report'
 import { Review } from '@/components/imports/review'
 import { StartCard } from '@/components/imports/start-card'
 import { useImportRunner } from '@/components/imports/use-import-runner'
-import { isOpen, isStepping, PHASE } from '@/components/imports/words'
-import { useReadFailure } from '@/components/page'
+import { isOpen, isStepping } from '@/components/imports/words'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { useSectionShown } from '@/components/sectioned-page'
 import { StatusBadge } from '@/components/status-badge'
 import { TimeAgo } from '@/components/time-ago'
@@ -22,6 +21,7 @@ import { api } from '@/lib/api'
 import type { ImportsResponse, ImportState } from '@/lib/api-types'
 import { formatDate } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
+import { IMPORT_PHASE } from '@/lib/statuses'
 
 /** The page's words over the section: what an import brings, and what it never touches. */
 export const IMPORTS_DESCRIPTION =
@@ -65,8 +65,13 @@ export function ImportsSection() {
   const failure = useReadFailure(read)
   // An import that ended on screen — just now, or opened from the history —, its report shown in place of the start.
   const [opened, setOpened] = useState<number | null>(null)
-  const [cancelling, setCancelling] = useState<ImportState | null>(null)
+  const [asking, setAsking] = useState<number | null>(null)
   const current = read.data?.current ?? null
+  // The question is about the import under way as it now stands. One that ends meanwhile takes it along: an ended
+  // import's cancel is refused.
+  const cancelling = current !== null && current.id === asking ? current : null
+  // What the review starts from: the choices saved, else the server's proposal, which it sends while none are.
+  const choices = current?.choices ?? current?.proposed ?? null
 
   const put = (state: ImportState) => {
     queryClient.setQueryData<ImportsResponse>(queryKeys.imports, (data) => data && placed(data, state))
@@ -78,7 +83,7 @@ export function ImportsSection() {
   }
 
   const cancel = useMutation({
-    mutationFn: (state: ImportState) => api.delete(`/imports/${state.id}`),
+    mutationFn: (state: ImportState) => api.post(`/imports/${state.id}/cancel`),
     meta: { invalidates: [queryKeys.imports] },
     onSuccess: () => {
       queryClient.setQueryData<ImportsResponse>(queryKeys.imports, (data) => data && { ...data, current: null })
@@ -86,7 +91,7 @@ export function ImportsSection() {
     },
     // Refused (it ended meanwhile), the imports are read again; the toast says why.
     onError: () => void queryClient.invalidateQueries({ queryKey: queryKeys.imports }),
-    onSettled: () => setCancelling(null),
+    onSettled: () => setAsking(null),
   })
 
   // Stepped on while it reads or writes — not once the owner cancels it: a step's answer would put it back on screen.
@@ -105,7 +110,7 @@ export function ImportsSection() {
     root.current?.querySelector<HTMLElement>('[data-phase-heading]')?.focus()
   }, [view, shown])
 
-  const failed = failure.error && <ErrorState what="انتقال‌ها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  const failed = failure.error && <ReadFailure what="انتقال‌ها" failure={failure} />
 
   // A later read that fails is said over what is on screen.
   if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری انتقال‌ها" />
@@ -118,10 +123,10 @@ export function ImportsSection() {
       </p>
       {failed}
       {current !== null ? (
-        current.phase === 'review' && current.survey !== null ? (
-          <Review key={current.id} state={{ ...current, survey: current.survey }} onStarted={put} onCancel={() => setCancelling(current)} cancelling={cancel.isPending} />
+        current.phase === 'review' && current.survey !== null && choices !== null ? (
+          <Review key={current.id} state={{ ...current, survey: current.survey }} initial={choices} onStarted={put} onCancel={() => setAsking(current.id)} cancelling={cancel.isPending} />
         ) : (
-          <ProgressCard state={current} runner={runner} onCancel={() => setCancelling(current)} cancelling={cancel.isPending} />
+          <ProgressCard state={current} runner={runner} onCancel={() => setAsking(current.id)} cancelling={cancel.isPending} />
         )
       ) : report !== undefined && (report.phase === 'done' || report.phase === 'failed' || report.phase === 'cancelled') ? (
         <Outcome key={report.id} state={{ ...report, phase: report.phase }} onAgain={() => setOpened(null)} />
@@ -134,7 +139,7 @@ export function ImportsSection() {
 
       <ConfirmModal
         open={cancelling !== null}
-        onClose={() => setCancelling(null)}
+        onClose={() => setAsking(null)}
         title="لغو انتقال"
         confirmLabel="لغو انتقال"
         cancelLabel="ادامه انتقال"
@@ -164,7 +169,7 @@ function HistoryCard({ history, onOpen }: { history: ImportState[]; onOpen: (id:
       </CardHeader>
       <CardContent>
         {history.length === 0 ? (
-          <EmptyState compact framed icon={History} title="هنوز انتقالی انجام نشده است" description="گزارش هر انتقال این‌جا نگه داشته می‌شود." />
+          <EmptyState compact framed icon={History} title="هنوز انتقالی انجام نشده است" description="گزارش هر انتقال اینجا نگه داشته می‌شود." />
         ) : (
           <ul aria-label="انتقال‌های قبلی" className="divide-y divide-border rounded-lg border border-border">
             {history.map((each) => (
@@ -174,7 +179,7 @@ function HistoryCard({ history, onOpen }: { history: ImportState[]; onOpen: (id:
                     <bdi dir="ltr" className="font-medium">
                       {each.migrator_label}
                     </bdi>
-                    <StatusBadge status={PHASE[each.phase]} />
+                    <StatusBadge status={IMPORT_PHASE[each.phase]} />
                   </span>
                   <span className="text-footnote wrap-anywhere text-muted-foreground">
                     <TimeAgo at={each.finished_at ?? each.updated_at} /> · از <SourceWords state={each} />

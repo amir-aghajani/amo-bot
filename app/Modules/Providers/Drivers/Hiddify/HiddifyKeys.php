@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Hiddify;
 
+use App\Modules\Providers\Support\WireGuardKey;
+
 /**
- * The secrets a Hiddify user is known by, minted the way Hiddify mints them (hutils/crypto.py): its UUID — every proxy's
- * credential and its subscription link's path —, its WireGuard keys (`wg_pk`, `wg_pub`, `wg_psk`: a clamped X25519
- * private key, its public key and a preshared key, 32 bytes each in standard base64, as `wg genkey` writes them) and its
- * SSH keys (`ed25519_private_key` in OpenSSH's own container as PEM, `ed25519_public_key` as an "ssh-ed25519 …" line).
+ * The keys a Hiddify user has beside its UUID (every proxy's credential and its subscription link's path), minted the way
+ * Hiddify mints them (hutils/crypto.py): its WireGuard keys (`wg_pk`, `wg_pub`, `wg_psk`: a clamped X25519 private key,
+ * its public key and a preshared key, 32 bytes each in standard base64, as `wg genkey` writes them) and its SSH keys
+ * (`ed25519_private_key` in OpenSSH's own container as PEM, `ed25519_public_key` as an "ssh-ed25519 …" line).
  * Hiddify makes the last two only as a user is first stored, so a new link (rotation) sends fresh ones with the new
  * UUID: else its WireGuard and SSH configs would keep working. The keys need PHP's sodium extension (available()).
  */
@@ -28,23 +30,7 @@ final class HiddifyKeys
         return function_exists('sodium_crypto_scalarmult_base') && function_exists('sodium_crypto_sign_seed_keypair');
     }
 
-    /** A random UUID (version 4), in lower case as Hiddify keeps them. */
-    public static function uuid4(): string
-    {
-        return self::uuidOf(bin2hex(random_bytes(16)));
-    }
-
-    /** 32 hex digits (or more: the first 32 are taken) as a version-4 UUID: the version and variant bits set. */
-    public static function uuidOf(string $hex): string
-    {
-        $hex = strtolower(substr($hex, 0, 32));
-        $hex[12] = '4';
-        $hex[16] = dechex((hexdec($hex[16]) & 0x3) | 0x8);
-
-        return self::format($hex);
-    }
-
-    /** 32 hex digits written as a UUID, as they are. */
+    /** 32 hex digits written as a UUID, as they are but in lower case, as Hiddify keeps them. */
     public static function format(string $hex): string
     {
         $hex = strtolower($hex);
@@ -59,10 +45,7 @@ final class HiddifyKeys
      */
     public static function wireGuard(?string $secret = null, ?string $preshared = null): array
     {
-        // Clamped as `wg genkey` does (curve25519_clamp_secret).
-        $secret ??= random_bytes(32);
-        $secret[0] = chr(ord($secret[0]) & 248);
-        $secret[31] = chr((ord($secret[31]) & 127) | 64);
+        $secret = WireGuardKey::secret($secret);
 
         return [
             'wg_pk' => base64_encode($secret),

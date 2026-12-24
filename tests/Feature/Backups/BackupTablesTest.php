@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Backups;
 
 use App\Core\Database\Schema;
+use App\Modules\Backups\BackupAnalysis;
 use App\Modules\Backups\BackupScope;
 use App\Modules\Backups\BackupTables;
 use App\Modules\Bots\Models\Bot;
@@ -67,6 +68,20 @@ final class BackupTablesTest extends DatabaseTestCase
             foreach ($builder->getForeignKeys($table) as $key) {
                 self::assertNotContains(substr($key['foreign_table'], strlen($db->getTablePrefix())), $shops, "{$table} names no shop's rows");
             }
+        }
+    }
+
+    public function testWhatAShopsRestoreLeavesOutOrClearsIsSaidInWordsNeverByItsTablesName(): void
+    {
+        foreach (BackupTables::SHOP_REFERENCES as [$table, , , $rule]) {
+            // A service on a server that is gone refuses the file; an import's links are the main shop's alone.
+            if ($rule === 'refuse' || $table === 'import_links') {
+                continue;
+            }
+            $warnings = (new BackupAnalysis([], [$rule => [$table => 2]]))->warnings();
+
+            self::assertCount(1, $warnings);
+            self::assertStringNotContainsString($table, $warnings[0]);
         }
     }
 

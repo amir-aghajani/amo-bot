@@ -1,6 +1,6 @@
 {
     "name": "amir-aghajani/amo-bot",
-    "description": "Open-source VPN config shop: a Telegram bot that sells, an owner's panel and agents' panels, with pluggable panel connectors (3x-ui, PasarGuard), payment gateways and database drivers.",
+    "description": "Open-source VPN config shop: a Telegram bot that sells, an owner's panel and agents' panels, with pluggable VPN panel connectors (3x-ui, PasarGuard, Marzban and more), payment gateways and database drivers.",
     "type": "project",
     "license": "MIT",
     "keywords": ["vpn", "3x-ui", "pasarguard", "xray", "telegram-bot", "shop", "php"],
@@ -39,7 +39,8 @@
         "slim/psr7": "^1.8",
         "slim/slim": "^4.15",
         "symfony/console": "^7.4",
-        "symfony/mailer": "^7.4"
+        "symfony/mailer": "^7.4",
+        "symfony/yaml": "^7.4"
     },
     "autoload": {
         "psr-4": {
@@ -85,6 +86,7 @@
         "ext-pdo_sqlite": "*",
         "friendsofphp/php-cs-fixer": "^3.95",
         "league/openapi-psr7-validator": "^0.24.0",
+        "nikic/php-parser": "^5.9",
         "phpstan/phpstan": "^2.2",
         "phpunit/phpunit": "^11.5",
         "shipmonk/dead-code-detector": "^1.4"

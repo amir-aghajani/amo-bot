@@ -9,7 +9,8 @@ use App\Modules\Providers\Exceptions\PanelApiException;
 /**
  * Marzban answered and refused the call: `panelMessage` is its `detail` (a name taken, an inbound or protocol its Xray
  * config does not have, a user of another admin, a field it would not take); the message names the call, for the log.
- * `hint`, when there is one, says what to change on the panel, in its own terms (refused()).
+ * `hint`, when there is one, says what to change on the panel, in its own terms (refused()). A 5xx in JSON is no refusal
+ * of Marzban's but something's in front of it: a write it answers may have been done (mayHaveBeenDone()).
  */
 final class MarzbanApiException extends PanelApiException
 {
@@ -29,7 +30,7 @@ final class MarzbanApiException extends PanelApiException
 
     public function __construct(string $method, string $path, int $httpStatus, string $panelMessage, string $hint = '')
     {
-        parent::__construct(self::callFailed('Marzban', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint);
+        parent::__construct(self::callFailed('Marzban', $method, $path, $httpStatus, $panelMessage), $httpStatus, $panelMessage, $hint, write: $method !== 'GET');
     }
 
     /** The panel's refusal of a call, with what to do about it when Marzban's words say: another admin's user, an inbound gone. */

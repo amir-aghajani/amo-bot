@@ -1,26 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Headset, Hourglass, RefreshCw, Timer, TimerOff } from 'lucide-react'
+import { useHold } from '@/apps/app/lib/hold'
+import { currencyAmount, formatPrice } from '@/apps/app/lib/prices'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { useShop } from '@/apps/app/lib/session'
 import { problemOf, store } from '@/apps/app/lib/store'
-import { openContact, orderAgain } from '@/apps/app/screens/pay/parts/order-words'
+import { orderAgain } from '@/apps/app/screens/pay/parts/order-words'
 import { OrderFacts, Outcome, PayAgain } from '@/apps/app/screens/pay/parts/outcome'
+import { useSupportDoor } from '@/apps/app/screens/pay/parts/support'
 import { BankCard, TransferAmount } from '@/apps/app/screens/pay/parts/transfer'
 import { useAppActive } from '@/apps/app/telegram/active'
 import { result } from '@/apps/app/telegram/haptics'
-import { inPreview, openLink, openTelegramLink } from '@/apps/app/telegram/webapp'
+import { inPreview, openLink } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { CopyValue } from '@/apps/app/ui/fields'
 import { Section } from '@/apps/app/ui/section'
-import { Notice } from '@/apps/app/ui/states'
+import { Notice, Refusal } from '@/apps/app/ui/states'
 import { Countdown, Price, useReached } from '@/apps/app/ui/visuals'
-import { ApiError, stateChanged } from '@/lib/api'
+import { stateChanged } from '@/lib/api'
 import type { StoreOrder, StorePayment } from '@/lib/api-types'
-import { formatMoney } from '@/lib/format'
+import { CANONICAL_PRICE_STYLE } from '@/lib/prices'
 
 /*
- * Paying an order on an online gateway's page: the sum it asks (the gateway's fee in it, when the customer pays one),
+ * Paying an order on an online gateway's page: the sum it asks in full Toman, whatever the shop's price style — the
+ * gateway's fee in it too, when the customer pays one, as the bot words it beside that exact sum; a gateway asked in
+ * another currency (NOWPayments' dollars), what its page asks there under it, «5.00 USD» (`currency_amount`) —,
  * how long the page takes money, and «پرداخت در درگاه», which opens it in Telegram's browser (or, for a Telegram mini
  * app gateway, in Telegram) while this screen stays behind and watches: the order is read every few seconds (the
  * screen above), the gateway is asked as the customer comes back, and «بررسی پرداخت» asks it now
@@ -40,7 +44,7 @@ const NOT_YET = 'هنوز پرداختی ثبت نشده است. اگر پردا
 
 /** What the customer is told when the gateway could not be asked at all (`asked` false): never its word of no money. */
 const UNASKED =
-  'از درگاه پرسیده نشد: این درگاه فقط وقتی جواب می‌دهد که پس از پرداخت از صفحه آن به فروشگاه برگردید، و بازگشتی نرسید. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید و به پشتیبانی پیام بدهید تا آن را در پنل درگاه بررسی کند.'
+  'معلوم نیست پرداخت شده است یا نه: این درگاه نتیجه را فقط وقتی به ما می‌دهد که بعد از پرداخت، از صفحه آن به فروشگاه برگردید، و بازگشتی ثبت نشد. اگر پرداخت کرده‌اید، دوباره پرداخت نکنید و به پشتیبانی پیام بدهید تا آن را در پنل درگاه بررسی کند.'
 
 interface Said {
   tone: 'info' | 'warning' | 'danger'
@@ -50,24 +54,17 @@ interface Said {
 }
 
 export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: StorePayment }) {
-  const { data: shop } = useShop()
-  const support = shop?.support?.url ?? null
+  const toSupport = useSupportDoor(order)
   const link = payment.link
   const [opened, setOpened] = useState(false)
   const [closed, setClosed] = useState(false)
   // The gateway was not asked at all: its page's end is no word that nothing was paid.
   const [unasked, setUnasked] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
-  const [hold, setHold] = useState<{ seconds: number } | null>(null)
+  const { held: resting, hold } = useHold()
   // The page's time up: it takes no money now, and is opened no more.
   const lapsed = useReached(link?.expires_at ?? null)
   const expired = link !== null && link.expires_at !== null && lapsed
-
-  useEffect(() => {
-    if (hold === null) return
-    const timer = setTimeout(() => setHold(null), hold.seconds * 1000)
-    return () => clearTimeout(timer)
-  }, [hold])
 
   const check = useMutation({
     mutationFn: () => store.post(`/payments/${payment.id}/check`),
@@ -93,7 +90,7 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
     },
     onError: (error) => {
       result('error')
-      if (error instanceof ApiError && error.status === 429) setHold({ seconds: error.facts.retryAfter ?? 60 })
+      hold(error)
       // A 422 on `status`: held for support meanwhile — the order read again says so.
       const held = stateChanged(error)
       if (held) void queryClient.invalidateQueries({ queryKey: keys.order(order.id) })
@@ -103,29 +100,34 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
   const { mutate: ask } = check
 
   // Back from the gateway's page — the page shown again, or the app back in front in Telegram: ask it what came of it
-  // (not in a panel's preview, which asks nothing by itself).
+  // (not in a panel's preview, which asks nothing by itself, nor while the shop said to wait).
   const active = useAppActive()
   const wasActive = useRef(active)
   useEffect(() => {
     const back = active && !wasActive.current
     wasActive.current = active
-    if (opened && back && !inPreview()) ask()
-  }, [opened, active, ask])
+    if (opened && back && !resting && !inPreview()) ask()
+  }, [opened, active, resting, ask])
 
   const hear = (words: Said | null) =>
     words === null ? null : (
-      <div role="alert" className="animate-rise flex flex-col gap-2">
-        <Notice tone={words.tone}>{words.text}</Notice>
-        {words.support && support !== null && (
-          <Button variant="secondary" block onClick={() => openContact(support)}>
-            پیام به پشتیبانی
-          </Button>
-        )}
-      </div>
+      <Refusal
+        tone={words.tone}
+        rise
+        action={
+          words.support && (
+            <Button variant="secondary" block onClick={toSupport}>
+              پیام به پشتیبانی
+            </Button>
+          )
+        }
+      >
+        {words.text}
+      </Refusal>
     )
   const heard = hear(said)
 
-  if (payment.held) return <HeldForSupport order={order} payment={payment} support={support} />
+  if (payment.held) return <HeldForSupport order={order} payment={payment} toSupport={toSupport} />
 
   if (payment.status !== 'pending' || closed) {
     // Closed with its gateway never asked — as the payment says (closed by the shop's own ask, or read again later),
@@ -162,23 +164,30 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
         {/* Its page withheld, it may have been paid: paying again said to be for one who has not. */}
         {!expired && orderAgain(order) !== null && <p className="text-hint text-center text-footnote">«پرداخت دوباره» فقط برای وقتی است که پرداخت نکرده‌اید.</p>}
         <PayAgain order={order} inline className="self-center" />
-        <MainAction text="بررسی پرداخت" enabled={hold === null} busy={check.isPending} onClick={() => ask()} />
+        <MainAction text="بررسی پرداخت" enabled={!resting} busy={check.isPending} onClick={() => ask()} />
       </>
     )
   }
 
   const gateway = () => {
     setOpened(true)
-    if (link.url.startsWith('https://t.me/')) openTelegramLink(link.url)
-    else openLink(link.url)
+    openLink(link.url)
   }
 
   return (
     <>
       <section className="card animate-rise flex flex-col items-center p-5 text-center">
         <span className="text-hint text-footnote">مبلغ پرداخت · {payment.method.label}</span>
-        <Price amount={link.amount} className="mt-1 text-display" />
-        {link.fee !== null && Number(link.fee) > 0 && <span className="text-hint text-caption">شامل {formatMoney(link.fee)} کارمزد درگاه</span>}
+        <Price amount={link.amount} exact className="mt-1 text-display" />
+        {link.fee !== null && Number(link.fee) > 0 && <span className="text-hint text-caption">شامل {formatPrice(link.fee, CANONICAL_PRICE_STYLE)} کارمزد درگاه</span>}
+        {link.currency !== null && link.currency_amount !== null && (
+          <span className="mt-1 text-footnote">
+            <span className="text-hint">مبلغ در درگاه: </span>
+            <bdi dir="ltr" className="font-semibold">
+              {currencyAmount(link.currency_amount, link.currency)}
+            </bdi>
+          </span>
+        )}
         {link.expires_at !== null && (
           <span className="mt-4 inline-flex h-8 items-center gap-2 rounded-full bg-fill px-3 text-footnote leading-none whitespace-nowrap">
             <Timer aria-hidden className="text-hint size-4 shrink-0" />
@@ -195,7 +204,7 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
           <span className="bg-accent relative inline-flex size-3 rounded-full" />
         </span>
         <span className="min-w-0 flex-1 text-footnote">پس از پرداخت، سفارش خودکار تحویل می‌شود و رسیدی لازم نیست؛ این صفحه منتظر تایید درگاه است.</span>
-        <Button variant="secondary" size="sm" icon={<RefreshCw />} busy={check.isPending} disabled={hold !== null} onClick={() => ask()}>
+        <Button variant="secondary" size="sm" icon={<RefreshCw />} busy={check.isPending} disabled={resting} onClick={() => ask()}>
           بررسی پرداخت
         </Button>
       </div>
@@ -216,17 +225,17 @@ export function OnlinePayment({ order, payment }: { order: StoreOrder; payment: 
 }
 
 /** An online payment held for support: not to be paid again — the shop's words on it, its tracking code, support's door. */
-function HeldForSupport({ order, payment, support }: { order: StoreOrder; payment: StorePayment; support: string | null }) {
+function HeldForSupport({ order, payment, toSupport }: { order: StoreOrder; payment: StorePayment; toSupport: () => void }) {
   return (
     <>
-      <Outcome tone="warning" icon={Headset} title="پرداخت نزد پشتیبانی است" text={payment.note ?? 'این پرداخت برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید.'} />
+      <Outcome tone="warning" icon={Headset} title="پرداخت در حال بررسی پشتیبانی است" text={payment.note ?? 'این پرداخت برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید.'} />
       {payment.reference !== null && (
         <div className="card p-4">
           <CopyValue label="کد رهگیری" value={payment.reference} done="کد رهگیری کپی شد" />
         </div>
       )}
       <OrderFacts order={order} />
-      <MainAction text={support === null ? null : 'پیام به پشتیبانی'} onClick={() => support !== null && openContact(support)} />
+      <MainAction text="پیام به پشتیبانی" onClick={toSupport} />
     </>
   )
 }

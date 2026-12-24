@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { Copy, CreditCard, Headset, Hourglass, Landmark, LoaderCircle, ReceiptText } from 'lucide-react'
 import { useNavigate } from 'react-router'
-import { openContact, orderNumber } from '@/apps/app/screens/pay/parts/order-words'
+import { orderNumber } from '@/apps/app/screens/pay/parts/order-words'
 import { Outcome, PayAgain } from '@/apps/app/screens/pay/parts/outcome'
 import { ReceiptForm } from '@/apps/app/screens/pay/parts/receipt'
 import { Step } from '@/apps/app/screens/pay/parts/step'
 import { tap } from '@/apps/app/telegram/haptics'
+import { openAddress } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { CopyValue } from '@/apps/app/ui/fields'
 import { Fact, Section } from '@/apps/app/ui/section'
@@ -13,12 +14,13 @@ import { Notice } from '@/apps/app/ui/states'
 import { copyText } from '@/apps/app/ui/toaster'
 import { Price } from '@/apps/app/ui/visuals'
 import type { StoreCheckout, StoreOrder, StorePayment } from '@/lib/api-types'
-import { formatAmount, formatCardNumber, formatDate, formatMoney } from '@/lib/format'
+import { amountDraft, formatAmount, formatCardNumber, formatDate, formatMoney } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /*
  * Paying an order card to card: the card to transfer to — tapped, its number is copied — and the sum, shown in Toman
- * and copied in Rial as a banking app takes it, the shop's instructions, then the receipt's upload. A shop that takes
+ * and copied in Rial as a banking app takes it, the shop's instructions, then the receipt's upload. Every sum here is in
+ * full Toman, never in the shop's price style: it is paid to the digit. A shop that takes
  * card payments in support's private chat shows no card: the customer sends the order's number there. Once the receipt
  * is sent the payment waits for support; a receipt refused is paid again as a new attempt. While the shop confirms
  * transfers by itself (`auto_confirmed`: the bank's SMS), the exact sum is the whole of it — the screen says so, watches
@@ -26,7 +28,7 @@ import { cn } from '@/lib/utils'
  */
 
 /** What a transfer the shop confirms by itself asks: the exact sum, no receipt. */
-const EXACT_SUM = 'دقیقا همین مبلغ را واریز کنید؛ پرداخت شما معمولا تا یک دقیقه خودکار تایید می‌شود و نیازی به فرستادن رسید نیست.'
+const EXACT_SUM = 'دقیقا همین مبلغ را واریز کنید؛ پرداخت شما معمولا تا یک دقیقه خودکار تایید می‌شود و لازم نیست رسید بفرستید.'
 
 /** … and when the receipt is still wanted. */
 const RECEIPT_LATER = 'اگر تا چند دقیقه تایید نشد، رسید را بفرستید.'
@@ -79,7 +81,10 @@ export function BankCard({ number, holder, bank }: { number: string; holder: str
   )
 }
 
-/** The sum to transfer: shown in Toman, copied in Rial — ten to the Toman, its digits alone, as a banking app takes it. */
+/**
+ * The sum to transfer: shown in full Toman whatever the shop's price style (it is paid to the digit), copied in Rial —
+ * ten to the Toman, its digits alone, as a banking app takes it.
+ */
 export function TransferAmount({ amount, rial }: { amount: string; rial: string }) {
   return (
     <button
@@ -92,7 +97,7 @@ export function TransferAmount({ amount, rial }: { amount: string; rial: string 
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-hint text-caption">مبلغ واریز</span>
-        <Price amount={amount} className="text-title" />
+        <Price amount={amount} exact className="text-title" />
         <span className="text-hint text-footnote">{formatAmount(rial)} ریال</span>
       </span>
       <CopyMark>کپی به ریال</CopyMark>
@@ -100,8 +105,8 @@ export function TransferAmount({ amount, rial }: { amount: string; rial: string 
   )
 }
 
-/** `amount` Toman in Rial, as the API writes it: the digits alone. */
-const rialOf = (amount: string): string => String(Math.round(Number(amount) * 10))
+/** `amount`, whole Toman, in Rial as the API writes it: the digits alone, ten to the Toman. */
+const rialOf = (amount: string): string => `${amountDraft(amount)}0`
 
 interface CardTransferProps {
   order: StoreOrder
@@ -147,7 +152,7 @@ export function CardTransfer({ order, payment, transfer }: CardTransferProps) {
           title="پرداخت با پشتیبانی"
           text={
             auto
-              ? 'کارت این پرداخت را پشتیبانی می‌دهد: شماره سفارش را برای پشتیبانی بفرستید و دقیقا همین مبلغ را واریز کنید؛ پرداخت شما معمولا تا یک دقیقه خودکار تایید می‌شود و نیازی به فرستادن رسید نیست. اگر تا چند دقیقه تایید نشد، رسید را برای پشتیبانی بفرستید.'
+              ? 'کارت این پرداخت را پشتیبانی می‌دهد: شماره سفارش را برای پشتیبانی بفرستید و دقیقا همین مبلغ را واریز کنید؛ پرداخت شما معمولا تا یک دقیقه خودکار تایید می‌شود و لازم نیست رسید بفرستید. اگر تا چند دقیقه تایید نشد، رسید را برای پشتیبانی بفرستید.'
               : 'کارت این پرداخت را پشتیبانی می‌دهد: شماره سفارش را برای پشتیبانی بفرستید، مبلغ را واریز کنید و رسید را همان‌جا بفرستید.'
           }
         />
@@ -169,7 +174,7 @@ export function CardTransfer({ order, payment, transfer }: CardTransferProps) {
             <p className="whitespace-pre-line">{transfer.instructions}</p>
           </Notice>
         )}
-        <MainAction text={contact.url === null ? null : 'پیام به پشتیبانی'} onClick={() => contact.url !== null && openContact(contact.url)} />
+        <MainAction text={contact.url === null ? null : 'پیام به پشتیبانی'} onClick={() => contact.url !== null && openAddress(contact.url)} />
       </>
     )
   }

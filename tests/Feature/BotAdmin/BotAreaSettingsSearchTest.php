@@ -67,7 +67,7 @@ final class BotAreaSettingsSearchTest extends BotTestCase
         self::assertSame('bsa', self::first('تمدد خودکار')?->screen, 'a letter off, in a title');
         self::assertSame('ppb', self::first('backup')?->screen, 'the English word');
         self::assertSame('ppb', self::first('بکاپ')?->screen, 'the way owners write it');
-        self::assertLessThanOrEqual(SettingsIndex::MOST, count(SettingsIndex::find('ر', static fn(): bool => true)), 'at most twenty');
+        self::assertCount(20, SettingsIndex::find('ر', static fn(): bool => true), 'a letter nearly every setting has: twenty at most');
 
         // A section whose page is one card: the card is the section itself — one result for the screen both open, the
         // card's own title still finding it.
@@ -119,7 +119,7 @@ final class BotAreaSettingsSearchTest extends BotTestCase
         self::assertStringStartsWith('<b>🔢 سهمیه</b>', $this->said()[0]);
         $this->send($this->tap(Nav::to('tss', 'f', 'test_unused_days'), chat: self::OWNER));
         self::assertSame('این گزینه با روشن کردن «اکانت‌های تمام‌شده حذف شوند» دیده می‌شود.', $this->popup());
-        self::assertContains(Nav::to('tss', 'e', 5, 1), $this->callbacks($this->windowCall()), 'the switch it names, on the window');
+        self::assertContains(Nav::to('tss', 'e', 'test_cleanup', 1), $this->callbacks($this->windowCall()), 'the switch it names, on the window');
         self::assertFalse($this->service(BotSettingsScreen::class)->present()['test_cleanup'] ?? null, 'nothing switched for it');
 
         // A field of several with nothing to pick among yet (no server in the shop): its picker says so.
@@ -197,18 +197,18 @@ final class BotAreaSettingsSearchTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('bsx'), chat: self::OWNER));
         self::assertStringContainsString('<b>⏳ زمان اضافه</b>', $this->said()[0], 'each part a section of the summary');
-        self::assertNotContains(Nav::to('bsx', 'e', 5), $this->callbacks(0), 'its fields\' buttons in the part');
+        self::assertNotContains(Nav::to('bsx', 'e', 'extra_time_price'), $this->callbacks(0), 'its fields\' buttons in the part');
 
         $this->send($this->tap(Nav::to('bsx', 'p', 1), chat: self::OWNER));
         self::assertStringStartsWith('<b>⏳ زمان اضافه</b>', $this->said()[0]);
         self::assertStringContainsString('› حجم، زمان و کاربر اضافه</i>', $this->said()[0], 'under the card');
-        self::assertContains(Nav::to('bsx', 'e', 5), $this->callbacks(0));
+        self::assertContains(Nav::to('bsx', 'e', 'extra_time_price'), $this->callbacks(0));
         self::assertContains(Nav::to('bsx', 'p'), $this->callbacks(0), 'its way back: the card');
 
-        $this->send($this->tap(Nav::to('bsx', 'e', 7), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsx', 'e', 'extra_time_min'), chat: self::OWNER));
         $this->send($this->tap(Nav::to('bsx', 'v'), chat: self::OWNER));
         self::assertStringStartsWith('<b>⏳ زمان اضافه</b>', $this->said()[0], 'a question left: the part again');
-        $this->send($this->tap(Nav::to('bsx', 'e', 7), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsx', 'e', 'extra_time_min'), chat: self::OWNER));
         $this->send($this->message('3', chat: self::OWNER));
         self::assertSame(3, $this->settings()['extra_time_min']);
         self::assertStringContainsString('<b>⏳ زمان اضافه</b>', implode("\n", $this->said()), 'saved: the part again');
@@ -230,7 +230,7 @@ final class BotAreaSettingsSearchTest extends BotTestCase
         $this->owner(UserRole::Admin);
 
         $this->send($this->tap(Nav::to('tss', 'p', 0), chat: self::OWNER));
-        $this->send($this->tap(Nav::to('tss', 'e', 4, 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('tss', 'e', 'test_newcomers_only', 1), chat: self::OWNER));
         self::assertTrue($this->service(BotSettingsScreen::class)->present()['test_newcomers_only'] ?? null, 'saved through the panel\'s route');
         self::assertStringStartsWith('<b>🔢 سهمیه</b>', $this->said()[0], 'a switch turned in a part: the part again');
         self::assertContains('⏸ خاموش کردن «فقط مشتری‌هایی که خرید نکرده‌اند»', $this->buttonLabels($this->windowCall()));
@@ -252,7 +252,7 @@ final class BotAreaSettingsSearchTest extends BotTestCase
         // A field a card picks among its own rows (BotCard::picks()), opened by its name: its picker.
         $this->send($this->tap(Nav::to('bsr', 'f', 'renew_default_method'), chat: self::OWNER));
         self::assertStringContainsString('<b>روش تمدید خودکار</b>', $this->said()[0]);
-        self::assertContains(Nav::to('bsr', 'pk', 6, 'extend'), $this->callbacks(0));
+        self::assertContains(Nav::to('bsr', 'pk', 'renew_default_method', 'extend'), $this->callbacks(0));
 
         $this->send($this->tap(Nav::to('ss'), chat: self::OWNER));
         $this->send($this->message('حجم', chat: self::OWNER));
@@ -269,19 +269,19 @@ final class BotAreaSettingsSearchTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('bsw'), chat: self::OWNER));
         self::assertStringContainsString('مبلغ تصادفی افزوده به شارژ کارت به کارت: <b>' . Words::OFF . '</b>', $this->said()[0]);
-        self::assertContains(Nav::to('bsw', 'e', 6), $this->callbacks(0));
+        self::assertContains(Nav::to('bsw', 'e', 'topup_unique_max'), $this->callbacks(0));
         self::assertContains('▶️ روشن کردن «مبلغ تصادفی افزوده به شارژ کارت…»', $this->buttonLabels(0), 'off: a switch saying what it sets');
 
-        $this->send($this->tap(Nav::to('bsw', 'e', 6), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsw', 'e', 'topup_unique_max'), chat: self::OWNER));
         $this->send($this->message('5000', chat: self::OWNER));
         self::assertSame(5000, $this->settings()['topup_unique_max']);
         self::assertStringContainsString(Words::ON . ' · تا ۵٬۰۰۰ تومان', implode("\n", $this->said()));
 
-        $this->send($this->tap(Nav::to('bsw', 'e', 6), chat: self::OWNER));
-        self::assertContains(Nav::to('bsw', 'd', 6), $this->callbacks(0), 'on: turned off from its question');
+        $this->send($this->tap(Nav::to('bsw', 'e', 'topup_unique_max'), chat: self::OWNER));
+        self::assertContains(Nav::to('bsw', 'd', 'topup_unique_max'), $this->callbacks(0), 'on: turned off from its question');
         self::assertContains(Words::TURN_OFF, $this->buttonLabels(0));
         self::assertNotContains(Words::RESET, $this->buttonLabels(0), 'said as what it does, not «پیش‌فرض»');
-        $this->send($this->tap(Nav::to('bsw', 'd', 6), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsw', 'd', 'topup_unique_max'), chat: self::OWNER));
         self::assertSame(0, $this->settings()['topup_unique_max']);
     }
 
@@ -378,11 +378,12 @@ final class BotAreaSettingsSearchTest extends BotTestCase
             self::assertIsInt($index, $where);
             $field = $fields[$index];
             $toggle = $field->type === FieldDef::TOGGLE;
-            $offered = preg_grep("/^{$own}:(c|m|pk):{$index}:/", $callbacks) !== [];
+            $named = preg_quote($entry->field, '/');
+            $offered = preg_grep("/^{$own}:(c|m|pk):{$named}:/", $callbacks) !== [];
             $way = match (true) {
                 is_array($asked) => 'asked',
                 $offered => 'choices',
-                preg_grep("/^{$own}:e:{$index}:[01]$/", $callbacks) !== [] => 'switch',
+                preg_grep("/^{$own}:e:{$named}:[01]\\z/", $callbacks) !== [] => 'switch',
                 // Nothing to pick among yet (no server, no plan in the shop): its picker, empty, its way back the card.
                 in_array($field->type, [FieldDef::CHOICE, FieldDef::MULTI], true) && $field->options === [] && in_array(Nav::to($entry->screen, SettingsScreen::VIEW), $callbacks, true) => 'choices',
                 // Hidden as the values stand (its `when`): the card it would be on — its buttons, no question — without it.
@@ -392,10 +393,10 @@ final class BotAreaSettingsSearchTest extends BotTestCase
                 'asked' => self::assertSame([false, $entry->screen], [$toggle, $asked['screen'] ?? null], "{$where}: asked at once, on its card"),
                 'switch' => self::assertTrue($toggle, "{$where}: a switch on its card"),
                 'choices' => self::assertFalse($toggle, "{$where}: its choices"),
-                default => self::assertSame([true, []], [preg_grep("/^{$own}:(e|p):/", $callbacks) !== [], preg_grep("/^{$own}:e:{$index}$/", $callbacks)], "{$where}: hidden now, so its card without it"),
+                default => self::assertSame([true, []], [preg_grep("/^{$own}:(e|p):/", $callbacks) !== [], preg_grep("/^{$own}:e:{$named}\\z/", $callbacks)], "{$where}: hidden now, so its card without it"),
             };
             if ($way === 'hidden') {
-                self::assertMatchesRegularExpression('/^این گزینه (وقتی «[^«»]+» روی .+ باشد دیده می‌شود|با (روشن|خاموش) کردن «[^«»]+» دیده می‌شود|با تنظیمات فعلی دیده نمی‌شود)\.$/u', (string) $popup, "{$where}: what shows it, said");
+                self::assertMatchesRegularExpression('/^این گزینه (وقتی «[^«»]+» روی .+ باشد دیده می‌شود|با (روشن|خاموش) کردن «[^«»]+» دیده می‌شود|با تنظیمات فعلی دیده نمی‌شود)\.\z/u', (string) $popup, "{$where}: what shows it, said");
             } else {
                 self::assertNull($popup, $refused);
             }

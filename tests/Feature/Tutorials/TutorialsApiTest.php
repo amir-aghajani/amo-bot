@@ -12,6 +12,7 @@ use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Tutorials\Services\Tutorials;
 use App\Modules\Tutorials\Support\Limits;
 use App\Support\Validation;
+use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 
 /**
@@ -81,13 +82,25 @@ final class TutorialsApiTest extends HttpTestCase
         self::assertSame(404, $this->deleteJson("/api/admin/tutorials/platforms/{$android->id}")->getStatusCode());
     }
 
+    public function testARowDeletedWhileItIsSavedIsNeverAnsweredAsSaved(): void
+    {
+        foreach (['platforms' => TutorialPlatform::class, 'guides' => TutorialGuide::class] as $list => $model) {
+            $row = $list === 'platforms' ? $this->platform('🍎 مک') : $this->guide('🤖 اندروید', 'Happ');
+            $sent = $list === 'platforms' ? ['name' => 'مک‌بوک'] : ['platform_id' => $row->getAttribute('platform_id'), 'title' => 'Happ Plus'];
+
+            $answer = $this->whileListening("eloquent.updating: {$model}", static fn() => $model::query()->whereKey($row->id)->toBase()->delete(), fn(): ResponseInterface => $this->putJson("/api/admin/tutorials/{$list}/{$row->id}", $sent));
+
+            self::assertSame(404, $answer->getStatusCode(), $list);
+        }
+    }
+
     public function testAShopHoldsTwentyPlatforms(): void
     {
         foreach (range(5, Limits::PLATFORMS) as $n) {
             self::assertSame(201, $this->postJson('/api/admin/tutorials/platforms', ['name' => "دستگاه {$n}"])->getStatusCode());
         }
 
-        $this->assertRefusedUnder('status', 'این فروشگاه ۲۰ دستگاه دارد که بیشترین است؛ یکی را پاک کنید تا جا باز شود.', $this->postJson('/api/admin/tutorials/platforms', ['name' => 'یکی دیگر']));
+        $this->assertRefusedUnder('status', 'این فروشگاه به سقف ۲۰ دستگاه رسیده است؛ یکی را حذف کنید تا جا باز شود.', $this->postJson('/api/admin/tutorials/platforms', ['name' => 'یکی دیگر']));
     }
 
     public function testAGuideIsAddedRefusedInPersianChangedAndMovedToAnotherPlatform(): void
@@ -123,8 +136,8 @@ final class TutorialsApiTest extends HttpTestCase
             self::assertStringContainsString('با نام برنامه شروع می‌شود', $this->decode($refused)['errors']['import_url'][0] ?? '', $page);
         }
         $this->assertRefusedUnder('import_url', 'آدرس اتصال سریع باید {link} یا {link_encoded} را داشته باشد؛ لینک اشتراک جای آن می‌نشیند.', $this->postJson('/api/admin/tutorials/guides', ['import_url' => 'happ://add/{name}'] + $guide));
-        $this->assertRefusedUnder('import_url', '{url} در آدرس اتصال سریع شناخته نیست؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.', $this->postJson('/api/admin/tutorials/guides', ['import_url' => 'happ://add/{url}'] + $guide));
-        $this->assertRefusedUnder('import_url', 'آدرس اتصال سریع فاصله یا نویسه نامرئی ندارد؛ آن را بدون فاصله بنویسید.', $this->postJson('/api/admin/tutorials/guides', ['import_url' => 'happ://add/ {link}'] + $guide));
+        $this->assertRefusedUnder('import_url', '{url} در آدرس اتصال سریع معنایی ندارد؛ فقط {link}، {link_encoded} و {name} پر می‌شوند.', $this->postJson('/api/admin/tutorials/guides', ['import_url' => 'happ://add/{url}'] + $guide));
+        $this->assertRefusedUnder('import_url', 'آدرس اتصال سریع فاصله یا کاراکتر نامرئی ندارد؛ آن را بدون فاصله بنویسید.', $this->postJson('/api/admin/tutorials/guides', ['import_url' => 'happ://add/ {link}'] + $guide));
         $this->assertRefusedUnder('featured', Validation::NOT_A_SWITCH, $this->unchecked()->postJson('/api/admin/tutorials/guides', ['featured' => 'maybe'] + $guide));
 
         // Changed: a field left out stays; another platform moves it there, after its guides.
@@ -155,8 +168,8 @@ final class TutorialsApiTest extends HttpTestCase
             self::assertSame(201, $this->postJson('/api/admin/tutorials/guides', ['platform_id' => $android->id, 'title' => "برنامه {$n}"])->getStatusCode());
         }
 
-        $this->assertRefusedUnder('status', 'این دستگاه ۳۰ آموزش دارد که بیشترین است؛ یکی را پاک کنید تا جا باز شود.', $this->postJson('/api/admin/tutorials/guides', ['platform_id' => $android->id, 'title' => 'یکی دیگر']));
-        $this->assertRefusedUnder('status', 'این دستگاه ۳۰ آموزش دارد که بیشترین است؛ یکی را پاک کنید تا جا باز شود.', $this->putJson("/api/admin/tutorials/guides/{$this->guide('🍎 مک', 'Happ')->id}", ['platform_id' => $android->id, 'title' => 'Happ مک']), message: 'nor moved onto it');
+        $this->assertRefusedUnder('status', 'این دستگاه به سقف ۳۰ آموزش رسیده است؛ یکی را حذف کنید تا جا باز شود.', $this->postJson('/api/admin/tutorials/guides', ['platform_id' => $android->id, 'title' => 'یکی دیگر']));
+        $this->assertRefusedUnder('status', 'این دستگاه به سقف ۳۰ آموزش رسیده است؛ یکی را حذف کنید تا جا باز شود.', $this->putJson("/api/admin/tutorials/guides/{$this->guide('🍎 مک', 'Happ')->id}", ['platform_id' => $android->id, 'title' => 'Happ مک']), message: 'nor moved onto it');
     }
 
     public function testEachListIsOrderedOnItsOwn(): void

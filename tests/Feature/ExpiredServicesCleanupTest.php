@@ -164,6 +164,36 @@ final class ExpiredServicesCleanupTest extends DatabaseTestCase
         self::assertSame([], FakeProvider::$deleted);
     }
 
+    public function testAPanelOutOfReachIsAskedOnceARunHoweverManyServicesWaitForIt(): void
+    {
+        $this->removeAfter(0);
+        $this->endedService(name: 'ali_1');
+        $this->endedService(name: 'ali_2');
+        $asked = 0;
+        FakeProvider::$onCall = static function () use (&$asked): void {
+            $asked++;
+        };
+        FakeProvider::$down = [$this->server->id];
+
+        $this->cleanUp();
+
+        self::assertSame(1, $asked, 'the second does not wait out another timeout');
+        self::assertSame(2, Subscription::query()->count(), 'both wait for a later run');
+    }
+
+    public function testServicesOnAPanelThatDoesNotAnswerComeAfterEveryOther(): void
+    {
+        $this->removeAfter(0);
+        $silent = $this->endedService(name: 'ali_1');
+        $gone = $this->endedService(['status' => SubscriptionStatus::Deleted], 'ali_2');
+        $paris = $this->sellingServer('پاریس');
+        $other = $this->endedService(['server_id' => $paris->id], 'ali_3');
+        // Its last contact failed, long enough ago for a run to ask it again.
+        $this->server->forceFill(['last_error' => 'down', 'last_checked_at' => now()->subHour()])->save();
+
+        self::assertSame([$gone->id, $other->id, $silent->id], $this->service(ServiceCleanup::class)->due(now())->modelKeys(), 'a batch full of its services would hold up the others for good');
+    }
+
     public function testEachShopHasItsOwnRule(): void
     {
         $this->removeAfter(0);

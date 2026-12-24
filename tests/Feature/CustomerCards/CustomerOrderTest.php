@@ -11,29 +11,26 @@ use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\ManualOrders;
 use App\Modules\Providers\Models\Server;
-use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
-use Tests\BotTestCase;
+use App\Support\Validation;
 use Tests\Fakes\FakeProvider;
+use Tests\Feature\Metering\MeteredServices;
 
 /**
  * «➕ سرویس دستی» on a customer's card in the report group: a plan the shop offers (paged), one of its servers that can
  * deliver it, how it is paid — free, from the wallet or outside the shop at the plan's price, or an amount typed in reply
  * —, the summary asked again, then the order made as the panel's «افزودن سفارش» makes it: delivered and told to the
- * customer, or waiting for its retry. The same «بله» pressed twice makes one order; a refusal is a popup. Never the
- * admin's own account nor an agent's, and only for the group's bot admins.
+ * customer, or waiting for its retry. A usage plan says its price per GB, and is made at the one it said. The same «بله»
+ * pressed twice makes one order; a refusal is a popup. Never the admin's own account nor an agent's, and only for the
+ * group's bot admins.
  */
-final class CustomerOrderTest extends BotTestCase
+final class CustomerOrderTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
-    /** @var array<string, int> */
-    private array $threads;
+    use MeteredServices;
 
     private User $ali;
     private Server $server;
@@ -43,10 +40,7 @@ final class CustomerOrderTest extends BotTestCase
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
         $this->withoutQr();
-        $this->threads = $this->reportGroup();
-        $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->server = $this->sellingServer();
         $this->plan = $this->plan([], $this->server);
         $this->ali = $this->customer(['username' => 'ali']);
@@ -62,7 +56,7 @@ final class CustomerOrderTest extends BotTestCase
         $this->send($this->press("uo:o:{$id}"));
         $card = $this->edited();
         self::assertStringStartsWith("⚙️ <b>مدیریت کاربر › سرویس دستی</b> · \u{200E}#{$id}", $this->params($card)['text']);
-        self::assertStringEndsWith('👇 پلن سرویس را انتخاب کنید؛ بعد سرور و روش پرداخت. سرویس بلافاصله تحویل و به مشتری خبر داده می‌شود.', $this->params($card)['text']);
+        self::assertStringEndsWith('👇 پلن سرویس را انتخاب کنید؛ بعد سرور و روش پرداخت. سرویس بلافاصله تحویل داده می‌شود و مشتری خبردار می‌شود.', $this->params($card)['text']);
         self::assertSame([['یک‌ماهه · ۱۲۰٬۰۰۰ تومان'], ['⬅️ بازگشت']], $this->labels($card), 'only the plans the shop offers now');
         self::assertSame(["uo:s:{$id}:{$this->plan->id}", "um:o:{$id}"], $this->callbacks($card));
 
@@ -117,6 +111,44 @@ final class CustomerOrderTest extends BotTestCase
         self::assertSame("uo:o:{$id}:2", array_slice($this->callbacks($this->edited()), -1)[0], 'back to the page it is on');
     }
 
+    public function testAUsagePlanSaysItsPricePerGbAndIsMadeAtThePriceItSaid(): void
+    {
+        $id = $this->ali->id;
+        $this->botSettings('payg', ['payg_enabled' => true]);
+        $usage = $this->usagePlan($this->server);
+        $this->usagePlan($this->server, ['name' => 'مصرفی ویژه', 'price' => '15000.00', 'gb_price' => '4000.00']);
+
+        $this->send($this->press("uo:o:{$id}"));
+        self::assertSame([
+            ['یک‌ماهه · ۱۲۰٬۰۰۰ تومان'],
+            ['مصرفی · مصرفی، ۵٬۰۰۰ تومان هر گیگابایت'],
+            ['مصرفی ویژه · ۱۵٬۰۰۰ تومان · مصرفی، ۴٬۰۰۰ تومان هر گیگابایت'],
+            ['⬅️ بازگشت'],
+        ], $this->labels($this->edited()), 'never free alone, each on a row of its own');
+
+        $at = "{$id}:{$usage->id}:{$this->server->id}";
+        $line = "\n📦 پلن: مصرفی · پرداخت به ازای مصرف، ۵٬۰۰۰ تومان هر گیگابایت از کیف پول مشتری · ۱ کاربر · هزینه ساخت: رایگان\n";
+        $this->send($this->press("uo:p:{$at}"));
+        self::assertStringContainsString($line, $this->params($this->edited())['text']);
+        $this->send($this->press("uo:c:{$at}:1:0"));
+        $text = $this->params($this->edited())['text'];
+        self::assertStringContainsString($line, $text);
+        self::assertStringNotContainsString('نامحدود', $text);
+        $yes = $this->yes();
+        self::assertMatchesRegularExpression("/^uo:y:{$at}:1:0:[0-9a-z]{6}:5000$/", $yes, 'the price per GB it said, with its «بله»');
+
+        // Changed since the summary: said again at the price now, nothing made.
+        $usage->forceFill(['gb_price' => '6000.00'])->save();
+        $this->send($this->press($yes));
+        self::assertSame(sprintf(ManualOrders::GB_REPRICED, '۶٬۰۰۰ تومان'), $this->popup());
+        self::assertStringContainsString('پرداخت به ازای مصرف، ۶٬۰۰۰ تومان هر گیگابایت از کیف پول مشتری', $this->params($this->edited())['text']);
+        self::assertFalse(Order::query()->exists());
+
+        $this->send($this->press($this->yes()));
+        self::assertSame(OrderStatus::Fulfilled, Order::query()->sole()->status);
+        self::assertTrue(Subscription::query()->sole()->isMetered());
+    }
+
     public function testEachWayToPayIsAskedAgainWithItsAmountBeforeAnythingIsMade(): void
     {
         $id = $this->ali->id;
@@ -158,22 +190,21 @@ final class CustomerOrderTest extends BotTestCase
 
         $this->send($this->press("uo:a:{$at}:3"));
         self::assertSame(['sendMessage', 'answerCallbackQuery'], $this->calls());
-        $question = $this->params(0)['text'];
-        self::assertSame("✍️ چه مبلغی بیرون از فروشگاه گرفته‌اید؟ مبلغ را به تومان بنویسید؛ در درآمد فروشگاه حساب می‌شود. \u{200E}@boss", $question);
+        self::assertSame("✍️ چه مبلغی بیرون از فروشگاه گرفته‌اید؟ مبلغ را به تومان بنویسید؛ در درآمد فروشگاه حساب می‌شود. \u{200E}@boss", $this->params(0)['text']);
         self::assertSame(self::CARD, json_decode($this->params(0)['reply_parameters'], true)['message_id'], 'under the card');
         self::assertSame(CustomerCards::WRITE_REPLY, $this->popup());
+        self::assertSame("ask:uo:a:{$id}:" . self::CARD . ":{$this->plan->id}:{$this->server->id}:3", $this->question()?->ref);
         $prompt = $this->prompt();
-        self::assertSame("ask:uo:a:{$id}:" . self::CARD . ":{$this->plan->id}:{$this->server->id}:3", $prompt->ref);
 
-        $this->send($this->groupReply($question, 'صد و پنجاه', $this->threads['users'], (int) $prompt->message_id));
+        $this->send($this->reply($prompt, 'صد و پنجاه'));
         self::assertSame(['sendMessage'], $this->calls());
-        self::assertSame(sprintf(ManualOrders::NOT_AN_AMOUNT, Money::format(ManualOrders::AMOUNT_MAX)), $this->params(0)['text'], 'the question kept');
+        self::assertSame(Validation::notAnAmount(ManualOrders::AMOUNT_MAX), $this->params(0)['text'], 'the question kept');
 
-        $this->send($this->groupReply($question, '۱۵۰ هزار تومان', $this->threads['users'], (int) $prompt->message_id));
+        $this->send($this->reply($prompt, '۱۵۰ هزار تومان'));
         self::assertSame(['editMessageText', 'deleteMessage', 'sendMessage'], $this->calls());
         self::assertSame((string) self::CARD, $this->params(0)['message_id'], 'the card rewritten');
         self::assertStringContainsString("\n💳 پرداخت: پرداخت خارج از فروشگاه · ۱۵۰٬۰۰۰ تومان؛", $this->params(0)['text']);
-        self::assertSame((string) $prompt->message_id, $this->params(1)['message_id'], 'the question deleted');
+        self::assertSame((string) $prompt, $this->params(1)['message_id'], 'the question deleted');
         self::assertSame('✅ مبلغ ۱۵۰٬۰۰۰ تومان شد؛ برای ساختن سرویس، روی کارت «✔️ بله، ساخته شود» را بزنید.', $this->params(2)['text']);
         $yes = $this->callbacks(0)[1];
         self::assertMatchesRegularExpression("/^uo:y:{$at}:3:150000:[0-9a-z]{6}$/", $yes);
@@ -260,7 +291,7 @@ final class CustomerOrderTest extends BotTestCase
 
         $this->server->forceFill(['is_active' => false])->save();
         $this->send($this->press("uo:s:{$id}:{$this->plan->id}"));
-        self::assertSame('هیچ‌کدام از سرورهای این پلن الان سرویس تازه‌ای نمی‌سازد؛ دلیل هر کدام در پنل، فرم پلن، کنار همان سرور آمده است.', $this->popup());
+        self::assertSame('هیچ‌کدام از سرورهای این پلن الان سرویس تازه‌ای نمی‌سازد؛ دلیلش را در پنل، در فرم پلن، کنار هر سرور ببینید.', $this->popup());
         self::assertSame([['سه‌ماهه · ۱۲۰٬۰۰۰ تومان'], ['⬅️ بازگشت']], $this->labels($this->edited()), 'the plans as they now stand');
 
         $this->planEntry($other, $this->server);
@@ -276,8 +307,7 @@ final class CustomerOrderTest extends BotTestCase
 
     public function testTheirOwnAccountAndAnAgentsAreRefused(): void
     {
-        $boss = User::query()->where('telegram_id', self::GROUP_ADMIN)->sole();
-        $this->send($this->press("uo:o:{$boss->id}"));
+        $this->send($this->press("uo:o:{$this->boss->id}"));
         self::assertSame(ActorRefusedException::OWN_ACCOUNT, $this->popup());
         self::assertSame(['answerCallbackQuery'], $this->calls());
 
@@ -300,12 +330,6 @@ final class CustomerOrderTest extends BotTestCase
         self::assertFalse(Order::query()->exists(), 'a press is no order of anyone but a bot admin');
     }
 
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
     /** The call that rewrote the card since the last send(). */
     private function edited(): int
     {
@@ -314,21 +338,9 @@ final class CustomerOrderTest extends BotTestCase
         return $index === false ? self::fail('The card was not rewritten: ' . implode(', ', $this->calls())) : $index;
     }
 
-    /** @return list<list<string>> The labels of the buttons the n-th call put under the card, row by row. */
-    private function labels(int $call): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard($call));
-    }
-
     /** The callback data of «✔️ بله، ساخته شود» on the card as last rewritten. */
     private function yes(): string
     {
         return $this->callbacks($this->edited())[1];
-    }
-
-    /** The question the section last asked under the card. */
-    private function prompt(): ReportMessage
-    {
-        return ReportMessage::query()->where('ref', 'like', 'ask:uo:%')->latest('id')->firstOrFail();
     }
 }

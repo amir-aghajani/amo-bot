@@ -70,7 +70,7 @@ describe('the markup in a sentence', () => {
 
 describe('a version in a sentence', () => {
   it('stays on the line of the name it belongs to — a no-break space between them —, every other space as it was', () => {
-    expect(unbrokenVersions('MySQL 5.7.8 یا بالاتر، یا MariaDB 10.3 یا بالاتر')).toBe('MySQL 5.7.8 یا بالاتر، یا MariaDB 10.3 یا بالاتر')
+    expect(unbrokenVersions('MySQL 5.7.8 یا بالاتر، یا MariaDB 10.3 یا بالاتر')).toBe('MySQL\u00A05.7.8 یا بالاتر، یا MariaDB\u00A010.3 یا بالاتر')
     expect(unbrokenVersions('سرور SQLite روی همین هاست')).toBe('سرور SQLite روی همین هاست')
   })
 })

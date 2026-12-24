@@ -85,7 +85,7 @@ final class StoreOrdersTest extends HttpTestCase
             'pay_until' => null,
             'payments' => [[
                 'id' => $paid->id,
-                'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null],
+                'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null],
                 'status' => 'paid',
                 'amount' => '120000.00',
                 'created_at' => '2026-10-07T12:00:00+00:00',
@@ -95,8 +95,15 @@ final class StoreOrdersTest extends HttpTestCase
                 'reference' => null,
                 'held' => false,
                 'unasked' => false,
+                'to_wallet' => false,
+                'not_renewed' => false,
                 'link' => null,
+                'currency' => null,
+                'currency_amount' => null,
             ]],
+            'priced' => [],
+            'gifts' => [],
+            'gift_of' => null,
         ], $answer['orders'][1]);
         self::assertNotNull($bought->subscription_id, 'the service it delivered');
         self::assertSame([
@@ -122,7 +129,7 @@ final class StoreOrdersTest extends HttpTestCase
             'pay_until' => '2026-10-09T12:01:00+00:00',
             'payments' => [[
                 'id' => $pending->id,
-                'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null],
+                'method' => ['id' => $this->card->id, 'label' => 'کارت به کارت (ملت)', 'kind' => 'manual', 'min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null],
                 'status' => 'pending',
                 'amount' => '50000.00',
                 'created_at' => '2026-10-07T12:01:00+00:00',
@@ -132,8 +139,15 @@ final class StoreOrdersTest extends HttpTestCase
                 'reference' => null,
                 'held' => false,
                 'unasked' => false,
+                'to_wallet' => false,
+                'not_renewed' => false,
                 'link' => null,
+                'currency' => null,
+                'currency_amount' => null,
             ]],
+            'priced' => [],
+            'gifts' => [],
+            'gift_of' => null,
         ], $this->decode($this->get($this->storeApi($this->website, "/orders/{$topUp->id}")))['order']);
 
         $response = $this->get($this->storeApi($this->website, "/orders/{$theirs->id}"));
@@ -170,10 +184,10 @@ final class StoreOrdersTest extends HttpTestCase
         $subscription = $this->buy($this->customer, $this->plan, $this->server)->subscription ?? self::fail('Nothing was delivered.');
         $failed = fn(string $notes, array $overrides = []): Order => $this->purchaseOrder($this->customer, $this->plan, $this->server, $overrides + ['status' => OrderStatus::Failed, 'notes' => $notes]);
         $orders = [
-            ['first_purchase_used', $failed(FirstPurchaseUsedException::MESSAGE)],
+            ['first_purchase_used', $failed((new FirstPurchaseUsedException())->leftToSupport())],
             // The same with a code for a first purchase only.
-            ['first_purchase_used', $failed(FirstPurchaseUsedException::code('WELCOME')->getMessage())],
-            ['service_changed_hands', $failed(ServiceChangedHandsException::MESSAGE, ['type' => OrderType::Renewal, 'server_id' => null, 'subscription_id' => $subscription->id])],
+            ['first_purchase_used', $failed(FirstPurchaseUsedException::code('WELCOME')->leftToSupport())],
+            ['service_changed_hands', $failed((new ServiceChangedHandsException())->leftToSupport(), ['type' => OrderType::Renewal, 'server_id' => null, 'subscription_id' => $subscription->id])],
             ['delivery', $failed('سرور در دسترس نیست.')],
         ];
 
@@ -195,7 +209,7 @@ final class StoreOrdersTest extends HttpTestCase
         $row = $this->decode($this->get($this->storeApi($this->website, "/orders/{$renewal->id}")))['order'];
 
         self::assertSame(['renewal', ['id' => $this->server->id, 'name' => 'Berlin'], ['id' => $subscription->id, 'name' => $subscription->remote_name]], [$row['type'], $row['server'], $row['subscription']], 'a renewal names no server of its own: its service\'s');
-        self::assertSame(['id' => $this->walletMethod()->id, 'label' => $this->walletMethod()->label, 'kind' => 'instant', 'min_amount' => null, 'max_amount' => null], $row['payments'][0]['method']);
+        self::assertSame(['id' => $this->walletMethod()->id, 'label' => $this->walletMethod()->label, 'kind' => 'instant', 'min_amount' => null, 'max_amount' => null, 'currency' => 'IRT', 'currency_amount' => null], $row['payments'][0]['method']);
         self::assertStringStartsWith('wallet-tx-', (string) $renewal->payments()->value('reference'), 'the shop keeps its own reference of the wallet line');
         self::assertNull($row['payments'][0]['reference'], 'which is no gateway\'s tracking code to quote');
     }

@@ -27,6 +27,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelDescription;
 
 /**
  * Every request the NX-Panel connector sends — each ProviderInterface method's — is an operation of NX-Panel's own
@@ -53,9 +54,6 @@ final class NxPanelContractTest extends TestCase
 
     /** What a rotation's answers carry for the subscription id it sent. */
     private const NEW_SUB_ID = 'NEWSUBID00000000';
-
-    /** @var array<string, mixed>|null */
-    private static ?array $spec = null;
 
     private FakePanel $panel;
 
@@ -146,26 +144,22 @@ final class NxPanelContractTest extends TestCase
         foreach (self::calls() as [$call, $answers]) {
             $call($this->provider($answers));
             foreach ($this->panel->history as $entry) {
-                [$template] = self::operation($entry['method'], self::described($entry['path']));
+                [$template] = PanelDescription::of('nxpanel')->operation($entry['method'], self::described($entry['path']));
                 $called[] = "{$entry['method']} {$template}";
             }
         }
 
-        $kept = [];
-        foreach (self::spec()['paths'] as $template => $operations) {
-            foreach (array_keys($operations) as $method) {
-                $kept[] = strtoupper($method) . " {$template}";
-            }
-        }
-        self::assertEqualsCanonicalizing($kept, array_values(array_unique($called)));
+        self::assertEqualsCanonicalizing(PanelDescription::of('nxpanel')->operations(), array_values(array_unique($called)));
     }
 
     /** The fixture is the published description, trimmed, and says so. */
     public function testTheDescriptionIsNxPanelsOwnTrimmed(): void
     {
-        self::assertStringContainsString('nx-panel/nx-panel.github.io', (string) (self::spec()['x-trimmed-from'] ?? ''));
-        self::assertSame('NX Panel API', self::spec()['info']['title']);
-        self::assertSame(['type' => 'http', 'scheme' => 'bearer'], array_intersect_key(self::spec()['components']['securitySchemes']['bearerAuth'], ['type' => true, 'scheme' => true]));
+        $spec = PanelDescription::of('nxpanel')->spec;
+
+        self::assertStringContainsString('nx-panel/nx-panel.github.io', (string) ($spec['x-trimmed-from'] ?? ''));
+        self::assertSame('NX Panel API', $spec['info']['title']);
+        self::assertSame(['type' => 'http', 'scheme' => 'bearer'], array_intersect_key($spec['components']['securitySchemes']['bearerAuth'], ['type' => true, 'scheme' => true]));
     }
 
     /**
@@ -179,35 +173,21 @@ final class NxPanelContractTest extends TestCase
         self::assertStringStartsWith(self::BASE_PATH . self::V1 . '/', $request->getUri()->getPath(), 'every request goes under the panel\'s secret path, at the frozen contract');
         $path = self::described($request->getUri()->getPath());
 
-        [$template, $operation] = self::operation($method, $path);
+        $api = PanelDescription::of('nxpanel');
+        [$template, $operation] = $api->operation($method, $path);
         self::assertNotNull($operation, "{$method} {$path} is not in the panel's description");
         $key = "{$method} {$template}";
-        /** @var list<array<string, mixed>> $parameters */
-        $parameters = $operation['parameters'] ?? [];
-
-        preg_match(self::pattern($template), $path, $values);
-        foreach (array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'path') as $parameter) {
-            $value = rawurldecode((string) ($values[$parameter['name']] ?? ''));
-            self::assertNull(self::misfit(self::typed($value, $parameter['schema']), $parameter['schema'], $parameter['name']), "{$key}: its path's {$parameter['name']} «{$value}»");
-        }
-
-        parse_str($request->getUri()->getQuery(), $query);
-        $described = array_column(array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'query'), null, 'name');
-        self::assertSame([], array_values(array_diff(array_keys($query), array_keys($described))), "{$key} is sent query parameters the panel does not describe");
-        foreach ($query as $name => $value) {
-            $schema = $described[$name]['schema'];
-            self::assertNull(self::misfit(self::typed((string) $value, $schema), $schema, (string) $name), "{$key}: ?{$name}={$value}");
-        }
+        self::assertNull($misfit = $api->misaddressed($template, $operation, $path, $request->getUri()->getQuery()), "{$key}: {$misfit}");
 
         // A header of the panel's own (the Idempotency-Key) only where the operation takes it.
-        $headers = array_column(array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'header'), null, 'name');
+        $headers = array_column(array_filter($operation['parameters'] ?? [], static fn(array $parameter): bool => $parameter['in'] === 'header'), null, 'name');
         if ($request->hasHeader('Idempotency-Key')) {
             self::assertArrayHasKey('Idempotency-Key', $headers, "{$key} takes no Idempotency-Key");
-            self::assertNull(self::misfit($request->getHeaderLine('Idempotency-Key'), $headers['Idempotency-Key']['schema'], 'Idempotency-Key'));
+            self::assertNull($api->misfit($request->getHeaderLine('Idempotency-Key'), $headers['Idempotency-Key']['schema'], 'Idempotency-Key'));
         }
 
         // The token on every operation: the description secures them all, by a session or a bearer token.
-        self::assertContains(['bearerAuth' => []], $operation['security'] ?? self::spec()['security'], "{$key} takes a bearer token");
+        self::assertContains(['bearerAuth' => []], $operation['security'] ?? $api->spec['security'], "{$key} takes a bearer token");
         self::assertSame('Bearer ' . self::TOKEN, $request->getHeaderLine('Authorization'), "{$key}: the token as the bearer");
 
         $body = (string) $request->getBody();
@@ -220,8 +200,7 @@ final class NxPanelContractTest extends TestCase
         self::assertStringStartsWith('application/json', $request->getHeaderLine('Content-Type'), "{$key} takes JSON");
         $sent = json_decode($body, true);
         self::assertIsArray($sent, "{$key} is sent an object");
-        $schema = $operation['requestBody']['content']['application/json']['schema'];
-        self::assertNull(self::misfit($sent, $schema, 'body', request: true), "{$key}: " . self::misfit($sent, $schema, 'body', request: true));
+        self::assertNull($misfit = $api->misfit($sent, $operation['requestBody']['content']['application/json']['schema'], 'body', request: true), "{$key}: {$misfit}");
 
         return $key;
     }
@@ -231,7 +210,8 @@ final class NxPanelContractTest extends TestCase
     {
         [$method, $template] = explode(' ', $key, 2);
         $status = (string) $answer->getStatusCode();
-        $described = self::spec()['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
+        $api = PanelDescription::of('nxpanel');
+        $described = $api->spec['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
         self::assertNotNull($described, "{$key} answers no {$status}");
 
         $schema = $described['content']['application/json']['schema'] ?? null;
@@ -242,145 +222,16 @@ final class NxPanelContractTest extends TestCase
         }
         $body = json_decode((string) $answer->getBody(), true);
         if (($schema['type'] ?? null) === 'array') {
-            self::assertNull(self::misfit($body, ['$ref' => '#/components/schemas/ListEnvelope'], 'answer'), "{$key} {$status}: " . self::misfit($body, ['$ref' => '#/components/schemas/ListEnvelope'], 'answer'));
+            self::assertNull($misfit = $api->misfit($body, ['$ref' => '#/components/schemas/ListEnvelope'], 'answer'), "{$key} {$status}: {$misfit}");
             $body = $body['items'];
         }
-        self::assertNull(self::misfit($body, $schema, 'answer'), "{$key} {$status}: " . self::misfit($body, $schema, 'answer'));
-    }
-
-    /**
-     * Why `$value` is not what `$schema` describes — the part of OpenAPI 3.0 this description uses: $ref, allOf, type,
-     * nullable, enum, pattern, lengths, bounds, properties (none it does not describe; in a request, none it marks
-     * read-only), minProperties, required, items —; null when it is.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function misfit(mixed $value, array $schema, string $at, bool $request = false): ?string
-    {
-        if (isset($schema['$ref'])) {
-            return self::misfit($value, self::spec()['components']['schemas'][substr($schema['$ref'], strlen('#/components/schemas/'))], $at, $request);
-        }
-        if ($value === null) {
-            return ($schema['nullable'] ?? false) === true || (!isset($schema['type']) && !isset($schema['allOf'])) ? null : "{$at} is null";
-        }
-        foreach ($schema['allOf'] ?? [] as $branch) {
-            $misfit = self::misfit($value, $branch, $at, $request);
-            if ($misfit !== null) {
-                return $misfit;
-            }
-        }
-
-        $type = $schema['type'] ?? null;
-        $fits = match ($type) {
-            null => true,
-            'object' => is_array($value) && ($value === [] || !array_is_list($value)),
-            'array' => is_array($value) && array_is_list($value),
-            'string' => is_string($value),
-            'number' => is_int($value) || is_float($value),
-            'integer' => is_int($value),
-            'boolean' => is_bool($value),
-            default => false,
-        };
-        if (!$fits) {
-            return "{$at} is no {$type}: " . json_encode($value);
-        }
-        if (isset($schema['enum']) && !in_array($value, $schema['enum'], true)) {
-            return "{$at} " . json_encode($value) . ' is none of ' . json_encode($schema['enum'], JSON_UNESCAPED_SLASHES);
-        }
-        if (is_string($value)) {
-            if (isset($schema['pattern']) && preg_match('~' . str_replace('~', '\~', (string) $schema['pattern']) . '~u', $value) !== 1) {
-                return "{$at} " . json_encode($value) . " does not match {$schema['pattern']}";
-            }
-            if (mb_strlen($value) < ($schema['minLength'] ?? 0) || mb_strlen($value) > ($schema['maxLength'] ?? PHP_INT_MAX)) {
-                return "{$at} " . json_encode($value) . ' is not of the length described';
-            }
-        }
-        if ((is_int($value) || is_float($value)) && (($schema['minimum'] ?? null) !== null && $value < $schema['minimum'] || isset($schema['maximum']) && $value > $schema['maximum'])) {
-            return "{$at} {$value} is out of its bounds";
-        }
-        if ($type === 'array') {
-            foreach ($value as $i => $item) {
-                $misfit = self::misfit($item, $schema['items'] ?? [], "{$at}[{$i}]", $request);
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-        if ($type === 'object') {
-            if (count($value) < ($schema['minProperties'] ?? 0)) {
-                return "{$at} has fewer than {$schema['minProperties']} fields";
-            }
-            foreach ($schema['required'] ?? [] as $field) {
-                if (!array_key_exists($field, $value)) {
-                    return "{$at}.{$field} is required";
-                }
-            }
-            $others = $schema['additionalProperties'] ?? null;
-            foreach ($value as $field => $item) {
-                $property = $schema['properties'][$field] ?? (is_array($others) ? $others : ($others === true ? [] : null));
-                if ($property === null) {
-                    return "{$at}.{$field} is not described";
-                }
-                if ($request && ($property['readOnly'] ?? false) === true) {
-                    return "{$at}.{$field} is read-only";
-                }
-                $misfit = self::misfit($item, $property, "{$at}.{$field}", $request);
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * A path's or query's text as the value its schema types it: a number for a number, a switch for a switch, the text
-     * otherwise.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function typed(string $text, array $schema): mixed
-    {
-        return match ($schema['type'] ?? null) {
-            'integer', 'number' => preg_match('/^-?\d+$/', $text) === 1 ? (int) $text : (is_numeric($text) ? (float) $text : $text),
-            'boolean' => in_array($text, ['true', 'false'], true) ? $text === 'true' : $text,
-            default => $text,
-        };
+        self::assertNull($misfit = $api->misfit($body, $schema, 'answer'), "{$key} {$status}: {$misfit}");
     }
 
     /** A request's path as the description writes it: under /api, the secret path and the v1 prefix taken off. */
     private static function described(string $path): string
     {
         return '/api' . substr($path, strlen(self::BASE_PATH . self::V1));
-    }
-
-    /** The pattern a path template matches, its parameters named. */
-    private static function pattern(string $template): string
-    {
-        return '#^' . preg_replace('/\\\{([^}]+)\\\}/', '(?<$1>[^/]+)', preg_quote($template, '#')) . '$#';
-    }
-
-    /**
-     * The described operation `$method $path` is, with the template that matched.
-     *
-     * @return array{string, array<string, mixed>|null}
-     */
-    private static function operation(string $method, string $path): array
-    {
-        foreach (self::spec()['paths'] as $template => $operations) {
-            if (preg_match(self::pattern((string) $template), $path) === 1 && isset($operations[strtolower($method)])) {
-                return [(string) $template, $operations[strtolower($method)]];
-            }
-        }
-
-        return [$path, null];
-    }
-
-    /** @return array<string, mixed> */
-    private static function spec(): array
-    {
-        return self::$spec ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/nxpanel-openapi.json'), true, 512, JSON_THROW_ON_ERROR);
     }
 
     /** @return list<string> The requests sent, "METHOD /path" under the panel's secret path. */

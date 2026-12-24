@@ -27,6 +27,7 @@ use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Texts\BotText;
+use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\Persian;
@@ -372,7 +373,7 @@ final class AgencyBotTest extends BotTestCase
         parse_str((string) parse_url($link[0], PHP_URL_FRAGMENT), $fragment);
         $bot = Bot::query()->where('user_id', $agent->id)->sole();
         self::assertSame(hash('sha256', (string) ($fragment['code'] ?? '')), $bot->login_code);
-        self::assertEqualsWithDelta(now()->addMinutes(AgentBots::LOGIN_MINUTES)->getTimestamp(), $bot->login_code_expires_at?->getTimestamp(), 2);
+        self::assertSame(now()->addMinutes(AgentBots::LOGIN_MINUTES)->getTimestamp(), $bot->login_code_expires_at?->getTimestamp());
         self::assertSame(['is_disabled' => true], json_decode($this->params(0)['link_preview_options'] ?? '', true), 'no preview of the link');
         self::assertSame([], array_filter(array_column(array_merge(...$this->inlineKeyboard(0)), 'url')), 'no button opens a link that is not https');
 
@@ -381,6 +382,30 @@ final class AgencyBotTest extends BotTestCase
         self::assertNotSame($bot->login_code, $bot->refresh()->login_code, 'a new link replaces the last');
         self::assertSame(1, preg_match('~https://shop\.example\.com/agent/login#code=\S+~', $this->said()[0], $secure));
         self::assertSame([$secure[0]], array_values(array_filter(array_column(array_merge(...$this->inlineKeyboard(0)), 'url'))), 'a button that opens it, on the https address');
+    }
+
+    public function testTheLinkToThePanelLeavesTheStepTheChatWasAt(): void
+    {
+        $this->agent();
+        $this->send($this->tap('agency:bot'));
+
+        $this->send($this->tap('agency:login'));
+        $this->send($this->message('سلام'));
+
+        self::assertSame([self::text(BotText::Unknown)], $this->said(), 'not taken as their bot\'s token');
+    }
+
+    public function testALevelLineTheAdminEmptiedLeavesNoBlankLine(): void
+    {
+        $this->agencyProgram();
+        $this->agencyLevel(['name' => 'برنزی']);
+        $this->agencyLevel(['name' => 'طلایی']);
+        $this->customer();
+        $this->service(BotTexts::class)->save(BotText::AgencyLevelLine, '');
+
+        $this->send($this->tap(MainMenu::AGENCY));
+
+        self::assertSame([self::text(BotText::AgencyTerms, ['levels' => ''])], $this->said());
     }
 
     public function testAnAgentWhoseShopIsNotOpenGetsTheirAccountInsteadOfALink(): void

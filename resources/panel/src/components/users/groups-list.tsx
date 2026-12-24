@@ -82,7 +82,7 @@ export function GroupsList() {
             framed
             icon={Tags}
             title="هنوز گروهی ندارید"
-            description="گروه‌ها مشتری‌ها را برای شما دسته می‌کنند — VIP، همکاران، یک کمپین — و پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری‌ها را از منوی هر ردیف در لیست «کاربران» به گروه اضافه کنید."
+            description="مشتری‌ها را برای خودتان دسته‌بندی کنید: VIP، همکاران یا یک کمپین. پیام همگانی را می‌شود فقط برای یک گروه فرستاد. مشتری‌ها را از منوی هر ردیف در لیست «کاربران» به گروه اضافه کنید."
             action={add('secondary')}
           />
         }
@@ -121,7 +121,7 @@ export function GroupsList() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} title={(group) => (group ? `ویرایش «${isolate(group.name)}»` : 'افزودن گروه')}>
+      <EditorModal editor={editor} rows={list.rows} title={(group) => (group ? `ویرایش «${isolate(group.name)}»` : 'افزودن گروه')}>
         {(group) => (
           <GroupForm
             group={group}

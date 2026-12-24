@@ -108,4 +108,20 @@ describe('the next row', () => {
     await until(() => expect(result.current.open?.id).toBe(8))
     expect(result.current.next.busy).toBe(false)
   })
+
+  it('opens nothing once the dialog was closed while the press waited', async () => {
+    const result = await opened([9, 8, 7, 6])
+    open(result, 9)
+    const held = server().hold('GET', '/api/admin/payments')
+    act(() => result.current.list.refetch())
+    await until(() => expect([held.waiting, result.current.reading]).toEqual([1, true]))
+    press(result)
+
+    act(() => result.current.setOpen(null))
+    held.answer(json({ payments: [{ id: 8 }, { id: 7 }, { id: 6 }], meta: { page: 1, per_page: PER_PAGE, total: 6, last_page: 2 } }))
+    await until(() => expect(result.current.list.rows[0]?.id).toBe(8))
+
+    expect([result.current.open, result.current.next.busy, result.current.list.meta?.page]).toEqual([null, false, 1])
+    expect(server().sent('GET', '/api/admin/payments')).toHaveLength(2)
+  })
 })

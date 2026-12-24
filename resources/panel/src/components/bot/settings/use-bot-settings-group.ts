@@ -3,10 +3,11 @@ import type { QueryKey } from '@tanstack/react-query'
 import type { BotSettingsResponse, BotSettingsSaved } from '@/lib/api-types'
 import { queryKeys } from '@/lib/query-keys'
 import type { Form } from '@/lib/use-form'
-import { useSettingsGroup } from '@/lib/use-settings-group'
+import type { Asked } from '@/lib/use-opened-settings'
+import { useSettingsGroup, type GroupRequest } from '@/lib/use-settings-group'
 import { sameData } from '@/lib/utils'
 
-interface BotSettingsGroupOptions<T> {
+interface BotSettingsGroupOptions<T extends object, Body extends object> extends Pick<GroupRequest<T, Body, BotSettingsSaved>, 'request'> {
   /** What else shows the group's values, read again once it is saved. */
   invalidates?: readonly QueryKey[]
   /** What the values come to as the server reads them, where that is not their text trimmed (a list kept as a set). */
@@ -64,9 +65,14 @@ export function useHeldWhile<T extends object>(waiting: boolean, { values, touch
  * the group as typed (the server reads numbers the way an admin types them), and the answered settings go into the
  * page's cached copy.
  */
-export function useBotSettingsGroup<T extends object>(initial: T, save: (values: T) => Promise<BotSettingsSaved>, { invalidates, reads }: BotSettingsGroupOptions<T> = {}) {
-  return useSettingsGroup<T, BotSettingsResponse, BotSettingsSaved>({
+export function useBotSettingsGroup<T extends object, Body extends object = T>(
+  initial: T,
+  save: (body: Body & Asked) => Promise<BotSettingsSaved>,
+  { request, invalidates, reads }: BotSettingsGroupOptions<T, Body> = {},
+) {
+  return useSettingsGroup<T, BotSettingsResponse, BotSettingsSaved, Body>({
     save,
+    request,
     queryKey: queryKeys.botSettings,
     apply: (current, result) => current && { ...current, settings: result.settings },
     initial,

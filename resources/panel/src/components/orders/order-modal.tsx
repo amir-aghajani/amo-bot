@@ -1,3 +1,4 @@
+import { Fragment, type ReactNode } from 'react'
 import { Ban, RotateCcw } from 'lucide-react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -5,17 +6,19 @@ import { DetailFooter, DetailModal } from '@/components/detail-modal'
 import { Fact, FactList } from '@/components/fact-list'
 import { OperationsSection, useOperations, type OperationSpec } from '@/components/operations'
 import { DiscountFact } from '@/components/orders/order-discounts'
-import { orderBrings } from '@/components/orders/order-subject'
+import { GiftsFact } from '@/components/orders/order-gifts'
+import { orderBrings, ReplacedMoney } from '@/components/orders/order-subject'
 import { Reviewer } from '@/components/reviewer'
 import { StatusBadge } from '@/components/status-badge'
 import { searchLink, TextLink } from '@/components/text-link'
 import { CustomerFacts } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { OrderRow } from '@/lib/api-types'
+import { formatForeign } from '@/lib/currencies'
 import { idLabel } from '@/lib/direction'
 import { formatDate, formatMoney, formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
-import { HELD, MANUAL_PAYMENT, ORDER_PRICING, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS, RENEWAL_METHOD, SUBSCRIPTION_STATUS, TO_WALLET } from '@/lib/statuses'
+import { HELD, MANUAL_PAYMENT, ORDER_PRICING, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS, RENEWAL_METHOD, SUBSCRIPTION_STATUS, toWallet } from '@/lib/statuses'
 
 type Action = keyof OrderRow['actions']
 
@@ -71,9 +74,10 @@ function OrderBody({ order, onClose, onChanged, onStale }: { order: OrderRow; on
     invalidates: CHANGES,
     onDone: ({ order: next }, { action }) => {
       onChanged(next)
-      // A delivery that failed again keeps the modal open: the retry is right there.
+      // A delivery that failed again keeps the modal open: the retry is right there. One that ended the order instead (a
+      // renewal another one came ahead of: its money in the wallet) says so, its reason under it.
       if (action === 'retry' && next.status !== 'fulfilled') {
-        toast.error(`سفارش ${idLabel(next.id)} باز هم تحویل نشد`, { description: next.notes ?? undefined })
+        toast.error(`سفارش ${idLabel(next.id)} ${next.status === 'cancelled' ? 'تحویل نشد و لغو شد' : 'باز هم تحویل نشد'}`, { description: next.notes ?? undefined })
         return
       }
       toast.success(`سفارش ${idLabel(next.id)} ${specs[action].done}`)
@@ -85,7 +89,7 @@ function OrderBody({ order, onClose, onChanged, onStale }: { order: OrderRow; on
   return (
     <div className="grid gap-5">
       <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
-        <Facts order={order} />
+        <Facts order={order} onClose={onClose} onChanged={onChanged} />
         <Payments order={order} />
       </div>
       <OperationsSection ops={ops} specs={specs} subject="این سفارش" />
@@ -94,8 +98,13 @@ function OrderBody({ order, onClose, onChanged, onStale }: { order: OrderRow; on
   )
 }
 
-/** Everything known about the order, including what it brings when that is an amount and a special price beside the amount. */
-function Facts({ order }: { order: OrderRow }) {
+/**
+ * Everything known about the order, including what it brings when that is an amount and a special price beside the
+ * amount; a renewal, which renewal replaced it before its period began or which it replaced — each a link to that order,
+ * which closes the dialog (`onClose`) as the list behind it moves to it —, the plan it moved its service from, and its
+ * gifts, one still owed given from here (`onChanged`: the order with it).
+ */
+function Facts({ order, onClose, onChanged }: { order: OrderRow; onClose: () => void; onChanged: (order: OrderRow) => void }) {
   const brings = orderBrings(order)
   // One support made by hand says how it was paid in place of its price.
   const pricing = order.manual ? MANUAL_PAYMENT[order.manual.payment] : ORDER_PRICING[order.pricing]
@@ -106,8 +115,38 @@ function Facts({ order }: { order: OrderRow }) {
         <StatusBadge status={ORDER_STATUS[order.status]} />
       </Fact>
       <Fact label="نوع">{ORDER_TYPE[order.type]}</Fact>
+      {/* A free service that came with another order as its gift: that order. */}
+      {order.gift_of !== null && (
+        <Fact label="هدیه همراه">
+          <OrderLink id={order.gift_of} onFollow={onClose}>
+            سفارش {idLabel(order.gift_of)}
+          </OrderLink>
+        </Fact>
+      )}
       {/* A renewal: how it added its package — the term on top, or the traffic or the term afresh. */}
       {order.renewal_method && <Fact label="روش تمدید">{RENEWAL_METHOD[order.renewal_method]}</Fact>}
+      {/* A renewal whose period had not begun when a newer one was delivered: its days and traffic went, its money stayed — unless refunded since. */}
+      {order.replaced_by !== null && (
+        <Fact label="جایگزین‌شده با">
+          <OrderLink id={order.replaced_by} onFollow={onClose}>
+            سفارش {idLabel(order.replaced_by)}
+          </OrderLink>{' '}
+          <ReplacedMoney status={order.status} />
+        </Fact>
+      )}
+      {/* Each link says «سفارش» too: a bare number is too small a target. */}
+      {order.replaced.length > 0 && (
+        <Fact label="جایگزین">
+          {order.replaced.map((id, at) => (
+            <Fragment key={id}>
+              {at > 0 && '، '}
+              <OrderLink id={id} onFollow={onClose}>
+                سفارش {idLabel(id)}
+              </OrderLink>
+            </Fragment>
+          ))}
+        </Fact>
+      )}
       {brings && <Fact label={brings.label}>{brings.amount}</Fact>}
       {/* A space, not a margin alone, between the amount and the words beside it: two words for assistive tech, not one. */}
       <Fact label="مبلغ">
@@ -120,6 +159,8 @@ function Facts({ order }: { order: OrderRow }) {
         )}
       </Fact>
       <DiscountFact order={order} />
+      <GiftsFact order={order} onChanged={onChanged} onFollow={onClose} />
+      <PricedFact priced={order.priced} />
       {order.manual && (
         <Fact label="ثبت دستی">
           توسط <Reviewer name={order.manual.by ?? 'پشتیبانی'} person={order.manual.by_name} />
@@ -128,7 +169,18 @@ function Facts({ order }: { order: OrderRow }) {
       {order.manual?.note && <Fact label="یادداشت پشتیبانی">{order.manual.note}</Fact>}
       <CustomerFacts user={order.user} />
       {/* A service the customer built has no plan: what it was built of, in its place. */}
-      {order.package_name && <Fact label="پلن">{order.package_name}</Fact>}
+      {/* A renewal onto another plan: the one it left, then its own («پلن: A ← B»), each name isolated. */}
+      {order.package_name && (
+        <Fact label="پلن">
+          {order.plan_was ? (
+            <>
+              <bdi>{order.plan_was.name}</bdi> ← <bdi>{order.package_name}</bdi>
+            </>
+          ) : (
+            order.package_name
+          )}
+        </Fact>
+      )}
       {order.server && <Fact label="سرور">{order.server.name}</Fact>}
       {order.subscription && (
         <Fact label="سرویس">
@@ -168,6 +220,39 @@ function Facts({ order }: { order: OrderRow }) {
   )
 }
 
+/**
+ * What the order came to in other currencies where its price was written exactly in them (its plan's currency and fixed
+ * prices, an extras list's or the builder's currency), after its discounts took the same share: a payment in one of
+ * them asks exactly that. Each Latin, set apart; nothing for an order priced in Toman alone.
+ */
+function PricedFact({ priced }: { priced: OrderRow['priced'] }) {
+  const amounts = Object.entries(priced)
+  if (amounts.length === 0) return null
+
+  return (
+    <Fact label="قیمت ارزی">
+      {amounts.map(([code, amount], at) => (
+        <Fragment key={code}>
+          {at > 0 && '، '}
+          <bdi dir="ltr" className="font-medium tabular">
+            {formatForeign(amount, code)}
+          </bdi>
+        </Fragment>
+      ))}{' '}
+      <span className="block text-footnote text-muted-foreground">پرداخت با روشی به همین ارز، دقیقا همین مبلغ را می‌خواهد.</span>
+    </Fact>
+  )
+}
+
+/** A link to another order: the orders screen searched for it — the dialog it is in closed as it goes (`onFollow`). */
+function OrderLink({ id, onFollow, children }: { id: number; onFollow: () => void; children: ReactNode }) {
+  return (
+    <TextLink to={searchLink('/orders', id)} onClick={onFollow}>
+      {children}
+    </TextLink>
+  )
+}
+
 /** The attempts to pay the order, each a link to the payments screen, where receipts, refunds and reminders are. */
 function Payments({ order }: { order: OrderRow }) {
   return (
@@ -185,7 +270,7 @@ function Payments({ order }: { order: OrderRow }) {
                     <span dir="ltr">#{payment.id}</span> · {payment.method}
                   </span>
                   <span className="text-footnote text-muted-foreground">{formatDate(payment.paid_at ?? payment.created_at)}</span>{' '}
-                  {payment.to_wallet && <span className="text-footnote text-warning">{TO_WALLET}</span>} {payment.held && <span className="text-footnote text-warning">{HELD}</span>}
+                  {payment.to_wallet && <span className="text-footnote text-warning">{toWallet(payment)}</span>} {payment.held && <span className="text-footnote text-warning">{HELD}</span>}
                 </span>
                 <StatusBadge status={PAYMENT_STATUS[payment.status]} />
               </Link>

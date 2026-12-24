@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Emoji;
 
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Forms\OpenedSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\CustomEmoji;
 use App\Modules\Telegram\Texts\PremiumText;
@@ -61,7 +63,7 @@ final class EmojiMap
     ) {}
 
     /**
-     * What is kept: the switch and the map, in the admin's order.
+     * What is kept: the switch and the map, in the admin's order — without an id Telegram does not read (PremiumText::isId()).
      *
      * @return array{enabled: bool, items: list<array{emoji: string, emoji_id: string}>}
      */
@@ -70,7 +72,7 @@ final class EmojiMap
         $kept = $this->settings->get(self::KEY);
         $items = [];
         foreach (is_array($kept) && is_array($kept['items'] ?? null) ? $kept['items'] : [] as $item) {
-            if (is_array($item) && is_string($item['emoji'] ?? null) && is_string($item['emoji_id'] ?? null)) {
+            if (is_array($item) && is_string($item['emoji'] ?? null) && PremiumText::isId($item['emoji_id'] ?? null)) {
                 $items[] = ['emoji' => $item['emoji'], 'emoji_id' => $item['emoji_id']];
             }
         }
@@ -90,11 +92,23 @@ final class EmojiMap
      * must be one the bot knows (Emoji\CustomEmojis: it came in a real message, so Telegram has it).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function save(array $input): void
     {
+        $this->settings->inTurn(fn() => $this->keep($input));
+    }
+
+    /**
+     * save()'s work, on the map as it is kept now.
+     *
+     * @param array<string, mixed> $input
+     * @throws ValidationException|SettingsChangedException
+     */
+    private function keep(array $input): void
+    {
         $had = $this->stored();
+        OpenedSettings::ask($input, $had, static fn(array $sent): array => $sent);
         $errors = [];
 
         $enabled = $input['enabled'] ?? $had['enabled'];
@@ -109,11 +123,14 @@ final class EmojiMap
             $errors['items'][] = 'فهرست ایموجی‌ها را بفرستید.';
             $items = [];
         } elseif (count($items) > self::MAX) {
-            // Refused whole, before a look at each one (a query apiece for the ones the bot may not know).
+            // Refused whole, before a look at each one.
             throw new ValidationException($errors + ['items' => ['حداکثر ' . self::MAX . ' ایموجی.']]);
         }
 
         $known = array_column($had['items'], 'emoji_id');
+        $sent = array_map(static fn(mixed $item): string => is_array($item) && is_string($item['emoji_id'] ?? null) ? trim($item['emoji_id']) : '', $items);
+        $new = array_values(array_filter(array_diff($sent, $known), PremiumText::isId(...)));
+        $known = array_merge($known, $new === [] ? [] : CustomEmoji::query()->whereIn('emoji_id', $new)->pluck('emoji_id')->all());
         $mapped = array_flip(array_map(self::key(...), array_column($had['items'], 'emoji')));
         $kept = [];
         $keys = [];
@@ -121,18 +138,18 @@ final class EmojiMap
         foreach ($items as $n => $item) {
             // A half-space typed after it is no part of the emoji (untailed()).
             $emoji = is_array($item) && is_string($item['emoji'] ?? null) ? self::untailed(trim($item['emoji']))[0] : '';
-            $id = is_array($item) && is_string($item['emoji_id'] ?? null) ? trim($item['emoji_id']) : '';
+            $id = $sent[$n];
             // One new to the map must be drawn as an emoji (drawnAsEmoji()); one kept stays as it was saved.
             if (!self::isOne($emoji) || (!isset($mapped[self::key($emoji)]) && !self::drawnAsEmoji($emoji))) {
                 $errors["items.{$n}.emoji"][] = self::NOT_EMOJI;
             } elseif (isset($keys[self::key($emoji)])) {
                 $errors["items.{$n}.emoji"][] = self::TWICE_EMOJI;
             }
-            if (preg_match('/^\d{1,20}$/D', $id) !== 1) {
+            if (!PremiumText::isId($id)) {
                 $errors["items.{$n}.emoji_id"][] = self::ID_REFUSED;
             } elseif (isset($ids[$id])) {
                 $errors["items.{$n}.emoji_id"][] = self::TWICE_ID;
-            } elseif (!in_array($id, $known, true) && !CustomEmoji::query()->where('emoji_id', $id)->exists()) {
+            } elseif (!in_array($id, $known, true)) {
                 $errors["items.{$n}.emoji_id"][] = self::NOT_KNOWN;
             }
             $keys[self::key($emoji)] = true;
@@ -183,7 +200,7 @@ final class EmojiMap
             return $label;
         }
 
-        return self::wrap($leading, $id) . $rest;
+        return PremiumText::tag($id, $leading) . $rest;
     }
 
     /**
@@ -307,7 +324,7 @@ final class EmojiMap
 
     /**
      * Whether an emoji (one, TelegramHtml::isEmoji()'s) is drawn as one — not a sign counted among them by its code point
-     * alone: a line's ━, ★, ✓, © (DRAWN). Only these are listed and newly mapped: Telegram wants an emoji in a premium
+     * alone: a line's ━, ★, ✓ (DRAWN). Only these are listed and newly mapped: Telegram wants an emoji in a premium
      * emoji's tag.
      */
     public static function drawnAsEmoji(string $emoji): bool
@@ -375,7 +392,7 @@ final class EmojiMap
                 }
                 $met($emoji);
 
-                return ($map === null ? $emoji : self::wrap($emoji, $map[$key])) . $tail;
+                return ($map === null ? $emoji : PremiumText::tag($map[$key], $emoji)) . $tail;
             }, $words);
         }, self::SKIP);
     }
@@ -388,13 +405,8 @@ final class EmojiMap
      */
     private static function untailed(string $grapheme): array
     {
-        $bare = (string) preg_replace('/[\x{200C}\x{200D}]+$/u', '', $grapheme);
+        $bare = (string) preg_replace('/[\x{200C}\x{200D}]+\z/u', '', $grapheme);
 
         return $bare === '' ? [$grapheme, ''] : [$bare, substr($grapheme, strlen($bare))];
-    }
-
-    private static function wrap(string $emoji, string $id): string
-    {
-        return '<tg-emoji emoji-id="' . $id . '">' . $emoji . '</tg-emoji>';
     }
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tutorials\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Tutorials\Enums\MediaKind;
 use Illuminate\Database\Eloquent\Model;
@@ -37,6 +38,7 @@ use Illuminate\Support\Carbon;
 class TutorialMedia extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'tutorial_media';
 
@@ -49,6 +51,23 @@ class TutorialMedia extends Model
         'size' => 'integer',
         'sort' => 'integer',
     ];
+
+    /**
+     * Its kind, read as stored; null for one this version does not know (a row restored from a newer one), for which the
+     * cast throws.
+     */
+    public function storedKind(): ?MediaKind
+    {
+        $kind = $this->getAttributes()['kind'] ?? null;
+
+        return is_string($kind) ? MediaKind::tryFrom($kind) : null;
+    }
+
+    /** Whether the bot of that Telegram id (null: none known) holds the item: a file id is one bot's alone. */
+    public function heldBy(?int $bot): bool
+    {
+        return $bot !== null && $this->telegram_file_id !== null && $this->telegram_bot === (string) $bot;
+    }
 
     /** @return BelongsTo<TutorialGuide, $this> */
     public function guide(): BelongsTo

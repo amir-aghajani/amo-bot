@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Installation;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\BotState;
 use App\Modules\Telegram\Keyboard\MainMenu;
@@ -69,6 +70,7 @@ final class ReceivedUpdatesTest extends BotTestCase
 
     public function testThePollerServesAnUpdateHandedOverAgainOnce(): void
     {
+        $this->service(Installation::class)->markInstalled();
         $start = $this->message('/start');
         $this->telegram()->on('getMe', static fn(): array => ['id' => FakeTelegram::BOT_ID, 'is_bot' => true, 'username' => 'amo_bot', 'first_name' => 'AmoBot']);
         // A poller that stopped before confirming its offset: the next one is handed the same update.

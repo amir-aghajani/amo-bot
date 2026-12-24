@@ -6,7 +6,6 @@ namespace App\Modules\Discounts\Services;
 
 use App\Modules\Discounts\Models\LoyaltyTier;
 use App\Modules\Orders\Enums\OrderStatus;
-use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Users\Models\User;
 use App\Support\Money;
@@ -30,6 +29,20 @@ final class Loyalty
     }
 
     /**
+     * spent() of many customers in one grouped query, by their id; one who spent nothing is left out.
+     *
+     * @param list<int>|null $userIds Null: every customer of the shop
+     * @return array<int, numeric-string>
+     */
+    public static function spentBy(?array $userIds = null): array
+    {
+        $orders = Order::spending()->when($userIds !== null, static fn(Builder $query) => $query->whereIn('user_id', $userIds))->toBase();
+        $spent = $orders->selectRaw('user_id, SUM(' . Order::keptAmount($orders->getGrammar()) . ') AS spent')->groupBy('user_id')->pluck('spent', 'user_id');
+
+        return $spent->map(self::toman(...))->all();
+    }
+
+    /**
      * The shop's tiers, the lowest threshold first.
      *
      * @return list<LoyaltyTier>
@@ -50,17 +63,14 @@ final class Loyalty
     }
 
     /**
-     * The customer's tier now; null for none, no tier at all, a visitor, or one without the perks (Perks). `$tiers`: the
-     * shop's tiers, from a caller that already asked Perks about them (tiersFor() when left out). What they spent is
-     * read only when there are tiers.
+     * The customer's tier now; null for none, no tier at all, or one without the perks (Perks). `$tiers`: the shop's
+     * tiers, from a caller that already asked Perks about them (tiersFor() when left out). What they spent is read only
+     * when there are tiers.
      *
      * @param list<LoyaltyTier>|null $tiers The lowest threshold first
      */
-    public function tierOf(?User $user, ?array $tiers = null): ?LoyaltyTier
+    public function tierOf(User $user, ?array $tiers = null): ?LoyaltyTier
     {
-        if ($user === null) {
-            return null;
-        }
         $tiers ??= $this->tiersFor($user);
 
         return $tiers === [] ? null : self::tierFor($this->spent($user), $tiers);
@@ -105,7 +115,7 @@ final class Loyalty
     public function promotedBy(Order $order): ?LoyaltyTier
     {
         $fulfilled = $order->fulfilled_at;
-        if ($fulfilled === null || !$order->type->forThemselves() || !Money::isPositive($order->amount)) {
+        if ($fulfilled === null || !$order->spends() || !Money::isPositive($order->amount)) {
             return null;
         }
         $tiers = $this->tiersFor($order->user);
@@ -117,7 +127,7 @@ final class Loyalty
         $before = self::kept(Order::query()
             ->where('user_id', $order->user_id)
             ->where('status', OrderStatus::Fulfilled->value)
-            ->whereIn('type', OrderType::FOR_THEMSELVES)
+            ->whereIn('type', Order::SPENDING)
             ->whereKeyNot($order->id)
             ->where(static fn(Builder $query) => $query
                 ->where('fulfilled_at', '<', $at)
@@ -136,9 +146,17 @@ final class Loyalty
      */
     private static function kept(Builder $orders): string
     {
-        $sum = $orders->sum(new Expression(Order::keptAmount($orders->getQuery()->getGrammar())));
+        return self::toman($orders->sum(new Expression(Order::keptAmount($orders->getQuery()->getGrammar()))));
+    }
 
-        return Money::normalize(is_numeric($sum) ? (string) $sum : '0');
+    /**
+     * A sum as the database gave it — text on MySQL, a number on SQLite.
+     *
+     * @return numeric-string
+     */
+    private static function toman(mixed $sum): string
+    {
+        return Money::normalize(is_numeric($sum) ? $sum : 0);
     }
 
     /**

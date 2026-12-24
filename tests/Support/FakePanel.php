@@ -16,14 +16,18 @@ use Psr\Http\Message\RequestInterface;
 /**
  * A stand-in for whatever the app's outgoing HTTP client talks to — a 3x-ui panel first of all:
  * records every request and answers it with what the test queued (`ok()`, `fail()`, `raw()`,
- * `refuse()`), or a plain success envelope otherwise. `healthyPanel()` queues the answers a server
- * probe asks for, in order. It is a Guzzle handler: TestCase::panelHttp() makes it the transport of
- * the container's outgoing client; client() gives a client of its own (a unit test of a driver).
+ * `refuse()`); one it queued nothing for fails the test, unless it is `$obliging`. `healthyPanel()`
+ * queues the answers a server probe asks for, in order. It is a Guzzle handler: TestCase::panelHttp()
+ * makes it the transport of the container's outgoing client; client() gives a client of its own (a
+ * unit test of a driver).
  */
 final class FakePanel
 {
     /** @var list<array{method: string, path: string, request: RequestInterface, options: array<string, mixed>}> */
     public array $history = [];
+
+    /** Whether a request nothing was queued for gets a plain success envelope: for a test of what is sent alone. */
+    public bool $obliging = false;
 
     /** @var list<Response|\Throwable> */
     private array $queue = [];
@@ -39,7 +43,7 @@ final class FakePanel
     {
         $this->history[] = ['method' => $request->getMethod(), 'path' => $request->getUri()->getPath(), 'request' => $request, 'options' => $options];
 
-        $answer = array_shift($this->queue) ?? self::success(null);
+        $answer = array_shift($this->queue) ?? ($this->obliging ? self::success(null) : throw new \LogicException("The test queued no answer for {$request->getMethod()} {$request->getUri()} (FakePanel: ok(), raw(), refuse())."));
 
         return $answer instanceof \Throwable ? new RejectedPromise($answer) : new FulfilledPromise($answer);
     }

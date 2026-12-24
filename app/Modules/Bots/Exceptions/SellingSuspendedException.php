@@ -15,7 +15,7 @@ use App\Modules\Bots\Models\Bot;
  */
 final class SellingSuspendedException extends DomainRuleException
 {
-    public const MESSAGE = 'فروش این فروشگاه فعلا متوقف است؛ سرویس‌های فعلی شما مثل قبل کار می‌کنند. برای اطلاعات بیشتر با پشتیبانی در تماس باشید.';
+    public const MESSAGE = 'فروش این فروشگاه فعلا متوقف است؛ سرویس‌های فعلی شما مثل قبل کار می‌کنند. برای اطلاعات بیشتر به پشتیبانی پیام بدهید.';
 
     /**
      * The shop's staff — the agent's panel, its website's admins — told why nothing new is sold: a plan not offered

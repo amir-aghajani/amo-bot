@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\CustomerCards;
 
-use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Users\Models\User;
-use Tests\BotTestCase;
 
 /**
  * What every card's question shares (CustomerCards::ask() and reply()): it is asked as a reply to the card, naming the
@@ -17,22 +15,14 @@ use Tests\BotTestCase;
  * again, one by anyone but a bot admin changes nothing and says who may, and one about a customer gone since says so and
  * takes the question away. A reply to anything else of the bot's is not a card's business.
  */
-final class CardRepliesTest extends BotTestCase
+final class CardRepliesTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
-    /** @var array<string, int> */
-    private array $threads;
-
     private User $ali;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->threads = $this->reportGroup();
-        $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
     }
 
@@ -46,7 +36,7 @@ final class CardRepliesTest extends BotTestCase
         self::assertStringEndsWith(" \u{200E}@boss", $question['text']);
         self::assertTrue(json_decode($question['reply_markup'], true)['force_reply']);
         self::assertSame(CustomerCards::WRITE_REPLY, $this->popup());
-        self::assertStringStartsWith('ask:ud:', (string) ReportMessage::query()->where('message_id', $this->prompt())->value('ref'));
+        self::assertSame("ask:ud:a:{$this->ali->id}:" . self::CARD, $this->question()?->ref);
     }
 
     public function testTheReplyFieldOpensForTheAdminItNamesOrForAnyoneWhenItNamesNobody(): void
@@ -137,11 +127,5 @@ final class CardRepliesTest extends BotTestCase
         $this->send($this->groupReply('گزارش', '30', $this->threads['users'], 4444));
 
         self::assertSame([], $this->calls());
-    }
-
-    /** The message id of the latest question a card asked. */
-    private function prompt(): int
-    {
-        return (int) ReportMessage::query()->where('ref', 'like', 'ask:%')->latest('id')->value('message_id');
     }
 }

@@ -50,7 +50,8 @@ export function KeyboardRow({ row, index, count, canAdd, problems, drag, onMove,
 
       <div className="flex min-h-10 flex-wrap items-center gap-2" {...drag.row(index)}>
         {row.map((button, b) => (
-          <Fragment key={`${button.action}-${b}`}>
+          // Keyed by its action, which a keyboard has once: a button moved along its row keeps its element.
+          <Fragment key={button.action}>
             {insertAt === b && <DropMarker />}
             <ButtonChip
               button={button}

@@ -15,14 +15,14 @@ import { EmptyState } from '@/components/empty-state'
 import { FilterSelect } from '@/components/filter-select'
 import { Dash, ListView, PhoneFacts, RowMenu, RowTitleButton, SortableHead } from '@/components/list-view'
 import { SearchBox } from '@/components/search-box'
+import { ActionsHead } from '@/components/sortable-list'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { distinctUserLabel, UserIdentity, userLabel, userPage } from '@/components/user-identity'
 import { api } from '@/lib/api'
 import type { AgentRow, AgentSort, AgentsResponse } from '@/lib/api-types'
 import { useMainShop } from '@/lib/auth'
-import { messageOf } from '@/lib/failure'
-import { formatBytes, formatMoney, formatNumber, formatPricePerGb } from '@/lib/format'
+import { formatMoney, formatNumber, formatPricePerGb, formatTrafficBalance } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { usePagedList } from '@/lib/use-paged-list'
 
@@ -101,7 +101,7 @@ export function AgentsList() {
         list={list}
         noun="نماینده‌ها"
         unit="نماینده"
-        empty={<EmptyState framed icon={Handshake} title="هنوز نماینده‌ای ندارید" description="با تایید اولین درخواست نمایندگی، نماینده این‌جا می‌آید." />}
+        empty={<EmptyState framed icon={Handshake} title="هنوز نماینده‌ای ندارید" description="با تایید اولین درخواست نمایندگی، نماینده اینجا می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="نماینده‌ای پیدا نشد" description="با این جستجو یا سطح کسی نیست." />}
       >
         <Table>
@@ -118,9 +118,7 @@ export function AgentsList() {
               <SortableHead list={list} by="sold" className="hidden lg:table-cell">
                 فروش ربات
               </SortableHead>
-              <TableHead className="w-10">
-                <span className="sr-only">عملیات</span>
-              </TableHead>
+              <ActionsHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -138,7 +136,7 @@ export function AgentsList() {
                 <TableCell className="whitespace-normal">
                   {agent.bot ? (
                     <div className="grid">
-                      <AgentBotName bot={agent.bot} /> <span className="text-footnote text-muted-foreground">حجم: {formatBytes(agent.bot.traffic_balance)}</span>
+                      <AgentBotName bot={agent.bot} /> <span className="text-footnote text-muted-foreground">حجم: {formatTrafficBalance(agent.bot.traffic_balance)}</span>
                       {(agent.hidden.servers > 0 || agent.hidden.plans > 0) && (
                         <span className="text-footnote text-muted-foreground">
                           پنهان: {formatNumber(agent.hidden.servers)} سرور، {formatNumber(agent.hidden.plans)} پلن
@@ -218,7 +216,8 @@ export function AgentsList() {
       </ListView>
 
       <AgentModal
-        agent={editing}
+        // The row as the list has it now, for a form that follows it; one no longer listed stays as it was opened.
+        agent={list.rows.find((agent) => agent.id === editing?.id) ?? editing}
         onClose={() => setEditing(null)}
         onSaved={(agent) => {
           list.replace(agent)
@@ -250,14 +249,14 @@ export function AgentsList() {
         title="توقف فروش"
         description={
           suspending
-            ? `در ربات ${userLabel(suspending.user)} تا وقتی خودتان «ادامه فروش» را بزنید ${SUSPENDED_SALES} تازه انجام نمی‌شود؛ ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند و خودش هم حجم می‌خرد. به او خبر داده می‌شود.`
+            ? `تا خودتان «ادامه فروش» را نزنید، در ربات ${userLabel(suspending.user)} ${SUSPENDED_SALES} تازه انجام نمی‌شود. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند و خودش هم می‌تواند حجم بخرد. به او خبر داده می‌شود.`
             : undefined
         }
         confirmLabel="توقف فروش"
         destructive
         pending={suspend.isPending}
         note={CUSTOMER_NOTE}
-        error={suspend.error && messageOf(suspend.error, 'note', 'status')}
+        failure={suspend.error}
         onConfirm={(note) => suspending && suspend.mutate({ agent: suspending, note })}
       />
       <ConfirmModal
@@ -276,7 +275,7 @@ export function AgentsList() {
         destructive
         pending={revoke.isPending}
         note={CUSTOMER_NOTE}
-        error={revoke.error && messageOf(revoke.error, 'note', 'status')}
+        failure={revoke.error}
         onConfirm={(note) => revoking && revoke.mutate({ agent: revoking, note })}
       />
     </>

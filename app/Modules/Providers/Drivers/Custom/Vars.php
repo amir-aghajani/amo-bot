@@ -7,6 +7,7 @@ namespace App\Modules\Providers\Drivers\Custom;
 use App\Modules\Providers\Drivers\Custom\Recipe\Absent;
 use App\Modules\Providers\Drivers\Custom\Recipe\Values;
 use App\Modules\Providers\DTO\ClientSpec;
+use Ramsey\Uuid\Uuid;
 
 /**
  * The values one request's placeholders are written with (Templates): typed (a number, true/false, null, text) for a
@@ -215,23 +216,22 @@ final class Vars
     /** @return array{uuid: string, random: string, now_unix: int} */
     private static function common(int $now): array
     {
-        $bytes = random_bytes(16);
-        $bytes[6] = chr((ord($bytes[6]) & 0x0F) | 0x40);
-        $bytes[8] = chr((ord($bytes[8]) & 0x3F) | 0x80);
-
         return [
-            'uuid' => vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4)),
+            'uuid' => Uuid::uuid4()->toString(),
             'random' => bin2hex(random_bytes(8)),
             'now_unix' => $now,
         ];
     }
 
-    /** Bytes counted in `$unit`: whole where they divide, else to six places. */
+    /**
+     * Bytes counted in `$unit`: whole where they divide, else to six places — the least of them for fewer, as the byte a
+     * used-up service is left (ServiceTerms::takeBack()): 0 would be "no limit".
+     */
     private static function number(int $bytes, int $unit): int|float
     {
         $bytes = max(0, $bytes);
 
-        return $bytes % $unit === 0 ? intdiv($bytes, $unit) : round($bytes / $unit, 6);
+        return $bytes % $unit === 0 ? intdiv($bytes, $unit) : max(0.000001, round($bytes / $unit, 6));
     }
 
     /**
@@ -242,7 +242,7 @@ final class Vars
         return match (true) {
             $word === 'true' => true,
             $word === 'false' => false,
-            preg_match('/^-?\d{1,18}$/', $word) === 1 => (int) $word,
+            preg_match('/^-?\d{1,18}\z/', $word) === 1 => (int) $word,
             default => $word,
         };
     }

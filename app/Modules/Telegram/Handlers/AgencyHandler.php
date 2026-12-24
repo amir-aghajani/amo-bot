@@ -17,6 +17,7 @@ use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
@@ -25,13 +26,14 @@ use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Notifications\AgencyTermLines;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Users\Models\User;
 use App\Support\JalaliMonth;
-use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Traffic;
 use App\Support\Unit;
@@ -79,6 +81,8 @@ final class AgencyHandler implements Handler
         private readonly MainMenu $menu,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly PriceDisplay $prices,
+        private readonly OwedMessages $owed,
     ) {}
 
     /** The checkout of `$gb` GB of traffic. */
@@ -103,6 +107,10 @@ final class AgencyHandler implements Handler
         $data = (string) $ctx->update->callbackData();
         $traffic = $ctx->update->callbackArgs(self::CALLBACK) ?? [];
         $checkout = ($traffic[0] ?? null) === self::TRAFFIC_CHECKOUT;
+        if (!$checkout) {
+            // A screen of its own; a checkout's button is CheckoutScreen's, which reads the step it is at.
+            $ctx->session->leave();
+        }
 
         match (true) {
             $data === self::APPLY => $this->apply($ctx),
@@ -147,10 +155,11 @@ final class AgencyHandler implements Handler
             return;
         }
 
+        $price = self::level($agent)->priceOf($gb);
         $this->screen->show($ctx, $this->texts->render(BotText::AgencyTrafficCheckout, [
             'traffic' => Messages::bytes(Traffic::bytesOfGb($gb)),
-            'amount' => Money::format(self::level($agent)->priceOf($gb)),
-        ]), OrderType::Traffic, self::level($agent)->priceOf($gb), static fn(PaymentMethod $method): string => CallbackData::build(self::CALLBACK, self::TRAFFIC_CHECKOUT, $gb, $method->id), self::TRAFFIC, self::checkoutCallback($gb));
+            'amount' => $this->prices->messages()->format($price),
+        ]), OrderType::Traffic, $price, static fn(PaymentMethod $method): string => CallbackData::build(self::CALLBACK, self::TRAFFIC_CHECKOUT, $gb, $method->id), self::TRAFFIC, self::checkoutCallback($gb));
     }
 
     /**
@@ -164,13 +173,14 @@ final class AgencyHandler implements Handler
         $bot = $agent->ownBot;
         $stats = $bot?->stats() ?? ['customers' => 0, 'sold' => 0, 'active' => 0];
         $username = $bot->username ?? '';
+        $style = $this->prices->messages();
 
         $text = $this->texts->render(BotText::AgencyPanel, [
             'level' => $level->name,
-            'price' => Money::format($level->price_per_gb),
-            'traffic' => Messages::bytes(max(0, $bot?->trafficBalance() ?? 0)),
-            'balance' => Messages::balance($agent->balance()),
-            'credit' => Messages::credit($agent->credit_limit),
+            'price' => $style->format($level->price_per_gb),
+            'traffic' => Messages::trafficBalance($bot?->trafficBalance() ?? 0),
+            'balance' => Messages::balance($agent->balance(), $style),
+            'credit' => Messages::credit($agent->credit_limit, $style),
             'bot' => $username !== '' ? '@' . $username : $this->texts->part(BotText::AgencyNoBot),
             'customers' => Persian::number($stats['customers']),
             'sold' => Persian::number($stats['sold']),
@@ -181,7 +191,7 @@ final class AgencyHandler implements Handler
         }
         if ($bot !== null) {
             $month = JalaliMonth::now();
-            $text = BotTexts::paragraphs($text, $this->terms->standing($bot, $month, $this->standing->purchased($bot, $month), AgencyActions::pendingRenewal($agent) !== null));
+            $text = BotTexts::paragraphs($text, $this->terms->standing($bot, $month, $this->standing->purchased($bot, $month), AgencyActions::pendingRenewal($agent) !== null, $style));
         }
 
         $keyboard = InlineKeyboard::make()
@@ -207,7 +217,6 @@ final class AgencyHandler implements Handler
             return;
         }
 
-        $ctx->session->clear();
         if ($this->agency->requestRenewal($agent) === null) {
             // First, before the account: a tap takes one answer.
             $ctx->answer(AgencyActions::pendingRenewal($agent) !== null ? AgencyActions::RENEWAL_WAITING : AgencyActions::RENEWAL_NOT_NEEDED, alert: true);
@@ -215,7 +224,10 @@ final class AgencyHandler implements Handler
 
             return;
         }
-        $ctx->edit($this->texts->get(BotText::AgencyRenewalRequested), ['reply_markup' => $this->buttons->backOnly(MainMenu::AGENCY)]);
+        $ctx->done();
+        $words = $this->texts->get(BotText::AgencyRenewalRequested);
+        $back = ['reply_markup' => $this->buttons->backOnly(MainMenu::AGENCY)];
+        $this->owed->tell($ctx, OwedMessage::words($words), static fn(): ?int => $ctx->edit($words, $back), $this->texts->get(BotText::DoneUnsent), $back);
     }
 
     /** «درخواست نمایندگی»: a few words about themselves first. */
@@ -249,7 +261,9 @@ final class AgencyHandler implements Handler
 
             return;
         }
-        $this->menu->screen($ctx, $this->texts->get(BotText::AgencyRequested));
+        $ctx->done();
+        $words = $this->texts->get(BotText::AgencyRequested);
+        $this->owed->tell($ctx, OwedMessage::words($words), fn() => $this->menu->screen($ctx, $words), $this->texts->get(BotText::DoneUnsent), ['reply_markup' => $this->buttons->backOnly(MainMenu::AGENCY)]);
     }
 
     /** «خرید حجم»: the amounts offered, at the agent's price — or any amount typed. */
@@ -260,17 +274,18 @@ final class AgencyHandler implements Handler
             return;
         }
         $level = self::level($agent);
+        $buttons = $this->prices->buttons();
 
         $presets = array_map(fn(int $gb): array => InlineKeyboard::callback($this->texts->render(BotText::AgencyTrafficButton, [
             'traffic' => Messages::bytes(Traffic::bytesOfGb($gb)),
-            'amount' => Money::format($level->priceOf($gb)),
+            'amount' => $buttons->format($level->priceOf($gb)),
         ]), self::checkoutCallback($gb)), $this->settings->trafficPresets());
         $keyboard = InlineKeyboard::make()->grid($presets, 2)->row($this->buttons->back(MainMenu::AGENCY));
 
         $ctx->session->enter(self::GB_STATE);
         $ctx->edit($this->texts->render(BotText::AgencyTraffic, [
-            'price' => Money::format($level->price_per_gb),
-            'traffic' => Messages::bytes(max(0, $agent->ownBot?->trafficBalance() ?? 0)),
+            'price' => $this->prices->messages()->format($level->price_per_gb),
+            'traffic' => Messages::trafficBalance($agent->ownBot?->trafficBalance() ?? 0),
             'min' => Persian::number($this->settings->trafficMin()),
         ]), ['reply_markup' => $keyboard->build()]);
     }
@@ -398,9 +413,10 @@ final class AgencyHandler implements Handler
     /** The levels on the terms, one a line, with their price per GB. */
     private function levelList(): Html
     {
+        $style = $this->prices->messages();
         $lines = $this->levels->ordered()->map(fn(AgencyLevel $level): Html => $this->texts->part(BotText::AgencyLevelLine, [
             'level' => $level->name,
-            'price' => Money::format($level->price_per_gb),
+            'price' => $style->format($level->price_per_gb),
         ]))->all();
 
         return $lines === [] ? $this->texts->part(BotText::AgencyNoLevels) : Html::lines(...$lines);

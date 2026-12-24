@@ -19,6 +19,7 @@ final class OriginTest extends TestCase
         self::assertSame('https://shop.example', Origin::normalize('https://shop.example'));
         self::assertSame('https://shop.example', Origin::normalize(' HTTPS://Shop.Example/ '), 'case, spaces and a trailing slash');
         self::assertSame('https://shop.example', Origin::normalize('https://shop.example:443'), "the scheme's own port");
+        self::assertSame(['http://shop.example', 'https://shop.example:80', 'http://shop.example:443'], [Origin::normalize('http://shop.example:80'), Origin::normalize('https://shop.example:80'), Origin::normalize('http://shop.example:443')], "the other scheme's port is a port");
         self::assertSame('http://localhost:3000', Origin::normalize('http://localhost:3000'));
         self::assertSame('http://[::1]:8080', Origin::normalize('http://[::1]:8080'));
 
@@ -33,6 +34,10 @@ final class OriginTest extends TestCase
         self::assertSame('http://localhost:3000', Origin::of('http://localhost:3000/callback'));
         self::assertNull(Origin::of('javascript:alert(1)'));
         self::assertNull(Origin::of('/auth/telegram'));
+        self::assertSame('https://[2001:db8::1]:2053', Origin::of('https://[2001:DB8::1]:2053/base'), 'an IPv6 address in its brackets');
+        foreach (['https://shop.example:2053:443/', 'https://2001:db8::1:2053/', 'https://[::1', 'https://[::1]]/', 'https://[:::::]/', 'https://[shop.example]/', 'https://shop.example\\.evil.example/'] as $address) {
+            self::assertNull(Origin::of($address), "{$address}: no host the HTTP client calls");
+        }
         self::assertNull(Origin::of('https://' . str_repeat('a', 2050) . '.example/'));
     }
 }

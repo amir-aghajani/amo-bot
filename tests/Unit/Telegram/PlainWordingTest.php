@@ -70,6 +70,19 @@ final class PlainWordingTest extends TestCase
         self::assertNull(PlainWording::plainLabels(['remove_keyboard' => true]));
     }
 
+    /** One kept before the rule of ids (PremiumText::isId()) goes out plain: Telegram would refuse the whole message. */
+    public function testOneWhoseIdTelegramDoesNotReadGoesPlain(): void
+    {
+        foreach (['0', '007', '9223372036854775808'] as $id) {
+            $kept = '<tg-emoji emoji-id="' . $id . '">⭐</tg-emoji> انصراف';
+
+            self::assertSame('⭐ انصراف', PlainWording::shown($kept), $id);
+            self::assertSame('⭐ انصراف', PlainWording::html($kept), $id);
+            self::assertSame([null, '⭐ انصراف'], PlainWording::icon($kept), $id);
+            self::assertSame(['inline_keyboard' => [[['text' => '⭐ انصراف', 'callback_data' => 'x']]]], PlainWording::icons(['inline_keyboard' => [[['text' => $kept, 'callback_data' => 'x']]]]), $id);
+        }
+    }
+
     /** @return iterable<string, array{TextKind, string, ?string}> */
     public static function wordings(): iterable
     {
@@ -86,6 +99,8 @@ final class PlainWordingTest extends TestCase
         yield 'one holding nothing' => [TextKind::Button, '<tg-emoji emoji-id="5"></tg-emoji> انصراف', TelegramHtml::EMOJI_CONTENT];
         yield 'one with an id that is no number' => [TextKind::Button, '<tg-emoji emoji-id="x">⭐</tg-emoji> انصراف', PlainWording::FORM];
         yield 'one with an id in Persian digits' => [TextKind::Button, '<tg-emoji emoji-id="۵۳۶۸">⭐</tg-emoji> انصراف', PlainWording::FORM];
+        yield 'one with a zero before its id' => [TextKind::Popup, '<tg-emoji emoji-id="007">⭐</tg-emoji> ثبت شد', PlainWording::FORM];
+        yield 'one with an id past 64 bits' => [TextKind::Button, '<tg-emoji emoji-id="9223372036854775808">⭐</tg-emoji> انصراف', PlainWording::FORM];
         yield 'one in capitals' => [TextKind::Popup, '<TG-EMOJI emoji-id="5">⭐</TG-EMOJI>', PlainWording::FORM];
         yield 'one left open' => [TextKind::Popup, '<tg-emoji emoji-id="5">⭐ ثبت شد', PlainWording::FORM];
         yield 'formatting' => [TextKind::Popup, '<b>ثبت شد</b>', PlainWording::NO_TAGS];

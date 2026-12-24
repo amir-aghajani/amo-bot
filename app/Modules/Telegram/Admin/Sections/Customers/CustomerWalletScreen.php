@@ -28,8 +28,8 @@ use App\Support\Validation;
  * A customer's wallet (the panel's «کیف پول» card and dialog): the balance as a card, then the ledger — a page of lines,
  * each with what it was, its date, the balance after, a transfer's other customer and the admin who wrote it by hand —
  * and, except on the seat's own account (Customer::own()), a credit or a debit by hand: the amount, a note the customer
- * sees (or none), then the change said once more with the balance it leaves — a debt in words when a debit goes below zero —, sent once
- * under its Idempotency-Key (the same change pressed twice is made once).
+ * sees (or none), then the change said once more with the balance it leaves — a debt in words when a debit goes below
+ * zero —, sent once under its Idempotency-Key (the same change pressed twice is made once).
  *
  * Opened with the customer's id and a ledger page. Actions: `add` / `sub` (id: a credit / a debit asked), `amt` (id:
  * the amount asked again), `note` (id: the note asked again), `skip` (id: no note), `do` (id: sent).
@@ -73,7 +73,7 @@ final class CustomerWalletScreen extends BaseScreen
 
                 return $this->next($admin, $id);
             case 'do':
-                return $this->send($admin, $id);
+                return $this->send($admin, $id, $args);
         }
 
         return $this->show($admin, $args);
@@ -88,9 +88,9 @@ final class CustomerWalletScreen extends BaseScreen
         // The panel's own bounds (UserActions::adjustWallet()) refuse an answer here, the question asked again — not
         // after «✔️», over a card that said it would go.
         if ($action === 'amt') {
-            $amount = $answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۵۰۰۰۰ یا «۵۰ هزار تومان».', ['amount' => ['مبلغ را به تومان و بدون اعشار بنویسید.']]);
+            $amount = $answer->amount(Unit::Toman) ?? throw ApiRefusal::typed('amount', Words::NOT_TOMAN);
             if ($amount <= 0 || $amount > Money::AMOUNT_MAX) {
-                throw ApiRefusal::typed('amount', 'مبلغ باید عددی مثبت به تومان و بدون اعشار باشد؛ حداکثر ' . Money::format(Money::AMOUNT_MAX) . '.');
+                throw ApiRefusal::typed('amount', Validation::notAnAmount(Money::AMOUNT_MAX));
             }
             $admin->remember(self::ID, ['amount' => $amount]);
         } elseif ($action === 'note') {
@@ -120,7 +120,7 @@ final class CustomerWalletScreen extends BaseScreen
             ->card(['موجودی' => Fmt::e(Messages::balance(Customer::balance($answer)))])
             ->section('🧾 تراکنش‌ها');
         if ($lines === []) {
-            $view->line('هنوز تراکنشی ندارد؛ شارژها، خریدها و تغییرهای دستی این‌جا ثبت می‌شوند.');
+            $view->line('هنوز تراکنشی ندارد؛ شارژها، خریدها و تغییرهای دستی اینجا ثبت می‌شوند.');
         }
         foreach ($shown as $line) {
             $view->line(self::ledgerLine($line));
@@ -144,16 +144,16 @@ final class CustomerWalletScreen extends BaseScreen
     private static function ledgerLine(array $line): string
     {
         $credit = ($line['type'] ?? null) === 'credit';
-        $other = is_array($line['counterpart'] ?? null) ? $line['counterpart'] : null;
-        $by = Customer::text($line, 'reviewer_name') ?? Customer::text($line, 'reviewer');
+        $other = Json::object($line, 'counterpart');
+        $by = Json::text($line, 'reviewer_name') ?? Json::text($line, 'reviewer');
         $detail = array_filter([
-            Fmt::date(Customer::text($line, 'created_at')),
+            Fmt::date(Json::text($line, 'created_at')),
             'مانده ' . Fmt::e(Messages::balance(Customer::money($line['balance_after'] ?? null))),
             $other === null ? null : ($credit ? 'از ' : 'به ') . Fmt::e(Customer::name($other)),
             $by === null ? null : Fmt::ltr($by),
         ]);
 
-        return ($credit ? '➕ ' : '➖ ') . '<b>' . Fmt::money(Customer::money($line['amount'] ?? null)) . '</b> · ' . Fmt::e(Customer::text($line, 'description') ?? Fmt::NONE)
+        return ($credit ? '➕ ' : '➖ ') . '<b>' . Fmt::money(Customer::money($line['amount'] ?? null)) . '</b> · ' . Fmt::e(Json::text($line, 'description') ?? Fmt::NONE)
             . "\n" . '<i>' . implode(' · ', $detail) . '</i>';
     }
 
@@ -186,7 +186,7 @@ final class CustomerWalletScreen extends BaseScreen
         $note = is_string($draft['note'] ?? null) && $draft['note'] !== '' ? $draft['note'] : null;
         $balance = Customer::balance(Customer::read($admin, $id));
         $after = $credit ? Money::add($balance, $draft['amount']) : Money::subtract($balance, $draft['amount']);
-        $do = Button::to($credit ? '✔️ افزایش موجودی' : '✔️ کاهش موجودی', self::ID, 'do', $id);
+        $do = Button::to($credit ? '✔️ افزایش موجودی' : '✔️ کاهش موجودی', self::ID, 'do', $id)->about(self::change($draft)[1], self::debt($draft, $balance));
 
         $view = View::make($credit ? '➕ افزایش موجودی' : '➖ کاهش موجودی', ...Customer::under(Customer::known($admin, $id), Fmt::bare(self::TITLE)))
             ->transient();
@@ -236,7 +236,7 @@ final class CustomerWalletScreen extends BaseScreen
         $draft = $this->draft($admin, $id) ?? [];
         $prompt = (new Prompt('توضیح', self::ID, 'note', [$id], 'مشتری این متن را در تاریخچه کیف پولش می‌بیند.'))
             ->example(($draft['type'] ?? '') === 'debit' ? 'اصلاح اشتباه' : 'هدیه تولد')
-            ->limits('تا ' . Persian::number(Ledger::NOTE_MAX) . ' نویسه')
+            ->limits('تا ' . Persian::number(Ledger::NOTE_MAX) . ' کاراکتر')
             ->choices(Button::to('⏭ بدون توضیح', self::ID, 'skip', $id));
         if (is_string($draft['note'] ?? null) && $draft['note'] !== '') {
             $prompt->current($draft['note']);
@@ -245,15 +245,51 @@ final class CustomerWalletScreen extends BaseScreen
         return $admin->ask($prompt);
     }
 
-    /** The change sent once, under the key its draft keeps for these very values; the wallet as it then stands. */
-    private function send(Admin $admin, int $id): View
+    /**
+     * The change `$draft` says, as it is sent, and the Idempotency-Key it goes under: «✔️» is about this key.
+     *
+     * @param array<string, mixed> $draft
+     * @return array{0: array<string, mixed>, 1: string}
+     */
+    private static function change(array $draft): array
+    {
+        $body = ['type' => $draft['type'], 'amount' => (string) $draft['amount'], 'description' => is_string($draft['note'] ?? null) ? $draft['note'] : ''];
+
+        return [$body, Customer::requestKey($draft, $body)];
+    }
+
+    /**
+     * The debt the change would leave on a wallet holding `$balance`, '0' for none: «✔️» is about it too, so a wallet spent
+     * from since is never put into a debt its card did not say. A balance that moved and leaves none is no other change.
+     *
+     * @param array<string, mixed> $draft
+     */
+    private static function debt(array $draft, string $balance): string
+    {
+        $after = $draft['type'] === 'credit' ? '0' : Money::subtract($balance, $draft['amount']);
+
+        return Money::compare($after, 0) < 0 ? $after : '0';
+    }
+
+    /**
+     * The change sent once, under the key its draft keeps for these very values; the wallet as it then stands. A «✔️»
+     * drawn under other values, or before the balance moved so far that it leaves another debt, sends nothing: the change
+     * is said again as it is now.
+     *
+     * @param list<string> $args The «✔️»'s
+     */
+    private function send(Admin $admin, int $id, array $args): View
     {
         $draft = $this->draft($admin, $id);
         if ($draft === null || !is_int($draft['amount'] ?? null)) {
             return $this->show($admin, [(string) $id]);
         }
-        $body = ['type' => $draft['type'], 'amount' => (string) $draft['amount'], 'description' => is_string($draft['note'] ?? null) ? $draft['note'] : ''];
-        $answer = $admin->api->post("/users/{$id}/wallet", $body, ['Idempotency-Key' => Customer::requestKey($draft, $body)]);
+        [$body, $key] = self::change($draft);
+        $debt = $draft['type'] === 'credit' ? '0' : self::debt($draft, Customer::balance(Customer::read($admin, $id)));
+        if (!$admin->stillAbout($args, $key, $debt)) {
+            return $this->next($admin, $id);
+        }
+        $answer = $admin->api->post("/users/{$id}/wallet", $body, ['Idempotency-Key' => $key]);
         $admin->forget(self::ID);
         $admin->notice(($draft['type'] === 'credit' ? '✅ افزایش' : '✅ کاهش') . ' موجودی ثبت شد · موجودی جدید: ' . Messages::balance(Customer::balance($answer)));
 

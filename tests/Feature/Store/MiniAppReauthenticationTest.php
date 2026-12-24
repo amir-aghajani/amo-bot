@@ -105,7 +105,7 @@ final class MiniAppReauthenticationTest extends HttpTestCase
         $set = $this->putJson($this->storeApi($this->miniApp, '/me/biometric'));
         self::assertSame(200, $set->getStatusCode(), (string) $set->getBody());
         $secret = $this->decode($set)['token'];
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $secret);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $secret);
         self::assertSame(hash('sha256', $secret), CustomerSession::query()->sole()->biometric_hash, 'only its hash is kept');
         self::assertTrue($this->me()['session']['biometric']);
 

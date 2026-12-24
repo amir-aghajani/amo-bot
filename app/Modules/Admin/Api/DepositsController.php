@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
-use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ApiController;
 use App\Core\Http\Urls;
 use App\Modules\Bots\CurrentBot;
@@ -16,7 +15,6 @@ use App\Modules\Payments\Deposits\Services\RikhtamDeposits;
 use App\Modules\Payments\Enums\DepositStatus;
 use App\Modules\Payments\Models\Deposit;
 use App\Support\Input;
-use App\Support\Validation;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -27,6 +25,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  */
 final class DepositsController extends ApiController
 {
+    /** The days back that a deposit no payment took still counts as waiting for support. */
+    private const WAITING_DAYS = 7;
+
     public function __construct(
         private readonly DepositSettings $settings,
         private readonly DepositSources $sources,
@@ -44,11 +45,7 @@ final class DepositsController extends ApiController
     /** PUT /deposits/settings — {enabled} */
     public function update(Request $request, Response $response): Response
     {
-        $input = $this->input($request);
-        if (!Input::isBoolean($input['enabled'] ?? null)) {
-            throw ValidationException::on('enabled', Validation::NOT_A_SWITCH);
-        }
-        $this->settings->enable(Input::truthy($input['enabled']));
+        $this->settings->enable($this->switch($request, 'enabled'));
 
         return $this->json($response, $this->present());
     }
@@ -67,8 +64,7 @@ final class DepositsController extends ApiController
      */
     public function connectRikhtam(Request $request, Response $response): Response
     {
-        $secret = $this->input($request)['secret'] ?? null;
-        $this->rikhtam->connect(is_string($secret) ? $secret : '');
+        $this->rikhtam->connect(Input::text($this->input($request), 'secret'));
 
         return $this->json($response, $this->present());
     }
@@ -101,10 +97,9 @@ final class DepositsController extends ApiController
         $enabled = $this->settings->enabled();
         // Whether the phone apps' messages have been coming: Rikhtam's deposits, which come another way, say nothing of it.
         $apps = array_map(static fn(DepositSource $source): string => $source->key(), $this->sources->all());
-        $last = static fn(?DepositStatus $status): ?string => Deposit::query()
+        $last = static fn(bool $test): ?string => Deposit::query()
             ->whereIn('source', $apps)
-            ->when($status !== null, static fn($query) => $query->where('status', $status?->value))
-            ->when($status === null, static fn($query) => $query->where('status', '!=', DepositStatus::Test->value))
+            ->where('status', $test ? '=' : '!=', DepositStatus::Test->value)
             ->latest('id')->first()?->created_at?->toIso8601String();
 
         return [
@@ -116,9 +111,9 @@ final class DepositsController extends ApiController
                 'label' => $source->label(),
                 'webhook_url' => $this->urls->depositWebhook($source->key(), CurrentBot::id()),
             ], $this->sources->all()),
-            'last_received_at' => $last(null),
-            'last_test_at' => $last(DepositStatus::Test),
-            'waiting' => Deposit::query()->whereIn('status', [DepositStatus::Unmatched->value, DepositStatus::Ambiguous->value])->where('created_at', '>=', now()->subDays(7))->count(),
+            'last_received_at' => $last(test: false),
+            'last_test_at' => $last(test: true),
+            'waiting' => Deposit::query()->whereIn('status', [DepositStatus::Unmatched->value, DepositStatus::Ambiguous->value])->where('created_at', '>=', now()->subDays(self::WAITING_DAYS))->count(),
             'rikhtam' => $this->rikhtam->present(),
         ];
     }

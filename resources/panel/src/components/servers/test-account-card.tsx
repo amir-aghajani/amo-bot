@@ -1,9 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { useLocation } from 'react-router'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
 import { TextLink } from '@/components/text-link'
@@ -60,7 +59,7 @@ export function TestAccountCard({ serverId, packages }: { serverId: number; pack
       ) : read.data ? (
         <TestAccountForm key={serverId} serverId={serverId} terms={read.data} />
       ) : failure.error ? (
-        <ErrorState what="اکانت تست سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+        <ReadFailure what="اکانت تست سرور" failure={failure} />
       ) : (
         <Skeleton className="h-64 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری اکانت تست سرور" />
       )}

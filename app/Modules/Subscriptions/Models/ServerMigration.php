@@ -32,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property MigrationStatus $status
  * @property int $upto_subscription_id the newest service when it was started: none made after it is moved
  * @property int $last_subscription_id
+ * @property int|null $carrying the service at the cursor, from its claim until it is counted passed by or failed
  * @property int $total the services it was going to move when started
  * @property int $moved
  * @property int $failed
@@ -69,6 +70,7 @@ class ServerMigration extends Model
         'status' => MigrationStatus::class,
         'upto_subscription_id' => 'integer',
         'last_subscription_id' => 'integer',
+        'carrying' => 'integer',
         'total' => 'integer',
         'moved' => 'integer',
         'failed' => 'integer',

@@ -7,7 +7,7 @@ namespace Tests\Feature\Imports\Core;
 use App\Core\Drivers\Registry;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportPhase;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Migrators\MirzaBot\MirzaBotMigrator;
 use App\Modules\Imports\Models\Import;
@@ -32,7 +32,7 @@ final class WhoseDataTest extends DatabaseTestCase
             $import = $this->read('faoxima', self::fixture($fixture));
 
             self::assertSame(ImportPhase::Failed, $import->phase, $fixture);
-            self::assertSame(sprintf(ImportRefusedException::ANOTHER_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}Faoxima\u{2069}"), $import->error, "{$fixture}: Faoxima's own tables missing, MirzaBot takes it");
+            self::assertSame(sprintf(ImportRefusals::ANOTHER_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}Faoxima\u{2069}"), $import->error, "{$fixture}: Faoxima's own tables missing, MirzaBot takes it");
             self::assertSame(0, ImportRow::query()->where('import_id', $import->id)->count(), 'discarded as any refused import');
         }
     }
@@ -42,7 +42,7 @@ final class WhoseDataTest extends DatabaseTestCase
         $import = $this->read('mirzabot', self::fixture('faoxima/backup-php.sql'));
 
         self::assertSame(ImportPhase::Failed, $import->phase);
-        self::assertSame(sprintf(ImportRefusedException::ANOTHER_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}MirzaBot\u{2069}"), $import->error, "MirzaBot's tables, with Faoxima's marks: Faoxima's");
+        self::assertSame(sprintf(ImportRefusals::ANOTHER_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}MirzaBot\u{2069}"), $import->error, "MirzaBot's tables, with Faoxima's marks: Faoxima's");
     }
 
     public function testADatabaseNeitherBotTakesIsRefusedByTheTablesThePickedOneMissed(): void
@@ -51,10 +51,10 @@ final class WhoseDataTest extends DatabaseTestCase
         // MirzaBot's customers alone, without its services or panels: no bot's.
         $half = "CREATE TABLE `user` (`id` varchar(20), `Balance` int, `User_Status` varchar(20), `agent` varchar(10));\nINSERT INTO `user` VALUES ('1001', 0, 'Active', 'f');\n";
 
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}user\u{2069}، \u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}، …"), $this->read('faoxima', $other)->error);
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}user\u{2069}، \u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}"), $this->read('mirzabot', $other)->error);
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}"), $this->read('mirzabot', $half)->error);
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}، \u{2068}wallet_ledger\u{2069}"), $this->read('faoxima', $half)->error);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}user\u{2069}، \u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}، …"), $this->read('faoxima', $other)->error);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}user\u{2069}، \u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}"), $this->read('mirzabot', $other)->error);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}MirzaBot\u{2069}", "\u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}"), $this->read('mirzabot', $half)->error);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}Faoxima\u{2069}", "\u{2068}invoice\u{2069}، \u{2068}marzban_panel\u{2069}، \u{2068}wallet_ledger\u{2069}"), $this->read('faoxima', $half)->error);
     }
 
     public function testADescendantsDataNoBotTheShopReadsTakesIsNotThePickedOnes(): void
@@ -64,7 +64,7 @@ final class WhoseDataTest extends DatabaseTestCase
 
         $import = $this->read('mirzabot', self::fixture('faoxima/backup-php.sql'));
 
-        self::assertSame([ImportPhase::Failed, sprintf(ImportRefusedException::NOT_ITS, "\u{2068}MirzaBot\u{2069}")], [$import->phase, $import->error]);
+        self::assertSame([ImportPhase::Failed, sprintf(ImportRefusals::NOT_ITS, "\u{2068}MirzaBot\u{2069}")], [$import->phase, $import->error]);
     }
 
     /** A backup of `$bytes` uploaded for the bot `$migrator` and read in one step, as the import then stands. */

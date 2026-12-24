@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom;
 
+use App\Modules\Providers\Contracts\EndsInTime;
+use App\Modules\Providers\Contracts\HasBalance;
 use App\Modules\Providers\Contracts\PackagePanel;
 use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\Drivers\Custom\Recipe\AnswerMatch;
 use App\Modules\Providers\Drivers\Custom\Recipe\Auth;
 use App\Modules\Providers\Drivers\Custom\Recipe\ConfigsAnswer;
+use App\Modules\Providers\Drivers\Custom\Recipe\Problems;
 use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
 use App\Modules\Providers\Drivers\Custom\Recipe\Request;
 use App\Modules\Providers\DTO\ClientInfo;
@@ -21,10 +24,12 @@ use App\Modules\Providers\Enums\AuthenticationFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Support\Persian;
 
 /**
  * ProviderInterface for «پنل سفارشی»: what the owner's recipe describes, on CustomClient. A client is a user by its
@@ -33,8 +38,8 @@ use App\Modules\Providers\Support\PanelConnection;
  * one get did not read is never sent), and a create, update, rotation, renewal or days added is read back with get, its
  * own answer not read (a failure of that read comes after the write: afterWrite()) — a create or update the panel left
  * switched otherwise than asked switched then. A write whose answer never came may have been done (ConnectionException),
- * as may one the panel failed with a 5xx; neither is ever sent again (only a refusal of a kept sign-in, which took
- * nothing, is: CustomClient). A web page where an answer should be — a web server's or a proxy's, for a route it does
+ * as may one the panel failed with a 5xx or answered with a redirect or a success the recipe cannot read; none is ever
+ * sent again (only a refusal of a kept sign-in, which took nothing, is: CustomClient). A web page where an answer should be — a web server's or a proxy's, for a route it does
  * not know — is never the panel's word (not even its "not found"): an unexpected answer, the panel out of reach.
  *
  * What the recipe lacks the shop does without: no enable/disable request — the update sent with the client's values
@@ -55,20 +60,41 @@ use App\Modules\Providers\Support\PanelConnection;
  * run steps through one request at a time (CustomTrial) are public beside the contract. The panel's words a failure
  * quotes are masked (CustomClient::masked()).
  */
-final class CustomProvider implements ProviderInterface, PackagePanel
+final class CustomProvider implements ProviderInterface, PackagePanel, HasBalance, EndsInTime
 {
     /** The most pages of a list or a catalogue asked for: past them, a list is read client by client. */
     public const PAGES_MOST = 100;
 
     private const HINT_NOT_JSON = 'جواب پنل JSON نبود؛ آدرس پنل و مسیر این درخواست را بررسی کنید.';
-    private const HINT_PAGE = 'به‌جای جواب API پنل یک صفحه وب برگشت؛ آدرس پنل و مسیر این درخواست را بررسی کنید.';
+    private const HINT_PAGE = 'به جای جواب API پنل یک صفحه وب برگشت؛ آدرس پنل و مسیر این درخواست را بررسی کنید.';
     private const HINT_NO_USER = 'جواب در «جای کاربر در جواب» کاربری نداشت؛ مسیرهای «خواندن جواب» را با «آزمایش کامل» بررسی کنید.';
     private const HINT_TWO = 'پنل برای یک نام کاربری دو کاربر نشان داد؛ کاربرهای این نام را در پنل بررسی کنید.';
-    private const HINT_TEST = 'پنل برای نامی که وجود ندارد «کاربر پیدا نشد» نگفت؛ «خطاها › کاربر پیدا نشد» را در دستورها بررسی کنید.';
+    private const HINT_TEST = 'برای آزمایش اتصال، عمدا نامی ساختگی با «خواندن کاربر» خوانده شد و پنل به جای «کاربر پیدا نشد» جواب موفق داد؛ «خطاها › کاربر پیدا نشد» را مطابق جواب پنل برای نامی که وجود ندارد تنظیم کنید. «آزمایش کامل» درخواست و جواب پنل را نشان می‌دهد.';
+
+    /** The connection test's get answered a list for its made-up name while the recipe reads one user there. */
+    private const HINT_TEST_LIST = 'برای آزمایش اتصال، عمدا نامی ساختگی با «خواندن کاربر» خوانده شد و پنل یک لیست برگرداند؛ اگر این درخواست جستجوی کاربرهاست، در «خواندن جواب» گزینه «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود» را روشن کنید.';
+
+    /** As HINT_TEST_LIST, the list deeper in the answer than where the recipe reads its user (the path, twice). */
+    private const HINT_TEST_LIST_AT = 'برای آزمایش اتصال، عمدا نامی ساختگی با «خواندن کاربر» خوانده شد و پنل در %s یک لیست برگرداند؛ اگر این درخواست جستجوی کاربرهاست، در «خواندن جواب» «جای کاربر در جواب» را %s بگذارید و گزینه «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود» را روشن کنید.';
+
+    /**
+     * The connection test's get answered an empty list for its made-up name while the recipe reads one user there: a
+     * search that found no one, or an error's empty list — both said.
+     */
+    private const HINT_TEST_EMPTY = 'برای آزمایش اتصال، عمدا نامی ساختگی با «خواندن کاربر» خوانده شد و پنل یک لیست خالی برگرداند؛ اگر این درخواست جستجوی کاربرهاست، در «خواندن جواب» گزینه «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود» را روشن کنید، وگرنه «خطاها › کاربر پیدا نشد» را مطابق همین جواب تنظیم کنید.';
+
+    /** As HINT_TEST_EMPTY, the empty list deeper in the answer than where the recipe reads its user (the path, twice). */
+    private const HINT_TEST_EMPTY_AT = 'برای آزمایش اتصال، عمدا نامی ساختگی با «خواندن کاربر» خوانده شد و پنل در %s یک لیست خالی برگرداند؛ اگر این درخواست جستجوی کاربرهاست، در «خواندن جواب» «جای کاربر در جواب» را %s بگذارید و گزینه «در این جا لیستی از کاربرهاست؛ کاربر با نامش پیدا می‌شود» را روشن کنید، وگرنه «خطاها › کاربر پیدا نشد» را مطابق همین جواب تنظیم کنید.';
+
+    /** How deep in an answer the connection test looks for a list its recipe reads as one user. */
+    private const LIST_DEPTH = 3;
+
+    /** The most of an answer's keys the connection test's failure names. */
+    private const SHAPE_KEYS = 6;
     private const HINT_TOKEN = 'پنل توکن را نپذیرفت؛ توکن API و دستور «ورود به پنل» را بررسی کنید.';
     private const HINT_SIGN_IN = 'پنل بدون ورود جواب نمی‌دهد؛ «ورود به پنل» را در دستورها تنظیم کنید.';
     private const HINT_BASIC = 'پنل نام کاربری و رمز را نپذیرفت؛ نام کاربری و رمز یک ادمین پنل را در فرم سرور بدهید.';
-    private const HINT_PAGES = 'پنل بیش از 100 صفحه پکیج نشان داد؛ «پکیج‌های هر صفحه» را در دستورها بزرگ‌تر کنید.';
+    private const HINT_PAGES = 'پنل بیش از %s صفحه پکیج نشان داد؛ «پکیج‌های هر صفحه» را در دستورها بزرگ‌تر کنید.';
 
     /** A request that needs `{{id}}` while get read none: never sent (the request's label). */
     private const NO_ID = 'شناسه کاربر از جواب پنل خوانده نشد، اما درخواست «%s» به آن نیاز دارد؛ «خواندن جواب › شناسه کاربر» را بررسی کنید.';
@@ -96,12 +122,23 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         return $this->recipe;
     }
 
+    public function within(?int $seconds): void
+    {
+        $this->client->until($seconds);
+    }
+
+    public function ranOutOfTime(ProviderException $e): bool
+    {
+        return $this->client->ranOut($e);
+    }
+
     // ---------------------------------------------------------------- the contract
 
     /**
      * The recipe's `test` request — a 2xx that passes its `ok` test —, else the get of a name that cannot exist, which
      * must come back as the recipe's "not found" — or, for a get that lists users (`many`), a list with none of that
-     * name: proves the address, the sign-in and the get request.
+     * name: proves the address, the sign-in and the get request. Any other 2xx fails, saying the name was made up on
+     * purpose and what came back by its shape (a list read as one user: the switch to turn on).
      */
     public function testConnection(): void
     {
@@ -121,8 +158,23 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         if ($this->recipe->user->many && $this->userOf($answer, $nobody) === null) {
             return;
         }
+        $words = $this->words($answer);
+        $map = $this->recipe->user;
+        // The answer again with its objects kept apart from its lists (an empty `{}` is no list): only to word the failure.
+        $tree = $answer->isJson ? json_decode(trim($answer->body)) : null;
+        [$found, $root] = $answer->isJson ? self::treeAt($tree, $map->root) : [false, null];
+        $list = !$map->many && $found ? self::listIn($root, $map->name) : null;
+        $hint = self::HINT_TEST;
+        if ($list !== null) {
+            [$at, $filled] = $list;
+            $path = Problems::latin($map->root === '' ? $at : rtrim($map->root . '.' . $at, '.'));
+            $hint = match (true) {
+                $at === '' => $filled ? self::HINT_TEST_LIST : self::HINT_TEST_EMPTY,
+                default => $filled ? sprintf(self::HINT_TEST_LIST_AT, $path, $path) : sprintf(self::HINT_TEST_EMPTY_AT, $path, $path),
+            };
+        }
 
-        throw new CustomApiException($get->method, $get->path, $answer->status, $this->words($answer), self::HINT_TEST);
+        throw new CustomApiException($get->method, $get->path, $answer->status, $words !== '' ? $words : self::shape($answer, $tree), $hint);
     }
 
     public function status(): PanelStatus
@@ -214,17 +266,21 @@ final class CustomProvider implements ProviderInterface, PackagePanel
     }
 
     /**
-     * The list request's users. A total above the users given is a list not read at once: the sync then asks client by
-     * client.
+     * The list request's users. A total above the users given, or an answer too large for the host's memory, is a list not
+     * read at once: the sync then asks client by client.
      *
-     * @throws UnsupportedOperationException without a list request, or past the total
+     * @throws UnsupportedOperationException without a list request, past the total, or for an answer too large
      */
     public function listClients(): array
     {
         if ($this->recipe->request('list') === null || $this->recipe->list === null) {
             throw new UnsupportedOperationException('This custom panel\'s recipe has no list request.');
         }
-        ['users' => $users, 'total' => $total] = $this->listed();
+        try {
+            ['users' => $users, 'total' => $total] = $this->listed();
+        } catch (ResponseTooLargeException $e) {
+            throw new UnsupportedOperationException("{$e->getMessage()} The custom panel's users are asked for one by one.", 0, $e);
+        }
         if ($total !== null && $total > count($users)) {
             throw new UnsupportedOperationException(sprintf('The custom panel lists %d of its %d users at once; they are asked for one by one.', count($users), $total));
         }
@@ -475,10 +531,7 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         [$items, $total, $past] = $this->pages($request, $map->pageSize, function (Answer $answer) use ($request, $map): array {
             $this->passed($request, $answer);
             $json = $this->json($request, $answer);
-            [$found, $items] = Paths::get($json, $map->items);
-            if (!$found || !is_array($items) || !array_is_list($items)) {
-                throw CustomApiException::refused($request, $answer->status, 'the answer has no list of users where the recipe says');
-            }
+            $items = self::items($request, $answer, $json, $map->items, 'users');
             $total = null;
             if ($map->total !== null) {
                 [$counted, $value] = Paths::get($json, $map->total);
@@ -498,6 +551,21 @@ final class CustomProvider implements ProviderInterface, PackagePanel
     }
 
     /**
+     * The list request's first page alone, held to be a list of users where the recipe says: what proves the panel is at
+     * the address given when nothing else does (CustomWaiver).
+     *
+     * @throws ProviderException
+     */
+    public function tryList(): void
+    {
+        $request = $this->recipe->request('list') ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no list request.');
+        $map = $this->recipe->list ?? throw new UnsupportedOperationException('This custom panel\'s recipe has no list request.');
+        $answer = $this->send($request, $request->paged() && $map->pageSize !== null ? Vars::page(1, $map->pageSize) : Vars::panel());
+        $this->passed($request, $answer);
+        self::items($request, $answer, $this->json($request, $answer), $map->items, 'users');
+    }
+
+    /**
      * A package panel's packages, as the «خواندن پکیج‌ها» request answers them — page after page while it pages —, each
      * once (by its key). More than PAGES_MOST pages is a failure: the catalogue is never taken in part.
      *
@@ -513,15 +581,11 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         }
         [$items, , $past] = $this->pages($request, $map->pageSize, function (Answer $answer) use ($request, $map): array {
             $this->passed($request, $answer);
-            [$found, $items] = Paths::get($this->json($request, $answer), $map->items);
-            if (!$found || !is_array($items) || !array_is_list($items)) {
-                throw CustomApiException::refused($request, $answer->status, 'the answer has no list of packages where the recipe says');
-            }
 
-            return [$items, null];
+            return [self::items($request, $answer, $this->json($request, $answer), $map->items, 'packages'), null];
         });
         if ($past) {
-            throw new CustomApiException($request->method, $request->path, 200, 'more pages of packages than the shop reads', self::HINT_PAGES);
+            throw new CustomApiException($request->method, $request->path, 200, 'more pages of packages than the shop reads', sprintf(self::HINT_PAGES, Persian::digits(self::PAGES_MOST)));
         }
         $packages = [];
         foreach ($items as $item) {
@@ -656,6 +720,22 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         return $onHold !== null ? [$onHold, true] : [$this->recipe->request($key) ?? throw new UnsupportedOperationException("This custom panel's recipe has no {$key} request."), false];
     }
 
+    /**
+     * The list at `$path` in `$json`, `$request`'s answer: one with none there is refused, naming what it lacks (`$what`).
+     *
+     * @return list<mixed>
+     * @throws CustomApiException
+     */
+    private static function items(Request $request, Answer $answer, mixed $json, string $path, string $what): array
+    {
+        [$found, $items] = Paths::get($json, $path);
+        if (!$found || !is_array($items) || !array_is_list($items)) {
+            throw CustomApiException::refused($request, $answer->status, "the answer has no list of {$what} where the recipe says");
+        }
+
+        return $items;
+    }
+
     /** A new secret by the recipe's rule, for a request that sends `{{secret}}`; null for one that does not. */
     private function secretFor(Request $request): ?string
     {
@@ -681,7 +761,7 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         $total = null;
         for ($page = 1; $page <= self::PAGES_MOST; $page++) {
             [$items, $total] = $read($this->send($request, Vars::page($page, $size)));
-            $all = [...$all, ...$items];
+            array_push($all, ...$items);
             if (count($items) < $size || ($total !== null && count($all) >= $total)) {
                 return [$all, $total, false];
             }
@@ -728,14 +808,15 @@ final class CustomProvider implements ProviderInterface, PackagePanel
      * Hold `$answer` to what `$request` must answer: no redirect, a status the sign-in passed, a 2xx, and its `ok` test.
      * A failure that is a web page is no word of the panel's (an unexpected answer: the panel out of reach), never a
      * refusal; a 2xx one passes unless its `ok` test needs JSON, as a read does — a panel of pages may answer a write
-     * with one.
+     * with one. A write answered with a redirect, or with a 2xx its `ok` test cannot be held to — no JSON, or JSON without
+     * what it looks for nor a word of the panel's —, may have been done (unread()).
      *
      * @throws ProviderException
      */
     private function passed(Request $request, Answer $answer): void
     {
         if ($answer->redirects()) {
-            throw new UnexpectedResponseException($answer->status, location: $this->client->masked($answer->location), hint: 'معمولا https به‌جای http، یا آدرس دیگری برای پنل.');
+            throw self::unread($request, new UnexpectedResponseException($answer->status, location: $this->client->masked($answer->location), hint: 'معمولا https به جای http، یا آدرس دیگری برای پنل.'));
         }
         if ($answer->status === 401) {
             throw match ($this->recipe->auth->mode) {
@@ -746,22 +827,37 @@ final class CustomProvider implements ProviderInterface, PackagePanel
             };
         }
         if (!$answer->succeeded() && AnswerMatch::isPage($answer)) {
-            throw new UnexpectedResponseException($answer->status, $this->client->masked($answer->excerpt()), hint: self::HINT_PAGE . ' (' . $request->label() . ')');
+            throw new UnexpectedResponseException($answer->status, $answer->excerpt($this->client->masked(...)), hint: self::HINT_PAGE . ' (' . $request->label() . ')');
         }
-        if (!$answer->succeeded() || ($request->ok !== null && !$request->ok->holds($this->json($request, $answer)))) {
+        if (!$answer->succeeded()) {
             throw CustomApiException::refused($request, $answer->status, $this->words($answer));
+        }
+        if ($request->ok !== null && !$request->ok->holds($this->json($request, $answer))) {
+            $words = $this->words($answer);
+            $refusal = CustomApiException::refused($request, $answer->status, $words);
+
+            throw $words !== '' || $request->ok->says($answer->json) ? $refusal : self::unread($request, $refusal);
         }
     }
 
     /**
-     * The answer's JSON; an answer that is no JSON is no data.
+     * `$failure`, of an answer to `$request` that says neither that it was done nor that it was refused: a write may have
+     * been done, and is looked for before it is sent again (ProviderException::afterWrite()).
+     */
+    private static function unread(Request $request, ProviderException $failure): ProviderException
+    {
+        return CustomApiException::writes($request) ? $failure->afterWrite() : $failure;
+    }
+
+    /**
+     * The answer's JSON; an answer that is no JSON is no data (unread()).
      *
-     * @throws UnexpectedResponseException
+     * @throws ProviderException
      */
     private function json(Request $request, Answer $answer): mixed
     {
         if (!$answer->isJson) {
-            throw new UnexpectedResponseException($answer->status, $this->client->masked($answer->excerpt()), hint: self::HINT_NOT_JSON . ' (' . $request->label() . ')');
+            throw self::unread($request, new UnexpectedResponseException($answer->status, $answer->excerpt($this->client->masked(...)), hint: self::HINT_NOT_JSON . ' (' . $request->label() . ')'));
         }
 
         return $answer->json;
@@ -770,7 +866,128 @@ final class CustomProvider implements ProviderInterface, PackagePanel
     /** The panel's own words in `$answer` (the recipe's `errors.message`), every secret masked: what a failure quotes. */
     private function words(Answer $answer): string
     {
-        return $this->client->masked(Words::of($answer, $this->recipe->errors->message));
+        return Words::of($answer, $this->recipe->errors->message, $this->client->masked(...));
+    }
+
+    /**
+     * What an answer held, by its shape alone — a list and its length, an object and its keys when they read as field
+     * names (else only how many: keys may be users' ids or UUIDs) —, never a value (it may carry users' secrets): the
+     * connection test's failure detail where the panel said nothing. `$tree` is the answer decoded with objects kept.
+     */
+    private static function shape(Answer $answer, mixed $tree): string
+    {
+        $what = match (true) {
+            !$answer->isJson => null,
+            is_array($tree) => $tree === [] ? 'یک لیست خالی' : sprintf('یک لیست با %d مورد', count($tree)),
+            $tree instanceof \stdClass => self::keys(array_map(strval(...), array_keys(get_object_vars($tree)))),
+            default => 'یک مقدار تنها',
+        };
+
+        return $what === null ? "HTTP {$answer->status}" : sprintf('جواب پنل (%s): %s', Problems::latin("HTTP {$answer->status}"), $what);
+    }
+
+    /**
+     * An object's keys in words: none, the first SHAPE_KEYS when every key reads as a field name, else only their count.
+     *
+     * @param list<string> $keys
+     */
+    private static function keys(array $keys): string
+    {
+        if ($keys === []) {
+            return 'یک شیء خالی';
+        }
+        foreach ($keys as $key) {
+            if (!self::fieldName($key)) {
+                return sprintf('یک شیء با %d کلید', count($keys));
+            }
+        }
+        $more = count($keys) > self::SHAPE_KEYS ? ', …' : '';
+
+        return 'یک شیء با کلیدهای ' . Problems::latin(implode(', ', array_slice($keys, 0, self::SHAPE_KEYS)) . $more);
+    }
+
+    /** Whether an answer's key reads as a field's name — no id, UUID or long hex, no dot —: one a failure may name. */
+    private static function fieldName(string $key): bool
+    {
+        return preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,39}\z/', $key) === 1 && preg_match('/^[0-9a-f]{16,}\z/i', $key) !== 1;
+    }
+
+    /**
+     * The value at the dotted `$path` in `$tree` (decoded with objects kept): [found, value] — as Paths::get() reads an
+     * answer, a number a list's index.
+     *
+     * @return array{bool, mixed}
+     */
+    private static function treeAt(mixed $tree, string $path): array
+    {
+        if ($path === '') {
+            return [true, $tree];
+        }
+        foreach (explode('.', $path) as $segment) {
+            if ($tree instanceof \stdClass && property_exists($tree, $segment)) {
+                $tree = $tree->{$segment};
+            } elseif (is_array($tree) && ctype_digit($segment) && array_key_exists((int) $segment, $tree)) {
+                $tree = $tree[(int) $segment];
+            } else {
+                return [false, null];
+            }
+        }
+
+        return [true, $tree];
+    }
+
+    /**
+     * Where a list is in `$value` — the answer where the recipe reads one user, decoded with objects kept — and whether
+     * it holds anything: ['', filled] when it is a list; null when it reads as a user (its name where the recipe says)
+     * or holds no list; else the dotted path to the nearest list of objects in it (filled), or with none the nearest
+     * empty list (not filled: a search that found no one, or an error's empty list — the hint says both).
+     *
+     * @return array{string, bool}|null
+     */
+    private static function listIn(mixed $value, string $name): ?array
+    {
+        if (is_array($value)) {
+            return ['', $value !== []];
+        }
+        if (!$value instanceof \stdClass || self::treeAt($value, $name)[0]) {
+            return null;
+        }
+        $filled = self::nearestList($value, filled: true);
+        if ($filled !== null) {
+            return [$filled, true];
+        }
+        $empty = self::nearestList($value, filled: false);
+
+        return $empty === null ? null : [$empty, false];
+    }
+
+    /**
+     * The dotted path to the nearest list in `$object` — of objects (`$filled`), else an empty one —, at most LIST_DEPTH
+     * keys deep, through keys that read as fields' names only (fieldName(): a dotted path reaches no key with a dot, and
+     * a failure names no id).
+     */
+    private static function nearestList(\stdClass $object, bool $filled): ?string
+    {
+        $level = ['' => $object];
+        for ($depth = 0; $depth < self::LIST_DEPTH && $level !== []; $depth++) {
+            $next = [];
+            foreach ($level as $path => $node) {
+                foreach (get_object_vars($node) as $key => $child) {
+                    if (!self::fieldName((string) $key)) {
+                        continue;
+                    }
+                    $at = $path === '' ? (string) $key : $path . '.' . $key;
+                    if ($child instanceof \stdClass) {
+                        $next[$at] = $child;
+                    } elseif (is_array($child) && ($filled ? $child !== [] && $child[0] instanceof \stdClass : $child === [])) {
+                        return $at;
+                    }
+                }
+            }
+            $level = $next;
+        }
+
+        return null;
     }
 
     /**
@@ -800,7 +1017,7 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         if (!array_is_list($root)) {
             throw new CustomApiException($get->method, $get->path, $answer->status, 'the answer has no list of users where the recipe says', self::HINT_NO_USER);
         }
-        $named = self::named($root, $map->name, $name, exact: true) ?: self::named($root, $map->name, $name, exact: false);
+        $named = Reader::named($root, $map->name, $name);
         if (count($named) > 1) {
             throw new CustomApiException($get->method, $get->path, $answer->status, 'two users by the one name asked for', self::HINT_TWO);
         }
@@ -813,24 +1030,5 @@ final class CustomProvider implements ProviderInterface, PackagePanel
         }
 
         return $named === [] ? null : $this->withSecret(Reader::user($map, $named[0], $this->connection), null);
-    }
-
-    /**
-     * The items of `$list` whose name (at `$path`) is `$name` — as written, or any case.
-     *
-     * @param list<mixed> $list
-     * @return list<array<mixed>>
-     */
-    private static function named(array $list, string $path, string $name, bool $exact): array
-    {
-        $named = [];
-        foreach ($list as $item) {
-            [, $value] = is_array($item) ? Paths::get($item, $path) : [false, null];
-            if (is_array($item) && is_scalar($value) && ($exact ? (string) $value === $name : strcasecmp((string) $value, $name) === 0)) {
-                $named[] = $item;
-            }
-        }
-
-        return $named;
     }
 }

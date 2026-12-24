@@ -8,29 +8,43 @@ use App\Core\Exceptions\ValidationException;
 use App\Core\Scheduling\Budget;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Settings\Services\Settings;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Api\Pacer;
 use App\Modules\Telegram\Broadcasts\Audience;
 use App\Modules\Telegram\Broadcasts\BroadcastControl;
+use App\Modules\Telegram\Broadcasts\BroadcastDirectory;
 use App\Modules\Telegram\Broadcasts\BroadcastKind;
 use App\Modules\Telegram\Broadcasts\BroadcastMode;
 use App\Modules\Telegram\Broadcasts\BroadcastService;
 use App\Modules\Telegram\Broadcasts\BroadcastStatus;
+use App\Modules\Telegram\Broadcasts\BroadcastWait;
 use App\Modules\Telegram\Handlers\BroadcastHandler;
+use App\Modules\Telegram\Handlers\TopUpHandler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\KeyboardLayouts;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\Broadcast;
 use App\Modules\Telegram\Models\BroadcastPin;
+use App\Modules\Telegram\Models\TelegramSession;
 use App\Modules\Telegram\Tasks\SendBroadcastsTask;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Update\CallbackData;
+use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\CustomerGroup;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\CustomerGroups;
 use App\Support\Persian;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ConnectTimeoutException;
+use GuzzleHttp\Exception\NetworkException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BotTestCase;
 use Tests\Fakes\RecordingSleeper;
 use Tests\Support\FakeTelegram;
@@ -41,7 +55,8 @@ use Tests\Support\FakeTelegram;
  * a pinned one is over, «لغو پین» (a pin Telegram no longer has counts as off). One worker at a time holds a run, each
  * customer claimed before their message goes, so a pause, a cancel or a takeover stops it at the next customer and
  * nobody gets it twice; the sends are paced; known blockers are counted at no call, new ones remembered, a refusal
- * counted and the run goes on; a flood limit holds the customer for the next batch. The bot sends the first few itself
+ * counted and the run goes on; what certainly did not go (a flood limit, Telegram out of reach, the token refused) holds
+ * the customer for the next batch. The bot sends the first few itself
  * (again after a resume), the scheduler the rest within its time, and tells the admin once a message went to everyone.
  * An audience that is gone reaches nobody, and an agent's bot names only the servers its own customers are on.
  */
@@ -69,6 +84,32 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame([], $this->calls(), 'not even an error: the command does not exist for them');
     }
 
+    /** The real buttons of a draft and of a run, pressed by a customer, and by its admin once they are one no more. */
+    public function testNobodyElsesPressSendsOrControlsAnything(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('سلام به همه', ['message_id' => 72]));
+        $yes = $this->yes();
+        $run = $this->service(BroadcastService::class)->start($this->boss, ['pin' => true] + $this->draft(5), 78);
+        $buttons = [$yes, self::step('ask'), self::step('aud', Audience::BUYERS), ...array_map(
+            static fn(string $action): string => BroadcastHandler::controlCallback($action, $run->id),
+            [BroadcastControl::Pause->value, BroadcastControl::Resume->value, BroadcastControl::Cancel->value, BroadcastHandler::UNPIN],
+        )];
+        $before = $run->refresh()->getAttributes();
+
+        $this->boss->forceFill(['role' => UserRole::Customer])->save();
+        foreach ([1001, self::CHAT] as $chat) {
+            foreach ($buttons as $button) {
+                $this->send($this->tap($button, $chat));
+                self::assertSame(['answerCallbackQuery'], $this->calls(), "{$chat}: {$button}");
+                self::assertNull($this->popup());
+            }
+        }
+
+        self::assertSame(1, Broadcast::query()->count(), 'nothing started');
+        self::assertSame($before, $run->refresh()->getAttributes(), 'and the run as it was');
+    }
+
     public function testTheDraftCardThenEveryoneGetsACopyWithLiveProgress(): void
     {
         $this->send($this->message('/broadcast'));
@@ -82,7 +123,7 @@ final class BotBroadcastTest extends BotTestCase
 
         // Sent: the card becomes the progress message; Sara has blocked the bot since.
         $this->telegram()->on('copyMessage', static fn(array $params): mixed => $params['chat_id'] === '1002' ? FakeTelegram::error(403, 'Forbidden: bot was blocked by the user') : ['message_id' => 500]);
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
 
         $broadcast = Broadcast::query()->sole();
         self::assertSame('answerCallbackQuery', $this->calls()[0], 'the tap answered before the first batch goes');
@@ -121,7 +162,8 @@ final class BotBroadcastTest extends BotTestCase
             'blocked' => Messages::fill(Messages::BROADCAST_DRAFT_BLOCKED, ['count' => Persian::number(1)]),
             'pin' => Messages::BROADCAST_CONFIRM_PIN,
         ])], $this->said(), 'what goes, to whom and how many — the one who blocked the bot said, as the card says it —, in the card\'s place');
-        self::assertSame([self::step('card'), self::step('send')], $this->callbacks(0), '«✖️ انصراف» back to the card, «✔️ بله» sends');
+        $yes = $this->marked(self::step('send'));
+        self::assertSame([self::step('card'), $yes], $this->callbacks(0), '«✖️ انصراف» back to the card, «✔️ بله» sends');
         self::assertSame('success', $this->inlineKeyboard(0)[0][1]['style'] ?? null, 'the yes is green: nothing is destroyed');
         self::assertSame(0, Broadcast::query()->count(), 'asking starts nothing');
 
@@ -129,9 +171,96 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame(0, Broadcast::query()->count(), '«✖️ انصراف»: still a draft');
         self::assertContains(self::step('ask'), $this->callbacks(0), 'the card again');
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($yes));
         self::assertSame(1, Broadcast::query()->count(), 'the yes starts it, once');
         self::assertSame(4, Broadcast::query()->value('total'), 'to as many as it said');
+    }
+
+    public function testTheYesOfAnEarlierDraftsQuestionNeverSendsTheDraftThereIsNow(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('اولی', ['message_id' => 72]));
+        $yes = $this->yes();
+
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('دومی', ['message_id' => 73]));
+        $this->send($this->tap($yes));
+
+        self::assertSame(0, Broadcast::query()->count(), 'nothing the admin was not asked about goes');
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
+        self::assertSame([self::card(self::content('text', 'دومی'))], $this->said(), 'the draft as it is now, in its place');
+    }
+
+    /** The same message, another audience since the question: the «بله» is about what its question said, whole. */
+    public function testTheYesOfAQuestionAskedBeforeTheDraftsSettingsChangedSendsNothing(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('فقط برای خریدارها', ['message_id' => 72]));
+        $this->send($this->tap(self::step('aud', Audience::NON_BUYERS)));
+        $yes = $this->yes();
+
+        // The draft's card is still in the chat too (one Telegram would not delete): everyone picked there.
+        $this->send($this->tap(self::step('aud', Audience::ALL), message: ['message_id' => 60]));
+        $this->send($this->tap($yes));
+
+        self::assertSame(0, Broadcast::query()->count(), 'nobody gets what was asked for others');
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
+        self::assertContains(self::card(self::content('text', 'فقط برای خریدارها')), $this->said(), 'the draft as it is now, to be asked anew');
+
+        $this->send($this->tap($this->yes()));
+        self::assertSame(1, Broadcast::query()->count());
+    }
+
+    /** A question 0.12 drew says nothing of its draft: its «بله» is about none. */
+    public function testAYesThatDoesNotSayWhatItIsAboutSendsNothing(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('دومی', ['message_id' => 73]));
+
+        $this->send($this->tap(self::step('send')));
+
+        self::assertSame(0, Broadcast::query()->count());
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
+        self::assertContains(self::card(self::content('text', 'دومی')), $this->said());
+    }
+
+    /** The second tap of a double one finds no draft, on what is the run's progress message by then. */
+    public function testASecondTapOnTheYesLeavesTheRunsProgressOnItsMessage(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('سلام به همه', ['message_id' => 72]));
+        $yes = $this->yes();
+        $this->send($this->tap($yes));
+
+        $this->send($this->tap($yes));
+
+        self::assertSame(1, Broadcast::query()->count());
+        self::assertSame([self::progress(Broadcast::query()->sole(), BroadcastStatus::Done, sent: 3, blocked: 1)], $this->said(), 'never «این پیش‌نویس دیگر معتبر نیست», which asks for the message to be sent again');
+    }
+
+    /** Both taps of a double one served in the same moment, each by a process of its own. */
+    public function testTwoTapsOnTheYesAtOnceSendEveryoneOneCopy(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('سلام به همه', ['message_id' => 72]));
+        $yes = $this->yes();
+
+        $this->whileAnotherUpdateArrives('telegram_sessions', fn() => $this->bot()->dispatch($this->tap($yes)), fn() => $this->send($this->tap($yes)));
+
+        self::assertSame([BroadcastStatus::Done, 3], [Broadcast::query()->sole()->status, Broadcast::query()->sole()->sent]);
+        self::assertSame([(string) self::CHAT => 1, '1001' => 1, '1002' => 1], $this->copiesByChat());
+    }
+
+    public function testAnOldCardsCancelLeavesAnotherFlowAsItIs(): void
+    {
+        $this->send($this->message('/broadcast'));
+        $this->send($this->message('سلام به همه', ['message_id' => 72]));
+        $this->send($this->tap(TopUpHandler::START));
+
+        $this->send($this->tap(self::step('drop')));
+
+        self::assertSame([Messages::BROADCAST_CANCELLED], $this->said());
+        self::assertSame('topup.amount', TelegramSession::query()->where('chat_id', self::CHAT)->sole()->state);
     }
 
     public function testDroppingTheDraftLeavesNothingToSend(): void
@@ -158,7 +287,7 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->message('دومی', ['message_id' => 73]));
         self::assertSame([self::card(self::content('text', 'دومی'))], $this->said(), 'a new draft: unpinned, as every draft starts');
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         self::assertSame(['73'], array_unique(array_column($this->paramsOf('copyMessage'), 'message_id')));
         self::assertSame([], $this->paramsOf('pinChatMessage'));
     }
@@ -191,7 +320,7 @@ final class BotBroadcastTest extends BotTestCase
         $buyersPinned = ['audience' => Audience::LABELS[Audience::BUYERS], 'count' => Persian::number(1), 'blocked' => '', 'pin' => Messages::BROADCAST_ON];
         self::assertSame([self::card(self::content('text', 'خبر تازه'), $buyersPinned + $forward)], $this->said());
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         $pin = BroadcastPin::query()->sole();
         self::assertSame([['chat_id' => '1001', 'from_chat_id' => (string) self::CHAT, 'message_id' => '71']], $this->paramsOf('forwardMessage'), 'forwarded as it is: no buttons of its own');
         self::assertSame([['chat_id' => '1001', 'message_id' => (string) $pin->message_id, 'disable_notification' => 'true']], $this->paramsOf('pinChatMessage'), 'pinned quietly, and where kept');
@@ -235,7 +364,7 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame([['chat_id' => (string) self::CHAT, 'message_id' => '900']], $this->paramsOf('deleteMessage'), 'the old card goes…');
         self::assertSame([self::card(self::content('text', 'سلام به همه'), ['buttons' => Messages::fill(Messages::BROADCAST_BUTTON_COUNT, ['count' => Persian::number(3)])])], $this->said(), '…and a new one comes under the lines');
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         $copies = $this->paramsOf('copyMessage');
         self::assertCount(3, $copies);
         self::assertSame(
@@ -261,7 +390,7 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->tap(self::step('btn', 'clear')));
         self::assertSame([self::card(self::content('text', 'سلام به همه'))], $this->said());
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         self::assertSame([], array_filter(array_column($this->paramsOf('copyMessage'), 'reply_markup')), 'copies without buttons');
     }
 
@@ -275,7 +404,7 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->tap(self::step('mode')));
         self::assertSame([self::card(self::content('text', 'سلام به همه'), ['mode' => Messages::BROADCAST_MODE_FORWARD, 'buttons' => Messages::BROADCAST_FORWARD_NO_BUTTONS])], $this->said());
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         self::assertSame([], array_filter(array_column($this->paramsOf('forwardMessage'), 'reply_markup')));
         self::assertCount(3, $this->paramsOf('forwardMessage'));
         self::assertNull(Broadcast::query()->sole()->buttons, 'the run keeps none');
@@ -301,8 +430,11 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame([self::card(self::content('text', 'ویژه گروه'), ['audience' => Audience::LABELS[Audience::AGENTS], 'count' => Persian::number(0), 'blocked' => ''])], $this->said());
         self::assertNotContains(self::step('ask'), $this->callbacks(0), 'nobody to send to: no «ارسال»');
 
-        // A «ارسال» pressed on an older card all the same.
-        $this->send($this->tap(self::step('send')));
+        // Someone in it as it was asked, nobody by the yes.
+        $this->send($this->tap(self::step('aud', Audience::GROUP, $group->id)));
+        $yes = $this->yes();
+        $this->ali->forceFill(['status' => UserStatus::Banned])->save();
+        $this->send($this->tap($yes));
         self::assertSame(['answerCallbackQuery'], $this->calls());
         self::assertSame('true', $this->params(0)['show_alert']);
         self::assertSame(Messages::BROADCAST_EMPTY_AUDIENCE, $this->popup());
@@ -325,6 +457,12 @@ final class BotBroadcastTest extends BotTestCase
         $callbacks = $this->callbacks(0);
         self::assertSame([...array_slice($taps, 0, Buttons::LIST_PAGE), self::step('aud', Audience::GROUP, 'p', 2), self::step('aud')], $callbacks, "one keyboard's worth, «بعدی», and back to the audiences");
 
+        $counts = 0;
+        $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$counts): void {
+            $counts += stripos($query->sql, 'count(') !== false && str_contains($query->sql, 'customer_group_user') ? 1 : 0;
+        }, fn() => $this->send($this->tap(self::step('aud', Audience::GROUP))));
+        self::assertSame(1, $counts, 'how many each group reaches is counted once for the page');
+
         $this->send($this->tap(self::step('aud', Audience::GROUP, 'p', 2)));
         self::assertSame([Messages::BROADCAST_GROUP_ASK . $page(2)], $this->said());
         self::assertSame([$taps[Buttons::LIST_PAGE], self::step('aud', Audience::GROUP), self::step('aud')], $this->callbacks(0), 'the last group, «قبلی» to the first page');
@@ -340,8 +478,9 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->message('ویژه گروه', ['message_id' => 73]));
         $this->send($this->tap(self::step('aud', Audience::GROUP, $group->id)));
 
+        $yes = $this->yes();
         $this->service(CustomerGroups::class)->delete($group);
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($yes));
         self::assertSame(Messages::BROADCAST_AUDIENCE_GONE, $this->popup());
         self::assertSame(0, Broadcast::query()->count(), 'not everyone instead: nobody');
 
@@ -377,6 +516,7 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->message('ویژه گروه', ['message_id' => 73]));
         $this->send($this->tap(self::step('aud', Audience::GROUP, $group->id)));
 
+        $yes = $this->yes();
         $moment = null;
         $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use ($group, &$moment): void {
             if ($moment === null && str_starts_with($query->sql, 'select * from ' . self::sqlTable('customer_groups'))) {
@@ -386,7 +526,7 @@ final class BotBroadcastTest extends BotTestCase
                 CustomerGroup::query()->whereKey($group->id)->delete();
                 $moment = 'deleted';
             }
-        }, fn() => $this->send($this->tap(self::step('send'))));
+        }, fn() => $this->send($this->tap($yes)));
 
         self::assertSame('deleted', $moment, 'gone between the look and the start');
         self::assertSame(Messages::BROADCAST_AUDIENCE_GONE, $this->popup());
@@ -423,6 +563,32 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->message('سلام', ['message_id' => 75]));
         $this->send($this->tap(self::step('aud', Audience::SERVER)));
         self::assertSame([self::step('aud', Audience::SERVER, $germany->id), self::step('aud')], $this->callbacks(0));
+    }
+
+    public function testEachShopsBroadcastGoesToItsOwnCustomersByItsOwnBotAndIsItsOwnToControl(): void
+    {
+        $bot = $this->agentBot();
+        CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 3003, 'first_name' => 'Reza']));
+        $main = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), null);
+
+        // The main shop's run under the agent's own hands, in their bot: a run that is not there.
+        foreach (BroadcastControl::cases() as $control) {
+            $this->sendTo($bot, $this->tap(BroadcastHandler::controlCallback($control->value, $main->id), self::AGENT_TELEGRAM_ID));
+            self::assertSame(Messages::BROADCAST_UNCHANGED, $this->popup(), $control->value);
+        }
+        self::assertSame([BroadcastStatus::Sending, 0], [$main->refresh()->status, $main->sent]);
+
+        $this->sendTo($bot, $this->message('/broadcast', chat: self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->message('سلام', ['message_id' => 74], self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->tap(self::step('ask'), self::AGENT_TELEGRAM_ID));
+        $this->sendTo($bot, $this->tap($this->marked(self::step('send')), self::AGENT_TELEGRAM_ID));
+        self::assertEqualsCanonicalizing(['3003', (string) self::AGENT_TELEGRAM_ID], array_column($this->paramsOf('copyMessage'), 'chat_id'), 'the agent\'s customers — the agent among them —, none of the main shop\'s');
+        self::assertSame([FakeTelegram::AGENT_TOKEN], $this->copiedBy());
+
+        $this->telegram()->reset();
+        $this->service(SendBroadcastsTask::class)->run();
+        self::assertSame([(string) self::CHAT, '1001', '1002', (string) self::AGENT_TELEGRAM_ID], array_column($this->paramsOf('copyMessage'), 'chat_id'), 'the main shop\'s — the agent is a customer of it —, never Reza');
+        self::assertSame([FakeTelegram::TOKEN], $this->copiedBy());
     }
 
     public function testPauseResumeAndCancelFromTheProgressMessage(): void
@@ -546,6 +712,81 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame(['1002'], array_column($this->paramsOf('copyMessage'), 'chat_id'), 'nobody twice');
     }
 
+    /** The worker's process dies as Telegram takes Ali's copy: neither counted nor let go. */
+    public function testAWorkerThatDiesMidSendIsTakenOverAndNobodyGetsItTwice(): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), null);
+        $held = [];
+        $dies = true;
+        $this->telegram()->on('copyMessage', static function (array $params) use ($run, &$held, &$dies): array {
+            if ($dies && $params['chat_id'] === '1001') {
+                $dies = false;
+                $held = Broadcast::query()->findOrFail($run->id)->only(['lease_token', 'leased_until']);
+                throw new \Error('the process was killed');
+            }
+
+            return ['message_id' => 500];
+        });
+        try {
+            $this->service(BroadcastService::class)->process($run, 50);
+            self::fail('The worker did not die.');
+        } catch (\Error $e) {
+            self::assertSame('the process was killed', $e->getMessage());
+        }
+        // A killed process lets nothing go: the row as it left it.
+        self::assertNotNull($held['lease_token']);
+        $run->forceFill($held)->save();
+
+        $this->service(SendBroadcastsTask::class)->run();
+        self::assertSame([(string) self::CHAT => 1, '1001' => 1], $this->copiesByChat(), 'held still: the next worker leaves it alone');
+
+        Carbon::setTestNow($held['leased_until']);
+        $this->service(SendBroadcastsTask::class)->run();
+        self::assertSame([(string) self::CHAT => 1, '1001' => 1, '1002' => 1], $this->copiesByChat(), 'on from the one after Ali');
+        self::assertSame(BroadcastStatus::Done, $run->refresh()->status);
+        self::assertSame([2, 1, 1], [$run->sent, $run->blocked, $run->failed], 'Ali counted: he may or may not have it');
+        self::assertSame($run->total, $run->sent + $run->blocked + $run->failed);
+        $note = Messages::fill(Messages::BROADCAST_INTERRUPTED, ['count' => Persian::number(1)]);
+        self::assertSame($note, $this->service(BroadcastDirectory::class)->present($run)['note'], 'and the run says so');
+    }
+
+    /** A worker that died once its customer was counted left nobody uncounted: none is counted a second time. */
+    public function testAWorkerThatDiesBetweenTwoCustomersLeavesNoneToCount(): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), 77);
+        $this->service(BroadcastService::class)->process($run, 2);
+        $run->forceFill(['lease_token' => 'its-process-died', 'leased_until' => now()->subMinute()])->save();
+        $this->telegram()->reset();
+
+        $this->service(SendBroadcastsTask::class)->run();
+
+        self::assertSame([BroadcastStatus::Done, 3, 1, 0], [$run->refresh()->status, $run->sent, $run->blocked, $run->failed]);
+        self::assertNull($this->service(BroadcastDirectory::class)->present($run)['note']);
+        self::assertStringNotContainsString('نیمه‌کاره', implode("\n", array_column($this->paramsOf('editMessageText'), 'text')));
+    }
+
+    /** One taken for dead that was only slow counts nobody again: the customer it was at is counted once. */
+    public function testAWorkerSlowerThanItsHoldDoesNotCountItsCustomerTwice(): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), 77);
+        $slow = true;
+        $this->telegram()->on('copyMessage', function (array $params) use ($run, &$slow): array {
+            if ($slow && $params['chat_id'] === '1001') {
+                $slow = false;
+                $run->newQuery()->whereKey($run->id)->update(['leased_until' => now()->subMinute()]);
+                $this->service(SendBroadcastsTask::class)->run();
+            }
+
+            return ['message_id' => 500];
+        });
+
+        self::assertFalse($this->service(BroadcastService::class)->process($run, 50));
+
+        self::assertSame([BroadcastStatus::Done, 2, 1, 1], [$run->refresh()->status, $run->sent, $run->blocked, $run->failed]);
+        self::assertSame([(string) self::CHAT => 1, '1001' => 1, '1002' => 1], $this->copiesByChat());
+        self::assertStringContainsString('نیمه‌کاره', implode("\n", array_column($this->paramsOf('editMessageText'), 'text')), 'said on its progress message too');
+    }
+
     public function testEachCallIsPacedAndAKnownBlockerCostsNone(): void
     {
         $sleeper = new RecordingSleeper();
@@ -604,6 +845,146 @@ final class BotBroadcastTest extends BotTestCase
         self::assertSame([3, 1], [$broadcast->refresh()->sent, $broadcast->blocked]);
     }
 
+    /**
+     * A message that certainly did not go, whoever it was for, stops the run at its customer, who gets it once Telegram
+     * takes messages again — and the run says why it stands still meanwhile.
+     *
+     * @param \Closure(): Response $answer
+     */
+    #[DataProvider('messagesThatDidNotGo')]
+    public function testARunWaitsWhileTelegramTakesNothing(\Closure $answer, string $why): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), 77);
+        $this->telegram()->on('copyMessage', static fn(array $params): mixed => $params['chat_id'] === (string) self::CHAT ? ['message_id' => 500] : $answer());
+        $says = fn(): ?string => $this->service(BroadcastDirectory::class)->present($run->refresh())['waits'];
+
+        foreach ([[(string) self::CHAT, '1001'], ['1001']] as $asked) {
+            $this->telegram()->reset();
+            $this->service(SendBroadcastsTask::class)->run();
+            self::assertSame($asked, array_column($this->paramsOf('copyMessage'), 'chat_id'), 'nobody past Ali is tried');
+            self::assertSame([1, 0, $this->boss->id], [$run->refresh()->sent, $run->failed, $run->last_user_id], 'Ali is neither counted nor passed');
+            self::assertSame($why, $says());
+            self::assertNotContains('editMessageText', $this->calls(), 'nothing drawn while Telegram takes nothing');
+        }
+
+        $this->telegram()->on('copyMessage', static fn(): mixed => ['message_id' => 500]);
+        $this->telegram()->reset();
+        $this->service(SendBroadcastsTask::class)->run();
+        self::assertSame(['1001', '1002'], array_column($this->paramsOf('copyMessage'), 'chat_id'));
+        self::assertSame([BroadcastStatus::Done, 3, 1, 0], [$run->refresh()->status, $run->sent, $run->blocked, $run->failed], 'nobody was left out');
+        self::assertNull($says());
+        self::assertNull($this->service(BroadcastWait::class)->why());
+    }
+
+    /** @return iterable<string, array{\Closure(): Response, string}> */
+    public static function messagesThatDidNotGo(): iterable
+    {
+        $request = new Request('POST', 'https://api.telegram.org');
+        yield 'no connection' => [static fn(): Response => throw new ConnectException('cURL error 7: Failed to connect', $request), BroadcastWait::UNREACHABLE];
+        yield 'the connection timed out' => [static fn(): Response => throw new ConnectTimeoutException('cURL error 28: Connection timed out after 30001 milliseconds', $request), BroadcastWait::UNREACHABLE];
+        yield 'Telegram failing' => [static fn(): Response => FakeTelegram::error(500, 'Internal Server Error'), BroadcastWait::UNREACHABLE];
+        yield 'its page of an outage' => [static fn(): Response => new Response(502, [], '<html>Bad Gateway</html>'), BroadcastWait::UNREACHABLE];
+        yield 'the token revoked' => [static fn(): Response => FakeTelegram::error(401, 'Unauthorized'), BroadcastWait::TOKEN_REJECTED];
+    }
+
+    /**
+     * A customer whose own message Telegram always fails, while it answers the bot otherwise, holds the run for three
+     * batches, then goes under «نرسید».
+     *
+     * @param \Closure(): Response $answer
+     */
+    #[DataProvider('messagesTelegramFails')]
+    public function testACustomerTelegramAlwaysFailsHoldsTheRunNoLongerThanThreeBatches(\Closure $answer): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), null);
+        $this->telegram()->on('copyMessage', static fn(array $params): mixed => $params['chat_id'] === '1001' ? $answer() : ['message_id' => 500]);
+
+        foreach ([1, 2] as $batch) {
+            $this->service(SendBroadcastsTask::class)->run();
+            self::assertSame([BroadcastStatus::Sending, 1, 0], [$run->refresh()->status, $run->sent, $run->failed], "batch {$batch}: waited for");
+        }
+        $this->service(SendBroadcastsTask::class)->run();
+
+        self::assertSame([BroadcastStatus::Done, 2, 1, 1], [$run->refresh()->status, $run->sent, $run->failed, $run->blocked], 'Ali passed by, Sara reached');
+        self::assertSame([(string) self::CHAT => 1, '1001' => 3, '1002' => 1], $this->copiesByChat(), 'Ali tried three times, nobody else more than once');
+        self::assertNull($this->service(Settings::class)->get('telegram.broadcasts_stuck'), 'nothing left of the count');
+    }
+
+    /** @return iterable<string, array{\Closure(): Response}> */
+    public static function messagesTelegramFails(): iterable
+    {
+        yield 'a server error' => [static fn(): Response => FakeTelegram::error(500, 'Internal Server Error')];
+        yield 'its page' => [static fn(): Response => new Response(502, [], '<html>Bad Gateway</html>')];
+    }
+
+    /**
+     * What is the bot's whole — no connection, a token refused, Telegram failing every call — waits for as long as it
+     * lasts, against nobody.
+     *
+     * @param \Closure(): Response $answer
+     */
+    #[DataProvider('messagesThatDidNotGo')]
+    public function testAnOutageCountsAgainstNobody(\Closure $answer): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), null);
+        foreach (['copyMessage', 'getMe'] as $method) {
+            $this->telegram()->on($method, static fn(): Response => $answer());
+        }
+
+        for ($batch = 0; $batch < 5; $batch++) {
+            $this->service(SendBroadcastsTask::class)->run();
+        }
+
+        self::assertSame([BroadcastStatus::Sending, 0, 0, 0], [$run->refresh()->status, $run->sent, $run->failed, $run->last_user_id]);
+
+        // Over, however long it was: everyone gets theirs, once.
+        $this->telegram()->reset();
+        $this->telegram()->on('copyMessage', static fn(): array => ['message_id' => 500]);
+        $this->service(SendBroadcastsTask::class)->run();
+        self::assertSame([(string) self::CHAT => 1, '1001' => 1, '1002' => 1], $this->copiesByChat());
+        self::assertSame([BroadcastStatus::Done, 3, 0], [$run->refresh()->status, $run->sent, $run->failed]);
+    }
+
+    /**
+     * Two workers read the run at the same cursor; the second gets it once the first moved it on and let go — and goes on
+     * from there, not from the copy it read (Lease::take()).
+     */
+    public function testAWorkerThatReadTheRunBeforeAnotherMovedItOnSendsNobodyASecondMessage(): void
+    {
+        $service = $this->service(BroadcastService::class);
+        $first = $service->start($this->boss, $this->draft(5), null);
+        $second = Broadcast::query()->findOrFail($first->id);
+
+        self::assertFalse($service->process($first, 2));
+        self::assertTrue($service->process($second, 50));
+
+        $sent = array_column($this->paramsOf('copyMessage'), 'chat_id');
+        self::assertSame([(string) self::CHAT, '1001', '1002'], $sent, 'each once');
+        self::assertSame([BroadcastStatus::Done, 3, 1, 0], [$first->refresh()->status, $first->sent, $first->blocked, $first->failed]);
+    }
+
+    /** A message that may have gone is never sent again: its customer counts as failed, and the run goes on. */
+    #[DataProvider('messagesThatMayHaveGone')]
+    public function testAMessageThatMayHaveGoneIsNotSentAgain(\Closure $answer): void
+    {
+        $run = $this->service(BroadcastService::class)->start($this->boss, $this->draft(5), null);
+        $this->telegram()->on('copyMessage', static fn(array $params): mixed => $params['chat_id'] === '1001' ? $answer() : ['message_id' => 500]);
+
+        $this->service(SendBroadcastsTask::class)->run();
+
+        self::assertSame([(string) self::CHAT, '1001', '1002'], array_column($this->paramsOf('copyMessage'), 'chat_id'));
+        self::assertSame([BroadcastStatus::Done, 2, 1], [$run->refresh()->status, $run->sent, $run->failed]);
+    }
+
+    /** @return iterable<string, array{\Closure(): Response}> */
+    public static function messagesThatMayHaveGone(): iterable
+    {
+        $request = new Request('POST', 'https://api.telegram.org');
+        yield 'no answer in time' => [static fn(): Response => throw new NetworkTimeoutException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', $request)];
+        yield 'cut off' => [static fn(): Response => throw new NetworkException('cURL error 56: Recv failure: Connection was reset', $request)];
+        yield 'a gateway that gave up waiting' => [static fn(): Response => new Response(504, [], '<html>Gateway Time-out</html>')];
+    }
+
     public function testAPinTelegramNoLongerHasCountsAsOffAndAnUnpinRunIsNoNewsForItsAdmin(): void
     {
         $service = $this->service(BroadcastService::class);
@@ -616,8 +997,8 @@ final class BotBroadcastTest extends BotTestCase
         $floods = 1;
         $this->telegram()->on('unpinChatMessage', static function (array $params) use (&$floods): mixed {
             return match ($params['chat_id']) {
-                // A flood limit first, then Telegram out of reach: not taken off.
-                (string) self::CHAT => $floods-- > 0 ? FakeTelegram::flood(60) : FakeTelegram::error(502, 'Bad Gateway'),
+                // A flood limit first, then a gateway that gave up waiting: not taken off, as far as anyone knows.
+                (string) self::CHAT => $floods-- > 0 ? FakeTelegram::flood(60) : FakeTelegram::error(504, 'Gateway Timeout'),
                 // Ali deleted the message; Sara blocked the bot since: nothing to take off.
                 '1001' => FakeTelegram::error(400, 'Bad Request: message to unpin not found'),
                 default => FakeTelegram::error(403, 'Forbidden: bot was blocked by the user'),
@@ -684,7 +1065,7 @@ final class BotBroadcastTest extends BotTestCase
         $this->send($this->message('/broadcast'));
         $this->send($this->message('سلام به همه', ['message_id' => 72]));
 
-        $this->send($this->tap(self::step('send')));
+        $this->send($this->tap($this->yes()));
         $run = Broadcast::query()->sole();
         self::assertSame(2 * $inline + 2, $run->total);
         self::assertCount($inline - 1, $this->paramsOf('copyMessage'), 'the first few while the admin waits — the known blocker among them, at no call');
@@ -795,6 +1176,18 @@ final class BotBroadcastTest extends BotTestCase
         return array_values(array_column(array_filter($this->telegram()->history, static fn(array $call): bool => $call['method'] === $method), 'params'));
     }
 
+    /** @return array<array-key, int> How many copies Telegram was asked to send each chat since the last step. */
+    private function copiesByChat(): array
+    {
+        return array_count_values(array_column($this->paramsOf('copyMessage'), 'chat_id'));
+    }
+
+    /** @return list<string> The tokens of the bots that sent the copies since the last step. */
+    private function copiedBy(): array
+    {
+        return array_values(array_unique(array_map($this->telegram()->tokenOf(...), array_keys($this->calls(), 'copyMessage', true))));
+    }
+
     /** @return list<array<string, string>> The edits of the admin's message `$messageId` since the last step, in order. */
     private function editsOf(int $messageId): array
     {
@@ -813,6 +1206,14 @@ final class BotBroadcastTest extends BotTestCase
     private static function step(int|string ...$args): string
     {
         return CallbackData::build(BroadcastHandler::CALLBACK, ...$args);
+    }
+
+    /** The draft card's «ارسال» tapped: the «✔️ بله، ارسال شود» its question offers. */
+    private function yes(): string
+    {
+        $this->send($this->tap(self::step('ask')));
+
+        return $this->marked(self::step('send'));
     }
 
     /** What the draft card says of a message: its kind and its text. */

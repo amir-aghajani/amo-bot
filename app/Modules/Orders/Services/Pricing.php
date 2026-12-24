@@ -6,6 +6,7 @@ namespace App\Modules\Orders\Services;
 
 use App\Modules\Catalog\DTO\CustomPrice;
 use App\Modules\Catalog\Models\Plan;
+use App\Modules\Catalog\Services\ExactPrices;
 use App\Modules\Discounts\DTO\AutomaticDiscounts;
 use App\Modules\Discounts\DTO\CodeTarget;
 use App\Modules\Discounts\Exceptions\DiscountCodeRefusedException;
@@ -34,6 +35,11 @@ use App\Support\Money;
  * Whole Toman, never below zero. Wallet top-ups and agents' traffic are never discounted. One who goes without the
  * customers' perks (Perks) pays no first-purchase price and types no code; of step 2 only their own percent is theirs —
  * so where no agent price applies (a plan without one, an extra, a built service), the regular price.
+ *
+ * A price written in another currency than Toman (a plan's own currency or its fixed prices, an extras list's, the
+ * builder's) comes in Toman at the shop's rate; the quote keeps it as written beside (Quote::$exact, ExactPrices), which
+ * the instance methods here fill — the static ones a screen browses with leave it out —, so an order keeps what it comes
+ * to after the discounts (Quote::priced()) and a payment in that currency asks it exactly.
  */
 final class Pricing
 {
@@ -41,6 +47,7 @@ final class Pricing
         private readonly Discounts $discounts,
         private readonly DiscountCodes $codes,
         private readonly Perks $perks,
+        private readonly ExactPrices $exact,
     ) {}
 
     /**
@@ -80,7 +87,8 @@ final class Pricing
         $automatic = $this->automatic($user);
         $quotes = [];
         foreach ($plans as $plan) {
-            $quotes[$plan->id] = self::offer($buyer, $automatic, $plan);
+            $quote = self::offer($buyer, $automatic, $plan);
+            $quotes[$plan->id] = $quote->withExact($this->exact->plan($plan, $quote->pricing));
         }
 
         return $quotes;
@@ -117,7 +125,8 @@ final class Pricing
         $quotes = [];
         foreach ($plans as $plan) {
             $price = $buyer->renewal($plan);
-            $quotes[$plan->id] = self::quoted($automatic, $price->amount, $price->pricing, OrderType::Renewal, $plan->id, $plan->category_id);
+            $quotes[$plan->id] = self::quoted($automatic, $price->amount, $price->pricing, OrderType::Renewal, $plan->id, $plan->category_id)
+                ->withExact($this->exact->plan($plan, $price->pricing));
         }
 
         return $quotes;
@@ -141,13 +150,31 @@ final class Pricing
 
     /**
      * Extra traffic, time or devices for the customer's service at `$base` (CustomerExtras::quote()), with the code
-     * they typed.
+     * they typed — and, told the `$quantity` it is the price of, its price as written in other currencies
+     * (extraExact()); OrderService::openExtra() adds that to the order of it whatever it was given.
      *
      * @throws DiscountCodeRefusedException the code does not hold for it
      */
-    public function extra(User $user, Subscription $subscription, ExtraKind $kind, string $base, ?string $code = null): Quote
+    public function extra(User $user, Subscription $subscription, ExtraKind $kind, string $base, ?string $code = null, ?int $quantity = null): Quote
     {
-        return $this->coded(self::extraOffer($this->automatic($user), $subscription, $kind, $base), $user, $code, new CodeTarget($kind->orderType(), $subscription->plan_id, $subscription->plan?->category_id, $subscription->server_id));
+        $offer = self::extraOffer($this->automatic($user), $subscription, $kind, $base);
+        if ($quantity !== null) {
+            $offer = $offer->withExact($this->extraExact($subscription, $kind, $quantity));
+        }
+
+        return $this->coded($offer, $user, $code, new CodeTarget($kind->orderType(), $subscription->plan_id, $subscription->plan?->category_id, $subscription->server_id));
+    }
+
+    /**
+     * `$quantity` of an extra for the service as its price is written in other currencies (ExactPrices::extra(): its
+     * plan's own list in the plan's currency, else the shop's list in its own), by code. Devices have none — their Toman
+     * is prorated to what is left of the service's period, which a written price is not —: a payment converts it.
+     *
+     * @return array<string, string>
+     */
+    public function extraExact(Subscription $subscription, ExtraKind $kind, int $quantity): array
+    {
+        return $this->exact->extra($kind, $quantity, $subscription->plan);
     }
 
     /**
@@ -180,7 +207,8 @@ final class Pricing
      */
     private function built(?User $user, CustomPrice $price, OrderType $type, ?int $serverId, ?string $code): Quote
     {
-        $quote = self::quoted($this->automatic($user), $price->total(), OrderPricing::Regular, $type, null, null);
+        $quote = self::quoted($this->automatic($user), $price->total(), OrderPricing::Regular, $type, null, null)
+            ->withExact($this->exact->build($price->gb, $price->days));
 
         return $this->coded($quote, $user, $code, new CodeTarget($type, null, null, $serverId));
     }

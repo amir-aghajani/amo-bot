@@ -137,7 +137,7 @@ function question(change: AccountChange, mainShop: boolean): { title: string; de
 /** The bot admin's mark beside the name, which says what the role allows — in this shop — when pressed. */
 export function AdminMark() {
   return (
-    <InfoBadge variant="info" info={botAdminWords(useMainShop())} className="h-[18px] gap-0.5 px-1">
+    <InfoBadge variant="info" info={botAdminWords(useMainShop())} className="h-4.5 gap-0.5 px-1">
       <ShieldCheck aria-hidden />
       مدیر
     </InfoBadge>

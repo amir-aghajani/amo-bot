@@ -21,7 +21,7 @@ final class Origin
     private const KEY = '_from';
 
     /** A screen's id an origin may be. */
-    private const SCREEN = '/^[A-Za-z][A-Za-z0-9_-]*$/';
+    private const SCREEN = '/^[A-Za-z][A-Za-z0-9_-]*$/D';
 
     /**
      * Take what show() was opened with: an origin kept, or — opened without one — the one kept forgotten.

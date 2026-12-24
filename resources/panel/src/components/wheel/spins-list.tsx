@@ -12,11 +12,8 @@ import { api } from '@/lib/api'
 import type { WheelSpinRow, WheelSpinsResponse } from '@/lib/api-types'
 import { idLabel } from '@/lib/direction'
 import { queryKeys } from '@/lib/query-keys'
-import { WHEEL_PRIZE_KIND, type Status } from '@/lib/statuses'
+import { PRIZE_STATE, WHEEL_PRIZE_KIND } from '@/lib/statuses'
 import { usePagedList } from '@/lib/use-paged-list'
-
-const GIVEN: Status = { label: 'داده شد', tone: 'success' }
-const NOT_GIVEN: Status = { label: 'داده نشد', tone: 'danger' }
 
 /**
  * The spins made, newest first, searched by customer or narrowed to one (`?user=`): the slice each landed on and
@@ -43,7 +40,7 @@ export function SpinsList() {
         noun="چرخش‌ها"
         unit="چرخش"
         skeletonRows={6}
-        empty={<EmptyState framed icon={FerrisWheel} title="هنوز کسی گردونه را نچرخانده است" description="هر بار که مشتری‌ای در ربات گردونه را بچرخاند، جایزه‌اش این‌جا می‌آید." />}
+        empty={<EmptyState framed icon={FerrisWheel} title="هنوز کسی گردونه را نچرخانده است" description="هر بار که مشتری‌ای در ربات گردونه را بچرخاند، جایزه‌اش اینجا می‌آید." />}
         noMatch={<EmptyState framed icon={Search} title="چرخشی پیدا نشد" description="با این جستجو یا فیلتر چرخشی نیست." />}
       >
         <Table>
@@ -85,11 +82,12 @@ export function SpinsList() {
   )
 }
 
-/** Whether a spin's prize was given, and where it went or why not. */
+/** Whether a spin's prize was given — or that nobody can say yet —, and where it went or why not. */
 function Outcome({ spin }: { spin: WheelSpinRow }) {
   return (
     <div className="grid justify-items-start gap-1">
-      <StatusBadge status={spin.given ? GIVEN : NOT_GIVEN} /> {spin.outcome && <span className="max-w-xs text-footnote text-muted-foreground">{spin.outcome}</span>}
+      <StatusBadge status={PRIZE_STATE[spin.state]} />
+      {spin.outcome && <span className="max-w-xs text-footnote text-muted-foreground">{spin.outcome}</span>}
       {spin.order ? (
         <TextLink to={searchLink('/orders', spin.order.id)} className="text-footnote">
           سفارش {idLabel(spin.order.id)}

@@ -22,6 +22,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\CustomerExtras;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
 use App\Modules\Subscriptions\Services\SubscriptionActions;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
@@ -322,9 +323,8 @@ final class BotRenewalTest extends BotTestCase
         );
 
         // Six to renew: two pages, and the checkout's way back to the page it came from.
-        $more = [];
         foreach (range(6, 8) as $n) {
-            $more[] = $this->subscription($this->ali, $this->plan, $this->server, "ali_{$n}");
+            $this->subscription($this->ali, $this->plan, $this->server, "ali_{$n}");
         }
         $this->send($this->tap(MainMenu::RENEW));
         self::assertContains(MenuHandler::renewalsCallback(2), $this->callbacks(0));
@@ -336,7 +336,66 @@ final class BotRenewalTest extends BotTestCase
 
         $this->send($this->tap(RenewalHandler::checkoutCallback($this->subscription->id, 2)));
         self::assertSame(MenuHandler::renewalsCallback(2), $this->callbacks(0)[1]);
-        self::assertCount(3, $more);
+    }
+
+    /** The end is one moment, whatever the shop's zone writes of it: here half past midnight, the next day in Tehran. */
+    public function testUpToItsLastMinuteARenewalGoesOnFromTheEndAndFromThenOnItStartsAfresh(): void
+    {
+        $end = Carbon::parse('2026-10-19 21:00:00');
+        foreach (['ali_2' => $end->copy()->subMinute(), 'ali_3' => $end->copy()->addMinute()] as $name => $now) {
+            Carbon::setTestNow('2026-09-19 12:00:00');
+            $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, $name, ['expires_at' => $end, 'download_bytes' => Traffic::bytesOfGb(18)]));
+            Carbon::setTestNow($now);
+            $this->send($this->tap(RenewalHandler::checkoutCallback($service->id)));
+            $this->send($this->tap($this->callbacks(0)[0]));
+            self::assertSame(OrderStatus::Fulfilled, Order::query()->where('subscription_id', $service->id)->sole()->status, $name);
+
+            $service->refresh();
+            self::assertSame(
+                $name === 'ali_2' ? ['2026-11-18 21:00:00', Traffic::bytesOfGb(60), Traffic::bytesOfGb(18)] : [null, Traffic::bytesOfGb(30), 0],
+                [$service->expires_at?->format('Y-m-d H:i:s'), $service->traffic_limit_bytes, $service->usedBytes()],
+                $name === 'ali_2' ? 'thirty days after its end, to the minute' : 'its thirty days waiting for the next connection, its traffic from zero',
+            );
+        }
+        self::assertSame('260000.00', $this->ali->balance(), 'each renewed once');
+    }
+
+    public function testAPriceChangedSinceTheCheckoutIsSeenBeforeTheWalletPaysIt(): void
+    {
+        $this->send($this->tap($this->renewButton()));
+        $this->plan->forceFill(['price' => '150000.00'])->save();
+
+        $this->send($this->tap($this->pay($this->wallet)));
+        self::assertStringContainsString('<b>' . Money::format('150000') . '</b>', $this->said()[0], 'the checkout again, at its price now');
+        self::assertSame([0, '500000.00', []], [Order::query()->count(), $this->ali->balance(), FakeProvider::$updated], 'nothing taken unseen');
+
+        $this->send($this->tap($this->pay($this->wallet)));
+        self::assertSame(['150000.00', '350000.00'], [Order::query()->sole()->amount, $this->ali->balance()]);
+    }
+
+    public function testTwoTapsServedInTheSameMomentRenewOnce(): void
+    {
+        $this->send($this->tap($this->renewButton()));
+
+        $this->whileAnotherUpdateArrives(
+            'telegram_sessions',
+            fn() => $this->bot()->dispatch($this->tap($this->pay($this->wallet))),
+            fn() => $this->send($this->tap($this->pay($this->wallet))),
+        );
+
+        self::assertSame([1, '380000.00', ['ali_1']], [Order::query()->count(), $this->ali->balance(), FakeProvider::updatedNames()]);
+        self::assertSame(self::RENEWED_DEADLINE, $this->subscription->refresh()->expires_at?->format('Y-m-d H:i:s'));
+    }
+
+    public function testARenewalThePanelTookWithoutAnAnswerIsDeliveredOnce(): void
+    {
+        FakeProvider::$unanswered = [$this->server->id => ['updateClient']];
+        $this->send($this->tap($this->renewButton()));
+
+        $this->send($this->tap($this->pay($this->wallet)));
+
+        self::assertSame([OrderStatus::Fulfilled, '380000.00', ['ali_1']], [Order::query()->sole()->status, $this->ali->balance(), FakeProvider::updatedNames()], 'found on the panel, not sent again');
+        self::assertSame(self::RENEWED_DEADLINE, $this->subscription->refresh()->expires_at?->format('Y-m-d H:i:s'));
     }
 
     public function testAServiceWithoutAPlanRenewsOnAPlanOfItsServerPickedWhichBecomesItsOwn(): void
@@ -365,7 +424,7 @@ final class BotRenewalTest extends BotTestCase
 
         $this->send($this->tap(RenewalHandler::checkoutCallback($claimed->id, 0, $this->plan->id)));
         self::assertSame([$this->checkoutText($claimed, $this->renewedExpiry(), Messages::bytes(Traffic::bytesOfGb(42)), $this->periodNote())], $this->said(), 'the checkout on the plan picked');
-        $pay = CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id, $this->plan->id);
+        $pay = RenewalHandler::payCallback($claimed->id, 0, $this->wallet->id, $this->plan->id);
         self::assertSame([$pay, RenewalHandler::checkoutCallback($claimed->id)], $this->callbacks(0), 'paid on that plan, or back to the plans');
         self::assertSame(0, Order::query()->count());
 
@@ -377,7 +436,11 @@ final class BotRenewalTest extends BotTestCase
         self::assertSame('380000.00', $this->ali->balance());
 
         $this->send($this->tap(SubscriptionHandler::serviceCallback($claimed->id, 'renew')));
-        self::assertSame([CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id), SubscriptionHandler::serviceCallback($claimed->id)], $this->callbacks(0), 'the next renewal goes straight to its checkout');
+        self::assertSame([
+            RenewalHandler::payCallback($claimed->id, 0, $this->wallet->id, seen: $this->service(CustomerRenewal::class)->fingerprint($claimed)),
+            RenewalHandler::pickerCallback($claimed, 0),
+            SubscriptionHandler::serviceCallback($claimed->id),
+        ], $this->callbacks(0), 'the next renewal goes straight to its checkout — replacing the one just bought, whose period has not begun; the quarter, sold on the same inbounds, may be picked instead');
     }
 
     public function testAServiceWithoutAPlanPicksACategoryFirstWhenItsPlansAreInSeveral(): void
@@ -429,7 +492,7 @@ final class BotRenewalTest extends BotTestCase
         self::assertSame(RenewalHandler::categoryCallback($claimed->id, 0, 0), $this->callbacks(0)[1], 'back from a plan whose category is switched off lands on «سایر پلن‌ها»');
 
         $this->send($this->tap(RenewalHandler::checkoutCallback($claimed->id, 0, $quarter->id)));
-        $pay = CallbackData::build($categories, $this->wallet->id, $quarter->id);
+        $pay = RenewalHandler::payCallback($claimed->id, 0, $this->wallet->id, $quarter->id);
         self::assertSame([$pay, RenewalHandler::categoryCallback($claimed->id, 0, $quarterly->id)], $this->callbacks(0), "back from the checkout lands on the plan's category");
 
         $this->send($this->tap($pay));
@@ -463,16 +526,21 @@ final class BotRenewalTest extends BotTestCase
     {
         $claimed = $this->claimedService('manual_7');
         $quarter = $this->quarterPlan();
-        foreach (['that very plan' => $this->plan->id, 'another plan' => $quarter->id] as $case => $named) {
-            // Renewed meanwhile elsewhere (the website): the plan it has now is the month's.
-            $claimed->forceFill(['plan_id' => $this->plan->id])->save();
+        // Another plan named is a renewal onto it while plans may change on renewal: not while they may not.
+        $this->botSettings('renewal', ['renewal_plan_change' => false]);
+        // Renewed meanwhile elsewhere (the website): the plan it has now is the month's.
+        $claimed->forceFill(['plan_id' => $this->plan->id])->save();
 
-            $this->send($this->tap(CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id, $named)));
+        // That very plan, its own now: as its own plan's button, the wallet pays only the checkout on screen — none here
+        // (as a second tap of a checkout just paid finds none).
+        $this->send($this->tap(CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id, $this->plan->id)));
+        self::assertSame([self::text(BotText::OrderNotPending)], $this->said(), 'that very plan: not payable from here');
+        self::assertSame([RenewalHandler::checkoutCallback($claimed->id)], $this->callbacks(0), 'with the way to its checkout as it is now');
+        self::assertSame([0, '500000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing paid unseen');
 
-            self::assertSame([$this->checkoutText($claimed, $this->renewedExpiry(), Messages::bytes(Traffic::bytesOfGb(42)), $this->periodNote())], $this->said(), "{$case}: its checkout as it is now");
-            self::assertSame(0, Order::query()->count(), "{$case}: nothing paid unseen");
-            self::assertSame('500000.00', $this->ali->balance(), $case);
-        }
+        $this->send($this->tap(CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id, $quarter->id)));
+        self::assertSame([$this->checkoutText($claimed, $this->renewedExpiry(), Messages::bytes(Traffic::bytesOfGb(42)), $this->periodNote())], $this->said(), 'another plan: its checkout as it is now');
+        self::assertSame([0, '500000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing paid unseen');
     }
 
     public function testADiscountCodeRedrawsTheCheckoutOnThePlanPicked(): void
@@ -490,7 +558,7 @@ final class BotRenewalTest extends BotTestCase
         [$text] = $this->said();
         self::assertStringContainsString('سه‌ماهه', $text, 'still the plan picked');
         self::assertStringContainsString(self::text(BotText::CheckoutDiscount, ['discount' => 'کد KEEP', 'amount' => Money::format('30000')]), $text);
-        $pay = CallbackData::build(RenewalHandler::checkoutCallback($claimed->id), $this->wallet->id, $quarter->id);
+        $pay = RenewalHandler::payCallback($claimed->id, 0, $this->wallet->id, $quarter->id);
         self::assertSame([$pay, DiscountCodeHandler::removeCallback($checkout), RenewalHandler::checkoutCallback($claimed->id)], $this->callbacks(0));
 
         $this->send($this->tap($pay));
@@ -599,9 +667,9 @@ final class BotRenewalTest extends BotTestCase
 
         $this->traffic($bot, 100);
         $this->sendTo($bot, $this->tap(SubscriptionHandler::serviceCallback($service->id, 'renew')));
-        self::assertContains(CallbackData::build(RenewalHandler::checkoutCallback($service->id), $wallet->id), $this->callbacks(0));
+        self::assertContains(RenewalHandler::payCallback($service->id, 0, $wallet->id), $this->callbacks(0));
 
-        $this->sendTo($bot, $this->tap(CallbackData::build(RenewalHandler::checkoutCallback($service->id), $wallet->id)));
+        $this->sendTo($bot, $this->tap(RenewalHandler::payCallback($service->id, 0, $wallet->id)));
         $order = CurrentBot::run($bot, static fn(): Order => Order::query()->sole());
         self::assertSame(OrderStatus::Fulfilled, $order->status);
         self::assertSame(Traffic::bytesOfGb(70), $bot->trafficBalance(), "the plan's 30 GB out of the 100");
@@ -617,7 +685,7 @@ final class BotRenewalTest extends BotTestCase
         self::assertSame([
             self::text(BotText::RenewMethodButton, ['method' => 'ریست زمان + انتقال حجم']),
             self::text(BotText::RenewMethodButton, ['method' => 'ریست حجم + افزایش روز']),
-            self::text(BotText::RenewMethodChosen, ['method' => 'تمدید پلن فعلی']),
+            self::text(BotText::RenewMethodChosen, ['method' => 'افزایش روز و حجم']),
         ], array_column($this->inlineKeyboard(0)[1], 'text'), 'a row of the methods under the ways to pay, the first on the right, the one shown marked');
         self::assertSame([$this->pay($this->wallet), $this->checkoutBy(RenewalMethod::ResetTime), $this->checkoutBy(RenewalMethod::ResetTraffic), $this->checkout(), SubscriptionHandler::serviceCallback($this->subscription->id)], $this->callbacks(0));
 
@@ -770,10 +838,10 @@ final class BotRenewalTest extends BotTestCase
         return RenewalHandler::checkoutCallback($this->subscription->id, 0, 0, $method);
     }
 
-    /** That checkout's button that pays with the way to pay: the method its fifth argument, by its place among the cases. */
+    /** That checkout's button that pays with the way to pay, by the method — nothing ahead for it to replace. */
     private function payBy(PaymentMethod $way, RenewalMethod $method): string
     {
-        return CallbackData::build(RenewalHandler::PREFIX, $this->subscription->id, 0, $way->id, 0, (int) array_search($method, RenewalMethod::cases(), true) + 1);
+        return RenewalHandler::payCallback($this->subscription->id, 0, $way->id, 0, $method);
     }
 
     /** The service screen's «تمدید سرویس». */
@@ -788,10 +856,10 @@ final class BotRenewalTest extends BotTestCase
         return RenewalHandler::checkoutCallback($this->subscription->id);
     }
 
-    /** That checkout's button that pays with the method. */
+    /** That checkout's button that pays with the method — nothing ahead for it to replace. */
     private function pay(PaymentMethod $method): string
     {
-        return CallbackData::build($this->checkout(), $method->id);
+        return RenewalHandler::payCallback($this->subscription->id, 0, $method->id);
     }
 
     /** ali_1's checkout: 30 days on top of its deadline, 30 GB on top of its quota, its 12 GB left going on its deadline. */

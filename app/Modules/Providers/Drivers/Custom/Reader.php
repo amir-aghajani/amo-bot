@@ -30,7 +30,7 @@ use App\Modules\Providers\Support\Raw;
 final class Reader
 {
     /** How recently a panel must have seen a user to count it online. */
-    public const ONLINE_SECONDS = 120;
+    private const ONLINE_SECONDS = 120;
 
     private const UNITS = ['bytes' => 1, 'kb' => 1024, 'mb' => 1024 ** 2, 'gb' => 1024 ** 3];
 
@@ -179,6 +179,29 @@ final class Reader
     }
 
     /**
+     * The items of `$list` named `$name` (at `$path`): as it is written, or with none so, in any case.
+     *
+     * @param array<mixed> $list
+     * @return list<array<mixed>>
+     */
+    public static function named(array $list, string $path, string $name): array
+    {
+        $exact = $loose = [];
+        foreach ($list as $item) {
+            $value = is_array($item) ? Paths::get($item, $path)[1] : null;
+            if (!is_array($item) || !is_scalar($value) || strcasecmp((string) $value, $name) !== 0) {
+                continue;
+            }
+            $loose[] = $item;
+            if ((string) $value === $name) {
+                $exact[] = $item;
+            }
+        }
+
+        return $exact !== [] ? $exact : $loose;
+    }
+
+    /**
      * A count a panel wrote (a list's total): a whole number, 0 for one below it; one too large for an integer is
      * PHP_INT_MAX — more than any list gives —, never one that overflows. Null for no number.
      */
@@ -322,7 +345,8 @@ final class Reader
     }
 
     /**
-     * The link a customer gets: absolute — a relative one after the recipe's prefix, else the panel's origin —, then
+     * The link a customer gets: absolute — a relative one after the recipe's prefix, else the panel's origin (one that
+     * starts with `//` too: a panel's empty address joined to a path, never another host to send the customer to) —, then
      * after the server's own links' address when it has one (PanelConnection::subscriptionLink()).
      */
     private static function link(string $link, ?string $prefix, PanelConnection $connection): ?string
@@ -331,9 +355,7 @@ final class Reader
             return null;
         }
         if (preg_match('#^https?://#i', $link) !== 1) {
-            $base = parse_url($connection->baseUrl);
-            $origin = ($base['scheme'] ?? 'https') . '://' . ($base['host'] ?? '') . (isset($base['port']) ? ':' . $base['port'] : '');
-            $link = ($prefix ?? $origin) . '/' . ltrim($link, '/');
+            $link = ($prefix ?? $connection->origin()) . '/' . ltrim($link, '/');
         }
 
         return $connection->subscriptionLink($link);

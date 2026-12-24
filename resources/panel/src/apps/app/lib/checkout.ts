@@ -1,4 +1,5 @@
 import type { NavigateFunction } from 'react-router'
+import { withGifts } from '@/apps/app/lib/gifts'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import type { StoreCheckout } from '@/lib/api-types'
 
@@ -24,15 +25,18 @@ function rememberCheckout(checkout: StoreCheckout): void {
 export function rememberedCheckout(orderId: number): StoreCheckout | null {
   try {
     const kept = sessionStorage.getItem(PREFIX + orderId)
-    return kept === null ? null : (JSON.parse(kept) as StoreCheckout)
+    if (kept === null) return null
+    const checkout = JSON.parse(kept) as StoreCheckout
+    return { ...checkout, order: withGifts(checkout.order) }
   } catch {
     return null
   }
 }
 
 /**
- * After an ordering request: keep its checkout, refresh what it changes (the wallet, the orders, the services), and open
- * its payment screen in place of the ordering screen.
+ * After an ordering request: keep its checkout, refresh what it changes (the wallet, the orders, the services, the
+ * customer's own codes, the plans' prices and gifts for them), and open its payment screen in place of the ordering
+ * screen.
  */
 export function goPay(navigate: NavigateFunction, checkout: StoreCheckout): void {
   rememberCheckout(checkout)
@@ -40,5 +44,11 @@ export function goPay(navigate: NavigateFunction, checkout: StoreCheckout): void
   void queryClient.invalidateQueries({ queryKey: keys.wallet })
   void queryClient.invalidateQueries({ queryKey: keys.orders })
   void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
+  void queryClient.invalidateQueries({ queryKey: keys.ownCodes })
+  void queryClient.invalidateQueries({ queryKey: keys.plans })
+  // A code checked or a package quoted before this order may not hold after it: asked again by the next checkout alone —
+  // now, a code this order used up would cost the customer a try.
+  void queryClient.invalidateQueries({ queryKey: keys.discountChecks, refetchType: 'none' })
+  void queryClient.invalidateQueries({ queryKey: keys.customServices, refetchType: 'none' })
   navigate(`/pay/${checkout.order.id}`, { replace: true })
 }

@@ -9,15 +9,18 @@ use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
+use GuzzleHttp\Psr7\FnStream;
 use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\StreamInterface;
 
 /**
  * GitHub for the updater's tests, as the app's outgoing client reaches it (a Guzzle handler: the transport of the
  * container's client, or one of its own): the repository's latest release from its API — publish() it, or none —, and a
  * release's files at github.com, each answered as GitHub does, with a redirect to its storage, where the bytes are.
  * down() takes all of it out of reach, answer() puts another answer in the API's place (a rate limit), storeOn() sends
- * the files to another host. Every request is kept (requests(), calls()).
+ * the files to another host, breakOff() cuts one short on its way. Every request is kept (calls(), request(), options()).
  */
 final class FakeGitHub
 {
@@ -42,6 +45,11 @@ final class FakeGitHub
     private ?Response $answer = null;
 
     private string $storage = self::STORAGE;
+
+    private string $scheme = 'https';
+
+    /** @var array<string, int> The file whose download breaks off, and after how many bytes (breakOff()) */
+    private array $broken = [];
 
     /**
      * Release `$version` published with `$files` attached (name => bytes), as the API describes it — `$overrides` merged in
@@ -83,10 +91,17 @@ final class FakeGitHub
         $this->answer = $response;
     }
 
-    /** Its redirect sends a release's files to `$host` instead of its storage. */
-    public function storeOn(string $host): void
+    /** Its redirect sends a release's files to `$host` (a port or a login with it) instead of its storage, over `$scheme`. */
+    public function storeOn(string $host, string $scheme = 'https'): void
     {
         $this->storage = $host;
+        $this->scheme = $scheme;
+    }
+
+    /** The connection breaks off after `$bytes` of the file `$name`, its headers saying the whole; null: it goes whole again. */
+    public function breakOff(string $name, ?int $bytes): void
+    {
+        $this->broken = $bytes === null ? [] : [$name => $bytes];
     }
 
     /** @param array<string, mixed> $options */
@@ -126,14 +141,27 @@ final class FakeGitHub
         }
         foreach ($this->files as $name => $bytes) {
             if ($url === $this->download($name)) {
-                return new Response(302, ['Location' => "https://{$this->storage}/github-production-release-asset/{$name}?sig=x"]);
+                return new Response(302, ['Location' => "{$this->scheme}://{$this->storage}/github-production-release-asset/{$name}?sig=x"]);
             }
-            if ($url === "https://{$this->storage}/github-production-release-asset/{$name}?sig=x") {
-                return new Response(200, ['Content-Type' => 'application/octet-stream', 'Content-Length' => (string) strlen($bytes)], $bytes);
+            if ($url === "{$this->scheme}://{$this->storage}/github-production-release-asset/{$name}?sig=x") {
+                $body = isset($this->broken[$name]) ? self::broken(substr($bytes, 0, $this->broken[$name])) : $bytes;
+
+                return new Response(200, ['Content-Type' => 'application/octet-stream', 'Content-Length' => (string) strlen($bytes)], $body);
             }
         }
 
         return new Response(404, [], 'Not Found');
+    }
+
+    /** A body that gives `$bytes`, then fails as one does whose connection is reset. */
+    private static function broken(string $bytes): StreamInterface
+    {
+        $stream = Utils::streamFor($bytes);
+
+        return FnStream::decorate($stream, [
+            'eof' => static fn(): bool => false,
+            'read' => static fn(int $length): string => $stream->eof() || $stream->tell() === strlen($bytes) ? throw new \RuntimeException('Connection reset by peer') : $stream->read($length),
+        ]);
     }
 
     private function download(string $name): string

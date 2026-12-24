@@ -21,6 +21,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelDescription;
 
 /**
  * Every request the Remnawave connector sends — each ProviderInterface method's — is an operation of Remnawave's own
@@ -43,9 +44,6 @@ final class RemnawaveContractTest extends TestCase
     private const NL = 'b2c3d4e5-6f7a-4b8c-9dae-1f2a3b4c5d6e';
     private const SHORT = 'Xk3pQ9vLm2Rt7Wz5';
     private const VLESS = '3c5e7f9a-1b2d-4e6f-8a0b-2c4d6e8f0a1b';
-
-    /** @var array<string, mixed>|null */
-    private static ?array $spec = null;
 
     private FakePanel $panel;
 
@@ -128,26 +126,22 @@ final class RemnawaveContractTest extends TestCase
         foreach (self::calls() as [$call, $answers]) {
             $call($this->provider($answers));
             foreach ($this->panel->history as $entry) {
-                [$template] = self::operation($entry['method'], substr($entry['path'], strlen(self::BASE_PATH)));
+                [$template] = PanelDescription::of('remnawave')->operation($entry['method'], substr($entry['path'], strlen(self::BASE_PATH)));
                 $called[] = "{$entry['method']} {$template}";
             }
         }
 
-        $kept = [];
-        foreach (self::spec()['paths'] as $template => $operations) {
-            foreach (array_keys($operations) as $method) {
-                $kept[] = strtoupper($method) . " {$template}";
-            }
-        }
-        self::assertEqualsCanonicalizing($kept, array_values(array_unique($called)));
+        self::assertEqualsCanonicalizing(PanelDescription::of('remnawave')->operations(), array_values(array_unique($called)));
     }
 
     /** The fixture is the release's description, trimmed, and says so. */
     public function testTheDescriptionIsRemnawavesOwnTrimmed(): void
     {
-        self::assertStringContainsString('3.4.11', (string) (self::spec()['x-trimmed-from'] ?? ''));
-        self::assertSame(['Remnawave API v3.4.11', '3.4.11'], [self::spec()['info']['title'], self::spec()['info']['version']]);
-        self::assertSame(['scheme' => 'bearer', 'bearerFormat' => 'JWT', 'type' => 'http', 'name' => 'Authorization'], self::spec()['components']['securitySchemes']['Authorization']);
+        $spec = PanelDescription::of('remnawave')->spec;
+
+        self::assertStringContainsString('3.4.11', (string) ($spec['x-trimmed-from'] ?? ''));
+        self::assertSame(['Remnawave API v3.4.11', '3.4.11'], [$spec['info']['title'], $spec['info']['version']]);
+        self::assertSame(['scheme' => 'bearer', 'bearerFormat' => 'JWT', 'type' => 'http', 'name' => 'Authorization'], $spec['components']['securitySchemes']['Authorization']);
     }
 
     /**
@@ -161,26 +155,12 @@ final class RemnawaveContractTest extends TestCase
         self::assertStringStartsWith(self::BASE_PATH . '/', $request->getUri()->getPath(), 'every request goes under the panel\'s address');
         $path = substr($request->getUri()->getPath(), strlen(self::BASE_PATH));
 
-        [$template, $operation] = self::operation($method, $path);
+        $api = PanelDescription::of('remnawave');
+        [$template, $operation] = $api->operation($method, $path);
         self::assertNotNull($operation, "{$method} {$path} is not in the panel's description");
         $key = "{$method} {$template}";
-        /** @var list<array<string, mixed>> $parameters */
-        $parameters = $operation['parameters'] ?? [];
-
-        // A path's parameters as described: 3.x takes a user's numeric id (a uuid there is 2.x's, which 3.x refuses).
-        preg_match(self::pattern($template), $path, $values);
-        foreach (array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'path') as $parameter) {
-            $value = rawurldecode((string) ($values[$parameter['name']] ?? ''));
-            self::assertNull(self::misfit(self::typed($value, $parameter['schema']), $parameter['schema'], $parameter['name']), "{$key}: its path's {$parameter['name']} «{$value}»");
-        }
-
-        parse_str($request->getUri()->getQuery(), $query);
-        $described = array_column(array_filter($parameters, static fn(array $parameter): bool => $parameter['in'] === 'query'), null, 'name');
-        self::assertSame([], array_values(array_diff(array_keys($query), array_keys($described))), "{$key} is sent query parameters the panel does not describe");
-        foreach ($query as $name => $value) {
-            $schema = $described[$name]['schema'];
-            self::assertNull(self::misfit(self::typed((string) $value, $schema), $schema, (string) $name), "{$key}: ?{$name}={$value}");
-        }
+        // Among a path's parameters, 3.x takes a user's numeric id (a uuid there is 2.x's, which 3.x refuses).
+        self::assertNull($misfit = $api->misaddressed($template, $operation, $path, $request->getUri()->getQuery()), "{$key}: {$misfit}");
 
         // The token on every operation the description secures; Remnawave describes none open among these.
         self::assertSame([['Authorization' => []]], $operation['security'] ?? null, "{$key} is secured");
@@ -199,8 +179,8 @@ final class RemnawaveContractTest extends TestCase
         self::assertStringStartsWith('application/json', $request->getHeaderLine('Content-Type'), "{$key} takes JSON");
         $sent = json_decode($body, true);
         self::assertIsArray($sent, "{$key} is sent an object");
-        self::assertNull(self::misfit($sent, $operation['requestBody']['content']['application/json']['schema'], 'body'), "{$key}: " . self::misfit($sent, $operation['requestBody']['content']['application/json']['schema'], 'body'));
-        self::assertNull(self::refused($key, $sent), "{$key}: " . self::refused($key, $sent));
+        self::assertNull($misfit = $api->misfit($sent, $operation['requestBody']['content']['application/json']['schema'], 'body', request: true), "{$key}: {$misfit}");
+        self::assertNull($refusal = self::refused($key, $sent), "{$key}: {$refusal}");
 
         return $key;
     }
@@ -210,7 +190,8 @@ final class RemnawaveContractTest extends TestCase
     {
         [$method, $template] = explode(' ', $key, 2);
         $status = (string) $answer->getStatusCode();
-        $described = self::spec()['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
+        $api = PanelDescription::of('remnawave');
+        $described = $api->spec['paths'][$template][strtolower($method)]['responses'][$status] ?? null;
         self::assertNotNull($described, "{$key} answers no {$status}");
 
         $schema = $described['content']['application/json']['schema'] ?? null;
@@ -220,7 +201,7 @@ final class RemnawaveContractTest extends TestCase
             return;
         }
         $body = json_decode((string) $answer->getBody(), true);
-        self::assertNull(self::misfit($body, $schema, 'answer'), "{$key} {$status}: " . self::misfit($body, $schema, 'answer'));
+        self::assertNull($misfit = $api->misfit($body, $schema, 'answer'), "{$key} {$status}: {$misfit}");
     }
 
     /**
@@ -238,133 +219,6 @@ final class RemnawaveContractTest extends TestCase
         }
 
         return null;
-    }
-
-    /**
-     * Why `$value` is not what `$schema` describes — the part of OpenAPI 3.0 this description uses: $ref, oneOf, type,
-     * nullable, enum, pattern, lengths, bounds, properties (none it does not describe), required, items —; null when it is.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function misfit(mixed $value, array $schema, string $at): ?string
-    {
-        if (isset($schema['$ref'])) {
-            return self::misfit($value, self::spec()['components']['schemas'][substr($schema['$ref'], strlen('#/components/schemas/'))], $at);
-        }
-        if (isset($schema['oneOf'])) {
-            $misfits = array_map(static fn(array $branch): ?string => self::misfit($value, $branch, $at), $schema['oneOf']);
-
-            return in_array(null, $misfits, true) ? null : implode(' / ', $misfits);
-        }
-        if ($value === null) {
-            return ($schema['nullable'] ?? false) === true || !isset($schema['type']) ? null : "{$at} is null";
-        }
-
-        $type = $schema['type'] ?? null;
-        $fits = match ($type) {
-            null => true,
-            'object' => is_array($value) && ($value === [] || !array_is_list($value)),
-            'array' => is_array($value) && array_is_list($value),
-            'string' => is_string($value),
-            'number' => is_int($value) || is_float($value),
-            'integer' => is_int($value),
-            'boolean' => is_bool($value),
-            default => false,
-        };
-        if (!$fits) {
-            return "{$at} is no {$type}: " . json_encode($value);
-        }
-        if (isset($schema['enum']) && !in_array($value, $schema['enum'], true)) {
-            return "{$at} " . json_encode($value) . ' is none of ' . json_encode($schema['enum'], JSON_UNESCAPED_SLASHES);
-        }
-        if (is_string($value)) {
-            if (isset($schema['pattern']) && preg_match('~' . str_replace('~', '\~', (string) $schema['pattern']) . '~u', $value) !== 1) {
-                return "{$at} " . json_encode($value) . " does not match {$schema['pattern']}";
-            }
-            if (mb_strlen($value) < ($schema['minLength'] ?? 0) || mb_strlen($value) > ($schema['maxLength'] ?? PHP_INT_MAX)) {
-                return "{$at} " . json_encode($value) . ' is not of the length described';
-            }
-        }
-        if (is_int($value) || is_float($value)) {
-            $minimum = $schema['minimum'] ?? null;
-            $exclusive = ($schema['exclusiveMinimum'] ?? false) === true;
-            if ($minimum !== null && ($exclusive ? $value <= $minimum : $value < $minimum)) {
-                return "{$at} {$value} is not " . ($exclusive ? 'above' : 'at least') . " its minimum {$minimum}";
-            }
-            if (isset($schema['maximum']) && $value > $schema['maximum']) {
-                return "{$at} {$value} is above its maximum {$schema['maximum']}";
-            }
-        }
-        if ($type === 'array') {
-            foreach ($value as $i => $item) {
-                $misfit = self::misfit($item, $schema['items'] ?? [], "{$at}[{$i}]");
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-        if ($type === 'object') {
-            foreach ($schema['required'] ?? [] as $field) {
-                if (!array_key_exists($field, $value)) {
-                    return "{$at}.{$field} is required";
-                }
-            }
-            $others = $schema['additionalProperties'] ?? null;
-            foreach ($value as $field => $item) {
-                $property = $schema['properties'][$field] ?? (is_array($others) ? $others : ($others === true ? [] : null));
-                if ($property === null) {
-                    return "{$at}.{$field} is not described";
-                }
-                $misfit = self::misfit($item, $property, "{$at}.{$field}");
-                if ($misfit !== null) {
-                    return $misfit;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * A path's or query's text as the value its schema types it: a number for a number, the text otherwise.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function typed(string $text, array $schema): mixed
-    {
-        if (!in_array($schema['type'] ?? null, ['number', 'integer'], true)) {
-            return $text;
-        }
-
-        return preg_match('/^-?\d+$/', $text) === 1 ? (int) $text : (is_numeric($text) ? (float) $text : $text);
-    }
-
-    /** The pattern a path template matches, its parameters named. */
-    private static function pattern(string $template): string
-    {
-        return '#^' . preg_replace('/\\\{([^}]+)\\\}/', '(?<$1>[^/]+)', preg_quote($template, '#')) . '$#';
-    }
-
-    /**
-     * The described operation `$method $path` is, with the template that matched.
-     *
-     * @return array{string, array<string, mixed>|null}
-     */
-    private static function operation(string $method, string $path): array
-    {
-        foreach (self::spec()['paths'] as $template => $operations) {
-            if (preg_match(self::pattern((string) $template), $path) === 1 && isset($operations[strtolower($method)])) {
-                return [(string) $template, $operations[strtolower($method)]];
-            }
-        }
-
-        return [$path, null];
-    }
-
-    /** @return array<string, mixed> */
-    private static function spec(): array
-    {
-        return self::$spec ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/remnawave-openapi.json'), true, 512, JSON_THROW_ON_ERROR);
     }
 
     /** @return list<string> The requests sent, "METHOD /path" under the panel's address. */

@@ -26,7 +26,7 @@ final class SuiDriver implements PanelDriver
     private const KEY = 's-ui';
 
     /** A token as S-UI makes it: 32 letters and digits (common.Random(32)), shown once. */
-    private const TOKEN_PATTERN = '/^[A-Za-z0-9]{32}$/';
+    private const TOKEN_PATTERN = '/^[A-Za-z0-9]{32}\z/';
 
     public function key(): string
     {
@@ -45,7 +45,7 @@ final class SuiDriver implements PanelDriver
                 PanelConnection::address(
                     hint: "با مسیر پایه وب پنل (پیش‌فرض \u{2068}/app\u{2069})؛ بدون \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر یکی از صفحه‌ها بعد از آن.",
                     placeholder: 'https://panel.example.com:2095/app',
-                    pages: '#/(apiv2|api|login|inbounds|clients|outbounds|endpoints|services|rules|tls|basics|dns|admins|settings)(/|$)#i',
+                    pages: '#/(apiv2|api|login|inbounds|clients|outbounds|endpoints|services|rules|tls|basics|dns|admins|settings)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پایه پنل را وارد کنید؛ \u{2068}/apiv2\u{2069}، \u{2068}/api\u{2069} یا مسیر صفحه را از بعد مسیر پایه وب حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -68,7 +68,7 @@ final class SuiDriver implements PanelDriver
                 'رمزها و UUID هر کاربر را فروشگاه برای همه پروتکل‌های پنل می‌سازد.',
                 'در S-UI لینک اشتراک هر کاربر نام اوست؛ فروشگاه به نام هر کاربر روی پنل یک بخش تصادفی اضافه می‌کند تا لینک قابل حدس نباشد. «تغییر لینک» آن بخش و رمزها را عوض می‌کند و اتصال‌های باز را می‌بندد.',
                 'S-UI محدودیت دستگاه (IP) ندارد؛ تعداد کاربر پلن روی این سرور اعمال نمی‌شود و کاربر اضافه فروخته نمی‌شود.',
-                'مدتی که از اولین اتصال شروع می‌شود در S-UI روزشمار است؛ مدت کمتر از یک روز کامل به روز کامل بعدی گرد می‌شود.',
+                'S-UI مدتی را که از اولین اتصال شروع می‌شود روزشمار حساب می‌کند؛ هر کسری از روز، یک روز کامل حساب می‌شود.',
             ],
             traits: [self::MARK => 'SU', self::VENDOR => 'alireza0', self::DOCS => 'https://github.com/alireza0/s-ui'] + $this->capabilities()->traits(),
         );
@@ -85,7 +85,7 @@ final class SuiDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 1, max: 64 - SuiName::TAIL_LENGTH - 1, characters: 'A-Za-z0-9._-'), wholeDayTerms: true, configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, names: new ClientNameRule(min: 1, max: 64 - SuiName::TAIL_LENGTH - 1, characters: 'A-Za-z0-9._-'), wholeDayTerms: true, configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

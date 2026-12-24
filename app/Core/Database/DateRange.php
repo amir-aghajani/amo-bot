@@ -28,7 +28,7 @@ final class DateRange
     /** The days from `$from` to `$to` (FORMAT); a bound that is not a date is no bound. */
     public static function of(string $from, string $to): self
     {
-        return new self(self::midnight($from)?->utc(), self::midnight($to)?->addDay()->utc());
+        return new self(self::isDate($from) ? LocalTime::dayStart($from) : null, self::isDate($to) ? LocalTime::dayStart($to, 1) : null);
     }
 
     /**
@@ -47,11 +47,10 @@ final class DateRange
         }
     }
 
-    /** The shop's midnight that starts the day `$date` names; null for anything but a real date (2026-02-31 is none). */
-    private static function midnight(string $date): ?Carbon
+    /** Whether `$date` is a real date in FORMAT (2026-02-31 is none). */
+    private static function isDate(string $date): bool
     {
-        $day = \DateTimeImmutable::createFromFormat('!' . self::FORMAT, $date, LocalTime::zone());
-
-        return $day !== false && $day->format(self::FORMAT) === $date ? Carbon::instance($day) : null;
+        // MySQL takes no year 0.
+        return preg_match('/^([1-9]\d{3})-(\d{2})-(\d{2})$/D', $date, $parts) === 1 && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
     }
 }

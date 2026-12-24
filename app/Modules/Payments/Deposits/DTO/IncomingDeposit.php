@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Deposits\DTO;
 
+use App\Support\LocalTime;
 use Illuminate\Support\Carbon;
 
 /** A bank deposit as its source sent it — a phone app's forwarded SMS, Rikhtam's word —, read by it (Contracts\DepositSource). */
@@ -30,4 +31,13 @@ final readonly class IncomingDeposit
          */
         public ?string $doubt = null,
     ) {}
+
+    /**
+     * The moment a source gave as Unix seconds, in UTC; null for one the database keeps no row of (before 1970, past
+     * LocalTime::last()) — a phone's broken clock, which must not refuse the deposit.
+     */
+    public static function moment(int $seconds): ?Carbon
+    {
+        return $seconds > 0 && $seconds <= LocalTime::last()->getTimestamp() ? Carbon::createFromTimestamp($seconds)->utc() : null;
+    }
 }

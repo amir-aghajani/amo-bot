@@ -12,18 +12,17 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
-use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelCredentials;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * The Rebecca transport: an admin's `rk_…` API key as the bearer of every call, and every way the panel — its Go
@@ -32,6 +31,8 @@ use Tests\Support\FakePanel;
  */
 final class RebeccaClientTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const BASE = 'https://rb.test:8000';
     private const KEY = 'rk_q8Xv2kL0bN7rT4yZ1aS6dF3gH9jK5mP2wE4tY6uI8o_';
 
@@ -319,7 +320,7 @@ final class RebeccaClientTest extends TestCase
         }
 
         // Nothing answering is the panel out of reach all the same.
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30000 milliseconds', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT . ' for ' . self::BASE . '/sub/' . self::TOKEN . '/info'));
         $failure = self::failure(fn() => $client->anonymous('/sub/' . self::TOKEN . '/info'));
         self::assertInstanceOf(ConnectionException::class, $failure);
         self::assertStringNotContainsString(self::TOKEN, $failure->getMessage(), 'a customer\'s token goes into no message');
@@ -327,7 +328,7 @@ final class RebeccaClientTest extends TestCase
 
     public function testNothingAnsweringIsAConnectionFailure(): void
     {
-        $this->panel->refuse(new ConnectException('cURL error 7: Failed to connect to rb.test port 8000: Connection refused', new Request('GET', 'x')));
+        $this->panel->refuse(PanelFailures::curl('cURL error 7: Failed to connect to rb.test port 8000: Connection refused'));
 
         $failure = self::failure(fn() => $this->client()->get('/api/admin'));
 
@@ -350,6 +351,19 @@ final class RebeccaClientTest extends TestCase
             self::assertSame(7.0, $options['timeout']);
             self::assertFalse($options['allow_redirects']);
             self::assertFalse($options['http_errors']);
+        }
+    }
+
+    /** The panel's own answer cut short on its way: never quoted (a user's credentials are in it), and a write may be done. */
+    public function testJsonCutShortIsNotQuotedAndAWriteMayBeDone(): void
+    {
+        foreach (['GET' => false, 'POST' => true] as $method => $done) {
+            $this->panel->raw(new Response(200, ['Content-Type' => 'application/json'], '{"username": "amir_1", "secret": "Tr0jan-Pa'));
+            $failure = self::failure(fn() => $method === 'GET' ? $this->client()->get('/api/user') : $this->client()->post('/api/user', ['username' => 'amir_1']));
+
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+            self::assertStringNotContainsString('Tr0jan', $failure->getMessage() . $failure->excerpt, $method);
+            self::assertSame($done, $failure->mayHaveBeenDone(), $method);
         }
     }
 
@@ -378,17 +392,5 @@ final class RebeccaClientTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], json_encode($body) . "\n");
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

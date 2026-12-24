@@ -34,8 +34,11 @@ use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
 use App\Support\Persian;
 use GuzzleHttp\Client;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
 use Tests\HttpTestCase;
@@ -92,7 +95,7 @@ final class VandarPaymentsTest extends HttpTestCase
         $invoices = $this->service(OnlineInvoices::class);
         self::assertSame($invoices->callbackUrl($payment) . '?go=1', $result->payLink()->url, 'the shop\'s own page, leading on to the bank\'s');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + 20 * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertEquals(now()->addMinutes(20), $result->payLink()->expiresAt);
         self::assertSame([
             'api_key' => FakeVandar::KEY,
             'amount' => 500000,
@@ -102,7 +105,7 @@ final class VandarPaymentsTest extends HttpTestCase
         ], $this->vandar->payments[$token]['body'], 'in Rial, the order\'s id at the gateway its factor number');
         self::assertSame([$token, $token, 500000, $invoices->orderId($payment), VandarGateway::START . $token], [$payment->reference, $payment->invoice['token'], $payment->invoice['amount'], $payment->invoice['order'], $payment->invoice['page']]);
         self::assertArrayNotHasKey('sandbox', $payment->invoice, 'no test mode the shop can tell');
-        self::assertEqualsWithDelta(time() + 42 * 60, $payment->invoice['ask_until'], 5, 'asked often until 20 minutes past its page, and a margin: Vandar\'s window may start at the bank\'s page');
+        self::assertSame(now()->addMinutes(42)->getTimestamp(), $payment->invoice['ask_until'], 'asked often until 20 minutes past its page, and a margin: Vandar\'s window may start at the bank\'s page');
         self::assertArrayNotHasKey('led', $payment->invoice);
 
         // The shop's page: its sum, and one button to the bank's page that tells Vandar the shop's origin — no asking.
@@ -156,6 +159,30 @@ final class VandarPaymentsTest extends HttpTestCase
         self::assertSame(OnlineState::Paid, $this->service(OnlinePayments::class)->check($payment));
         self::assertSame([PaymentStatus::Paid, OrderStatus::Fulfilled], [$payment->refresh()->status, $payment->order->status]);
         self::assertSame('50000.00', $this->customer->balance());
+    }
+
+    /**
+     * The customer led on to the bank's page (another request) while an ask about the payment is out at the gateway: what
+     * the ask then marks on its invoice never writes the `led` away, which would show the used page again.
+     */
+    public function testBeingLedOnWhileItsGatewayIsAskedIsKeptBesideWhatTheAnswerMarks(): void
+    {
+        $payment = $this->topUp('50000')->payment()->refresh();
+        $token = $this->vandar->onlyToken();
+        $this->vandar->pay($token);
+        $this->vandar->payments[$token]['paid'] = 499000;
+        $vandar = $this->vandar;
+        $transport = $this->app()->container()->get('http.transport');
+        self::assertInstanceOf(HandlerStack::class, $transport);
+        $transport->setHandler(function (RequestInterface $request, array $options) use ($vandar, $payment): PromiseInterface {
+            $this->browse($payment, '?go=1');
+
+            return $vandar($request, $options);
+        });
+
+        $this->assertHeld($payment, 'was paid 499000 Rial', PaymentService::NOTE_HELD_MONEY_BACK);
+        self::assertTrue($payment->refresh()->invoice['led'] ?? null, 'written while the ask was out, and still there');
+        self::assertSame([$token, 500000], [$payment->invoice['token'], $payment->invoice['amount']]);
     }
 
     /** A replaced page Vandar then says expired is kept as closed unpaid, and that is no news of it: its order's idle time runs on. */
@@ -422,7 +449,7 @@ final class VandarPaymentsTest extends HttpTestCase
         Carbon::setTestNow(now()->addMinutes(VandarGateway::PAGE_MINUTES + VandarGateway::VERIFY_MINUTES + VandarGateway::ASK_SPARE_MINUTES)->addHours(ScheduleSettings::LATE_HOURS)->addMinute());
         $this->service(OnlinePaymentsTask::class)->run();
 
-        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_LINK_CLOSED], [$payment->refresh()->status, $payment->note], 'the task\'s late hours decide');
+        self::assertSame([PaymentStatus::Failed, PaymentService::NOTE_UNANSWERED], [$payment->refresh()->status, $payment->note], 'the task\'s late hours decide, and a refusal is no word that it was not paid');
     }
 
     public function testAKeyOrAnIpRefusedAfterOpeningIsNeverThePaymentsEnd(): void

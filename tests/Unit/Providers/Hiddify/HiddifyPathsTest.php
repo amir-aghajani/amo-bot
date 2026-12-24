@@ -5,14 +5,16 @@ declare(strict_types=1);
 namespace Tests\Unit\Providers\Hiddify;
 
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Hiddify\HiddifyPaths;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
  * The user path a Hiddify panel told the shop, kept across requests a day (an answer that did not come in time, a few
- * minutes: the path told before served meanwhile, within a week past its day, else none): under a name that gives away neither the panel's address nor the admin's key, for what it was told
- * to alone, forgotten on demand — and an unwritable folder or no APP_KEY keeps nothing, never an error.
+ * minutes: the path told before served meanwhile, within a week past its day, else none): under a name that gives away
+ * neither the panel's address nor the admin's key, for what it was told to alone, forgotten on demand — and an
+ * unwritable folder or no APP_KEY keeps nothing, never an error.
  */
 final class HiddifyPathsTest extends TestCase
 {
@@ -39,7 +41,7 @@ final class HiddifyPathsTest extends TestCase
         self::assertNull($this->paths("8\0https://hd.example/Ad7Pq2Lm9Xc\06f1c2a3b-4d5e-4f60-8a1b-2c3d4e5f6a7b")->find(), 'another server');
         self::assertNull($this->paths("7\0https://hd.example/Ad7Pq2Lm9Xc\0aaaaaaaa-4d5e-4f60-8a1b-2c3d4e5f6a7b")->find(), 'another admin\'s key');
 
-        $files = glob($this->directory . '/*') ?: [];
+        $files = Files::in($this->directory);
         self::assertCount(1, $files);
         self::assertStringNotContainsString('hd.example', $files[0]);
         self::assertStringNotContainsString('6f1c2a3b', $files[0]);
@@ -49,11 +51,11 @@ final class HiddifyPathsTest extends TestCase
         self::assertSame('Us3rP4th', $this->paths()->find());
         Carbon::setTestNow(Carbon::now()->addSeconds(1));
         self::assertNull($this->paths()->find(), 'a day later the panel is asked again');
-        self::assertCount(1, glob($this->directory . '/*') ?: [], 'the path told stays for a late answer');
+        self::assertCount(1, Files::in($this->directory), 'the path told stays for a late answer');
 
         Carbon::setTestNow(Carbon::now()->addSeconds(HiddifyPaths::STALE_SECONDS));
         self::assertNull($this->paths()->find());
-        self::assertSame([], glob($this->directory . '/*') ?: [], 'a week past its day the file is gone');
+        self::assertSame([], Files::in($this->directory), 'a week past its day the file is gone');
     }
 
     public function testAForgottenPathIsAskedAgainAndKeepingClearsThoseGoneBy(): void
@@ -65,7 +67,18 @@ final class HiddifyPathsTest extends TestCase
         $this->paths("9\0https://other.example/X\0bbbbbbbb-4d5e-4f60-8a1b-2c3d4e5f6a7b")->keep('Old');
         Carbon::setTestNow(Carbon::now()->addSeconds(HiddifyPaths::KEEP_SECONDS + HiddifyPaths::STALE_SECONDS));
         $this->paths()->keep('Us3rP4th');
-        self::assertCount(1, glob($this->directory . '/*') ?: [], 'one past its time deleted');
+        self::assertCount(1, Files::in($this->directory), 'one past its time deleted');
+    }
+
+    /** A shop installed under a path holding [ ], which a pattern reads as one of the characters inside. */
+    public function testThoseGoneByGoFromAFolderWhosePathReadsAsAPattern(): void
+    {
+        $this->directory .= '/a[1]';
+        $this->paths("9\0https://other.example/X\0bbbbbbbb-4d5e-4f60-8a1b-2c3d4e5f6a7b")->keep('Old');
+        Carbon::setTestNow(Carbon::now()->addSeconds(HiddifyPaths::KEEP_SECONDS + HiddifyPaths::STALE_SECONDS));
+        $this->paths()->keep('Us3rP4th');
+
+        self::assertCount(1, Files::in($this->directory));
     }
 
     /**

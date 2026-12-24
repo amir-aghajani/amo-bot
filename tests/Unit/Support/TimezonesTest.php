@@ -29,14 +29,17 @@ final class TimezonesTest extends TestCase
         self::assertSame('(UTC) زمان جهانی هماهنگ', Timezones::label(0, 'زمان جهانی هماهنگ'));
     }
 
-    public function testListIsSortedByOffsetAndStartsWithTheCanonicalIds(): void
+    public function testTheListIsSortedByOffsetAndOffersEachGroupByItsFirstId(): void
     {
         $offsets = array_column(Timezones::zones(), 'offset');
         $sorted = $offsets;
         sort($sorted);
 
         self::assertSame($sorted, $offsets);
+        self::assertSame(array_column(Timezones::zones(), 'id'), array_column(Timezones::options(), 'id'));
         self::assertContains('Asia/Tehran', array_column(Timezones::options(), 'id'));
+        $every = array_merge(...array_map(static fn(array $zone): array => [$zone['id'], ...$zone['ids']], Timezones::zones()));
+        self::assertSame($every, array_values(array_unique($every)), 'no id in two groups: a stored one would be offered twice');
     }
 
     public function testAStoredAliasStandsInForItsGroup(): void
@@ -50,5 +53,6 @@ final class TimezonesTest extends TestCase
 
         $unknown = Timezones::options('Antarctica/Troll');
         self::assertSame('Antarctica/Troll', $unknown[0]['id'], 'an id outside every group is still selectable');
+        self::assertSame('(UTC+10:00) Australia/Canberra', Timezones::options('Australia/Canberra')[0]['label'], 'its standard offset, not January\'s daylight saving');
     }
 }

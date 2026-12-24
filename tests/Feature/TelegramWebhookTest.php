@@ -164,6 +164,18 @@ final class TelegramWebhookTest extends HttpTestCase
         self::assertSame([], $this->telegram()->calls());
     }
 
+    /** A bot connected before its webhook is set, or by polling, keeps no secret: no word opens its webhook, least of all a guess. */
+    public function testAnAgentsBotWithoutASecretIsClosed(): void
+    {
+        foreach ([null, ''] as $secret) {
+            $bot = $this->agentBot($this->agent(overrides: ['telegram_id' => $secret === null ? 6363 : 6464]), overrides: ['webhook_secret' => $secret, 'token' => $secret === null ? '888000:AAone' : '888001:AAtwo', 'telegram_id' => $secret === null ? 888000 : 888001]);
+            foreach (['null', '0', '%20', self::SECRET] as $guess) {
+                self::assertSame(403, $this->send('POST', "/webhooks/telegram/bot/{$bot->id}/{$guess}", self::START)->getStatusCode(), $guess);
+            }
+        }
+        self::assertSame([], $this->telegram()->calls());
+    }
+
     /** The secret is asked first: a wrong one is refused alike whether there is such a bot, or it serves — the answers name no bot. */
     public function testAWrongSecretTellsNothingOfWhichBotsAreHere(): void
     {
@@ -204,6 +216,17 @@ final class TelegramWebhookTest extends HttpTestCase
 
         self::assertSame([], $this->telegram()->calls());
         self::assertFalse(User::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('telegram_id', self::TELEGRAM_ID)->exists(), 'nobody registered');
+    }
+
+    public function testAnAgentsUpdateOfNoShapeTelegramSendsIsAcknowledgedAndLeftAlone(): void
+    {
+        $bot = $this->agentBot(overrides: ['webhook_secret' => 'agent-secret']);
+
+        foreach ([['message' => 'x'], ['message' => ['chat' => 'x', 'from' => 7]], ['callback_query' => ['message' => 5]]] as $i => $fields) {
+            self::assertSame(200, $this->agentUpdate($bot, ['update_id' => $i + 1] + $fields)->getStatusCode());
+        }
+
+        self::assertSame([], $this->telegram()->calls());
     }
 
     /**

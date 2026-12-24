@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Reports\Customers;
 
 use App\Modules\Auth\Actor;
 use App\Modules\Notifications\Enums\Delivery;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Reports\UserManagement;
 use App\Modules\Telegram\Update\GroupHandler;
 use App\Modules\Telegram\Update\Update;
@@ -97,10 +98,11 @@ final class CustomerMessage implements GroupHandler, AnswersPrompts
         return match ($delivery) {
             Delivery::Told => '✅ پیام در تلگرام به او رسید.',
             Delivery::Emailed => $telegram ? '📧 در تلگرام در دسترس نبود؛ پیام به ایمیلش رفت.' : '📧 پیام به ایمیلش رفت.',
-            Delivery::TurnedAway => '⚠️ ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در وب‌سایتش می‌ماند.',
+            Delivery::TurnedAway => '⚠️ ربات را بلاک کرده؛ پیام در تلگرام به او نرسید و فقط در حساب او در وب‌سایت می‌ماند.',
             Delivery::Unreachable => $telegram ? '⚠️ تلگرام در دسترس نبود و پیام نرسید؛ کمی بعد دوباره بفرستید.' : '⚠️ سرور ایمیل در دسترس نبود و پیام نرسید؛ کمی بعد دوباره بفرستید.',
+            Delivery::Unsure => '⚠️ ' . Words::unsure('پیام', 'او'),
             Delivery::Refused => '⚠️ تلگرام پیام را نپذیرفت.',
-            Delivery::NoTelegram => ($user->email ?? '') !== '' ? '⚠️ تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در وب‌سایتش می‌ماند.' : '⚠️ تلگرام و ایمیل ندارد؛ پیام فقط در وب‌سایتش می‌ماند.',
+            Delivery::NoTelegram => ($user->email ?? '') !== '' ? '⚠️ تلگرام ندارد و ایمیل هم برایش نرفت؛ پیام فقط در حساب او در وب‌سایت می‌ماند.' : '⚠️ تلگرام و ایمیل ندارد؛ پیام فقط در حساب او در وب‌سایت می‌ماند.',
         };
     }
 }

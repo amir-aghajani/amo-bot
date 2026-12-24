@@ -6,7 +6,6 @@ namespace App\Modules\Telegram\Reports\Customers;
 
 use App\Core\Exceptions\DomainRuleException;
 use App\Modules\Auth\Actor;
-use App\Modules\Auth\StaffGrant;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Enums\MethodState;
@@ -35,9 +34,9 @@ use Illuminate\Support\Carbon;
  * sets it (PaymentMethodRules::setForCustomer(), under the admin's name, logged there), and the view redrawn. Buttons
  * drawn before the rule changed (another admin, another copy of the card) never undo it unseen: «✅ مجاز» and «↩️ پیش‌فرض»
  * carry the rule they were drawn from — sent as `expected_rule`, so the rules refuse it too — and only show the method as
- * it now stands when it differs; «🚫 بدون توضیح» on a method already blocked keeps its note. For admins holding the payments grant (in the
- * report group, every bot admin); never their own account, an agent's, the agent's own in their bot nor a Telegram
- * account linked as the owner (only the owner rules theirs): those read only (lock()).
+ * it now stands when it differs; «🚫 بدون توضیح» on a method already blocked keeps its note. Never the admin's own
+ * account, an agent's, the agent's own in their bot nor a Telegram account linked as the owner (only the owner rules
+ * theirs): those read only (lock()).
  */
 final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
 {
@@ -68,21 +67,20 @@ final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
     private const NOTE_SHOWN = 40;
     private const LABEL_SHOWN = 40;
 
-    private const NOT_GRANTED = 'روش‌های پرداخت مشتری‌ها به شما سپرده نشده است.';
     private const GONE = 'این روش پرداخت دیگر پیدا نشد.';
     private const NONE = 'این فروشگاه جز کیف پول روش پرداختی ندارد.';
     private const ABOUT = 'ℹ️ هر روش را بزنید تا برای او مجاز، مسدود یا مثل بقیه شود.';
     private const RULES = 'ℹ️ مجاز: روش را حتی وقتی خاموش است یا حسابش جوان‌تر از حداقل عمر حساب است می‌بیند. مسدود: روش هرگز به او نشان داده نمی‌شود، پرداخت با آن رد می‌شود و رسیدش خودکار تایید نمی‌شود. پیش‌فرض: مثل بقیه مشتری‌ها.';
     private const ASK_BLOCK = '❓ <b>«%s» برای او مسدود شود؟</b> از این پس به او نشان داده نمی‌شود، پرداخت با آن برایش رد می‌شود و رسیدهایش خودکار تایید نمی‌شوند. چرا؟ اگر دلیلی دارید (مثلا «رسید جعلی»)، با توضیح مسدود کنید تا کنار مسدودی ثبت شود.';
-    private const QUESTION = '🚫 چرا «%s» برای او مسدود می‌شود؟ دلیل را در پاسخ همین پیام بنویسید (تا %s حرف)، مثلا: رسید جعلی';
+    private const QUESTION = '🚫 چرا «%s» برای او مسدود می‌شود؟ دلیل را در پاسخ همین پیام بنویسید (حداکثر %s کاراکتر)، مثلا: رسید جعلی';
     private const PLACEHOLDER = 'دلیل مسدودی';
 
     private const ALLOWED = '✅ «%s» برای او مجاز شد.';
     private const BLOCKED = '🚫 «%s» برای او مسدود شد.';
     private const RESET_DONE = '↩️ «%s» برای او مثل بقیه مشتری‌ها شد.';
     /** A press on buttons drawn before the rule changed: nothing set, the method as it now stands. */
-    private const CHANGED = 'وضعیت این روش برای او بعد از کشیده شدن این دکمه‌ها عوض شده است؛ وضعیت فعلی را ببینید و دوباره انتخاب کنید.';
-    private const BLOCKED_ALREADY = '🚫 «%s» همین حالا برای او مسدود است؛ دلیل ثبت‌شده‌اش ماند.';
+    private const CHANGED = 'این دکمه قدیمی است و وضعیت این روش برای او از آن موقع عوض شده است؛ وضعیت فعلی را ببینید و دوباره انتخاب کنید.';
+    private const BLOCKED_ALREADY = '🚫 «%s» از قبل برای او مسدود است؛ دلیلی که ثبت شده بود تغییری نکرد.';
     /** Leaving the block list asked first: allowed, or off both lists — why it was blocked said (`%s` after the method). */
     private const ASK_ALLOW = '❓ <b>«%s» برای او مجاز شود؟</b>%s از لیست سیاه به لیست سفید این روش می‌رود: روش را حتی وقتی خاموش است یا حسابش جوان‌تر از حداقل عمر حساب است می‌بیند و رسیدهای تازه‌اش دوباره می‌توانند خودکار تایید شوند.';
     private const ASK_RESET = '❓ <b>«%s» از لیست سیاه برداشته شود؟</b>%s اگر روش روشن باشد و حسابش به حداقل عمر حساب رسیده باشد، دوباره آن را می‌بیند و رسیدهای تازه‌اش دوباره می‌توانند خودکار تایید شوند.';
@@ -95,12 +93,6 @@ final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
         private readonly PaymentMethodRules $rules,
         private readonly OwnerLinks $owners,
     ) {}
-
-    /** Whether `$admin` sees the section: the payments grant, which every bot admin in the report group holds. */
-    public static function opens(User $admin): bool
-    {
-        return Actor::groupAdmin($admin)->holds(StaffGrant::Payments);
-    }
 
     public function handle(Update $update): void
     {
@@ -117,11 +109,6 @@ final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
         };
         if (!$shaped) {
             $this->cards->answer($press);
-
-            return;
-        }
-        if (!self::opens($press->admin)) {
-            $this->cards->answer($press, self::NOT_GRANTED, alert: true);
 
             return;
         }
@@ -461,8 +448,8 @@ final class CustomerPaymentMethods implements GroupHandler, AnswersPrompts
 
     /**
      * The rules the method's state for them does not have yet — «✅ مجاز», «🚫 مسدود» (asked first), «↩️ پیش‌فرض»; the
-     * first and last carrying the rule they are drawn from (DRAWN), asked first when that is a block —, then «⬅️ بازگشت» to the section; only the way back
-     * when it is locked or the method gone.
+     * first and last carrying the rule they are drawn from (DRAWN), asked first when that is a block —, then «⬅️ بازگشت»
+     * to the section; only the way back when it is locked or the method gone.
      *
      * @param array<string, mixed>|null $method
      * @return list<list<array<string, mixed>>>

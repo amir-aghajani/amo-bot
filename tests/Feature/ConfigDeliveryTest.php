@@ -17,6 +17,7 @@ use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Enums\Delivery;
+use App\Modules\Providers\Enums\Unsellable;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
@@ -39,10 +40,12 @@ use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 
 /**
  * «تحویل سرویس»: a server that delivers configs hands over its client's config links, each on its own — read from its
@@ -56,6 +59,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class ConfigDeliveryTest extends DatabaseTestCase
 {
+    use Deadlocks;
+
     private const UUID = 'b1c0e3f4-1234-4abc-8def-0123456789ab';
     private const VLESS = 'vless://' . self::UUID . '@de.example.com:443?type=tcp&security=reality#Berlin-VLESS';
     private const TROJAN = 'trojan://secret@de.example.com:8443#Berlin-Trojan';
@@ -251,6 +256,20 @@ final class ConfigDeliveryTest extends DatabaseTestCase
 
         $service->refresh();
         self::assertSame(['https://fake.test/sub/sub-rotated-1', [FakeProvider::configOf('ali_1', 'sub-rotated-1')]], [$service->subscription_url, $service->configs]);
+    }
+
+    public function testANewLinkWhoseRecordMeetsADeadlockIsRecordedAllTheSame(): void
+    {
+        $server = $this->deliveringServer('Berlin', Delivery::Both);
+        $service = $this->buy($this->ali, $this->plan([], $server), $server)->subscription ?? self::fail('The purchase made no service.');
+        $this->swap(ConnectionInterface::class, $this->outermost(), ProvisioningService::class);
+        $met = $this->deadlockOn('update ' . self::sqlTable('subscriptions') . ' set "configs"');
+
+        $this->provisioning()->rotateLink($service);
+
+        self::assertSame(1, $met());
+        $service->refresh();
+        self::assertSame(['https://fake.test/sub/sub-rotated-1', [FakeProvider::configOf('ali_1', 'sub-rotated-1')]], [$service->subscription_url, $service->configs], 'the old ones are dead: neither stays');
     }
 
     public function testANewLinkHoldsTheServiceWhileItsConfigsAreRead(): void
@@ -567,6 +586,7 @@ final class ConfigDeliveryTest extends DatabaseTestCase
         $readiness = $this->service(ServerReadiness::class);
 
         self::assertSame([ServerReadiness::NO_CONFIGS, ServerReadiness::NO_CONFIGS], [$readiness->problem($configs), $readiness->problem($both)]);
+        self::assertSame(Unsellable::NoConfigs, $readiness->verdict($configs)[0] ?? null);
         self::assertSame([], $this->service(ServerSelector::class)->choices($this->plan([], [$configs, $both])), 'neither offered');
     }
 

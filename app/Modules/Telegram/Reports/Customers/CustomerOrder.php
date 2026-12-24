@@ -10,6 +10,7 @@ use App\Modules\Auth\Actor;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\ServerSelector;
+use App\Modules\Catalog\Support\ShownGbPrice;
 use App\Modules\Orders\Enums\ManualPayment;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
@@ -28,6 +29,7 @@ use App\Support\Input;
 use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Unit;
+use App\Support\Validation;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -56,20 +58,17 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
     private const AMOUNT = 'a';
     /** The summary asked again: `uo:c:<customer id>:<plan>:<server>:<payment>:<amount>`. */
     private const CONFIRM = 'c';
-    /** Made: `uo:y:<customer id>:<plan>:<server>:<payment>:<amount>:<nonce>`. */
+    /** Made: `uo:y:<customer id>:<plan>:<server>:<payment>:<amount>:<nonce>` — a usage plan's with the price per GB shown, `:<price>`. */
     private const MAKE = 'y';
 
     /** The plans a page shows. */
     private const PER_PAGE = 10;
 
-    /** A name the words show. */
-    private const NAME_MAX = 64;
-
     /** The most of a failed delivery's reason the result shows, in Telegram's units. */
     private const NOTES_MAX = 300;
 
     private const SECTION = 'سرویس دستی';
-    private const PICK_PLAN = '👇 پلن سرویس را انتخاب کنید؛ بعد سرور و روش پرداخت. سرویس بلافاصله تحویل و به مشتری خبر داده می‌شود.';
+    private const PICK_PLAN = '👇 پلن سرویس را انتخاب کنید؛ بعد سرور و روش پرداخت. سرویس بلافاصله تحویل داده می‌شود و مشتری خبردار می‌شود.';
     private const PICK_SERVER = '👇 سرور را انتخاب کنید:';
     private const PICK_PAYMENT = '👇 چطور پرداخت شود؟';
     private const ASK_CONFIRM = '❓ <b>ساخته شود؟</b> مشتری بعد از تحویل خبردار می‌شود.';
@@ -77,7 +76,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
 
     private const NO_PLANS = 'هیچ پلنی الان قابل فروش نیست؛ پلن‌ها و سرورهایشان را در پنل ببینید.';
     private const PLAN_GONE = 'این پلن دیگر قابل فروش نیست.';
-    private const NO_SERVERS = 'هیچ‌کدام از سرورهای این پلن الان سرویس تازه‌ای نمی‌سازد؛ دلیل هر کدام در پنل، فرم پلن، کنار همان سرور آمده است.';
+    private const NO_SERVERS = 'هیچ‌کدام از سرورهای این پلن الان سرویس تازه‌ای نمی‌سازد؛ دلیلش را در پنل، در فرم پلن، کنار هر سرور ببینید.';
     private const SERVER_GONE = 'این سرور دیگر این پلن را تحویل نمی‌دهد.';
 
     private const ASK_WALLET = '✍️ چه مبلغی از کیف پول مشتری کم شود؟ مبلغ را به تومان بنویسید. موجودی: %s.';
@@ -125,7 +124,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
                 self::PAYMENT => $this->payment($press, $plan, $server),
                 self::AMOUNT => $this->ask($press, $plan, $server, self::paid($press)),
                 self::CONFIRM => $this->confirm($press, $plan, $server, self::paid($press), (int) $press->int(3)),
-                self::MAKE => $this->make($press, $plan, $server, self::paid($press), (int) $press->int(3), $press->args[4]),
+                self::MAKE => $this->make($press, $plan, $server, self::paid($press), (int) $press->int(3), $press->args[4], $press->int(5)),
                 default => $this->plans($press, $press->int(0) ?? 1),
             };
         } catch (DomainRuleException $e) {
@@ -152,7 +151,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         $this->cards->mayChange($reply->user, $reply->admin);
 
         // «۱۵۰٬۰۰۰», «150000», «۱۵۰ هزار تومان».
-        $amount = CustomerCards::number($reply->text) ?? Input::amountOf($reply->text, Unit::Toman);
+        $amount = Input::amountOf($reply->text, Unit::Toman);
         if ($amount === null || $amount <= 0 || $amount > ManualOrders::AMOUNT_MAX) {
             $this->cards->retry($reply, self::notAnAmount());
 
@@ -191,7 +190,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
             self::PAYMENT => $ids(2),
             self::AMOUNT => $ids(3) && in_array(self::paymentOf($press->int(2)), [ManualPayment::Wallet, ManualPayment::Outside], true),
             self::CONFIRM => $ids(4) && self::paymentOf($press->int(2)) !== null,
-            self::MAKE => count($press->args) === 5 && preg_match('/^[0-9a-z]{4,12}$/', $press->args[4]) === 1
+            self::MAKE => in_array(count($press->args), [5, 6], true) && preg_match(CustomerCards::NONCE, $press->args[4]) === 1
                 && $press->int(0) !== null && $press->int(1) !== null && self::paymentOf($press->int(2)) !== null && $press->int(3) !== null,
             default => false,
         };
@@ -199,8 +198,8 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
 
     /**
      * The plans the shop offers now (the bot's and the panel's rule, ServerSelector::offers()), a page of them, each a
-     * button with its name and price; the press answered with `$word` — a popup — when given. None at all: a popup, the
-     * card as it is.
+     * button with its name and price, two a row — a usage plan's, with its price per GB, a row of its own —; the press
+     * answered with `$word` — a popup — when given. None at all: a popup, the card as it is.
      *
      * @throws ValidationException 422 on `status`: the agent's shop's selling is suspended
      */
@@ -218,17 +217,13 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         }
 
         [$shown, $page, $pages] = Buttons::slice($plans, $page, self::PER_PAGE);
-        $keyboard = InlineKeyboard::make()->grid(array_map(static fn(Plan $plan): array => CustomerCards::button(
-            self::label($plan->name) . ' · ' . Money::format($plan->price),
+        $keyboard = InlineKeyboard::make()->flow(array_map(static fn(Plan $plan): array => [CustomerCards::button(
+            self::planLabel($plan),
             CustomerCards::data(self::PREFIX, self::SERVERS, $user->id, $plan->id),
-        ), $shown), 2);
+        ), $plan->isUsage() ? 1 : 2], $shown));
         $lines = [CustomerCards::header($user, self::SECTION), '', self::PICK_PLAN];
         if ($pages > 1) {
-            // Forward is leftward for a right-to-left reader: «بعدی» first.
-            $keyboard->row(...array_filter([
-                $page < $pages ? CustomerCards::button('⬅️ بعدی', CustomerCards::data(self::PREFIX, self::OPEN, $user->id, $page + 1)) : null,
-                $page > 1 ? CustomerCards::button('➡️ قبلی', CustomerCards::data(self::PREFIX, self::OPEN, $user->id, $page - 1)) : null,
-            ]));
+            $keyboard->row(...CustomerCards::paging(self::PREFIX, $user->id, $page, $pages));
             $lines[] = sprintf(self::PAGE, Persian::digits($page), Persian::digits($pages));
         }
         $keyboard->row(CustomerCards::back($user->id));
@@ -253,7 +248,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         $user = $press->user;
         $rows = InlineKeyboard::make()
             ->grid(array_map(static fn(Server $server): array => CustomerCards::button(
-                self::label($server->name),
+                CustomerCards::label($server->name),
                 CustomerCards::data(self::PREFIX, self::PAYMENT, $user->id, $plan->id, $server->id),
             ), $choices), 2)
             ->row(CustomerCards::button('⬅️ بازگشت', CustomerCards::data(self::PREFIX, self::OPEN, $user->id, $this->pageOf($plan->id))))
@@ -321,11 +316,11 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
     }
 
     /**
-     * The summary asked again, at the plan's price or none (free).
+     * The summary asked again, at the plan's price or none (free); the press answered with `$word` — a popup — when given.
      *
      * @throws ValidationException the wallet switched off, an amount that is none
      */
-    private function confirm(CardPress $press, int $planId, int $serverId, ManualPayment $payment, int $amount): void
+    private function confirm(CardPress $press, int $planId, int $serverId, ManualPayment $payment, int $amount, ?string $word = null): void
     {
         $picked = $this->picked($press, $planId, $serverId);
         if ($picked === null) {
@@ -333,22 +328,33 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         }
 
         [$html, $rows] = $this->summary($press->user, $picked[0], $picked[1], $payment, $amount);
-        $this->cards->show($press, $html, $rows);
+        $this->cards->show($press, $html, $rows, $word, $word !== null);
     }
 
     /**
      * «✔️ بله، ساخته شود»: the order made, paid and delivered by ManualOrders under the admin's name and the key its nonce
-     * makes — pressed again, the same order as it stands —; then the result.
+     * makes — pressed again, the same order as it stands —; then the result. A usage plan whose price per GB (`$gbPrice`,
+     * the summary's) changed since: the summary again at the price now, with why in a popup.
      *
      * @throws DomainRuleException as ManualOrders refuses it
      */
-    private function make(CardPress $press, int $planId, int $serverId, ManualPayment $payment, int $amount, string $nonce): void
+    private function make(CardPress $press, int $planId, int $serverId, ManualPayment $payment, int $amount, string $nonce, ?int $gbPrice): void
     {
-        $order = $this->orders->make($press->user, Actor::groupAdmin($press->admin), [
-            'plan_id' => $planId,
-            'server_id' => $serverId,
-            'payment' => $payment->value,
-        ] + ($payment === ManualPayment::Free ? [] : ['amount' => $amount]), self::key($nonce, $press));
+        try {
+            $order = $this->orders->make($press->user, Actor::groupAdmin($press->admin), [
+                'plan_id' => $planId,
+                'server_id' => $serverId,
+                'payment' => $payment->value,
+                ShownGbPrice::FIELD => $gbPrice,
+            ] + ($payment === ManualPayment::Free ? [] : ['amount' => $amount]), self::key($nonce, $press));
+        } catch (ValidationException $e) {
+            if (!isset($e->errors()[ShownGbPrice::FIELD])) {
+                throw $e;
+            }
+            $this->confirm($press, $planId, $serverId, $payment, $amount, $e->getMessage());
+
+            return;
+        }
 
         $this->result($press, $order);
     }
@@ -363,7 +369,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         $user = $press->user;
         $payment = $order->manualPayment();
         $made = [
-            '📦 پلن: ' . self::name($order->packageName() ?? '—'),
+            '📦 پلن: ' . CustomerCards::name($order->packageName() ?? '—'),
             self::location($order->subscription->server ?? $order->server),
         ];
         if ($payment !== null) {
@@ -392,7 +398,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
 
     /**
      * The summary of the order asked again — the plan, the server, how it is paid and the amount (none for a gift) —, with
-     * «⬅️ انصراف» and «✔️ بله، ساخته شود», whose data carries a nonce drawn now.
+     * «⬅️ انصراف» and «✔️ بله، ساخته شود», whose data carries a nonce drawn now, and a usage plan's price per GB as said.
      *
      * @return array{string, list<list<array<string, mixed>>>}
      * @throws ValidationException 422 on `payment`: the wallet switched off; on `amount`: an amount that is none
@@ -415,7 +421,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         }
         $rows = InlineKeyboard::make()->row(
             CustomerCards::back($user->id, '⬅️ انصراف'),
-            CustomerCards::button('✔️ بله، ساخته شود', CustomerCards::data(self::PREFIX, self::MAKE, $user->id, $plan->id, $server->id, CallbackData::place($payment), $amount, self::nonce()), 'success'),
+            CustomerCards::button('✔️ بله، ساخته شود', CustomerCards::data(self::PREFIX, self::MAKE, $user->id, $plan->id, $server->id, CallbackData::place($payment), $amount, CustomerCards::drawNonce(), ...($plan->gbPrice() === null ? [] : [Money::digits($plan->gbPrice())])), 'success'),
         )->build()['inline_keyboard'];
 
         return [implode("\n", [...$lines, '', self::ASK_CONFIRM]), $rows];
@@ -523,23 +529,40 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
         return $place === null ? null : CallbackData::caseAt(ManualPayment::class, $place);
     }
 
-    /** A nonce for «✔️ بله»: six base-36 characters, drawn as its summary is drawn. */
-    private static function nonce(): string
-    {
-        return str_pad(base_convert((string) random_int(0, 36 ** 6 - 1), 10, 36), 6, '0', STR_PAD_LEFT);
-    }
-
     /** The order's key: the nonce and the card it was pressed on — the same button, whoever presses it, the same key. */
     private static function key(string $nonce, CardPress $press): string
     {
         return sprintf('report-group:%s:%d', $nonce, (int) $press->update->messageId());
     }
 
-    /** «📦 پلن: یک‌ماهه · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر · ۱۲۰٬۰۰۰ تومان». */
+    /**
+     * A plan's button: «یک‌ماهه · ۱۲۰٬۰۰۰ تومان» — one paid for as used by its price per GB, and its creation fee when it has
+     * one: «مصرفی · ۲۰٬۰۰۰ تومان · مصرفی، ۵٬۰۰۰ تومان هر گیگابایت».
+     */
+    private static function planLabel(Plan $plan): string
+    {
+        $price = !$plan->isUsage() || Money::isPositive($plan->price) ? ' · ' . Money::format($plan->price) : '';
+
+        return CustomerCards::label($plan->name) . $price . ($plan->isUsage() ? ' · ' . Messages::usageTerms($plan->gbPrice(), short: true) : '');
+    }
+
+    /**
+     * «📦 پلن: یک‌ماهه · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر · ۱۲۰٬۰۰۰ تومان» — one paid for as used has no quota nor term: «📦 پلن:
+     * مصرفی · پرداخت به ازای مصرف، ۵٬۰۰۰ تومان هر گیگابایت از کیف پول مشتری · ۱ کاربر · هزینه ساخت: رایگان».
+     */
     private static function planLine(Plan $plan): string
     {
+        if ($plan->isUsage()) {
+            return '📦 پلن: ' . implode(' · ', [
+                CustomerCards::name($plan->name),
+                Messages::usageTerms($plan->gbPrice()),
+                Messages::devices($plan->ip_limit),
+                'هزینه ساخت: ' . (Money::isPositive($plan->price) ? Money::format($plan->price) : 'رایگان'),
+            ]);
+        }
+
         return '📦 پلن: ' . implode(' · ', [
-            self::name($plan->name),
+            CustomerCards::name($plan->name),
             Messages::traffic($plan->trafficBytes()),
             Messages::duration($plan->duration_hours),
             Messages::devices($plan->ip_limit),
@@ -550,7 +573,7 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
     /** «📍 لوکیشن: آلمان». */
     private static function location(?Server $server): string
     {
-        return '📍 لوکیشن: ' . self::name($server->name ?? '—');
+        return '📍 لوکیشن: ' . CustomerCards::name($server->name ?? '—');
     }
 
     /** «👛 موجودی کیف پول مشتری: ۸۰٬۰۰۰ تومان». */
@@ -561,17 +584,6 @@ final class CustomerOrder implements GroupHandler, AnswersPrompts
 
     private static function notAnAmount(): string
     {
-        return sprintf(ManualOrders::NOT_AN_AMOUNT, Money::format(ManualOrders::AMOUNT_MAX));
-    }
-
-    /** A name in a button's label: plain text, as it is. */
-    private static function label(string $name): string
-    {
-        return mb_substr(trim($name), 0, self::NAME_MAX);
-    }
-
-    private static function name(string $name): string
-    {
-        return htmlspecialchars(self::label($name));
+        return Validation::notAnAmount(ManualOrders::AMOUNT_MAX);
     }
 }

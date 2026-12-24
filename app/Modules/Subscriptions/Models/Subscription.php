@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\Models;
 
 use App\Core\Database\Casts\Encrypted;
+use App\Core\Database\Casts\EncryptedArray;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Catalog\Models\Plan;
@@ -76,6 +77,24 @@ use Illuminate\Support\Carbon;
  *                                     up): only orders delivered since count towards a prorated refund; null for one that
  *                                     never ended
  * @property int $counted_used_bytes what its traffic count had used by `counted_from`, left out of the counted orders' share
+ * @property bool $metered «پرداخت به ازای مصرف»: the wallet pays the traffic it uses (Metering\Services\Meter) — the row's own
+ *                         mark, stamped from its plan when it was made, never read off its plan later
+ * @property int $meter_counter_bytes the panel's used bytes (upload + download) last metered: the cursor a reading is
+ *                                    measured from
+ * @property int $meter_unbilled_bytes the bytes metered and not yet charged to the wallet
+ * @property string|null $meter_gb_price the Toman per GB it was last charged at
+ * @property int $meter_billed_bytes the bytes charged to the wallet in all
+ * @property string $meter_spent the Toman charged to the wallet in all
+ * @property Carbon|null $meter_charged_at when the wallet was last charged for it
+ * @property Carbon|null $meter_off_at since when the shop keeps it switched off for its balance, for the reason it is off
+ *                                     for now (`meter_off_reason`; a new reason, or support switching it on, starts it again);
+ *                                     null while the balance pays for it
+ * @property string|null $meter_off_reason why it is switched off for its balance (Metering\Services\Meter): its customer's
+ *                                         wallet (`wallet`), or its shop's agent's traffic used up (`pool`); null while it runs
+ * @property bool $meter_panel_off whether its client is switched off on its panel, as the panel last took it
+ * @property Carbon|null $meter_warned_at when its customer was told the balance runs low; null while it does not
+ * @property array<string, mixed>|null $moving a move to another server past undoing, not recorded yet (DTO\KeptMove, kept
+ *                                             encrypted); null but while one is under way or was cut short
  * @property string|null $lease_token
  * @property Carbon|null $leased_until
  * @property Carbon|null $created_at
@@ -94,10 +113,19 @@ class Subscription extends Model
     protected $table = 'subscriptions';
 
     /** A row made in this request reads as the table's default says before it is read back. */
-    protected $attributes = ['is_test' => false];
+    protected $attributes = [
+        'is_test' => false,
+        'metered' => false,
+        'meter_counter_bytes' => 0,
+        'meter_unbilled_bytes' => 0,
+        'meter_billed_bytes' => 0,
+        'meter_spent' => '0.00',
+        'meter_panel_off' => false,
+        'moving' => null,
+    ];
 
     /** Its customer's password is never in a row turned into an array (a log's context, a payload). */
-    protected $hidden = ['credentials'];
+    protected $hidden = ['credentials', 'moving'];
 
     protected $fillable = [
         'user_id',
@@ -129,6 +157,13 @@ class Subscription extends Model
         'next_period_ip_limit',
         'ip_limit_reset_at',
         'owner_since',
+        // Made metered (ProvisioningService::provision()): the meter's start; the rest is the meter's own to write.
+        'metered',
+        'meter_counter_bytes',
+        'meter_gb_price',
+        'meter_off_at',
+        'meter_off_reason',
+        'meter_panel_off',
     ];
 
     /** @var array<string, string> */
@@ -160,6 +195,17 @@ class Subscription extends Model
         'counted_from' => 'datetime',
         'counted_used_bytes' => 'integer',
         'leased_until' => 'datetime',
+        'metered' => 'boolean',
+        'meter_counter_bytes' => 'integer',
+        'meter_unbilled_bytes' => 'integer',
+        'meter_gb_price' => 'decimal:2',
+        'meter_billed_bytes' => 'integer',
+        'meter_spent' => 'decimal:2',
+        'meter_charged_at' => 'datetime',
+        'meter_off_at' => 'datetime',
+        'meter_panel_off' => 'boolean',
+        'meter_warned_at' => 'datetime',
+        'moving' => EncryptedArray::class,
     ];
 
     /**
@@ -201,6 +247,27 @@ class Subscription extends Model
     public function isActive(): bool
     {
         return $this->status === SubscriptionStatus::Active;
+    }
+
+    /** «پرداخت به ازای مصرف»: the wallet pays the traffic it uses (Metering\Services\Meter). */
+    public function isMetered(): bool
+    {
+        return (bool) $this->metered;
+    }
+
+    /** The traffic a metered service used since it was made: charged to the wallet, and not yet. */
+    public function meteredBytes(): int
+    {
+        return $this->meter_billed_bytes + $this->meter_unbilled_bytes;
+    }
+
+    /**
+     * Whether its client is to be switched on on its panel: support did not switch it off, nor did its balance
+     * (`meter_off_at`, a metered service's). What every change that sends a client's switch to its panel sends.
+     */
+    public function runs(): bool
+    {
+        return $this->status !== SubscriptionStatus::Disabled && $this->meter_off_at === null;
     }
 
     /** The term has not started: the panel starts counting at the customer's first connection. */
@@ -358,6 +425,25 @@ class Subscription extends Model
         return $query->where(static fn(Builder $over) => $over
             ->whereIn('status', [SubscriptionStatus::Expired->value, SubscriptionStatus::Deleted->value])
             ->orWhere(static fn(Builder $late) => $late->where('status', SubscriptionStatus::Active->value)->where('expires_at', '<=', $now)));
+    }
+
+    /**
+     * Makes the service, read before its panel was asked, its customer's of now, read with it: an account merged into
+     * another meanwhile takes its services along, whoever holds them (Order::belongsNow() is the same of an order). The
+     * row is locked, for the caller's transaction. False when it is gone.
+     */
+    public function belongsNow(): bool
+    {
+        $owner = $this->newModelQuery()->whereKey($this->id)->lockForUpdate()->value('user_id');
+        if ($owner === null) {
+            return false;
+        }
+        if ((int) $owner !== (int) $this->user_id) {
+            $this->setAttribute('user_id', (int) $owner)->syncOriginalAttribute('user_id')->unsetRelation('user');
+        }
+        $this->loadMissing('user');
+
+        return true;
     }
 
     /** @return BelongsTo<User, $this> The customer, in the subscription's own shop whatever shop the code works in. */

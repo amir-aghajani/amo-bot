@@ -13,6 +13,7 @@ use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\Moment;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 
@@ -74,7 +75,7 @@ final class AgencyRenewScreen extends BaseScreen
                     self::ID,
                     'پایان تازه نمایندگی',
                     Json::on($state, 'picked') ? Fmt::plain(AgencyEnd::words(self::moment($state))) : 'انتخاب نشده',
-                    $term === null ? '' : '«🔁» پایانی است که مدت نمایندگی می‌دهد.',
+                    $term === null ? '' : '«🔁» پایانی است که با «مدت نمایندگی» تنظیمات حساب شده است.',
                     ...($term === null ? [] : [Button::to('🔁 ' . Fmt::plain(AgencyEnd::words($term)), self::ID, 'ext')]),
                 ));
             case 'save':
@@ -126,7 +127,7 @@ final class AgencyRenewScreen extends BaseScreen
         if (!Json::on(Json::part($row, 'actions'), 'approve')) {
             return $admin->open(AgencyRequestScreen::ID, 'show', [$id]);
         }
-        $term = AgencyEnd::of(is_string($row['term_end'] ?? null) ? $row['term_end'] : null);
+        $term = Moment::fromIso($row['term_end'] ?? null);
         $admin->forget(self::ID);
         $admin->remember(self::ID, [
             'for' => $id,
@@ -174,7 +175,7 @@ final class AgencyRenewScreen extends BaseScreen
     /**
      * The one POST, with the end the card shows — the program's as it was read, any other picked, null for none —, so
      * the agent gets that end and no other the API would reckon now. Refused on `status` (decided meanwhile, the
-     * agency ended): why, and the request as it stands now (AgencyRequestScreen::fresh(); the list when it is not found).
+     * agency ended): why, and the request as it stands now (AgencyRequestScreen's; the list when it is not found).
      *
      * @param array<string, mixed> $state
      * @throws ApiRefusal any other refusal — one on `expires_at` (an end not ahead, earlier than the agent's, past the last
@@ -195,16 +196,10 @@ final class AgencyRenewScreen extends BaseScreen
 
                 return $admin->open(self::ID, 'new', [$id]);
             }
-            if ($refusal->status !== 422 || $refusal->field('status') === null) {
-                throw $refusal;
-            }
-            $admin->alert($refusal->lines());
+            $view = AgencyRequestScreen::decided($admin, $id, $refusal);
             $admin->forget(self::ID);
-            $kept = AgencyRequestScreen::row($admin, $id);
 
-            return ($kept === null ? null : AgencyRequestScreen::fresh($admin, $kept)) === null
-                ? $admin->open(AgencyRequestsScreen::ID)
-                : $admin->open(AgencyRequestScreen::ID, 'show', [$id]);
+            return $view;
         }
         $row = (array) ($answer['request'] ?? []);
         AgencyRequestScreen::keep($admin, $row);

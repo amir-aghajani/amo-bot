@@ -1,3 +1,4 @@
+import { meteredRemovalWords } from '@/apps/app/lib/usage'
 import { idOf } from '@/apps/app/screens/support/parts/words'
 import type { NextDevices, StoreNextPeriod, StoreSubscription } from '@/lib/api-types'
 import { formatBytes, formatDate, formatDeadline, formatDevices, formatNumber, formatPercent } from '@/lib/format'
@@ -41,11 +42,15 @@ export function devicesWords(devices: number, next: NextDevices | null): string 
   return next === null ? formatDevices(devices) : `${formatDevices(devices)} · از ${formatDeadline(next.from)} ${formatDevices(next.devices)}`
 }
 
-/** When the shop removes the service by itself, as a warning; null when it does not. */
+/**
+ * When the shop removes the service by itself, as a warning; null when it does not. One the wallet pays as it is used is
+ * removed only while it is off for the wallet: a top-up keeps it.
+ */
 export function removalWords(service: StoreSubscription, now: number = Date.now()): string | null {
   if (service.removes_at === null) return null
   const when = new Date(service.removes_at).getTime() <= now ? 'به‌زودی' : formatDate(service.removes_at)
   if (service.is_test) return `این اکانت تست ${when} حذف می‌شود.`
+  if (service.meter !== null) return meteredRemovalWords(when, service.meter.state)
 
   return `این سرویس ${when} از سرور و از سرویس‌های شما حذف می‌شود؛ برای نگه داشتنش پیش از آن تمدیدش کنید.`
 }

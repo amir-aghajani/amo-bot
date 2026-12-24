@@ -1,17 +1,6 @@
-import type { ImportPhase, ImportProblemReason, ImportStage, ImportState } from '@/lib/api-types'
-import type { Status } from '@/lib/statuses'
+import type { ImportStage, ImportState } from '@/lib/api-types'
 
-/* «انتقال از ربات دیگر»'s words: an import's phases, its stages, the kinds of things it brings and why some did not come. */
-
-/** An import's phase, as its badge says it. */
-export const PHASE: Record<ImportPhase, Status> = {
-  reading: { label: 'در حال خواندن', tone: 'info' },
-  review: { label: 'آماده بررسی', tone: 'warning' },
-  importing: { label: 'در حال انتقال', tone: 'info' },
-  done: { label: 'انجام‌شده', tone: 'success' },
-  failed: { label: 'ناموفق', tone: 'danger' },
-  cancelled: { label: 'لغوشده', tone: 'neutral' },
-}
+/* «انتقال از ربات دیگر»'s words: an import's stages, the kinds of things it brings and why some did not come (its phases': IMPORT_PHASE in lib/statuses). */
 
 /** Still under way: the installation's one import (another cannot start beside it). */
 export const isOpen = (state: Pick<ImportState, 'phase'>) => state.phase === 'reading' || state.phase === 'review' || state.phase === 'importing'
@@ -92,17 +81,3 @@ const THING: Record<string, string> = {
 export function thingOf(kind: string): string {
   return THING[kind] ?? kind
 }
-
-/** The reasons only counted (ProblemReason::counted()): the owner's own choice, or nothing to act on — no row to list. */
-export const COUNTED_REASONS: ReadonlySet<ImportProblemReason> = new Set([
-  'reseller',
-  'panel_skipped',
-  'not_chosen',
-  'used_up',
-  'expired',
-  'ended',
-  'removed',
-  'set_already',
-  'method_gone',
-  'allow_withheld',
-])

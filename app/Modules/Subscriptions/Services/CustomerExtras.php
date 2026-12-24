@@ -6,11 +6,17 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Bots\Exceptions\SellingSuspendedException;
+use App\Modules\Catalog\DTO\Package;
+use App\Modules\Catalog\Services\PlanRepricer;
+use App\Modules\Catalog\Services\SellingCurrencies;
+use App\Modules\Metering\MeteredGates;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\Pricing;
 use App\Modules\Providers\ProviderRegistry;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
 use App\Modules\Subscriptions\DTO\ExtraOffer;
 use App\Modules\Subscriptions\DTO\ExtraPrices;
 use App\Modules\Subscriptions\Enums\ExtraKind;
@@ -18,6 +24,7 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\CustomerPriceStyle;
 use App\Support\Traffic;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -28,21 +35,17 @@ use Illuminate\Support\Carbon;
  * through the checkout (OrderService::openExtra()) and delivered by ProvisioningService::addExtra(), which asks the
  * same rule (refusal()) again of the panel's numbers.
  *
- * Which services: running or ended — not switched off by support (it stays off until support switches it on), nor gone
- * from its panel. Traffic needs a quota and time left (a service whose traffic ran out runs again). Time needs a term and
- * traffic left (a service whose time ran out starts a new term at its next connection), and sells no more days than keep
- * its end by the last day the shop keeps (ServiceTerms::daysLeft()). One ended on both counts needs
- * a renewal. Devices need a device limit (unlimited takes none), time and traffic left — they last as long as the period
- * in use, which a renewal of a service ended on either count replaces at once —, and a panel that holds a client to its
- * IP limit (Capabilities::$ipLimit); their prices are for 30 days, charged for the days left of the period in use
- * (deviceDays()). In an agent's shop, traffic is held to what the agent's pool still has, since the delivery draws it;
- * time and devices draw nothing — and none is sold while its selling is suspended (Bot::sells()), though one
- * paid before is still delivered. On a server that sells fixed packages (Capabilities::$packages) a package's traffic
- * and devices are the panel's: neither is sold, and time only where the panel adds days (Capabilities::$addDays).
+ * A running or ended service takes them. Traffic needs a quota and time left, time a term and traffic left, devices a
+ * limit the panel holds a client to and both left; one ended on both counts needs a renewal. A server that sells fixed
+ * packages sells time alone, where its panel adds days. In an agent's shop traffic is held to the agent's pool, and
+ * nothing is sold while its selling is suspended (Bot::sells()), though one paid before is still delivered.
+ *
+ * A list in a currency whose rate is not usable (SellingCurrencies), or with a price past Package::PRICE_MAX Toman at the
+ * rate now (TOO_MUCH), sells nothing meanwhile.
  */
 final class CustomerExtras
 {
-    public const NOT_RUNNING = 'این سرویس فعال نیست؛ با پشتیبانی در تماس باشید.';
+    public const NOT_RUNNING = 'این سرویس فعال نیست؛ به پشتیبانی پیام بدهید.';
     public const UNLIMITED = 'حجم این سرویس نامحدود است.';
     public const NO_TERM = 'زمان این سرویس نامحدود است.';
     public const TIME_OVER = 'زمان این سرویس تمام شده است؛ اول زمانش را بخرید یا سرویس را تمدید کنید.';
@@ -53,9 +56,12 @@ final class CustomerExtras
     /** The service's panel does not hold a client to its IP limit (Capabilities::$ipLimit). */
     public const NO_DEVICE_LIMIT = 'سرور این سرویس تعداد کاربر را محدود نمی‌کند؛ کاربر اضافه برایش فروخته نمی‌شود.';
     /** The service's server sells fixed packages (Capabilities::$packages): what it sells on top of one, and when. */
-    public const PACKAGE_TRAFFIC = 'این سرور پکیجی است؛ حجم اضافه نمی‌فروشد.';
-    public const PACKAGE_DEVICES = 'این سرور پکیجی است؛ کاربر اضافه نمی‌فروشد.';
-    public const PACKAGE_TIME = 'این سرور پکیجی است؛ زمان اضافه نمی‌فروشد.';
+    public const PACKAGE_TRAFFIC = 'این سرور پکیجی است؛ برای سرویس‌هایش حجم اضافه فروخته نمی‌شود.';
+    public const PACKAGE_DEVICES = 'این سرور پکیجی است؛ برای سرویس‌هایش کاربر اضافه فروخته نمی‌شود.';
+    public const PACKAGE_TIME = 'این سرور پکیجی است؛ برای سرویس‌هایش زمان اضافه فروخته نمی‌شود.';
+
+    /** A price past the most a price may be at the rate now: never ordered. */
+    public const TOO_MUCH = 'قیمت این مورد به نرخ الان بیشتر از حد مجاز می‌شود و فروخته نمی‌شود؛ به پشتیبانی پیام بدهید.';
 
     /** The shop sells none of the kind for the service now: its prices offer none, or an agent's pool covers none. */
     public const NOT_SOLD = 'این فروشگاه برای این سرویس %s نمی‌فروشد.';
@@ -67,6 +73,7 @@ final class CustomerExtras
         private readonly ExtrasSettings $settings,
         private readonly ProviderRegistry $providers,
         private readonly Pricing $pricing,
+        private readonly SellingCurrencies $currencies,
     ) {}
 
     /**
@@ -97,11 +104,13 @@ final class CustomerExtras
                 continue;
             }
 
-            $plan = $subscription->plan;
-            $prices = ($plan === null ? null : ExtrasSettings::planPrices($plan)) ?? $shopPrices ??= $this->settings->prices();
+            $prices = $this->settings->listFor($subscription->plan, $shopPrices);
+            if (!$this->currencies->usable($prices->currency)) {
+                continue;
+            }
             foreach (ExtraKind::cases() as $kind) {
                 $offer = $this->held($subscription, $kind, $prices, $pools);
-                $offers[$subscription->id][$kind->value] = $offer->sells() && $this->refusal($subscription, $kind) === null ? $offer : null;
+                $offers[$subscription->id][$kind->value] = $offer->sells() && $offer->within(Package::PRICE_MAX) && $this->refusal($subscription, $kind) === null ? $offer : null;
             }
         }
 
@@ -119,6 +128,9 @@ final class CustomerExtras
         }
         if ($subscription->is_test) {
             return self::TEST;
+        }
+        if ($subscription->isMetered()) {
+            return MeteredGates::EXTRAS;
         }
         $panel = $this->providers->capabilities($subscription->server);
 
@@ -148,14 +160,12 @@ final class CustomerExtras
 
     /**
      * The days extra devices are charged for, of the 30 their prices are set for — the days they last: what is left of
-     * the period in use (whole days, a part of one counting as one, at least 1) — until a renewal queued behind it
-     * begins (`period_ends_at`), else until its deadline —, its whole term while it waits for its first connection, or
-     * the full 30 for one that never ends.
+     * the period in use (CustomerRenewal::periodInUseEnd(); a part of a day counts as one, at least 1), the whole term
+     * of a service waiting for its first connection, or the full 30 for one that never ends.
      */
     public static function deviceDays(Subscription $subscription): int
     {
-        $queued = $subscription->period_ends_at;
-        $end = $queued !== null && $queued->isFuture() ? $queued : $subscription->expires_at;
+        $end = CustomerRenewal::periodInUseEnd($subscription);
 
         return match (true) {
             $end !== null => max(1, intdiv(max(0, $end->getTimestamp() - Carbon::now()->getTimestamp()) + ServiceTerms::DAY - 1, ServiceTerms::DAY)),
@@ -167,16 +177,19 @@ final class CustomerExtras
     /**
      * The extra devices bought for the term of a service still waiting for its first connection — delivered since its
      * device limit last went back to a package's (`ip_limit_reset_at`), and not taken back —, which a renewal keeps on
-     * top of its package's (ServiceTerms::renewal()): they were charged for all of that term, none of which has run. Its
-     * delivery and its checkout's preview ask the same. 0 for any other service, without a query.
+     * top of its package's (ServiceTerms::renewal()): they were charged for all of that term, none of which has run — and,
+     * just as well, the devices given with the order that set that limit (devicesGiven()). Its delivery and its checkout's
+     * preview ask the same. 0 for any other service, without a query.
+     *
+     * @param list<int> $dropped The renewals ahead the renewal replaces, by id: what they gave is off the service already
      */
-    public static function devicesBought(Subscription $subscription): int
+    public static function devicesBought(Subscription $subscription, array $dropped = []): int
     {
         if (!$subscription->awaitsFirstUse()) {
             return 0;
         }
 
-        return (int) Order::query()
+        return self::devicesGiven($subscription, $dropped) + (int) Order::query()
             ->where('subscription_id', $subscription->id)
             ->where('type', OrderType::ExtraDevices->value)
             ->where('status', OrderStatus::Fulfilled->value)
@@ -186,11 +199,43 @@ final class CustomerExtras
     }
 
     /**
+     * The devices that came as gifts (Rewards\Models\OrderGift) with the order that set the service's device limit, but
+     * the `$dropped`: the renewal that last put it back to its package's (`ip_limit_reset_at`) — at once, or as the period
+     * it was queued for began: the last delivered before that, given back since or not (its gifts went with it then) —,
+     * else its purchase, or for a service that came without one its first renewal. The devices of a renewal queued behind
+     * it, or kept on top of it, are that renewal's own.
+     *
+     * @param list<int> $dropped
+     */
+    private static function devicesGiven(Subscription $subscription, array $dropped): int
+    {
+        $orders = Order::query()
+            ->where('subscription_id', $subscription->id)
+            ->whereIn('type', [OrderType::Purchase->value, OrderType::Renewal->value])
+            ->whereNotNull('fulfilled_at')
+            ->whereKeyNot($dropped)
+            ->orderBy('fulfilled_at')->orderBy('id')
+            ->withSum(['gifts as gift_devices' => static fn(Builder $gift) => $gift
+                ->where('kind', GiftKind::Devices->value)
+                ->whereIn('status', [OrderGiftStatus::Due->value, OrderGiftStatus::Given->value])], 'amount')
+            ->get();
+        $standing = $orders->filter(static fn(Order $order): bool => $order->status === OrderStatus::Fulfilled && $order->taken_back_at === null);
+        $resetAt = $subscription->ip_limit_reset_at;
+        $set = $resetAt === null
+            ? $standing->first(static fn(Order $order): bool => $order->type === OrderType::Purchase) ?? $standing->first()
+            : $orders->last(static fn(Order $order): bool => $order->type === OrderType::Renewal
+                && ($order->fulfilled_at?->lt($resetAt) === true || ($order->reset_ip_limit && $standing->contains($order))));
+
+        return (int) $set?->getAttribute('gift_devices');
+    }
+
+    /**
      * What `$quantity` of `$kind` costs for the service, as offered now (offer()).
      *
-     * @throws ValidationException 422 on `status` while the service cannot take it (refusal()) or its shop sells nothing
-     *                             (an agent's whose selling is suspended); on the kind's field (`gb`, `days`, `devices`)
-     *                             while the shop sells none of it for the service, or not that much
+     * @throws ValidationException 422 on `status` while the service cannot take it (refusal()), its shop sells nothing
+     *                             (an agent's whose selling is suspended) or its list's currency is not usable now (in
+     *                             the customer's words); on the kind's field (`gb`, `days`, `devices`) while the shop
+     *                             sells none of it for the service, or not that much
      */
     public function quote(Subscription $subscription, ExtraKind $kind, int $quantity): string
     {
@@ -201,10 +246,21 @@ final class CustomerExtras
         if ($problem !== null) {
             throw ValidationException::on('status', $problem);
         }
+        if ($this->settings->enabled()) {
+            $list = $this->settings->listFor($subscription->plan);
+            $paused = $this->currencies->refusal($list->currency);
+            if ($paused !== null) {
+                throw ValidationException::on('status', $paused->getMessage());
+            }
+            if (!$list->of($kind)->within(Package::PRICE_MAX)) {
+                throw ValidationException::on('status', self::TOO_MUCH);
+            }
+        }
 
         $offer = $this->offer($subscription, $kind) ?? throw ValidationException::on($kind->field(), sprintf(self::NOT_SOLD, $kind->label()));
+        $price = $offer->priceOf($quantity) ?? throw ValidationException::on($kind->field(), $this->notOffered($subscription, $kind, $offer));
 
-        return $offer->priceOf($quantity) ?? throw ValidationException::on($kind->field(), $this->notOffered($subscription, $kind, $offer));
+        return Money::compare($price, PlanRepricer::PRICE_MAX) > 0 ? throw ValidationException::on('status', self::TOO_MUCH) : $price;
     }
 
     /**
@@ -236,12 +292,13 @@ final class CustomerExtras
     /**
      * The refusal of an amount not on offer, listing what may be bought instead — each at what its order charges the
      * service's customer, who buys it: less their automatic discount (Pricing::extraOffer()), as the bot's buttons and
-     * the website's `offer_price` show it.
+     * the website's `offer_price` show it —, in the style of the customer the work answers (CustomerPriceStyle).
      */
     private function notOffered(Subscription $subscription, ExtraKind $kind, ExtraOffer $offer): string
     {
         $automatic = $this->pricing->automatic($subscription->user);
-        $listed = implode('، ', array_map(static fn(array $choice): string => $kind->words($choice['quantity']) . ' (' . Money::format(Pricing::extraOffer($automatic, $subscription, $kind, $choice['price'])->amount()) . ')', $offer->choices()));
+        $style = CustomerPriceStyle::orCanonical();
+        $listed = implode('، ', array_map(static fn(array $choice): string => $kind->words($choice['quantity']) . ' (' . $style->format(Pricing::extraOffer($automatic, $subscription, $kind, $choice['price'])->amount()) . ')', $offer->choices()));
 
         return match (true) {
             $offer->typed() && $listed !== '' => sprintf('این مقدار فروخته نمی‌شود؛ %s بین %s تا %s %s بنویسید، یا یکی از این‌ها را بخرید: %s.', $kind->label(), Persian::number($offer->min), Persian::number($offer->max), $kind->unit(), $listed),

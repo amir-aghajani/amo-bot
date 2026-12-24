@@ -21,6 +21,7 @@ use App\Modules\Payments\Drivers\AtlasPay\AtlasPayGateway;
 use App\Modules\Payments\Drivers\BitPayIr\BitPayIrGateway;
 use App\Modules\Payments\Drivers\Bluepal\BluepalGateway;
 use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Drivers\Manual\ManualGateway;
 use App\Modules\Payments\Drivers\NextPay\NextPayGateway;
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
@@ -45,17 +46,23 @@ use App\Modules\Payments\Models\PaymentMethodUser;
 use App\Modules\Payments\Services\MethodAccess;
 use App\Modules\Payments\Services\PaymentCards;
 use App\Modules\Payments\Services\PaymentMethods;
+use App\Modules\Rates\Services\ExchangeRates;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Events\QueryExecuted;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
 use Tests\Support\FakeAban;
 use Tests\Support\FakeAqayePardakht;
 use Tests\Support\FakeAtlasPay;
 use Tests\Support\FakeBitPayIr;
+use Tests\Support\FakeBluepal;
 use Tests\Support\FakeCubePay;
 use Tests\Support\FakeNextPay;
 use Tests\Support\FakeNowPayments;
 use Tests\Support\FakePayPing;
+use Tests\Support\FakeRialit;
 use Tests\Support\FakeRikhtam;
 use Tests\Support\FakeVandar;
 use Tests\Support\FakeVariza;
@@ -100,7 +107,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
     {
         $response = $this->postJson('/api/admin/payment-methods', ['driver' => 'manual', 'label' => '', 'cards' => []]);
         self::assertSame(422, $response->getStatusCode());
-        self::assertSame(['label' => ['نامی بنویسید که مشتری هنگام پرداخت می‌بیند؛ مثلا «کارت به کارت (ملت)».'], 'cards' => ['دست کم یک کارت وارد کنید.']], $this->decode($response)['errors'], 'the label and the cards at once');
+        self::assertSame(['label' => ['نامی بنویسید که مشتری هنگام پرداخت می‌بیند؛ مثلا «کارت به کارت (ملت)».'], 'cards' => ['دست‌کم یک کارت وارد کنید.']], $this->decode($response)['errors'], 'the label and the cards at once');
 
         $response = $this->postJson('/api/admin/payment-methods', ['driver' => 'manual', 'label' => 'کارت', 'cards' => [
             ['number' => '6037-9977-0000-1111', 'holder' => ''],
@@ -416,6 +423,8 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
     {
         // A driver of tomorrow, as PaymentMethods meets any: a merchant and its key, and a test key shown in test mode alone.
         $driver = new class implements GatewayDriver {
+            use InToman;
+
             public function key(): string
             {
                 return 'gateway';
@@ -425,7 +434,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
             {
                 return new Descriptor('gateway', 'درگاه', 'درگاه آنلاین', new Form('gateway', [
                     new Text('merchant', 'merchant', '', label: 'کد پذیرنده', max: 36, required: true, spec: new FieldSpec('کد پذیرنده')),
-                    new Secret('api_key', 'api_key', '', pattern: '/^\w+$/', mismatch: 'کلید درست نیست.', boundTo: ['merchant' => null], moved: 'با کد پذیرنده تازه، کلید را هم وارد کنید.', spec: new FieldSpec('کلید API')),
+                    new Secret('api_key', 'api_key', '', pattern: '/^\w+\z/', mismatch: 'کلید درست نیست.', boundTo: ['merchant' => null], moved: 'با کد پذیرنده تازه، کلید را هم وارد کنید.', spec: new FieldSpec('کلید API')),
                     new Toggle('test_mode', 'test_mode', false, spec: new FieldSpec('حالت تست')),
                     new Text('test_key', 'test_key', '', label: 'کلید تست', max: 36, spec: new FieldSpec('کلید تست', when: ['test_mode' => ['true']])),
                 ]), traits: [GatewayDriver::KIND => 'instant', GatewayDriver::BUILTIN => false]);
@@ -442,7 +451,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
             }
         };
         $settings = $this->service(MethodSettings::class);
-        $methods = new PaymentMethods(new GatewayRegistry(new Registry([$driver]), $settings), $this->service(PaymentCards::class), $settings, new MethodAccess(), $this->service(ConnectionInterface::class));
+        $methods = new PaymentMethods(new GatewayRegistry(new Registry([$driver]), $settings), $this->service(PaymentCards::class), $settings, new MethodAccess(), $this->service(ConnectionInterface::class), $this->service(ExchangeRates::class));
         $form = ['label' => 'درگاه', 'merchant' => 'm-1', 'test_mode' => false];
 
         $method = $methods->create(['driver' => 'gateway', 'api_key' => 'secret1', 'test_mode' => true, 'test_key' => 'tk-1'] + $form);
@@ -509,7 +518,7 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         $response = $edit(['fee_percent' => '۹٫۹', 'fee_fixed' => 500]);
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $row = $this->decode($response)['method'];
-        self::assertSame(['9.9', 500, 'کارمزد مشتری: ۹.۹٪ + ۵۰۰ تومان'], [$row['config']['fee_percent'], $row['config']['fee_fixed'], $row['summary']]);
+        self::assertSame(['9.9', 500, 'کارمزد مشتری: ۹٫۹٪ + ۵۰۰ تومان'], [$row['config']['fee_percent'], $row['config']['fee_fixed'], $row['summary']]);
         $refused = $edit(['fee_percent' => '120', 'fee_fixed' => -1]);
         self::assertSame(['fee_percent', 'fee_fixed'], array_keys($this->decode($refused)['errors']));
 
@@ -537,8 +546,14 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         $method = PaymentMethod::query()->findOrFail($row['id']);
         self::assertStringNotContainsString(FakeZarinpal::MERCHANT, json_encode($method->config, JSON_THROW_ON_ERROR), 'kept encrypted');
 
-        $response = $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'زرین‌پال', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'clear_merchant_id' => false, 'sandbox' => true]);
+        $aboutCards = [];
+        $response = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$aboutCards): void {
+            if (str_contains($query->sql, 'payment_cards"')) {
+                $aboutCards[] = $query->sql;
+            }
+        }, fn(): ResponseInterface => $this->putJson("/api/admin/payment-methods/{$method->id}", ['label' => 'زرین‌پال', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'clear_merchant_id' => false, 'sandbox' => true]));
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame([], $aboutCards, 'a gateway has no cards to lock');
         self::assertSame(['حالت آزمایشی: پولی جابه‌جا نمی‌شود', true], [$this->decode($response)['method']['summary'], $this->decode($response)['method']['config']['sandbox']]);
     }
 
@@ -595,7 +610,11 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
             'api_key' => ["کلید \u{2068}API\u{2069} درگاه \u{2068}NOWPayments\u{2069} را وارد کنید."],
             'ipn_secret' => ["کلید \u{2068}IPN\u{2069} درگاه \u{2068}NOWPayments\u{2069} را وارد کنید."],
         ], $this->decode($add([]))['errors']);
-        self::assertSame(['usd_rate'], array_keys($this->decode($add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'usd_rate' => '500']))['errors']), 'a rate below 1,000 Toman is a mistyped one');
+        self::assertSame(['usd_rate' => ['نرخ هر دلار یا ۰ است (نرخ «دلار آمریکا» در «نرخ ارز») یا دست‌کم ۱٬۰۰۰ تومان.']], $this->decode($add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'usd_rate' => '500']))['errors'], 'a rate below 1,000 Toman is a mistyped one');
+        // 0: the shop's dollar rate («نرخ ارز»), the method none of its own.
+        $shops = $add(['label' => 'NOWPayments (نرخ ارز)', 'api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'usd_rate' => '۰']);
+        self::assertSame(201, $shops->getStatusCode(), (string) $shops->getBody());
+        self::assertSame(['هر دلار به نرخ «نرخ ارز»', 0], [$this->decode($shops)['method']['summary'], $this->decode($shops)['method']['config']['usd_rate']]);
         self::assertSame(['coin'], array_keys($this->decode($add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'coin' => 'تتر']))['errors']));
 
         $response = $add(['api_key' => FakeNowPayments::KEY, 'ipn_secret' => FakeNowPayments::IPN_SECRET, 'coin' => ' USDTTRC20 ']);
@@ -811,6 +830,63 @@ final class AdminPaymentMethodsApiTest extends HttpTestCase
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $row = $this->decode($response)['method'];
         self::assertSame(['ارز: انتخاب مشتری در صفحه ریختم', true], [$row['summary'], $row['config']['secret']['set']]);
+    }
+
+    /** @return iterable<string, array{string, class-string, string, string, array<string, string>}> The driver, its gateway's stand-in, its key, how the screen shows it, and the form's other fields */
+    public static function methodsOfAKey(): iterable
+    {
+        yield 'Bluepal' => ['bluepal', FakeBluepal::class, FakeBluepal::KEY, '••••••f605', ['merchant_id' => FakeBluepal::MERCHANT]];
+        yield 'Rialit' => ['rialit', FakeRialit::class, FakeRialit::KEY, '••••••6e3a', []];
+    }
+
+    /**
+     * Bluepal and Rialit through the panels' API: the key kept encrypted, shown by its last characters alone in every
+     * answer, kept when left blank, and in no refusal nor log line.
+     *
+     * @param class-string $gateway
+     * @param array<string, string> $more
+     */
+    #[DataProvider('methodsOfAKey')]
+    public function testABluepalOrRialitMethodKeepsItsKeyEncryptedAndSaysItNowhere(string $driver, string $gateway, string $key, string $hint, array $more): void
+    {
+        $this->config(['app.url' => 'https://shop.example']);
+        $this->outgoingFake($gateway);
+        $logs = $this->logs();
+        $form = $more + ['driver' => $driver, 'label' => 'درگاه', 'enabled' => true, 'min_amount' => '', 'max_amount' => '', 'clear_api_key' => false];
+        $save = fn(int $id, array $fields): ResponseInterface => $this->putJson("/api/admin/payment-methods/{$id}", $fields + array_diff_key($form, ['driver' => 0]));
+
+        $refused = $this->postJson('/api/admin/payment-methods', ['api_key' => "{$key} \u{200C}ی"] + $form);
+        self::assertSame([422, ['api_key']], [$refused->getStatusCode(), array_keys($this->decode($refused)['errors'])]);
+
+        $added = $this->postJson('/api/admin/payment-methods', ['api_key' => $key] + $form);
+        self::assertSame(201, $added->getStatusCode(), (string) $added->getBody());
+        $id = $this->decode($added)['method']['id'];
+        $row = static fn(): array => PaymentMethod::query()->findOrFail($id)->config ?? [];
+        self::assertStringStartsWith('encrypted:', (string) $row()['api_key']);
+        self::assertStringNotContainsString($key, json_encode($row(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        $of = $this->service(GatewayRegistry::class)->find($driver) ?? self::fail('no such driver');
+        $read = fn(): mixed => $this->service(MethodSettings::class)->read($of, $row())['api_key'];
+        self::assertSame($key, $read());
+
+        // Saved again with the key blank: the kept one stays.
+        $kept = $save($id, ['api_key' => '']);
+        self::assertSame($key, $read());
+        // Another key the form will not take, then none at all: the kept one stays too.
+        $other = $save($id, ['api_key' => 'کلید تازه']);
+        $none = $save($id, ['api_key' => '', 'clear_api_key' => true]);
+        self::assertSame([422, 422], [$other->getStatusCode(), $none->getStatusCode()]);
+        self::assertSame($key, $read());
+
+        $list = $this->get('/api/admin/payment-methods');
+        foreach ([$added, $kept] as $answer) {
+            self::assertSame(['set' => true, 'hint' => $hint], $this->decode($answer)['method']['config']['api_key']);
+        }
+        foreach ([$refused, $added, $kept, $other, $none, $list] as $answer) {
+            self::assertStringNotContainsString($key, (string) $answer->getBody());
+        }
+        foreach ($logs->getRecords() as $record) {
+            self::assertStringNotContainsString($key, $record->message . json_encode($record->context, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        }
     }
 
     /**

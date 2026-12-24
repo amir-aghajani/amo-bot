@@ -35,7 +35,7 @@ final class ProxyHost extends Field
 
     public function type(): FieldType
     {
-        return FieldType::Text;
+        return FieldType::Host;
     }
 
     public function required(): bool
@@ -76,6 +76,6 @@ final class ProxyHost extends Field
             return true;
         }
 
-        return preg_match('/^[\d.]+$/', $host) !== 1 && filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        return preg_match('/^[\d.]+\z/', $host) !== 1 && filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
     }
 }

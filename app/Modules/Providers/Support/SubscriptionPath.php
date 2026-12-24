@@ -18,6 +18,30 @@ final class SubscriptionPath
     private const FOLDERS_MAX = 3;
 
     /**
+     * Whose the first of `$tokens` (parts of a link a customer sent) the panel's subscription route knows is, shown to it
+     * one after another under `$path`'s (find(), asked only when there is a token to show); '' for none's.
+     *
+     * @param list<string> $tokens
+     * @param \Closure(): ?string $path
+     * @param \Closure(string $path, string $token): string $owner The client's name the route answers a token with; '' for none
+     */
+    public static function ownerOf(array $tokens, \Closure $path, \Closure $owner): string
+    {
+        $under = $tokens === [] ? null : $path();
+        if ($under === null) {
+            return '';
+        }
+        foreach ($tokens as $token) {
+            $name = $owner($under, $token);
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        return '';
+    }
+
+    /**
      * The path `$link` is served under — `$answers` says whether the panel's route under a path answers a token with the
      * link's own client —; null for a link without a folder before its token, or with none answering.
      *

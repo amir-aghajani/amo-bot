@@ -10,6 +10,7 @@ use App\Core\Support\Picture;
 use App\Core\Support\Uploads;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Api\BotApi;
+use App\Modules\Telegram\Api\Limits as TelegramLimits;
 use App\Modules\Tutorials\Enums\BotOnly;
 use App\Modules\Tutorials\Enums\MediaKind;
 use App\Modules\Tutorials\Exceptions\DiskFullException;
@@ -20,6 +21,7 @@ use App\Modules\Tutorials\Support\Limits;
 use App\Modules\Tutorials\Support\Photos;
 use App\Support\Persian;
 use App\Support\Validation;
+use GuzzleHttp\Psr7\Utils;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UploadedFileInterface;
 use Psr\Log\LoggerInterface;
@@ -29,12 +31,13 @@ use Psr\Log\LoggerInterface;
  * of its own (`<bot id>/`), each under a random name the shop makes, with its kind's extension. A file is judged by its
  * first bytes (FileKinds) and copied a chunk at a time — a 50 MB video is never in memory —, a picture written again
  * without its metadata (Photos), written whole to a temporary name first (KeptFile), put in place under its name only
- * with its row (place(), GuideMedia) or let go of (drop()). Held to its kind's limit (Limits), an agent's shop to its
- * quota (Limits::AGENT_QUOTA: the files on the host, usage()), and refused while the host's disk is nearly full
- * (Uploads::ROOM, the room every upload keeps: DiskFullException). A row's `path` is trusted only in the shape this
- * folder writes, in its own shop's sub-folder: a row restored from elsewhere names no other file. Deleted by discard(),
- * once what deleted its row is saved; one no row names is put aside by sweep() (after a restore, and once a day) and
- * deleted by purge() once no state kept from before a restore can name it again.
+ * with its row (place(), GuideMedia) or let go of (drop()) — a file the shop keeps copied for another row the same way
+ * (duplicate()). Held to its kind's limit (Limits), an agent's shop to its quota (Limits::AGENT_QUOTA: the files on the
+ * host, usage()), and refused while the host's disk is nearly full (Uploads::ROOM, the room every upload keeps:
+ * DiskFullException). A row's `path` is trusted only in the shape this folder writes, in its own shop's sub-folder: a
+ * row restored from elsewhere names no other file. Deleted by discard(), once what deleted its row is saved; one no row
+ * names is put aside by sweep() (after a restore, and once a day) and deleted by purge() once no state kept from before
+ * a restore can name it again.
  */
 final class TutorialFiles
 {
@@ -46,7 +49,7 @@ final class TutorialFiles
 
     public const NO_FILE = 'فایلی انتخاب نشده است.';
     public const EMPTY = 'فایل خالی است؛ فایل دیگری بفرستید.';
-    public const REFUSED = 'این فایل پذیرفته نمی‌شود: اسکریپت و صفحه وب (مثل php، html، svg یا js) گذاشته نمی‌شود؛ عکس، ویدیو، GIF، برنامه، فایل فشرده یا PDF بفرستید.';
+    public const REFUSED = 'این فایل پذیرفته نمی‌شود: اسکریپت و صفحه وب (مثل php، html، svg یا js) را نمی‌شود گذاشت؛ عکس، ویدیو، GIF، برنامه، فایل فشرده یا PDF بفرستید.';
 
     /** A kept file's name: the shop's sub-folder (1), a random part, its extension. */
     private const KEPT = '~^(\d{1,20})/[0-9a-f]{32}\.[a-z0-9]{1,10}$~D';
@@ -81,11 +84,12 @@ final class TutorialFiles
      * agent's shop within its quota as it is now (GuideMedia checks it again with the row), and none while the disk is
      * nearly full. A file sent to the bot as a photo is Telegram's own picture, its metadata gone already (fromTelegram()).
      *
+     * @param int $freed The bytes of the file it takes the place of (GuideMedia::replace()), free once it is in place
      * @throws ValidationException 422 on `file`
      * @throws DiskFullException 503: the host's disk nearly full
      * @throws \RuntimeException when the folder cannot be written
      */
-    public function upload(UploadedFileInterface $file): KeptFile
+    public function upload(UploadedFileInterface $file, int $freed = 0): KeptFile
     {
         if ($file->getError() === UPLOAD_ERR_NO_FILE) {
             throw ValidationException::on('file', self::NO_FILE);
@@ -98,7 +102,7 @@ final class TutorialFiles
         if ($declared > max(Limits::VIDEO_BYTES, Limits::DOCUMENT_BYTES)) {
             throw ValidationException::on('file', self::tooLarge(MediaKind::Document));
         }
-        $this->assertRoomFor($declared);
+        $this->assertRoomFor($declared, $freed);
 
         $stream = $file->getStream();
         if ($stream->isSeekable()) {
@@ -123,7 +127,7 @@ final class TutorialFiles
         }
         clearstatcache(true, $temporary);
         $size = (int) @filesize($temporary);
-        if ($size === 0 || !$this->fits($size)) {
+        if ($size === 0 || !$this->fits($size - $freed)) {
             Files::delete($temporary);
 
             throw ValidationException::on('file', $size === 0 ? self::EMPTY : self::overQuotaMessage());
@@ -137,20 +141,21 @@ final class TutorialFiles
      * Telegram hands it over (BotApi's 20 MB) and it is what `$kind` says (a photo a picture; a video an MP4; an
      * animation a GIF or an MP4; a document anything but a script or a page) — within an agent's quota as it is now and
      * the disk's room. Else why it stays Telegram's alone: the bot still sends it by its file id. `$size` is what the
-     * message said of it.
+     * message said of it; `$freed` the bytes of the file it takes the place of (GuideMedia::replaceFromTelegram()), free
+     * once it is in place.
      *
      * @throws ValidationException 422 on `file`: a document that is a script or a page, by its name or its bytes
      */
-    public function fromTelegram(string $fileId, MediaKind $kind, ?string $fileName, ?int $size = null): KeptFile|BotOnly
+    public function fromTelegram(string $fileId, MediaKind $kind, ?string $fileName, ?int $size = null, int $freed = 0): KeptFile|BotOnly
     {
         $name = FileKinds::cleanName($fileName);
         if ($kind === MediaKind::Document && FileKinds::refusedName($name)) {
             throw ValidationException::on('file', self::REFUSED);
         }
-        if ($kind === MediaKind::Link || ($size !== null && $size > BotApi::MAX_DOWNLOAD)) {
+        if ($size !== null && $size > BotApi::MAX_DOWNLOAD) {
             return BotOnly::TooBig;
         }
-        if (!$this->fits(max(1, (int) $size))) {
+        if (!$this->fits(max(1, (int) $size) - $freed)) {
             return BotOnly::QuotaFull;
         }
         if (!$this->hasRoomFor((int) $size)) {
@@ -168,11 +173,7 @@ final class TutorialFiles
             return BotOnly::NotDownloaded;
         }
 
-        $handle = @fopen($temporary, 'rb');
-        $head = $handle === false ? '' : (string) fread($handle, FileKinds::HEAD);
-        if ($handle !== false) {
-            fclose($handle);
-        }
+        $head = (string) @file_get_contents($temporary, length: FileKinds::HEAD);
         $sniffed = FileKinds::sniff($head);
         if ($kind === MediaKind::Document && $sniffed === null && FileKinds::isMarkup($head)) {
             Files::delete($temporary);
@@ -180,8 +181,7 @@ final class TutorialFiles
             throw ValidationException::on('file', self::REFUSED);
         }
         $judged = match ($kind) {
-            MediaKind::Photo => $sniffed !== null && $sniffed[0] === MediaKind::Photo ? $sniffed : null,
-            MediaKind::Video => $sniffed !== null && $sniffed[0] === MediaKind::Video ? $sniffed : null,
+            MediaKind::Photo, MediaKind::Video => $sniffed !== null && $sniffed[0] === $kind ? $sniffed : null,
             MediaKind::Animation => $sniffed !== null && $sniffed[0] !== MediaKind::Photo ? [MediaKind::Animation, $sniffed[1], $sniffed[2]] : null,
             default => [MediaKind::Document, FileKinds::DOWNLOAD, FileKinds::extension($name) ?? 'bin'],
         };
@@ -193,6 +193,53 @@ final class TutorialFiles
         }
 
         return new KeptFile(self::nameFor($judged[2]), $kind, $judged[1], $bytes, $name, $temporary);
+    }
+
+    /**
+     * The item's file on the host — in its own shop's sub-folder, wherever that is (pathOf()) — copied a chunk at a time
+     * into the current shop's, under a new name with its extension, written whole to a temporary name and waiting for its
+     * row (place()) or let go of (drop()), as an upload is: its kind, type and name, its size what was written. Null when
+     * the item has no file on the host — one deleted as it was about to be read (replaced in another panel) too. The quota
+     * is the caller's: it counts the whole set it copies.
+     *
+     * @throws DiskFullException 503: the host's disk nearly full
+     * @throws \RuntimeException when a file that is there cannot be read, or the copy cannot be written
+     */
+    public function duplicate(TutorialMedia $from): ?KeptFile
+    {
+        $source = $this->pathOf($from);
+        if ($source === null) {
+            return null;
+        }
+        if (!$this->hasRoomFor((int) @filesize($source))) {
+            throw new DiskFullException();
+        }
+        $handle = @fopen($source, 'rb');
+        if ($handle === false) {
+            clearstatcache(true, $source);
+            if (!is_file($source)) {
+                return null;
+            }
+
+            throw new \RuntimeException("Cannot read {$from->path} in the tutorials' folder.");
+        }
+        $stream = Utils::streamFor($handle);
+        try {
+            // No limit: the file is one the shop keeps already, judged when it came.
+            $temporary = $this->write(self::head($stream), $stream, PHP_INT_MAX) ?? throw new \RuntimeException("Cannot copy {$from->path}.");
+        } finally {
+            $stream->close();
+        }
+        clearstatcache(true, $temporary);
+
+        return new KeptFile(
+            self::nameFor(pathinfo((string) $from->path, PATHINFO_EXTENSION)),
+            $from->kind,
+            $from->mime ?? FileKinds::DOWNLOAD,
+            (int) @filesize($temporary),
+            $from->file_name,
+            $temporary,
+        );
     }
 
     /**
@@ -236,7 +283,7 @@ final class TutorialFiles
 
     /**
      * Whether the bot sends the item as a file: a picture on the host Telegram takes as no photo for its size (a long
-     * scrolling screenshot: Photos::fitsTelegram()), read off its header. A picture the bot alone holds is Telegram's
+     * scrolling screenshot: TelegramLimits::isPhoto()), read off its header. A picture the bot alone holds is Telegram's
      * own photo, which fits.
      */
     public function asFile(TutorialMedia $media): bool
@@ -244,7 +291,7 @@ final class TutorialFiles
         $path = $media->kind === MediaKind::Photo ? $this->pathOf($media) : null;
         $size = $path === null ? null : Picture::sizeOfFile($path);
 
-        return $size !== null && !Photos::fitsTelegram($size[0], $size[1]);
+        return $size !== null && !TelegramLimits::isPhoto($size[0], $size[1]);
     }
 
     /**
@@ -299,7 +346,7 @@ final class TutorialFiles
         $before = max($before, time() - self::SWEPT_DAYS * 86400);
         $directory = $this->folder . '/' . $shop . '/' . self::SWEPT;
         $purged = 0;
-        foreach (is_dir($directory) && !is_link($directory) ? @scandir($directory) ?: [] : [] as $name) {
+        foreach (self::names($directory) as $name) {
             $path = $directory . '/' . $name;
             if (!$this->isKept($shop . '/' . $name, $shop) || !is_file($path) || is_link($path) || (Files::modifiedAt($path) ?? PHP_INT_MAX) >= $before) {
                 continue;
@@ -346,7 +393,7 @@ final class TutorialFiles
             $bytes += $this->pathOf($media) === null ? 0 : (int) $media->size;
         }
         $aside = $this->folder . '/' . CurrentBot::id() . '/' . self::SWEPT;
-        foreach (is_dir($aside) && !is_link($aside) ? @scandir($aside) ?: [] : [] as $name) {
+        foreach (self::names($aside) as $name) {
             $path = $aside . '/' . $name;
             $bytes += is_file($path) && !is_link($path) ? (int) @filesize($path) : 0;
         }
@@ -395,7 +442,7 @@ final class TutorialFiles
     public static function overQuotaMessage(): string
     {
         return 'فایل‌های آموزش این فروشگاه روی هم حداکثر ' . Persian::number(intdiv(Limits::AGENT_QUOTA, 1024 * 1024))
-            . ' مگابایت می‌شوند و برای این فایل جا نیست؛ چند فایل دیگر را پاک کنید، یا ویدیو را به صورت لینک بگذارید.';
+            . ' مگابایت می‌شوند و برای این فایل جا نیست؛ چند فایل دیگر را حذف کنید، یا ویدیو را به صورت لینک بگذارید.';
     }
 
     /**
@@ -479,6 +526,12 @@ final class TutorialFiles
         return $directory;
     }
 
+    /** @return list<string> The names in a folder; none for one not there, a link, or one that cannot be read. */
+    private static function names(string $directory): array
+    {
+        return is_dir($directory) && !is_link($directory) ? @scandir($directory) ?: [] : [];
+    }
+
     /** Each file the shop's rows name that sweep() put aside, back in place. */
     private function bringBack(int $shop): void
     {
@@ -499,8 +552,8 @@ final class TutorialFiles
     private function putAside(int $shop, int $age): int
     {
         $directory = $this->folder . '/' . $shop;
-        $names = is_dir($directory) && !is_link($directory) ? @scandir($directory) : false;
-        if ($names === false) {
+        $names = self::names($directory);
+        if ($names === []) {
             return 0;
         }
         try {
@@ -569,12 +622,15 @@ final class TutorialFiles
     }
 
     /**
+     * `$bytes` more on the host, `$freed` of them let go of once they are in place: the quota counts what is left, the
+     * disk the whole (the old file stays until then).
+     *
      * @throws ValidationException 422 on `file`: an agent's shop past its quota
      * @throws DiskFullException 503: the disk nearly full
      */
-    private function assertRoomFor(int $bytes): void
+    private function assertRoomFor(int $bytes, int $freed = 0): void
     {
-        if (!$this->fits($bytes)) {
+        if (!$this->fits($bytes - $freed)) {
             throw ValidationException::on('file', self::overQuotaMessage());
         }
         if (!$this->hasRoomFor($bytes)) {

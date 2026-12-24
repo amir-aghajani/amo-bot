@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Admin\Api\PaymentsController;
+use App\Modules\Notifications\Enums\NoticeType;
+use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
@@ -20,7 +23,10 @@ use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Subscriptions\Enums\RenewalMethod;
+use App\Modules\Subscriptions\Exceptions\RenewalAheadUnseenException;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Telegram\Handlers\PurchaseHandler;
 use App\Modules\Telegram\Handlers\ReceiptHandler;
 use App\Modules\Telegram\Messages;
@@ -30,11 +36,12 @@ use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Input;
-use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Validation;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
@@ -164,33 +171,28 @@ final class AdminPaymentsApiTest extends HttpTestCase
 
     public function testTheListNarrowsToTheShopsDaysAndSaysWhatItTookIn(): void
     {
-        LocalTime::use('Asia/Tehran');
-        try {
-            // 20:00 UTC on the 5th is 23:30 on the 5th in Tehran; 21:00 UTC is already 00:30 on the 6th there.
-            Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'UTC'));
-            $fifth = $this->cardPayment($this->topUpOrder($this->ali, '10000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
-            Carbon::setTestNow(Carbon::parse('2026-10-05 21:00:00', 'UTC'));
-            $paid = $this->cardPayment($this->topUpOrder($this->ali, '30000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
-            $waiting = $this->topUpAwaitingReview('50000.00');
-            Carbon::setTestNow(Carbon::parse('2026-10-06 21:00:00', 'UTC'));
-            $seventh = $this->cardPayment($this->topUpOrder($this->ali, '7000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
-            Carbon::setTestNow(Carbon::parse('2026-10-08 12:00:00', 'UTC'));
-            $list = fn(string $query): array => $this->decode($this->get("/api/admin/payments?{$query}"));
-            $ids = static fn(array $data): array => array_column($data['payments'], 'id');
+        // 20:00 UTC on the 5th is 23:30 on the 5th in Tehran; 21:00 UTC is already 00:30 on the 6th there.
+        Carbon::setTestNow(Carbon::parse('2026-10-05 20:00:00', 'UTC'));
+        $fifth = $this->cardPayment($this->topUpOrder($this->ali, '10000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        Carbon::setTestNow(Carbon::parse('2026-10-05 21:00:00', 'UTC'));
+        $paid = $this->cardPayment($this->topUpOrder($this->ali, '30000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        $waiting = $this->topUpAwaitingReview('50000.00');
+        Carbon::setTestNow(Carbon::parse('2026-10-06 21:00:00', 'UTC'));
+        $seventh = $this->cardPayment($this->topUpOrder($this->ali, '7000.00'), $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        Carbon::setTestNow(Carbon::parse('2026-10-08 12:00:00', 'UTC'));
+        $list = fn(string $query): array => $this->decode($this->get("/api/admin/payments?{$query}"));
+        $ids = static fn(array $data): array => array_column($data['payments'], 'id');
 
-            $sixth = $list('from=2026-10-06&to=2026-10-06');
-            self::assertSame([$waiting->id, $paid->id], $ids($sixth), "the shop's day, not UTC's");
-            self::assertSame([1, '30000.00', 1], [$sixth['meta']['paid'], $sixth['meta']['paid_amount'], $sixth['meta']['awaiting_review']], 'what came in: the paid ones alone; the queue whatever the days');
+        $sixth = $list('from=2026-10-06&to=2026-10-06');
+        self::assertSame([$waiting->id, $paid->id], $ids($sixth), "the shop's day, not UTC's");
+        self::assertSame([1, '30000.00', 1], [$sixth['meta']['paid'], $sixth['meta']['paid_amount'], $sixth['meta']['awaiting_review']], 'what came in: the paid ones alone; the queue whatever the days');
 
-            self::assertSame([$seventh->id, $waiting->id, $paid->id], $ids($list('from=2026-10-06')), 'from a day on');
-            self::assertSame([$fifth->id], $ids($list('to=2026-10-05')), 'up to a day');
-            $this->unchecked(); // bounds no panel sends: its date picker gives dates
-            $all = $list('from=yesterday&to=2026-13-01');
-            self::assertCount(4, $all['payments'], 'a bound that is no date is no bound');
-            self::assertSame([3, '47000.00'], [$all['meta']['paid'], $all['meta']['paid_amount']]);
-        } finally {
-            LocalTime::use('UTC');
-        }
+        self::assertSame([$seventh->id, $waiting->id, $paid->id], $ids($list('from=2026-10-06')), 'from a day on');
+        self::assertSame([$fifth->id], $ids($list('to=2026-10-05')), 'up to a day');
+        $this->unchecked(); // bounds no panel sends: its date picker gives dates
+        $all = $list('from=yesterday&to=2026-13-01');
+        self::assertCount(4, $all['payments'], 'a bound that is no date is no bound');
+        self::assertSame([3, '47000.00'], [$all['meta']['paid'], $all['meta']['paid_amount']]);
     }
 
     public function testTheReceiptIsFetchedFromTelegramAndServedInline(): void
@@ -511,22 +513,8 @@ final class AdminPaymentsApiTest extends HttpTestCase
         $inReview = Payment::query()->findOrFail($this->receipt($this->cardPayment($order, $this->card))->id);
         $payments = $this->service(PaymentService::class);
 
-        $first = function (\Closure $work): string {
-            $this->db()->enableQueryLog();
-            try {
-                $this->db()->flushQueryLog();
-                $work();
-                $queries = array_column($this->db()->getQueryLog(), 'query');
-            } finally {
-                $this->db()->disableQueryLog();
-                $this->db()->flushQueryLog();
-            }
-
-            return array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^(select .* from|update) "\w*(orders|payments)"/', $query) === 1))[0] ?? self::fail('neither row was touched');
-        };
-
-        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => self::assertSame(CancelOutcome::Alone, $payments->cancel($stale, 'support', null))), 'the cancel: its order first');
-        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => self::assertTrue($payments->approve($inReview, 'support', receiptOnly: true))), 'the approval: its order first');
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $this->firstTouch(fn() => self::assertSame(CancelOutcome::Alone, $payments->cancel($stale, 'support', null))), 'the cancel: its order first');
+        self::assertMatchesRegularExpression('/^select "status" from "\w*orders"/', $this->firstTouch(fn() => self::assertTrue($payments->approve($inReview, 'support', receiptOnly: true))), 'the approval: its order first');
         self::assertSame([PaymentStatus::Cancelled, PaymentStatus::Paid], [$stale->refresh()->status, $inReview->refresh()->status]);
     }
 
@@ -539,24 +527,10 @@ final class AdminPaymentsApiTest extends HttpTestCase
         $wallet = $this->service(PaymentMethods::class)->wallet();
         $payments = $this->service(PaymentService::class);
 
-        $first = function (\Closure $work): string {
-            $this->db()->enableQueryLog();
-            try {
-                $this->db()->flushQueryLog();
-                $work();
-                $queries = array_column($this->db()->getQueryLog(), 'query');
-            } finally {
-                $this->db()->disableQueryLog();
-                $this->db()->flushQueryLog();
-            }
-
-            return array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^(select .* from|update|insert into) "\w*(orders|payments)"/', $query) === 1))[0] ?? self::fail('neither row was touched');
-        };
-
         $checkout = $this->purchaseOrder($this->ali, $plan, $server);
-        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => $payments->createForOrder($checkout, $wallet)), 'the checkout: its order first');
+        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $this->firstTouch(fn() => $payments->createForOrder($checkout, $wallet)), 'the checkout: its order first');
         $bySupport = $this->purchaseOrder($this->ali, $plan, $server);
-        self::assertMatchesRegularExpression('/^select "id" from "\w*orders"/', $first(fn() => $payments->payBySupport($bySupport, $wallet, 'support')), 'support\'s order: its order first');
+        self::assertMatchesRegularExpression('/^select "status" from "\w*orders"/', $this->firstTouch(fn() => $payments->payBySupport($bySupport, $wallet, 'support')), 'support\'s order: its order first');
         self::assertSame([OrderStatus::Fulfilled, OrderStatus::Fulfilled], [$checkout->refresh()->status, $bySupport->refresh()->status]);
     }
 
@@ -591,7 +565,7 @@ final class AdminPaymentsApiTest extends HttpTestCase
 
         // Its order paid with another card meanwhile: the receipt still in review is not what paid it.
         $this->paidByCard($waiting->order, $this->cardMethod('کارت دوم'));
-        self::assertSame('سفارش این پرداخت با پرداخت دیگری پرداخت شده است.', $refusal($waiting, 'approve'));
+        self::assertSame('این سفارش با پرداخت دیگری تسویه شده است.', $refusal($waiting, 'approve'));
     }
 
     public function testAnApprovalThatMeetsItsOrderClosedInTheSameMomentIsRefusedAndChangesNothing(): void
@@ -843,6 +817,55 @@ final class AdminPaymentsApiTest extends HttpTestCase
         self::assertSame(['cancelled', null], [$order['status'], $order['paid_at']], 'never paid by it');
         self::assertSame([[$payment->id, 'paid', true]], array_map(static fn(array $row): array => [$row['id'], $row['status'], $row['to_wallet']], $order['payments']));
         self::assertSame($payment->amount, $this->ali->balance());
+        self::assertFalse($this->decode($this->get("/api/admin/payments/{$payment->id}"))['payment']['not_renewed'], 'paid after its order closed: no renewal not delivered');
+    }
+
+    /**
+     * A renewal's online page paid after another renewal of the service was delivered that its checkout had not shown:
+     * its money went to the wallet and its row says why it was not renewed (`not_renewed`), which both doors read in
+     * place of guessing from paid, renewal and cancelled.
+     */
+    public function testARenewalFoundPaidAfterAnotherCameAheadSaysItWasNotRenewed(): void
+    {
+        $this->config(['app.url' => 'https://shop.example']);
+        $this->cubePay();
+        $this->withoutQr();
+        $server = $this->sellingServer('Berlin');
+        $plan = $this->plan(['name' => 'Basic', 'price' => '50000.00'], $server);
+        $gold = $this->plan(['name' => 'Gold', 'price' => '80000.00'], $server);
+        $service = $this->mirrored($this->subscription($this->ali, $plan, $server, 'ali_r_1'));
+        $orders = $this->service(OrderService::class);
+        $late = $this->service(Checkout::class)->pay($this->ali, $this->cubePayMethod(), OrderType::Renewal, $gold->price, fn(?OrderKey $key): Order => $orders->openRenewal($this->ali, $service, $gold, RenewalMethod::Extend, $key))->payment()->refresh();
+        self::assertFalse($this->decode($this->get("/api/admin/payments/{$late->id}"))['payment']['not_renewed'], 'open: nothing landed yet');
+        // Meanwhile a renewal from the wallet came ahead of it (on its own plan: another order): the page's checkout
+        // never showed it.
+        $this->service(WalletService::class)->credit($this->ali, $plan->price, 'test');
+        $ahead = $orders->openRenewal($this->ali, $service, $plan, RenewalMethod::Extend, replacesSeen: CustomerRenewal::ahead($service)->modelKeys());
+        $this->service(PaymentService::class)->createForOrder($ahead, $this->walletMethod());
+        self::assertSame(OrderStatus::Fulfilled, $ahead->refresh()->status, (string) $ahead->notes);
+
+        $this->cubePay()->pay((string) $late->reference);
+        $asked = $this->decode($this->postJson("/api/admin/payments/{$late->id}/check"));
+        self::assertSame(['paid', 'paid', 'cancelled', true, true], [$asked['state'], $asked['payment']['status'], $asked['payment']['order']['status'], $asked['payment']['to_wallet'], $asked['payment']['not_renewed']]);
+        self::assertSame(RenewalAheadUnseenException::REASON, $asked['payment']['description']);
+        self::assertTrue(array_column($this->decode($this->get('/api/admin/payments'))['payments'], 'not_renewed', 'id')[$late->id] ?? null, 'the list says it as the row does');
+        self::assertFalse($this->decode($this->get('/api/admin/payments/' . $ahead->payments()->sole()->id))['payment']['not_renewed'], 'the renewal delivered');
+    }
+
+    /** The first statement `$work` reads or writes an order or a payment with: the row it locks first. */
+    private function firstTouch(\Closure $work): string
+    {
+        $this->db()->enableQueryLog();
+        try {
+            $this->db()->flushQueryLog();
+            $work();
+            $queries = array_column($this->db()->getQueryLog(), 'query');
+        } finally {
+            $this->db()->disableQueryLog();
+            $this->db()->flushQueryLog();
+        }
+
+        return array_values(array_filter($queries, static fn(string $query): bool => preg_match('/^(select .* from|update|insert into) "\w*(orders|payments)"/', $query) === 1))[0] ?? self::fail('neither row was touched');
     }
 
     /** Ali's wallet top-up, opened on CubePay — or refused there — through the checkout every door uses. */
@@ -857,6 +880,38 @@ final class AdminPaymentsApiTest extends HttpTestCase
     }
 
     /** Ali's wallet top-up paid by card, its receipt (a photo) waiting for review. */
+    /** @return iterable<string, array{string, OrderStatus, NoticeType}> The action, what the order comes to, and the notice of it */
+    public static function decisions(): iterable
+    {
+        yield 'approved' => ['approve', OrderStatus::Fulfilled, NoticeType::PaymentSettled];
+        yield 'delivered again' => ['retry', OrderStatus::Fulfilled, NoticeType::PaymentSettled];
+        yield 'refunded' => ['refund', OrderStatus::Refunded, NoticeType::PaymentRefunded];
+    }
+
+    /** Decided and committed, then the customer's account merged into their older one: done all the same, and told there. */
+    #[DataProvider('decisions')]
+    public function testWhatWasDecidedAsTheCustomersAccountIsMergedAwayIsAnsweredAsDone(string $action, OrderStatus $ends, NoticeType $notice): void
+    {
+        $stays = $this->customer(['telegram_id' => null, 'email' => 'ali@example.com']);
+        $stays->forceFill(['created_at' => now()->subYear()])->save();
+        $server = $this->sellingServer();
+        $order = $this->purchaseOrder($this->ali, $this->plan(on: $server), $server, $action === 'approve' ? [] : ['status' => OrderStatus::Failed]);
+        $payment = $action === 'approve' ? $this->receipt($this->cardPayment($order, $this->card)) : $this->cardPayment($order, $this->card, ['status' => PaymentStatus::Paid, 'paid_at' => now()]);
+
+        $merged = false;
+        $response = $this->whileListening(TransactionCommitted::class, function () use ($order, $ends, $stays, &$merged): void {
+            if (!$merged && Order::query()->whereKey($order->id)->where('status', $ends->value)->exists()) {
+                $merged = true;
+                $this->service(AccountMerger::class)->merge($stays, $this->ali, 'root');
+            }
+        }, fn() => $this->postJson("/api/admin/payments/{$payment->id}/{$action}", $action === 'refund' ? [] : null));
+
+        self::assertTrue($merged);
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
+        self::assertSame([$ends, $stays->id], [$order->refresh()->status, $order->user_id]);
+        self::assertSame([$stays->id], Notification::query()->where('type', $notice->value)->pluck('user_id')->all(), 'told once, on the account that stays');
+    }
+
     private function topUpAwaitingReview(string $amount, ?string $note = null): Payment
     {
         return $this->receipt($this->cardPayment($this->topUpOrder($this->ali, $amount), $this->card), $note);

@@ -6,22 +6,22 @@ namespace Tests\Unit\Providers;
 
 use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\ConnectionException;
+use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Client;
-use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\FnStream;
-use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 
 /**
  * A request to a panel through its SOCKS5 proxy: the proxy is the request's own option, and a transport failure is
@@ -37,6 +37,7 @@ final class PanelHttpTest extends TestCase
     public function testTheProxyGoesWithTheRequest(): void
     {
         $panel = new FakePanel();
+        $panel->ok(null, null);
         $http = new PanelHttp($panel->client(), new NullLogger());
 
         $http->send(new PanelConnection(self::PANEL, proxy: self::PROXY), 'GET', '/panel/api/server/status');
@@ -98,7 +99,7 @@ final class PanelHttpTest extends TestCase
             new Response(200, ['Content-Length' => (string) ($most + 1)], '{}'),
             new Response(200, [], FnStream::decorate(Utils::streamFor('{}'), ['getSize' => static fn(): int => $most + 1])),
         );
-        $http = new PanelHttp($panel->client(), new NullLogger());
+        $http = new PanelHttp($panel->client(), new NullLogger(), $most);
 
         self::assertSame('ok', (string) $http->send(new PanelConnection(self::PANEL), 'GET', '/panel/api/inbounds/list')->getBody(), 'up to the cap');
         $progress = $panel->options(0)['progress'] ?? null;
@@ -118,6 +119,62 @@ final class PanelHttpTest extends TestCase
         }
     }
 
+    /**
+     * The cap leaves the host the memory to decode what it lets through: a list of small rows, the shape that takes most
+     * for its size, read at the cap on the least memory_limit the shop asks for.
+     */
+    public function testTheCapFitsTheMemoryLeft(): void
+    {
+        $mib = 1024 * 1024;
+        self::assertSame(PanelHttp::ANSWER_MOST, PanelHttp::most(-1, 900 * $mib), 'no limit');
+        self::assertSame(PanelHttp::ANSWER_MOST, PanelHttp::most(2048 * $mib, 20 * $mib), 'never more than that');
+        self::assertSame($mib, PanelHttp::most(64 * $mib, 64 * $mib), 'any one client\'s answer, however little is left');
+
+        [$limit, $used] = [64 * $mib, 16 * $mib];
+        $most = PanelHttp::most($limit, $used);
+        self::assertGreaterThan(3 * $mib, $most, 'some thousands of clients');
+        $row = '{"id":10001,"email":"ali_10001","enable":true,"totalGB":0,"expiryTime":0,"limitIp":0,"tgId":0,"subId":"abcdefghijklmnop","traffic":{"up":0,"down":0,"lastOnline":0},"inboundIds":[1]}';
+        $body = '[' . implode(',', array_fill(0, intdiv($most, strlen($row) + 1), $row)) . ']';
+        $before = memory_get_usage();
+        $rows = json_decode($body, true);
+        self::assertIsArray($rows);
+        self::assertLessThan($limit - $used, memory_get_usage() - $before + strlen($body), 'the text and its rows');
+    }
+
+    public function testThePagesStartIsMaskedBeforeItIsCutAndNothingThatBeginsAsJsonIsQuoted(): void
+    {
+        $hide = static fn(string $text): string => str_replace('customers-token', '…', $text);
+        foreach (range(186, 199) as $before) {
+            self::assertStringNotContainsString('cust', PanelHttp::excerpt('<p>' . str_repeat('x', $before) . ' customers-token</p>', $hide), "a cut {$before} characters in");
+        }
+        // A long page is read to a size first: the word that cut went through is left out.
+        foreach (range(1, 14) as $kept) {
+            $page = str_repeat(' ', 256 * 1024 - $kept) . 'customers-token';
+            self::assertSame('', PanelHttp::excerpt($page, $hide), "{$kept} characters of it read");
+        }
+
+        foreach (['{"token":"abc', '["abc', '"abc', "\xEF\xBB\xBF{\"token\":\"abc", "  \n{\"token\":\"abc"] as $json) {
+            self::assertSame('', PanelHttp::excerpt($json), $json);
+        }
+        self::assertSame('404 page not found', PanelHttp::excerpt("404 page\n not found"));
+    }
+
+    /** A customer's secret in a call's path or query goes to the panel as it is, and into no failure of the call. */
+    public function testWhatACallCarriesOfACustomersIsMaskedInItsFailuresAlone(): void
+    {
+        $panel = new FakePanel();
+        $panel->raw(new Response(200, [], 'ok'), new Response(200, [], 'ok'));
+        $http = new PanelHttp($panel->client(), new NullLogger());
+
+        $http->send(new PanelConnection(self::PANEL), 'GET', '/links/kq3xj8vr2mn9pl4w', [PanelHttp::CARRIES => ['kq3xj8vr2mn9pl4w']]);
+        self::assertSame('/abc/links/kq3xj8vr2mn9pl4w', $panel->request(0)->getUri()->getPath());
+        self::assertArrayNotHasKey(PanelHttp::CARRIES, $panel->options(0), 'no option of Guzzle\'s');
+        self::assertStringNotContainsString('kq3xj8vr2mn9pl4w', (new ProviderException('GET /links/kq3xj8vr2mn9pl4w failed'))->getMessage());
+
+        $http->send(new PanelConnection(self::PANEL), 'GET', '/status');
+        self::assertSame('kq3xj8vr2mn9pl4w', (new ProviderException('kq3xj8vr2mn9pl4w'))->getMessage(), 'the next call carries none');
+    }
+
     public function testATransferCurlStoppedPastTheCapIsSaidAsThatNotAsAnUnreachablePanel(): void
     {
         $transport = static function (RequestInterface $request, array $options): RejectedPromise {
@@ -134,7 +191,7 @@ final class PanelHttpTest extends TestCase
     private function failure(string $message, bool $proxied): ConnectionException
     {
         $panel = new FakePanel();
-        $panel->refuse(new ConnectException($message, new Request('GET', self::PANEL)));
+        $panel->refuse(PanelFailures::curl($message));
 
         try {
             (new PanelHttp($panel->client(), new NullLogger()))->send(new PanelConnection(self::PANEL, proxy: $proxied ? self::PROXY : null), 'GET', '/panel/api/server/status');

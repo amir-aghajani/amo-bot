@@ -4,34 +4,37 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Handlers;
 
-use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Rewards\DTO\Spun;
-use App\Modules\Rewards\Enums\RewardKind;
 use App\Modules\Rewards\Enums\WheelRefusal;
 use App\Modules\Rewards\Exceptions\WheelRefusedException;
 use App\Modules\Rewards\Models\WheelPrize;
 use App\Modules\Rewards\Services\LuckyWheel;
 use App\Modules\Rewards\Services\WheelSettings;
+use App\Modules\Settings\Services\PriceDisplay;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Keyboard\Buttons;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
+use App\Modules\Telegram\Notifications\OwedMessage;
+use App\Modules\Telegram\Notifications\OwedMessages;
+use App\Modules\Telegram\Notifications\WheelResult;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\Html;
-use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Telegram\Update\CallbackData;
 use App\Support\Money;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
 
 /**
- * «🎡 گردونه شانس»: home() shows the prizes, the cost and «🎡 بچرخان» (or when the next spin is). `wheel:spin` spins it
- * through Rewards\Services\LuckyWheel and answers at once, in one message: the wheel's slices with the one it landed on
- * marked, and what came of it under them. There is no animation: a handler never sleeps, since under bot:poll every other
- * chat would wait. A spin refused before anything was spent says why (too soon, a short wallet, off, nothing to win).
+ * «🎡 گردونه شانس»: home() shows the prizes, the cost and «🎡 بچرخان» (or when the next spin is), and the chat waits on
+ * that one spin at that cost (STATE). `wheel:spin:<cost>` claims it, so a second tap spins nothing, and spins it through
+ * Rewards\Services\LuckyWheel, which refuses a cost other than the button's. It answers at once, in one message: the
+ * wheel's slices with the one it landed on marked, and what came of it under them. There is no animation: a handler never
+ * sleeps, since under bot:poll every other chat would wait. A spin refused before anything was spent says why (too soon, a
+ * short wallet, off, nothing to win).
  */
 final class WheelHandler implements Handler
 {
@@ -39,18 +42,25 @@ final class WheelHandler implements Handler
 
     private const SPIN = 'spin';
 
+    /** The chat's state while the wheel is on screen with «بچرخان», the cost it shows after it. */
+    private const STATE = 'wheel.spin.';
+
     public function __construct(
         private readonly LuckyWheel $wheel,
         private readonly WheelSettings $settings,
         private readonly MainMenu $menu,
         private readonly Buttons $buttons,
         private readonly BotTexts $texts,
+        private readonly WheelResult $results,
+        private readonly PriceDisplay $prices,
+        private readonly OwedMessages $owed,
     ) {}
 
     public function handle(Context $ctx): void
     {
-        if ($ctx->update->callbackArgs(self::PREFIX) === [self::SPIN]) {
-            $this->spin($ctx);
+        $args = $ctx->update->callbackArgs(self::PREFIX) ?? [];
+        if (($args[0] ?? '') === self::SPIN) {
+            $this->spin($ctx, $args[1] ?? '');
 
             return;
         }
@@ -61,6 +71,7 @@ final class WheelHandler implements Handler
     /** The menu's «🎡 گردونه شانس»: the slices, the cost, and «بچرخان» — or when the next spin is. */
     public function home(Context $ctx): void
     {
+        $ctx->session->clear();
         try {
             $state = $this->wheel->state($ctx->user);
         } catch (WheelRefusedException $e) {
@@ -79,42 +90,72 @@ final class WheelHandler implements Handler
         $text = $this->texts->render(BotText::WheelScreen, [
             'prizes' => Html::lines(...$lines),
             'cost' => $state->cost > 0
-                ? $this->texts->part(BotText::WheelCost, ['amount' => Money::format($state->cost), 'every' => $every])
+                ? $this->texts->part(BotText::WheelCost, ['amount' => $this->prices->messages()->format($state->cost), 'every' => $every])
                 : $this->texts->part(BotText::WheelFree, ['every' => $every]),
             'turn' => $this->turn($state->nextAt),
         ]);
-        $keyboard = $state->nextAt === null
-            ? InlineKeyboard::make()->row(InlineKeyboard::callback($this->texts->get(BotText::WheelSpinButton), CallbackData::build(self::PREFIX, self::SPIN), 'success'))
-            : null;
+        $keyboard = null;
+        if ($state->nextAt === null) {
+            $ctx->session->enter(self::STATE . $state->cost);
+            $keyboard = InlineKeyboard::make()->row(InlineKeyboard::callback($this->texts->get(BotText::WheelSpinButton), CallbackData::build(self::PREFIX, self::SPIN, $state->cost), 'success'));
+        }
 
         $this->menu->screen($ctx, $text, $keyboard);
     }
 
-    /** `wheel:spin`: the wheel turned and what came of it — or why it did not turn. */
-    private function spin(Context $ctx): void
+    /**
+     * `wheel:spin:<cost>`: the wheel turned at the cost its screen showed and what came of it — or why it did not turn. A
+     * second tap, or a button of a screen the chat left (one drawn before the button named a cost too), turns nothing: too
+     * soon is said so, else the wheel is shown as it now is, to spin from.
+     */
+    private function spin(Context $ctx, string $cost): void
     {
+        if (!ctype_digit($cost) || !$ctx->session->claim(self::STATE . $cost)) {
+            $ctx->session->clear();
+            $next = $this->wheel->nextSpinAt($ctx->user);
+            $next === null ? $this->changed($ctx) : $this->tooSoon($ctx, $next);
+
+            return;
+        }
         try {
-            $spun = $this->wheel->spin($ctx->user);
+            $spun = $this->wheel->spin($ctx->user, shown: (int) $cost);
         } catch (WheelRefusedException $e) {
             $this->refused($ctx, $e);
 
             return;
         }
 
-        $ctx->edit(BotTexts::paragraphs($this->landing($spun), $this->result($ctx, $spun)), ['reply_markup' => $this->buttons->backOnly(MainMenu::WHEEL)]);
+        $ctx->done();
+        $words = BotTexts::paragraphs($this->landing($spun), $this->result($ctx, $spun));
+        $back = ['reply_markup' => $this->buttons->backOnly(MainMenu::WHEEL)];
+        $this->owed->tell($ctx, OwedMessage::words($words), static fn(): ?int => $ctx->edit($words, $back), $this->texts->get(BotText::DoneUnsent), $back);
     }
 
     /** A spin refused before anything was spent on it. */
     private function refused(Context $ctx, WheelRefusedException $e): void
     {
+        $style = $this->prices->messages();
         match ($e->reason) {
-            WheelRefusal::TooSoon => $ctx->answer($this->texts->render(BotText::WheelTooSoon, ['left' => self::left($e->nextAt ?? now())]), alert: true),
+            WheelRefusal::TooSoon => $this->tooSoon($ctx, $e->nextAt ?? now()),
+            WheelRefusal::Repriced => $this->changed($ctx),
             WheelRefusal::Short => $ctx->edit($this->texts->render(BotText::WheelShort, [
-                'amount' => Money::format($this->settings->cost()),
-                'missing' => Money::format(Money::subtract($this->settings->cost(), $e->balance ?? '0')),
+                'amount' => $style->format($this->settings->cost()),
+                'missing' => $style->format(Money::subtract($this->settings->cost(), $e->balance ?? '0')),
             ]), ['reply_markup' => InlineKeyboard::make()->row($this->buttons->topUp())->row($this->buttons->back(MainMenu::WHEEL))->build()]),
             default => $ctx->edit($this->refusal($e->reason), ['reply_markup' => $this->buttons->backOnly(MainMenu::WHEEL)]),
         };
+    }
+
+    private function tooSoon(Context $ctx, Carbon $next): void
+    {
+        $ctx->answer($this->texts->render(BotText::WheelTooSoon, ['left' => self::left($next)]), alert: true);
+    }
+
+    /** The screen the button was on is no longer the wheel's: said, and the wheel as it now is. */
+    private function changed(Context $ctx): void
+    {
+        $ctx->answer($this->texts->get(BotText::WheelChanged), alert: true);
+        $this->home($ctx);
     }
 
     /** The wheel's slices, one a line, the one it landed on marked. */
@@ -132,34 +173,14 @@ final class WheelHandler implements Handler
     private function result(Context $ctx, Spun $spun): string
     {
         $label = $spun->spin->label;
+        if ($spun->unsure()) {
+            return $this->texts->render(BotText::WheelUnsure, ['prize' => $label, 'turn' => $this->turn($this->wheel->nextSpinAt($ctx->user))]);
+        }
         if ($spun->given === null) {
-            return $this->texts->render(BotText::WheelFailed, [
-                'prize' => $label,
-                'reason' => (string) $spun->failure,
-                'refund' => $spun->refunded ? $this->texts->part(BotText::WheelRefunded) : '',
-            ]);
+            return $this->results->failed($label, (string) $spun->failure, $spun->refunded);
         }
 
-        $turn = $this->turn($this->wheel->nextSpinAt($ctx->user));
-        $reward = $spun->given->reward;
-        $given = match ($reward->kind) {
-            RewardKind::Nothing => null,
-            RewardKind::Wallet => $this->texts->part(BotText::WheelGivenWallet, [
-                'amount' => Money::format($reward->amount ?? '0'),
-                'balance' => Messages::balance($ctx->user->balance()),
-            ]),
-            RewardKind::Traffic, RewardKind::Days => $this->texts->part(BotText::WheelGivenService, [
-                'extra' => $reward->words(),
-                'client' => (string) $spun->given->subscription?->shownAs(),
-            ]),
-            RewardKind::Plan => $spun->given->order?->status === OrderStatus::Fulfilled
-                ? $this->texts->part(BotText::WheelGivenPlan, ['plan' => $reward->plan === null ? '' : PremiumText::plan($reward->plan)])
-                : $this->texts->part(BotText::WheelGivenPlanPending, ['plan' => $reward->plan === null ? '' : PremiumText::plan($reward->plan), 'order' => (string) $spun->given->order?->id]),
-        };
-
-        return $given === null
-            ? $this->texts->render(BotText::WheelNothing, ['turn' => $turn])
-            : $this->texts->render(BotText::WheelWon, ['prize' => $label, 'given' => $given, 'turn' => $turn]);
+        return $this->results->won($ctx->user, $label, $spun->given, $this->prices->messages(), $this->turn($this->wheel->nextSpinAt($ctx->user)));
     }
 
     /** When the next spin is — or nothing, while one may spin now. */

@@ -10,10 +10,12 @@ use App\Core\Security\ReadableCode;
 use App\Modules\Agency\Services\AgencyStanding;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Catalog\Enums\PlanBilling;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Payments\Models\Payment;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Rewards\DTO\Reward;
 use App\Modules\Rewards\Enums\GiftCodeKind;
@@ -24,11 +26,13 @@ use App\Modules\Rewards\Models\GiftCode;
 use App\Modules\Rewards\Services\Eligibility;
 use App\Modules\Rewards\Services\GiftCodes;
 use App\Modules\Rewards\Services\Rewards;
+use App\Modules\Rewards\Tasks\GiveGiftsTask;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Support\LocalTime;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
 
@@ -60,14 +64,14 @@ final class GiftCodesTest extends DatabaseTestCase
         self::assertCount(40, $made['codes']);
         self::assertCount(40, array_unique($made['codes']));
         foreach ($made['codes'] as $code) {
-            self::assertMatchesRegularExpression('/^NOWRUZ[' . ReadableCode::ALPHABET . ']{' . GiftCodes::RANDOM_LENGTH . '}$/', $code);
+            self::assertMatchesRegularExpression('/^NOWRUZ[' . ReadableCode::ALPHABET . ']{' . GiftCodes::RANDOM_LENGTH . '}\z/', $code);
         }
 
         $kept = GiftCode::query()->where('batch', 'نوروز ۱۴۰۵')->get();
         self::assertCount(40, $kept);
         self::assertSame(['50000.00'], $kept->pluck('amount')->unique()->values()->all());
         self::assertSame(GiftCodeKind::Wallet, $kept->firstOrFail()->kind);
-        self::assertSame('2026-10-21T00:00:00+00:00', $kept->firstOrFail()->expires_at?->toIso8601String(), "the end of that day in the shop's zone");
+        self::assertSame('2026-10-20T20:30:00+00:00', $kept->firstOrFail()->expires_at?->toIso8601String(), "the end of that day in the shop's zone");
     }
 
     public function testABatchIsRefusedWholeWithEveryReason(): void
@@ -93,7 +97,7 @@ final class GiftCodesTest extends DatabaseTestCase
         $make = fn(string $day): array => $this->codes()->make(['count' => 1, 'kind' => 'wallet', 'amount' => '50000', 'batch' => $day, 'expires_on' => $day]);
 
         $make(LocalTime::LAST_DAY);
-        self::assertSame('2038-01-18T00:00:00+00:00', GiftCode::query()->sole()->expires_at?->toIso8601String(), "before MySQL's TIMESTAMP ends (2038-01-19 03:14:07 UTC)");
+        self::assertSame('2038-01-17T20:30:00+00:00', GiftCode::query()->sole()->expires_at?->toIso8601String(), "before MySQL's TIMESTAMP ends (2038-01-19 03:14:07 UTC)");
 
         foreach (['2038-01-18', '2126-03-01', '9999-12-31'] as $day) {
             try {
@@ -187,6 +191,33 @@ final class GiftCodesTest extends DatabaseTestCase
         $this->assertRefused(GiftCodeRefusal::Unavailable, fn() => $this->codes()->redeem($this->ali, 'PLANGIFT2345'));
 
         self::assertNull(GiftCode::query()->sole()->redeemed_at, 'still the customer\'s to try later');
+    }
+
+    public function testACodeAnotherHeldAndGaveBackMeanwhileIsTakenNotExpired(): void
+    {
+        $this->giftCode('TWINCODE2345');
+        $sara = $this->customer(['telegram_id' => 7002]);
+        $code = GiftCode::query()->sole();
+
+        // The other takes it once it is read here, and is given nothing — the code is free again — as this take has failed.
+        $asked = 0;
+        $refused = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$asked, $code, $sara): void {
+            if (!str_contains($query->sql, self::sqlTable('gift_codes')) || !in_array(++$asked, [1, 3], true)) {
+                return;
+            }
+            GiftCode::query()->whereKey($code->id)->update($asked === 1 ? ['redeemed_by' => $sara->id, 'redeemed_at' => now()] : ['redeemed_by' => null, 'redeemed_at' => null]);
+        }, function (): ?GiftCodeRefusal {
+            try {
+                $this->codes()->redeem($this->ali, 'TWINCODE2345');
+            } catch (GiftCodeRefusedException $e) {
+                return $e->reason;
+            }
+
+            return null;
+        });
+
+        self::assertSame(GiftCodeRefusal::Taken, $refused);
+        self::assertSame('0.00', $this->ali->balance());
     }
 
     public function testAPlanThatStopsDeliveringOnceTakenGivesTheCodeBack(): void
@@ -328,6 +359,77 @@ final class GiftCodesTest extends DatabaseTestCase
         self::assertSame([], FakeProvider::$created);
     }
 
+    /** @return iterable<string, array{string}> The write the process dies at, and with it everything after */
+    public static function deaths(): iterable
+    {
+        yield 'the code taken, no order yet' => ['orders'];
+        yield 'its order made, not settled' => ['payments'];
+    }
+
+    #[DataProvider('deaths')]
+    public function testAProcessThatDiesOnceThePlansCodeIsTakenLosesNeitherTheCodeNorTheService(string $table): void
+    {
+        $plan = $this->plan([], $this->sellingServer());
+        $this->giftCode('PLANGIFT2345', ['kind' => GiftCodeKind::Plan, 'amount' => null, 'plan_id' => $plan->id]);
+
+        // Dead from that write on, its clean-up too; `over` once the next process is the one at work.
+        $process = new \ArrayObject(['dead' => false, 'over' => false]);
+        $this->db()->beforeExecuting(static function (string $query) use ($table, $process): void {
+            $process['dead'] = $process['dead'] || str_starts_with($query, 'insert into ' . self::sqlTable($table));
+            if ($process['dead'] && !$process['over']) {
+                throw new \RuntimeException('the process died');
+            }
+        });
+        try {
+            $this->codes()->redeem($this->ali, 'PLANGIFT2345');
+        } catch (\Throwable) {
+            // Its last breath.
+        }
+        self::assertTrue($process['dead'], 'nothing was cut short');
+        $process['over'] = true;
+
+        if (GiftCode::query()->sole()->redeemed_at === null) {
+            self::assertSame(0, Order::query()->count(), 'neither taken nor ordered: the customer sends it again');
+            $this->codes()->redeem($this->ali, 'PLANGIFT2345');
+        } else {
+            $this->service(GiveGiftsTask::class)->run();
+            self::assertSame([], FakeProvider::$created, 'maybe at work still');
+            Carbon::setTestNow(now()->addMinutes(3));
+            $this->service(GiveGiftsTask::class)->run();
+            $this->service(GiveGiftsTask::class)->run();
+        }
+
+        $code = GiftCode::query()->sole();
+        $order = Order::query()->sole();
+        self::assertSame([$this->ali->id, $order->id, OrderStatus::Fulfilled], [$code->redeemed_by, $code->order_id, $order->status]);
+        self::assertCount(1, FakeProvider::$created, 'one service');
+    }
+
+    public function testAnOrderThatCannotBeSettledIsCancelledAndItsCodeGivenBack(): void
+    {
+        $plan = $this->plan([], $this->sellingServer());
+        $this->giftCode('PLANGIFT2345', ['kind' => GiftCodeKind::Plan, 'amount' => null, 'plan_id' => $plan->id]);
+
+        $failed = $this->whileListening('eloquent.creating: ' . Payment::class, static fn() => throw new \RuntimeException('The payment broke.'), function (): ?\RuntimeException {
+            try {
+                $this->codes()->redeem($this->ali, 'PLANGIFT2345');
+            } catch (\RuntimeException $e) {
+                return $e;
+            }
+
+            return null;
+        });
+
+        self::assertSame('The payment broke.', $failed?->getMessage());
+        $order = Order::query()->sole();
+        self::assertSame([OrderStatus::Cancelled, GiftCodes::NOTE_NOT_MADE], [$order->status, $order->notes]);
+        $code = GiftCode::query()->sole();
+        self::assertSame([null, null, null], [$code->redeemed_at, $code->redeemed_by, $code->order_id]);
+
+        $this->codes()->redeem($this->ali, 'PLANGIFT2345');
+        self::assertCount(1, FakeProvider::$created, 'theirs to use again');
+    }
+
     public function testExpiredUnknownAndOffAreRefused(): void
     {
         $this->giftCode('OLDCODE2345', ['expires_at' => now()->subMinute()]);
@@ -361,6 +463,50 @@ final class GiftCodesTest extends DatabaseTestCase
 
         Carbon::setTestNow(now()->addHour()->addMinute());
         $this->assertRefused(GiftCodeRefusal::Taken, fn() => $this->codes()->redeem($this->ali, 'RIGHTCODE234', 'net-1'));
+    }
+
+    /** Guessing from one address under many accounts is held to the address's own count, each account's far from spent. */
+    public function testThirtyWrongCodesFromOneNetworkAndEveryoneBehindItWaits(): void
+    {
+        $this->giftCode('RIGHTCODE234');
+        for ($i = 0; $i < GiftCodes::NETWORK_WRONG_CODES; $i++) {
+            $guest = $i % 5 === 0 ? $this->customer(['telegram_id' => 7100 + $i]) : $guest ?? self::fail('no guest');
+            $this->assertRefused(GiftCodeRefusal::Unknown, fn() => $this->codes()->redeem($guest, "WRONG{$i}", 'net-1'));
+        }
+
+        try {
+            $this->codes()->redeem($this->ali, 'RIGHTCODE234', 'net-1');
+            self::fail('held');
+        } catch (TooManyAttemptsException) {
+            self::assertSame('0.00', $this->ali->balance());
+        }
+
+        $this->codes()->redeem($this->ali, 'RIGHTCODE234', 'net-2');
+        self::assertSame('50000.00', $this->ali->balance(), 'from another network it is taken');
+    }
+
+    public function testACodeIsGoodToItsLastSecondAndNotAtItsEnd(): void
+    {
+        $this->giftCode('LASTSECOND23', ['expires_at' => now()->addSecond()]);
+        $this->giftCode('ATITSEND2345', ['expires_at' => now()]);
+
+        $this->assertRefused(GiftCodeRefusal::Expired, fn() => $this->codes()->redeem($this->ali, 'ATITSEND2345'));
+        $this->codes()->redeem($this->ali, 'LASTSECOND23');
+        self::assertSame('50000.00', $this->ali->balance());
+    }
+
+    /** A plan is judged as the code is redeemed, whatever it was when the code was made. */
+    public function testAPlanNoLongerGivenFreeLeavesTheCodeAsItWas(): void
+    {
+        $plan = $this->plan([], $this->sellingServer());
+        $this->giftCode('PLANGIFT2345', ['kind' => GiftCodeKind::Plan, 'amount' => null, 'plan_id' => $plan->id]);
+
+        foreach (['kept from the shop by the owner' => ['hidden_by_owner' => true], 'paid as it is used' => ['billing' => PlanBilling::Usage]] as $why => $columns) {
+            $plan->forceFill(['hidden_by_owner' => false, 'billing' => PlanBilling::Term, ...$columns])->save();
+            $this->assertRefused(GiftCodeRefusal::Unavailable, fn() => $this->codes()->redeem($this->ali, 'PLANGIFT2345'), $why);
+            self::assertNull(GiftCode::query()->sole()->redeemed_at, $why);
+        }
+        self::assertSame([[], 0], [FakeProvider::$created, Order::query()->count()], 'nothing given');
     }
 
     public function testCodesOfTheShopFoundTheRightOnesCostNothing(): void

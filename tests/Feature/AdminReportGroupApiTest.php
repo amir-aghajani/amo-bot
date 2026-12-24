@@ -56,7 +56,7 @@ final class AdminReportGroupApiTest extends HttpTestCase
         self::assertSame(['purchases', 'renewals', 'tests', 'deletions', 'wallet', 'receipts', 'users', 'errors', 'tickets', 'reviews', 'backups', 'daily'], array_keys($topics), 'no agency of its own; its tickets, its reviews, its backup and its daily report its own');
         self::assertStringEndsWith('؛ و حجم باقی‌مانده نمایندگی.', $topics['daily'], 'its own shop\'s day, with its traffic left — no agents\' sales');
         self::assertStringStartsWith('فایل پشتیبان این فروشگاه', $topics['backups'], 'its own shop\'s file, not the whole installation\'s');
-        self::assertSame('سفارش‌های پرداخت‌شده‌ای که تحویلشان ناموفق بود، با دکمه تلاش دوباره برای مدیرهای ربات؛ و پرداخت‌های آنلاینی که برای بررسی پشتیبانی نگه داشته می‌شوند، چون درگاه آن‌ها را با سفارش یا مبلغ دیگری تایید کرد یا پولشان را تسویه نکرد.', $topics['errors'], 'its own deliveries and held payments, not the servers');
+        self::assertSame('سفارش‌های پرداخت‌شده‌ای که تحویلشان ناموفق بود، با دکمه تلاش دوباره برای مدیرهای ربات؛ هدیه سفارشی که بعد از چند روز تلاش داده نشد؛ و پرداخت‌های آنلاینی که پشتیبانی باید در پنل درگاه بررسی کند: مثلا درگاه آن‌ها را با سفارش یا مبلغ دیگری تایید کرد، پولشان را تسویه نکرد یا از پول دیگری روی آن‌ها خبر داد.', $topics['errors'], 'its own deliveries and held payments, not the servers');
     }
 
     public function testALinkNeedsTheBotsUsernameAndANewOneReplacesTheLast(): void
@@ -69,7 +69,7 @@ final class AdminReportGroupApiTest extends HttpTestCase
         Carbon::setTestNow('2026-10-01 12:00:00');
         $first = $this->group($this->postJson('/api/admin/bot/report-group/link'))['link'];
 
-        self::assertMatchesRegularExpression('~^https://t\.me/amo_shop_bot\?startgroup=reports_[0-9a-f]{32}&admin=manage_topics$~', $first['url']);
+        self::assertMatchesRegularExpression('~^https://t\.me/amo_shop_bot\?startgroup=reports_[0-9a-f]{32}&admin=manage_topics\z~', $first['url']);
         $payload = (string) substr($first['url'], (int) strpos($first['url'], 'reports_'), 40);
         self::assertSame("/start@amo_shop_bot {$payload}", $first['command'], 'what to type into the group instead');
         self::assertSame('2026-10-01T13:00:00+00:00', $first['expires_at']);
@@ -78,6 +78,24 @@ final class AdminReportGroupApiTest extends HttpTestCase
         $second = $this->group($this->postJson('/api/admin/bot/report-group/link'))['link'];
         self::assertNotSame($first['url'], $second['url']);
         self::assertFalse($this->service(ReportGroupState::class)->matches(substr($payload, strlen(ReportGroup::PAYLOAD))), 'the first link stops working');
+    }
+
+    /** A group that cannot be the report group spends its link: the screen names it, says why and when, until a new link is made. */
+    public function testAGroupRefusedWithItsLinkIsNamedUntilANewLinkIsMade(): void
+    {
+        $this->config(['telegram.username' => '@amo_shop_bot']);
+        Carbon::setTestNow('2026-10-01 12:00:00');
+        $link = $this->group($this->postJson('/api/admin/bot/report-group/link'))['link'];
+        Carbon::setTestNow('2026-10-01 12:10:00');
+        $this->service(ReportGroupState::class)->refused(substr((string) strstr($link['command'], ReportGroup::PAYLOAD), strlen(ReportGroup::PAYLOAD)), 'گروه بی‌تاپیک', GroupProblem::ForumOff);
+
+        $group = $this->group($this->get('/api/admin/bot/report-group'));
+        self::assertSame(['title' => 'گروه بی‌تاپیک', 'message' => GroupProblem::ForumOff->message(), 'at' => '2026-10-01T12:10:00+00:00'], $group['attempt']);
+        self::assertSame([false, null], [$group['connected'], $group['link']], 'its link is spent');
+
+        $again = $this->group($this->postJson('/api/admin/bot/report-group/link'));
+        self::assertNull($again['attempt']);
+        self::assertNotNull($again['link']);
     }
 
     public function testAnAgentsShopWhoseBotIsNotHandedOverSaysWhereItsTokenGoes(): void

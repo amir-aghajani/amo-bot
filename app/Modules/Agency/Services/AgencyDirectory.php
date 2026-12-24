@@ -78,7 +78,7 @@ final class AgencyDirectory
     }
 
     /**
-     * The agents, on one level or all, searched by name: their bot, what it sold, what they owe — newest first, or by
+     * The agents, on one level or all, searched by name (or `#12`, the customer's number): their bot, what it sold, what they owe — newest first, or by
      * their wallet, their bot's traffic or what it sold (`sort`).
      */
     public function agents(PageRequest $list): Page
@@ -88,9 +88,7 @@ final class AgencyDirectory
         if ($level !== null) {
             $query->where('agency_level_id', $level);
         }
-        if ($list->term !== '') {
-            User::matching($query, $list->term);
-        }
+        $list->search($query, User::matching(...));
 
         return Page::fetch($query, $list, $this->presentAgent(...), $list->sort([
             'joined' => 'id',
@@ -224,6 +222,7 @@ final class AgencyDirectory
             // Their terms of selling, this month's purchases read with the row (agentRows()); what the owner keeps from their shop.
             'standing' => $bot === null ? null : $this->standing->present($bot, $agent->getAttribute(AgencyStanding::PURCHASED)),
             'hidden' => $bot?->hiddenCounts() ?? ['servers' => 0, 'plans' => 0],
+            'updated_at' => $agent->agency_saved_at?->toIso8601String(),
         ];
     }
 

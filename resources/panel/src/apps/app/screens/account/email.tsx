@@ -8,12 +8,13 @@ import { withRecentSignIn } from '@/apps/app/lib/recent'
 import { useAccount } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
 import { MergeOffer } from '@/apps/app/screens/account/parts/merge-offer'
+import { SHORTEST_PASSWORD } from '@/apps/app/screens/account/parts/password-sheet'
 import { result } from '@/apps/app/telegram/haptics'
 import { confirmBox } from '@/apps/app/telegram/webapp'
 import { Button, MainAction } from '@/apps/app/ui/button'
 import { Field, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { Countdown, IconTile } from '@/apps/app/ui/visuals'
 import type { StoreAccountResponse, StoreCustomer, StoreMergeOfferResponse } from '@/lib/api-types'
@@ -25,9 +26,6 @@ import { digitsOnly, formatNumber } from '@/lib/format'
  * address another account of the shop has answers a merge offer instead (parts/merge-offer), which the customer may take
  * (`POST /me/merge`) or leave. Each step asks a recent sign-in, which lib/recent proves without leaving the app.
  */
-
-/** The shortest password the shop takes (its sign-up rule). */
-const SHORTEST = 8
 
 /** The reason Telegram's fingerprint prompt gives, when the step needs a recent sign-in. */
 const REASON = 'افزودن ایمیل به حساب'
@@ -58,17 +56,6 @@ export default function EmailScreen() {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
 
-  const send = useMutation({
-    mutationFn: (body: { email: string; password: string }) => withRecentSignIn(REASON, () => store.post('/me/identities/email', body)),
-    meta: { quiet: true },
-    onSuccess: ({ expires_in: seconds }, body) => {
-      result('success')
-      setCode('')
-      setStep({ at: 'code', ...body, until: new Date(Date.now() + seconds * 1000).toISOString() })
-    },
-    onError: (error) => refused(error, ['email', 'password']),
-  })
-
   const verify = useMutation({
     mutationFn: (body: { email: string; code: string }) => withRecentSignIn(REASON, () => store.post('/me/identities/email/verify', body)),
     meta: { quiet: true },
@@ -85,6 +72,19 @@ export default function EmailScreen() {
     onError: (error) => refused(error, ['code']),
   })
 
+  const send = useMutation({
+    mutationFn: (body: { email: string; password: string }) => withRecentSignIn(REASON, () => store.post('/me/identities/email', body)),
+    meta: { quiet: true },
+    onSuccess: ({ expires_in: seconds }, body) => {
+      result('success')
+      setCode('')
+      verify.reset()
+      setStep({ at: 'code', ...body, until: new Date(Date.now() + seconds * 1000).toISOString() })
+    },
+    // Asked again from the code's step, there is no field of these on screen to say it under.
+    onError: (error) => refused(error, step.at === 'address' ? ['email', 'password'] : []),
+  })
+
   const merge = useMutation({
     mutationFn: (token: string) => withRecentSignIn('یکی کردن دو حساب', () => store.post('/me/merge', { token })),
     onSuccess: ({ customer }) => {
@@ -96,17 +96,12 @@ export default function EmailScreen() {
     },
   })
 
-  if (account.isError) {
-    return (
-      <Screen back title="افزودن ایمیل">
-        <ErrorView error={account.error} retry={() => void account.refetch()} />
-      </Screen>
-    )
-  }
   if (account.data === undefined) {
     return (
       <Screen back title="افزودن ایمیل">
-        <LoadingBlocks count={2} />
+        <FirstRead of={account}>
+          <LoadingBlocks count={2} />
+        </FirstRead>
       </Screen>
     )
   }
@@ -160,7 +155,7 @@ export default function EmailScreen() {
               inputMode="numeric"
               autoComplete="one-time-code"
               maxLength={6}
-              className="text-center text-heading font-semibold"
+              className="text-center text-heading font-semibold pointer-coarse:text-heading"
               value={code}
               invalid={codeProblem !== undefined}
               onChange={(event) => {
@@ -191,7 +186,7 @@ export default function EmailScreen() {
 
   const emailProblem = send.isError ? fieldProblem(send.error, 'email') : undefined
   const passwordProblem = send.isError ? fieldProblem(send.error, 'password') : undefined
-  const ready = email.trim() !== '' && password.length >= SHORTEST
+  const ready = email.trim() !== '' && password.length >= SHORTEST_PASSWORD
   const submit = () => {
     if (ready && !send.isPending) send.mutate({ email: email.trim(), password })
   }
@@ -220,7 +215,7 @@ export default function EmailScreen() {
           />
         )}
       </Field>
-      <Field label="رمز عبور" error={passwordProblem} hint={`دست‌کم ${formatNumber(SHORTEST)} نویسه؛ برای ورود با این ایمیل`}>
+      <Field label="رمز عبور" error={passwordProblem} hint={`دست‌کم ${formatNumber(SHORTEST_PASSWORD)} کاراکتر؛ برای ورود با این ایمیل`}>
         {(id) => (
           <TextInput
             id={id}

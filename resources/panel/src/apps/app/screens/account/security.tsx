@@ -6,7 +6,7 @@ import { PasswordSheet } from '@/apps/app/screens/account/parts/password-sheet'
 import { SessionsSection } from '@/apps/app/screens/account/parts/sessions'
 import { Screen } from '@/apps/app/ui/screen'
 import { Row, Section } from '@/apps/app/ui/section'
-import { ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { FirstRead, LoadingBlocks } from '@/apps/app/ui/states'
 
 /*
  * «امنیت»: the fingerprint or face that proves it is the customer (on a device whose Telegram has it), the password of
@@ -17,17 +17,12 @@ export default function SecurityScreen() {
   const account = useAccount()
   const [password, setPassword] = useState(false)
 
-  if (account.isError) {
-    return (
-      <Screen back title="امنیت">
-        <ErrorView error={account.error} retry={() => void account.refetch()} />
-      </Screen>
-    )
-  }
   if (account.data === undefined) {
     return (
       <Screen back title="امنیت">
-        <LoadingBlocks count={3} />
+        <FirstRead of={account}>
+          <LoadingBlocks count={3} />
+        </FirstRead>
       </Screen>
     )
   }

@@ -8,18 +8,10 @@ use App\Core\Exceptions\DomainRuleException;
 use App\Modules\Auth\StaffGrant;
 
 /**
- * A decision this actor may not make whatever the row's state (403): a shop's admin — also its customer, wherever they
- * work it, the bot's management with the owner's or an agent's seat too — deciding about themselves (their payment,
- * wallet, service, agency request, review, referral alert, an order made for them); from the website, touching an
- * admin's or an agent's account, switching «همکار» on for a group an admin is in, putting a customer in a «همکار» group
- * without the `catalog` grant or giving money back with a service's delete without `refunds` (one with a `grant`:
- * StaffMiddleware answers it as its own door does), or approving a
- * payment with no receipt in review; from the report group, an admin's own account, an agent's, banning an admin,
- * putting one in a «همکار» group, setting one's own discount, making an admin of someone with either, or their website
- * sign-in; from the bot's management with the owner's seat, what hands over the main bot or the owner's seat (the owner's
- * Telegram accounts, the webhook's secret, the site's address, the main bot's token and @username, the Bot API's address,
- * the database, the panels' session settings) or
- * puts back a version without these guards (the update's rollback). The owner and agents themselves are refused none of
+ * A decision this actor may not make whatever the row's state (403): one of the shop's admins about themselves, wherever
+ * they work it; the website's admins and the report group's about an account or a price that is the panels' to set; one
+ * working with the owner's seat about what would hand that seat, or the main bot, over. The factories say which. One with
+ * a `grant` is answered by StaffMiddleware as its own door does. The owner and agents themselves are refused none of
  * these.
  */
 final class ActorRefusedException extends DomainRuleException

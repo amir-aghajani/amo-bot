@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { CalendarPlus, CircleSlash, FerrisWheel, Gauge, Gift, Package, PartyPopper, RotateCcw, Wallet } from 'lucide-react'
+import { CalendarPlus, CircleSlash, FerrisWheel, Gauge, Gift, Hourglass, Package, PartyPopper, RotateCcw, Wallet } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
+import { judged } from '@/apps/app/lib/attempt'
+import { formatPrice, priceBalance } from '@/apps/app/lib/prices'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { useAccount } from '@/apps/app/lib/session'
-import { problemOf, store } from '@/apps/app/lib/store'
+import { useAccount, useShownPriceStyle } from '@/apps/app/lib/session'
+import { problemOf, readProblemOf, store } from '@/apps/app/lib/store'
 import { glide, glideAt, RAMP, restingAngle, SETTLE, settleAt, sliceAt, SPEED, type Glide } from '@/apps/app/screens/club/parts/spin'
 import { sliceTile, WheelFace } from '@/apps/app/screens/club/parts/wheel-face'
 import { result, selection, tap } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
+import { reducedMotion } from '@/apps/app/ui/reveal'
 import { Screen } from '@/apps/app/ui/screen'
 import { Section } from '@/apps/app/ui/section'
 import { Sheet } from '@/apps/app/ui/sheet'
@@ -17,34 +20,37 @@ import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
 import { Badge, Countdown, IconTile, useReached } from '@/apps/app/ui/visuals'
 import { ApiError } from '@/lib/api'
 import type { StoreAccountResponse, StoreWheelResponse, StoreWheelSlice, StoreWheelSpinResponse, WheelPrizeKind } from '@/lib/api-types'
-import { formatBalance, formatMoney, formatNumber } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
+import { WHEEL_PRIZE_KIND } from '@/lib/statuses'
 import { cn } from '@/lib/utils'
 
 /*
  * «گردونه شانس»: the wheel of the shop's prizes, tilted back a little for depth, what a spin costs and how often one may
  * be. «چرخاندن» spins it at once while the shop draws the slice (`POST /wheel/spin`), then glides it to rest on the slice
  * the shop drew — never one picked here —, the phone ticking as slices pass the pointer, and says what came of it: the
- * prize, «پوچ», or why it could not be given (the cost then back in the wallet). Before the next turn, a countdown.
+ * prize, «پوچ», that it is being checked, or why it could not be given (the cost then back in the wallet). Before the next turn, a countdown.
  * With reduced motion, the wheel stops on its slice at once. What the spin changed (the next turn, the balance) is kept
- * the moment the shop answers, not once the wheel is still: left mid-spin, the wheel stops and the spin still counts.
+ * the moment the shop answers, not once the wheel is still: left mid-spin, the wheel stops and the spin still counts. A
+ * spin whose answer was lost is never spun again blindly: the wheel is read again, and says whether it was made.
  */
 
 /** Each kind of prize's word and icon, for the list under the wheel. */
 const KIND: Record<WheelPrizeKind, { word: string; icon: ComponentType<{ className?: string }> }> = {
-  wallet: { word: 'شارژ کیف پول', icon: Wallet },
-  traffic: { word: 'حجم', icon: Gauge },
-  days: { word: 'زمان', icon: CalendarPlus },
-  plan: { word: 'سرویس رایگان', icon: Package },
-  nothing: { word: 'پوچ', icon: CircleSlash },
+  wallet: { word: WHEEL_PRIZE_KIND.wallet, icon: Wallet },
+  traffic: { word: WHEEL_PRIZE_KIND.traffic, icon: Gauge },
+  days: { word: WHEEL_PRIZE_KIND.days, icon: CalendarPlus },
+  plan: { word: WHEEL_PRIZE_KIND.plan, icon: Package },
+  nothing: { word: WHEEL_PRIZE_KIND.nothing, icon: CircleSlash },
 }
 
 /** A prize's row: its hairline from where its words start, past its 32px tile (as ui/section's Row draws it). */
 const ROW_INSET = { '--row-inset': '3.75rem' } as CSSProperties
 
+/** Said once the wheel, read again after a spin whose answer was lost, says that the spin was made. */
+const COUNTED = 'چرخش شما ثبت شد، ولی نتیجه‌اش به اینجا نرسید. اگر جایزه‌ای برده باشید، در کیف پول یا سرویس‌هایتان می‌بینید؛ شاید تا نیم ساعت طول بکشد.'
+
 /** At most one haptic tick in this many milliseconds, however fast the slices pass. */
 const TICK_GAP = 70
-
-const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** What a spin's answer changes beyond the wheel: its next turn and slices, the balance, the services a prize went to. */
 function keepSpin(answer: StoreWheelSpinResponse): void {
@@ -94,21 +100,24 @@ function Confetti() {
   )
 }
 
-/** What came of a spin: the prize won, «پوچ», or why it could not be given. */
+/** What came of a spin: the prize won, «پوچ», that the prize is being checked (`unsure`: not lost), or why it could not be given. */
 function SpinResult({ spin, onClose }: { spin: StoreWheelSpinResponse | null; onClose: () => void }) {
+  const style = useShownPriceStyle()
   const slice = spin === null ? undefined : spin.slices[spin.landed]
   const won = spin !== null && spin.given && slice?.kind !== 'nothing'
   const blank = slice?.kind === 'nothing'
-  const Icon = won ? PartyPopper : blank ? CircleSlash : RotateCcw
+  const checking = spin?.unsure === true
+  const Icon = won ? PartyPopper : blank ? CircleSlash : checking ? Hourglass : RotateCcw
   const tone = won ? 'var(--app-success)' : blank ? 'var(--app-hint)' : 'var(--app-warning)'
+  const title = won ? 'تبریک! برنده شدید' : blank ? 'این بار پوچ بود' : checking ? 'جایزه در حال بررسی است' : 'جایزه داده نشد'
 
   return (
-    <Sheet open={spin !== null} onClose={onClose}>
+    <Sheet open={spin !== null} onClose={onClose} label={title}>
       {spin !== null && (
         <div className="relative flex flex-col items-center gap-2 pt-2 text-center">
           {won && !reducedMotion() && <Confetti />}
           <IconTile icon={Icon} size="2xl" color={tone} look="soft" round className="animate-rise mb-2" />
-          <h2 className="text-title font-bold">{won ? 'تبریک! برنده شدید' : blank ? 'این بار پوچ بود' : 'جایزه داده نشد'}</h2>
+          <h2 className="text-title font-bold">{title}</h2>
           {slice !== undefined && !blank && <Badge tone={won ? 'success' : 'warning'}>{slice.label}</Badge>}
           <p className="max-w-sm text-body">{spin.words}</p>
           {spin.refunded && (
@@ -116,7 +125,7 @@ function SpinResult({ spin, onClose }: { spin: StoreWheelSpinResponse | null; on
               <Notice tone="success">هزینه چرخش به کیف پول شما برگشت.</Notice>
             </div>
           )}
-          <p className="text-hint text-footnote">{`موجودی کیف پول: ${formatBalance(spin.balance)}`}</p>
+          <p className="text-hint text-footnote">{`موجودی کیف پول: ${priceBalance(spin.balance, style)}`}</p>
           <Button block className="mt-4" onClick={onClose}>
             باشه
           </Button>
@@ -129,6 +138,7 @@ function SpinResult({ spin, onClose }: { spin: StoreWheelSpinResponse | null; on
 export default function WheelScreen() {
   const navigate = useNavigate()
   const { data: account } = useAccount()
+  const style = useShownPriceStyle()
   const wheel = useQuery({ queryKey: keys.wheel, queryFn: () => store.get<StoreWheelResponse>('/wheel') })
   /** The slices drawn: the wheel's, then the ones the spin was drawn among. */
   const [drawn, setDrawn] = useState<StoreWheelSlice[] | null>(null)
@@ -230,7 +240,8 @@ export default function WheelScreen() {
 
   const spin = useMutation({
     mutationFn: async () => {
-      const request = store.post('/wheel/spin')
+      // At the cost on screen alone: one changed since is refused, and the wheel read again (onError).
+      const request = store.post('/wheel/spin', wheel.data === undefined ? undefined : { expected_cost: wheel.data.cost })
       const landing = request.then(
         (answer) => {
           keepSpin(answer)
@@ -260,20 +271,34 @@ export default function WheelScreen() {
       result(answer.given && slice?.kind !== 'nothing' ? 'success' : 'warning')
       setShown(answer)
     },
-    onError: (error) => {
+    onError: async (error) => {
       result('error')
-      toast.error(problemOf(error))
-      void wheel.refetch()
+      const read = wheel.refetch()
+      if (judged(error)) {
+        toast.error(problemOf(error))
+        return
+      }
+      // No word of what became of it: the shop may have spun, its cost and prize given. The wheel says so — its next turn
+      // set —, the button held until it does (offline that read fails at once, and is made as the connection is back).
+      void queryClient.invalidateQueries({ queryKey: keys.me })
+      void queryClient.invalidateQueries({ queryKey: keys.wallet })
+      void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
+      const next = (await read).data?.next_spin_at
+      if (next && new Date(next).getTime() > Date.now()) toast.warning(COUNTED)
+      else toast.error(problemOf(error))
     },
   })
 
-  if (wheel.isError) {
+  const refused = wheel.error instanceof ApiError && wheel.error.status === 422
+  // The wheel stays while there is one read — but refused now, or not read again since a spin that failed: another spin
+  // waits until the shop says what became of that one.
+  if (wheel.isError && (refused || wheel.data === undefined || spin.isError)) {
     return (
       <Screen back title="گردونه شانس">
-        {wheel.error instanceof ApiError && wheel.error.status === 422 ? (
+        {refused ? (
           <Empty icon={FerrisWheel} title="گردونه شانس" text={problemOf(wheel.error)} />
         ) : (
-          <ErrorView error={wheel.error} retry={() => void wheel.refetch()} />
+          <ErrorView error={wheel.error} words={readProblemOf(wheel.error)} retry={() => void wheel.refetch()} />
         )}
       </Screen>
     )
@@ -312,7 +337,7 @@ export default function WheelScreen() {
             className="text-accent-text inline-flex h-8 items-center rounded-full px-4 text-footnote leading-none font-semibold whitespace-nowrap"
             style={{ background: 'color-mix(in srgb, var(--app-accent-text) 12%, transparent)' }}
           >
-            {free ? 'چرخش رایگان' : `هزینه هر چرخش: ${formatMoney(info.cost)}`}
+            {free ? 'چرخش رایگان' : `هزینه هر چرخش: ${formatPrice(info.cost, style)}`}
           </span>
         </div>
       )}

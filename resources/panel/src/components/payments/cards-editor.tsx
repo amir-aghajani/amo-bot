@@ -25,7 +25,7 @@ const PICKED = 'به هر پرداخت یکی از کارت‌های روشن ب
 
 /** Who is shown a card limited to groups (PaymentCards::pick()), said after PICKED while there are groups to limit one to. */
 const FOR_GROUPS =
-  'کارتی که برای گروه‌هایی است فقط به مشتری‌های همان گروه‌ها نشان داده می‌شود: به آن‌ها اول کارت‌های گروهشان، و کارت‌های بدون گروه فقط وقتی که آن‌ها پر یا خاموش باشند؛ بقیه مشتری‌ها هیچ‌وقت آن را نمی‌بینند.'
+  'کارتی که مخصوص چند گروه است فقط به مشتری‌های همان گروه‌ها نشان داده می‌شود. این مشتری‌ها اول کارت‌های گروه خودشان را می‌بینند و کارت‌های بدون گروه را فقط وقتی که کارت‌های گروهشان پر یا خاموش باشد؛ بقیه مشتری‌ها هیچ‌وقت این کارت را نمی‌بینند.'
 
 interface CardsEditorProps {
   cards: CardDraft[]
@@ -159,7 +159,7 @@ export function CardsEditor({ cards, onChange, errors, idPrefix, groups, groupsR
         <div role="status" className="empty:sr-only">
           {!toSupport && onlyForGroups(cards) && (
             <Callout tone="warning" icon={TriangleAlert}>
-              همه کارت‌های روشن فقط برای گروه‌اند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.
+              همه کارت‌های روشن مخصوص گروه‌ها هستند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.
             </Callout>
           )}
         </div>

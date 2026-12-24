@@ -34,6 +34,25 @@ trait DescribedFields
         return is_string($field['name'] ?? null) ? $field['name'] : '';
     }
 
+    /**
+     * The place among `$fields` of the one a button's or a question's first argument names: its API name — or its place,
+     * as one drawn before 0.13.0 has it. Null for none of them.
+     *
+     * @param array<int, array<string, mixed>> $fields
+     * @param list<string> $args
+     */
+    public static function place(array $fields, array $args): ?int
+    {
+        $named = $args[0] ?? '';
+        foreach ($named === '' ? [] : $fields as $index => $field) {
+            if (self::name($field) === $named) {
+                return $index;
+            }
+        }
+
+        return ctype_digit($named) && isset($fields[(int) $named]) ? (int) $named : null;
+    }
+
     /** @param array<string, mixed> $field */
     public static function isSecret(array $field): bool
     {
@@ -73,7 +92,7 @@ trait DescribedFields
 
         try {
             return $crypt->decrypt(substr($kept, strlen(self::SEALED)));
-        } catch (\Throwable) {
+        } catch (\RuntimeException) {
             return '';
         }
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Api;
 
 use App\Core\Http\ApiController;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Rewards\Models\WheelPrize;
 use App\Modules\Rewards\Services\WheelPrizes;
 use App\Modules\Rewards\Services\WheelSpins;
@@ -28,7 +29,7 @@ final class WheelController extends ApiController
     /** POST /wheel/prizes — {label, kind, amount?, plan_id?, weight, enabled?} */
     public function store(Request $request, Response $response): Response
     {
-        return $this->json($response, ['prize' => WheelPrizes::present($this->prizes->create($this->input($request)))], 201);
+        return $this->json($response, ['prize' => WheelPrizes::present($this->prizes->create($this->input($request), IdempotencyKey::optional($request)))], 201);
     }
 
     /**

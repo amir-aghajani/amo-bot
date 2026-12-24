@@ -29,7 +29,7 @@ final class NxPanelDriver implements PanelDriver
      * An API token, shown once when it is made; NX-Panel documents no shape for it, so any printable characters without a
      * space, as long as a minted secret is.
      */
-    private const TOKEN_PATTERN = '/^[!-~]{16,512}$/';
+    private const TOKEN_PATTERN = '/^[!-~]{16,512}$/D';
 
     public function key(): string
     {
@@ -41,13 +41,13 @@ final class NxPanelDriver implements PanelDriver
         return new Descriptor(
             key: self::KEY,
             label: 'NX-Panel',
-            description: 'پنل مدیریت نودها با تمپلیت‌ها. کاربرها از راه تمپلیت‌ها روی نودها سرویس می‌گیرند؛ اینجا هر تمپلیت یک اینباند قابل فروش است و هر پلن می‌تواند چند تمپلیت را با هم بدهد.',
+            description: 'پنل مدیریت نودها با تمپلیت‌ها. دسترسی هر کاربر به نودها را تمپلیت‌هایش تعیین می‌کنند؛ اینجا هر تمپلیت یک اینباند قابل فروش است و هر پلن می‌تواند چند تمپلیت را با هم بدهد.',
             form: new Form(self::KEY, [
                 // Latin words and paths are wrapped in Unicode isolates (U+2068…U+2069): in a right-to-left line «/api» reads «api/».
                 PanelConnection::address(
                     hint: "آدرسی که پنل با آن باز می‌شود، با مسیر مخفی پنل و بدون مسیر صفحه‌ها (مثل \u{2068}https://panel.example.com:28431/secret-path\u{2069})؛ اگر \u{2068}API\u{2069} مسیر جداگانه‌ای در «\u{2068}Settings ← Addresses\u{2069}» دارد، آدرس همان مسیر.",
                     placeholder: 'https://panel.example.com:28431/secret-path',
-                    pages: '#/(api|sub|login|dashboard|users|nodes|templates|inbounds|settings)(/|$)#i',
+                    pages: '#/(api|sub|login|dashboard|users|nodes|templates|inbounds|settings)(/|\z)#i',
                     pagesRefusal: "فقط آدرس پنل را با مسیر مخفی آن وارد کنید؛ مسیرهایی مثل \u{2068}/api\u{2069}، \u{2068}/sub\u{2069} یا \u{2068}/users\u{2069} را حذف کنید.",
                 ),
                 ...PanelCredentials::fields(
@@ -84,7 +84,7 @@ final class NxPanelDriver implements PanelDriver
      */
     public function capabilities(): Capabilities
     {
-        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 64, characters: 'A-Za-z0-9_.@-'), configs: true);
+        return new Capabilities(inbounds: true, linkRotation: true, ipLimit: true, names: new ClientNameRule(min: 3, max: 64, characters: 'A-Za-z0-9_.@-'), configs: true, switches: true);
     }
 
     public function connect(Server $server, PanelHttp $http): ProviderInterface

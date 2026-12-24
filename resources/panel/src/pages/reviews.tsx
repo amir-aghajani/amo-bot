@@ -10,7 +10,7 @@ import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { Rating } from '@/components/rating'
 import { Reviewer } from '@/components/reviewer'
 import { SearchBox } from '@/components/search-box'
-import { RemoveConfirm } from '@/components/sortable-list'
+import { ActionsHead, RemoveConfirm } from '@/components/sortable-list'
 import { StatusBadge, statusTabs } from '@/components/status-badge'
 import { TextLink } from '@/components/text-link'
 import { TimeAgo } from '@/components/time-ago'
@@ -88,7 +88,7 @@ export function ReviewsPage() {
           unit="نظر"
           skeletonRows={6}
           empty={
-            <EmptyState framed icon={Star} title="هنوز نظری نوشته نشده است" description="نظرهایی که مشتری‌ها در وب‌سایت فروشگاه می‌نویسند این‌جا می‌آید؛ تا تایید نکنید در وب‌سایت دیده نمی‌شوند." />
+            <EmptyState framed icon={Star} title="هنوز نظری نوشته نشده است" description="نظرهایی که مشتری‌ها در وب‌سایت فروشگاه می‌نویسند اینجا می‌آید؛ تا تایید نکنید در وب‌سایت دیده نمی‌شوند." />
           }
           noMatch={
             <EmptyState
@@ -109,9 +109,7 @@ export function ReviewsPage() {
                 <TableHead>نظر</TableHead>
                 <TableHead className="hidden md:table-cell">وضعیت</TableHead>
                 <TableHead className="hidden sm:table-cell md:hidden xl:table-cell">زمان</TableHead>
-                <TableHead className="w-10">
-                  <span className="sr-only">عملیات</span>
-                </TableHead>
+                <ActionsHead />
               </TableRow>
             </TableHeader>
             <TableBody>

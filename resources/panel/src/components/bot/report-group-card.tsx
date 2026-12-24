@@ -4,12 +4,12 @@ import { ConnectSteps } from '@/components/bot/connect-steps'
 import { ConnectedGroup } from '@/components/bot/connected-group'
 import { useReportGroup, useReportGroupActions } from '@/components/bot/use-report-group'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMainShop } from '@/lib/auth'
+import { usePressHold } from '@/lib/use-press-hold'
 
 /**
  * The report group: a Telegram group with a topic per subject (sales, receipts, failures…) where the bot reports. Not
@@ -21,9 +21,12 @@ export function ReportGroupCard() {
   // string, so no line break before it reads as a space before «،» in the settings search.
   const mainShop = useMainShop()
   const read = useReportGroup()
-  const { data: group, refetch } = read
+  const { data: group } = read
   const failure = useReadFailure(read)
   const { link, check, test, disconnect, busy } = useReportGroupActions()
+  // A double click sends one test, makes one link (a second would end the first).
+  const { press } = usePressHold()
+  const createLink = () => press(() => link.mutate())
   const [replacing, setReplacing] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
 
@@ -51,7 +54,7 @@ export function ReportGroupCard() {
       </CardHeader>
 
       <CardContent className="grid gap-5 pb-5">
-        {failure.error && <ErrorState what="گروه گزارش‌ها" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+        <ReadFailure what="گروه گزارش‌ها" failure={failure} />
 
         {!group ? (
           !failure.error && <Skeleton className="h-40 w-full" aria-busy="true" aria-label="در حال بارگذاری گروه گزارش‌ها" />
@@ -61,10 +64,10 @@ export function ReportGroupCard() {
 
             {/* Every operation held while one runs — held, not disabled, so the one pressed keeps the focus. */}
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" icon={Send} busy={test.isPending} aria-disabled={busy} onClick={() => test.mutate()}>
+              <Button variant="secondary" icon={Send} busy={test.isPending} aria-disabled={busy} onClick={() => press(() => test.mutate())}>
                 پیام تست
               </Button>
-              <Button variant="secondary" icon={RefreshCw} busy={check.isPending} aria-disabled={busy} onClick={() => check.mutate()}>
+              <Button variant="secondary" icon={RefreshCw} busy={check.isPending} aria-disabled={busy} onClick={() => press(() => check.mutate())}>
                 بررسی دوباره
               </Button>
               <Button variant="ghost" icon={Link2} aria-disabled={busy || replacing} onClick={() => setReplacing(true)}>
@@ -77,13 +80,13 @@ export function ReportGroupCard() {
 
             {replacing && (
               <div className="grid gap-4 border-t border-border pt-5">
-                <ConnectSteps group={group} creating={link.isPending} onCreate={() => link.mutate()} />
+                <ConnectSteps group={group} creating={link.isPending} onCreate={createLink} />
                 <p className="text-footnote text-muted-foreground">با وصل شدن گروه دیگر، گزارش‌ها به آن گروه می‌رود و «{title}» کنار گذاشته می‌شود.</p>
               </div>
             )}
           </>
         ) : (
-          <ConnectSteps group={group} creating={link.isPending} onCreate={() => link.mutate()} />
+          <ConnectSteps group={group} creating={link.isPending} onCreate={createLink} />
         )}
       </CardContent>
 

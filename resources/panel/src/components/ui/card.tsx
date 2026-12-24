@@ -8,7 +8,9 @@ import { cn } from '@/lib/utils'
  */
 // A table inside sits on the card's surface (`--table-surface`, under its last column when it sticks — index.css).
 function Card({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="card" className={cn('flex min-w-0 flex-col rounded-xl border border-border bg-card text-card-foreground shadow-card [--table-surface:var(--surface-2)]', className)} {...props} />
+  return (
+    <div data-slot="card" className={cn('flex min-w-0 flex-col rounded-xl border border-border bg-card text-card-foreground shadow-card [--table-surface:var(--surface-2)]', className)} {...props} />
+  )
 }
 
 function CardHeader({ className, ...props }: React.ComponentProps<'div'>) {

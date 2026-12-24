@@ -60,11 +60,15 @@ final class SchemaTest extends TestCase
         $schema->create();
         $position = array_flip($schema->tables());
 
+        $keys = 0;
         foreach ($schema->tables() as $table) {
             foreach ($this->db->getSchemaBuilder()->getForeignKeys($table) as $key) {
+                $keys++;
                 self::assertLessThanOrEqual($position[$table], $position[$key['foreign_table']], "{$table} points at {$key['foreign_table']}, which is made after it");
+                self::assertCount(1, $key['columns'], "a restore looks for the rows that name one there is not a column at a time (Restorer): {$table}");
             }
         }
+        self::assertGreaterThan(50, $keys, 'the keys were read');
     }
 
     /**
@@ -91,6 +95,38 @@ final class SchemaTest extends TestCase
             }
         }
         self::assertGreaterThan(50, $names, 'every table\'s keys were looked at');
+    }
+
+    /**
+     * MySQL 5.7 makes COMPACT tables, whose keys hold 767 bytes a column — 191 characters of utf8mb4: a longer text
+     * column in an index stops the installer there, and SQLite takes any. A TEXT or JSON one it indexes not at all.
+     */
+    public function testEveryTextColumnInAnIndexIsAtMost191CharactersLong(): void
+    {
+        $this->db->useDefaultSchemaGrammar();
+
+        $texts = 0;
+        foreach ($this->definitions() as $table => $define) {
+            $blueprint = new Blueprint($this->db, $table, $define);
+            // An index asked for on the column itself is a command only once the statements are made.
+            $blueprint->create();
+            $blueprint->toSql();
+            $columns = [];
+            foreach ($blueprint->getColumns() as $column) {
+                $columns[(string) $column->get('name')] = $column;
+            }
+            foreach ($blueprint->getCommands() as $command) {
+                foreach (in_array($command->get('name'), ['index', 'unique', 'primary', 'foreign'], true) ? (array) $command->get('columns') : [] as $name) {
+                    $column = $columns[(string) $name] ?? self::fail("{$table} has no column {$name} to index.");
+                    self::assertNotContains($column->get('type'), ['text', 'tinyText', 'mediumText', 'longText', 'json', 'jsonb', 'binary'], "{$table}.{$name}");
+                    if (in_array($column->get('type'), ['string', 'char'], true)) {
+                        self::assertLessThanOrEqual(191, $column->get('length'), "{$table}.{$name}");
+                        $texts++;
+                    }
+                }
+            }
+        }
+        self::assertGreaterThan(30, $texts, 'the indexed text columns were read');
     }
 
     /**
@@ -129,13 +165,19 @@ final class SchemaTest extends TestCase
     {
         $this->db->useDefaultSchemaGrammar();
 
+        $moments = 0;
         foreach ($this->definitions() as $table => $define) {
             foreach ((new Blueprint($this->db, $table, $define))->getColumns() as $column) {
-                if (in_array($column->get('type'), ['timestamp', 'timestampTz', 'dateTime', 'dateTimeTz'], true) && $column->get('nullable') !== true) {
+                if (!in_array($column->get('type'), ['timestamp', 'timestampTz', 'dateTime', 'dateTimeTz'], true)) {
+                    continue;
+                }
+                $moments++;
+                if ($column->get('nullable') !== true) {
                     self::assertTrue($column->get('useCurrent') === true || $column->get('default') !== null, "{$table}.{$column->get('name')}: nullable(), useCurrent() or a default");
                 }
             }
         }
+        self::assertGreaterThan(50, $moments, 'the columns were read');
     }
 
     public function testOnlyTheTablesADatabaseLacksAreMade(): void
@@ -147,6 +189,79 @@ final class SchemaTest extends TestCase
         self::assertSame(['custom_emojis'], $schema->missing());
         self::assertSame(['custom_emojis'], $schema->create());
         self::assertSame(2, $this->db->table('payment_methods')->count(), 'a table that was there gets no starting rows');
+    }
+
+    /**
+     * MySQL is sent a table, then each of its keys, then its first rows: a creation stopped before any of these statements
+     * goes on where it stopped, to the very database one never stopped makes.
+     */
+    public function testACreationCutShortAnywhereIsFinishedByTheNext(): void
+    {
+        $definition = require dirname(__DIR__, 3) . '/database/schema.php';
+        $tables = ['bots', 'users', 'payment_methods', 'wallet_transactions', 'tutorial_platforms', 'tutorial_guides', 'exchange_rate_history'];
+        $cut = ['tables' => array_intersect_key($definition['tables'], array_flip($tables)), 'rows' => $definition['rows']];
+        self::assertCount(7, $cut['tables']);
+        self::assertArrayNotHasKey((string) array_key_last($definition['tables']), $definition['rows'], 'the last table\'s first rows would be missed: it has none');
+        $play = function (int $stop) use ($cut): array {
+            $db = (new ConnectionFactory(new Container()))->make($this->driver->connection(['DB_DATABASE' => SqliteDriver::MEMORY]));
+            $db->setTablePrefix('amo_');
+            $schema = new Schema($db, $this->driver, $cut);
+            $writes = 0;
+            $db->beforeExecuting(static function (string $query) use (&$writes, &$stop): void {
+                if (preg_match('/^\s*(?:create|insert)\b/i', $query) === 1 && ++$writes === $stop) {
+                    throw new \RuntimeException('stopped');
+                }
+            });
+            try {
+                $schema->create();
+                self::assertSame(0, $stop, 'it was not stopped');
+            } catch (\RuntimeException $e) {
+                self::assertSame('stopped', $e->getMessage());
+                self::assertFalse($schema->isWhole(), "stopped before statement {$stop}");
+                $stop = 0;
+                $schema->create();
+            }
+            self::assertTrue($schema->isWhole());
+            $made = array_map(static fn(object $part): array => (array) $part, $db->select('select name, sql from sqlite_master order by name'));
+
+            return [$writes, $made, array_map(static fn(string $table): int => $db->table($table)->count(), array_keys($cut['tables']))];
+        };
+
+        [$total, $database, $rows] = $play(0);
+        self::assertGreaterThan(20, $total);
+        for ($stop = 1; $stop <= $total; $stop++) {
+            [, $madeNow, $rowsNow] = $play($stop);
+            self::assertSame([$database, $rows], [$madeNow, $rowsNow], "stopped before statement {$stop}");
+        }
+    }
+
+    /** A table with a row in it is a shop's, and so is one its owner emptied: neither gets keys or first rows. */
+    public function testAShopsOwnTablesAreLeftAsTheyAre(): void
+    {
+        $schema = $this->shop();
+        $schema->create();
+        $builder = $this->db->getSchemaBuilder();
+        $builder->table('settings', static fn(Blueprint $table) => $table->dropUnique(['bot_id', 'key']));
+        $this->db->table('settings')->insert([['bot_id' => 1, 'key' => 'a', 'value' => '1'], ['bot_id' => 1, 'key' => 'a', 'value' => '2']]);
+        $this->db->table('tutorial_guides')->delete();
+        $this->db->table('tutorial_platforms')->delete();
+
+        self::assertTrue($schema->isWhole());
+        self::assertSame([], $schema->create());
+        self::assertSame([0, 2], [$this->db->table('tutorial_platforms')->count(), $this->db->table('settings')->count()]);
+    }
+
+    public function testACreationToldItIsEnoughLeavesTheRestForTheNext(): void
+    {
+        $schema = $this->shop();
+
+        $made = [];
+        while (!$schema->isWhole()) {
+            $now = $schema->create(static fn(): bool => true);
+            self::assertCount(1, $now);
+            $made = [...$made, ...$now];
+        }
+        self::assertSame($schema->tables(), $made);
     }
 
     public function testARebuildCarriesTheRowsOverToTheNewShape(): void

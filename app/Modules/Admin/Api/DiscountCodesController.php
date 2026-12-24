@@ -12,12 +12,18 @@ use App\Modules\Discounts\Services\DiscountCodes;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
-/** The shop's discount codes («کدهای تخفیف»): listed with their uses, made, edited, switched, deleted while unused. */
+/**
+ * The shop's discount codes («کدهای تخفیف»): listed with their uses, made, edited, switched, deleted while unused — and
+ * the ones its orders' gifts made, listed apart, each with whose it is.
+ */
 final class DiscountCodesController extends ApiController
 {
     public function __construct(private readonly DiscountCodes $codes) {}
 
-    /** GET /discount-codes — ?search=&page=: the newest first. */
+    /**
+     * GET /discount-codes — ?search=&page=&gifted=1: the newest first; the gifts' own with `gifted=1`, the shop's without —
+     * and with a search both.
+     */
     public function index(Request $request, Response $response): Response
     {
         return $this->json($response, $this->codes->page($this->pageRequest($request))->toArray('codes'));

@@ -22,7 +22,8 @@ use Psr\Log\LoggerInterface;
 /**
  * Sends the queued reports to their topics in the report group: the lowest Topic::priority() first, each oldest first,
  * no more than Telegram's 20 a minute per group. A flood limit, an unreachable Telegram or trouble with the group holds
- * every report back for a while (ReportGroup::hold()) — nothing is lost and nothing sleeps. A deleted topic is made
+ * every report back for a while (ReportGroup::hold()) — nothing is lost and nothing sleeps; but one that may have arrived
+ * each time, its answer never coming, is sent MAX_ATTEMPTS times at most. A deleted topic is made
  * again, a closed one reopened. A report with a picture goes as the photo with the report as caption, or as text when the
  * picture cannot go; markup Telegram cannot parse goes as plain words.
  *
@@ -41,7 +42,10 @@ final class ReportSender
      */
     private const CALLS_A_SEND = 3 + 3 + 3 + 3 + 1;
 
-    /** A row whose senders went quiet this many times (a crash mid-send) is given up on. */
+    /**
+     * A row whose sends ended this many times without Telegram's word — a crash mid-send, a picture that cannot be read, no
+     * answer to a call that may have been carried out — is given up on.
+     */
     private const MAX_ATTEMPTS = 3;
 
     /** Rows looked at for one nobody holds. */
@@ -94,12 +98,27 @@ final class ReportSender
                 $sentId = $this->deliver($message, $lease, $chatId);
             } catch (TelegramApiException $e) {
                 if ($this->group->hold($e)) {
+                    if ($message->attempts >= self::MAX_ATTEMPTS) {
+                        $lease->finish(['failed_at' => now(), 'error' => mb_substr($e->getMessage(), 0, 255)]);
+                        $this->logger->warning('Report {id} is given up on: each of its sends may have reached the group', ['id' => $message->id]);
+                    }
+
                     break;
                 }
                 $lease->finish(['failed_at' => now(), 'error' => mb_substr($e->getMessage(), 0, 255)]);
                 $this->logger->warning('Report {id} was refused and dropped: {message}', ['id' => $message->id, 'message' => $e->getMessage()]);
 
                 continue;
+            } catch (\Throwable $e) {
+                // Not Telegram's word (a picture the shop's files fail to give): a try of this row, which holds up the rest
+                // for this run alone, and is given up on in the end.
+                $lease->increment('attempts');
+                if ($message->attempts >= self::MAX_ATTEMPTS) {
+                    $lease->finish(['failed_at' => now(), 'error' => mb_substr($e->getMessage(), 0, 255)]);
+                }
+                $this->logger->error('Report {id} could not be sent (try {try}): {message}', ['id' => $message->id, 'try' => $message->attempts, 'message' => $e->getMessage(), 'exception' => $e]);
+
+                break;
             } finally {
                 $lease->release();
             }
@@ -109,6 +128,9 @@ final class ReportSender
                 break;
             }
             $sent++;
+        }
+        if ($sent > 0) {
+            $this->state->reached();
         }
 
         return $sent;
@@ -169,7 +191,8 @@ final class ReportSender
 
     /**
      * Take the first waiting row nobody holds (by priority, then oldest), read again once held (a folded ticket message
-     * goes with it). A row whose sender went quiet holding it counts an attempt, and is given up on after MAX_ATTEMPTS.
+     * goes with it) — never a follow-up while the report it replies to is being sent: it would find no message to answer,
+     * nor buttons to take off. A row whose sender went quiet holding it counts an attempt, and is given up on after MAX_ATTEMPTS.
      * Null when nothing waits or this minute has no room left.
      *
      * @return array{ReportMessage, Lease}|null
@@ -182,14 +205,18 @@ final class ReportSender
             return null;
         }
 
+        $held = [];
         foreach ($candidates as $message) {
+            if ($message->reply_ref !== null && in_array($message->reply_ref, $held, true)) {
+                continue;
+            }
             // A row taken while a token is still on it was left by a sender whose time ran out mid-send.
             $abandoned = $message->lease_token !== null;
             $lease = Lease::take($message, $this->leaseSeconds(), $waiting);
             if ($lease === null) {
+                $held[] = $message->ref;
                 continue;
             }
-            $message->refresh();
             if ($abandoned) {
                 $lease->increment('attempts');
             }
@@ -227,7 +254,7 @@ final class ReportSender
         $replied = $this->replyTarget($message, $chatId);
         $target = $replied?->message_id;
         try {
-            $sentId = $this->post($message, $chatId, $thread, $target);
+            $sentId = $this->post($message, $lease, $chatId, $thread, $target);
         } catch (TelegramApiException $e) {
             if ($e->is(Refusal::ThreadGone)) {
                 $this->logger->info('Report topic {topic} (thread {thread}) is gone; making it again', ['topic' => $message->topic->value, 'thread' => $thread]);
@@ -241,7 +268,7 @@ final class ReportSender
             } else {
                 throw $e;
             }
-            $sentId = $this->post($message, $chatId, $thread, $target);
+            $sentId = $this->post($message, $lease, $chatId, $thread, $target);
         }
 
         if (!$lease->finish(['sent_at' => now(), 'chat_id' => $chatId, 'message_id' => $sentId])) {
@@ -259,12 +286,30 @@ final class ReportSender
     }
 
     /**
+     * One send of the report (compose()). One that may have reached the group though no answer came is a try of its row:
+     * after MAX_ATTEMPTS of them it is given up on (flush()), rather than shown again after every pause.
+     *
+     * @throws TelegramApiException
+     */
+    private function post(ReportMessage $message, Lease $lease, int $chatId, int $thread, ?int $target): int
+    {
+        try {
+            return $this->compose($message, $chatId, $thread, $target);
+        } catch (TelegramApiException $e) {
+            if ($e->refusal()->isTransient() && !$e->didNothing()) {
+                $lease->increment('attempts');
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * Post the message with its buttons: the picture captioned with the report (a copy of the customer's message, or an
      * upload sent by its bytes), or the text when there is no picture or it cannot go.
      *
      * @throws TelegramApiException
      */
-    private function post(ReportMessage $message, int $chatId, int $thread, ?int $target): int
+    private function compose(ReportMessage $message, int $chatId, int $thread, ?int $target): int
     {
         $options = ['message_thread_id' => $thread];
         if ($target !== null) {

@@ -9,7 +9,8 @@ use App\Core\Http\Middleware\JsonBodyMiddleware;
 use App\Core\Support\FileLock;
 use App\Modules\Admin\Api\ImportsController;
 use App\Modules\Bots\Models\Bot;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Choices;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Imports;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportRow;
@@ -128,11 +129,11 @@ final class ImportsApiTest extends HttpTestCase
         self::assertSame('25000.00', User::query()->where('telegram_id', 501)->sole()->balance());
         self::assertSame(['ali_1'], Subscription::query()->pluck('remote_name')->all(), 'the service adopted as it stands on the panel');
         self::assertSame(['total' => 2, 'by_reason' => [
-            ['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 1],
-            ['reason' => 'not_on_panel', 'label' => 'روی پنلش پیدا نشد', 'count' => 1],
+            ['reason' => 'not_telegram', 'label' => 'شناسه تلگرام معتبر ندارد', 'count' => 1, 'counted' => false],
+            ['reason' => 'not_on_panel', 'label' => 'روی پنلش پیدا نشد', 'count' => 1, 'counted' => false],
         ], 'notes' => [
             // The two brought new with no join day in the source: a note, never among the problems.
-            ['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2],
+            ['reason' => 'no_join_date', 'label' => 'مشتری بدون تاریخ عضویت در منبع؛ عمر حسابشان (برای «حداقل عمر حساب» روش‌های پرداخت) از روز انتقال شمرده می‌شود', 'count' => 2, 'counted' => true],
         ]], $done['problems']);
         self::assertSame(0, ImportRow::query()->where('import_id', $id)->count(), 'the staged copy gone once it ended');
 
@@ -159,23 +160,23 @@ final class ImportsApiTest extends HttpTestCase
         self::assertSame(0, $this->decode($this->get("/api/admin/imports/{$id}/problems?kind=plans"))['total']);
         self::assertSame(55, $this->decode($this->unchecked()->get("/api/admin/imports/{$id}/problems?reason=&kind="))['total'], 'empty filters, as left out');
         self::assertSame(0, $this->decode($this->get("/api/admin/imports/{$id}/problems?reason=panel_skipped"))['total'], 'a counted reason has no rows…');
-        self::assertContains(['reason' => 'panel_skipped', 'label' => 'پنلش منتقل نشد', 'count' => 1], $this->decode($this->get("/api/admin/imports/{$id}"))['import']['problems']['by_reason'], '…its count is in the import');
+        self::assertContains(['reason' => 'panel_skipped', 'label' => 'پنلش منتقل نشد', 'count' => 1, 'counted' => true], $this->decode($this->get("/api/admin/imports/{$id}"))['import']['problems']['by_reason'], '…its count is in the import');
     }
 
     public function testWhatCannotBeginIsRefusedUnderItsFieldAndNothingIsKept(): void
     {
-        $this->assertRefusedUnder('migrator', ImportRefusedException::UNKNOWN_MIGRATOR, $this->upload('/api/admin/imports', 'file', 'backup.sql', self::DUMP, ['migrator' => 'mirza']));
-        $this->assertRefusedUnder('file', ImportRefusedException::NO_FILE, $this->unchecked()->postJson('/api/admin/imports', ['migrator' => FakeMigrator::KEY]));
-        $this->assertRefusedUnder('file', ImportRefusedException::NOT_A_DUMP, $this->upload('/api/admin/imports', 'file', 'backup.sql', "Hello, this is no database.\n", ['migrator' => FakeMigrator::KEY]));
+        $this->assertRefusedUnder('migrator', ImportRefusals::UNKNOWN_MIGRATOR, $this->upload('/api/admin/imports', 'file', 'backup.sql', self::DUMP, ['migrator' => 'mirza']));
+        $this->assertRefusedUnder('file', ImportRefusals::NO_FILE, $this->unchecked()->postJson('/api/admin/imports', ['migrator' => FakeMigrator::KEY]));
+        $this->assertRefusedUnder('file', ImportRefusals::NOT_A_DUMP, $this->upload('/api/admin/imports', 'file', 'backup.sql', "Hello, this is no database.\n", ['migrator' => FakeMigrator::KEY]));
 
         $missing = $this->postJson('/api/admin/imports/database', ['migrator' => FakeMigrator::KEY, 'host' => '', 'database' => '', 'username' => '']);
         self::assertSame(422, $missing->getStatusCode());
-        self::assertSame([[ImportRefusedException::HOST_MISSING], [ImportRefusedException::DATABASE_MISSING], [ImportRefusedException::USERNAME_MISSING]], array_values(array_intersect_key($this->decode($missing)['errors'], array_flip(['host', 'database', 'username']))), 'every refusal at once');
+        self::assertSame([[ImportRefusals::HOST_MISSING], [ImportRefusals::DATABASE_MISSING], [ImportRefusals::USERNAME_MISSING]], array_values(array_intersect_key($this->decode($missing)['errors'], array_flip(['host', 'database', 'username']))), 'every refusal at once');
         self::assertSame(0, Import::query()->count(), 'nothing kept of a refused one');
         self::assertSame([], array_values(array_diff((array) scandir($this->folder), ['.', '..', 'begin.lock'])), 'no file left behind');
 
         $id = $this->reviewed();
-        $this->assertRefusedUnder('choices', ImportsController::NO_CHOICES, $this->unchecked()->putJson("/api/admin/imports/{$id}/choices", ['choices' => 'all']));
+        $this->assertRefusedUnder('choices', Choices::UNREADABLE, $this->unchecked()->putJson("/api/admin/imports/{$id}/choices", ['choices' => 'all']));
         $this->assertRefusedUnder('choices.balances', Validation::NOT_A_SWITCH, $this->unchecked()->putJson("/api/admin/imports/{$id}/choices", ['choices' => ['balances' => 'maybe']]));
     }
 
@@ -200,7 +201,7 @@ final class ImportsApiTest extends HttpTestCase
         self::assertSame(3, ImportRow::query()->where('import_id', $import['id'])->count(), 'the members staged');
 
         $this->database->refusal = new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'bot'@'localhost' (using password: YES)", 1045);
-        $this->deleteJson("/api/admin/imports/{$import['id']}");
+        $this->postJson("/api/admin/imports/{$import['id']}/cancel");
         $denied = $this->postJson('/api/admin/imports/database', ['migrator' => FakeMigrator::KEY, 'host' => 'localhost', 'database' => $file, 'username' => 'bot', 'password' => 'wrong']);
         self::assertSame(422, $denied->getStatusCode());
         self::assertSame(['username', 'password'], array_keys($this->decode($denied)['errors']), 'refused where the owner fixes it');
@@ -214,7 +215,7 @@ final class ImportsApiTest extends HttpTestCase
         $failed = $this->continueWhile($id, 'reading');
 
         self::assertSame('failed', $failed['phase']);
-        self::assertSame(sprintf(ImportRefusedException::NOT_THIS_BOT, "\u{2068}" . FakeMigrator::LABEL . "\u{2069}", "\u{2068}members\u{2069}"), $failed['error']);
+        self::assertSame(sprintf(ImportRefusals::NOT_THIS_BOT, "\u{2068}" . FakeMigrator::LABEL . "\u{2069}", "\u{2068}members\u{2069}"), $failed['error']);
         self::assertNotNull($failed['finished_at']);
         self::assertSame([null, null], [$failed['survey'], $failed['proposed']]);
         self::assertSame([null, [$id]], [$this->decode($this->get('/api/admin/imports'))['current'], array_column($this->decode($this->get('/api/admin/imports'))['history'], 'id')], 'ended: another may begin');
@@ -258,10 +259,10 @@ final class ImportsApiTest extends HttpTestCase
     {
         $id = $this->decode($this->upload('/api/admin/imports', 'file', 'backup.sql', self::DUMP, ['migrator' => FakeMigrator::KEY]))['import']['id'];
 
-        $this->assertRefusedUnder('import', ImportRefusedException::BUSY, $this->upload('/api/admin/imports', 'file', 'other.sql', self::DUMP, ['migrator' => FakeMigrator::KEY]));
-        $this->assertRefusedUnder('import', ImportRefusedException::BUSY, $this->postJson('/api/admin/imports/database', ['migrator' => FakeMigrator::KEY, 'host' => 'db.example', 'database' => 'bot', 'username' => 'bot']));
-        $this->assertRefusedUnder('import', ImportRefusedException::NOT_NOW, $this->putJson("/api/admin/imports/{$id}/choices", ['choices' => ['balances' => true]]), message: 'reading: no choices yet');
-        $this->assertRefusedUnder('import', ImportRefusedException::NOT_NOW, $this->postJson("/api/admin/imports/{$id}/start"));
+        $this->assertRefusedUnder('import', ImportRefusals::BUSY, $this->upload('/api/admin/imports', 'file', 'other.sql', self::DUMP, ['migrator' => FakeMigrator::KEY]));
+        $this->assertRefusedUnder('import', ImportRefusals::BUSY, $this->postJson('/api/admin/imports/database', ['migrator' => FakeMigrator::KEY, 'host' => 'db.example', 'database' => 'bot', 'username' => 'bot']));
+        $this->assertRefusedUnder('import', ImportRefusals::NOT_NOW, $this->putJson("/api/admin/imports/{$id}/choices", ['choices' => ['balances' => true]]), message: 'reading: no choices yet');
+        $this->assertRefusedUnder('import', ImportRefusals::NOT_NOW, $this->postJson("/api/admin/imports/{$id}/start"));
         self::assertSame(1, Import::query()->count());
 
         self::assertSame(404, $this->get('/api/admin/imports/' . ($id + 1))->getStatusCode());
@@ -274,7 +275,12 @@ final class ImportsApiTest extends HttpTestCase
         $this->continueWhile($id, 'reading');
         self::assertSame(2, ImportRow::query()->where('import_id', $id)->count());
 
-        self::assertSame(204, $this->deleteJson("/api/admin/imports/{$id}")->getStatusCode());
+        $this->assertRefusedUnder('import', ImportRefusals::STILL_OPEN, $this->deleteJson("/api/admin/imports/{$id}"), message: 'under way: a delete is no cancel');
+        self::assertSame('review', Import::query()->findOrFail($id)->phase->value);
+
+        $answer = $this->postJson("/api/admin/imports/{$id}/cancel");
+        self::assertSame([200, 'cancelled'], [$answer->getStatusCode(), $this->decode($answer)['import']['phase']]);
+        $this->assertRefusedUnder('import', ImportRefusals::NOT_NOW, $this->postJson("/api/admin/imports/{$id}/cancel"), message: 'ended: a late cancel deletes no report');
         $cancelled = $this->decode($this->get("/api/admin/imports/{$id}"))['import'];
         self::assertSame('cancelled', $cancelled['phase']);
         self::assertSame(0, ImportRow::query()->where('import_id', $id)->count(), 'its staged copy gone');

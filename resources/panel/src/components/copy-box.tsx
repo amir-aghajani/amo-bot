@@ -5,9 +5,9 @@ import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 
-/** A key shown hidden: its last four characters after dots, until «نمایش» is pressed. */
+/** A key shown hidden, until «نمایش» is pressed: dots, then its last four characters — none of a key too short to show a part of. */
 function hidden(value: string): string {
-  return `${'•'.repeat(12)}${value.slice(-4)}`
+  return `${'•'.repeat(12)}${value.length >= 16 ? value.slice(-4) : ''}`
 }
 
 interface CopyBoxProps {

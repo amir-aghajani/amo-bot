@@ -12,11 +12,13 @@ use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\InClassNode;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
+use PHPStan\Type\TypeCombinator;
 use ShipMonk\PHPStan\DeadCode\Graph\ClassMethodRef;
 use ShipMonk\PHPStan\DeadCode\Graph\ClassMethodUsage;
 use ShipMonk\PHPStan\DeadCode\Graph\UsageOrigin;
@@ -34,12 +36,23 @@ final class ModelUsageProvider implements MemberUsageProvider
 {
     private const MODEL = 'Illuminate\Database\Eloquent\Model';
 
-    /** Calls that name relations in their arguments: a name, a list of them, or a map of name => constraint. */
+    /** What takes relation names; the same call on anything else (Page::with(), an array's has()) names none. */
+    private const TAKES_NAMES = [
+        self::MODEL,
+        'Illuminate\Database\Eloquent\Builder',
+        'Illuminate\Database\Eloquent\Collection',
+        'Illuminate\Database\Eloquent\Relations\Relation',
+    ];
+
+    /**
+     * Calls that name relations in their arguments: a name, a list of them, or a map of name => constraint.
+     * setRelation() is none: it fills a relation, and what reads it is seen by itself.
+     */
     private const BY_NAME = [
-        'with', 'withonly', 'without', 'withwherehas', 'load', 'loadmissing', 'loadcount', 'withcount', 'withsum',
-        'withavg', 'withmin', 'withmax', 'withexists', 'has', 'orhas', 'doesnthave', 'ordoesnthave', 'wherehas',
+        'with', 'withonly', 'without', 'withwherehas', 'load', 'loadmissing', 'loadcount', 'loadsum', 'loadavg',
+        'loadmin', 'loadmax', 'loadexists', 'withcount', 'withsum', 'withavg', 'withmin', 'withmax', 'withexists', 'has', 'orhas', 'doesnthave', 'ordoesnthave', 'wherehas',
         'orwherehas', 'wheredoesnthave', 'orwheredoesnthave', 'whererelation', 'orwhererelation', 'relationloaded',
-        'getrelation', 'setrelation',
+        'getrelation',
     ];
 
     public function getUsages(Node $node, Scope $scope): array
@@ -53,7 +66,8 @@ final class ModelUsageProvider implements MemberUsageProvider
         }
 
         if (($node instanceof MethodCall || $node instanceof NullsafeMethodCall || $node instanceof StaticCall)
-            && $node->name instanceof Identifier && in_array($node->name->toLowerString(), self::BY_NAME, true)) {
+            && $node->name instanceof Identifier && in_array($node->name->toLowerString(), self::BY_NAME, true)
+            && $this->takesNames($node, $scope)) {
             $usages = [];
             foreach ($node->getArgs() as $arg) {
                 foreach ($this->names($scope->getType($arg->value)) as $path) {
@@ -80,6 +94,23 @@ final class ModelUsageProvider implements MemberUsageProvider
         }
 
         return [];
+    }
+
+    /** Whether the call may be one of Eloquent's: anything but a type that surely takes no relation names. */
+    private function takesNames(MethodCall|NullsafeMethodCall|StaticCall $call, Scope $scope): bool
+    {
+        $on = match (true) {
+            !$call instanceof StaticCall => TypeCombinator::removeNull($scope->getType($call->var)),
+            $call->class instanceof Name => $scope->resolveTypeByName($call->class),
+            default => $scope->getType($call->class),
+        };
+        foreach (self::TAKES_NAMES as $class) {
+            if (!(new ObjectType($class))->isSuperTypeOf($on)->no()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

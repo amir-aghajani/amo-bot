@@ -5,17 +5,25 @@ declare(strict_types=1);
 namespace App\Core\Database\Drivers;
 
 use App\Core\Drivers\Driver;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Builder;
 
 /**
  * A database the shop can run on: everything the app asks about one, so no other code names a database. Its key is
  * what DB_CONNECTION holds; its form is its connection settings, each field kept under its config.php setting. Every
- * `$config` is a set of config.php settings, read through the form (a missing one is its field's default).
+ * `$config` is a set of config.php settings, read through the form (a missing one is its field's default; the
+ * database's own, DATABASE, is asked for before anything is connected).
  */
 interface DatabaseDriver extends Driver
 {
     /** The trait saying whether the installer offers it. */
     public const INSTALLABLE = 'installable';
+
+    /**
+     * The config.php setting every driver keeps its database under (MySQL's name, SQLite's file). Until it is set no
+     * database is chosen and none is connected to (DatabaseManager::isChosen()): a field's default is what a form suggests.
+     */
+    public const DATABASE = 'DB_DATABASE';
 
     /** @return list<string> The PHP extensions it needs (Requirements lists them; a probe without one says so). */
     public function extensions(): array;
@@ -50,4 +58,12 @@ interface DatabaseDriver extends Driver
      * than the table (MySQL's foreign keys, SQLite's indexes), which the new table is about to take.
      */
     public function releaseNames(Builder $schema, string $table): void;
+
+    /**
+     * The indexes, the unique ones among them, and the foreign keys of every table of `$db`'s (without its prefix), each as
+     * its columns in order: what Schema holds a table to. Read for all of them at once.
+     *
+     * @return array<string, array{index: list<list<string>>, unique: list<list<string>>, foreign: list<list<string>>}>
+     */
+    public function keys(Connection $db): array;
 }

@@ -35,6 +35,7 @@ final class GatewayWebhooks
     public const REGISTERED = 'آدرس وب‌هوک فروشگاه در ریالیت ثبت شد؛ ریالیت تغییر را به صاحب حساب در تلگرام و ایمیل خبر می‌دهد.';
     public const REPLACED = 'آدرس وب‌هوک فروشگاه به جای آدرس قبلی در ریالیت ثبت شد؛ ریالیت تغییر را به صاحب حساب در تلگرام و ایمیل خبر می‌دهد.';
     public const TAKEN_ELSEWHERE = 'وب‌هوک این حساب ریالیت الان به آدرس دیگری می‌رود؛ اگر این حساب فقط برای همین فروشگاه است، آدرس فروشگاه را جایگزین کنید.';
+    public const MOVED = 'آدرس وب‌هوک این حساب ریالیت در این فاصله عوض شده و چیزی جایگزین نشد؛ آدرس تازه را ببینید و اگر این حساب فقط برای همین فروشگاه است، دوباره جایگزین کنید.';
     public const NOT_HTTPS = 'آدرس سایت فروشگاه با https شروع نمی‌شود و ریالیت وب‌هوک را فقط به آدرس https عمومی می‌فرستد؛ «آدرس سایت» در «تنظیمات پنل» باید آدرس https سایت باشد.';
     public const BAD_KEY = 'ریالیت کلید API این روش را نپذیرفت؛ کلید را دوباره از داشبورد ریالیت بردارید و در همین روش وارد کنید.';
     public const IP_NOT_ALLOWED = 'IP سرور فروشگاه میان IPهای مجاز داشبورد ریالیت نیست؛ آن را از پشتیبانی هاست بپرسید و در داشبورد ریالیت اضافه کنید.';
@@ -76,12 +77,13 @@ final class GatewayWebhooks
     /**
      * The shop's address registered with the method's gateway where it has none — where it has another, only when
      * `$replace` —, and where the gateway sends its webhooks after. Nothing is changed where the gateway cannot be asked
-     * first, or where it sends them to the shop already.
+     * first, or where it sends them to the shop already — or, with `$expected` (the address the owner was asked about),
+     * where another one has taken its place since: the owner never said that site may stop getting them.
      *
      * @return array{state: string, url: string|null, ours: string, message: string|null}
      * @throws ValidationException 422 on `driver`: a gateway the shop does not set the address of
      */
-    public function register(PaymentMethod $method, bool $replace): array
+    public function register(PaymentMethod $method, bool $replace, ?string $expected = null): array
     {
         $gateway = $this->gateway($method);
         $ours = $this->ours($method);
@@ -95,6 +97,9 @@ final class GatewayWebhooks
         }
         if ($before !== null && !$replace) {
             return self::answer($before, $ours, self::TAKEN_ELSEWHERE);
+        }
+        if ($before !== null && $expected !== null && !self::same($before, $expected)) {
+            return self::answer($before, $ours, self::MOVED);
         }
         if (!str_starts_with(strtolower($ours), 'https://') || strlen($ours) > self::URL_MAX) {
             return self::answer($before, $ours, self::NOT_HTTPS);
@@ -176,22 +181,16 @@ final class GatewayWebhooks
     {
         $state = match (true) {
             $url === null => self::NONE,
-            self::alike($url, $ours) => self::OURS,
+            self::same($url, $ours) => self::OURS,
             default => self::ELSEWHERE,
         };
 
         return ['state' => $state, 'url' => $url, 'ours' => $ours, 'message' => $message];
     }
 
-    /** Whether the gateway's address, if any, is the shop's (alike()). */
+    /** Whether the gateway's address, if any, is the shop's — a closing slash and the case of the letters aside, as the gateway may write it back. */
     private static function same(?string $url, string $ours): bool
     {
-        return $url !== null && self::alike($url, $ours);
-    }
-
-    /** Two addresses alike, a closing slash and the case of the letters aside — as the gateway may write one back. */
-    private static function alike(string $a, string $b): bool
-    {
-        return strcasecmp(rtrim($a, '/'), rtrim($b, '/')) === 0;
+        return $url !== null && strcasecmp(rtrim($url, '/'), rtrim($ours, '/')) === 0;
     }
 }

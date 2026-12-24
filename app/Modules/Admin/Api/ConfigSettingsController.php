@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Api;
 
+use App\Core\Database\ChangeFeed;
 use App\Core\Http\ApiController;
 use App\Modules\Auth\Principal;
 use App\Modules\Settings\Services\ConfigSettings;
@@ -18,7 +19,10 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  */
 final class ConfigSettingsController extends ApiController
 {
-    public function __construct(private readonly ConfigSettings $settings) {}
+    public function __construct(
+        private readonly ConfigSettings $settings,
+        private readonly ChangeFeed $feed,
+    ) {}
 
     /** GET /settings/config — to one of the main shop's admins in the bot, without the database's settings or the webhook secret's hint */
     public function index(Request $request, Response $response): Response
@@ -35,7 +39,10 @@ final class ConfigSettingsController extends ApiController
      */
     public function update(Request $request, Response $response, array $args): Response
     {
-        return $this->json($response, $this->settings->update($args['group'], $this->input($request), $request));
+        $settings = $this->settings->update($args['group'], $this->input($request), $request);
+        $this->feed->configWritten();
+
+        return $this->json($response, $settings);
     }
 
     /** POST /settings/config/telegram/test — {token?}: whose it is (the kept one when none is typed) */

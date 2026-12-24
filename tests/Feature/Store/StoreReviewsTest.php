@@ -196,6 +196,8 @@ final class StoreReviewsTest extends HttpTestCase
 
         $blank = $this->decode($this->write(['name' => " \n ", 'rating' => 3, 'body' => '   ']))['errors'];
         self::assertSame([['نام خود را بنویسید.'], ['متن نظر را بنویسید.']], [$blank['name'], $blank['body']]);
+        $invisible = $this->decode($this->write(['name' => str_repeat("\u{200C}", 3), 'rating' => 3, 'body' => str_repeat("\u{200C}", 12)]))['errors'];
+        self::assertSame($blank, $invisible, 'text that shows nothing is none');
 
         self::assertSame(0, Review::query()->count());
         $whole = $this->write(self::vouched(['name' => str_repeat('ن', Reviews::NAME_MAX), 'rating' => 1, 'body' => str_repeat('م', Reviews::BODY_MAX), 'context' => str_repeat('ک', Reviews::CONTEXT_MAX), 'avatar' => 'a_b-1']));
@@ -269,7 +271,7 @@ final class StoreReviewsTest extends HttpTestCase
             self::assertSame(201, $this->write(self::vouched(self::REVIEW))->getStatusCode(), "review {$written}");
         }
         $waits = $this->write(self::vouched(self::REVIEW));
-        self::assertSame([429, 'نظر زیادی ثبت شده است؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', '3600'], [$waits->getStatusCode(), $this->decode($waits)['message'], $waits->getHeaderLine('Retry-After')]);
+        self::assertSame([429, 'نظرهای زیادی ثبت شده است؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', '3600'], [$waits->getStatusCode(), $this->decode($waits)['message'], $waits->getHeaderLine('Retry-After')]);
         self::assertSame(Reviews::NETWORK_REVIEWS, Review::query()->count(), 'nothing kept');
 
         Carbon::setTestNow(now()->addSeconds(Reviews::NETWORK_WINDOW));

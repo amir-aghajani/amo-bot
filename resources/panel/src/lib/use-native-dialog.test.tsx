@@ -104,6 +104,34 @@ describe('a dialog that opens', () => {
   })
 })
 
+/** Two dialogs side by side, as the panel's question over a page's dialog, each open or shut. */
+function Pair({ under, over }: { under: boolean; over: boolean }) {
+  const first = useRef<HTMLDialogElement>(null)
+  const second = useRef<HTMLDialogElement>(null)
+  const underHandlers = useNativeDialog(first, under, () => undefined)
+  const overHandlers = useNativeDialog(second, over, () => undefined)
+  return (
+    <>
+      <dialog ref={first} aria-label="ویرایش" {...underHandlers} />
+      <dialog ref={second} aria-label="تغییرات" {...overHandlers} />
+    </>
+  )
+}
+
+describe('the page behind', () => {
+  it('stays still until the last dialog closes, and scrolls again then, whichever closed first', () => {
+    const overflow = () => document.documentElement.style.overflow
+    const { rerender } = render(<Pair under over={false} />)
+    rerender(<Pair under over />)
+
+    rerender(<Pair under={false} over />)
+    expect(overflow()).toBe('hidden')
+
+    rerender(<Pair under={false} over={false} />)
+    expect(overflow()).toBe('')
+  })
+})
+
 /** An editor with a confirm opened inside it, each counting its own dismissals. */
 function Nested({ dismissed }: { dismissed: string[] }) {
   const outer = useRef<HTMLDialogElement>(null)

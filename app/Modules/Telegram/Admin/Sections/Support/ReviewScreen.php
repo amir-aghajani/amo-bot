@@ -11,6 +11,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
+use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
@@ -27,8 +28,6 @@ use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 final class ReviewScreen extends KeptRowScreen
 {
     public const ID = 'rvv';
-
-    private const STATUS = ['pending' => '🟡 در انتظار بررسی', 'approved' => '✅ تاییدشده، روی سایت', 'rejected' => UiWords::REJECTED];
 
     public function act(Admin $admin, string $action, array $args): View
     {
@@ -49,7 +48,7 @@ final class ReviewScreen extends KeptRowScreen
                     'این نظر برای همیشه حذف شود؟',
                     Button::to(UiWords::yes('حذف شود'), self::ID, 'gone', $id),
                     Button::to(UiWords::CANCEL, self::ID, Nav::SHOW, $id),
-                    'نظر ' . Fmt::id($id) . ' از فهرست و، اگر تاییدشده باشد، از سایت برداشته می‌شود و برنمی‌گردد.',
+                    'نظر ' . Fmt::id($id) . ' از فهرست حذف می‌شود و اگر تایید شده باشد، از سایت هم برداشته می‌شود؛ این کار برگشت ندارد.',
                     danger: true,
                 );
             case 'gone':
@@ -70,18 +69,18 @@ final class ReviewScreen extends KeptRowScreen
     protected function view(Admin $admin, array $row): View
     {
         $id = (int) ($row['id'] ?? 0);
-        $customer = is_array($row['customer'] ?? null) ? $row['customer'] : null;
+        $customer = Json::object($row, 'customer');
         $status = (string) ($row['status'] ?? '');
         $reviewer = Json::text($row, 'reviewer');
-        $decided = is_string($row['decided_at'] ?? null) ? $row['decided_at'] : null;
+        $decided = Json::text($row, 'decided_at');
         $view = View::make(Icons::REVIEWS . ' نظر ' . Fmt::id($id), UiWords::ROOT, Fmt::bare(ReviewsScreen::TITLE))
             ->card([
                 'امتیاز' => Words::stars($row['rating'] ?? null),
                 'امضا' => Fmt::e((string) ($row['name'] ?? '')),
                 'نویسنده' => $customer !== null ? Words::person($customer) . ' · ' . Fmt::id(is_int($customer['id'] ?? null) ? $customer['id'] : null) : 'مهمان',
                 'کجا' => is_string($row['context'] ?? null) && $row['context'] !== '' ? Fmt::e($row['context']) : null,
-                'نوشته شده' => Fmt::date(is_string($row['created_at'] ?? null) ? $row['created_at'] : null, true),
-                'وضعیت' => Fmt::e(self::STATUS[$status] ?? $status),
+                'نوشته شده' => Fmt::date(Json::text($row, 'created_at'), true),
+                'وضعیت' => Fmt::e(ReviewsScreen::statuses()[$status] ?? $status) . ($status === 'approved' ? '، روی سایت' : ''),
                 'تصمیم' => $decided !== null ? Fmt::date($decided, true) . ($reviewer !== null ? ' · ' . Sales::reviewer($reviewer, Json::text($row, 'reviewer_name')) : '') : null,
             ])
             ->section('💬 متن نظر')
@@ -138,10 +137,6 @@ final class ReviewScreen extends KeptRowScreen
      */
     private function keep(Admin $admin, array $row): array
     {
-        $rows = (array) ($admin->state(ReviewsScreen::ID)['rows'] ?? []);
-        $rows[(int) ($row['id'] ?? 0)] = $row;
-        $admin->remember(ReviewsScreen::ID, ['rows' => $rows]);
-
-        return $row;
+        return ListScreen::keepRow($admin, ReviewsScreen::ID, $row);
     }
 }

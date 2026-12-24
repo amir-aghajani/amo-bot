@@ -2,8 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { ForAppCard } from '@/components/payments/deposits/forapp-card'
 import { depositSettingsQuery } from '@/components/payments/deposits/queries'
 import { RikhtamCard } from '@/components/payments/deposits/rikhtam-card'
@@ -45,7 +44,7 @@ export function DepositSettings() {
     refetchInterval: (query) => (awaitsForApp(query.state.data, settingUp) ? WAITING_POLL_MS : false),
   })
   const failure = useReadFailure(read)
-  const failed = failure.error && <ErrorState what="تنظیمات تایید خودکار واریز" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  const failed = failure.error && <ReadFailure what="تنظیمات تایید خودکار واریز" failure={failure} />
   if (!read.data) return failed || <Skeleton className="h-40 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری تنظیمات تایید خودکار واریز" />
 
   // The page's column, as its list above (the page's section around it): its cards stacked as one group. A later read
@@ -66,7 +65,8 @@ export function DepositSettings() {
  */
 function DepositSettingsCard({ settings, onSettingUp }: { settings: DepositSettingsResponse; onSettingUp: () => void }) {
   const group = useSettingsGroup({
-    save: (values) => api.put('/deposits/settings', values),
+    // One switch: flipped elsewhere too, it is where the draft has it — nothing to say it was opened on.
+    save: ({ enabled }) => api.put('/deposits/settings', { enabled }),
     queryKey: queryKeys.depositSettings,
     apply: (_current: DepositSettingsResponse | undefined, result: DepositSettingsResponse) => result,
     initial: { enabled: settings.enabled },

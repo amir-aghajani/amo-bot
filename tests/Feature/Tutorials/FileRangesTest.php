@@ -56,6 +56,16 @@ final class FileRangesTest extends TestCase
         self::assertFalse($response->hasHeader('Content-Disposition'), 'a video is shown, never a download');
     }
 
+    public function testARangeOfAnotherVersionIsTheWholeFile(): void
+    {
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/file')->withHeader('Range', 'bytes=10-19');
+        $status = fn(string $of): ?int => FileResponder::serve($request->withHeader('If-Range', $of), (new ResponseFactory())->createResponse(), $this->path, 'video/mp4', 'no-store')?->getStatusCode();
+
+        self::assertSame(206, $status($this->serve()->getHeaderLine('ETag')), 'the version its reader holds');
+        self::assertSame(200, $status('"another"'), 'a download resumed never joins two files');
+        self::assertSame(200, $status('Wed, 21 Oct 2026 07:28:00 GMT'), 'no date is told, so none can match');
+    }
+
     /**
      * @return iterable<string, array{string, int, int}>
      */
@@ -69,6 +79,8 @@ final class FileRangesTest extends TestCase
         yield 'more last bytes than the file has' => ['bytes=-500', 0, 99];
         yield 'from the middle to the end' => ['bytes=50-', 50, 99];
         yield 'spaces and capitals' => [' Bytes = 2 - 3 ', 2, 3];
+        yield 'an end past any number' => ['bytes=10-99999999999999999999999', 10, 99];
+        yield 'more last bytes than any number' => ['bytes=-99999999999999999999999', 0, 99];
     }
 
     #[DataProvider('ranges')]

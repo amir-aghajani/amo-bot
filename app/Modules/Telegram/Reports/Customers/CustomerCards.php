@@ -20,7 +20,6 @@ use App\Modules\Telegram\Update\CallbackData;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
-use App\Support\Persian;
 use Illuminate\Database\Eloquent\Builder;
 use Psr\Container\ContainerInterface;
 
@@ -71,6 +70,12 @@ final class CustomerCards
      */
     public const ONCE_REF = 'once:';
 
+    /** A button's nonce as its data carries it (drawNonce()). */
+    public const NONCE = '/^[0-9a-z]{6}\z/';
+
+    /** The most of a name the card's words and buttons show. */
+    private const NAME_MAX = 64;
+
     /** The sections that ask for typed input, by their prefix without its colon. */
     private const ANSWERING = [
         'us' => CustomerServices::class,
@@ -91,15 +96,15 @@ final class CustomerCards
 
     /**
      * The press on a button of `$prefix` (`<prefix><action>:<customer id>[:<arg>…]`), checked; null after answering it —
-     * silently for one malformed or outside the report group, with who may for anyone but a bot admin, and taking the
-     * card's buttons off for a customer gone (a report's «⚙️ مدیریت کاربر» only).
+     * silently for one malformed, with who may for anyone but a bot admin, with why in a former report group (presser()),
+     * and taking the card's buttons off for a customer gone (a report's «⚙️ مدیریت کاربر» only).
      */
     public function press(Update $update, string $prefix): ?CardPress
     {
         $args = $update->callbackArgs($prefix) ?? [];
         $action = (string) array_shift($args);
         $id = (string) array_shift($args);
-        if ($action === '' || !ctype_digit($id) || strlen($id) > 18 || (int) $update->chatId() !== $this->state->chatId()) {
+        if ($action === '' || !ctype_digit($id) || strlen($id) > 18) {
             $this->groupButtons->answer($update);
 
             return null;
@@ -148,13 +153,13 @@ final class CustomerCards
     }
 
     /**
-     * A nonce for a button of `$prefix`'s section that must act once (a «✔️ بله» that gives), drawn as its card is drawn
-     * — six base-36 characters —: recorded on the card's message, as the bot's messages outside the queue are, with
-     * `$text` (what the card asks), so once() lets one press act on it.
+     * A nonce for a button of `$prefix`'s section that must act once (a «✔️ بله» that gives), drawn as its card is drawn:
+     * recorded on the card's message, as the bot's messages outside the queue are, with `$text` (what the card asks), so
+     * once() lets one press act on it.
      */
     public function nonce(CardPress $press, string $prefix, string $text): string
     {
-        return self::draw((int) $press->update->chatId(), (int) $press->update->messageId(), $prefix, $text);
+        return self::record((int) $press->update->chatId(), (int) $press->update->messageId(), $prefix, $text);
     }
 
     /**
@@ -163,7 +168,7 @@ final class CustomerCards
      */
     public function replyNonce(CardReply $reply, string $prefix, string $text): string
     {
-        return self::draw($reply->chatId, $reply->cardId, $prefix, $text);
+        return self::record($reply->chatId, $reply->cardId, $prefix, $text);
     }
 
     /**
@@ -220,9 +225,7 @@ final class CustomerCards
     }
 
     /**
-     * Ask the admin who pressed for typed input about the customer: `$question` (plain text) as a reply to the card,
-     * naming the admin when they have a @username, with Telegram's reply field open — for them alone when it names them
-     * (Telegram's `selective` opens it only for those the text @mentions: for an admin without a handle, for nobody) —;
+     * Ask the admin who pressed for typed input about the customer: `$question` under the card (GroupButtons::ask()),
      * recorded so their reply comes back to the section `$prefix` (one that AnswersPrompts) with `$kind` and `$args`.
      *
      * @param list<int|string> $args
@@ -233,24 +236,12 @@ final class CustomerCards
         if (!isset(self::ANSWERING[$section])) {
             throw new \LogicException("No section answers questions under \"{$prefix}\".");
         }
-        $chatId = (int) $press->update->chatId();
-        $cardId = (int) $press->update->messageId();
-        $ref = self::PROMPT_REF . implode(':', [$section, $kind, $press->user->id, $cardId, ...$args]);
+        $ref = self::PROMPT_REF . implode(':', [$section, $kind, $press->user->id, (int) $press->update->messageId(), ...$args]);
         if (strlen($ref) > 64) {
             throw new \LogicException("The question's record \"{$ref}\" is longer than its column.");
         }
 
-        // After a left-to-right mark: the Persian words before it would show the handle «sara@».
-        $handle = $press->admin->handle();
-        $text = $question . ($handle === null ? '' : " \u{200E}@" . $handle);
-        $promptId = $this->groupButtons->say($chatId, $cardId, GroupButtons::threadOf($press->update->message() ?? []), $text, [
-            'force_reply' => true,
-            ...($handle === null ? [] : ['selective' => true]),
-            'input_field_placeholder' => $placeholder,
-        ]);
-        if ($promptId !== null) {
-            ReportMessage::posted(Topic::Users, $text, $ref, $chatId, $promptId);
-        }
+        $this->groupButtons->ask($press->update, $press->admin, Topic::Users, $ref, $question, $placeholder);
         $this->groupButtons->answer($press->update, self::WRITE_REPLY);
     }
 
@@ -395,6 +386,21 @@ final class CustomerCards
         return InlineKeyboard::callback($label, CallbackData::build(UserManagement::PREFIX, UserManagement::OPEN, $userId));
     }
 
+    /**
+     * «⬅️ بعدی» and «➡️ قبلی» under a section's list of several pages — its first screen (`o`) at the page —, each only
+     * where there is one to go to. Forward is leftward for a right-to-left reader: «بعدی» first, as the bot's own lists
+     * have it (Keyboard\Buttons::paged()).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function paging(string $prefix, int $userId, int $page, int $pages): array
+    {
+        return [
+            ...($page < $pages ? [self::button('⬅️ بعدی', self::data($prefix, 'o', $userId, $page + 1))] : []),
+            ...($page > 1 ? [self::button('➡️ قبلی', self::data($prefix, 'o', $userId, $page - 1))] : []),
+        ];
+    }
+
     /** What a refusal says: a form's first word of each field it refused, or its message. */
     public static function words(DomainRuleException $e): string
     {
@@ -405,12 +411,22 @@ final class CustomerCards
         return $e->getMessage();
     }
 
-    /** A whole number typed in any digits — «۱۲٬۰۰۰», «12,000», «12000» —; null when it is none. */
-    public static function number(string $typed): ?int
+    /** A name — a plan's, a server's, a service's client — as a button's label shows it: plain text, cut at NAME_MAX. */
+    public static function label(string $name): string
     {
-        $digits = str_replace([',', '٬', '،', ' ', "\u{200C}"], '', Persian::latinDigits(trim($typed)));
+        return mb_substr(trim($name), 0, self::NAME_MAX);
+    }
 
-        return ctype_digit($digits) && strlen($digits) <= 15 ? (int) $digits : null;
+    /** label() for the card's words: escaped for their HTML. */
+    public static function name(string $name): string
+    {
+        return htmlspecialchars(self::label($name));
+    }
+
+    /** Six base-36 characters for a button that acts once: recorded with its card (nonce()), or an order's key. */
+    public static function drawNonce(): string
+    {
+        return str_pad(base_convert((string) random_int(0, 36 ** 6 - 1), 10, 36), 6, '0', STR_PAD_LEFT);
     }
 
     /** What taking a question or a button writes in its record's `lease_token`: whose it is, to give it back by. */
@@ -424,10 +440,10 @@ final class CustomerCards
         return self::ONCE_REF . rtrim($prefix, ':') . ':' . $nonce;
     }
 
-    /** A nonce of six base-36 characters, recorded on the card `$messageId` with `$text` (nonce()). */
-    private static function draw(int $chatId, int $messageId, string $prefix, string $text): string
+    /** A nonce drawn and recorded on the card `$messageId` with `$text` (nonce()). */
+    private static function record(int $chatId, int $messageId, string $prefix, string $text): string
     {
-        $nonce = str_pad(base_convert((string) random_int(0, 36 ** 6 - 1), 10, 36), 6, '0', STR_PAD_LEFT);
+        $nonce = self::drawNonce();
         ReportMessage::posted(Topic::Users, $text, self::onceRef($prefix, $nonce), $chatId, $messageId);
 
         return $nonce;

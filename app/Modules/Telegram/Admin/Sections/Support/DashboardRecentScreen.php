@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
 use App\Modules\Telegram\Admin\Sections\Customers\UsersScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\OrderScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\OrdersScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -49,17 +52,16 @@ final class DashboardRecentScreen extends BaseScreen
         $view = View::make(self::ORDERS_TITLE, UiWords::ROOT, Fmt::bare(DashboardScreen::TITLE));
         $rows = Json::rows($data, 'recent_orders');
         if ($rows === []) {
-            $view->line('هنوز سفارشی ثبت نشده است. اولین سفارش، از ربات یا وب‌سایت، این‌جا نمایش داده می‌شود.');
+            $view->line('هنوز سفارشی ثبت نشده است. اولین سفارش، از ربات یا وب‌سایت، اینجا نمایش داده می‌شود.');
         } else {
             $view->line(Fmt::number(count($rows)) . ' سفارش آخر، تازه‌ترین اول');
         }
         foreach ($rows as $order) {
             $id = is_int($order['id'] ?? null) ? $order['id'] : 0;
-            $user = is_array($order['user'] ?? null) ? $order['user'] : null;
-            $view->row(Links::to(
-                $admin,
-                Sales::mark(Sales::ORDER_STATUS, $order['status'] ?? '') . ' ' . Fmt::id($id) . ' · ' . self::onWhat($order) . ' · ' . Fmt::plain(Fmt::money(Words::figure($order['amount'] ?? null))) . ' · ' . Words::name($user),
-                Links::ORDER,
+            $user = Json::object($order, 'user');
+            $view->row($admin->link(
+                Sales::mark(Sales::orderStatuses(), $order['status'] ?? '') . ' ' . Fmt::id($id) . ' · ' . self::onWhat($order) . ' · ' . Fmt::plain(Fmt::money(Words::figure($order['amount'] ?? null))) . ' · ' . Customer::name($user),
+                OrderScreen::ID,
                 Nav::SHOW,
                 $id,
                 // Its «⬅️ بازگشت» comes back here (CustomerRowsScreen::opened()).
@@ -67,7 +69,7 @@ final class DashboardRecentScreen extends BaseScreen
             ));
         }
 
-        return $view->row(Links::to($admin, Icons::ORDERS . ' همه سفارش‌ها', 'or'));
+        return $view->row($admin->link(Icons::ORDERS . ' همه سفارش‌ها', OrdersScreen::ID));
     }
 
     /** @param array<string, mixed> $data */
@@ -76,15 +78,15 @@ final class DashboardRecentScreen extends BaseScreen
         $view = View::make(self::USERS_TITLE, UiWords::ROOT, Fmt::bare(DashboardScreen::TITLE));
         $rows = Json::rows($data, 'recent_users');
         if ($rows === []) {
-            $view->line('هنوز کسی ثبت‌نام نکرده است. کاربرانی که به ربات ' . Fmt::ltr('/start') . ' بزنند یا در وب‌سایت ثبت‌نام کنند این‌جا ظاهر می‌شوند.');
+            $view->line('هنوز کسی ثبت‌نام نکرده است. کاربرانی که به ربات ' . Fmt::ltr('/start') . ' بزنند یا در وب‌سایت ثبت‌نام کنند اینجا ظاهر می‌شوند.');
         } else {
             $view->line(Fmt::number(count($rows)) . ' کاربر آخر، تازه‌ترین اول');
         }
         foreach ($rows as $user) {
-            $view->row(Links::customer($admin, $user, Words::name($user) . ' · ' . Fmt::plain(Words::ago(is_string($user['created_at'] ?? null) ? $user['created_at'] : null))));
+            $view->row(Links::customer($admin, $user, Customer::name($user) . ' · ' . Fmt::plain(Words::ago(Json::text($user, 'created_at')))));
         }
 
-        return $view->row(Links::to($admin, Icons::CUSTOMERS . ' همه کاربران', UsersScreen::ID));
+        return $view->row($admin->link(Icons::CUSTOMERS . ' همه کاربران', UsersScreen::ID));
     }
 
     /**
@@ -96,7 +98,7 @@ final class DashboardRecentScreen extends BaseScreen
     private static function onWhat(array $order): string
     {
         $type = (string) ($order['type'] ?? '');
-        $kind = Sales::ORDER_TYPE[$type] ?? $type;
+        $kind = Sales::orderType($type);
         if (!is_string($order['plan'] ?? null) || $order['plan'] === '') {
             return $kind;
         }

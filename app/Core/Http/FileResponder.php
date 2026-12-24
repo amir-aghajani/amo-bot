@@ -9,15 +9,16 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
- * A file on disk as an answer — a guide's picture, video or document —, streamed from disk (FileSlice), never read whole,
- * with what a browser's `<video>` needs: byte ranges (`Accept-Ranges: bytes`; one `Range` is a 206 with `Content-Range`,
- * one that starts past the end a 416; several ranges, another unit or a malformed one get the whole file), an ETag
- * (`If-None-Match` naming it is a 304), its length, its Cache-Control and `nosniff`. iOS plays a video only with working
- * ranges. A range open at its end (`bytes=N-`, a player's way of asking from N on) of a file shown inline gets
- * OPEN_RANGE bytes at most, as a 206 with the file's true length: a player that pauses its reading never holds a PHP
- * process for a whole 50 MB video; it asks the next part when it needs it. A file to save goes whole from N (a download
- * resumed is not cut short), as `application/octet-stream` with `Content-Disposition: attachment`, so nothing of it is
- * ever rendered on the shop's origin.
+ * A file on disk as an answer — a guide's picture, video or document —, streamed from disk (FileSlice), never read
+ * whole, with what a browser's `<video>` needs: byte ranges (`Accept-Ranges: bytes`; one `Range` is a 206 with
+ * `Content-Range`, one that starts past the end a 416; several ranges, another unit, a malformed one or one of another
+ * version — `If-Range` — get the whole file), an ETag (`If-None-Match` naming it is a 304), its length, its
+ * Cache-Control and `nosniff`. iOS plays a video only with working ranges. A range open at its end (`bytes=N-`, a
+ * player's way of asking from N on) of a file shown inline gets OPEN_RANGE bytes at most, as a 206 with the file's
+ * true length: a player that pauses its reading never holds a PHP process for a whole 50 MB video; it asks the next
+ * part when it needs it. A file to save goes whole from N (a download resumed is not cut short), as
+ * `application/octet-stream` with `Content-Disposition: attachment`, so nothing of it is ever rendered on the shop's
+ * origin.
  */
 final class FileResponder
 {
@@ -54,7 +55,9 @@ final class FileResponder
             return $response->withStatus(304);
         }
 
-        $range = self::range($request->getHeaderLine('Range'), $size, $attachment === null ? self::OPEN_RANGE : null);
+        // A part asked for only of the version its reader holds (If-Range) is the whole file once that is another one.
+        $of = trim($request->getHeaderLine('If-Range'));
+        $range = $of === '' || $of === $etag ? self::range($request->getHeaderLine('Range'), $size, $attachment === null ? self::OPEN_RANGE : null) : null;
         if ($range === false) {
             // Never kept for the address: the next ask may be another range. No body, so nothing to sniff either.
             return $response->withStatus(416)->withHeader('Content-Range', "bytes */{$size}")->withHeader('Content-Length', '0')->withHeader('Content-Type', 'text/plain')->withHeader('Cache-Control', 'no-store');

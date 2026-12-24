@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Marketing\Cashback;
 
 use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
+use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -14,6 +15,7 @@ use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Settings\BotGroupSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Text;
 
 /**
  * «💸 کش‌بک» (the panel's «کش‌بک»): whether the program runs — off, a tap turns it on through its card
@@ -30,7 +32,7 @@ final class CashbackRulesScreen extends ListScreen
     public const TITLE = Icons::CASHBACK . ' ' . Marketing::CASHBACK;
 
     /** The program in a paragraph: the panel's ⓘ. */
-    private const PROGRAM = 'درصدی از مبلغ هر سفارش تحویل‌شده که به کیف پول مشتری برمی‌گردد — برای نوع سفارش، گروه مشتری و روش پرداختی که قانون می‌گوید. از میان قانون‌های فعالی که با یک سفارش جور هستند بالاترین درصد حساب می‌شود و درصد کش‌بک سطح وفاداری مشتری به آن اضافه می‌شود. هر سفارش یک بار کش‌بک می‌گیرد؛ سفارش رایگان هیچ. اگر سفارش برگشت داده شود، کش‌بکش از مبلغ برگشتی کم می‌شود.';
+    private const PROGRAM = 'درصدی از مبلغ هر سفارش تحویل‌شده که به کیف پول مشتری برمی‌گردد — برای نوع سفارش، گروه مشتری و روش پرداختی که قانون می‌گوید. از میان قانون‌های فعالی که با یک سفارش جور هستند بالاترین درصد حساب می‌شود و درصد کش‌بک سطح وفاداری مشتری به آن اضافه می‌شود. هر سفارش یک بار کش‌بک می‌گیرد و سفارش رایگان کش‌بک ندارد. اگر سفارش برگشت داده شود، کش‌بکش از مبلغ برگشتی کم می‌شود.';
 
     /** Whether the program runs, as summary() read it for extra(). */
     private bool $on = false;
@@ -72,7 +74,7 @@ final class CashbackRulesScreen extends ListScreen
 
     protected function empty(): string
     {
-        return 'هنوز قانونی ندارید. مثلا ۵٪ برای همه خریدها و تمدیدها، یا ۱۰٪ برای گروه ' . Marketing::iso('VIP') . ' که با کارت به کارت پرداخت می‌کند. بدون قانون، فقط کش‌بک سطح‌های وفاداری داده می‌شود.';
+        return 'هنوز قانونی ندارید. مثلا ۵٪ برای همه خریدها و تمدیدها، یا ۱۰٪ برای گروه ' . Text::isolated('VIP') . ' که با کارت به کارت پرداخت می‌کند. بدون قانون، فقط کش‌بک سطوح وفاداری داده می‌شود.';
     }
 
     protected function summary(array $meta): array
@@ -108,7 +110,7 @@ final class CashbackRulesScreen extends ListScreen
     {
         $kinds = Json::part($rule, 'order_types');
 
-        return Fmt::percent((int) ($rule['percent'] ?? 0)) . ' ' . implode(' و ', array_map(static fn(mixed $kind): string => Marketing::KINDS[is_string($kind) ? $kind : ''] ?? '', $kinds));
+        return Fmt::percent((int) ($rule['percent'] ?? 0)) . ' ' . implode(' و ', array_map(Sales::orderType(...), $kinds));
     }
 
     /** @param array<string, mixed> $rule */

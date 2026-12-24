@@ -1,9 +1,11 @@
 import { ArrowDownToLine, CircleAlert, UsersRound } from 'lucide-react'
+import { priceBalance } from '@/apps/app/lib/prices'
+import { useShownPriceStyle } from '@/apps/app/lib/session'
 import { Fact, Section } from '@/apps/app/ui/section'
 import { Notice } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreMergeOfferResponse } from '@/lib/api-types'
-import { formatBalance, formatDate, formatNumber } from '@/lib/format'
+import { formatDate, formatNumber } from '@/lib/format'
 
 /*
  * The merge offer of an email that is another account's of the shop: that account as the customer can tell it is theirs
@@ -23,6 +25,7 @@ function waysOf(account: Offer['account']): string {
 
 export function MergeOffer({ offer, email }: { offer: Offer; email: string }) {
   const { account, keeps } = offer
+  const style = useShownPriceStyle()
 
   return (
     <>
@@ -39,7 +42,7 @@ export function MergeOffer({ offer, email }: { offer: Offer; email: string }) {
         <Fact label="عضو از">{formatDate(account.created_at, { dateStyle: 'long' })}</Fact>
         <Fact label="سرویس‌های فعال">{formatNumber(account.services)}</Fact>
         <Fact label="سفارش‌ها">{formatNumber(account.orders)}</Fact>
-        <Fact label="موجودی کیف پول">{formatBalance(account.balance)}</Fact>
+        <Fact label="موجودی کیف پول">{priceBalance(account.balance, style)}</Fact>
         <Fact label="روش‌های ورود">{waysOf(account)}</Fact>
       </Section>
 
@@ -50,7 +53,7 @@ export function MergeOffer({ offer, email }: { offer: Offer; email: string }) {
             <span>
               {keeps === 'this'
                 ? 'حساب فعلی شما که قدیمی‌تر است می‌ماند و حساب دیگر در آن ادغام می‌شود.'
-                : 'حساب دیگر که قدیمی‌تر است می‌ماند و حساب فعلی شما در آن ادغام می‌شود؛ شما با همان حساب وارد می‌مانید و شماره مشتری شما عوض می‌شود.'}
+                : 'حساب دیگر که قدیمی‌تر است می‌ماند و حساب فعلی شما در آن ادغام می‌شود؛ از این به بعد همان حساب را دارید و شماره مشتری شما عوض می‌شود.'}
             </span>
           </li>
           <li className="flex gap-3">
@@ -59,7 +62,7 @@ export function MergeOffer({ offer, email }: { offer: Offer; email: string }) {
           </li>
           <li className="flex gap-3">
             <ArrowDownToLine aria-hidden className="text-accent-text mt-0.5 size-4 shrink-0" />
-            <span>روش‌های ورود، نام و شماره تلفن هر حساب، جاهای خالی حساب باقی‌مانده را پر می‌کنند و این ایمیل با رمزی که انتخاب کردید به آن اضافه می‌شود.</span>
+            <span>هر روش ورود، نام یا شماره تلفنی که حساب باقی‌مانده ندارد، از حساب دیگر به آن اضافه می‌شود؛ این ایمیل هم با رمزی که انتخاب کردید.</span>
           </li>
           <li className="flex gap-3">
             <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />

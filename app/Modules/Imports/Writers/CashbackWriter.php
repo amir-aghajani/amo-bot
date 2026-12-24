@@ -8,11 +8,11 @@ use App\Core\Exceptions\ValidationException;
 use App\Modules\Imports\Enums\ProblemReason;
 use App\Modules\Imports\Links;
 use App\Modules\Imports\Records\ImportedCashbackRule;
-use App\Modules\Imports\Records\ImportedPaymentMethod;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Rewards\Models\CashbackRule;
 use App\Modules\Rewards\Services\CashbackRules;
 use App\Modules\Users\Models\CustomerGroup;
+use App\Support\Persian;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -35,8 +35,7 @@ final class CashbackWriter
         if ($run->broughtBefore(Links::CASHBACK, self::KIND, $record->key, CashbackRule::class)) {
             return;
         }
-        if ($record->methodKey === ImportedPaymentMethod::CARDS && !$run->choices->on('cards')) {
-            // «کارت‌های بانکی» off: the owner's choice, only counted — even where an earlier import linked a card method.
+        if ($run->cardsLeft($record->methodKey)) {
             $run->skipped(self::KIND, $record->key, ProblemReason::NotChosen);
 
             return;
@@ -57,8 +56,7 @@ final class CashbackWriter
         $types = $record->orderTypes ?? CashbackRule::DEFAULT_TYPES;
         $alike = self::alike($record->percent, $types, $group, $method);
         if ($alike !== null) {
-            $this->links->add($run->import, Links::CASHBACK, $record->key, $alike);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::CASHBACK, self::KIND, $record->key, $alike);
 
             return;
         }
@@ -69,7 +67,7 @@ final class CashbackWriter
                 $this->links->add($run->import, Links::CASHBACK, $record->key, $rule->id);
             });
         } catch (ValidationException $e) {
-            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, sprintf('%s٪: %s', $record->percent, Run::words($e)));
+            $run->skipped(self::KIND, $record->key, ProblemReason::Refused, Persian::percent($record->percent) . ': ' . Run::words($e));
 
             return;
         }

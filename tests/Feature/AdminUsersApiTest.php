@@ -9,7 +9,6 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Notifications\Models\Notification;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
-use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Enums\UserStatus;
 use App\Modules\Users\Models\User;
@@ -197,6 +196,21 @@ final class AdminUsersApiTest extends HttpTestCase
         self::assertTrue($this->decode($this->putJson("/api/agent/users/{$customer->id}/phone-exempt", ['phone_exempt' => true]))['user']['phone_exempt']);
     }
 
+    public function testANumberThePhoneRuleDoesNotTakeNowIsSaidOnTheRow(): void
+    {
+        $sam = $this->customer(['telegram_id' => 1001, 'phone' => '+14155550101']);
+        $this->customer(['telegram_id' => 1002, 'phone' => '+989120000000']);
+        $this->customer(['telegram_id' => 1003]);
+        $refused = fn(): array => array_column($this->decode($this->get('/api/admin/users'))['users'], 'phone_refused', 'telegram_id');
+        self::assertSame([1003 => false, 1002 => false, 1001 => false], $refused(), 'no rule, any number');
+
+        $this->botSettings('general', ['phone_required' => true, 'phone_iran_only' => true]);
+        self::assertSame([1003 => false, 1002 => false, 1001 => true], $refused(), 'one with no number is asked for one, not for another');
+
+        $excused = $this->putJson("/api/admin/users/{$sam->id}/phone-exempt", ['phone_exempt' => true]);
+        self::assertFalse($this->decode($excused)['user']['phone_refused'], 'excused, never asked');
+    }
+
     public function testTheBotsAdminRoleIsGivenAndTakenFromTheTable(): void
     {
         $ali = $this->customer(['telegram_id' => 1001]);
@@ -236,10 +250,7 @@ final class AdminUsersApiTest extends HttpTestCase
     {
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $linked = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link();
-        self::assertNotNull($link);
-        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), 7001));
+        $this->linkOwner(7001);
 
         $set = $this->putJson("/api/admin/users/{$linked->id}/role", ['role' => 'admin']);
         self::assertSame([200, 'admin'], [$set->getStatusCode(), $this->decode($set)['user']['role']], 'the role of the owner\'s linked account');

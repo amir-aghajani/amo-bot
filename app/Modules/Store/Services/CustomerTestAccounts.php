@@ -100,14 +100,12 @@ final class CustomerTestAccounts
             throw $e->reason === TestRefusal::NoServer
                 ? ValidationException::on('server_id', self::SERVER_GIVES_NONE)
                 : ValidationException::on('status', self::words($e));
-        } catch (ProviderException $e) {
+        } catch (ProviderException|NoServerAvailableException $e) {
             $this->logger->warning('Could not make a test account for user {user} on server {server} for its website: {message}', ['user' => $customer->id, 'server' => $serverId, 'message' => $e->getMessage()]);
 
-            throw new PanelFailedException(self::NOT_MADE . ProviderErrorPresenter::summary($e), $e);
-        } catch (NoServerAvailableException $e) {
-            $this->logger->warning('Could not make a test account for user {user} on server {server} for its website: {message}', ['user' => $customer->id, 'server' => $serverId, 'message' => $e->getMessage()]);
-
-            throw ValidationException::on('server_id', self::SERVER_FAILED);
+            throw $e instanceof ProviderException
+                ? new PanelFailedException(self::NOT_MADE . ProviderErrorPresenter::summary($e), $e)
+                : ValidationException::on('server_id', self::SERVER_FAILED);
         }
 
         return $this->subscriptions->find($customer, $test->id);
@@ -125,7 +123,7 @@ final class CustomerTestAccounts
     private static function words(TestAccountRefusedException $e): string
     {
         return $e->reason === TestRefusal::Used && $e->nextAt !== null
-            ? 'سهمیه اکانت تست شما فعلا تمام شده است؛ اکانت تست بعدی از ' . Persian::date($e->nextAt, withTime: true) . ' ممکن می‌شود.'
+            ? 'سهمیه اکانت تست شما فعلا تمام شده است؛ اکانت تست بعدی را از ' . Persian::date($e->nextAt, withTime: true) . ' می‌توانید بگیرید.'
             : $e->getMessage();
     }
 }

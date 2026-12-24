@@ -10,10 +10,9 @@ import { TrafficLedger } from '@/components/agency/traffic-ledger'
 import { TrafficShortageNotice } from '@/components/agency/traffic-shortage'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { Fact, FactList } from '@/components/fact-list'
 import { Dash } from '@/components/list-view'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { StatCard, StatGrid } from '@/components/stat-card'
 import { StatusDot } from '@/components/status-badge'
@@ -22,8 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { AccountResponse } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
-import { formatAmount, formatBytes, formatDate, formatMoney, isDebt, MONEY_UNIT, timeAgo } from '@/lib/format'
+import { formatAmount, formatDate, formatMoney, formatTrafficBalance, isDebt, MONEY_UNIT, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { AGENCY_REQUEST_STATUS } from '@/lib/statuses'
 
@@ -34,7 +32,7 @@ import { AGENCY_REQUEST_STATUS } from '@/lib/statuses'
  */
 export function AccountPage() {
   const read = useQuery(accountQuery)
-  const { data, isPending, refetch } = read
+  const { data, isPending } = read
   const failure = useReadFailure(read)
 
   const account = data?.account
@@ -49,7 +47,7 @@ export function AccountPage() {
         description="ربات شما با همین فروشگاه کار می‌کند: پلن‌ها، قیمت‌ها و مشتری‌هایش مال شماست و سرویس‌ها روی سرورهای فروشگاه ساخته می‌شوند. هر سرویسی که ربات می‌فروشد یا تمدید می‌کند، حجم پلنش را از حجم شما برمی‌دارد؛ حجمی هم که از صفحه اشتراک‌ها به سرویسی اضافه می‌کنید از همین حجم کم می‌شود."
       />
 
-      {failure.error && <ErrorState what="حساب نمایندگی" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+      <ReadFailure what="حساب نمایندگی" failure={failure} />
 
       {bot?.problem && (
         <Callout tone="warning" icon={TriangleAlert}>
@@ -74,7 +72,7 @@ export function AccountPage() {
 
       <StatGrid label="حجم، سطح و کیف پول">
         {/* Where traffic is bought shows once: in the notice while the traffic sells nothing, else under the figure. */}
-        <StatCard label="حجم باقی‌مانده" value={bot && formatBytes(bot.traffic_balance)} hint={data?.traffic_shortage ? undefined : BUY_TRAFFIC} loading={isPending} />
+        <StatCard label="حجم باقی‌مانده" value={bot && formatTrafficBalance(bot.traffic_balance)} hint={data?.traffic_shortage ? undefined : BUY_TRAFFIC} loading={isPending} />
         <StatCard
           label="قیمت هر گیگابایت"
           value={account?.level ? formatAmount(account.level.price_per_gb) : undefined}
@@ -177,8 +175,8 @@ function creditWords(account: Account): string {
   if (!isDebt(account.balance)) return credit
   // From the amounts as shown, so the words never contradict the figures beside them.
   const left = shown(account.credit_limit) + shown(account.balance)
-  if (isDebt(left)) return `${credit} (تمام شده؛ بدهی از اعتبار گذشته است)`
-  return `${credit} (${formatAmount(left) === formatAmount(0) ? 'تمام شده' : 'در حال استفاده'})`
+  if (left < 0) return `${credit} (تمام شده؛ بدهی از اعتبار گذشته است)`
+  return `${credit} (${left === 0 ? 'تمام شده' : 'در حال استفاده'})`
 }
 
 /**
@@ -242,10 +240,10 @@ function Renewal({ account }: { account: Account }) {
         title="درخواست تمدید نمایندگی"
         confirmLabel="فرستادن درخواست"
         pending={ask.isPending}
-        error={ask.error ? messageOf(ask.error, 'status') : null}
+        failure={ask.error}
         onConfirm={() => ask.mutate()}
       >
-        درخواست شما برای پشتیبانی فروشگاه اصلی فرستاده می‌شود و پس از بررسی، نتیجه در ربات اصلی به شما اعلام می‌شود. تا آن موقع پایان نمایندگی شما تغییری نمی‌کند.
+        درخواست شما برای پشتیبانی فروشگاه اصلی فرستاده می‌شود و نتیجه بررسی‌اش را در ربات اصلی به شما می‌گوییم. تا آن موقع پایان نمایندگی شما تغییری نمی‌کند.
       </ConfirmModal>
     </>
   )
@@ -268,7 +266,7 @@ function OtherBrowsers() {
       <CardHeader>
         <CardHeading>
           <CardTitle>ورود به پنل</CardTitle>
-          <CardDescription>هر لینک ورود، مرورگری را که در آن باز شود وارد پنل شما می‌کند. اگر پنل در دستگاهی باز مانده که دیگر دست شما نیست، از آن‌جا خارجش کنید.</CardDescription>
+          <CardDescription>هر لینک ورود، مرورگری را که در آن باز شود وارد پنل شما می‌کند. اگر پنل در دستگاهی باز مانده که دیگر دست شما نیست، از آنجا خارجش کنید.</CardDescription>
         </CardHeading>
       </CardHeader>
       {/* Under the words, as a compact card's operations are (a customer's «خروج از همه دستگاه‌ها»): beside the title its
@@ -294,7 +292,7 @@ function OtherBrowsers() {
         confirmLabel="خروج از بقیه"
         destructive
         pending={end.isPending}
-        error={end.error ? messageOf(end.error) : null}
+        failure={end.error}
         onConfirm={() => end.mutate()}
       >
         هر مرورگر و دستگاه دیگری که وارد پنل شما شده بیرون می‌رود و برای ورود دوباره لینک تازه‌ای از ربات لازم دارد؛ این مرورگر وارد می‌ماند.

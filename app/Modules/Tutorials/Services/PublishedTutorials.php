@@ -7,18 +7,22 @@ namespace App\Modules\Tutorials\Services;
 use App\Core\Http\FileResponder;
 use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Tutorials\Enums\MediaKind;
+use App\Modules\Tutorials\Enums\PlatformKind;
 use App\Modules\Tutorials\Models\TutorialGuide;
 use App\Modules\Tutorials\Models\TutorialMedia;
 use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Tutorials\Support\FileKinds;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use Psr\Log\LoggerInterface;
 
 /**
  * The shop's «آموزش» as customers see it outside the bot — the mini app and the website (the Store API) —: the platforms
  * switched on that have a guide switched on, in order, each with those guides and their media; and a media item's file
  * (serve()), only while it, its guide and its platform are switched on. A file only the bot can send is said to be the
- * bot's (`in_bot_only`); one neither the host nor the bot holds is left out.
+ * bot's (`in_bot_only`); one neither the host nor the bot holds is left out — and so is one whose checks fail, logged;
+ * a device of a kind this version does not know is «سایر», and a bot token that cannot be read leaves out what the bot
+ * alone holds: one row never takes the whole «آموزش» down with it.
  */
 final class PublishedTutorials
 {
@@ -31,6 +35,7 @@ final class PublishedTutorials
     public function __construct(
         private readonly TutorialFiles $files,
         private readonly BotApi $api,
+        private readonly LoggerInterface $logger,
     ) {}
 
     /**
@@ -42,17 +47,14 @@ final class PublishedTutorials
      */
     public function platforms(\Closure $fileUrl): array
     {
-        $platforms = TutorialPlatform::active()
-            ->with(['guides' => static fn($guides) => $guides->where('is_active', true), 'guides.media'])
-            ->get()
-            ->filter(static fn(TutorialPlatform $platform): bool => $platform->guides->isNotEmpty());
-        $bot = $this->api->botId();
+        $platforms = TutorialPlatform::published();
+        $bot = $this->botId();
 
         return $platforms->map(fn(TutorialPlatform $platform): array => [
             'id' => $platform->id,
             'name' => $platform->name,
             'emoji_id' => $platform->emoji_id,
-            'kind' => $platform->kind->value,
+            'kind' => $this->kindOf($platform)->value,
             'note' => $platform->note,
             'guides' => $platform->guides->map(fn(TutorialGuide $guide): array => [
                 'id' => $guide->id,
@@ -69,7 +71,8 @@ final class PublishedTutorials
     /**
      * The answer for a media item's file (FileResponder: ranges, ETag): a picture, a video or a GIF inline, as its kind's
      * own type; anything else a download. `$published`: only while customers see it (the Store API); else any of the
-     * shop's (a panel's preview). Null for none to serve — a link, an item not shown, a file not on the host.
+     * shop's (a panel's preview). Null for none to serve — a link, an item not shown, a file not on the host, one of a kind
+     * this version does not know (a row restored from a newer one).
      */
     public function serve(Request $request, Response $response, int $id, bool $published): ?Response
     {
@@ -77,28 +80,70 @@ final class PublishedTutorials
         // A row whose guide or platform is not there (restored with its keys off) is no item of a guide: none.
         $guide = $media?->guide;
         $platform = $guide?->platform;
-        if ($media === null || $guide === null || $platform === null || $media->kind === MediaKind::Link || ($published && (!$guide->is_active || !$platform->is_active))) {
+        $kind = $media?->storedKind();
+        if ($media === null || $guide === null || $platform === null || $kind === null || $kind === MediaKind::Link || ($published && (!$guide->is_active || !$platform->is_active))) {
             return null;
         }
         $path = $this->files->pathOf($media);
         if ($path === null) {
             return null;
         }
-        $type = FileKinds::served($media->kind, $media->mime);
+        $type = FileKinds::served($kind, $media->mime);
         $name = $type === null ? $media->file_name ?? 'file-' . $media->id . '.' . pathinfo($path, PATHINFO_EXTENSION) : null;
 
         return FileResponder::serve($request, $response, $path, $type ?? FileKinds::DOWNLOAD, $published ? self::CACHE : self::PRIVATE_CACHE, $name);
+    }
+
+    /** The shop's bot's Telegram id, from its token; null — logged — when the token cannot be read: what the bot alone holds is left out then. */
+    private function botId(): ?int
+    {
+        try {
+            return $this->api->botId();
+        } catch (\Throwable $e) {
+            $this->logger->warning('The shop\'s bot could not be read for its tutorials: {message}', ['message' => $e->getMessage(), 'exception' => $e::class]);
+
+            return null;
+        }
+    }
+
+    /** A platform's kind as stored; one this version does not know (a row restored from a newer one) is «سایر», logged. */
+    private function kindOf(TutorialPlatform $platform): PlatformKind
+    {
+        $kind = $platform->storedKind();
+        if ($kind === null) {
+            $this->logger->warning('The tutorial platform {id} has a kind this version does not know: {kind}', ['id' => $platform->id, 'kind' => json_encode($platform->getRawOriginal('kind'))]);
+        }
+
+        return $kind ?? PlatformKind::Other;
+    }
+
+    /**
+     * An item as customers see it; null — left out — for a file neither the host nor the bot holds, or for an item whose
+     * checks throw (a row restored from a newer version, of a kind this one does not know), logged with its id.
+     *
+     * @param \Closure(TutorialMedia): string $fileUrl
+     * @return array<string, mixed>|null
+     */
+    private function presentMedia(TutorialMedia $media, ?int $bot, \Closure $fileUrl): ?array
+    {
+        try {
+            return $this->present($media, $bot, $fileUrl);
+        } catch (\Throwable $e) {
+            $this->logger->warning('The tutorial media {id} could not be checked: {message}', ['id' => $media->id, 'message' => $e->getMessage(), 'exception' => $e::class]);
+
+            return null;
+        }
     }
 
     /**
      * @param \Closure(TutorialMedia): string $fileUrl
      * @return array<string, mixed>|null Null for a file neither the host nor the bot holds
      */
-    private function presentMedia(TutorialMedia $media, ?int $bot, \Closure $fileUrl): ?array
+    private function present(TutorialMedia $media, ?int $bot, \Closure $fileUrl): ?array
     {
         $link = $media->kind === MediaKind::Link;
         $onHost = !$link && $this->files->has($media);
-        $inBot = !$link && $media->telegram_file_id !== null && $bot !== null && $media->telegram_bot === (string) $bot;
+        $inBot = !$link && $media->heldBy($bot);
         if (!$link && !$onHost && !$inBot) {
             return null;
         }

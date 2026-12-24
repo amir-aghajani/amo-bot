@@ -10,9 +10,7 @@ use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Store\Models\Website;
 use App\Modules\Telegram\Reports\GroupButtons;
 use App\Modules\Telegram\Texts\BotText;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
-use Tests\BotTestCase;
 
 /**
  * «🔐 ورود به سایت» on a customer's card: how they sign in to the shop's website and on how many devices they are signed
@@ -20,14 +18,8 @@ use Tests\BotTestCase;
  * first. Never the admin's own account, an agent's nor another admin's — none of their buttons, and a forged press
  * refused as the service refuses it. Only the report group's bot admins press them.
  */
-final class CustomerAccountTest extends BotTestCase
+final class CustomerAccountTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
-    /** @var array<string, int> */
-    private array $threads;
-
     private Website $website;
 
     private User $ali;
@@ -36,10 +28,7 @@ final class CustomerAccountTest extends BotTestCase
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
         $this->website = $this->website();
-        $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->signsInEveryWay($this->customer(['telegram_id' => 7070, 'username' => 'ali', 'email' => 'ali@example.com', 'google_sub' => 'ali-google']));
     }
 
@@ -101,7 +90,7 @@ final class CustomerAccountTest extends BotTestCase
         self::assertSame([self::text(BotText::TwoFactorDisabled)], $this->telegram()->sentTo(7070), 'told by the service');
         self::assertSame(['sendMessage', 'editMessageText', 'answerCallbackQuery'], $this->calls());
         self::assertStringContainsString("\n🛡 ورود دو مرحله‌ای: خاموش\n", $this->params(1)['text']);
-        self::assertSame([['🚪 خروج از همه دستگاه‌ها'], ['⬅️ بازگشت']], array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard(1)));
+        self::assertSame([['🚪 خروج از همه دستگاه‌ها'], ['⬅️ بازگشت']], $this->labels(1));
         self::assertSame('🔓 ورود دو مرحله‌ای خاموش شد.', $this->popup());
 
         // A view older than the change asks again, or says «بله» again: refused, the view as it now stands.
@@ -140,7 +129,7 @@ final class CustomerAccountTest extends BotTestCase
 
     public function testTheirOwnAccountAnAgentsAndAnotherAdminsAreShownNotChanged(): void
     {
-        $boss = $this->signsInEveryWay(User::query()->where('telegram_id', self::GROUP_ADMIN)->sole()->forceFill(['email' => 'boss@example.com']));
+        $boss = $this->signsInEveryWay($this->boss->forceFill(['email' => 'boss@example.com']));
         $agent = $this->signsInEveryWay($this->agent(overrides: ['telegram_id' => 9292, 'username' => 'agent_reza', 'email' => 'reza@example.com']));
         $admin = $this->signsInEveryWay($this->admin(['telegram_id' => 9191, 'username' => 'sara', 'email' => 'sara@example.com']));
         $sessions = $this->service(CustomerSessions::class);
@@ -195,17 +184,5 @@ final class CustomerAccountTest extends BotTestCase
         $this->customerSession($user);
 
         return $user->refresh();
-    }
-
-    /** @return list<list<string>> The labels of the last rewrite's buttons, row by row. */
-    private function labels(): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard(0));
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
     }
 }

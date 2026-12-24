@@ -75,8 +75,10 @@ final class PanelProxyTest extends HttpTestCase
         // The same process, the same client and transport: every other request goes straight out.
         $this->panelHttp()->reset();
         $this->panelHttp()->healthyPanel();
+        $this->panelHttp()->ok(null);
         $this->postJson("/api/admin/servers/{$direct->id}/test");
         $this->service(ClientInterface::class)->request('GET', 'https://api.github.com/repos/example/releases');
+        self::assertCount($requests + 1, $this->panelHttp()->history, 'the direct panel asked as the other was, and one request of the shop\'s own');
         foreach ($this->panelHttp()->history as $i => $entry) {
             self::assertNotSame(self::URL, $entry['options']['proxy'] ?? null, "{$entry['method']} {$entry['path']} (#{$i})");
         }

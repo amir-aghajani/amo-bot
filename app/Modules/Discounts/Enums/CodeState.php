@@ -12,4 +12,16 @@ enum CodeState: string
     case Scheduled = 'scheduled';
     case Ended = 'ended';
     case UsedUp = 'used_up';
+
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Active => 'فعال',
+            self::Off => 'غیرفعال',
+            self::Scheduled => 'شروع‌نشده',
+            self::Ended => 'تمام‌شده',
+            self::UsedUp => 'ظرفیت پر',
+        };
+    }
 }

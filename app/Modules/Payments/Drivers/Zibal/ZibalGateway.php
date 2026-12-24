@@ -103,7 +103,7 @@ final class ZibalGateway implements CredentialBound
             'orderId' => $request->orderId,
         ]);
         $track = GatewayHttp::whole($answer['trackId'] ?? null);
-        if (self::number($answer['result'] ?? null) !== self::DONE || $track === null || $track <= 0) {
+        if (GatewayHttp::code($answer['result'] ?? null) !== self::DONE || $track === null || $track <= 0) {
             throw new GatewayUnavailableException(self::refusal('would not request a payment', $status, $answer));
         }
 
@@ -144,14 +144,15 @@ final class ZibalGateway implements CredentialBound
         }
 
         [$status, $answer] = $this->call($merchant, self::INQUIRY, ['trackId' => $track]);
-        $result = self::number($answer['result'] ?? null);
+        // A server's error is no word of the payment, whatever its body says.
+        $result = $status >= 500 ? null : GatewayHttp::code($answer['result'] ?? null);
         if ($result === self::UNKNOWN_TRACK) {
             return OnlineVerdict::closed();
         }
         if ($result !== self::DONE) {
             throw new GatewayUnavailableException(self::refusal("did not say what came of track id {$track}", $status, $answer));
         }
-        $state = self::number($answer['status'] ?? null);
+        $state = GatewayHttp::code($answer['status'] ?? null);
 
         return match (true) {
             in_array($state, self::PAID, true) => $this->verify($payment, $merchant, $track, $rial, $answer),
@@ -178,7 +179,7 @@ final class ZibalGateway implements CredentialBound
         }
 
         [$status, $answer] = $this->call($merchant, self::VERIFY, ['trackId' => $track]);
-        if (!in_array(self::number($answer['result'] ?? null), [self::DONE, self::VERIFIED_BEFORE], true)) {
+        if ($status >= 500 || !in_array(GatewayHttp::code($answer['result'] ?? null), [self::DONE, self::VERIFIED_BEFORE], true)) {
             throw new GatewayUnavailableException(self::refusal("would not verify track id {$track} it said was paid", $status, $answer));
         }
         $paid = GatewayHttp::whole($answer['amount'] ?? null) ?? $said;
@@ -189,7 +190,7 @@ final class ZibalGateway implements CredentialBound
             throw new GatewayUnavailableException("Zibal verified track id {$track} for {$paid} Rial, not payment #{$payment->id}'s {$rial}", held: true);
         }
 
-        return OnlineVerdict::paid(self::reference($answer['refNumber'] ?? null) ?? self::reference($inquiry['refNumber'] ?? null) ?? (string) $track);
+        return OnlineVerdict::paid(GatewayHttp::id($answer['refNumber'] ?? null, GatewayHttp::REFERENCE) ?? GatewayHttp::id($inquiry['refNumber'] ?? null, GatewayHttp::REFERENCE) ?? (string) $track);
     }
 
     /**
@@ -242,26 +243,6 @@ final class ZibalGateway implements CredentialBound
         return GatewayHttp::call($this->http, 'Zibal', 'POST', self::API . $path, ['json' => ['merchant' => $merchant] + $body]);
     }
 
-    /** A code or status as Zibal writes it — a number, or its digits —; null for anything else. */
-    private static function number(mixed $value): ?int
-    {
-        return match (true) {
-            is_int($value) => $value,
-            is_string($value) && preg_match('/^-?\d{1,6}$/D', $value) === 1 => (int) $value,
-            default => null,
-        };
-    }
-
-    /** A bank reference as Zibal writes one — a number, or a short run of letters and digits —; null for none. */
-    private static function reference(mixed $value): ?string
-    {
-        return match (true) {
-            is_int($value) && $value > 0 => (string) $value,
-            is_string($value) && preg_match('/^[A-Za-z0-9]{1,64}$/D', $value) === 1 => $value,
-            default => null,
-        };
-    }
-
     /**
      * A log line of what Zibal said: the HTTP status, its result (and a payment's status, when it gave one), its message
      * cut short, and what they mean for the merchant.
@@ -270,8 +251,8 @@ final class ZibalGateway implements CredentialBound
      */
     private static function refusal(string $what, int $status, array $answer): string
     {
-        $result = self::number($answer['result'] ?? null);
-        $state = $result === self::DONE ? self::number($answer['status'] ?? null) : null;
+        $result = GatewayHttp::code($answer['result'] ?? null);
+        $state = $result === self::DONE ? GatewayHttp::code($answer['status'] ?? null) : null;
         $said = GatewayHttp::said($answer['message'] ?? null);
         $meaning = match (true) {
             $state === -2 => ' — an error inside Zibal: it is asked again',

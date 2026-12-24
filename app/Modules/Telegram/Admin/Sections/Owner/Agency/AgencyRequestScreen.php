@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Admin\Sections\Owner\Agency;
 
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
@@ -14,12 +15,13 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
+use App\Modules\Telegram\Admin\Ui\Moment;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 
 /**
- * One agency request (from the list's kept page — the panel has no route for one): the customer, what they wrote, its
+ * One agency request of the list's kept page, read again as it opens (fresh()): the customer, what they wrote, its
  * standing — the level given, support's reason, who decided when —, and what its status allows (the panel's `actions`):
  * «✅ تایید» on a level and terms (AgencyApproveScreen), «🚫 رد» asked first — with a note the customer reads, or none.
  * An agent's renewal request says their end now (passed or not) and, while it waits, the end the program's term gives;
@@ -39,7 +41,9 @@ final class AgencyRequestScreen extends BaseScreen
 
     public function show(Admin $admin, array $args): View
     {
-        $row = self::row($admin, self::id($args));
+        // As it is now: another admin, or the report group's buttons, may have decided it since the list was read.
+        $kept = self::row($admin, self::id($args));
+        $row = $kept === null ? null : self::fresh($admin, $kept);
 
         return $row === null ? $admin->open(AgencyRequestsScreen::ID) : $this->view($admin, $row);
     }
@@ -133,16 +137,32 @@ final class AgencyRequestScreen extends BaseScreen
      */
     public static function keep(Admin $admin, array $row): array
     {
-        $rows = (array) ($admin->state(AgencyRequestsScreen::ID)['rows'] ?? []);
-        $rows[(int) ($row['id'] ?? 0)] = $row;
-        $admin->remember(AgencyRequestsScreen::ID, ['rows' => $rows]);
+        return ListScreen::keepRow($admin, AgencyRequestsScreen::ID, $row);
+    }
 
-        return $row;
+    /**
+     * What a decision on request `$id` came to when the API refused it on `status` — decided meanwhile, the agency ended
+     * —: why, and the request as it now stands; any other refusal is the caller's.
+     *
+     * @throws ApiRefusal
+     */
+    public static function decided(Admin $admin, int $id, ApiRefusal $refusal): View
+    {
+        if ($refusal->status !== 422 || $refusal->field('status') === null) {
+            throw $refusal;
+        }
+        $admin->alert($refusal->lines());
+
+        return $admin->open(self::ID, 'show', [$id]);
     }
 
     private function reject(Admin $admin, int $id, string $note): View
     {
-        $row = (array) ($admin->api->post("/agency/requests/{$id}/reject", ['note' => $note])['request'] ?? []);
+        try {
+            $row = (array) ($admin->api->post("/agency/requests/{$id}/reject", ['note' => $note])['request'] ?? []);
+        } catch (ApiRefusal $refusal) {
+            return self::decided($admin, $id, $refusal);
+        }
         $admin->notice('🚫 درخواست رد شد');
 
         return $this->view($admin, self::keep($admin, $row));
@@ -152,20 +172,21 @@ final class AgencyRequestScreen extends BaseScreen
     private function view(Admin $admin, array $row): View
     {
         $id = (int) ($row['id'] ?? 0);
-        $level = is_array($row['level'] ?? null) ? $row['level'] : null;
+        $level = Json::object($row, 'level');
         $status = (string) ($row['status'] ?? '');
         $renewal = self::renewal($row);
         $gone = $renewal && ($row['agent'] ?? true) === false;
         $end = static fn(string $key): ?string => is_string($row[$key] ?? null) ? $row[$key] : null;
         $view = View::make(($renewal ? '🔄 درخواست تمدید نمایندگی ' : '📥 درخواست نمایندگی ') . Fmt::id($id), ...[...AgencyScreen::path(), 'درخواست‌ها'])
             ->card([
-                ($renewal ? 'نماینده' : 'مشتری') => Words::who($row['user'] ?? null) . (($row['user_status'] ?? null) === 'banned' ? ' · ⛔️ مسدود' : '') . ($gone ? ' · دیگر نماینده نیست' : ''),
-                'وضعیت' => Fmt::e(AgencyRequestsScreen::STATUSES[$status] ?? $status),
-                'سطح' => $level === null ? null : Fmt::e(Fmt::name((string) ($level['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($level['price_per_gb'] ?? '0')),
-                // A renewal: the agent's end now while it is not approved (an agent no more has none, as the panel's), the end the program's term gives while it waits, the end it gave once approved.
+                ($renewal ? 'نماینده' : 'مشتری') => Words::who($row['user'] ?? null) . (($row['user_status'] ?? null) === 'banned' ? ' · ' . Customer::banned() : '') . ($gone ? ' · دیگر نماینده نیست' : ''),
+                'وضعیت' => Fmt::e(AgencyRequestsScreen::statuses()[$status] ?? $status),
+                'سطح' => $level === null ? null : AgencyLevelScreen::priced($level),
+                // A renewal: the agent's end now while it is not approved (an agent no more has none, as the panel's), the
+                // end the program's term gives while it waits, the end it gave once approved.
                 'پایان نمایندگی' => $renewal && !$gone && $status !== 'approved' ? AgencyEnd::current($end('expires_at')) : null,
-                'تمدید با مدت نمایندگی' => $renewal && $status === 'pending' && $end('term_end') !== null ? AgencyEnd::words(AgencyEnd::of($end('term_end'))) : null,
-                'تمدید تا' => $renewal && $status === 'approved' ? AgencyEnd::words(AgencyEnd::of($end('extended_to'))) : null,
+                'تمدید با مدت نمایندگی' => $renewal && $status === 'pending' && $end('term_end') !== null ? AgencyEnd::words(Moment::fromIso($end('term_end'))) : null,
+                'تمدید تا' => $renewal && $status === 'approved' ? AgencyEnd::words(Moment::fromIso($end('extended_to'))) : null,
                 'توضیح پشتیبانی' => $status === 'rejected' && is_string($row['reason'] ?? null) && $row['reason'] !== '' ? Fmt::e($row['reason']) : null,
                 'تصمیم' => is_string($row['decided_at'] ?? null) ? implode(' · ', array_filter([Words::reviewer($row), Fmt::date($row['decided_at'], true)])) : null,
                 'زمان' => Fmt::date(is_string($row['created_at'] ?? null) ? $row['created_at'] : null, true),

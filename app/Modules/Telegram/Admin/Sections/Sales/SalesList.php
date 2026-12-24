@@ -9,6 +9,7 @@ use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
+use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 
 /**
@@ -78,7 +79,7 @@ abstract class SalesList extends ListScreen
 
     protected function parent(): string
     {
-        return 'hl';
+        return Screens::SALES;
     }
 
     protected function path(): array

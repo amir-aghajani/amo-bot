@@ -1,17 +1,21 @@
 import type { QueryKey } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { OrderKindsField, PlanReachField, targetsRead } from '@/components/discounts/targets'
-import { windowEnd, windowRequest, type WindowEnd } from '@/components/discounts/window'
 import { WindowField } from '@/components/discounts/window-field'
 import { Field } from '@/components/field'
-import { FormActions } from '@/components/form-footer'
+import { ChangedElsewhere, FormActions } from '@/components/form-footer'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { OwnOrderType, SaleRequest, SaleRow } from '@/lib/api-types'
-import { asWhole, trimmed, useForm } from '@/lib/use-form'
+import { windowEnd, windowRequest, type WindowEnd } from '@/lib/discount-window'
+import { queryKeys } from '@/lib/query-keys'
+import { asWhole, trimmed } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
+import { useRowForm } from '@/lib/use-row-form'
 
 interface SaleFormProps {
+  /** The sale as the list has it now (useRowForm). */
   sale: SaleRow | null
   /** Other reads to refresh once it is saved (useRows' `invalidates`). */
   invalidates: readonly QueryKey[]
@@ -59,7 +63,8 @@ function readOf(draft: Draft): unknown {
 /** A timed sale created or edited: the name customers see, its percent off, the order kinds, plans and plan categories, and its window. */
 export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps) {
   const everyPlan = sale === null || (sale.plans === null && sale.categories === null)
-  const { values, set, patch, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm<Draft>(
+  const { values, set, patch, revert, error, formError, failure, busy, dirty, elsewhere, opened, submit, handleSubmit } = useRowForm<Draft>(
+    sale,
     {
       name: sale?.name ?? '',
       percent: sale ? String(sale.percent) : '',
@@ -70,13 +75,17 @@ export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps
       ends_at: windowEnd(sale?.ends_at ?? null, '23:00'),
       enabled: sale?.enabled ?? true,
     },
-    { reads: readOf },
+    { list: queryKeys.sales, reads: readOf },
   )
+  const requestKey = useRequestKey()
 
   const save = handleSubmit(async () => {
     const body = requestOf(values)
-    const data = await submit(() => (sale ? api.put(`/sales/${sale.id}`, body) : api.post('/sales', body)), { invalidates })
+    // Sent again after no answer, a new sale goes under the same key: made once.
+    const idempotencyKey = sale ? undefined : requestKey.keyFor(requestParts(body))
+    const data = await submit(() => (sale ? api.put(`/sales/${sale.id}`, { ...body, ...opened }) : api.post('/sales', body, { idempotencyKey })), { invalidates })
     if (data) {
+      requestKey.done()
       toast.success(sale ? 'فروش ویژه ذخیره شد' : 'فروش ویژه ساخته شد')
       onSaved(data.sale)
     }
@@ -106,7 +115,8 @@ export function SaleForm({ sale, invalidates, onSaved, onCancel }: SaleFormProps
       </div>
 
       <SwitchRow label="فعال" hint="فروش ویژه غیرفعال روی قیمتی اثر ندارد." checked={values.enabled} onCheckedChange={(checked) => set('enabled', checked)} error={error('enabled')} bordered={false} />
-      <FormActions error={formError} onCancel={onCancel} submitLabel={sale ? 'ذخیره تغییرات' : 'ساخت فروش ویژه'} busy={busy} dirty={dirty} onRevert={revert} />
+      <ChangedElsewhere shown={elsewhere} onTake={revert} />
+      <FormActions error={formError} failure={failure} keyed={!sale} onCancel={onCancel} submitLabel={sale ? 'ذخیره تغییرات' : 'ساخت فروش ویژه'} busy={busy} dirty={dirty} onRevert={revert} />
     </form>
   )
 }

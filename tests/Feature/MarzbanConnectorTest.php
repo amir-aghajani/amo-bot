@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Marzban\MarzbanDriver;
+use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * A Marzban panel through the generic code, against a fake of its HTTP API: added and checked on the servers screen with
@@ -27,6 +32,7 @@ final class MarzbanConnectorTest extends HttpTestCase
     {
         parent::setUp();
 
+        Carbon::setTestNow('2026-10-05 12:00:00');
         $this->loginAsAdmin();
     }
 
@@ -49,7 +55,7 @@ final class MarzbanConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('Marzban', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'password', 'username' => 'admin', 'password' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'password', 'username' => 'admin', 'password' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: the admin\'s password, never shown, and no token',
         );
@@ -137,7 +143,7 @@ final class MarzbanConnectorTest extends HttpTestCase
         $this->service(MarzbanDriver::class)->connect($server, $this->service(PanelHttp::class))->findClient('amir_1');
         self::assertSame(['GET /api/user/amir_1'], $this->panelHttp()->calls());
         self::assertSame('Bearer jwt-1', $this->panelHttp()->request(0)->getHeaderLine('Authorization'));
-        $kept = glob($this->app()->container()->get('panel.tokens') . '/*') ?: [];
+        $kept = Files::in($this->app()->container()->get('panel.tokens'));
         self::assertCount(1, $kept);
         self::assertStringNotContainsString('jwt-1', (string) file_get_contents($kept[0]));
 
@@ -192,6 +198,20 @@ final class MarzbanConnectorTest extends HttpTestCase
         self::assertSame('amir_2', Subscription::query()->findOrFail($order->refresh()->subscription_id)->remote_name);
     }
 
+    public function testASaleWhoseCreateGotNoAnswerKeepsTheUserMarzbanMade(): void
+    {
+        $server = $this->marzbanServer('admin');
+        $this->panelHttp()->raw(self::answer(['access_token' => 'jwt-1', 'token_type' => 'bearer']), self::answer(self::INBOUNDS));
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(self::user(['status' => 'on_hold', 'expire' => null, 'on_hold_expire_duration' => 30 * 86400])));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server);
+
+        self::assertSame(['POST /api/admin/token', 'GET /api/inbounds', 'POST /api/user', 'GET /api/user/amir_1'], $this->panelHttp()->calls(), 'looked for, never made again');
+        $service = $order->refresh()->subscription()->sole();
+        self::assertSame(['amir_1', 'https://mz.example:8000/sub/YW1pcl8xLDE3NjAyNjI0MDA4f3Kq1ZbXy'], [$service->remote_name, $service->subscription_url]);
+    }
+
     /**
      * Marzban 0.8.2–0.8.4 deletes a user no admin owns and then fails the request (HTTP 500, its issue #1634) before
      * taking it off Xray: the service's user is switched off first, and the 500 after which the user is gone is the
@@ -216,6 +236,38 @@ final class MarzbanConnectorTest extends HttpTestCase
         self::assertSame(['POST /api/admin/token', 'GET /api/user/amir_1', 'PUT /api/user/amir_1', 'DELETE /api/user/amir_1', 'GET /api/user/amir_1'], $this->panelHttp()->calls());
         self::assertSame(['status' => 'disabled'], $this->panelHttp()->params(2), 'off Xray before the panel forgets it');
         self::assertNull(Subscription::query()->find($service->id));
+    }
+
+    /**
+     * A new link whose answer was lost. Marzban signs another link into every answer, so another one tells nothing: whose
+     * the old link is, asked of the panel's own subscription route, does.
+     */
+    public function testALostNewLinkIsToldByWhetherTheOldOneStillWorksNotByAnotherLinkAnswered(): void
+    {
+        $server = $this->marzbanServer('admin');
+        $service = $this->subscription($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server, 'amir_1', ['subscription_url' => 'https://mz.example:8000/sub/T2xkLXRva2VuLXNpZ25lZC0x']);
+        $read = self::answer(self::user(['status' => 'active', 'subscription_url' => '/sub/TmV3LXRva2VuLXNpZ25lZC0y']));
+        $first = self::answer(['users' => [self::user(['status' => 'active'])], 'total' => 1]);
+        $lost = new Response(504, ['Content-Type' => 'text/html'], '<html><body><h1>504 Gateway Time-out</h1></body></html>');
+        $dead = new Response(404, ['Content-Type' => 'application/json'], '{"detail":"Not Found"}');
+        $whose = self::answer(['username' => 'amir_1']);
+
+        // The old link opens still: nothing was changed, though the panel answers another link.
+        $this->panelHttp()->raw(self::answer(['access_token' => 'jwt-1', 'token_type' => 'bearer']), $lost, $read, $first, $whose, $read);
+        $failure = null;
+        try {
+            $this->service(ProvisioningService::class)->rotateLink($service);
+        } catch (ProviderException $failure) {
+        }
+        self::assertInstanceOf(UnexpectedResponseException::class, $failure);
+        self::assertStringEndsWith('T2xkLXRva2VuLXNpZ25lZC0x', (string) $service->refresh()->subscription_url);
+
+        // The old link opens no more, and the one just answered does: changed.
+        $this->panelHttp()->reset();
+        $this->panelHttp()->raw($lost, $read, $first, $dead, $first, $whose, $read);
+        $this->service(ProvisioningService::class)->rotateLink($service);
+        self::assertSame('https://mz.example:8000/sub/TmV3LXRva2VuLXNpZ25lZC0y', $service->refresh()->subscription_url);
+        self::assertSame(['POST /api/user/amir_1/revoke_sub', 'GET /api/user/amir_1', 'GET /api/users', 'GET /sub/T2xkLXRva2VuLXNpZ25lZC0x/info', 'GET /api/users', 'GET /sub/TmV3LXRva2VuLXNpZ25lZC0y/info', 'GET /api/user/amir_1'], $this->panelHttp()->calls(), 'asked for once');
     }
 
     /**

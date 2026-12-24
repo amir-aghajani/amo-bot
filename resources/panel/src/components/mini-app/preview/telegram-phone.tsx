@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { ArrowRight, BatteryFull, Ellipsis, EllipsisVertical, Fingerprint, LoaderCircle, Signal, Vibrate, Wifi, X, type LucideIcon } from 'lucide-react'
 import { BEZEL, CONTROLS, DEVICES, GESTURE_BAR, HEADER, isLight, STATUS_BAR, TELEGRAM_THEMES, type Device, type TelegramTheme } from '@/components/mini-app/preview/telegram'
 import { useWebAppBridge, type BottomButton, type Bridge, type Prompt } from '@/components/mini-app/preview/use-web-app-bridge'
+import { useFocusReturn } from '@/lib/focus'
 import { formatDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -144,7 +145,12 @@ export function TelegramPhone({ device, theme, title, src, onClose, cover }: Tel
  */
 export function PhoneMessage({ icon: Icon, busy = false, title, description, action }: { icon?: LucideIcon; busy?: boolean; title: string; description?: ReactNode; action?: ReactNode }) {
   return (
-    <div role="status" className="grid w-full max-w-[17rem] justify-items-center gap-2 rounded-2xl p-5 text-center" style={{ background: 'var(--wa-section)', color: 'var(--wa-text)' }}>
+    <div
+      ref={useFocusReturn()}
+      role="status"
+      className="grid w-full max-w-[17rem] justify-items-center gap-2 rounded-2xl p-5 text-center"
+      style={{ background: 'var(--wa-section)', color: 'var(--wa-text)' }}
+    >
       {busy ? (
         <LoaderCircle className="size-7 animate-spin" style={{ color: 'var(--wa-button)' }} aria-hidden />
       ) : (

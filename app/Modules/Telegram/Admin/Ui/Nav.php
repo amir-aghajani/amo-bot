@@ -17,11 +17,14 @@ final class Nav
     /** The action a screen is opened with. */
     public const SHOW = 'show';
 
+    /** The action that turns a list to another of its pages: a screen gives it nothing else to do. */
+    public const PAGE = 'page';
+
     /** The most Telegram carries in a button's data. */
     private const MOST = 64;
 
     /** What an id, an action or an argument may be: no colon, nothing Telegram would mangle. */
-    private const PART = '/^[A-Za-z0-9_.\-]+$/';
+    private const PART = '/^[A-Za-z0-9_.\-]+$/D';
 
     /**
      * A button's data.
@@ -42,6 +45,15 @@ final class Nav
         }
 
         return $data;
+    }
+
+    /**
+     * Whether `$action` only moves around — a screen opened, a list's page turned —, so a button of a window of any age
+     * may do it (AdminHandler::tapped()). Every other action belongs to the live window alone.
+     */
+    public static function moves(string $action): bool
+    {
+        return $action === self::SHOW || $action === self::PAGE;
     }
 
     /**

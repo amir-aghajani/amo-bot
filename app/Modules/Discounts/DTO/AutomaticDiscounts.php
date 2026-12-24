@@ -42,23 +42,17 @@ final readonly class AutomaticDiscounts
         $best = null;
         foreach ($this->sales as $sale) {
             if ($sale->takesPlan($planId, $categoryId) && $sale->takesKind($kind)) {
-                $best = self::larger($best, self::line(DiscountSource::Sale, $sale->name . ' ' . self::percent($sale->percent), $base, $sale->percent, $sale->id, $sale->ends_at));
+                $best = self::larger($best, self::line(DiscountSource::Sale, $sale->name . ' ' . Persian::percent($sale->percent), $base, $sale->percent, $sale->id, $sale->ends_at));
             }
         }
         if ($this->personal > 0) {
-            $best = self::larger($best, self::line(DiscountSource::Personal, 'تخفیف اختصاصی شما ' . self::percent($this->personal), $base, $this->personal));
+            $best = self::larger($best, self::line(DiscountSource::Personal, 'تخفیف اختصاصی شما ' . Persian::percent($this->personal), $base, $this->personal));
         }
         if ($this->tier !== null && $this->tier->discount_percent > 0) {
-            $best = self::larger($best, self::line(DiscountSource::Tier, 'سطح ' . $this->tier->name . ' ' . self::percent($this->tier->discount_percent), $base, $this->tier->discount_percent, $this->tier->id));
+            $best = self::larger($best, self::line(DiscountSource::Tier, 'سطح ' . $this->tier->name . ' ' . Persian::percent($this->tier->discount_percent), $base, $this->tier->discount_percent, $this->tier->id));
         }
 
         return $best !== null && Money::isPositive($best->amount) ? $best : null;
-    }
-
-    /** A percent as the customer reads it: «۲۰٪». */
-    public static function percent(int $percent): string
-    {
-        return Persian::number($percent) . '٪';
     }
 
     private static function line(DiscountSource $source, string $label, string $base, int $percent, ?int $id = null, ?\DateTimeInterface $endsAt = null): DiscountLine

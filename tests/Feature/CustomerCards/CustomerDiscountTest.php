@@ -5,29 +5,18 @@ declare(strict_types=1);
 namespace Tests\Feature\CustomerCards;
 
 use App\Modules\Auth\Exceptions\ActorRefusedException;
-use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
-use Tests\BotTestCase;
 
 /**
  * «🏷 تخفیف» on a customer's card in the report group: their own discount and what it does, a preset percent set at
  * once — the current one ✅ — and «✍️ درصد دیگر», which asks for any percent from 0 to 100. Never the admin's own
  * account, an agent's or another admin's: their card is locked, and a press or a reply about them refused.
  */
-final class CustomerDiscountTest extends BotTestCase
+final class CustomerDiscountTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
     private const ABOUT = 'ℹ️ از هر خریدش کم می‌شود؛ اگر فروش ویژه یا تخفیف سطح وفاداری‌اش بیشتر باشد همان جایش را می‌گیرد و با هم جمع نمی‌شوند.';
-
-    /** @var array<string, int> */
-    private array $threads;
-
-    private User $boss;
 
     private User $ali;
 
@@ -35,9 +24,6 @@ final class CustomerDiscountTest extends BotTestCase
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
-        $this->boss = $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
     }
 
@@ -103,7 +89,7 @@ final class CustomerDiscountTest extends BotTestCase
         self::assertSame(CustomerCards::WRITE_REPLY, $this->popup());
         $prompt = $this->prompt();
 
-        foreach (['۱۲۰', 'دوازده', '12.5', '-3'] as $typed) {
+        foreach (['۱۲۰', 'دوازده', '12.5', '1,5', '1 2', '-3'] as $typed) {
             $this->send($this->reply($prompt, $typed));
             self::assertSame(['درصد را با رقم بنویسید: عددی از ۰ تا ۱۰۰؛ ۰ یعنی بدون تخفیف.'], $this->said(), $typed);
         }
@@ -146,7 +132,7 @@ final class CustomerDiscountTest extends BotTestCase
             self::assertSame($why, $this->popup(), "{$why}: nothing asked");
             self::assertNotContains('sendMessage', $this->calls());
         }
-        self::assertSame(0, ReportMessage::query()->where('ref', 'like', 'ask:ud:%')->count());
+        self::assertNull($this->question(), 'nothing asked');
     }
 
     public function testAnAccountLockedMeanwhileIsRefusedOnReply(): void
@@ -166,29 +152,5 @@ final class CustomerDiscountTest extends BotTestCase
 
         self::assertSame(GroupButtons::onlyAdmins(CustomerCards::MAY), $this->popup());
         self::assertSame(0, $this->ali->refresh()->discount_percent);
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin unless told otherwise. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
-    /** A reply to the bot's question `$prompt`, by the report group's bot admin unless told otherwise. */
-    private function reply(int $prompt, string $text, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupReply('…', $text, $this->threads['users'], $prompt, $from);
-    }
-
-    /** The message id of the section's latest question. */
-    private function prompt(): int
-    {
-        return (int) ReportMessage::query()->where('ref', 'like', 'ask:ud:%')->latest('id')->value('message_id');
-    }
-
-    /** @return list<list<string>> The labels of the n-th call's inline buttons, row by row. */
-    private function labels(int $call): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard($call));
     }
 }

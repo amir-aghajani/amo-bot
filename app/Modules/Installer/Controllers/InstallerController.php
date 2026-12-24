@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Installer\Controllers;
 
 use App\Core\Http\ApiController;
+use App\Core\Http\LongRunning;
 use App\Modules\Installer\Services\Installer;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -15,6 +16,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  */
 final class InstallerController extends ApiController
 {
+    /** Seconds the tables' request may work: its own share of them, with one slow statement more. */
+    private const TIME_LIMIT = 120;
+
     public function __construct(private readonly Installer $installer) {}
 
     /** GET /api/install */
@@ -31,9 +35,10 @@ final class InstallerController extends ApiController
         return $this->status($request, $response);
     }
 
-    /** POST /api/install/tables — the tables, on the database the previous step wrote */
+    /** POST /api/install/tables — the tables, on the database the previous step wrote; asked again until all are there */
     public function tables(Request $request, Response $response): Response
     {
+        LongRunning::keepGoing(self::TIME_LIMIT);
         $this->installer->createTables();
 
         return $this->status($request, $response);

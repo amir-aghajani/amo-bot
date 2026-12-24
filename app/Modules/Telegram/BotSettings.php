@@ -130,10 +130,10 @@ final class BotSettings implements DeclaresSettings
 
         return match (true) {
             $contact === '' => null,
-            preg_match('/^@([A-Za-z][A-Za-z0-9_]{3,31})$/', $contact, $handle) === 1 => 'https://t.me/' . $handle[1],
-            preg_match('~^https?://[^\s/?#]+\S*$~i', $contact) === 1 => $contact,
-            preg_match('~^(?:t|telegram)\.me/\S+$~i', $contact) === 1 => 'https://' . $contact,
-            preg_match('/^\+?\d[\d ()-]{6,20}$/', $phone) === 1 => 'tel:' . preg_replace('/[^\d+]/', '', $phone),
+            preg_match('/^@([A-Za-z][A-Za-z0-9_]{3,31})\z/', $contact, $handle) === 1 => 'https://t.me/' . $handle[1],
+            preg_match('~^https?://[^\s/?#]+\S*\z~i', $contact) === 1 => $contact,
+            preg_match('~^(?:t|telegram)\.me/\S+\z~i', $contact) === 1 => 'https://' . $contact,
+            preg_match('/^\+?\d[\d ()-]{6,20}\z/', $phone) === 1 => 'tel:' . preg_replace('/[^\d+]/', '', $phone),
             default => null,
         };
     }

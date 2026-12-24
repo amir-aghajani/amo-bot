@@ -40,5 +40,7 @@ final class ImportedPlan
          * Else it comes switched off, and its plans are listed with the rest, as the other bot listed them.
          */
         public readonly bool $categoryShown = true,
+        /** Its price, traffic, days and devices are numbers: one that is not is left out and named, never sold as free or unlimited. */
+        public readonly bool $readable = true,
     ) {}
 }

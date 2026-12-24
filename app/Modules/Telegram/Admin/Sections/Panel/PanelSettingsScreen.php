@@ -17,6 +17,7 @@ use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Screens;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
@@ -33,6 +34,9 @@ final class PanelSettingsScreen extends BaseScreen
     public const ID = 'pp';
 
     public const TITLE = Icons::PANEL . ' تنظیمات پنل';
+
+    /** Said on this screen and each config.php card while the file cannot be written (HTML). */
+    public const UNWRITABLE = "⚠️ <b>فایل \u{2068}config.php\u{2069} قابل نوشتن نیست.</b> در \u{2068}File Manager\u{2069} هاست به این فایل و پوشه برنامه اجازه نوشتن بدهید تا تنظیمات از اینجا ذخیره شوند؛ تا آن موقع می‌توانید خود فایل را همان‌جا ویرایش کنید.";
 
     /** The sections, in the panel's order: [screen, label]. */
     private const SECTIONS = [
@@ -65,21 +69,21 @@ final class PanelSettingsScreen extends BaseScreen
     public function show(Admin $admin, array $args): View
     {
         $view = View::make(self::TITLE, Words::ROOT, Fmt::bare(Words::SETTINGS));
-        $help = '«ظاهر» پنل (روشن یا تیره) فقط به مرورگر مربوط است؛ این‌جا همان تم تلگرام خودتان است.';
+        $help = '«ظاهر» پنل (روشن یا تیره) فقط به مرورگر مربوط است؛ اینجا همان تم تلگرام خودتان است.';
         if (Access::main($admin->seat)) {
-            $file = (array) ($admin->api->get('/settings/config')['file'] ?? []);
+            $file = Json::part($admin->api->get('/settings/config'), 'file');
             $writable = ($file['writable'] ?? true) === true;
             if (!$writable) {
-                $view->line("⚠️ <b>فایل \u{2068}config.php\u{2069} قابل نوشتن نیست.</b> در \u{2068}File Manager\u{2069} هاست به این فایل و پوشه برنامه اجازه نوشتن بدهید تا تنظیمات از این‌جا ذخیره شوند؛ تا آن موقع می‌توانید خود فایل را همان‌جا ویرایش کنید.");
+                $view->line(self::UNWRITABLE);
             }
             $view->card(['فایل تنظیمات' => Fmt::code((string) ($file['path'] ?? 'config.php')), 'وضعیت' => $writable ? 'قابل ویرایش' : 'فقط خواندنی']);
-            $help = "تنظیمات برنامه، ربات، دیتابیس، ایمیل، پیامک و ورود به پنل در فایل \u{2068}config.php\u{2069} برنامه ذخیره می‌شوند، نه در دیتابیس؛ تا وقتی دیتابیس هم خراب باشد، ویرایش‌پذیر می‌مانند. " . $help;
+            $help = "تنظیمات برنامه، ربات، دیتابیس، ایمیل، پیامک و ورود به پنل در فایل \u{2068}config.php\u{2069} برنامه ذخیره می‌شوند، نه در دیتابیس؛ اگر دیتابیس از کار بیفتد هم می‌شود خود فایل را ویرایش کرد. " . $help;
         } elseif ($admin->seat->isOwner()) {
             $view->line("تنظیمات خود پنل (فایل \u{2068}config.php\u{2069}، زمان‌بندی کارها، انتقال از ربات دیگر) مال فروشگاه اصلی است؛ برای آن‌ها فروشگاه اصلی را انتخاب کنید.");
         } else {
             $view->line('پشتیبان فروشگاه شما؛ بقیه تنظیمات پنل با مالک فروشگاه است.');
         }
 
-        return $view->grid(2, ...$this->screens->buttons($admin->seat, self::SECTIONS))->help($help)->back('hc');
+        return $view->grid(2, ...$this->screens->buttons($admin->seat, self::SECTIONS))->help($help)->back(Screens::SETTINGS);
     }
 }

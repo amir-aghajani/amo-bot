@@ -68,7 +68,7 @@ final class WalletCard extends BotCard
 
     protected function notes(): array
     {
-        return ['دکمه‌های مبلغ تصادفی: کنار مبلغ‌های پیشنهادی، دکمه‌هایی با مبلغ تصادفی؛ هر بار که صفحه شارژ باز می‌شود مبلغ‌های تازه‌ای کشیده می‌شود، هر کدام بین کمترین و بیشترین مبلغ، گردشده و هیچ‌کدام تکراری یا برابر یک مبلغ پیشنهادی نیست.'];
+        return ['دکمه‌های مبلغ تصادفی: کنار مبلغ‌های پیشنهادی، دکمه‌هایی با مبلغ تصادفی. هر بار که صفحه شارژ باز می‌شود، مبلغ این دکمه‌ها عوض می‌شود: مبلغ‌هایی گردشده بین کمترین و بیشترین، که نه تکراری‌اند و نه برابر یکی از مبلغ‌های پیشنهادی.'];
     }
 
     protected function shows(FieldDef $field, mixed $value): ?string
@@ -102,23 +102,23 @@ final class WalletCard extends BotCard
     }
 
     /** The random sum, off: a switch's button that turns it on by asking its most; on, the most edited. */
-    protected function fieldButton(int $index, FieldDef $field, array $values): Button
+    protected function fieldButton(FieldDef $field, array $values): Button
     {
         if ($field->name === self::UNIQUE && (int) ($values[$field->name] ?? 0) === 0) {
-            return Button::to(Words::turn(true, $field->label), self::ID, 'e', $index);
+            return Button::to(Words::turn(true, $field->label), self::ID, 'e', $field->name);
         }
 
-        return parent::fieldButton($index, $field, $values);
+        return parent::fieldButton($field, $values);
     }
 
     /** The random sum's question: on, «⏸ خاموش کردن» puts it back to 0 — the value it comes with, said as what it does. */
-    protected function prompt(int $index, FieldDef $field, array $values): Prompt
+    protected function prompt(FieldDef $field, array $values): Prompt
     {
-        $prompt = parent::prompt($index, $field, $values);
+        $prompt = parent::prompt($field, $values);
         if ($field->name === self::UNIQUE) {
             $prompt->reset = null;
             if ((int) ($values[$field->name] ?? 0) > 0) {
-                $prompt->choices(Button::to(Words::TURN_OFF, self::ID, 'd', $index)->danger());
+                $prompt->choices(Button::to(Words::TURN_OFF, self::ID, 'd', $field->name)->danger());
             }
         }
 

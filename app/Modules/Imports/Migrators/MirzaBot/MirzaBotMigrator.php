@@ -11,8 +11,6 @@ use App\Modules\Imports\Contracts\Migrator;
 use App\Modules\Imports\Migrators\Faoxima\FaoximaMigrator;
 use App\Modules\Imports\Records\ImportedDiscountCode;
 use App\Modules\Imports\Records\ImportedGiftCode;
-use App\Modules\Imports\Records\ImportedService;
-use App\Modules\Imports\Records\ImportedTest;
 use App\Modules\Imports\Records\ImportedTestUse;
 use App\Modules\Imports\Staging\Schema;
 use App\Modules\Imports\Staging\Staged;
@@ -42,26 +40,6 @@ final class MirzaBotMigrator implements Migrator
      */
     private const LIVE = ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disablebyadmin'];
 
-    /**
-     * A service MirzaBot marked gone from its panel when the panel said «User not found» (index.php L881) — wrongly too, for
-     * a client name it asked for unencoded (restore_disabledn.php, 2026-11-20): looked for, and gone only when not there.
-     */
-    private const MAYBE_GONE = 'disabledn';
-
-    /** A test MirzaBot made that failed, its quota given back (`invoice.Status`), or one never paid. */
-    private const NO_TEST = ['unsuccessful', 'unpaid'];
-
-    /** A test's traffic as MirzaBot keeps it (`invoice.Volume`, MB) in bytes. */
-    private const MEGABYTE = 1048576;
-
-    /** Where a live service stands (standing()): a client on its panel, a config sold by hand, or on a panel MirzaBot no longer has. */
-    private const ON_PANEL = 'panel';
-    private const STOCK = 'stock';
-    private const GONE = 'gone';
-
-    /** A purchase MirzaBot never delivered (`invoice.Status`, in any case): every other made its customer one who had bought. */
-    private const UNDELIVERED = ['unpaid', 'unsuccessful'];
-
     /** A card payment awaiting an admin's approval (`payment_report.payment_Status`). */
     private const AWAITING = 'waiting';
 
@@ -77,7 +55,7 @@ final class MirzaBotMigrator implements Migrator
         '🛍 حجم دلخواه', '🛍 Custom volume', '🛍 Произвольный объём', '🛍 自定义流量',
     ];
 
-    /** A customer excused from the required channels (`user.joinchannel`), and one shown the bank cards (`cardpayment`). */
+    /** A customer excused from the required channels (`user.joinchannel`). */
     private const EXCUSED_FROM_CHANNELS = 'active';
 
     /** Who a discount code is for (`discountsell.agent`): everyone, or one audience — customers or an agents' level. */
@@ -114,7 +92,7 @@ final class MirzaBotMigrator implements Migrator
             form: new Form(self::KEY, []),
             notes: [
                 "همه نسخه‌های MirzaBot خوانده می‌شود، از نسخه‌های قدیمی 5 تا نسخه‌های \u{2068}0.x\u{2069}؛ MirzaBot نسخه‌اش را در دیتابیس نگه نمی‌دارد.",
-                "فایل پشتیبان همان \u{2068}backup_تاریخ.sql\u{2069} است که ربات هر چند ساعت به کانال گزارشش می‌فرستد (نه فایل‌های zip ربات‌های نماینده کنارش)؛ خروجی phpMyAdmin هم پذیرفته می‌شود. پشتیبان zip رمزدار نسخه‌های پیش از 0.1.6 را اول باز کنید و فایل \u{2068}.sql\u{2069} داخلش را بدهید.",
+                "فایل پشتیبان همان \u{2068}backup_تاریخ.sql\u{2069} است که ربات هر چند ساعت به گروه گزارش‌هایش می‌فرستد (نه فایل‌های zip ربات‌های نماینده کنارش)؛ خروجی phpMyAdmin هم پذیرفته می‌شود. پشتیبان zip رمزدار نسخه‌های پیش از 0.1.6 را اول باز کنید و فایل \u{2068}.sql\u{2069} داخلش را بدهید.",
                 "سرویس‌های پنل‌های \u{2068}Marzban\u{2069}، \u{2068}PasarGuard\u{2069}، \u{2068}3X-UI\u{2069}، \u{2068}Rebecca\u{2069}، \u{2068}Hiddify\u{2069}، \u{2068}Nexora\u{2069} (\u{2068}NX-Panel\u{2069}) و \u{2068}S-UI\u{2069} منتقل می‌شوند؛ \u{2068}Marzneshin\u{2069}، \u{2068}WGDashboard\u{2069} و بقیه هنوز نه.",
                 'آنچه پول جابه‌جا می‌کند یا دسترسی می‌دهد خاموش می‌آید؛ تاریخچه پرداخت‌ها، ربات‌های نمایندگی، متن‌های ربات و تنظیماتی که اینجا معادلی ندارند منتقل نمی‌شوند.',
             ],
@@ -124,21 +102,20 @@ final class MirzaBotMigrator implements Migrator
 
     /**
      * Only what the import uses, under MirzaBot's names since 0.9.3; a reseller bot's token (`bottype`, `bot_token`) and a
-     * panel's password, API token or Hiddify admin UUID (`secret_code`) are secrets. The history tables are staged by their ids alone (a payment with its
-     * state and bot), for the counts of what stays behind; `setting.text_edit` and `config` only say how new the bot was
-     * (Panels::of()).
+     * panel's password, API token or Hiddify admin UUID (`secret_code`) are secrets. The history tables are staged by
+     * their ids alone (a payment with its state and bot), for the counts of what stays behind.
      */
     public function tables(): array
     {
         return [
-            'user' => new Table(['id', 'username', 'number', 'Balance', 'User_Status', 'agent', 'affiliates', 'register', 'pricediscount', 'bottype', 'maxbuyagent', 'expire', 'joinchannel', 'cardpayment', 'limit_usertest', 'codeInvitation', 'score'], secrets: ['bottype']),
+            'user' => new Table(['id', 'username', 'number', 'Balance', 'User_Status', 'agent', 'affiliates', 'register', 'pricediscount', 'bottype', 'maxbuyagent', 'expire', 'joinchannel', 'cardpayment', 'limit_usertest', 'score'], secrets: ['bottype']),
             'invoice' => new Table(['id_invoice', 'id_user', 'username', 'Service_location', 'time_sell', 'name_product', 'price_product', 'Volume', 'Service_time', 'Status', 'notifctions', 'note', 'bottype'], secrets: ['bottype']),
             'marzban_panel' => new Table(
                 [
                     'id', 'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'secret_code', 'linksubx', 'subvip', 'limit_panel', 'agent',
                     'hide_user', 'display_order', 'version_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime',
                     'TestAccount', 'val_usertest', 'time_usertest', 'on_hold_test', 'Methodextend', 'MethodUsername', 'namecustom', 'customvolume', 'mainvolume', 'maxvolume',
-                    'maintime', 'maxtime', 'status_extend', 'changeloc', 'priceChangeloc', 'inboundid',
+                    'maintime', 'maxtime', 'status_extend', 'changeloc',
                 ],
                 secrets: ['url_panel', 'password_panel', 'secret_code', 'linksubx'],
             ),
@@ -151,15 +128,14 @@ final class MirzaBotMigrator implements Migrator
             'card_number' => new Table(['cardnumber', 'namecard']),
             'botsaz' => new Table(['id', 'id_user', 'username', 'bot_token'], secrets: ['bot_token']),
             'payment_report' => new Table(['id', 'id_user', 'payment_Status', 'bottype'], secrets: ['bottype']),
-            'support_message' => new Table(['id', 'Tracking', 'idsupport', 'iduser', 'name_departman', 'text', 'result', 'time', 'status']),
-            'departman' => new Table(['id', 'idsupport', 'name_departman']),
+            'support_message' => new Table(['id', 'Tracking', 'iduser', 'name_departman', 'text', 'result', 'time', 'status']),
             'help' => new Table(['id', 'name_os', 'Media_os', 'type_Media_os', 'category', 'Description_os']),
             'app' => new Table(['id', 'name', 'link']),
-            'affiliates' => new Table(['description', 'status_commission', 'Discount', 'price_Discount', 'porsant_one_buy', 'id_media']),
-            'cancel_service' => new Table(['id', 'id_user', 'username', 'description', 'status']),
+            'affiliates' => new Table(['status_commission', 'Discount', 'price_Discount', 'porsant_one_buy']),
+            'cancel_service' => new Table(['id', 'status']),
             'service_other' => new Table(['id']),
             'giftcodeconsumed' => new Table(['id']),
-            ...Config::tables(['webhook_secret', 'api_token']),
+            ...Config::tables(),
         ];
     }
 
@@ -189,36 +165,9 @@ final class MirzaBotMigrator implements Migrator
         $census = $people->census();
         $counts = array_replace(array_fill_keys(Survey::KINDS, 0), ['customers' => $census->customers, 'resellers' => $census->resellers, 'balances' => $census->balances]);
 
-        $onPanels = [];
-        $stock = 0;
-        $gone = 0;
-        $stranded = 0;
-        $planless = 0;
-        $clients = null;
-        foreach ($staged->rows('invoice') as $seq => $row) {
-            $standing = self::standing($row, $panels);
-            if ($standing === self::STOCK) {
-                $stock++;
-            } elseif ($standing === self::GONE) {
-                $gone++;
-            } elseif ($standing === self::ON_PANEL) {
-                $service = self::service($row, $catalog, $people);
-                $counts[$service->test ? 'tests' : 'services']++;
-                $onPanels[$service->panelKey] = ($onPanels[$service->panelKey] ?? 0) + 1;
-                $stranded += $panels->hasConnector($service->panelKey) ? 0 : 1;
-                $planless += !$service->test && $service->planKey === null ? 1 : 0;
-            } elseif (self::status($row) === self::MAYBE_GONE && self::maybeGone($row, $seq, $panels, $clients ??= self::clients($staged, $panels))) {
-                // Looked for on its panel as the services stage yields it: counted with the panel's, so it is mapped.
-                $service = self::service($row, $catalog, $people, maybeGone: true);
-                $counts[$service->test ? 'tests' : 'services']++;
-                $onPanels[$service->panelKey] = ($onPanels[$service->panelKey] ?? 0) + 1;
-            }
-        }
-        // The bot's own payments awaiting approval: a reseller bot's (`bottype`) credit the wallets in its files.
-        $awaiting = 0;
-        foreach ($staged->rows('payment_report') as $row) {
-            $awaiting += strtolower(trim((string) ($row['payment_Status'] ?? ''))) === self::AWAITING && $people->reseller($row['bottype'] ?? null) === null ? 1 : 0;
-        }
+        $invoices = self::invoices($staged, $panels)->census($catalog->sold, $people);
+        $counts['services'] = $invoices['services'];
+        $counts['tests'] = $invoices['tests'];
         // What the bot excused its own customers from, per customer.
         $excused = 0;
         foreach ($staged->rows('user') as $row) {
@@ -241,16 +190,16 @@ final class MirzaBotMigrator implements Migrator
         $counts['tutorials'] = iterator_count($this->tutorials($staged));
         $counts['tickets'] = Tickets::count($staged);
 
-        $imported = $panels->imported($onPanels);
+        $imported = $panels->imported($invoices['panels']);
         // Advanced agents buy on credit, below a zero balance — as far as `maxbuyagent`, or without end when it is 0.
         $warnings = [
             // A customer's own percent falls on top of a code in MirzaBot, as it does here: nothing to tell.
             ...$census->warnings($census->seniorAgents > 0 ? sprintf(self::CREDIT, Persian::number($census->seniorAgents)) : null, null),
             ...array_filter([
                 $catalog->seniorPrices ? Notes::SENIOR_PRICES : null,
-                $planless > 0 ? sprintf(self::PLANLESS, Persian::number($planless)) : null,
+                $invoices['planless'] > 0 ? sprintf(self::PLANLESS, Persian::number($invoices['planless'])) : null,
                 $catalog->soldOut > 0 ? sprintf(self::SOLD_OUT, Persian::number($catalog->soldOut)) : null,
-                Notes::awaiting($awaiting),
+                Notes::awaiting($staged->rows('payment_report'), $people, [self::AWAITING]),
                 Notes::refunds($staged),
                 $excused > 0 && $counts['channels'] > 0 ? sprintf(self::EXCUSED, Persian::number($excused)) : null,
             ]),
@@ -278,9 +227,9 @@ final class MirzaBotMigrator implements Migrator
                 new LeftBehind('تاریخچه تمدیدها و خریدهای اضافه سرویس‌ها', $staged->count('service_other')),
                 new LeftBehind('ربات‌های نمایندگی', $staged->count('botsaz')),
                 new LeftBehind('کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)', $census->resellers),
-                new LeftBehind('کانفیگ‌های فروش دستی', $stock),
-                new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', $stranded),
-                new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', $gone),
+                new LeftBehind('کانفیگ‌های فروش دستی', $invoices['stock']),
+                new LeftBehind('سرویس‌های پنل‌هایی که این فروشگاه کانکتورشان را ندارد', $invoices['stranded']),
+                new LeftBehind('سرویس‌های پنل‌هایی که در ربات قبلی حذف شده بودند', $invoices['gone']),
                 new LeftBehind(Notes::EXTRAS_LEFT, $catalog->extrasLeft),
                 new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)', $catalog->withOptions),
                 new LeftBehind('تاریخچه استفاده از کدهای تخفیف و هدیه (سقف استفاده هر مشتری از نو شمرده می‌شود)', $staged->count('giftcodeconsumed')),
@@ -313,7 +262,7 @@ final class MirzaBotMigrator implements Migrator
             $used = $left === null ? 0 : min($allowance, $allowance - (int) $left);
             if ($key !== '' && $used > 0) {
                 $panels ??= Panels::of($staged);
-                $tests ??= self::testsTaken($staged, $panels);
+                $tests ??= self::invoices($staged, $panels)->testsTaken();
                 $people ??= People::of($staged);
                 yield $seq => new ImportedTestUse($key, $key, $used, array_slice($tests[$key] ?? [], 0, $used), $people->customer($row)->reseller);
             }
@@ -367,23 +316,12 @@ final class MirzaBotMigrator implements Migrator
         return Catalog::of($staged, Panels::of($staged))->plans($after);
     }
 
-    /**
-     * Live services whose clients are on a panel — a config sold by hand is none —, and those MirzaBot believed gone from
-     * it (MAYBE_GONE), looked for there unless a live one has their client's name — of several of one name, the newest.
-     */
+    /** Live services whose clients are on a panel, and those MirzaBot believed gone from it (Invoices::services()). */
     public function services(Staged $staged, int $after = 0): iterable
     {
         $panels = Panels::of($staged);
-        $catalog = Catalog::of($staged, $panels);
-        $people = People::of($staged);
-        $clients = null;
-        foreach ($staged->rows('invoice', $after) as $seq => $row) {
-            if (self::standing($row, $panels) === self::ON_PANEL) {
-                yield $seq => self::service($row, $catalog, $people);
-            } elseif (self::status($row) === self::MAYBE_GONE && self::maybeGone($row, $seq, $panels, $clients ??= self::clients($staged, $panels))) {
-                yield $seq => self::service($row, $catalog, $people, maybeGone: true);
-            }
-        }
+
+        return self::invoices($staged, $panels)->services(Catalog::of($staged, $panels)->sold, People::of($staged), $after);
     }
 
     public function discountCodes(Staged $staged, int $after = 0): iterable
@@ -391,10 +329,7 @@ final class MirzaBotMigrator implements Migrator
         $panels = Panels::of($staged);
         $catalog = Catalog::of($staged, $panels);
         foreach ($staged->rows('discountsell', $after) as $seq => $row) {
-            $code = Cell::text($row['codeDiscount'] ?? null);
-            if ($code !== null) {
-                yield $seq => self::discountCode($row, $code, $panels, $catalog);
-            }
+            yield $seq => self::discountCode($row, $seq, $panels, $catalog);
         }
     }
 
@@ -405,15 +340,14 @@ final class MirzaBotMigrator implements Migrator
     public function giftCodes(Staged $staged, int $after = 0): iterable
     {
         foreach ($staged->rows('discount', $after) as $seq => $row) {
-            $code = Cell::text($row['code'] ?? null);
-            if ($code !== null) {
-                yield $seq => new ImportedGiftCode(
-                    key: $code,
-                    code: $code,
-                    amount: Cell::amount($row['price'] ?? null),
-                    usesLeft: max(0, Cell::whole($row['limituse'] ?? null) - Cell::whole($row['limitused'] ?? null)),
-                );
-            }
+            $code = Cell::text($row['code'] ?? null) ?? '';
+            yield $seq => new ImportedGiftCode(
+                key: Cell::codeKey($code, $row, $seq),
+                code: $code,
+                amount: Cell::amount($row['price'] ?? null),
+                usesLeft: max(0, Cell::whole($row['limituse'] ?? null) - Cell::whole($row['limitused'] ?? null)),
+                readable: $code !== '' && Cell::readableCount($row['limituse'] ?? null, $row['limitused'] ?? null),
+            );
         }
     }
 
@@ -438,142 +372,13 @@ final class MirzaBotMigrator implements Migrator
      */
     private static function bought(array $row): bool
     {
-        $status = strtolower(trim((string) ($row['Status'] ?? '')));
-
-        return $status !== '' && !in_array($status, self::UNDELIVERED, true) && !self::isTest($row);
+        return Invoices::bought($row, self::TESTS);
     }
 
-    /**
-     * Where a live service stands: a client on a panel (ON_PANEL), a config sold by hand (STOCK), on a panel MirzaBot no
-     * longer has (GONE); null for one not live, or with no client name to find it by.
-     *
-     * @param array<string, ?string> $row
-     */
-    private static function standing(array $row, Panels $panels): ?string
+    /** The staged copy's invoices, read as MirzaBot keeps them. */
+    private static function invoices(Staged $staged, Panels $panels): Invoices
     {
-        if (!in_array(trim((string) ($row['Status'] ?? '')), self::LIVE, true) || Cell::text($row['username'] ?? null) === null) {
-            return null;
-        }
-        $panel = Cell::text($row['Service_location'] ?? null);
-
-        return match (true) {
-            $panels->isManual($panel) => self::STOCK,
-            $panels->isPanel($panel) => self::ON_PANEL,
-            default => self::GONE,
-        };
-    }
-
-    /**
-     * A live service on a panel (standing() ON_PANEL): its client's name there is the invoice's `username` (3x-ui's
-     * client email), its plan the one it was sold under (Sold::planOf()), its label the customer's own note, the reminders
-     * MirzaBot sent for its term (Line::reminded()). A test, or a service its customer built (renewed at its own prices),
-     * has no plan.
-     *
-     * @param array<string, ?string> $row
-     */
-    private static function service(array $row, Catalog $catalog, People $people, bool $maybeGone = false): ImportedService
-    {
-        $product = Cell::text($row['name_product'] ?? null);
-        $test = self::isTest($row);
-        $panel = (string) Cell::text($row['Service_location'] ?? null);
-        $reminded = Line::reminded($row['notifctions'] ?? null);
-
-        return new ImportedService(
-            key: trim((string) ($row['id_invoice'] ?? '')),
-            customerKey: trim((string) ($row['id_user'] ?? '')),
-            panelKey: $panel,
-            remoteName: (string) Cell::text($row['username'] ?? null),
-            planKey: $test || in_array($product, self::CUSTOM, true) ? null : $catalog->sold->planOf($product, $row['Volume'] ?? null, $row['Service_time'] ?? null, $panel),
-            label: Cell::text($row['note'] ?? null),
-            test: $test,
-            reseller: $people->reseller($row['bottype'] ?? null),
-            maybeGone: $maybeGone,
-            expiryReminded: $reminded['time'],
-            trafficReminded: $reminded['volume'],
-        );
-    }
-
-    /**
-     * Whether an invoice (row `$seq`) is a service MirzaBot believed gone from its panel (MAYBE_GONE) on a panel it has,
-     * whose client's name no live service there carries, and the newest of those of that name there (`$clients`,
-     * clients()): the client of that name on the panel now is the last one MirzaBot made.
-     *
-     * @param array<string, ?string> $row
-     * @param array{live: array<string, true>, newest: array<string, array{int, int}>} $clients
-     */
-    private static function maybeGone(array $row, int $seq, Panels $panels, array $clients): bool
-    {
-        $panel = Cell::text($row['Service_location'] ?? null);
-        $name = Cell::text($row['username'] ?? null);
-        $client = "{$panel}\0{$name}";
-
-        return self::status($row) === self::MAYBE_GONE && $name !== null && $panels->isPanel($panel) && !isset($clients['live'][$client]) && ($clients['newest'][$client][1] ?? null) === $seq;
-    }
-
-    /**
-     * The clients of the live services on a panel, each as its panel and name (`live`), and of the invoices MirzaBot
-     * believed gone (MAYBE_GONE) the newest of each client — by `time_sell`, then the order they were kept in — as its
-     * moment and row (`newest`).
-     *
-     * @return array{live: array<string, true>, newest: array<string, array{int, int}>}
-     */
-    private static function clients(Staged $staged, Panels $panels): array
-    {
-        $live = [];
-        $newest = [];
-        foreach ($staged->rows('invoice') as $seq => $row) {
-            $client = Cell::text($row['Service_location'] ?? null) . "\0" . Cell::text($row['username'] ?? null);
-            if (self::standing($row, $panels) === self::ON_PANEL) {
-                $live[$client] = true;
-            } elseif (self::status($row) === self::MAYBE_GONE) {
-                $newest[$client] = max($newest[$client] ?? [PHP_INT_MIN, PHP_INT_MIN], [Cell::moment($row['time_sell'] ?? null)?->getTimestamp() ?? 0, $seq]);
-            }
-        }
-
-        return ['live' => $live, 'newest' => $newest];
-    }
-
-    /**
-     * An invoice's state (`Status`), in lower case.
-     *
-     * @param array<string, ?string> $row
-     */
-    private static function status(array $row): string
-    {
-        return strtolower(trim((string) ($row['Status'] ?? '')));
-    }
-
-    /**
-     * The free tests MirzaBot made of each customer, by their key, the newest first — one still live before any ended, then
-     * by `time_sell`, else the order they were kept in —: each on its panel with the terms it got there (`Volume` MB,
-     * `Service_time` hours) and, while it lives, its service — not one whose making failed, its quota given back.
-     *
-     * @return array<string, list<ImportedTest>>
-     */
-    private static function testsTaken(Staged $staged, Panels $panels): array
-    {
-        $taken = [];
-        foreach ($staged->rows('invoice') as $seq => $row) {
-            $key = trim((string) ($row['id_user'] ?? ''));
-            if ($key === '' || !self::isTest($row) || in_array(strtolower(trim((string) ($row['Status'] ?? ''))), self::NO_TEST, true)) {
-                continue;
-            }
-            $panel = Cell::text($row['Service_location'] ?? null);
-            $taken[$key][] = [self::standing($row, $panels) === self::ON_PANEL, Cell::moment($row['time_sell'] ?? null)?->getTimestamp() ?? 0, $seq, new ImportedTest(
-                takenAt: Cell::moment($row['time_sell'] ?? null),
-                panelKey: $panels->isPanel($panel) ? $panel : null,
-                serviceKey: trim((string) ($row['id_invoice'] ?? '')),
-                trafficBytes: max(0, Cell::whole($row['Volume'] ?? null)) * self::MEGABYTE,
-                durationHours: max(0, Cell::whole($row['Service_time'] ?? null)),
-                onHold: $panels->testsOnHold((string) $panel),
-            )];
-        }
-
-        return array_map(static function (array $tests): array {
-            usort($tests, static fn(array $a, array $b): int => [$b[0], $b[1], $b[2]] <=> [$a[0], $a[1], $a[2]]);
-
-            return array_column($tests, 3);
-        }, $taken);
+        return new Invoices($staged, $panels, self::LIVE, self::TESTS, self::CUSTOM);
     }
 
     /**
@@ -585,8 +390,9 @@ final class MirzaBotMigrator implements Migrator
      *
      * @param array<string, ?string> $row
      */
-    private static function discountCode(array $row, string $code, Panels $panels, Catalog $catalog): ImportedDiscountCode
+    private static function discountCode(array $row, int $seq, Panels $panels, Catalog $catalog): ImportedDiscountCode
     {
+        $code = Cell::text($row['codeDiscount'] ?? null) ?? '';
         $enabled = true;
         $notes = [];
         $for = strtolower(trim((string) ($row['agent'] ?? '')));
@@ -607,7 +413,7 @@ final class MirzaBotMigrator implements Migrator
         $perUser = Cell::whole($row['useuser'] ?? null);
 
         return new ImportedDiscountCode(
-            key: $code,
+            key: Cell::codeKey($code, $row, $seq),
             code: $code,
             type: 'percent',
             value: Cell::number($row['price'] ?? null) ?? '0',
@@ -621,16 +427,7 @@ final class MirzaBotMigrator implements Migrator
             panelKeys: $panelKeys,
             enabled: $enabled,
             note: $notes === [] ? null : implode(' ', array_unique($notes)),
+            readable: $code !== '' && Cell::readableCount($row['limitDiscount'] ?? null, $row['usedDiscount'] ?? null, $row['useuser'] ?? null) && Cell::readableMoment($row['time'] ?? null),
         );
-    }
-
-    /**
-     * Whether an invoice is a free test account, by its product's name in any of MirzaBot's languages.
-     *
-     * @param array<string, ?string> $row
-     */
-    private static function isTest(array $row): bool
-    {
-        return in_array(Cell::text($row['name_product'] ?? null), self::TESTS, true);
     }
 }

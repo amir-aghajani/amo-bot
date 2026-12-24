@@ -2,9 +2,8 @@ import { useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CircleAlert, RotateCcw } from 'lucide-react'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { useSectionShown } from '@/components/sectioned-page'
 import { TextLink } from '@/components/text-link'
@@ -23,7 +22,7 @@ import { useSettingsGroup } from '@/lib/use-settings-group'
 
 /** The page's words over the section: what it sets, for whom, and where its defaults come from. */
 export const SCHEDULE_DESCRIPTION =
-  'هر کار زمان‌بندی‌شده هر چند وقت یک بار اجرا شود، از چه ساعتی («ساعت شروع»: اجراها از این ساعت شمرده می‌شوند)، و زمان‌هایی که بر اساسشان تصمیم می‌گیرد. برای همه فروشگاه‌ها یکی است و در دیتابیس ذخیره می‌شود؛ پیش‌فرض‌ها همان‌هایی هستند که فروشگاه تا امروز با آن‌ها کار می‌کرد.'
+  'هر کار زمان‌بندی‌شده هر چند وقت یک بار اجرا شود، از چه ساعتی («ساعت شروع»: اجراها از این ساعت شمرده می‌شوند)، و زمان‌هایی که بر اساسشان تصمیم می‌گیرد. برای همه فروشگاه‌ها یکی است و در دیتابیس ذخیره می‌شود.'
 
 /** The schedule as the form holds it: every field's number as typed and every task's start ("HH:MM"), by its name. */
 type Draft = Record<string, string>
@@ -76,7 +75,7 @@ export function ScheduleSection() {
     refetchInterval: shown ? 60_000 : false,
   })
   const failure = useReadFailure(read)
-  const failed = failure.error && <ErrorState what="زمان‌بندی کارها" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  const failed = failure.error && <ReadFailure what="زمان‌بندی کارها" failure={failure} />
 
   // A later read that fails is said over the form, which keeps its draft.
   if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری زمان‌بندی کارها" />
@@ -92,8 +91,9 @@ export function ScheduleSection() {
 /** The tasks as one form: saved whole, the server's answer back on screen; every default filled in by one press. */
 function ScheduleForm({ schedule }: { schedule: Schedule }) {
   const starts = new Set(schedule.tasks.map((task) => task.start.name))
-  const group = useSettingsGroup<Draft, ScheduleResponse, ScheduleResponse>({
-    save: (values) => api.put('/schedule', requestOf(values, starts)),
+  const group = useSettingsGroup<Draft, ScheduleResponse, ScheduleResponse, ScheduleRequest>({
+    save: (body) => api.put('/schedule', body),
+    request: (values) => requestOf(values, starts),
     queryKey: queryKeys.schedule,
     apply: (_current, result) => result,
     initial: draftOf(schedule),

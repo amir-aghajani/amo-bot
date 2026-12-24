@@ -103,7 +103,7 @@ final class GitHub
         if (!$whole) {
             Files::delete($part);
 
-            throw UpdateRefusedException::refused("فایل {$name} بزرگ‌تر از چیزی است که این نسخه گفته؛ نصب نمی‌شود.");
+            throw UpdateRefusedException::refused("حجم فایل {$name} از اندازه‌ای که باید باشد بیشتر است؛ نصب نمی‌شود.");
         }
 
         try {
@@ -126,7 +126,7 @@ final class GitHub
             if (!self::isGitHubs($url)) {
                 $this->logger->warning('GitHub sent {file} to {host}, which is not GitHub\'s.', ['file' => $name, 'host' => (new Uri($url))->getHost()]);
 
-                throw UpdateRefusedException::refused("GitHub فایل {$name} را به آدرسی بیرون از خودش فرستاد؛ دانلود نشد.");
+                throw UpdateRefusedException::refused("GitHub برای دانلود {$name} آدرسی بیرون از خودش داد؛ فایل دانلود نشد.");
             }
             $response = $this->get($url, ['stream' => true, 'timeout' => $seconds]);
             $location = $response->getHeaderLine('Location');

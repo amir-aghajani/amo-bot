@@ -7,8 +7,7 @@ Telegram bot; the owner runs the shop from a web panel (`/admin/`), and each age
 their own — from theirs (`/agent/`); the shop's mini app brings the customer's side into Telegram itself, and a shop's
 own website can sell through the Store API. AmoBot makes each service on the VPN panels it connects to (3X-UI,
 PasarGuard, HMPanel, Marzban, Rebecca, Remnawave, NX-Panel, Hiddify Manager, S-UI, Guard, or another with an HTTP API as a
-«پنل سفارشی»), and takes the payment methods the
-owner sets up.
+«پنل سفارشی»), and takes the payment methods the owner sets up.
 
 It runs on shared hosting — cPanel, DirectAdmin and the like —, the one supported way: PHP answers a JSON API, the
 panels are static files, a web installer sets it all up from the browser, the host's cron runs its scheduler and
@@ -38,7 +37,6 @@ Then, as the shop runs:
 | Change the installation's settings | [Configuration](Configuration.md) and the [config.php reference](Config-Reference.md) |
 | Install a new version | [Upgrading](Upgrading.md) |
 | Back the shop up | [Backups](Backups.md) |
-| Bring over another bot's customers, services and plans | [Importing from another bot](Importing.md) |
 
 None of it needs a console: the web installer, the panels and the host's control panel do everything.
 [Console commands](Console-Commands.md) are a developer's tools, and a shop's only where its host has a terminal.
@@ -57,7 +55,7 @@ shop's admins' in the [admin API reference](Store-Admin-API-Reference.md).
 
 | To | Read |
 |---|---|
-| Learn the system | [Architecture](Architecture.md), then [Database](Database.md), [API contract](API-Contract.md) and the internals of the area you touch: [commerce](Internals-Commerce.md), [services](Internals-Services.md), [the Telegram bot](Internals-Telegram-Bot.md), [the website API](Internals-Website-API.md), [the panels](Internals-Panels.md) |
+| Learn the system | [Architecture](Architecture.md), then [Database](Database.md), [API contract](API-Contract.md) and the internals of the area you touch: [commerce](Internals-Commerce.md), [exchange rates](Internals-Rates.md), [services](Internals-Services.md), [the Telegram bot](Internals-Telegram-Bot.md), [the website API](Internals-Website-API.md), [the panels](Internals-Panels.md), [the mini app](Internals-Mini-App.md) |
 | Set up, run and check the code | [Development](Development.md) |
 | Write and run the tests | [Testing](Testing.md) |
 | Write code like the code around it | [Conventions](Conventions.md) |
@@ -81,7 +79,7 @@ shop's admins' in the [admin API reference](Store-Admin-API-Reference.md).
 
 - [Security](Security.md) — reporting a vulnerability privately, and how a shop is kept safe.
 - [Releases](Releases.md) — what each version brought, and what to do when you upgrade to it.
-- [Roadmap](Roadmap.md) — what is done and what is planned.
+- [Roadmap](Roadmap.md) — what is planned.
 - A bug or an idea: the repository's [issues](https://github.com/amir-aghajani/amo-bot/issues), each with its form. A
   security weakness never goes there: report it privately ([Security](Security.md#reporting-a-vulnerability)).
 

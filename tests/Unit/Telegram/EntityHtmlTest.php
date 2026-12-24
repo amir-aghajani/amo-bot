@@ -53,6 +53,11 @@ final class EntityHtmlTest extends TestCase
             'تا <tg-time unix="1647531900" format="wDT">۲۶ اسفند</tg-time> و <tg-time unix="1647531900">فردا</tg-time>',
         ];
         yield 'one that would cross another is left out' => ['abcdef', [['type' => 'bold', 'offset' => 0, 'length' => 4], ['type' => 'italic', 'offset' => 2, 'length' => 4]], '<b>abcd</b>ef'];
+        yield 'two on the very same words: one inside the other' => ['سلام دنیا', [['type' => 'bold', 'offset' => 5, 'length' => 4], ['type' => 'underline', 'offset' => 5, 'length' => 4]], 'سلام <b><u>دنیا</u></b>'];
+        yield 'two side by side' => ['abcd', [['type' => 'bold', 'offset' => 0, 'length' => 2], ['type' => 'italic', 'offset' => 2, 'length' => 2]], '<b>ab</b><i>cd</i>'];
+        yield 'one to the very end, an emoji its last' => ['سلام 😀', [['type' => 'bold', 'offset' => 5, 'length' => 2]], 'سلام <b>😀</b>'];
+        yield 'one of no length, one before the start' => ['ab', [['type' => 'bold', 'offset' => 1, 'length' => 0], ['type' => 'italic', 'offset' => -1, 'length' => 2]], 'ab'];
+        yield 'a premium emoji without an id Telegram reads: the plain one' => ['🔥', [['type' => 'custom_emoji', 'offset' => 0, 'length' => 2, 'custom_emoji_id' => '0']], '🔥'];
         yield 'one past the end is left out' => ['ab', [['type' => 'bold', 'offset' => 1, 'length' => 5]], 'ab'];
     }
 

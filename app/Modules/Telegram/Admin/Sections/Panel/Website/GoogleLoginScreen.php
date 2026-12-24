@@ -37,7 +37,7 @@ final class GoogleLoginScreen extends WebsiteCard
                 ? "۳. اول آدرس وب‌سایت را در بخش «🔌 اتصال» ذخیره کنید، بعد آن را در \u{2068}Authorized JavaScript origins\u{2069} اضافه کنید"
                 : '۳. آدرس وب‌سایت، ' . Fmt::ltr(DraftForm::origin($url)) . "، را در \u{2068}Authorized JavaScript origins\u{2069} اضافه کنید")
                 . "؛ \u{2068}Origin\u{2069}های دیگر وب‌سایت را هم، اگر ورود با گوگل روی آن‌ها هم لازم است.",
-            "۴. \u{2068}Create\u{2069} را بزنید و \u{2068}Client ID\u{2069} را که \u{2068}Google Cloud\u{2069} نشان می‌دهد این‌جا وارد کنید.",
+            "۴. \u{2068}Create\u{2069} را بزنید و \u{2068}Client ID\u{2069} را که \u{2068}Google Cloud\u{2069} نشان می‌دهد اینجا وارد کنید.",
         ]);
     }
 

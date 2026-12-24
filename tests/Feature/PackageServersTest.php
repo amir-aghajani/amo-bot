@@ -25,6 +25,7 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Models\ServerInbound;
+use App\Modules\Providers\Services\ProviderErrorPresenter;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
@@ -37,16 +38,17 @@ use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceReminders;
 use App\Modules\Subscriptions\Tasks\AutoRenewTask;
+use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
-use Tests\Support\FakeConnectix;
+use Tests\Support\FakePackagePanel;
 
 /**
- * The shop on a panel that sells fixed packages — tests/Fixtures/custom-panel-connectix.json's recipe on the fake
- * Connectix panel (tests/Support/FakeConnectix.php), delivering the link with the username and password: its packages
+ * The shop on a panel that sells fixed packages — tests/Fixtures/custom-panel-package.json's recipe on the fake
+ * package panel (tests/Support/FakePackagePanel.php), delivering the link with the username and password: its packages
  * synced as the server's inbounds, a plan paired with exactly one whose terms it equals, a sale made on it, a renewal
  * that buys it again, days the panel adds, and a purchase whose answer was lost never made twice. Terms servers keep
  * their own suites; what is new for them (the delivery field, the server's credit kept across a save) is here too.
@@ -55,7 +57,7 @@ final class PackageServersTest extends DatabaseTestCase
 {
     private const GIB = 1024 ** 3;
 
-    private FakeConnectix $connectix;
+    private FakePackagePanel $panel;
     private Server $server;
     private User $customer;
     /** The plan paired with the 15 GB package, and the one with the 45 GB package, on the same server. */
@@ -67,49 +69,49 @@ final class PackageServersTest extends DatabaseTestCase
         parent::setUp();
         Carbon::setTestNow('2026-12-08 12:00:00');
 
-        $this->connectix = $this->outgoingFake(FakeConnectix::class);
-        $recipe = Recipe::parse(json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/custom-panel-connectix.json'), true));
-        $base = 'https://panel.example' . FakeConnectix::BASE;
-        $this->server = $this->panelServer('CX', [
-            'driver' => 'custom', 'base_url' => $base, 'api_token' => FakeConnectix::TOKEN, 'serves_subscriptions' => true, 'is_active' => true,
+        $this->panel = $this->outgoingFake(FakePackagePanel::class);
+        $recipe = Recipe::parse(json_decode((string) file_get_contents(dirname(__DIR__) . '/Fixtures/custom-panel-package.json'), true));
+        $base = 'https://panel.example' . FakePackagePanel::BASE;
+        $this->server = $this->panelServer('Reseller', [
+            'driver' => 'custom', 'base_url' => $base, 'api_token' => FakePackagePanel::TOKEN, 'serves_subscriptions' => true, 'is_active' => true,
             'meta' => ['recipe' => $recipe->toArray(), 'delivery' => Delivery::SubscriptionCredentials->value, CustomPass::META => CustomPass::fingerprint($recipe, $base, Delivery::SubscriptionCredentials)],
         ]);
         $this->service(ServerService::class)->syncInbounds($this->server);
-        $this->select(FakeConnectix::PLAN_15);
-        $this->select(FakeConnectix::PLAN_45);
+        $this->select(FakePackagePanel::PLAN_15);
+        $this->select(FakePackagePanel::PLAN_45);
 
         $this->customer = $this->customer(['username' => 'ali', 'telegram_id' => 42]);
-        $this->plan = $this->plan(['name' => 'CX 15', 'price' => '60000.00', 'traffic_gb' => 15, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
-        $this->planEntry($this->plan, $this->server, [$this->package(FakeConnectix::PLAN_15)->id]);
-        $this->bigger = $this->plan(['name' => 'CX 45', 'price' => '120000.00', 'traffic_gb' => 45, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
-        $this->planEntry($this->bigger, $this->server, [$this->package(FakeConnectix::PLAN_45)->id]);
+        $this->plan = $this->plan(['name' => 'Package 15', 'price' => '60000.00', 'traffic_gb' => 15, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
+        $this->planEntry($this->plan, $this->server, [$this->package(FakePackagePanel::PLAN_15)->id]);
+        $this->bigger = $this->plan(['name' => 'Package 45', 'price' => '120000.00', 'traffic_gb' => 45, 'duration_hours' => 33 * 24, 'ip_limit' => 1]);
+        $this->planEntry($this->bigger, $this->server, [$this->package(FakePackagePanel::PLAN_45)->id]);
     }
 
     public function testThePanelsPackagesAreItsInboundsWithTheirTermsAndManyAreOnSaleAtOnce(): void
     {
-        $fifteen = $this->package(FakeConnectix::PLAN_15);
+        $fifteen = $this->package(FakePackagePanel::PLAN_15);
         self::assertSame(['(1x) 15GB-1M + 3D', 15 * self::GIB, 33, 1, '60000'], [$fifteen->remark, $fifteen->package_bytes, $fifteen->package_days, $fifteen->package_ip_limit, $fifteen->package_price]);
-        $unlimited = $this->package(FakeConnectix::PLAN_UNLIMITED);
+        $unlimited = $this->package(FakePackagePanel::PLAN_UNLIMITED);
         self::assertSame([0, 390, 4, false], [$unlimited->package_bytes, $unlimited->package_days, $unlimited->package_ip_limit, $unlimited->is_selectable], 'unlimited traffic is 0; not on sale until the owner ticks it');
-        self::assertTrue($this->package(FakeConnectix::PLAN_45)->is_selectable, 'a second package on sale beside the first: no one-inbound rule');
+        self::assertTrue($this->package(FakePackagePanel::PLAN_45)->is_selectable, 'a second package on sale beside the first: no one-inbound rule');
 
         $shown = array_column($this->service(ServerService::class)->presentInbounds($this->server), 'package', 'remote_key');
-        self::assertSame(['title' => '(1x) 15GB-1M + 3D', 'total_bytes' => 15 * self::GIB, 'days' => 33, 'ip_limit' => 1, 'price' => '60000'], $shown[FakeConnectix::PLAN_15]);
+        self::assertSame(['title' => '(1x) 15GB-1M + 3D', 'total_bytes' => 15 * self::GIB, 'days' => 33, 'ip_limit' => 1, 'price' => '60000'], $shown[FakePackagePanel::PLAN_15]);
 
         // A package the panel stops selling is switched off, its terms kept; one whose terms change is read anew.
-        unset($this->connectix->plans[FakeConnectix::PLAN_UNLIMITED]);
-        $this->connectix->plans[FakeConnectix::PLAN_45]['traffic_amount'] = 50;
+        unset($this->panel->plans[FakePackagePanel::PLAN_UNLIMITED]);
+        $this->panel->plans[FakePackagePanel::PLAN_45]['traffic_amount'] = 50;
         $this->service(ServerService::class)->syncInbounds($this->server);
-        self::assertSame([false, 390], [$this->package(FakeConnectix::PLAN_UNLIMITED)->enabled, $this->package(FakeConnectix::PLAN_UNLIMITED)->package_days]);
-        self::assertSame(50 * self::GIB, $this->package(FakeConnectix::PLAN_45)->package_bytes);
+        self::assertSame([false, 390], [$this->package(FakePackagePanel::PLAN_UNLIMITED)->enabled, $this->package(FakePackagePanel::PLAN_UNLIMITED)->package_days]);
+        self::assertSame(50 * self::GIB, $this->package(FakePackagePanel::PLAN_45)->package_bytes);
     }
 
     public function testAPlanPairsWithExactlyOnePackageOnSaleWhoseTrafficTermAndDevicesItEquals(): void
     {
         $plans = $this->service(PlanService::class);
-        $fifteen = $this->package(FakeConnectix::PLAN_15);
+        $fifteen = $this->package(FakePackagePanel::PLAN_15);
         $input = fn(array $entry, array $with = []): array => $with + [
-            'name' => 'CX 15', 'price' => '60000', 'duration_hours' => 33 * 24, 'traffic_gb' => 15, 'ip_limit' => 1,
+            'name' => 'Package 15', 'price' => '60000', 'duration_hours' => 33 * 24, 'traffic_gb' => 15, 'ip_limit' => 1,
             'servers' => [['server_id' => $this->server->id] + $entry],
         ];
 
@@ -119,14 +121,14 @@ final class PackageServersTest extends DatabaseTestCase
         self::assertSame([true, false, null], [$entry['sells_packages'], $entry['sold_whole'], $entry['unsellable_reason']]);
         self::assertSame(15 * self::GIB, $entry['inbounds'][0]['package']['total_bytes']);
 
-        $mismatch = sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'CX');
+        $mismatch = sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'Reseller');
         $refusals = [
             'more traffic' => [$input(['inbound_ids' => [$fifteen->id]], ['traffic_gb' => 16]), $mismatch],
             'a term in hours that is no whole number of days' => [$input(['inbound_ids' => [$fifteen->id]], ['duration_hours' => 33 * 24 - 1]), $mismatch],
             'another device limit' => [$input(['inbound_ids' => [$fifteen->id]], ['ip_limit' => 2]), $mismatch],
-            'the whole server' => [$input(['all_inbounds' => true]), '«CX»: ' . ServerSelector::PACKAGE_ONE],
-            'two packages' => [$input(['inbound_ids' => [$fifteen->id, $this->package(FakeConnectix::PLAN_45)->id]]), '«CX»: ' . ServerSelector::PACKAGE_ONE],
-            'one not on sale' => [$input(['inbound_ids' => [$this->package(FakeConnectix::PLAN_UNLIMITED)->id]], ['traffic_gb' => 0, 'duration_hours' => 390 * 24, 'ip_limit' => 4]), sprintf(ServerSelector::PACKAGE_UNSELECTED, '(4x) Unlimited-12M + 30D', 'CX')],
+            'the whole server' => [$input(['all_inbounds' => true]), '«Reseller»: ' . ServerSelector::PACKAGE_ONE],
+            'two packages' => [$input(['inbound_ids' => [$fifteen->id, $this->package(FakePackagePanel::PLAN_45)->id]]), '«Reseller»: ' . ServerSelector::PACKAGE_ONE],
+            'one not on sale' => [$input(['inbound_ids' => [$this->package(FakePackagePanel::PLAN_UNLIMITED)->id]], ['traffic_gb' => 0, 'duration_hours' => 390 * 24, 'ip_limit' => 4]), sprintf(ServerSelector::PACKAGE_UNSELECTED, '(4x) Unlimited-12M + 30D', 'Reseller')],
         ];
         foreach ($refusals as $case => [$sent, $refused]) {
             try {
@@ -142,39 +144,39 @@ final class PackageServersTest extends DatabaseTestCase
     {
         $selector = $this->service(ServerSelector::class);
         self::assertCount(1, $selector->choices($this->plan));
-        self::assertSame([FakeConnectix::PLAN_15], $selector->choices($this->plan)[0]['inbounds']->pluck('remote_key')->all(), 'the sale gets the one package');
+        self::assertSame([FakePackagePanel::PLAN_15], $selector->choices($this->plan)[0]['inbounds']->pluck('remote_key')->all(), 'the sale gets the one package');
         $subscription = $this->bought();
 
-        $this->connectix->plans[FakeConnectix::PLAN_15]['traffic_amount'] = 20;
-        unset($this->connectix->plans[FakeConnectix::PLAN_45]);
+        $this->panel->plans[FakePackagePanel::PLAN_15]['traffic_amount'] = 20;
+        unset($this->panel->plans[FakePackagePanel::PLAN_45]);
         $this->service(ServerService::class)->syncInbounds($this->server);
 
         self::assertSame([], $selector->choices($this->plan));
-        self::assertSame(sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'CX'), $selector->problem($this->server, $this->entryOf($this->plan), $this->plan));
-        self::assertSame(sprintf(ServerSelector::PACKAGE_GONE, '(1x) 45GB-1M + 3D', 'CX'), $selector->problem($this->server, $this->entryOf($this->bigger), $this->bigger));
+        self::assertSame(sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'Reseller'), $selector->problem($this->server, $this->entryOf($this->plan), $this->plan));
+        self::assertSame(sprintf(ServerSelector::PACKAGE_GONE, '(1x) 45GB-1M + 3D', 'Reseller'), $selector->problem($this->server, $this->entryOf($this->bigger), $this->bigger));
         self::assertNull($selector->wholeServer($this->server), 'never sold whole: no free test, no service built there');
         self::assertSame(ServerSelector::PACKAGES_ONLY, $this->builtOnRefusal());
         try {
             $selector->moveTarget($this->plan, $this->server);
             self::fail('moved to');
         } catch (NoServerAvailableException $e) {
-            self::assertSame('«CX»: ' . ServerSelector::NO_MOVE_TO_PACKAGES, $e->getMessage());
+            self::assertSame('«Reseller»: ' . ServerSelector::NO_MOVE_TO_PACKAGES, $e->getMessage());
         }
-        self::assertSame(sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'CX'), $selector->renewalProblem($this->plan, $this->server));
+        self::assertSame(sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'Reseller'), $selector->renewalProblem($this->plan, $this->server));
 
         $order = $this->renewal($subscription, $this->plan);
-        self::assertSame([OrderStatus::Failed, sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'CX')], [$order->status, $order->notes]);
-        self::assertSame(0, $this->connectix->purchases('add-plan'), 'nothing bought');
+        self::assertSame([OrderStatus::Failed, sprintf(ServerSelector::PACKAGE_MISMATCH, '(1x) 15GB-1M + 3D', 'Reseller')], [$order->status, $order->notes]);
+        self::assertSame(0, $this->panel->purchases('add-plan'), 'nothing bought');
     }
 
     public function testASaleMakesTheClientOnThePlansPackageAndKeepsWhatThePanelAnswers(): void
     {
         $subscription = $this->bought();
 
-        self::assertSame(1, $this->connectix->purchases('store'));
-        self::assertSame(FakeConnectix::PLAN_15, $this->connectix->purchases[0]['plan']);
-        $id = $this->connectix->idOf('ali_1') ?? self::fail('no user on the panel');
-        $user = $this->connectix->clients[$id];
+        self::assertSame(1, $this->panel->purchases('store'));
+        self::assertSame(FakePackagePanel::PLAN_15, $this->panel->purchases[0]['plan']);
+        $id = $this->panel->idOf('ali_1') ?? self::fail('no user on the panel');
+        $user = $this->panel->clients[$id];
         self::assertSame('ali_1', $subscription->remote_name);
         self::assertSame(15 * self::GIB, $subscription->traffic_limit_bytes);
         self::assertSame(Carbon::now()->addDays(33)->getTimestamp(), $subscription->expires_at?->getTimestamp(), 'the term the panel started');
@@ -185,22 +187,26 @@ final class PackageServersTest extends DatabaseTestCase
     public function testAPurchaseWhoseCreateAnswerWasLostIsLookedUpByNameNeverMadeAgain(): void
     {
         // The panel's package grew since the last sync: the client found is the one made whatever its numbers.
-        $this->connectix->plans[FakeConnectix::PLAN_15]['traffic_amount'] = 20;
-        $this->connectix->loses = 'POST /clients/store';
+        $this->panel->plans[FakePackagePanel::PLAN_15]['traffic_amount'] = 20;
+        $this->panel->loses = 'POST /clients/store';
         $subscription = $this->bought();
 
-        self::assertSame(1, $this->connectix->purchases('store'));
-        $calls = array_values(array_filter($this->connectix->calls, static fn(string $call): bool => in_array($call, ['POST /clients/store', 'GET /clients'], true)));
+        self::assertSame(1, $this->panel->purchases('store'));
+        $calls = array_values(array_filter($this->panel->calls, static fn(string $call): bool => in_array($call, ['POST /clients/store', 'GET /clients'], true)));
         self::assertSame(['POST /clients/store', 'GET /clients'], array_slice($calls, 0, 2), 'looked up, not sent again');
         self::assertSame(20 * self::GIB, $subscription->traffic_limit_bytes, 'kept as the panel made it, never compared with the spec');
 
         // One the panel cannot be asked about may have been bought: support looks first.
-        $this->connectix->loses = 'POST /clients/store';
-        $this->connectix->fails = 'GET /clients';
+        $this->panel->loses = 'POST /clients/store';
+        $this->panel->fails = 'GET /clients';
         $order = $this->purchase();
         self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT], [$order->status, $order->notes]);
         self::assertStringStartsWith(ProvisioningService::PACKAGE_MAYBE_BOUGHT, (string) $order->diagnosis);
-        self::assertSame(2, $this->connectix->purchases('store'));
+        self::assertSame(2, $this->panel->purchases('store'));
+
+        // It was: the retry finds it there and buys nothing.
+        $this->service(OrderService::class)->deliver($order);
+        self::assertSame([OrderStatus::Fulfilled, 'ali_2', 2], [$order->refresh()->status, $order->subscription?->remote_name, $this->panel->purchases('store')], (string) $order->notes);
     }
 
     public function testARenewalBuysThePlansPackageAgainAndTheRowTakesWhatThePanelAnswers(): void
@@ -210,20 +216,20 @@ final class PackageServersTest extends DatabaseTestCase
 
         $order = $this->renew($subscription);
 
-        self::assertSame(1, $this->connectix->purchases('add-plan'));
-        self::assertSame(FakeConnectix::PLAN_15, $this->connectix->purchases[1]['plan']);
-        self::assertNotContains('POST /clients/update', $this->connectix->calls, 'no terms sent');
+        self::assertSame(1, $this->panel->purchases('add-plan'));
+        self::assertSame(FakePackagePanel::PLAN_15, $this->panel->purchases[1]['plan']);
+        self::assertNotContains('POST /clients/update', $this->panel->calls, 'no terms sent');
         self::assertSame([15 * self::GIB, $end], [$subscription->traffic_limit_bytes, $subscription->expires_at?->getTimestamp()], 'queued by the panel: the package in use as it was');
         self::assertSame([null, null, null], [$subscription->period_ends_at, $subscription->next_period_bytes, $subscription->next_period_ip_limit], 'the shop queues nothing of its own');
         self::assertSame([15 * self::GIB, 33 * 24, false], [$order->delivered_bytes, $order->delivered_hours, (bool) $order->gave_plan]);
 
         // Another plan's package on the same server, bought again likewise; the service takes that plan.
         $this->renew($subscription, $this->bigger);
-        self::assertSame(FakeConnectix::PLAN_45, $this->connectix->purchases[2]['plan']);
+        self::assertSame(FakePackagePanel::PLAN_45, $this->panel->purchases[2]['plan']);
         self::assertSame($this->bigger->id, $subscription->plan_id);
 
         // The panel starts the queued package once the one in use ends: the sync reads it.
-        $this->connectix->endPlan((string) $this->connectix->idOf('ali_1'));
+        $this->panel->endPlan((string) $this->panel->idOf('ali_1'));
         $this->service(ProvisioningService::class)->syncServer($this->server->refresh());
         self::assertSame(Carbon::now()->addDays(33)->getTimestamp(), $subscription->refresh()->expires_at?->getTimestamp());
     }
@@ -231,14 +237,14 @@ final class PackageServersTest extends DatabaseTestCase
     public function testARenewalOfAnEndedServiceStartsTheBoughtPackageAtOnce(): void
     {
         $subscription = $this->bought();
-        $this->connectix->endPlan((string) $this->connectix->idOf('ali_1'));
+        $this->panel->endPlan((string) $this->panel->idOf('ali_1'));
         Carbon::setTestNow(Carbon::now()->addMinute());
         $this->service(ProvisioningService::class)->syncServer($this->server->refresh());
         self::assertSame(SubscriptionStatus::Expired, $subscription->refresh()->status);
 
         $order = $this->renew($subscription);
 
-        self::assertSame(1, $this->connectix->purchases('add-plan'));
+        self::assertSame(1, $this->panel->purchases('add-plan'));
         self::assertSame(SubscriptionStatus::Active, $subscription->status);
         self::assertSame(15 * self::GIB, $subscription->traffic_limit_bytes);
         self::assertSame(Carbon::now()->addDays(33)->getTimestamp(), $subscription->expires_at?->getTimestamp(), 'the panel started it now');
@@ -250,12 +256,12 @@ final class PackageServersTest extends DatabaseTestCase
     public function testAPackageTheOwnerNoLongerOffersStillRenewsTheServicesOnIt(): void
     {
         $subscription = $this->bought();
-        $this->service(ServerService::class)->setSelectable($this->package(FakeConnectix::PLAN_15), false);
+        $this->service(ServerService::class)->setSelectable($this->package(FakePackagePanel::PLAN_15), false);
 
         self::assertSame([], $this->service(ServerSelector::class)->choices($this->plan), 'no new sale');
         self::assertNull($this->service(ServerSelector::class)->renewalProblem($this->plan, $this->server));
         $this->renew($subscription);
-        self::assertSame(1, $this->connectix->purchases('add-plan'));
+        self::assertSame(1, $this->panel->purchases('add-plan'));
     }
 
     public function testACustomerRenewalIsOfferedOnlyWhileThePlansPackageRenewsItAndPreviewsWhatThePackageGives(): void
@@ -273,17 +279,21 @@ final class PackageServersTest extends DatabaseTestCase
         self::assertSame([15 * self::GIB, null, null], [$preview->after->traffic_limit_bytes, $preview->after->period_ends_at, $preview->after->next_period_bytes], 'none of the shop\'s own queued period');
 
         // Ended, the package starts at once.
-        $this->connectix->endPlan((string) $this->connectix->idOf('ali_1'));
+        $this->panel->endPlan((string) $this->panel->idOf('ali_1'));
         Carbon::setTestNow(Carbon::now()->addMinute());
         $this->service(ProvisioningService::class)->syncServer($this->server->refresh());
         $after = ($renewals->preview($subscription->refresh()) ?? self::fail('no checkout'))->after;
         self::assertSame([15 * self::GIB, 0, Carbon::now()->addDays(33)->getTimestamp()], [$after->traffic_limit_bytes, $after->usedBytes(), $after->expires_at?->getTimestamp()]);
 
-        // The pairing gone stale: no checkout, nothing to pay for.
-        $this->connectix->plans[FakeConnectix::PLAN_15]['traffic_amount'] = 20;
+        // The pairing gone stale: no checkout on it, nothing to pay for — another package plan of the server renews it
+        // (plans may change on renewal), and none once that is gone too.
+        $this->panel->plans[FakePackagePanel::PLAN_15]['traffic_amount'] = 20;
         $this->service(ServerService::class)->syncInbounds($this->server);
-        self::assertSame([null, null, RenewalRefusal::NotRenewable], [$renewals->planFor($subscription), $renewals->preview($subscription), $renewals->refusal($subscription)]);
-        self::assertSame(['plans' => [], 'builds' => false], $renewals->picks($subscription));
+        self::assertSame([null, null, RenewalRefusal::PickAPlan], [$renewals->planFor($subscription), $renewals->preview($subscription), $renewals->refusal($subscription)]);
+        self::assertSame([[$this->bigger->id], false], [array_map(static fn(Plan $plan): int => $plan->id, $renewals->picks($subscription)['plans']), $renewals->picks($subscription)['builds']]);
+        $this->panel->plans[FakePackagePanel::PLAN_45]['traffic_amount'] = 50;
+        $this->service(ServerService::class)->syncInbounds($this->server);
+        self::assertSame([RenewalRefusal::NotRenewable, ['plans' => [], 'builds' => false]], [$renewals->refusal($subscription), $renewals->picks($subscription)]);
     }
 
     public function testAServiceWithoutAPlanPicksOnlyAPlanWhosePackageRenewsItAndBuildsNothing(): void
@@ -293,11 +303,11 @@ final class PackageServersTest extends DatabaseTestCase
         $renewals = $this->service(CustomerRenewal::class);
         $claimed = $this->claimedSubscription($this->customer, $this->server, 'ali_7');
 
-        self::assertSame(['CX 15', 'CX 45'], $renewals->choices($claimed)->pluck('name')->all());
-        $this->connectix->plans[FakeConnectix::PLAN_45]['traffic_amount'] = 50;
+        self::assertSame(['Package 15', 'Package 45'], $renewals->choices($claimed)->pluck('name')->all());
+        $this->panel->plans[FakePackagePanel::PLAN_45]['traffic_amount'] = 50;
         $this->service(ServerService::class)->syncInbounds($this->server);
 
-        self::assertSame(['CX 15'], $renewals->choices($claimed)->pluck('name')->all(), 'the stale pairing left out');
+        self::assertSame(['Package 15'], $renewals->choices($claimed)->pluck('name')->all(), 'the stale pairing left out');
         self::assertFalse($renewals->buildable($claimed), 'nothing built on a package server, the builder on or not');
         self::assertSame([$claimed->id => true], $renewals->pickable([$claimed]));
         self::assertSame(RenewalRefusal::PickAPlan, $renewals->refusal($claimed));
@@ -311,17 +321,17 @@ final class PackageServersTest extends DatabaseTestCase
         $this->service(WalletService::class)->credit($this->customer, '300000', 'test');
         Carbon::setTestNow(Carbon::now()->addDays(33)->subHours(12));
 
-        $this->connectix->plans[FakeConnectix::PLAN_15]['traffic_amount'] = 20;
+        $this->panel->plans[FakePackagePanel::PLAN_15]['traffic_amount'] = 20;
         $this->service(ServerService::class)->syncInbounds($this->server);
         self::assertFalse($autoRenewal->offeredFor($subscription->refresh()));
         $autoRenewal->renew($subscription);
-        self::assertSame([0, 1], [$this->connectix->purchases('add-plan'), Order::query()->count()], 'nothing ordered, nothing bought');
+        self::assertSame([0, 1], [$this->panel->purchases('add-plan'), Order::query()->count()], 'nothing ordered, nothing bought');
 
-        $this->connectix->plans[FakeConnectix::PLAN_15]['traffic_amount'] = 15;
+        $this->panel->plans[FakePackagePanel::PLAN_15]['traffic_amount'] = 15;
         $this->service(ServerService::class)->syncInbounds($this->server);
         self::assertTrue($autoRenewal->offeredFor($subscription));
         $autoRenewal->renew($subscription->refresh());
-        self::assertSame(1, $this->connectix->purchases('add-plan'));
+        self::assertSame(1, $this->panel->purchases('add-plan'));
     }
 
     /**
@@ -340,14 +350,14 @@ final class PackageServersTest extends DatabaseTestCase
         Carbon::setTestNow(Carbon::now()->addDays(33)->subHours(12));
 
         $autoRenewal->renew($subscription->refresh());
-        self::assertSame(1, $this->connectix->purchases('add-plan'));
+        self::assertSame(1, $this->panel->purchases('add-plan'));
         self::assertSame($ends, $subscription->refresh()->expires_at?->toIso8601String(), 'queued: the end the panel reads is where it was');
 
         foreach ([1, 2, 3] as $run) {
             Carbon::setTestNow(Carbon::now()->addMinutes(AutoRenewTask::INTERVAL_MINUTES));
             $autoRenewal->renew($subscription->refresh());
         }
-        self::assertSame(1, $this->connectix->purchases('add-plan'), 'bought once, whatever the end still says');
+        self::assertSame(1, $this->panel->purchases('add-plan'), 'bought once, whatever the end still says');
         self::assertSame(1, Order::query()->where('subscription_id', $subscription->id)->where('type', OrderType::Renewal->value)->count());
         self::assertSame(bcsub($before, (string) $this->plan->price, 2), $this->customer->refresh()->balance(), 'the wallet charged once');
     }
@@ -360,7 +370,7 @@ final class PackageServersTest extends DatabaseTestCase
         $this->service(WalletService::class)->credit($this->customer, '300000', 'test');
         Carbon::setTestNow(Carbon::now()->addDays(33)->subHours(12));
 
-        $this->connectix->loses = 'POST /clients/add-plan';
+        $this->panel->loses = 'POST /clients/add-plan';
         $autoRenewal->renew($subscription->refresh());
         $order = Order::query()->where('subscription_id', $subscription->id)->where('type', OrderType::Renewal->value)->sole();
         self::assertSame(OrderStatus::Failed, $order->status);
@@ -370,7 +380,7 @@ final class PackageServersTest extends DatabaseTestCase
             Carbon::setTestNow(Carbon::now()->addMinutes(AutoRenewTask::INTERVAL_MINUTES));
             $autoRenewal->renew($subscription->refresh());
         }
-        self::assertSame(1, $this->connectix->purchases('add-plan'), 'the lost one only: it waits for support');
+        self::assertSame(1, $this->panel->purchases('add-plan'), 'the lost one only: it waits for support');
         self::assertSame(1, Order::query()->where('subscription_id', $subscription->id)->where('type', OrderType::Renewal->value)->count());
     }
 
@@ -398,24 +408,24 @@ final class PackageServersTest extends DatabaseTestCase
             $manual->make($this->customer, $this->panelActor(), $input + ['traffic_gb' => '10', 'days' => '21', 'devices' => '1'], 'key-1');
             self::fail('made');
         } catch (ValidationException $e) {
-            self::assertSame(['«CX»: ' . ServerSelector::PACKAGES_ONLY], $e->errors()['server_id'] ?? null);
+            self::assertSame(['«Reseller»: ' . ServerSelector::PACKAGES_ONLY], $e->errors()['server_id'] ?? null);
         }
 
         $order = $manual->make($this->customer, $this->panelActor(), $input + ['plan_id' => $this->plan->id], 'key-2');
         self::assertSame([OrderStatus::Fulfilled, null], [$order->refresh()->status, $order->traffic_bytes], 'the plan\'s, carrying no numbers of its own');
-        self::assertSame(FakeConnectix::PLAN_15, $this->connectix->purchases[0]['plan']);
+        self::assertSame(FakePackagePanel::PLAN_15, $this->panel->purchases[0]['plan']);
     }
 
     public function testEveryReadKeepsTheUsernameAndPasswordAsLastRead(): void
     {
         $subscription = $this->bought();
-        $id = (string) $this->connectix->idOf('ali_1');
+        $id = (string) $this->panel->idOf('ali_1');
 
-        $this->connectix->clients[$id]['password'] = 'newpas12';
+        $this->panel->clients[$id]['password'] = 'newpas12';
         $this->service(ProvisioningService::class)->inspect($subscription);
         self::assertSame('newpas12', $this->passwordOf($subscription));
 
-        $this->connectix->clients[$id]['password'] = 'syncpas3';
+        $this->panel->clients[$id]['password'] = 'syncpas3';
         $this->service(ProvisioningService::class)->syncServer($this->server->refresh());
         self::assertSame('syncpas3', $this->passwordOf($subscription), 'the sync too');
     }
@@ -427,8 +437,8 @@ final class PackageServersTest extends DatabaseTestCase
 
         $order = $this->renewal($subscription, $elsewhere);
 
-        self::assertSame([OrderStatus::Failed, sprintf(ServerSelector::NO_PACKAGE, 'Other', 'CX')], [$order->status, $order->notes]);
-        self::assertSame(0, $this->connectix->purchases('add-plan'));
+        self::assertSame([OrderStatus::Failed, sprintf(ServerSelector::NO_PACKAGE, 'Other', 'Reseller')], [$order->status, $order->notes]);
+        self::assertSame(0, $this->panel->purchases('add-plan'));
     }
 
     public function testARenewalWhoseAnswerWasLostGoesToSupportAndIsNeverBoughtTwice(): void
@@ -436,14 +446,14 @@ final class PackageServersTest extends DatabaseTestCase
         $subscription = $this->bought();
 
         foreach (['loses', 'fails'] as $i => $how) {
-            $this->connectix->{$how} = 'POST /clients/add-plan';
+            $this->panel->{$how} = 'POST /clients/add-plan';
             $order = $this->renewal($subscription, $this->plan);
 
             self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT], [$order->status, $order->notes], $how);
             self::assertStringStartsWith(ProvisioningService::PACKAGE_MAYBE_BOUGHT, (string) $order->diagnosis, $how);
-            self::assertSame($i + 1, $this->connectix->purchases('add-plan'), "{$how}: bought once, never sent again");
+            self::assertSame($i + 1, $this->panel->purchases('add-plan'), "{$how}: bought once, never sent again");
         }
-        self::assertCount(2, array_filter($this->connectix->calls, static fn(string $call): bool => $call === 'POST /clients/add-plan'));
+        self::assertCount(2, array_filter($this->panel->calls, static fn(string $call): bool => $call === 'POST /clients/add-plan'));
     }
 
     public function testDaysAreAddedByThePanelAndTrafficNever(): void
@@ -456,7 +466,7 @@ final class PackageServersTest extends DatabaseTestCase
         self::assertSame($end + 5 * 86400, $subscription->refresh()->expires_at?->getTimestamp());
         self::assertSame(15 * self::GIB, $subscription->traffic_limit_bytes);
 
-        $calls = count($this->connectix->calls);
+        $calls = count($this->panel->calls);
         $refused = null;
         try {
             $provisioning->grant($subscription, 0, 5 * self::GIB);
@@ -464,20 +474,20 @@ final class PackageServersTest extends DatabaseTestCase
             $refused = $e;
         }
         self::assertNotNull($refused, 'no traffic on top of a package');
-        self::assertCount($calls, $this->connectix->calls, 'nothing sent');
+        self::assertCount($calls, $this->panel->calls, 'nothing sent');
 
         // Extra time bought: the panel adds it.
         $this->extrasOnSale();
         $this->paidExtra($subscription, ExtraKind::Time, 7, '7000');
         self::assertSame($end + 12 * 86400, $subscription->expires_at?->getTimestamp());
-        self::assertCount(2, array_filter($this->connectix->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'));
+        self::assertCount(2, array_filter($this->panel->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'));
     }
 
     public function testDaysWhoseAnswerWasLostAreNeverAddedTwice(): void
     {
         $subscription = $this->bought();
 
-        $this->connectix->loses = 'POST /clients/extend-plan';
+        $this->panel->loses = 'POST /clients/extend-plan';
         $failure = null;
         try {
             $this->service(ProvisioningService::class)->grant($subscription, 5, 0);
@@ -487,13 +497,134 @@ final class PackageServersTest extends DatabaseTestCase
         self::assertTrue($failure?->mayHaveBeenDone(), 'a grant counts it, never retrying');
 
         $this->extrasOnSale();
-        $this->connectix->loses = 'POST /clients/extend-plan';
+        $this->panel->loses = 'POST /clients/extend-plan';
         $this->service(WalletService::class)->credit($this->customer, '7000', 'test');
         $order = $this->service(OrderService::class)->openExtra($this->customer, $subscription, ExtraKind::Time, 7, '7000');
         $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
 
         self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT], [$order->refresh()->status, $order->notes]);
-        self::assertCount(2, array_filter($this->connectix->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'), 'each sent once');
+        self::assertCount(2, array_filter($this->panel->calls, static fn(string $call): bool => $call === 'POST /clients/extend-plan'), 'each sent once');
+    }
+
+    /** The process dies between the panel's answer and the shop's record: what it bought cannot be looked for there. */
+    public function testAPurchaseItsProcessDiedOnGoesToSupportBeforeItIsSentAgain(): void
+    {
+        $this->extrasOnSale();
+        $subscription = $this->bought();
+        $orders = $this->service(OrderService::class);
+        foreach ([
+            'POST /clients/extend-plan' => fn(): Order => $orders->openExtra($this->customer, $subscription->refresh(), ExtraKind::Time, 7, '7000'),
+            'POST /clients/add-plan' => fn(): Order => $orders->createRenewal($this->customer, $subscription->refresh(), $this->plan),
+        ] as $call => $open) {
+            $sent = fn(): int => count(array_filter($this->panel->calls, static fn(string $made): bool => $made === $call));
+            $order = $open();
+            $order->forceFill(['status' => OrderStatus::Paid])->save();
+            unset($died); // the listener of the round before keeps its own
+            $died = false;
+            $this->db()->beforeExecuting(static function (string $query) use (&$died, $sent): void {
+                if (!$died && $sent() > 0 && str_starts_with($query, 'update') && str_contains($query, 'last_synced_at')) {
+                    $died = true;
+                    throw new \RuntimeException('the process died');
+                }
+            });
+            try {
+                $orders->deliver($order);
+            } catch (\RuntimeException $e) {
+                self::assertSame('the process died', $e->getMessage());
+            }
+            self::assertSame([true, 1], [$died, $sent()], "{$call}: bought, not recorded");
+
+            self::assertTrue($orders->deliver($order->refresh()));
+            self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT, null], [$order->refresh()->status, $order->notes, $order->sending], $call);
+            self::assertSame(1, $sent(), "{$call}: not sent again unawares");
+
+            // Support looked on the panel and tries again: sent.
+            self::assertTrue($orders->deliver($order));
+            self::assertSame([OrderStatus::Fulfilled, null, 2], [$order->refresh()->status, $order->sending, $sent()], $call . ': ' . $order->notes);
+        }
+    }
+
+    /** A process asleep past every limit, its order taken over meanwhile: it buys nothing, and the other's mark stands. */
+    public function testAPurchaseOfAProcessOvertakenIsTheOthersToMake(): void
+    {
+        $order = $this->service(OrderService::class)->createRenewal($this->customer, $this->bought(), $this->plan);
+        $order->forceFill(['status' => OrderStatus::Paid])->save();
+        $asleep = false;
+        $this->db()->beforeExecuting(static function (string $query) use (&$asleep, $order): void {
+            // As the panel's numbers, just read, are kept: the next thing written is the purchase's mark.
+            if (!$asleep && str_starts_with($query, 'update') && str_contains($query, 'last_synced_at')) {
+                $asleep = true;
+                Order::query()->whereKey($order->id)->toBase()->update(['updated_at' => now()->addHour(), 'sending' => '{"theirs":true}']);
+            }
+        });
+
+        self::assertFalse($this->service(OrderService::class)->deliver($order));
+
+        self::assertSame([true, OrderStatus::Processing, ['theirs' => true], 0], [$asleep, $order->refresh()->status, $order->sending, $this->panel->purchases('add-plan')]);
+    }
+
+    /** As the renewal's and the days' above: a sale's package bought twice is the owner's money. */
+    public function testASaleItsProcessDiedOnBuysNoSecondPackageUnawares(): void
+    {
+        $this->reportGroup();
+        $orders = $this->service(OrderService::class);
+        $order = $this->saleItsProcessDiedOn();
+        self::assertSame([1, 1], [count($this->panel->clients), $this->panel->purchases('store')], 'bought, not recorded');
+        $asked = count($this->panel->calls);
+
+        self::assertTrue($orders->deliver($order->refresh()));
+
+        $left = ProviderErrorPresenter::leftClient('ali_1', retried: true);
+        self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT, ProvisioningService::PACKAGE_MAYBE_BOUGHT . ' ' . $left], [$order->refresh()->status, $order->notes, $order->diagnosis]);
+        self::assertCount($asked, $this->panel->calls, 'someone looks first');
+        self::assertSame(1, ReportMessage::query()->where('text', 'like', '%مانده باشد%ali_1%')->count());
+
+        // Support looked and tries again: the one there is the service, nothing bought.
+        self::assertTrue($orders->deliver($order));
+        self::assertSame([OrderStatus::Fulfilled, null, 'ali_1'], [$order->refresh()->status, $order->sending, $order->subscription?->remote_name], (string) $order->notes);
+        self::assertSame([1, 1], [count($this->panel->clients), $this->panel->purchases('store')]);
+    }
+
+    public function testASaleItsProcessDiedOnThatIsNotOnThePanelIsBoughtOnceSupportTriesAgain(): void
+    {
+        $orders = $this->service(OrderService::class);
+        $order = $this->saleItsProcessDiedOn();
+        $this->panel->clients = [];
+
+        $orders->deliver($order->refresh());
+        self::assertSame([OrderStatus::Failed, 1], [$order->refresh()->status, $this->panel->purchases('store')]);
+
+        // While the panel cannot say, nothing is bought either.
+        $this->panel->loses = 'GET /clients';
+        $orders->deliver($order);
+        self::assertSame([OrderStatus::Failed, ProvisioningService::PACKAGE_MAYBE_BOUGHT, 1], [$order->refresh()->status, $order->notes, $this->panel->purchases('store')]);
+
+        $orders->deliver($order);
+        self::assertSame([OrderStatus::Fulfilled, 'ali_1', 2], [$order->refresh()->status, $order->subscription?->remote_name, $this->panel->purchases('store')], (string) $order->notes);
+    }
+
+    /** A sale of the 15 GB package whose process died once the panel made its client, before the shop recorded it. */
+    private function saleItsProcessDiedOn(): Order
+    {
+        $order = $this->purchaseOrder($this->customer, $this->plan, $this->server, ['status' => OrderStatus::Paid]);
+        $atDeath = null;
+        $this->db()->beforeExecuting(function (string $query) use (&$atDeath, $order): void {
+            if ($atDeath === null && str_starts_with($query, 'insert into ' . self::sqlTable('subscriptions'))) {
+                $atDeath = [$this->panel->clients];
+                $atDeath[] = Order::query()->whereKey($order->id)->toBase()->value('sending');
+                throw new \RuntimeException('the process died');
+            }
+        });
+        try {
+            $this->service(OrderService::class)->deliver($order);
+        } catch (\RuntimeException $e) {
+            self::assertSame('the process died', $e->getMessage());
+        }
+        // A process that died took nothing back, nor wrote that it did: what the failure's own clean-up did is undone.
+        [$this->panel->clients, $sending] = $atDeath ?? self::fail('Nothing was cut short.');
+        Order::query()->whereKey($order->id)->toBase()->update(['status' => OrderStatus::Paid->value, 'notes' => null, 'sending' => $sending]);
+
+        return $order;
     }
 
     public function testANewOwnerReachesThePanelAsDetailsAlone(): void
@@ -504,9 +635,9 @@ final class PackageServersTest extends DatabaseTestCase
 
         $this->service(ProvisioningService::class)->relabel($subscription->refresh());
 
-        $id = (string) $this->connectix->idOf('ali_1');
-        self::assertStringContainsString('77', (string) $this->connectix->clients[$id]['notes'], 'the details sent');
-        self::assertSame(1, $this->connectix->purchases(), 'nothing bought');
+        $id = (string) $this->panel->idOf('ali_1');
+        self::assertStringContainsString('77', (string) $this->panel->clients[$id]['notes'], 'the details sent');
+        self::assertSame(1, $this->panel->purchases(), 'nothing bought');
         self::assertSame(15 * self::GIB, $subscription->traffic_limit_bytes);
     }
 
@@ -576,6 +707,21 @@ final class PackageServersTest extends DatabaseTestCase
         self::assertSame(['available' => '1000', 'blocked' => true, 'read_at' => Carbon::now()->toIso8601String()], $this->service(ServerService::class)->present($server)['panel_balance']);
     }
 
+    /** A custom panel's save may check the panel for a minute: a sync's read meanwhile — a blocked account — stands. */
+    public function testASaveKeepsTheCreditReadSinceItsServerWasLoaded(): void
+    {
+        $this->fakePanel();
+        $server = $this->fakeServer('Y', ['meta' => ['panel_balance' => ['available' => '1000', 'blocked' => false, 'read_at' => Carbon::now()->toIso8601String()]]]);
+        $loaded = Server::query()->findOrFail($server->id);
+        $blocked = ['available' => '0', 'blocked' => true, 'read_at' => Carbon::now()->toIso8601String()];
+        $server->forceFill(['meta' => ['panel_balance' => $blocked]])->save();
+
+        $this->service(ServerService::class)->update($loaded, ['driver' => FakeProvider::driver(), 'name' => 'Y2', 'is_active' => true]);
+
+        self::assertSame($blocked, $server->refresh()->meta['panel_balance'] ?? null);
+        self::assertSame('Y2', $server->name);
+    }
+
     /** The password the service keeps, as its row has it now. */
     private function passwordOf(Subscription $subscription): ?string
     {
@@ -604,7 +750,7 @@ final class PackageServersTest extends DatabaseTestCase
         try {
             $this->service(ServerSelector::class)->builtOn($this->server);
         } catch (\Throwable $e) {
-            return str_replace('«CX»: ', '', $e->getMessage());
+            return str_replace('«Reseller»: ', '', $e->getMessage());
         }
 
         return self::fail('a package server was sold whole');

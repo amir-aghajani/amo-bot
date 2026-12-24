@@ -1,5 +1,6 @@
 import { hashKey, useMutation, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from '@tanstack/react-query'
 import { useSectionShown } from '@/components/sectioned-page'
+import { putSaved } from '@/lib/query-client'
 
 interface UseRowsOptions<R extends Record<K, readonly { id: number }[]>, K extends keyof R & string, Q extends QueryKey, C> {
   /** The list's read (lib/queries); its answer carries the rows under `list`. */
@@ -46,8 +47,10 @@ export function useRows<R extends Record<K, readonly { id: number }[]>, K extend
   const rows: Row[] = read.data ? [...read.data[list]] : []
 
   /** Change the cached rows from what they are now, not from what this render saw. */
-  const write = (change: (rows: Row[]) => Row[]) => queryClient.setQueryData<R>(queryKey, (current) => (current ? ({ ...current, [list]: change([...current[list]]) } as R) : current))
-  const upsert = (row: Row) => write((current) => (current.some((r) => r.id === row.id) ? current.map((r) => (r.id === row.id ? row : r)) : [...current, row]))
+  const changed = (change: (rows: Row[]) => Row[]) => (current: R | undefined) => (current ? ({ ...current, [list]: change([...current[list]]) } as R) : current)
+  const write = (change: (rows: Row[]) => Row[]) => queryClient.setQueryData<R>(queryKey, changed(change))
+  const placed = (row: Row) => (current: Row[]) => (current.some((r) => r.id === row.id) ? current.map((r) => (r.id === row.id ? row : r)) : [...current, row])
+  const upsert = (row: Row) => putSaved<R>(queryClient, queryKey, changed(placed(row)))
   const refetch = () => void queryClient.invalidateQueries({ queryKey })
   // A read in flight would land over the change about to be shown.
   const settle = () => queryClient.cancelQueries({ queryKey })
@@ -61,7 +64,8 @@ export function useRows<R extends Record<K, readonly { id: number }[]>, K extend
       await settle()
       write((current) => current.map((r) => (r.id === row.id ? { ...r, ...changes } : r)))
     },
-    onSuccess: upsert,
+    // Written alone: a change queued behind it is on screen already, and a read made now would undo it there.
+    onSuccess: (row) => write(placed(row)),
     onError: (_error, { row }) => {
       write((current) => current.map((r) => (r.id === row.id ? row : r)))
       refetch()
@@ -80,7 +84,10 @@ export function useRows<R extends Record<K, readonly { id: number }[]>, K extend
         return [...ids.flatMap((id) => byId.get(id) ?? []), ...current.filter((row) => !ids.includes(row.id))]
       })
     },
-    onSuccess: (data) => write(() => [...data[list]]),
+    // Another write of the list waits: its change is on screen already, and this answer would undo it there.
+    onSuccess: (data) => {
+      if (queryClient.isMutating({ predicate: ({ options }) => options.scope?.id === scope.id }) <= 1) write(() => [...data[list]])
+    },
     onError: refetch,
   })
 

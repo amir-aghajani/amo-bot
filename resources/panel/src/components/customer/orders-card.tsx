@@ -27,7 +27,7 @@ export function OrdersCard({ customer }: { customer: UserRow }) {
         list={latest}
         noun="سفارش‌ها"
         skeletonRows={2}
-        empty={<EmptyState compact icon={ShoppingCart} title="هنوز سفارشی ثبت نکرده است" description="خریدها، تمدیدها و شارژهای این مشتری این‌جا می‌آیند." />}
+        empty={<EmptyState compact icon={ShoppingCart} title="هنوز سفارشی ثبت نکرده است" description="خریدها، تمدیدها و شارژهای این مشتری اینجا می‌آیند." />}
       >
         <Table>
           <TableHeader>

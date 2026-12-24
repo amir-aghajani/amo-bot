@@ -16,6 +16,7 @@ use App\Modules\Store\Models\Website;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\Fakes\RecordingMailTransport;
@@ -165,7 +166,7 @@ final class IdentitiesTest extends HttpTestCase
 
         self::assertSame(202, $offered->getStatusCode(), (string) $offered->getBody());
         $merge = $this->decode($offered)['merge'];
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $merge['token']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $merge['token']);
         self::assertSame(MergeOffers::TICKET_SECONDS, $merge['expires_in']);
         self::assertSame(['name' => 'Ali', 'created_at' => '2026-09-01T10:00:00+00:00', 'services' => 1, 'orders' => 1, 'balance' => '50000.00', 'telegram' => true, 'email' => false, 'google' => false, 'phone' => false], $merge['account'], 'the other account, for the customer to judge it is theirs');
         self::assertSame('other', $merge['keeps'], 'the older stays');
@@ -241,6 +242,27 @@ final class IdentitiesTest extends HttpTestCase
         $customer = $this->decode($linked)['customer'];
         self::assertSame([true, FakeGoogleLogin::EMAIL, false, 'Ali'], [$customer['google'], $customer['email'], $customer['has_password'], $customer['first_name']], 'its own names stay');
         self::assertSame(FakeGoogleLogin::SUB, $ali->refresh()->google_sub);
+    }
+
+    public function testAnEmailAddedInTheSameMomentIsNotOverwrittenByTheAddressGoogleVouchesFor(): void
+    {
+        $this->googleLogin();
+        $ali = $this->customer();
+        $this->bearer($this->customerSession($ali));
+
+        // The moment the link has looked for another account with Google's address and found none, this one gets an email
+        // of its own (its code typed in another tab).
+        $added = false;
+        $linked = $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$added, $ali): void {
+            if (!$added && str_starts_with($query->sql, 'select') && str_contains($query->sql, '"email" = ?')) {
+                $added = true;
+                User::query()->whereKey($ali->id)->update(['email' => 'ali@example.com']);
+            }
+        }, fn(): ResponseInterface => $this->linkGoogle());
+
+        self::assertTrue($added);
+        self::assertSame(200, $linked->getStatusCode(), (string) $linked->getBody());
+        self::assertSame(['ali@example.com', FakeGoogleLogin::SUB], [$ali->refresh()->email, $ali->google_sub], 'the Google account added, the email their own');
     }
 
     public function testAnAccountWithAnotherGoogleAccountIsRefused(): void
@@ -330,6 +352,27 @@ final class IdentitiesTest extends HttpTestCase
         self::assertSame($sara->id, $this->decode($this->get($this->storeApi($this->website, '/me')))['customer']['id'], 'this one stays, the account that stays its own');
     }
 
+    /** What the offer carries is given with the merge or the merge is not made: its ticket is spent, and asks for nothing again. */
+    public function testAMergeWhoseOfferedPasswordIsNotWrittenIsNotMade(): void
+    {
+        $mail = $this->mail();
+        $sara = $this->webCustomer();
+        $ali = $this->customer();
+        $this->bearer($this->customerSession($ali));
+        $offer = $this->decode($this->linkEmail($mail, self::WEB_EMAIL))['merge'];
+
+        $failed = $this->whileListening(
+            'eloquent.updating: ' . User::class,
+            static fn(User $user) => $user->isDirty('password_hash') ? throw new \RuntimeException('server has gone away') : null,
+            fn(): ResponseInterface => $this->postJson($this->storeApi($this->website, '/me/merge'), ['token' => $offer['token']]),
+        );
+
+        self::assertSame(500, $failed->getStatusCode());
+        self::assertSame([$sara->id, $ali->id], User::query()->oldest('id')->pluck('id')->all(), 'two accounts still');
+        self::assertSame(0, AccountMerge::query()->count());
+        self::assertTrue(password_verify(self::WEB_PASSWORD, (string) $sara->refresh()->password_hash));
+    }
+
     public function testAnotherCustomersCodeForTheSameAddressLeavesTheirsStanding(): void
     {
         $mail = $this->mail();
@@ -354,7 +397,7 @@ final class IdentitiesTest extends HttpTestCase
 
         $refused = $this->linkGoogle();
 
-        self::assertSame([422, 'هر دو حساب به یک نوع روش ورود متفاوت وصل هستند (ایمیل)؛ اول یکی را جدا کنید.'], $this->message($refused));
+        self::assertSame([422, 'هر کدام از دو حساب ایمیل جداگانه دارد؛ اول آن را از یکی از حساب‌ها جدا کنید.'], $this->message($refused));
         self::assertNull(User::query()->where('telegram_id', self::TELEGRAM_ID)->sole()->google_sub);
     }
 
@@ -420,6 +463,41 @@ final class IdentitiesTest extends HttpTestCase
         self::assertSame([422, AccountRefusedException::TWO_FACTOR_ACCOUNT], $this->message($this->postJson($this->storeApi($this->website, '/me/merge'), ['token' => $offered['token']])), 'turned on since the offer');
         Carbon::setTestNow(now()->addMinutes(2));
         self::assertSame([422, AccountRefusedException::TWO_FACTOR_ACCOUNT], $this->message($this->linkEmail($mail, self::WEB_EMAIL)), 'nor offered: the code is all a password reset asks, which stops at the second step');
+        self::assertSame(2, User::query()->count());
+        self::assertTrue(password_verify(self::WEB_PASSWORD, (string) $sara->refresh()->password_hash), 'its password as it was');
+    }
+
+    /**
+     * What the offer rests on is asked again under the merge's locks: the other account giving up the address, or its owner
+     * switching two-factor sign-in on, between the first look and the merge refuses it.
+     */
+    #[TestWith([false, AccountRefusedException::OFFER_GONE])]
+    #[TestWith([true, AccountRefusedException::TWO_FACTOR_ACCOUNT])]
+    public function testWhatTheOtherAccountBecameAsTheMergeBeganRefusesIt(bool $secondStep, string $refusal): void
+    {
+        $mail = $this->mail();
+        $sara = $this->webCustomer();
+        $meanwhile = ['email' => 'sara.new@example.com'];
+        if ($secondStep) {
+            $this->twoFactorOn($this->website, $sara);
+            $meanwhile = array_intersect_key($sara->refresh()->getAttributes(), ['totp_secret' => 1, 'totp_enabled_at' => 1]);
+            $this->db()->table('users')->where('id', $sara->id)->update(['totp_secret' => null, 'totp_enabled_at' => null]);
+        }
+        $this->bearer($this->customerSession($this->customer()));
+        $offer = $this->decode($this->linkEmail($mail, self::WEB_EMAIL))['merge'];
+        $locking = 'select * from ' . self::sqlTable('users') . ' where ' . self::sqlTable('users') . '."id" in (';
+        $done = false;
+        $this->db()->beforeExecuting(function (string $query) use ($locking, $sara, $meanwhile, &$done): void {
+            if (!$done && str_starts_with($query, $locking) && str_contains($query, 'order by "id"')) {
+                $done = true;
+                $this->db()->table('users')->where('id', $sara->id)->update($meanwhile);
+            }
+        });
+
+        $answer = $this->postJson($this->storeApi($this->website, '/me/merge'), ['token' => $offer['token']]);
+
+        self::assertTrue($done, 'the merge went to lock the two');
+        self::assertSame([422, $refusal], $this->message($answer));
         self::assertSame(2, User::query()->count());
         self::assertTrue(password_verify(self::WEB_PASSWORD, (string) $sara->refresh()->password_hash), 'its password as it was');
     }

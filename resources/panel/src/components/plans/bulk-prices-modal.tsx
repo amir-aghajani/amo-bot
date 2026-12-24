@@ -7,6 +7,7 @@ import { FormActions } from '@/components/form-footer'
 import { Dash } from '@/components/list-view'
 import { Modal } from '@/components/modal'
 import { PageTabs, type PageTab } from '@/components/page-tabs'
+import { priceWords } from '@/components/plans/price-words'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -46,11 +47,15 @@ const ROUNDINGS: { value: Rounding; label: string }[] = [
   { value: 10000, label: formatMoney(10000) },
 ]
 
-/** The prices a change may move, in the request's order — each the words a plan's form calls it by, and a column's. */
+/**
+ * The prices a change may move, in the request's order — each the words a plan's form calls it by, and a column's. A
+ * «پرداخت به ازای مصرف» plan's price per GB among them: offered while the shop has such a plan.
+ */
 const PRICES: { field: PriceField; label: string; column: string }[] = [
   { field: 'price', label: 'قیمت', column: 'قیمت' },
   { field: 'first_purchase_price', label: 'قیمت خرید اول', column: 'خرید اول' },
   { field: 'agent_price', label: 'قیمت نماینده', column: 'نماینده' },
+  { field: 'gb_price', label: 'قیمت هر گیگابایت', column: 'هر گیگابایت' },
 ]
 
 /** A tick-box group framed apart from the fields around it. */
@@ -154,6 +159,8 @@ function BulkPricesForm({ plans, invalidates, onClose, onSaved }: Omit<BulkPrice
   })
 
   const ticked = new Set(values.plan_ids)
+  // The shop has a plan paid by the GB: its price per GB may move too.
+  const usage = plans.some((plan) => plan.billing === 'usage')
   const allTicked = plans.length > 0 && plans.every((plan) => ticked.has(plan.id))
   const tickPlan = (id: number, on: boolean) =>
     set(
@@ -183,7 +190,8 @@ function BulkPricesForm({ plans, invalidates, onClose, onSaved }: Omit<BulkPrice
                 <span className="min-w-0 flex-1">
                   <bdi>{plan.name}</bdi>
                 </span>
-                <span className="text-footnote text-muted-foreground tabular">{formatMoney(plan.price)}</span>
+                {/* A usage plan's price is its creation fee. */}
+                <span className="text-footnote text-muted-foreground tabular">{plan.billing === 'usage' ? `هزینه ساخت: ${priceWords(plan.price)}` : priceWords(plan.price)}</span>
               </label>
             </li>
           ))}
@@ -231,9 +239,18 @@ function BulkPricesForm({ plans, invalidates, onClose, onSaved }: Omit<BulkPrice
         </Field>
       </div>
 
-      <FieldGroup label="قیمت‌هایی که تغییر می‌کنند" error={errors.prices} hint="پلنی که قیمت خرید اول یا قیمت نماینده ندارد، بعد از تغییر هم ندارد." className={FRAMED}>
+      <FieldGroup
+        label="قیمت‌هایی که تغییر می‌کنند"
+        error={errors.prices}
+        hint={
+          usage
+            ? 'پلنی که قیمت خرید اول یا قیمت نماینده ندارد، بعد از تغییر هم ندارد. قیمت پلن «پرداخت به ازای مصرف» هزینه ساخت آن است و قیمت هر گیگابایت فقط همین پلن‌ها را دارند؛ قیمت هر گیگابایت تازه از همان لحظه برای مصرف سرویس‌های فعلی‌شان هم حساب می‌شود.'
+            : 'پلنی که قیمت خرید اول یا قیمت نماینده ندارد، بعد از تغییر هم ندارد.'
+        }
+        className={FRAMED}
+      >
         <div className="flex flex-wrap gap-x-5 gap-y-2">
-          {PRICES.map(({ field, label }) => (
+          {PRICES.filter(({ field }) => usage || field !== 'gb_price').map(({ field, label }) => (
             <label key={field} className="flex cursor-pointer items-center gap-2 text-body">
               <Checkbox checked={values.prices.includes(field)} onCheckedChange={(on) => tickPrice(field, on === true)} />
               {label}
@@ -250,6 +267,7 @@ function BulkPricesForm({ plans, invalidates, onClose, onSaved }: Omit<BulkPrice
 
       <FormActions
         error={formError}
+        failure={form.failure}
         onCancel={onClose}
         submitLabel="اعمال تغییر"
         icon={Check}
@@ -310,19 +328,22 @@ function PreviewTable({ preview, changed, blocked }: { preview: Preview; changed
   )
 }
 
-/** One price of a plan as the change leaves it: before, then after — the amount alone when it stays, a dash for none. */
+/**
+ * One price of a plan as the change leaves it: before, then after — «رایگان», marked, for one down to nothing —, the amount
+ * alone when it stays, a dash for none.
+ */
 function PriceChange({ before, after, field }: { before: PlanPrices; after: PlanPrices; field: PriceField }) {
   const from = before[field]
   const to = after[field]
   if (from === null || to === null) return <Dash />
-  if (from === to) return <span className="text-muted-foreground">{formatMoney(from)}</span>
+  if (from === to) return <span className="text-muted-foreground">{priceWords(from)}</span>
 
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className="text-muted-foreground">{formatMoney(from)}</span>
+      <span className="text-muted-foreground">{priceWords(from)}</span>
       <ArrowRight className="size-3.5 shrink-0 text-faint rtl:rotate-180" aria-hidden />
       <span className="sr-only"> به </span>
-      <span className="font-medium">{formatMoney(to)}</span>
+      <span className={cn('font-medium', Number(to) === 0 && 'text-warning')}>{priceWords(to)}</span>
     </span>
   )
 }

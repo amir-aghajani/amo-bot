@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Referrals\Models\ReferralAlert;
 use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Telegram\Admin\Ui\Nav;
@@ -43,7 +44,7 @@ final class SupportReferralsTest extends BotTestCase
         $commission = ReferralCommission::query()->firstOrFail();
 
         $this->send($this->tap(Nav::to('hl'), chat: self::STAFF));
-        self::assertContains(Nav::to('rf'), $this->buttons(), 'in «فروش»');
+        self::assertContains(Nav::to('rf'), $this->windowButtons(), 'in «فروش»');
 
         $this->send($this->tap(Nav::to('rf'), chat: self::STAFF));
         $said = $this->lastSaid();
@@ -55,31 +56,31 @@ final class SupportReferralsTest extends BotTestCase
         self::assertStringNotContainsString('خاموش است', $said);
 
         $this->send($this->tap(Nav::to('rfr'), chat: self::STAFF));
-        self::assertContains(Nav::to('rfrv', 'show', $this->reza->id), $this->buttons());
+        self::assertContains(Nav::to('rfrv', 'show', $this->reza->id), $this->windowButtons());
         $this->send($this->tap(Nav::to('rfrv', 'show', $this->reza->id), chat: self::STAFF));
         self::assertStringContainsString('۱ نفر', $this->lastSaid());
         self::assertStringContainsString('۵٬۰۰۰ تومان', $this->lastSaid());
-        self::assertContains(Nav::to('rfi', 'ref', $this->reza->id), $this->buttons(), 'the ones they brought');
+        self::assertContains(Nav::to('rfi', 'ref', $this->reza->id), $this->windowButtons(), 'the ones they brought');
 
         $this->send($this->tap(Nav::to('rfi', 'ref', $this->reza->id), chat: self::STAFF));
         self::assertStringContainsString('فقط زیرمجموعه‌های معرف', $this->lastSaid());
-        self::assertContains(Nav::to('rfiv', 'show', $this->sara->id), $this->buttons());
+        self::assertContains(Nav::to('rfiv', 'show', $this->sara->id), $this->windowButtons());
         $this->send($this->tap(Nav::to('rfiv', 'show', $this->sara->id), chat: self::STAFF));
         self::assertStringContainsString("معرف: \u{2068}Reza\u{2069}", $this->lastSaid(), 'a Latin name set apart in a Persian line');
 
         $this->send($this->tap(Nav::to('rfc'), chat: self::STAFF));
-        self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->buttons());
+        self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->windowButtons());
         $this->send($this->tap(Nav::to('rfcv', 'show', $commission->id), chat: self::STAFF));
         self::assertStringContainsString('۱۰٪', $this->lastSaid());
         self::assertStringContainsString('پرداخت: <b>#' . Persian::digits($payment->id), $this->lastSaid());
         $from = 'from.rfcv.' . $commission->id;
-        self::assertContains(Nav::to('pyv', 'show', $payment->id, $from), $this->buttons(), 'its payment, back here');
-        self::assertContains(Nav::to('orv', 'show', (int) $payment->order_id, $from), $this->buttons(), 'its order, back here');
+        self::assertContains(Nav::to('pyv', 'show', $payment->id, $from), $this->windowButtons(), 'its payment, back here');
+        self::assertContains(Nav::to('orv', 'show', (int) $payment->order_id, $from), $this->windowButtons(), 'its order, back here');
         // The payment opened from the payments before, then from here: back here, not to the payments.
         $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, 'from.py'), chat: self::STAFF));
         $this->send($this->tap(Nav::to('pyv', 'show', $payment->id, $from), chat: self::STAFF));
-        self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->buttons(), 'back to the commission');
-        self::assertNotContains(Nav::to('py'), $this->buttons());
+        self::assertContains(Nav::to('rfcv', 'show', $commission->id), $this->windowButtons(), 'back to the commission');
+        self::assertNotContains(Nav::to('py'), $this->windowButtons());
         $this->send($this->tap(Nav::to('rfcv', 'show', $commission->id), chat: self::STAFF));
         self::assertStringContainsString('۱۰٪', $this->lastSaid(), 'the commission again, from its list\'s kept page');
 
@@ -92,14 +93,14 @@ final class SupportReferralsTest extends BotTestCase
         $alert = $this->referralAlert($this->reza);
 
         $this->send($this->tap(Nav::to('rf'), chat: self::STAFF));
-        self::assertContains('⚠️ هشدارها (۱)', $this->labels(), 'a queue: its count on its button');
+        self::assertContains('⚠️ هشدارها (۱)', $this->windowLabels(), 'a queue: its count on its button');
 
         $this->send($this->tap(Nav::to('rfr'), chat: self::STAFF));
         $this->send($this->tap(Nav::to('rfrv', 'show', $this->reza->id), chat: self::STAFF));
-        self::assertContains(Nav::to('rfa', 'who', $this->reza->id), $this->buttons(), 'the referrer\'s alerts');
+        self::assertContains(Nav::to('rfa', 'who', $this->reza->id), $this->windowButtons(), 'the referrer\'s alerts');
 
         $this->send($this->tap(Nav::to('rfa', 'who', $this->reza->id), chat: self::STAFF));
-        self::assertContains(Nav::to('rfav', 'show', $alert->id), $this->buttons());
+        self::assertContains(Nav::to('rfav', 'show', $alert->id), $this->windowButtons());
         $this->send($this->tap(Nav::to('rfav', 'show', $alert->id), chat: self::STAFF));
         self::assertStringContainsString('عضویت پشت سر هم با یک لینک', $this->lastSaid());
 
@@ -122,7 +123,7 @@ final class SupportReferralsTest extends BotTestCase
         $this->send($this->tap(Nav::to('rfav', 'clrd', $alert->id), chat: self::STAFF));
 
         self::assertSame(1, ReferralAlert::query()->count(), 'the panel\'s route said no');
-        self::assertNotNull($this->popup());
+        self::assertSame(ActorRefusedException::OWN_ALERT, $this->popup());
     }
 
     public function testAnAdminsOwnAlertHasNoClearButtonAndAnotherAdminsHasIt(): void
@@ -135,17 +136,17 @@ final class SupportReferralsTest extends BotTestCase
         $this->send($this->tap(Nav::to('rfa'), chat: self::STAFF));
         $this->send($this->tap(Nav::to('rfav', 'show', $own->id), chat: self::STAFF));
         self::assertStringContainsString('عضویت پشت سر هم با یک لینک', $this->lastSaid(), 'the alert\'s own card');
-        self::assertNotContains(Nav::to('rfav', 'clr', $own->id), $this->buttons(), '«✅ رفع هشدار» another admin\'s');
-        self::assertContains(Nav::to('rfa'), $this->buttons(), 'back to the alerts');
+        self::assertNotContains(Nav::to('rfav', 'clr', $own->id), $this->windowButtons(), '«✅ رفع هشدار» another admin\'s');
+        self::assertContains(Nav::to('rfa'), $this->windowButtons(), 'back to the alerts');
         self::assertStringContainsString('این هشدار روی حساب خود شماست؛ رفعش با مدیر دیگری است.', $this->lastSaid());
 
         $this->send($this->tap(Nav::to('rfav', 'show', $rezas->id), chat: self::STAFF));
-        self::assertContains(Nav::to('rfav', 'clr', $rezas->id), $this->buttons(), 'another\'s alert is theirs to clear');
+        self::assertContains(Nav::to('rfav', 'clr', $rezas->id), $this->windowButtons(), 'another\'s alert is theirs to clear');
         self::assertStringNotContainsString('خود شماست', $this->lastSaid());
 
         $this->send($this->tap(Nav::to('rfa'), chat: 7200));
         $this->send($this->tap(Nav::to('rfav', 'show', $own->id), chat: 7200));
-        self::assertContains(Nav::to('rfav', 'clr', $own->id), $this->buttons(), 'another admin clears it');
+        self::assertContains(Nav::to('rfav', 'clr', $own->id), $this->windowButtons(), 'another admin clears it');
         self::assertStringNotContainsString('خود شماست', $this->lastSaid());
     }
 
@@ -158,20 +159,20 @@ final class SupportReferralsTest extends BotTestCase
         $this->service(KeyboardLayouts::class)->save('start', ['type' => 'reply', 'rows' => [[['action' => 'buy', 'label' => 'خرید', 'style' => null]]]]);
         $this->send($this->tap(Nav::to('rf'), chat: self::STAFF));
         self::assertStringContainsString('دکمه «زیرمجموعه‌گیری» در منوی ربات نیست', $this->lastSaid(), 'a shop\'s admin reads the keyboards as the owner does');
-        self::assertContains(Nav::to('bsf'), $this->buttons(), 'the rules');
-        self::assertContains(Nav::to('kbl', 'show', 'start'), $this->buttons(), 'and the menu that lacks the button');
+        self::assertContains(Nav::to('bsf'), $this->windowButtons(), 'the rules');
+        self::assertContains(Nav::to('kbl', 'show', 'start'), $this->windowButtons(), 'and the menu that lacks the button');
 
         $this->owner();
         $this->send($this->tap(Nav::to('rf'), chat: 7001));
         self::assertStringContainsString('دکمه «زیرمجموعه‌گیری» در منوی ربات نیست', $this->lastSaid());
-        self::assertContains(Nav::to('bsf'), $this->buttons(), 'the rules, which live here, for the owner');
-        self::assertNotContains(Nav::to('bs'), $this->buttons(), 'never the bot settings\' menu');
-        self::assertContains(Nav::to('kbl', 'show', 'start'), $this->buttons(), 'straight to the menu that lacks the button');
+        self::assertContains(Nav::to('bsf'), $this->windowButtons(), 'the rules, which live here, for the owner');
+        self::assertNotContains(Nav::to('bs'), $this->windowButtons(), 'never the bot settings\' menu');
+        self::assertContains(Nav::to('kbl', 'show', 'start'), $this->windowButtons(), 'straight to the menu that lacks the button');
 
         $this->referralProgram(enabled: false);
         $this->send($this->tap(Nav::to('rf'), chat: 7001));
         self::assertStringContainsString('زیرمجموعه‌گیری خاموش است', $this->lastSaid());
-        $rules = $this->button(Nav::to('bsf'));
+        $rules = $this->windowButton(Nav::to('bsf'));
         self::assertSame('🔗 قوانین زیرمجموعه‌گیری', $rules['text'] ?? null, 'off: the way to turn it on is its rules card');
         self::assertSame('primary', $rules['style'] ?? null, 'the screen\'s one main action');
     }
@@ -185,18 +186,18 @@ final class SupportReferralsTest extends BotTestCase
         $this->paidByCard($this->topUpOrder($this->sara, '50000'));
         $this->paidByCard($this->topUpOrder($mina, '20000'));
         [$first, $second] = ReferralCommission::query()->orderBy('id')->pluck('id')->all();
-        $rows = fn(string $screen): array => array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, "a:{$screen}:show:")));
+        $rows = fn(string $screen): array => array_values(array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, "a:{$screen}:show:")));
 
         // The referrers: the most referrals first (the panel's), then the fewest.
         $this->send($this->tap(Nav::to('rfr'), chat: self::STAFF));
         self::assertSame([Nav::to('rfrv', 'show', $nima->id), Nav::to('rfrv', 'show', $this->reza->id)], $rows('rfrv'));
-        self::assertContains('● بیشترین اول', $this->labels(), 'the panel\'s way, marked');
+        self::assertContains('● بیشترین اول', $this->windowLabels(), 'the panel\'s way, marked');
         self::assertStringNotContainsString('بیشترین اول', $this->lastSaid(), 'the panel\'s own way is not said over the list');
         $this->send($this->tap(Nav::to('rfr', 'f', 'dir', 'asc'), chat: self::STAFF));
         self::assertSame([Nav::to('rfrv', 'show', $this->reza->id), Nav::to('rfrv', 'show', $nima->id)], $rows('rfrv'));
         self::assertStringContainsString('۲ معرف · تعداد زیرمجموعه · کمترین اول', $this->lastSaid());
         $this->send($this->tap(Nav::to('rfr', 'f', 'sort', 'last_referral'), chat: self::STAFF));
-        self::assertContains('● قدیمی‌ترین اول', $this->labels(), 'a moment\'s way in its own words');
+        self::assertContains('● قدیمی‌ترین اول', $this->windowLabels(), 'a moment\'s way in its own words');
 
         // The invitees: the newest first, then the oldest.
         $this->send($this->tap(Nav::to('rfi'), chat: self::STAFF));
@@ -223,7 +224,7 @@ final class SupportReferralsTest extends BotTestCase
         $this->paidByCard($this->topUpOrder($this->sara, '50000'));
 
         $this->send($this->tap(Nav::to('rfr'), chat: self::STAFF));
-        $row = array_values(array_filter($this->labels(), static fn(string $label): bool => str_contains($label, 'نفر')));
+        $row = array_values(array_filter($this->windowLabels(), static fn(string $label): bool => str_contains($label, 'نفر')));
         self::assertCount(1, $row);
         self::assertStringEndsWith('۱ نفر · ۵٬۰۰۰ تومان', $row[0], 'the name cut, the count and the commission whole');
         self::assertStringContainsString('…', $row[0]);
@@ -238,44 +239,6 @@ final class SupportReferralsTest extends BotTestCase
         $this->send($this->message('reza', chat: self::STAFF));
 
         self::assertStringContainsString('🔎 «reza»', $this->lastSaid());
-        self::assertSame([Nav::to('rfrv', 'show', $this->reza->id)], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:rfrv:'))));
-    }
-
-    /**
-     * The labels of the window's buttons now.
-     *
-     * @return list<string>
-     */
-    private function labels(): array
-    {
-        return $this->buttonLabels($this->buttonsCall());
-    }
-
-    /**
-     * The window's button to `$data` now, as Telegram takes it; [] for none.
-     *
-     * @return array<string, mixed>
-     */
-    private function button(string $data): array
-    {
-        foreach (array_merge(...$this->inlineKeyboard($this->buttonsCall())) as $button) {
-            if (($button['callback_data'] ?? null) === $data) {
-                return $button;
-            }
-        }
-
-        return [];
-    }
-
-    /**
-     * The window's buttons now: the data of the last inline buttons the bot set.
-     *
-     * @return list<string>
-     */
-    private function buttons(): array
-    {
-        $call = $this->buttonsCall();
-
-        return $this->inlineKeyboard($call) === [] ? [] : $this->callbacks($call);
+        self::assertSame([Nav::to('rfrv', 'show', $this->reza->id)], array_values(array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, 'a:rfrv:'))));
     }
 }

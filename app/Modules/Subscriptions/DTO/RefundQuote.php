@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Subscriptions\DTO;
 
 use App\Modules\Orders\Models\Order;
+use App\Modules\Rewards\DTO\GiftsBack;
 use App\Modules\Subscriptions\Enums\RefundBasis;
 use App\Modules\Subscriptions\Enums\RefundReason;
 use App\Support\Money;
@@ -16,7 +17,8 @@ use Illuminate\Support\Carbon;
  * that are left, the share of `paid` the counted orders' leftovers come to by the shop's rule (`fraction`), less the fee,
  * rounded down to whole Toman (`amount`) — and why that is nothing (`reason`), when the numbers were last read from the
  * panel (`syncedAt`), and a fingerprint of the orders counted, what each counts, the rule and the fee (`fingerprint`),
- * which a delete with money given back carries as it was when the amount was chosen.
+ * which a delete with money given back carries as it was when the amount was chosen. What the delete does with the gifts of
+ * the counted orders (`gifts`, Rewards\Services\GiftRefunds::left()) is said with it: a free service and a code stand.
  */
 final readonly class RefundQuote
 {
@@ -47,6 +49,7 @@ final readonly class RefundQuote
         public ?RefundReason $reason = null,
         public ?Carbon $syncedAt = null,
         public array $others = [],
+        public GiftsBack $gifts = new GiftsBack(),
     ) {}
 
     /** Whether anything was paid for what the service still has: a refund with its delete may be given. */
@@ -144,7 +147,7 @@ final readonly class RefundQuote
     /**
      * As the API answers it (`SubscriptionRefundQuote`).
      *
-     * @return array{paid: numeric-string, traffic_left: float|null, time_left: float|null, fraction: float, fee_percent: int, amount: numeric-string, basis: string, reason: string|null, synced_at: string|null, fingerprint: string, orders: list<array{id: int, type: string, amount: numeric-string, left: numeric-string, worth: numeric-string}>}
+     * @return array{paid: numeric-string, traffic_left: float|null, time_left: float|null, fraction: float, fee_percent: int, amount: numeric-string, basis: string, reason: string|null, synced_at: string|null, fingerprint: string, orders: list<array{id: int, type: string, amount: numeric-string, left: numeric-string, worth: numeric-string}>, gifts: array<string, mixed>|null}
      */
     public function toArray(): array
     {
@@ -166,6 +169,7 @@ final readonly class RefundQuote
                 'left' => $line['left'],
                 'worth' => $line['worth'],
             ], $this->lines()),
+            'gifts' => $this->gifts->toArray(),
         ];
     }
 }

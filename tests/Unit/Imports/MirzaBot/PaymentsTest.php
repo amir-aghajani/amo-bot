@@ -47,7 +47,7 @@ final class PaymentsTest extends TestCase
         self::assertSame([7, 8], array_keys(iterator_to_array($payments->methods(5))), 'resumed after the place last written');
         self::assertSame([
             "درگاه \u{2068}Plisio\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
-            "درگاه \u{2068}NOWPayments\u{2069}؛ کلید \u{2068}IPN\u{2069} و نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
+            "درگاه \u{2068}NOWPayments\u{2069}؛ کلید \u{2068}IPN\u{2069} آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
             'سقف روزانه پرداخت‌های آبان گیت وی',
             'حد مبلغ پرداخت با زرین‌پال، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت',
             "درگاه \u{2068}Tetra98\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
@@ -99,6 +99,7 @@ final class PaymentsTest extends TestCase
         ]));
 
         self::assertEquals([
+            3 => new ImportedPaymentMethod('nowpayment', 'nowpayments', ['api_key' => 'NOWP-KEY-0123456789', 'ipn_secret' => 'ipn-secret-123'], null, null),
             4 => new ImportedPaymentMethod('cubepay', 'cubepay', ['fee_fixed' => '5000', 'token' => 'cube_token_123456'], null, null),
             5 => new ImportedPaymentMethod('abangateway', 'abangateway', ['api_key' => self::ABAN_KEY], null, null),
             6 => new ImportedPaymentMethod('atlaspay', 'atlaspay', ['api_key' => 'atlas_key_123456'], '50000', '2000000'),
@@ -106,10 +107,9 @@ final class PaymentsTest extends TestCase
         ], iterator_to_array($payments->methods()), 'a fee above 100 Toman added');
         self::assertSame([
             "درگاه \u{2068}Plisio\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
-            "درگاه \u{2068}NOWPayments\u{2069}؛ نرخ هر دلار آن در ربات قبلی نبود، خودتان در «روش‌های پرداخت» بسازیدش",
             "درگاه \u{2068}Tronado\u{2069}؛ این فروشگاه چنین درگاهی ندارد",
             "درگاه بلوپال (\u{2068}blupal.net\u{2069})؛ «بلو پال» این فروشگاه (\u{2068}bluepal.ir\u{2069}) سرویس دیگری است",
-        ], self::what($payments->left()), 'Plisio\'s old key read in place of its own, named as a gateway the shop has none of; its IPN secret kept, NOWPayments still wants a rate');
+        ], self::what($payments->left()), 'Plisio\'s old key read in place of its own, named as a gateway the shop has none of; its IPN secret kept, NOWPayments comes without a rate of its own (the shop\'s dollar rate)');
         self::assertContains('حساب ریالیت اعلان پرداخت‌ها را به آدرس ربات قبلی می‌فرستد؛ پیش از روشن کردن روش ریالیت، در پنجره‌اش در «روش‌های پرداخت» «جایگزین کردن با آدرس فروشگاه» را بزنید.', $payments->warnings());
     }
 
@@ -201,7 +201,7 @@ final class PaymentsTest extends TestCase
         ]));
 
         self::assertEquals([new ImportedMethodRule('card:1001', '1001', 'card', false), new ImportedMethodRule('card:1002', '1002', 'card', true)], array_values(iterator_to_array($payments->rules())), 'kept from every card, whatever it showed newcomers');
-        self::assertEquals([new LeftBehind('منع مشتری‌ها از بعضی کارت‌ها (اینجا هر کارت برای همه است)', 1)], $payments->left());
+        self::assertEquals([new LeftBehind('منع مشتری‌ها از بعضی کارت‌ها (اینجا کارت را فقط به گروه‌های مشتری می‌شود محدود کرد)', 1)], $payments->left());
     }
 
     public function testFaoximasEveryCardIsEveryCardTheCustomerCouldSee(): void
@@ -227,7 +227,7 @@ final class PaymentsTest extends TestCase
         ]));
 
         self::assertSame(['1001', '1004'], array_map(static fn(ImportedMethodRule $rule): string => $rule->customerKey, array_values(iterator_to_array($payments->rules()))), 'an inactive card, or one listed for others, they never saw (Card.php); one whose number never comes is none');
-        self::assertEquals([new LeftBehind('منع مشتری‌ها از بعضی کارت‌ها (اینجا هر کارت برای همه است)', 2)], $payments->left(), 'still shown the card listed for them, an active one or not');
+        self::assertEquals([new LeftBehind('منع مشتری‌ها از بعضی کارت‌ها (اینجا کارت را فقط به گروه‌های مشتری می‌شود محدود کرد)', 2)], $payments->left(), 'still shown the card listed for them, an active one or not');
     }
 
     public function testCardChecksASupportChatAndAnUnverifiedGatewayAreNamed(): void
@@ -270,6 +270,76 @@ final class PaymentsTest extends TestCase
             "حد مبلغ پرداخت با \u{2068}CubePay\u{2069}، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت",
             'حد مبلغ پرداخت با زرین‌پال، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت',
         ], self::what($payments->left()), 'a minimum past the most the shop takes, a maximum of 0: never widened quietly');
+    }
+
+    /** The methods come switched off all the same; the owner is told why a limit or a fee is missing. */
+    public function testABoundOrAFeeThatIsNoNumberIsNamed(): void
+    {
+        $unread = static fn(string $what): string => "{$what}، که عدد درستی در ربات قبلی نداشت؛ خودتان در «روش‌های پرداخت» بگذاریدش";
+        $mirzaBot = static fn(string $feeOn): Payments => Payments::mirzaBot(self::mirzaBot([
+            'Cartstatus' => 'oncard', 'minbalancecart' => '10x', 'maxbalancecart' => '70000',
+            'zarinpalstatus' => 'onzarinpal', 'merchant_zarinpal' => '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f', 'minbalancezarinpal' => '', 'maxbalancezarinpal' => '1,5',
+            'statustarnado' => 'onternado', 'apiternado' => 'cube_token_123456', 'feestatusternado' => $feeOn, 'feeternado' => '1,5',
+        ]));
+
+        self::assertEquals([
+            1 => new ImportedPaymentMethod('card', 'manual', [], null, '70000'),
+            4 => new ImportedPaymentMethod('iranpay2', 'cubepay', ['token' => 'cube_token_123456'], null, null),
+            7 => new ImportedPaymentMethod('zarinpal', 'zarinpal', ['merchant_id' => '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f'], null, null),
+        ], iterator_to_array($mirzaBot('onfeeternado')->methods()));
+        self::assertSame([
+            $unread('حداقل مبلغ پرداخت با کارت به کارت'),
+            $unread("کارمزد \u{2068}CubePay\u{2069}"),
+            $unread('حداکثر مبلغ پرداخت با زرین‌پال'),
+        ], self::what($mirzaBot('onfeeternado')->left()));
+        self::assertNotContains($unread("کارمزد \u{2068}CubePay\u{2069}"), self::what($mirzaBot('offfeeternado')->left()), 'a fee it did not take');
+
+        $faoxima = Payments::faoxima(new ArrayStaged(['paysetting' => self::pay(['statuscubepay' => 'oncubepay', 'apicubepay' => 'cube_token_123456', 'feecubepay' => 'abc', 'minbalancecubepay' => 'none'])]));
+        self::assertSame([$unread("کارمزد \u{2068}CubePay\u{2069}")], self::what($faoxima->left()));
+    }
+
+    /** A cashback pays money: what is no percent above zero gives none, and one past a hundred comes as it was for the rules' form to refuse. */
+    public function testACashbackThatIsNoPercentGivesNone(): void
+    {
+        $cashback = static fn(string $kept): array => array_map(static fn(ImportedCashbackRule $rule): string => $rule->percent, array_values(iterator_to_array(Payments::mirzaBot(self::mirzaBot(
+            ['Cartstatus' => 'oncard', 'chashbackcart' => $kept],
+            users: [['id' => '1001', 'agent' => 'n']],
+            shop: ['chashbackextend' => $kept, 'chashbackextend_agent' => (string) json_encode(['n' => $kept])],
+        ))->cashback())));
+
+        foreach (['1,5', '-5', '0', '5%', 'abc', '1e1', ''] as $kept) {
+            self::assertSame([], $cashback($kept), "«{$kept}»");
+        }
+        self::assertSame(['2.5', '2.5'], $cashback('2.5'), 'on the way of paying and on everyone\'s renewals, which reach the agents');
+        self::assertSame(['150', '150'], $cashback('150'), 'never cut to a hundred');
+    }
+
+    /** A percent that is no number is named, for the owner to make the rule; none, 0 or a negative one paid nothing there. */
+    public function testACashbackThatIsNoNumberIsNamed(): void
+    {
+        $left = static fn(string $kept, array $agents): array => self::what(Payments::mirzaBot(self::mirzaBot(
+            ['Cartstatus' => 'oncard', 'chashbackcart' => $kept, 'zarinpalstatus' => 'onzarinpal', 'merchant_zarinpal' => '1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f', 'chashbackzarinpal' => $kept],
+            users: [['id' => '1001', 'agent' => 'n']],
+            shop: ['chashbackextend' => $kept, 'chashbackextend_agent' => (string) json_encode($agents)],
+        ))->left());
+        $unread = static fn(string $of): string => "درصد کش‌بک {$of}، که عدد درستی در ربات قبلی نداشت؛ خودتان در «کش‌بک» برایش قانون بسازید";
+
+        self::assertSame([$unread('کارت به کارت'), $unread('زرین‌پال'), $unread('تمدید مشتری‌ها'), $unread('تمدید نماینده‌ها')], $left('5%', ['n' => 'abc', 'n2' => '1,5']));
+        foreach (['', '0', '-5'] as $none) {
+            self::assertSame([], $left($none, ['n' => $none]), "«{$none}»");
+        }
+    }
+
+    public function testAFeeThatIsNoNumberAboveZeroAddsNone(): void
+    {
+        $fee = static fn(string $kept): array => array_diff_key(iterator_to_array(Payments::faoxima(new ArrayStaged([
+            'paysetting' => self::pay(['statuscubepay' => 'oncubepay', 'apicubepay' => 'cube_token_123456', 'feecubepay' => $kept]),
+        ]))->methods())[4]->config, ['token' => true]);
+
+        foreach (['1,5', '-5', '0', 'abc'] as $kept) {
+            self::assertSame([], $fee($kept), "«{$kept}»");
+        }
+        self::assertSame([['fee_percent' => '100'], ['fee_fixed' => '101']], [$fee('100'), $fee('101')], 'up to a hundred a percent, above it Toman');
     }
 
     public function testMirzaBotsCashbackOnAWayOfPayingAndOnRenewals(): void

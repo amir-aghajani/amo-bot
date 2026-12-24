@@ -16,9 +16,10 @@ use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Telegram\Texts\BotTexts;
 use App\Modules\Telegram\Texts\PremiumText;
+use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Models\User;
-use App\Support\Money;
 use App\Support\Persian;
+use App\Support\Prices\PriceStyle;
 
 /**
  * The buttons shared by many screens, in the admin's wording: «⬅️ بازگشت», «بعدی» / «قبلی» under a list of several
@@ -113,6 +114,16 @@ final class Buttons
     }
 
     /**
+     * The red «بازگشت به لیست سرویس‌ها», under a service: to the page `$page` of «سرویس‌های من» (its callback data).
+     *
+     * @return array<string, mixed>
+     */
+    public function backToServices(string $page): array
+    {
+        return InlineKeyboard::callback($this->texts->get(BotText::ServiceBack), $page, 'danger');
+    }
+
+    /**
      * «➕ افزایش موجودی»: the wallet's top-up.
      *
      * @return array<string, mixed>
@@ -172,22 +183,48 @@ final class Buttons
     }
 
     /**
-     * A plan's button in a list to pick it from — «name — traffic / term — price», at the customer's `$price` — in the
-     * colour its plan's form gives it, with how many share its row (InlineKeyboard::flow()); the name's premium emoji, at
-     * the start of the label, is its icon (BotApi, PlainWording).
+     * A keyboard that is support's private chat (supportChat()) over «بازگشت» to a screen: what a payment left to support
+     * carries.
+     *
+     * @return array{inline_keyboard: list<list<array<string, mixed>>>}
+     */
+    public function supportOrBack(string $screen): array
+    {
+        return InlineKeyboard::make()->row(...$this->supportChat())->row($this->back($screen))->build();
+    }
+
+    /**
+     * A plan's button in a list to pick it from — «name — traffic / term — price», at the customer's `$price` in `$style`
+     * (the shop's button price style) — in the colour its plan's form gives it, with how many share its row
+     * (InlineKeyboard::flow()); the name's premium emoji, at the start of the label, is its icon (BotApi, PlainWording).
+     * `$label` is the text it is worded by: PlanButton, or one of its variables (a renewal's own plan, RenewCurrentPlan).
+     * A plan the wallet pays as used («پرداخت به ازای مصرف», never renewed onto) is worded by PlanUsageButton: its price
+     * per GB, `$price` its creation fee. One that surely `$gifts` the customer something ends in GiftMark, whatever the
+     * label says — at the end: a leading emoji would be its icon.
      *
      * @return array{array<string, mixed>, int}
      */
-    public function plan(Plan $plan, string $price, string $callback): array
+    public function plan(Plan $plan, string $price, string $callback, PriceStyle $style, BotText $label = BotText::PlanButton, bool $gifts = false): array
     {
-        $label = $this->texts->render(BotText::PlanButton, [
+        $label = $plan->isUsage() ? $this->texts->render(BotText::PlanUsageButton, [
+            'plan' => PremiumText::plan($plan),
+            'unit_price' => $style->format($plan->gbPrice() ?? '0'),
+            'price' => $style->format($price),
+        ]) : $this->texts->render($label, [
             'plan' => PremiumText::plan($plan),
             'traffic' => Messages::traffic($plan->trafficBytes()),
             'duration' => Messages::duration($plan->duration_hours),
-            'price' => Money::format($price),
+            'price' => $style->format($price),
         ]);
+        $mark = $gifts ? $this->giftMark() : '';
 
-        return [InlineKeyboard::callback($label, $callback, KeyboardLayout::style($plan->button_style)), $plan->button_row];
+        return [InlineKeyboard::callback($mark === '' ? $label : "{$label} {$mark}", $callback, KeyboardLayout::style($plan->button_style)), $plan->button_row];
+    }
+
+    /** GiftMark as a button's label takes it: plain, on its line; '' once the admin emptied it. */
+    private function giftMark(): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', TelegramHtml::visible((string) $this->texts->part(BotText::GiftMark))) ?? '');
     }
 
     /**

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Modules\Settings\Services;
 
+use App\Core\Database\Ledger;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Settings\Models\Setting;
 
@@ -46,24 +49,44 @@ final class Settings
     }
 
     /**
-     * Check the group's form and keep every field of it, or nothing.
+     * Check the group's form and keep every field of it, or nothing; refused when one was changed since the form was
+     * opened (OpenedSettings).
      *
      * @param array<string, mixed> $input
-     * @throws ValidationException
+     * @throws ValidationException|SettingsChangedException
      */
     public function save(Form $group, array $input, ?int $bot = null): void
     {
-        $values = $group->check($input, fn(Field $field): mixed => $this->get($field->key, null, $bot));
+        $this->inTurn(function () use ($group, $input, $bot): void {
+            $kept = fn(Field $field): mixed => $this->get($field->key, null, $bot);
+            OpenedSettings::askForm($group, $input, $kept);
+            foreach ($group->check($input, $kept) as $key => $value) {
+                $this->set($key, $value, bot: $bot);
+            }
+        }, $bot);
+    }
 
+    /**
+     * Run `$save` in a transaction, the bot's settings read anew and no other form of them saved meanwhile: of two saves
+     * at once, the second sees what the first kept. The bot's own row is what they wait on — a setting nobody wrote yet
+     * has none to lock.
+     *
+     * @param \Closure(): void $save
+     * @param-immediately-invoked-callable $save
+     */
+    public function inTurn(\Closure $save, ?int $bot = null): void
+    {
+        $bot ??= CurrentBot::id();
+        $db = (new Setting())->getConnection();
         try {
-            (new Setting())->getConnection()->transaction(function () use ($values, $bot): void {
-                foreach ($values as $key => $value) {
-                    $this->set($key, $value, bot: $bot);
-                }
+            $db->transaction(function () use ($db, $save, $bot): void {
+                $db->table('bots')->where('id', $bot)->lockForUpdate()->value('id');
+                unset($this->cache[$bot]);
+                $save();
             });
         } catch (\Throwable $e) {
             // What the cache took from the rolled-back writes is not what the table has.
-            unset($this->cache[$bot ?? CurrentBot::id()]);
+            unset($this->cache[$bot]);
 
             throw $e;
         }
@@ -75,7 +98,17 @@ final class Settings
         // Populate first: writing one key into an empty cache would make that key the whole cache.
         $this->load($bot);
 
-        Setting::query()->updateOrCreate(['bot_id' => $bot, 'key' => $key], ['value' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+        $row = ['bot_id' => $bot, 'key' => $key];
+        $kept = ['value' => json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+        $setting = Setting::query()->where($row)->first();
+        if ($setting !== null) {
+            $setting->fill($kept)->save();
+        } else {
+            // One statement that makes the row or finds another process's: on MySQL two plain inserts of one key can
+            // deadlock where forget() has just deleted it. One lost to a deadlock all the same is written again.
+            $settings = Setting::query();
+            $settings->getConnection()->transaction(static fn(): int => $settings->upsert([$row + $kept], array_keys($row), array_keys($kept)), Ledger::ATTEMPTS);
+        }
 
         $this->cache[$bot][$key] = $value;
     }
@@ -84,7 +117,11 @@ final class Settings
     {
         $bot ??= CurrentBot::id();
         $this->load($bot);
-        Setting::query()->where('bot_id', $bot)->where('key', $key)->delete();
+        // Found plainly, deleted by its id: a delete that finds nothing would hold up another process's insert of the key.
+        $row = Setting::query()->where('bot_id', $bot)->where('key', $key)->value('id');
+        if ($row !== null) {
+            Setting::query()->whereKey($row)->delete();
+        }
         unset($this->cache[$bot][$key]);
     }
 
@@ -97,10 +134,12 @@ final class Settings
     private function load(int $bot): array
     {
         if (!isset($this->cache[$bot])) {
-            $this->cache[$bot] = [];
+            // Kept once whole: rows the database failed to give must not read as none kept from then on.
+            $rows = [];
             foreach (Setting::query()->where('bot_id', $bot)->get() as $row) {
-                $this->cache[$bot][$row->key] = $row->value === null ? null : json_decode($row->value, true);
+                $rows[$row->key] = $row->value === null ? null : json_decode($row->value, true);
             }
+            $this->cache[$bot] = $rows;
         }
 
         return $this->cache[$bot];

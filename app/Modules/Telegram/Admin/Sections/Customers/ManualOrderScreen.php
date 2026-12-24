@@ -7,8 +7,17 @@ namespace App\Modules\Telegram\Admin\Sections\Customers;
 use App\Modules\Auth\Services\SessionPresenter;
 use App\Modules\Catalog\DTO\Package;
 use App\Modules\Catalog\Services\CustomServiceSettings;
+use App\Modules\Catalog\Support\ShownGbPrice;
 use App\Modules\Orders\Services\ManualOrders;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Enums\GiftMode;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
+use App\Modules\Telegram\Admin\Sections\Catalog\CatalogFmt;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\Gifts;
+use App\Modules\Telegram\Admin\Sections\Marketing\PurchaseGifts\GivenGiftsScreen;
+use App\Modules\Telegram\Admin\Sections\Marketing\Words as Marketing;
+use App\Modules\Telegram\Admin\Sections\Sales\OrderScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -33,16 +42,19 @@ use App\Support\Validation;
  * devices; 0 for no limit) — on a server that can take it now, free, from the customer's wallet or paid outside the
  * shop at the amount typed. A short guided flow: what (a plan, or the numbers), where — the plan's only open server
  * picked by itself, as the panel picks it —, how it is paid and the amount; then the order as a card, its amount the
- * total, with the optional name (the shop's pattern unless typed) and note offered there beside «✏️» for each field,
- * and «✔️ ثبت و تحویل سفارش»: one POST /users/{id}/orders under an Idempotency-Key the draft keeps for these very
- * values (pressed twice, one order). What came of it — delivered, waiting for a retry, cancelled — links to the order's
- * and the service's screens.
+ * total, with the optional name (the shop's pattern unless typed) and note offered there beside «✏️» for each field, the
+ * gifts it would bring this very customer («هدیه همراه خرید», the server's answer: given with it unless switched off, the
+ * one of a choice picked for them; others by «✔️ ثبت», they are said again and nothing is made), and «✔️ ثبت و تحویل
+ * سفارش»: one POST /users/{id}/orders under an Idempotency-Key the draft keeps for these very values (pressed twice, one
+ * order). What came of it — delivered, waiting for a retry, cancelled — links to the order's and the service's screens.
  *
  * Its draft is the screen's state (`user`, `kind`, `plan`, `server`, `gb`, `days`, `devices`, `payment`, `amount`,
- * `name`, `note`, `nonce`). Actions, each with the customer's id first: `new`, `k` (kind; `_`: the kinds asked again),
- * `pl` (plans page), `p` (plan), `srv` (servers page), `s` (server), `pay`, `pm` (payment), `amt`, `amtp` (amount picked),
- * `gb` / `days` / `dev` (asked) and `gbq` / `dq` / `vq` (number picked), `name`, `nskip`, `note`, `ntskip`, `make` (an
- * order no longer written: nothing made, the window left as it is).
+ * `name`, `note`, `gifts` (false: none given), `picks` (a choice's gift by its offer), `shown` (the gifts the summary
+ * showed: their key and those picked), `nonce`). Actions, each with the customer's id first: `new`, `k` (kind; `_`: the
+ * kinds asked again), `pl` (plans page), `p` (plan), `srv` (servers page), `s` (server), `pay`, `pm` (payment), `amt`, `amtp` (amount picked),
+ * `gb` / `days` / `dev` (asked) and `gbq` / `dq` / `vq` (number picked), `name`, `nskip`, `note`, `ntskip`, `gf` (1|0: the
+ * gifts given with it), `gfc` (offer: its gifts to pick among), `gfp` (offer, gift: picked), `make` (the mark of the
+ * order shown: another by now is shown, not made; one no longer written: nothing made, the window left as it is).
  */
 final class ManualOrderScreen extends BaseScreen
 {
@@ -59,6 +71,9 @@ final class ManualOrderScreen extends BaseScreen
         'wallet' => 'از کیف پول مشتری؛ از موجودی‌اش کم می‌شود',
         'outside' => 'پرداخت خارج از فروشگاه؛ در درآمد فروشگاه حساب می‌شود',
     ];
+
+    /** The characters the gifts may take of the summary. */
+    private const GIFTS_ROOM = 1500;
 
     private const KINDS = ['plan' => Icons::PLANS . ' یکی از پلن‌ها', 'custom' => Icons::CUSTOM . ' سرویس دلخواه'];
 
@@ -117,7 +132,7 @@ final class ManualOrderScreen extends BaseScreen
                 }
                 if ($arg !== ($draft['kind'] ?? null)) {
                     // Another service: what it was, where and for how much asked again.
-                    $admin->remember(self::ID, ['kind' => $arg, 'plan' => null, 'server' => null, 'gb' => null, 'days' => null, 'devices' => null, 'amount' => null]);
+                    $admin->remember(self::ID, ['kind' => $arg, 'plan' => null, 'server' => null, 'gb' => null, 'days' => null, 'devices' => null, 'amount' => null, 'picks' => null]);
                 }
                 break;
             case 'pl':
@@ -160,8 +175,21 @@ final class ManualOrderScreen extends BaseScreen
             case 'ntskip':
                 $admin->remember(self::ID, ['note' => '']);
                 break;
+            case 'gf':
+                if (in_array($arg, ['1', '0'], true)) {
+                    $admin->remember(self::ID, ['gifts' => $arg === '1']);
+                }
+                break;
+            case 'gfc':
+                return $this->pickGift($admin, $id, (int) $arg);
+            case 'gfp':
+                $admin->remember(self::ID, ['picks' => [(int) $arg => self::id($args, 2)] + self::picks($draft)]);
+                break;
             case 'make':
-                return $this->make($admin, $id);
+                if ($admin->stillAbout($args, self::order($draft)[1])) {
+                    return $this->make($admin, $id);
+                }
+                break;
         }
 
         return $this->next($admin, $id);
@@ -186,9 +214,9 @@ final class ManualOrderScreen extends BaseScreen
                 $admin->remember(self::ID, [$action => $number]);
                 break;
             case 'amt':
-                $amount = $answer->amount(Unit::Toman) ?? throw new ApiRefusal(422, 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۱۵۰۰۰۰ یا «۱۵۰ هزار تومان».');
+                $amount = $answer->amount(Unit::Toman) ?? throw ApiRefusal::typed('amount', Words::NOT_TOMAN);
                 if ($amount <= 0 || $amount > ManualOrders::AMOUNT_MAX) {
-                    throw ApiRefusal::typed('amount', sprintf(ManualOrders::NOT_AN_AMOUNT, Money::format(ManualOrders::AMOUNT_MAX)));
+                    throw ApiRefusal::typed('amount', Validation::notAnAmount(ManualOrders::AMOUNT_MAX));
                 }
                 $admin->remember(self::ID, ['amount' => $amount]);
                 break;
@@ -283,7 +311,7 @@ final class ManualOrderScreen extends BaseScreen
 
         return [
             'سرویس' => match (true) {
-                $plan !== null => '«' . Fmt::e(Fmt::name(Customer::text($plan, 'name'))) . '»',
+                $plan !== null => '«' . Fmt::e(Fmt::name(Json::text($plan, 'name'))) . '»',
                 $kind === 'custom' => Fmt::bare(self::KINDS['custom']),
                 default => null,
             },
@@ -315,7 +343,7 @@ final class ManualOrderScreen extends BaseScreen
 
         return $this->step($admin, $id, 'چه سرویسی برای ' . Fmt::e(Customer::known($admin, $id)) . '؟')
             ->row(...$choices)
-            ->note('بلافاصله تحویل و به مشتری خبر داده می‌شود.')
+            ->note('سرویس بلافاصله ساخته و تحویل می‌شود و به مشتری خبر داده می‌شود.')
             ->row($this->leave($id, is_string($current)));
     }
 
@@ -354,9 +382,13 @@ final class ManualOrderScreen extends BaseScreen
      */
     private static function planLine(array $plan): string
     {
+        // Paid for as used («پرداخت به ازای مصرف»): its creation fee and its price per GB, no quota nor term.
+        if (CatalogFmt::usage($plan)) {
+            return Fmt::name(Json::text($plan, 'name')) . ' · ' . Fmt::money(Customer::money($plan['price'] ?? null)) . ' · ' . Messages::usageTerms(CatalogFmt::amount($plan['gb_price'] ?? null), short: true);
+        }
         $gb = self::gbOf($plan['traffic_gb'] ?? 0);
 
-        return Fmt::name(Customer::text($plan, 'name')) . ' · ' . Fmt::money(Customer::money($plan['price'] ?? null)) . ' · ' . ($gb > 0 ? Fmt::number($gb) . ' گیگ' : 'نامحدود') . ' · ' . Fmt::hours(Customer::int($plan, 'duration_hours'));
+        return Fmt::name(Json::text($plan, 'name')) . ' · ' . Fmt::money(Customer::money($plan['price'] ?? null)) . ' · ' . ($gb > 0 ? Fmt::number($gb) . ' گیگ' : 'نامحدود') . ' · ' . Fmt::hours(Customer::int($plan, 'duration_hours'));
     }
 
     /** A package in the panel's words: "۳۰ گیگابایت · ۳۰ روز · ۱ کاربر". */
@@ -385,7 +417,7 @@ final class ManualOrderScreen extends BaseScreen
             return $this->plans($admin, $id, 1);
         }
         $open = array_values(array_filter(self::planServers($plan), static fn(array $server): bool => $server['reason'] === null));
-        $admin->remember(self::ID, ['plan' => $planId, 'server' => count($open) === 1 ? $open[0]['id'] : null, 'amount' => null]);
+        $admin->remember(self::ID, ['plan' => $planId, 'server' => count($open) === 1 ? $open[0]['id'] : null, 'amount' => null, 'picks' => null]);
 
         return $this->next($admin, $id);
     }
@@ -414,7 +446,7 @@ final class ManualOrderScreen extends BaseScreen
      */
     private static function planServers(array $plan): array
     {
-        return array_map(static fn(array $entry): array => self::choice(Json::part($entry, 'server'), Customer::text($entry, 'unsellable_reason')), Json::rows($plan, 'servers'));
+        return array_map(static fn(array $entry): array => self::choice(Json::part($entry, 'server'), Json::text($entry, 'unsellable_reason')), Json::rows($plan, 'servers'));
     }
 
     /**
@@ -426,7 +458,7 @@ final class ManualOrderScreen extends BaseScreen
      */
     private static function choice(array $server, ?string $reason): array
     {
-        return ['id' => Customer::int($server, 'id'), 'name' => Fmt::name(Customer::text($server, 'name')), 'reason' => $reason];
+        return ['id' => Customer::int($server, 'id'), 'name' => Fmt::name(Json::text($server, 'name')), 'reason' => $reason];
     }
 
     /**
@@ -444,7 +476,7 @@ final class ManualOrderScreen extends BaseScreen
             return $plan === null ? [] : self::planServers($plan);
         }
 
-        return array_map(static fn(array $server): array => self::choice($server, Customer::text($server, 'unsellable_reason')), Json::rows($admin->api->get('/plans/options'), 'servers'));
+        return array_map(static fn(array $server): array => self::choice($server, Json::text($server, 'unsellable_reason')), Json::rows($admin->api->get('/plans/options'), 'servers'));
     }
 
     /**
@@ -540,7 +572,7 @@ final class ManualOrderScreen extends BaseScreen
             $prompt->current(Fmt::plain(Fmt::money($draft['amount'])), false);
         }
         $plan = ($draft['kind'] ?? null) === 'plan' && is_int($draft['plan'] ?? null) ? $this->plan($admin, $draft['plan']) : null;
-        $price = $plan === null ? 0 : (int) round((float) Customer::money($plan['price'] ?? null));
+        $price = $plan === null ? 0 : (int) Money::digits(Customer::money($plan['price'] ?? null));
         if ($price > 0) {
             $prompt->choices(Button::to('💰 قیمت پلن: ' . Fmt::money($price), self::ID, 'amtp', $id, $price));
         }
@@ -581,7 +613,7 @@ final class ManualOrderScreen extends BaseScreen
         $draft = $this->draft($admin, $id) ?? [];
         $prompt = (new Prompt('یادداشت', self::ID, 'note', [$id], 'کنار سفارش می‌ماند و در گروه گزارش‌ها گفته می‌شود؛ مشتری آن را نمی‌بیند.', $this->leave($id, true)))
             ->example('پرداخت نقدی در دفتر')
-            ->limits('تا ' . Persian::number(Input::NOTE_MAX) . ' نویسه')
+            ->limits('تا ' . Persian::number(Input::NOTE_MAX) . ' کاراکتر')
             ->choices(Button::to('⏭ بدون یادداشت', self::ID, 'ntskip', $id));
         if (is_string($draft['note'] ?? null) && $draft['note'] !== '') {
             $prompt->current($draft['note']);
@@ -605,7 +637,8 @@ final class ManualOrderScreen extends BaseScreen
 
     /**
      * The order said before it is made (the panel's preview) as a card — what it delivers, where, its name and note, how
-     * it is paid and the amount, its total —, a wallet's balance after it, «✔️ ثبت و تحویل سفارش» and «✏️» per field.
+     * it is paid and the amount, its total —, a wallet's balance after it, the gifts that go with it, «✔️ ثبت و تحویل
+     * سفارش» and «✏️» per field.
      */
     private function summary(Admin $admin, int $id): View
     {
@@ -614,9 +647,16 @@ final class ManualOrderScreen extends BaseScreen
         $plan = $kind === 'plan' && is_int($draft['plan'] ?? null) ? $this->plan($admin, $draft['plan']) : null;
         $server = $this->server($admin, $id);
         $gb = $kind === 'plan' ? self::gbOf($plan['traffic_gb'] ?? 0) : self::gbOf($draft['gb'] ?? 0);
-        $service = $kind === 'plan'
-            ? ($plan === null ? 'این پلن دیگر پیدا نشد' : '«' . Fmt::e(Fmt::name(Customer::text($plan, 'name'))) . '» · ' . self::package($gb, Customer::int($plan, 'duration_hours'), Customer::int($plan, 'ip_limit')))
-            : Fmt::bare(self::KINDS['custom']) . ' · ' . self::package($gb, Customer::int($draft, 'days') * 24, Customer::int($draft, 'devices'));
+        // The price per GB shown here goes with the order (ShownGbPrice): changed before «✔️ ثبت», it is said first.
+        $gbPrice = $plan !== null && CatalogFmt::usage($plan) ? CatalogFmt::amount($plan['gb_price'] ?? null) : null;
+        $admin->remember(self::ID, [ShownGbPrice::FIELD => $gbPrice]);
+        $service = match (true) {
+            $kind !== 'plan' => Fmt::bare(self::KINDS['custom']) . ' · ' . self::package($gb, Customer::int($draft, 'days') * 24, Customer::int($draft, 'devices')),
+            $plan === null => 'این پلن دیگر پیدا نشد',
+            // Paid for as used: its customer's wallet pays each GB at its price per GB, the service off at no balance.
+            CatalogFmt::usage($plan) => '«' . Fmt::e(Fmt::name(Json::text($plan, 'name'))) . '» · ' . Messages::usageTerms($gbPrice) . ' · ' . Messages::devices(Customer::int($plan, 'ip_limit')),
+            default => '«' . Fmt::e(Fmt::name(Json::text($plan, 'name'))) . '» · ' . self::package($gb, Customer::int($plan, 'duration_hours'), Customer::int($plan, 'ip_limit')),
+        };
         $payment = (string) ($draft['payment'] ?? 'free');
         $amount = is_int($draft['amount'] ?? null) ? $draft['amount'] : 0;
         $name = is_string($draft['name'] ?? null) && $draft['name'] !== '' ? $draft['name'] : null;
@@ -641,7 +681,21 @@ final class ManualOrderScreen extends BaseScreen
         ]);
         if (!$admin->seat->shop()->isMain() && $gb > 0) {
             $traffic = $this->agentTraffic($admin);
-            $view->line(Customer::gb($gb) . ' از حجم ربات این فروشگاه کم می‌شود' . ($traffic === null ? '' : ' (' . Fmt::bytes($traffic) . ' مانده)') . '.');
+            $view->line(Customer::gb($gb) . ' از حجم ربات این فروشگاه کم می‌شود' . ($traffic === null ? '' : ' (مانده: ' . Fmt::trafficBalance($traffic) . ')') . '.');
+        }
+        $given = ($draft['gifts'] ?? null) !== false;
+        try {
+            [$offers, $key] = self::promised($admin, $id, $draft, $plan);
+        } catch (ApiRefusal $refusal) {
+            // Its server or its plan gone or kept from the shop since: the order would be refused with the same words.
+            $view->line('⚠️ ' . Fmt::e($refusal->lines()));
+            [$offers, $key] = [[], null];
+        }
+        // Sent back with the order (giftsBody()): others by then are said first, as the price per GB is.
+        $admin->remember(self::ID, ['shown' => $key === null ? null : ['key' => $key, 'picks' => array_values(array_filter(array_map(self::chosen(...), $offers)))]]);
+        self::gifts($view, $offers, $given);
+        if (!$admin->seat->shop()->isMain() && $given && self::takeTraffic($offers)) {
+            $view->line('حجم هدیه‌ها هم از حجم ربات این فروشگاه کم می‌شود.');
         }
         $view->note('با ثبت، سرویس بلافاصله ساخته و تحویل می‌شود و به مشتری خبر داده می‌شود.');
 
@@ -649,7 +703,17 @@ final class ManualOrderScreen extends BaseScreen
             ? [Button::to(Words::edit('پلن'), self::ID, 'pl', $id, 1)]
             : [Button::to(Words::edit('حجم'), self::ID, 'gb', $id), Button::to(Words::edit('مدت'), self::ID, 'days', $id), Button::to(Words::edit('تعداد کاربر'), self::ID, 'dev', $id)];
 
-        return $view->row(Button::to('✔️ ثبت و تحویل سفارش', self::ID, 'make', $id)->success())
+        $view->row(Button::to('✔️ ثبت و تحویل سفارش', self::ID, 'make', $id)->about(self::order($this->draft($admin, $id) ?? [])[1])->success());
+        if ($offers !== []) {
+            foreach ($given ? $offers : [] as $offer) {
+                $view->row(self::toPick($offer) ? Button::to(Fmt::cut(Words::edit('هدیه «' . Fmt::name(Json::text($offer, 'name')) . '»'), 40), self::ID, 'gfc', $id, (int) ($offer['offer_id'] ?? 0)) : null);
+            }
+            $view->row($given
+                ? Button::to(Icons::PURCHASE_GIFTS . ' بدون هدیه‌های پلن', self::ID, 'gf', $id, 0)
+                : Button::to(Icons::PURCHASE_GIFTS . ' هدیه‌های پلن هم داده شود', self::ID, 'gf', $id, 1));
+        }
+
+        return $view
             ->grid(
                 2,
                 ...$edits,
@@ -663,6 +727,166 @@ final class ManualOrderScreen extends BaseScreen
                 ],
             )
             ->row($this->cancel($id));
+    }
+
+    /**
+     * The gifts the order would bring its customer if it were made now, offer by offer with the gift taken of each choice
+     * (GET /users/{id}/orders/gifts: what the order itself keeps), and the key they go by; none and no key for a free order
+     * — a gift itself — and for support's own numbers.
+     *
+     * @param array<string, mixed> $draft
+     * @param array<string, mixed>|null $plan
+     * @return array{0: list<array<string, mixed>>, 1: string|null}
+     * @throws ApiRefusal
+     */
+    private static function promised(Admin $admin, int $id, array $draft, ?array $plan): array
+    {
+        if ($plan === null || ($draft['payment'] ?? null) === 'free') {
+            return [[], null];
+        }
+        $picks = self::picks($draft);
+        $answer = $admin->api->get("/users/{$id}/orders/gifts", [
+            'plan_id' => (int) ($plan['id'] ?? 0),
+            'server_id' => (int) ($draft['server'] ?? 0),
+            'amount' => (string) ($draft['amount'] ?? ''),
+            'gift_picks' => $picks === [] ? null : implode(',', $picks),
+        ]);
+
+        return [Json::rows($answer, 'gifts'), Json::text($answer, 'gifts_key')];
+    }
+
+    /**
+     * The gifts on the order said: each offer with what it gives — the one picked of a choice —, or that none goes with
+     * it.
+     *
+     * @param list<array<string, mixed>> $offers
+     */
+    private static function gifts(View $view, array $offers, bool $given): void
+    {
+        if ($offers === []) {
+            return;
+        }
+        $view->section(Icons::PURCHASE_GIFTS . ' هدیه‌های پلن');
+        if (!$given) {
+            $view->line('همراه این سفارش هدیه‌ای داده نمی‌شود.');
+
+            return;
+        }
+        $lines = array_map(static function (array $offer): string {
+            $gifts = Json::rows($offer, 'gifts');
+
+            return '• <b>' . Fmt::e(Fmt::name(Json::text($offer, 'name'))) . '</b>: '
+                . Fmt::e(self::toPick($offer) ? Gifts::words(Marketing::find($gifts, self::chosen($offer) ?? 0) ?? $gifts[0]) . ' (به انتخاب شما)' : Gifts::giving($offer['mode'] ?? null, $gifts));
+        }, $offers);
+        $shown = Gifts::pages(array_map(mb_strlen(...), $lines), self::GIFTS_ROOM)[0];
+        foreach ($shown as $place) {
+            $view->line($lines[$place]);
+        }
+        if (count($shown) < count($lines)) {
+            $view->line('و ' . Persian::number(count($lines) - count($shown)) . ' هدیه دیگر.');
+        }
+        $view->line('<i>همان هدیه‌هایی که با خرید این پلن می‌آید، همراه سفارش به مشتری داده می‌شود.</i>');
+    }
+
+    /**
+     * Whether an offer leaves support a gift to pick: a choice of more than one the order can be given.
+     *
+     * @param array<string, mixed> $offer
+     */
+    private static function toPick(array $offer): bool
+    {
+        return ($offer['mode'] ?? null) === GiftMode::Choice->value && count(Json::rows($offer, 'gifts')) > 1;
+    }
+
+    /**
+     * The gift of a choice the order takes — the one picked, else its first —, as the server marked it; null for an offer
+     * that is no choice.
+     *
+     * @param array<string, mixed> $offer
+     */
+    private static function chosen(array $offer): ?int
+    {
+        foreach (Json::rows($offer, 'gifts') as $gift) {
+            if (Json::on($gift, 'picked')) {
+                return (int) ($gift['id'] ?? 0);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether what these offers give may be traffic — extra on the service, or a free service's own —: it comes out of the
+     * agent's bot too.
+     *
+     * @param list<array<string, mixed>> $offers
+     */
+    private static function takeTraffic(array $offers): bool
+    {
+        foreach ($offers as $offer) {
+            $chosen = self::chosen($offer);
+            foreach (Json::rows($offer, 'gifts') as $gift) {
+                if (($chosen === null || ($gift['id'] ?? null) === $chosen) && in_array($gift['kind'] ?? null, [GiftKind::Traffic->value, GiftKind::Service->value], true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The gifts picked so far, by their offers.
+     *
+     * @param array<string, mixed> $draft
+     * @return array<int, int>
+     */
+    private static function picks(array $draft): array
+    {
+        $picks = [];
+        foreach (is_array($draft['picks'] ?? null) ? $draft['picks'] : [] as $offer => $gift) {
+            $picks[(int) $offer] = (int) $gift;
+        }
+
+        return $picks;
+    }
+
+    /** The gifts of a choice offer to pick one of for the customer, the one the order takes marked. */
+    private function pickGift(Admin $admin, int $id, int $offerId): View
+    {
+        $draft = $this->draft($admin, $id) ?? [];
+        $plan = ($draft['kind'] ?? null) === 'plan' && is_int($draft['plan'] ?? null) ? $this->plan($admin, $draft['plan']) : null;
+        $offer = array_values(array_filter(self::promised($admin, $id, $draft, $plan)[0], static fn(array $offer): bool => ($offer['offer_id'] ?? null) === $offerId))[0] ?? null;
+        if ($offer === null || !self::toPick($offer)) {
+            $admin->alert('این هدیه دیگر انتخابی ندارد؛ هدیه‌های این سفارش را دوباره ببینید.');
+
+            return $this->next($admin, $id);
+        }
+        $view = $this->step($admin, $id, 'از هدیه «' . Fmt::e(Fmt::name(Json::text($offer, 'name'))) . '» کدام به مشتری داده شود؟');
+        foreach (Json::rows($offer, 'gifts') as $gift) {
+            $view->row(Button::to(Fmt::cut((Json::on($gift, 'picked') ? Words::PICKED : '') . Gifts::words($gift), 48), self::ID, 'gfp', $id, $offerId, (int) ($gift['id'] ?? 0)));
+        }
+
+        return $view->row($this->leave($id, true));
+    }
+
+    /**
+     * What the order sends of its gifts: none of them when switched off, else those the summary showed, by their key and
+     * the one taken of each choice.
+     *
+     * @param array<string, mixed> $draft
+     * @return array<string, mixed>
+     */
+    private static function giftsBody(array $draft): array
+    {
+        if (($draft['kind'] ?? null) !== 'plan' || ($draft['payment'] ?? null) === 'free') {
+            return [];
+        }
+        $shown = is_array($draft['shown'] ?? null) ? $draft['shown'] : [];
+
+        return ($draft['gifts'] ?? null) === false
+            ? ['with_gifts' => false]
+            : ['with_gifts' => true, 'gift_picks' => $shown['picks'] ?? [], 'expected_gifts' => $shown['key'] ?? null];
     }
 
     /** The traffic an agent's bot may still sell, in bytes — their own account's, as their panel reads it —; null for any other seat. */
@@ -685,8 +909,59 @@ final class ManualOrderScreen extends BaseScreen
     private function make(Admin $admin, int $id): View
     {
         $draft = $this->draft($admin, $id) ?? [];
+        [$body, $key] = self::order($draft);
+        try {
+            $answer = $admin->api->post("/users/{$id}/orders", $body + self::giftsBody($draft), ['Idempotency-Key' => $key]);
+        } catch (ApiRefusal $refusal) {
+            // The price per GB or the gifts, as the summary no longer shows them: said over the order as it is now.
+            $admin->alert($refusal->field(ShownGbPrice::FIELD) ?? $refusal->field('expected_gifts') ?? $refusal->field('gift_picks') ?? throw $refusal);
+
+            return $this->summary($admin, $id);
+        }
+        $admin->forget(self::ID);
+
+        $order = Json::part($answer, 'order');
+        $service = Json::object($answer, 'subscription');
+        $gifts = array_map(GivenGiftsScreen::words(...), Json::rows($order, 'gifts'));
+        $number = Customer::int($order, 'id');
+        $notes = Json::text($order, 'notes');
+        [$title, $words] = match ($order['status'] ?? null) {
+            'fulfilled' => ['✅ سفارش برای ' . Customer::known($admin, $id) . ' ثبت و تحویل شد', 'به مشتری خبر داده شد.'],
+            'failed' => ['⚠️ سفارش ثبت شد ولی تحویلش ناموفق بود', trim(($notes ?? '') . ' از صفحه همین سفارش دوباره امتحان کنید.')],
+            'cancelled' => ['❌ سفارش ثبت نشد', $notes ?? ''],
+            default => ['⏳ سفارش ثبت شد و تحویلش در جریان است', 'نتیجه را در صفحه سفارش ببینید.'],
+        };
+        $view = View::make($title, ...Customer::under(Customer::known($admin, $id)))
+            ->card([
+                'سفارش' => Fmt::id($number),
+                'سرویس' => $service === null ? null : Fmt::ltr(Json::text($service, 'name')) . (is_array($service['server'] ?? null) ? ' · ' . Fmt::e(Fmt::name(Json::text($service['server'], 'name'))) : ''),
+                'هدیه' => $gifts === [] ? null : Fmt::e(Gifts::listed($gifts)),
+            ]);
+        if ($words !== '') {
+            $view->line(Fmt::e($words));
+        }
+
+        // Their «⬅️ بازگشت» comes to the customer's page, as this screen's own does: this outcome is not drawn again.
+        return $view->row(
+            Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($number), OrderScreen::ID, Nav::SHOW, $number, ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, OrderScreen::ID, $number)),
+            $service === null ? null : Button::to(Icons::SERVICES . ' سرویس', SubscriptionScreen::ID, Nav::SHOW, Customer::int($service, 'id'), ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, SubscriptionScreen::ID, Customer::int($service, 'id'))),
+        )
+            ->row(Button::to(Words::add('سفارش دیگر'), self::ID, 'new', $id))
+            ->back(CustomerScreen::ID, Nav::SHOW, $id);
+    }
+
+    /**
+     * The order `$draft` says, as it is sent, and the Idempotency-Key it goes under — told by what support set, not by
+     * the gifts shown: an order made whose answer was lost brings others by then (a first purchase is one no more), and
+     * pressed again it is still that order. «✔️ ثبت» is about this key.
+     *
+     * @param array<string, mixed> $draft
+     * @return array{0: array<string, mixed>, 1: string}
+     */
+    private static function order(array $draft): array
+    {
         $body = ($draft['kind'] ?? null) === 'plan'
-            ? ['plan_id' => (int) ($draft['plan'] ?? 0)]
+            ? ['plan_id' => (int) ($draft['plan'] ?? 0)] + (is_string($draft[ShownGbPrice::FIELD] ?? null) ? [ShownGbPrice::FIELD => $draft[ShownGbPrice::FIELD]] : [])
             : ['traffic_gb' => (string) ($draft['gb'] ?? ''), 'days' => (string) ($draft['days'] ?? ''), 'devices' => (string) ($draft['devices'] ?? '')];
         $body += [
             'server_id' => (int) ($draft['server'] ?? 0),
@@ -697,34 +972,7 @@ final class ManualOrderScreen extends BaseScreen
         if (($draft['payment'] ?? null) !== 'free') {
             $body['amount'] = (string) ($draft['amount'] ?? '');
         }
-        $answer = $admin->api->post("/users/{$id}/orders", $body, ['Idempotency-Key' => Customer::requestKey($draft, $body)]);
-        $admin->forget(self::ID);
 
-        $order = Json::part($answer, 'order');
-        $service = is_array($answer['subscription'] ?? null) ? $answer['subscription'] : null;
-        $number = Customer::int($order, 'id');
-        $notes = Customer::text($order, 'notes');
-        [$title, $words] = match ($order['status'] ?? null) {
-            'fulfilled' => ['✅ سفارش برای ' . Customer::known($admin, $id) . ' ثبت و تحویل شد', 'به مشتری خبر داده شد.'],
-            'failed' => ['⚠️ سفارش ثبت شد ولی تحویلش ناموفق بود', trim(($notes ?? '') . ' از صفحه همین سفارش دوباره امتحان کنید.')],
-            'cancelled' => ['❌ سفارش ثبت نشد', $notes ?? ''],
-            default => ['⏳ سفارش ثبت شد و تحویلش در جریان است', 'نتیجه را در صفحه سفارش ببینید.'],
-        };
-        $view = View::make($title, ...Customer::under(Customer::known($admin, $id)))
-            ->card([
-                'سفارش' => Fmt::id($number),
-                'سرویس' => $service === null ? null : Fmt::ltr(Customer::text($service, 'name')) . (is_array($service['server'] ?? null) ? ' · ' . Fmt::e(Fmt::name(Customer::text($service['server'], 'name'))) : ''),
-            ]);
-        if ($words !== '') {
-            $view->line(Fmt::e($words));
-        }
-
-        // Their «⬅️ بازگشت» comes to the customer's page, as this screen's own does: this outcome is not drawn again.
-        return $view->row(
-            Button::to(Icons::ORDERS . ' سفارش ' . Fmt::id($number), 'orv', Nav::SHOW, $number, ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, 'orv', $number)),
-            $service === null ? null : Button::to(Icons::SERVICES . ' سرویس', 'sbv', Nav::SHOW, Customer::int($service, 'id'), ...CustomerRowsScreen::origin($admin, CustomerScreen::ID, $id, 'sbv', Customer::int($service, 'id'))),
-        )
-            ->row(Button::to(Words::add('سفارش دیگر'), self::ID, 'new', $id))
-            ->back(CustomerScreen::ID, Nav::SHOW, $id);
+        return [$body, Customer::requestKey($draft, $body + ['gifts' => ($draft['gifts'] ?? null) !== false, 'picks' => self::picks($draft)])];
     }
 }

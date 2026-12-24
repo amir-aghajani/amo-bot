@@ -5,20 +5,22 @@ import { Link, useSearchParams } from 'react-router'
 import { keys } from '@/apps/app/lib/query'
 import { useShop } from '@/apps/app/lib/session'
 import { store } from '@/apps/app/lib/store'
+import { termKey, termKeys, USAGE_SHORT } from '@/apps/app/lib/usage'
 import { PlanCard, termLabel } from '@/apps/app/screens/buy/parts/plan-card'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Button } from '@/apps/app/ui/button'
 import { Chip } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, Notice, Skeleton } from '@/apps/app/ui/states'
+import { Empty, FirstRead, Notice, Skeleton } from '@/apps/app/ui/states'
 import { ACCENT_FILL, IconTile } from '@/apps/app/ui/visuals'
 import type { NamedRef, StorePlan, StorePlansResponse } from '@/lib/api-types'
 import { cn } from '@/lib/utils'
 
 /*
  * «خرید» — what the shop sells this customer now (`GET /plans`, read signed in: their own prices), as the bot's
- * «خرید اشتراک» offers it: its categories as chips, and, while the plans differ in them, their terms and their locations
- * to narrow the list by. A plan's card opens its checkout (with the location picked here, if any). Above them the ways
+ * «خرید اشتراک» offers it: its categories as chips, and, while the plans differ in them, their terms (the usage plans,
+ * which have none, a chip of their own: «مصرفی») and their locations to narrow the list by. A plan's card opens its
+ * checkout (with the location picked here, if any). Above them the ways
  * in that are no plan: a service the customer builds, and a free test account, while the shop offers them. The filters
  * live in the address, so coming back from a plan finds them as they were.
  */
@@ -31,12 +33,9 @@ const groupKey = (group: Group): string => (group.category === null ? 'other' : 
 /** A group's chip and heading: its category's name; «سایر پلن‌ها», as the bot says, for the plans of none. */
 const groupName = (group: Group): string => group.category?.name ?? 'سایر پلن‌ها'
 
-/** The plans' terms, shortest first, a term that never ends last. */
-function termsOf(plans: readonly StorePlan[]): number[] {
-  const terms = [...new Set(plans.map((plan) => plan.duration_hours))]
-  terms.sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b))
-
-  return terms
+/** A term chip's words: its term («۱ ماهه»), or «مصرفی» for the usage plans (lib/usage's termKey()). */
+function termChip(key: string): string {
+  return key === 'usage' ? USAGE_SHORT : termLabel(Number(key))
 }
 
 /** The locations the plans are sold on, each once, in the order they first come. */
@@ -79,14 +78,14 @@ export default function CatalogScreen() {
   const category = groups.some((group) => groupKey(group) === params.get('category')) ? params.get('category') : null
   const inCategory = category === null ? groups : groups.filter((group) => groupKey(group) === category)
   const categoryPlans = inCategory.flatMap((group) => group.plans)
-  const terms = termsOf(categoryPlans)
+  const terms = termKeys(categoryPlans)
   const locations = locationsOf(categoryPlans)
-  const term = terms.find((hours) => String(hours) === params.get('term')) ?? null
+  const term = terms.find((key) => key === params.get('term')) ?? null
   const server = locations.find((location) => String(location.id) === params.get('server')) ?? null
   const shown = inCategory
     .map((group) => ({
       ...group,
-      plans: group.plans.filter((plan) => (term === null || plan.duration_hours === term) && (server === null || plan.locations.some((location) => location.id === server.id))),
+      plans: group.plans.filter((plan) => (term === null || termKey(plan) === term) && (server === null || plan.locations.some((location) => location.id === server.id))),
     }))
     .filter((group) => group.plans.length > 0)
 
@@ -101,10 +100,10 @@ export default function CatalogScreen() {
         </div>
       )}
 
-      {plans.isPending ? (
-        <CatalogSkeleton />
-      ) : plans.isError ? (
-        <ErrorView error={plans.error} retry={() => void plans.refetch()} />
+      {plans.data === undefined ? (
+        <FirstRead of={plans}>
+          <CatalogSkeleton />
+        </FirstRead>
       ) : groups.length === 0 ? (
         <Empty icon={PackageX} title="فعلا پلنی برای فروش نیست" text="کمی بعد دوباره سر بزنید." />
       ) : (
@@ -129,9 +128,9 @@ export default function CatalogScreen() {
                   <Chip active={term === null} onClick={() => filter('term', null)}>
                     همه مدت‌ها
                   </Chip>
-                  {terms.map((hours) => (
-                    <Chip key={hours} active={term === hours} onClick={() => filter('term', String(hours))}>
-                      {termLabel(hours)}
+                  {terms.map((key) => (
+                    <Chip key={key} active={term === key} onClick={() => filter('term', key)}>
+                      {termChip(key)}
                     </Chip>
                   ))}
                 </ChipRow>

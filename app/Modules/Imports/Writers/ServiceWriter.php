@@ -28,17 +28,17 @@ use Illuminate\Support\Carbon;
  * The services stage: each service of the other bot found by its client's name on the server its panel maps to, and
  * taken into the shop as the panel has it (ProvisioningService::adopt()) — its link, traffic, end and switch the
  * panel's (one without a link only onto a server delivering configs alone; its configs are read by the customer's first
- * look, not one call per service here); nothing on the panel is changed, not even the client's comment. A server's clients are read once a step
- * (listClients(), or one by one from a panel that cannot list them — and from a «پنل سفارشی» one, whose listing may come
- * back short, each client the listing does not show), its contact recorded on the server; a panel that
- * does not answer is asked again the next few steps (the step stops before its service), then leaves its services for
- * a later import of the same data to pick up. A server that sells fixed packages takes none in (PACKAGE).
+ * look, not one call per service here); nothing on the panel is changed, not even the client's comment. A server's
+ * clients are read once a step (listClients(), or one by one from a panel that cannot list them — and from a «پنل سفارشی»
+ * one, whose listing may come back short, each client the listing does not show), its contact recorded on the server; a
+ * panel that does not answer is asked again the next few steps (the step stops before its service), then leaves its
+ * services for a later import of the same data to pick up. A server that sells fixed packages takes none in (PACKAGE).
  *
  * A service with a plan comes as one sold from it; one without, as a claimed one (`claimed_at`), which a renewal gives a
- * plan; a reminder the other bot sent for its term counted as sent. A client the shop keeps already stays its customer's — linked when that is this customer. One the other bot
- * believed gone from its panel (ImportedService::$maybeGone) and not there is counted as ended, never a problem —
- * remembered so, never looked for again by a later import while the other bot still believes it gone —; on a panel
- * that cannot be read, counted as ended too, for a later import to look for.
+ * plan; a reminder the other bot sent for its term counted as sent. A client the shop keeps already stays its customer's
+ * — linked when that is this customer. One the other bot believed gone from its panel (ImportedService::$maybeGone) and
+ * not there is counted as ended, never a problem — remembered so, never looked for again by a later import while the
+ * other bot still believes it gone —; on a panel that cannot be read, counted as ended too, for a later import to look for.
  */
 final class ServiceWriter
 {
@@ -64,6 +64,9 @@ final class ServiceWriter
      */
     private array $read = [];
 
+    /** @var array<int, list<int>> The servers of each server's panel (Server::ofItsPanel()), by its id, for this step. */
+    private array $panels = [];
+
     public function __construct(
         private readonly ProvisioningService $provisioning,
         private readonly ProviderRegistry $providers,
@@ -74,14 +77,14 @@ final class ServiceWriter
     /** A new step reads every panel afresh. */
     public function forget(): void
     {
-        $this->read = [];
+        $this->read = $this->panels = [];
     }
 
     public function write(Run $run, ImportedService $service): void
     {
         $key = $service->key;
         $reason = match (true) {
-            $service->reseller !== null && !$run->choices->on('resellers') => ProblemReason::Reseller,
+            $run->resellersOwn($service->reseller) => ProblemReason::Reseller,
             !$run->choices->on($service->test ? 'tests' : 'services') => ProblemReason::NotChosen,
             trim($service->remoteName) === '' => ProblemReason::Unreadable,
             default => null,
@@ -110,12 +113,11 @@ final class ServiceWriter
             return;
         }
 
-        $where = Run::isolate($service->remoteName) . ' — ' . $server->name;
+        $where = Text::isolated($service->remoteName) . ' — ' . $server->name;
         $customer = $this->links->customer($run->import, $service->customerKey);
         $user = $customer === null ? null : User::query()->find($customer);
         if ($user === null) {
-            // A customer brought and deleted by the owner since takes their services with them (brought once).
-            $run->skipped(self::KIND, $key, $this->links->brought($run->import, Links::CUSTOMER, $service->customerKey) ? ProblemReason::Removed : ProblemReason::NoCustomer, $where);
+            $run->skipped(self::KIND, $key, $run->withoutCustomer($service->customerKey, $service->reseller), $where);
 
             return;
         }
@@ -155,7 +157,9 @@ final class ServiceWriter
         }
 
         $plan = $service->planKey === null ? null : $this->links->target($run->import, Links::PLAN, $service->planKey);
-        $plan = $plan !== null && Plan::query()->whereKey($plan)->exists() ? $plan : null;
+        // Never put on a plan the wallet pays as used: a service brought in is no metered one, so it comes without a plan.
+        $plan = $plan === null ? null : Plan::query()->find($plan);
+        $plan = $plan !== null && !$plan->isUsage() ? $plan->id : null;
         $label = trim((string) $service->label);
         $carried = ['is_test' => $service->test, 'label' => $label === '' ? null : Text::fit($label, self::LABEL_MAX)]
             // Sold from a plan, it is no claimed service: renewed from its plan as any other.
@@ -191,7 +195,7 @@ final class ServiceWriter
     }
 
     /**
-     * Whether the shop keeps the client already — in any shop: this customer's service, now linked; anyone else's, left
+     * Whether the shop keeps the client already — in any shop, on any server of its panel: this customer's service, now linked; anyone else's, left
      * theirs (kept_already).
      *
      * @phpstan-impure It reads the shop as it is now: asked again after a clash, it may answer otherwise.
@@ -200,14 +204,14 @@ final class ServiceWriter
     {
         // A collation may take names apart by an emoji or a letter's case alone for one, as the row's unique key then
         // does: only the client of this very name is the customer's own to link; another holds the name for the shop.
-        $namesakes = Subscription::acrossShops()->where('server_id', $server->id)->where('remote_name', $client->name)->get();
+        $panel = $this->panels[$server->id] ??= $server->ofItsPanel();
+        $namesakes = Subscription::acrossShops()->whereIn('server_id', $panel)->where('remote_name', $client->name)->get();
         $kept = $namesakes->first(static fn(Subscription $service): bool => $service->remote_name === $client->name) ?? $namesakes->first();
         if ($kept === null) {
             return false;
         }
         if ($kept->remote_name === $client->name && (int) $kept->user_id === $user->id && (int) $kept->bot_id === (int) $user->bot_id) {
-            $this->links->add($run->import, Links::SERVICE, $key, $kept->id);
-            $run->linked(self::KIND);
+            $run->linkTo(Links::SERVICE, self::KIND, $key, $kept->id);
         } else {
             $run->skipped(self::KIND, $key, ProblemReason::KeptAlready, $where . ' (#' . $kept->id . ')');
         }

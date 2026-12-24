@@ -24,7 +24,9 @@ final class SignInInputTest extends HttpTestCase
 
     public function testACodeOrAUsernameThatIsNoTextOpensNothing(): void
     {
-        self::assertSame(401, $this->unchecked()->postJson('/api/agent/auth/link', ['code' => ['x']])->getStatusCode());
+        foreach ([['x'], ['nested' => ['y']], null, true, 0] as $code) {
+            self::assertSame(401, $this->unchecked()->postJson('/api/agent/auth/link', ['code' => $code])->getStatusCode(), (string) json_encode($code));
+        }
         self::assertSame(422, $this->unchecked()->postJson('/api/admin/auth/login', ['username' => ['root'], 'password' => self::ADMIN_PASSWORD])->getStatusCode());
     }
 }

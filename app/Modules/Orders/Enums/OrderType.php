@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Orders\Enums;
 
+use App\Support\Persian;
+
 /** What an order buys. */
 enum OrderType: string
 {
@@ -14,10 +16,12 @@ enum OrderType: string
     case ExtraTraffic = 'extra_traffic'; // traffic bought on top of a service the customer has
     case ExtraTime = 'extra_time';       // days bought on top of a service the customer has
     case ExtraDevices = 'extra_devices'; // devices (its IP limit) bought on top of a service the customer has
+    case Usage = 'usage';               // a customer's month of «پرداخت به ازای مصرف» wallet charges, gathered in one
 
     /**
      * What a customer buys for themselves: what discounts apply to, and what loyalty, cashback and the nightly draw count.
-     * Never a wallet top-up (its amount is what it buys) nor an agent's traffic (their level's price is the price).
+     * Never a wallet top-up (its amount is what it buys) nor an agent's traffic (their level's price is the price) — nor a
+     * month's usage, which no discount sees (it was charged as it was used).
      */
     public const FOR_THEMSELVES = [self::Purchase->value, self::Renewal->value, self::ExtraTraffic->value, self::ExtraTime->value, self::ExtraDevices->value];
 
@@ -31,7 +35,17 @@ enum OrderType: string
             self::ExtraTraffic => 'حجم اضافه',
             self::ExtraTime => 'زمان اضافه',
             self::ExtraDevices => 'کاربر اضافه',
+            self::Usage => 'پرداخت به ازای مصرف',
         };
+    }
+
+    /**
+     * What a checkout or a delivery that meets a month's usage order throws: its rollup writes it fulfilled, with its
+     * payment (Metering\Services\UsageRollup), so neither ever has one.
+     */
+    public static function usageNotDelivered(): \LogicException
+    {
+        return new \LogicException("A month's usage order is written fulfilled by its rollup: it is never paid at a checkout, nor delivered.");
     }
 
     /** Whether the customer buys it for themselves (FOR_THEMSELVES). */
@@ -43,7 +57,7 @@ enum OrderType: string
     /** FOR_THEMSELVES in words, for a refusal: «خرید، تمدید، حجم اضافه، زمان اضافه یا کاربر اضافه». */
     public static function forThemselvesInWords(): string
     {
-        return self::either(array_map(static fn(string $type): string => self::from($type)->label(), self::FOR_THEMSELVES));
+        return Persian::either(array_map(static fn(string $type): string => self::from($type)->label(), self::FOR_THEMSELVES));
     }
 
     /**
@@ -53,15 +67,7 @@ enum OrderType: string
      */
     public static function valuesInWords(array $types): string
     {
-        return self::either(array_map(static fn(self $type): string => $type->value, $types));
-    }
-
-    /** @param list<string> $words One of them, in words: «الف، ب یا ج». */
-    private static function either(array $words): string
-    {
-        $last = array_pop($words);
-
-        return $words === [] ? (string) $last : implode('، ', $words) . ' یا ' . $last;
+        return Persian::either(array_map(static fn(self $type): string => $type->value, $types));
     }
 
     /**
@@ -72,7 +78,7 @@ enum OrderType: string
     {
         return match ($this) {
             self::Renewal, self::ExtraTraffic, self::ExtraTime, self::ExtraDevices => true,
-            self::Purchase, self::WalletTopUp, self::Traffic => false,
+            self::Purchase, self::WalletTopUp, self::Traffic, self::Usage => false,
         };
     }
 }

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace App\Console\Commands;
 
+use App\Core\Exceptions\ShopBusyException;
+use App\Core\Installation;
+use App\Core\Logging\Redact;
+use App\Core\Scheduling\ShopWork;
 use App\Core\Support\Sleeper;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportPhase;
@@ -21,7 +25,8 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 /**
  * An import from another bot worked from a shell, for an owner who has one (the panel works it a request at a time
  * without): read through to its review, or written through to its end, a step at a time with its progress printed after
- * each. While another step holds the import (the panel's, another import:run) it waits for it, a while. The review —
+ * each. While another step holds the import (the panel's, another import:run), an update installs or a backup is
+ * restored it waits for that, a while. The review —
  * what to bring, where each panel's services go — is the panel's.
  */
 #[AsCommand(name: 'import:run', description: 'Work an import from another bot through to its review or its end (the panel does it a step a request)')]
@@ -37,6 +42,7 @@ final class ImportRunCommand extends Command
     public function __construct(
         private readonly Imports $imports,
         private readonly Sleeper $sleeper,
+        private readonly Installation $installation,
         private readonly ?\Closure $budget = null,
     ) {
         parent::__construct();
@@ -50,6 +56,11 @@ final class ImportRunCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $io = new SymfonyStyle($input, $output);
+        if (!$this->installation->isOpen()) {
+            $io->error($this->installation->isInstalled() ? 'The database waits for its upgrades: finish them on the panel\'s update screen, then run this again.' : 'The shop is not installed: finish its installer in the browser first.');
+
+            return Command::FAILURE;
+        }
         $id = Input::integerOf($input->getArgument('id')) ?? 0;
         try {
             $import = $this->imports->find($id);
@@ -61,7 +72,14 @@ final class ImportRunCommand extends Command
 
         $waits = 0;
         while (self::stepping($import)) {
-            if ($this->imports->advance($import, $this->budget === null ? Budget::seconds(Imports::STEP_SECONDS) : ($this->budget)())) {
+            $holder = "Another step of import #{$id} (the panel's, or another import:run)";
+            try {
+                $stepped = $this->imports->advance($import, $this->budget === null ? Budget::seconds(Imports::STEP_SECONDS) : ($this->budget)());
+            } catch (ShopBusyException $e) {
+                $holder = $e->running === ShopWork::Restore ? 'A backup\'s restore' : 'An update\'s install';
+                $stepped = false;
+            }
+            if ($stepped) {
                 $waits = 0;
                 if (self::stepping($import)) {
                     $io->writeln('  ' . self::progress($this->imports->present($import)));
@@ -70,12 +88,12 @@ final class ImportRunCommand extends Command
                 continue;
             }
             if ($waits === self::WAITS) {
-                $io->warning(sprintf('Another step of import #%d is still running after %d minutes. Run this again once it has finished.', $id, intdiv(self::WAITS * self::WAIT_SECONDS, 60)));
+                $io->warning(sprintf('%s is still running after %d minutes. Run this again once it has finished.', $holder, intdiv(self::WAITS * self::WAIT_SECONDS, 60)));
 
                 return Command::FAILURE;
             }
             if ($waits++ === 0) {
-                $io->writeln("  Another step of import #{$id} is running (the panel's, or another import:run): waiting for it …");
+                $io->writeln("  {$holder} is running: waiting for it …");
             }
             $this->sleeper->sleep(self::WAIT_SECONDS);
         }
@@ -92,7 +110,7 @@ final class ImportRunCommand extends Command
             return Command::SUCCESS;
         }
 
-        $import->phase === ImportPhase::Failed ? $io->error($import->error ?? 'The import failed.') : $io->warning("Import #{$id} was cancelled.");
+        $import->phase === ImportPhase::Failed ? $io->error(Redact::text($import->error ?? 'The import failed.')) : $io->warning("Import #{$id} was cancelled.");
 
         return Command::FAILURE;
     }

@@ -63,7 +63,7 @@ export function ServiceNameField({ modes, value, onChange, error }: ServiceNameF
   return (
     <Section title="نام کاربری سرویس">
       <div className="flex flex-col gap-3 p-3">
-        <Segmented value={value.mode} options={modes.map((mode) => ({ value: mode, label: MODES[mode].label }))} onChange={(mode) => onChange({ ...value, mode })} />
+        <Segmented label="نام کاربری سرویس" value={value.mode} options={modes.map((mode) => ({ value: mode, label: MODES[mode].label }))} onChange={(mode) => onChange({ ...value, mode })} />
         {value.mode === 'custom' && (
           <TextInput
             ltr

@@ -1,6 +1,6 @@
 import type { CustomPanelRecipe, DriverDescription, DriverValues, FieldDescription, SecretState } from '@/lib/api-types'
 import { readRecipe, recipeToSend } from '@/lib/custom-panel/recipe'
-import { digitsOnly, toLatinDigits, tomanOf, wholesOf } from '@/lib/format'
+import { digitsOnly, hostOf, latinText, toLatinDigits, tomanOf, wholesOf } from '@/lib/format'
 import { originOf } from '@/lib/utils'
 
 /*
@@ -119,27 +119,16 @@ export function leftBehind(driver: DriverDescription, field: FieldDescription, d
   })
 }
 
-/** A panel's proxy host, a text field the server keeps in a form of its own (Providers\Forms\ProxyHost::read()). */
-const PROXY_HOST = 'proxy_host'
-
-/**
- * A host as the server keeps it: its digits (and «٫») Latin, in lower case, an IPv6 address without its brackets —
- * «Proxy.Example.com» is the proxy.example.com kept.
- */
-function hostOf(text: string): string {
-  const host = toLatinDigits(text).replace(/٫/g, '.').replace(/٬/g, '').toLowerCase()
-  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
-}
-
 /**
  * What identifies a field's value, as the server compares a bound secret's fields — by what it reads: a number its
- * digits, an amount its Toman, a list its numbers («50, 100» is what [50, 100] was), an address its origin, a proxy's
- * host as it keeps it.
+ * digits, an amount its Toman, a list its numbers («50, 100» is what [50, 100] was), an address its origin, a host as it
+ * keeps it.
  */
 function identity(field: FieldDescription, value: string | boolean | number | number[]): string {
   const text = Array.isArray(value) ? value.join(', ') : String(value).trim()
-  if (field.name === PROXY_HOST) return hostOf(text)
   switch (field.type) {
+    case 'host':
+      return hostOf(text)
     case 'number':
       return digitsOnly(text)
     case 'amount':
@@ -147,7 +136,8 @@ function identity(field: FieldDescription, value: string | boolean | number | nu
     case 'list':
       return (wholesOf(text) ?? [text]).join(',')
     case 'url':
-      return originOf(text)
+      // A port typed on a Persian keyboard («:۲۰۵۳») is the port.
+      return originOf(latinText(text))
     default:
       return text
   }

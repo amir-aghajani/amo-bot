@@ -80,7 +80,7 @@ export function LevelsList() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} title={(level) => (level ? `ویرایش «${level.name}»` : 'افزودن سطح')}>
+      <EditorModal editor={editor} rows={list.rows} title={(level) => (level ? `ویرایش «${level.name}»` : 'افزودن سطح')}>
         {(level) => (
           <LevelForm
             level={level}

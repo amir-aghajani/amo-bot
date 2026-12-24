@@ -5,13 +5,8 @@ import { formatNumber } from '@/lib/format'
 
 /*
  * A list of rows edited in place — the extras' amounts offered, the builder's price tiers, a card method's cards —: each
- * row keyed by the draft's own number, removed by its button, and an add button after them.
+ * row keyed by the draft's own number (lib/next-key), removed by its button, and an add button after them.
  */
-
-/** A new row's key: one past the list's largest (0 for the first). The draft's own, never sent. */
-export function nextKey(keys: readonly number[]): number {
-  return Math.max(-1, ...keys) + 1
-}
 
 /** Where the focus goes once the rows have changed: a row's part, by the row's key — or the add button. */
 type FocusTarget = { row: number | string; part: string } | 'add'

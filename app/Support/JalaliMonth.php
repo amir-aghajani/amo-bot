@@ -24,16 +24,14 @@ final class JalaliMonth
     /** The month the moment falls in, on the shop's clock. */
     public static function of(\DateTimeInterface $moment): self
     {
-        $local = LocalTime::of($moment);
-        [$year, $month, $day] = Persian::jalali($local);
-        $start = $local->setTime(0, 0)->modify(sprintf('-%d days', $day - 1));
+        [$year, $month, $day] = Persian::jalali(LocalTime::of($moment));
         // A Jalali month is 29 to 31 days long: from its 30th day on, a day at a time until the next one begins.
-        $end = $start->modify('+29 days');
-        while (Persian::jalali($end)[1] === $month) {
-            $end = $end->modify('+1 day');
+        $next = 30 - $day;
+        while (Persian::jalali(LocalTime::of(LocalTime::midnight($moment, $next)))[1] === $month) {
+            $next++;
         }
 
-        return new self($year, $month, Carbon::instance($start)->utc(), Carbon::instance($end)->utc());
+        return new self($year, $month, LocalTime::midnight($moment, 1 - $day), LocalTime::midnight($moment, $next));
     }
 
     /** The month now. */

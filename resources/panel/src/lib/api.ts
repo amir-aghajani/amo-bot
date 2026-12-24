@@ -59,6 +59,14 @@ export function isTransportError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 0
 }
 
+/**
+ * No answer of the API's own came to a write — none at all, or a proxy's error page in its place, PHP maybe still at work
+ * behind it —: it may have been done all the same.
+ */
+export function unanswered(error: unknown): boolean {
+  return isTransportError(error) || (error instanceof ApiError && error.facts.foreign === true && error.status >= 500)
+}
+
 /** The server refused because the subject moved on: a 422 on `status` (paid, cancelled or decided meanwhile). */
 export function stateChanged(error: unknown): boolean {
   return error instanceof ApiError && error.field('status') !== undefined
@@ -70,27 +78,36 @@ export function shopMissing(error: unknown): boolean {
 }
 
 /**
+ * The agent's session in this browser is another agent's now: a 403 on `shop`. A second sign-in link, opened in another
+ * tab, replaced the session both tabs share, and this tab's requests still name the shop it shows — so none is done in
+ * the other's.
+ */
+export function sessionReplaced(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403 && error.field('shop') !== undefined
+}
+
+/**
  * The longest the panel waits for an answer, its body included. PHP ends every request well within this, so only a
  * stalled connection reaches it — but for a backup's, which wait longer (`timeoutMs`): a large file going either way
  * over a slow connection, or a restore, can take minutes.
  */
 const TIMEOUT_MS = 90_000
 
-type Listener = () => void
-const unauthorizedListeners = new Set<Listener>()
+type Listener = (error: ApiError) => void
+const sessionEndListeners = new Set<Listener>()
 
-/** Subscribe to 401 answers (lib/auth ends the session on one). */
-export function onUnauthorized(listener: Listener): () => void {
-  unauthorizedListeners.add(listener)
-  return () => unauthorizedListeners.delete(listener)
+/** Subscribe to the answers that end the tab's session (lib/auth): a 401, or another agent's session in its place (sessionReplaced). */
+export function onSessionEnd(listener: Listener): () => void {
+  sessionEndListeners.add(listener)
+  return () => sessionEndListeners.delete(listener)
 }
 
 interface RequestOptions {
   /** A sign-in (the owner's password, an agent's link): its 401 refuses the attempt only, and leaves an open session alone. */
   signIn?: boolean
   /**
-   * The change's `Idempotency-Key` (support's order by hand, a wallet's or an agent's traffic set right, a ticket's
-   * answer): the same key again is answered by what it did, never done a second time.
+   * The `Idempotency-Key` of a write that is not safe to send twice (useRequestKey: a wallet set right, a service
+   * extended, a message to a customer): the same key again is answered by what it did, never done a second time.
    */
   idempotencyKey?: string
   /** How long to wait for the answer, its body included, when it is longer than TIMEOUT_MS (a backup's). */
@@ -231,7 +248,7 @@ async function request<T>(
   let payload: unknown = null
   let readable = true
   try {
-    payload = text ? JSON.parse(text) : null
+    payload = JSON.parse(text)
   } catch {
     readable = false
   }
@@ -241,21 +258,23 @@ async function request<T>(
     // Every failure PHP answers has the shape {message, errors?, request_id}; anything else came from between the panel
     // and PHP (a host's or a proxy's page).
     const data = (readable && payload !== null && typeof payload === 'object' ? payload : {}) as Partial<ErrorResponse>
-    if (response.status === 401 && !signIn) {
-      unauthorizedListeners.forEach((listener) => listener())
-    }
-    const worded = typeof data.message === 'string'
-    throw new ApiError(response.status, worded ? (data.message ?? '') : `HTTP ${response.status} without the API's answer`, data.errors ?? {}, {
+    const message = typeof data.message === 'string' ? data.message : null
+    const error = new ApiError(response.status, message ?? `HTTP ${response.status} without the API's answer`, data.errors ?? {}, {
       endpoint,
       requestId: data.request_id ?? requestId,
       retryAfter: retryAfterOf(response),
-      foreign: !worded,
+      foreign: message === null,
       debug: data.debug ? `${data.debug.exception}: ${data.debug.detail}` : null,
       challenge: response.headers.get('WWW-Authenticate'),
     })
+    if (!signIn && (error.status === 401 || sessionReplaced(error))) {
+      sessionEndListeners.forEach((listener) => listener(error))
+    }
+    throw error
   }
 
-  // A success that is not JSON came from something between the panel and PHP.
+  // A success that is not JSON — an empty one too: PHP answers nothing as a 204 — came from something between the panel
+  // and PHP.
   if (!readable) {
     throw new ApiError(response.status, `HTTP ${response.status} that is not JSON`, {}, { endpoint, requestId, foreign: true })
   }
@@ -356,10 +375,14 @@ type KeysOf<T> = T extends unknown ? keyof T : never
 type Exact<B, Body> = B & { [K in Exclude<keyof B, KeysOf<Body>>]: never }
 
 /**
- * The arguments after a write's path: none when it takes no body; else the body — optional when one of the writes the
- * path matches takes none — and the request's options.
+ * The arguments after a write's path: its body — undefined for a write that takes none, optional when one of the writes
+ * the path matches does — and the request's options.
  */
-type BodyArgs<Body, B> = [Body] extends [undefined] ? [] : undefined extends Body ? [body?: Exact<B, NonNullable<Body>>, options?: RequestOptions] : [body: Exact<B, Body>, options?: RequestOptions]
+type BodyArgs<Body, B> = [Body] extends [undefined]
+  ? [body?: undefined, options?: RequestOptions]
+  : undefined extends Body
+    ? [body?: Exact<B, NonNullable<Body>>, options?: RequestOptions]
+    : [body: Exact<B, Body>, options?: RequestOptions]
 
 /**
  * A client of the API at `base`. Writes are typed by their path (`W`: PanelWrite, InstallWrite): the path picks the body
@@ -389,18 +412,30 @@ export function apiClient<W extends Write = never>(base: string, headers: () => 
   }
 }
 
-/** The owner's panel names the shop its tab shows on every request; an agent's panel names none. */
-const shopHeaders: Record<string, string> = appConfig.shop === null ? {} : { 'X-Shop': String(appConfig.shop) }
+/**
+ * The shop every request names: the one the owner's tab shows, by its address; an agent's, the one the tab's session was
+ * opened in — none until it is known. Every tab of a browser shares one session, so naming it is what keeps a tab's
+ * requests out of a shop it does not show.
+ */
+let shownShop: number | null = appConfig.shop
+
+/**
+ * An agent's session was opened, or read, in the shop `id`: the tab's requests name it from now on. It stays named once
+ * the session ended, so a request of a screen still closing is never done in the next one's shop.
+ */
+export function showShop(id: number): void {
+  if (appConfig.shop === null) shownShop = id
+}
 
 /** This panel's API (/api/admin or /api/agent), session-authenticated, in the shop the tab shows. */
-export const api = apiClient<PanelWrite>(appConfig.apiBase, () => shopHeaders)
+export const api = apiClient<PanelWrite>(appConfig.apiBase, (): Record<string, string> => (shownShop === null ? {} : { 'X-Shop': String(shownShop) }))
 
 /**
  * The address of an API file the browser fetches itself (an <img>, a <video>, a download link), which carries no
  * header: the shop goes in the `shop` query parameter instead.
  */
 export function mediaUrl(path: string, query: Record<string, string> = {}): string {
-  return withQuery(`${appConfig.apiBase}${path}`, new URLSearchParams({ ...query, ...(appConfig.shop === null ? {} : { shop: String(appConfig.shop) }) }))
+  return withQuery(`${appConfig.apiBase}${path}`, new URLSearchParams({ ...query, ...(shownShop === null ? {} : { shop: String(shownShop) }) }))
 }
 
 /** An address with its query after a `?` when it holds anything (read off its text: `URLSearchParams.size` is too new). */

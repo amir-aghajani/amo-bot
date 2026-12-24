@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace App\Modules\Discounts\Services;
 
+use App\Core\Database\KeyedRequest;
+use App\Core\Database\KeyedRequests;
+use App\Core\Database\OpenedRow;
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Models\PlanCategory;
 use App\Modules\Discounts\Models\Sale;
 use App\Support\Input;
+use App\Support\Text;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -19,6 +25,8 @@ use Illuminate\Database\Eloquent\Collection;
 final class Sales
 {
     public const NAME_MAX = 64;
+
+    public function __construct(private readonly KeyedRequests $requests) {}
 
     /**
      * Every sale, newest first.
@@ -31,24 +39,34 @@ final class Sales
     }
 
     /**
+     * A new sale — under the request's Idempotency-Key `$key`, when it sent one, made once: the same request again answers
+     * the sale the key made, as it is now.
+     *
      * @param array<string, mixed> $input
      * @throws ValidationException every refusal at once
+     * @throws KeyReusedException 422 on `idempotency_key`: the key was another request's
      */
-    public function create(array $input): Sale
+    public function create(array $input, ?string $key = null): Sale
     {
-        $sale = new Sale();
-        $this->save($sale, $input);
+        $fields = self::read(new Sale(), $input);
+        $request = KeyedRequest::of($key, CurrentBot::forNewRow(), 'sale', ['sale' => json_encode($fields, JSON_THROW_ON_ERROR)]);
+        $sale = null;
+        $earlier = $this->requests->record($request, static function () use ($fields, &$sale): int {
+            $sale = Sale::query()->create($fields);
 
-        return $sale;
+            return $sale->id;
+        });
+
+        return $sale ?? Sale::query()->findOrFail((int) $earlier);
     }
 
     /**
-     * @param array<string, mixed> $input
+     * @param array<string, mixed> $input The whole form, saved on the sale as it was opened (OpenedRow)
      * @throws ValidationException every refusal at once
      */
     public function update(Sale $sale, array $input): Sale
     {
-        $this->save($sale, $input);
+        OpenedRow::save($sale, $input, static fn() => $sale->fill(self::read($sale, $input))->save());
 
         return $sale;
     }
@@ -79,52 +97,54 @@ final class Sales
      */
     private function presentAll(Collection $sales): array
     {
-        $ids = $sales->flatMap(static fn(Sale $sale): array => $sale->plan_ids ?? [])->unique()->values()->all();
-        $names = $ids === [] ? [] : Plan::query()->whereIn('id', $ids)->pluck('name', 'id')->all();
-        $categoryIds = $sales->flatMap(static fn(Sale $sale): array => $sale->category_ids ?? [])->unique()->values()->all();
-        $categories = $categoryIds === [] ? [] : PlanCategory::query()->whereIn('id', $categoryIds)->pluck('name', 'id')->all();
+        $plans = DiscountForm::names($sales->pluck('plan_ids'), Plan::query());
+        $categories = DiscountForm::names($sales->pluck('category_ids'), PlanCategory::query());
 
         return array_values($sales->map(static fn(Sale $sale): array => [
             'id' => $sale->id,
             'name' => $sale->name,
             'percent' => $sale->percent,
             'order_types' => $sale->order_types,
-            'plans' => DiscountForm::named($sale->plan_ids, $names),
+            'plans' => DiscountForm::named($sale->plan_ids, $plans),
             'categories' => DiscountForm::named($sale->category_ids, $categories),
             'starts_at' => DiscountForm::moment($sale->starts_at),
             'ends_at' => DiscountForm::moment($sale->ends_at),
             'enabled' => $sale->enabled,
             'state' => $sale->windowState()->value,
             'created_at' => $sale->created_at?->toIso8601String(),
+            'updated_at' => $sale->updated_at?->toIso8601String(),
         ])->all());
     }
 
     /**
+     * The form's fields as `$sale` keeps them, every refusal at once.
+     *
      * @param array<string, mixed> $input
+     * @return array<string, mixed>
      * @throws ValidationException
      */
-    private function save(Sale $sale, array $input): void
+    private static function read(Sale $sale, array $input): array
     {
         $errors = [];
         $name = Input::text($input, 'name');
-        if ($name === '') {
+        if (Text::blank($name)) {
             $errors['name'][] = 'نام فروش ویژه را بنویسید.';
         } elseif (mb_strlen($name) > self::NAME_MAX) {
             $errors['name'][] = Validation::tooLong('نام', self::NAME_MAX);
         }
         $percent = Input::wholeOf($input['percent'] ?? null);
-        if ($percent === null || $percent < 1 || $percent > 100) {
-            $errors['percent'][] = 'درصد تخفیف باید عددی بین 1 تا 100 باشد.';
+        if ($percent === null || $percent < Validation::PERCENT_MIN || $percent > Validation::PERCENT_MAX) {
+            $errors['percent'][] = Validation::percentRange('درصد تخفیف');
         }
         $orderTypes = DiscountForm::kinds($input['order_types'] ?? null, $errors);
         [$planIds, $categoryIds] = DiscountForm::plans($input, $errors);
         if (!Input::isBoolean($input['enabled'] ?? null)) {
             $errors['enabled'][] = Validation::NOT_A_SWITCH;
         }
-        $window = DiscountForm::window($input, $errors);
+        $window = DiscountForm::window($input, $errors, $sale->ends_at);
         ValidationException::ifAny($errors);
 
-        $sale->fill([
+        return [
             'name' => $name,
             'percent' => $percent,
             'order_types' => $orderTypes,
@@ -133,6 +153,6 @@ final class Sales
             'starts_at' => $window['starts_at'],
             'ends_at' => $window['ends_at'],
             'enabled' => Input::truthy($input['enabled']),
-        ])->save();
+        ];
     }
 }

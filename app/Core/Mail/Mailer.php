@@ -7,6 +7,7 @@ namespace App\Core\Mail;
 use App\Core\Config\Repository as Config;
 use App\Core\Drivers\Registry;
 use App\Core\Forms\FieldType;
+use App\Support\Email as EmailAddress;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 use Symfony\Component\Mailer\Transport\TransportInterface;
@@ -16,7 +17,8 @@ use Symfony\Component\Mime\Exception\ExceptionInterface as MimeException;
 
 /**
  * Every email the app sends goes through here, from MAIL_FROM_ADDRESS. ready() says whether one can go at all; send() sends it or
- * throws MailFailedException, logging the transport's reason once with every mail driver's secret taken out.
+ * throws MailFailedException, logging the transport's reason once with every mail driver's secret taken out and the
+ * recipient masked.
  */
 final class Mailer
 {
@@ -57,7 +59,9 @@ final class Mailer
                 ->html($message->html));
         } catch (TransportExceptionInterface|MimeException $e) {
             $reason = $this->redacted($e->getMessage());
-            $this->logger->warning('An email to {to} ({subject}) did not go: {reason}', ['to' => $message->to, 'subject' => $message->subject, 'reason' => $reason]);
+            // A mail server often names the address it refuses.
+            $to = EmailAddress::masked($message->to);
+            $this->logger->warning('An email to {to} ({subject}) did not go: {reason}', ['to' => $to, 'subject' => $message->subject, 'reason' => str_ireplace($message->to, $to, $reason)]);
 
             throw MailFailedException::because($reason, $e);
         }

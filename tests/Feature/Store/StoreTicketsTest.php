@@ -6,12 +6,13 @@ namespace Tests\Feature\Store;
 
 use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
+use App\Core\Http\IdempotencyKey;
 use App\Core\Security\RateLimiter;
 use App\Core\Support\FileCache;
+use App\Core\Support\Files;
 use App\Modules\Notifications\Enums\NoticeType;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Api\TicketsController as StoreTicketsController;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Models\Website;
 use App\Modules\Store\Services\CustomerTickets;
 use App\Modules\Support\Enums\TicketChannel;
@@ -34,6 +35,7 @@ use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * Support tickets on the website: opening, writing (a closed ticket reopens), reading and marking read, closing and
@@ -42,9 +44,6 @@ use Tests\HttpTestCase;
  */
 final class StoreTicketsTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
 
     private User $customer;
@@ -93,14 +92,14 @@ final class StoreTicketsTest extends HttpTestCase
     {
         $this->reportGroup();
 
-        $response = $this->upload($this->storeApi($this->website, '/tickets'), 'file', "C:\\fakepath\\تصویر\u{202E}gpj.png", (string) base64_decode(self::PNG), ['subject' => 'خطای اتصال', 'body' => 'این خطا را می‌بینم.']);
+        $response = $this->upload($this->storeApi($this->website, '/tickets'), 'file', "C:\\fakepath\\تصویر\u{202E}gpj.png", Pixel::PNG, ['subject' => 'خطای اتصال', 'body' => 'این خطا را می‌بینم.']);
 
         self::assertSame(201, $response->getStatusCode(), (string) $response->getBody());
         $ticket = $this->decode($response)['ticket'];
         $message = $ticket['messages'][0];
         self::assertSame(['name' => 'تصویرgpj.png', 'kept' => true], $message['attachment'], "the device's name, its last part, without what turns it around");
         $row = TicketMessage::query()->sole();
-        self::assertMatchesRegularExpression("/^1-{$ticket['id']}-[0-9a-f]{16}\\.png$/", (string) $row->attachment_path, "a name of the shop's own");
+        self::assertMatchesRegularExpression("/^1-{$ticket['id']}-[0-9a-f]{16}\\.png\\z/", (string) $row->attachment_path, "a name of the shop's own");
         $kept = (string) file_get_contents($this->tickets() . '/' . $row->attachment_path);
         self::assertSame([1, 1, 'image/png'], self::imageOf($kept), 'the picture as the shop keeps it');
 
@@ -162,7 +161,7 @@ final class StoreTicketsTest extends HttpTestCase
 
         $answered = $this->open('سوال دیگر');
         $this->ticketOf($answered)->forceFill(['status' => TicketStatus::Answered])->save();
-        $response = $this->upload($this->storeApi($this->website, "/tickets/{$answered['id']}/messages"), 'file', 'screen.png', (string) base64_decode(self::PNG), ['body' => 'این هم تصویر']);
+        $response = $this->upload($this->storeApi($this->website, "/tickets/{$answered['id']}/messages"), 'file', 'screen.png', Pixel::PNG, ['body' => 'این هم تصویر']);
         self::assertSame(['open', ['name' => 'screen.png', 'kept' => true]], [$this->decode($response)['ticket']['status'], $this->decode($response)['ticket']['messages'][1]['attachment']], 'waiting on support again');
     }
 
@@ -214,12 +213,14 @@ final class StoreTicketsTest extends HttpTestCase
 
         $empty = $this->postJson($this->storeApi($this->website, '/tickets'), ['subject' => str_repeat('م', Tickets::SUBJECT_MAX + 1), 'body' => '   ']);
         self::assertSame(['subject' => ['موضوع حداکثر 120 کاراکتر است.'], 'body' => ['متن پیام را بنویسید.']], $this->decode($empty)['errors']);
+        $invisible = $this->postJson($this->storeApi($this->website, '/tickets'), ['subject' => str_repeat("\u{200C}", 5), 'body' => "\u{200C}"]);
+        self::assertSame(['subject' => ['موضوع تیکت را بنویسید.'], 'body' => ['متن پیام را بنویسید.']], $this->decode($invisible)['errors'], 'text that shows nothing is none');
 
         $notAPicture = $this->upload($this->storeApi($this->website, '/tickets'), 'file', 'note.png', 'just some words', ['subject' => 'قطعی اتصال', 'body' => 'سلام']);
         self::assertSame(['file' => ["تصویر باید \u{2068}JPG\u{2069}، \u{2068}PNG\u{2069} یا \u{2068}WebP\u{2069} باشد."]], $this->decode($notAPicture)['errors'], 'each format isolated: right to left reads them in order');
 
         self::assertSame(0, Ticket::query()->count(), 'nothing opened');
-        self::assertSame([], glob($this->tickets() . '/*') ?: [], 'nothing kept');
+        self::assertSame([], Files::in($this->tickets()), 'nothing kept');
     }
 
     public function testAnotherCustomersTicketIsNotThere(): void
@@ -229,6 +230,7 @@ final class StoreTicketsTest extends HttpTestCase
 
         foreach ([
             ['GET', "/tickets/{$theirs->id}", null],
+            ['POST', "/tickets/{$theirs->id}/read", null],
             ['POST', "/tickets/{$theirs->id}/messages", ['body' => 'سلام']],
             ['POST', "/tickets/{$theirs->id}/close", null],
             ['POST', "/tickets/{$theirs->id}/rating", ['rating' => 5]],
@@ -252,7 +254,7 @@ final class StoreTicketsTest extends HttpTestCase
 
         $refused = $this->postJson($this->storeApi($this->website, '/tickets'), ['subject' => 'یکی دیگر', 'body' => 'سلام']);
         self::assertSame(429, $refused->getStatusCode());
-        self::assertSame('تیکت زیادی باز کرده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
+        self::assertSame('تیکت‌های زیادی باز کرده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
         self::assertSame('3600', $refused->getHeaderLine('Retry-After'));
         self::assertSame(Tickets::OPENS, Ticket::query()->count());
 
@@ -262,7 +264,7 @@ final class StoreTicketsTest extends HttpTestCase
             self::assertSame(200, $this->postJson($this->storeApi($this->website, "/tickets/{$ticket->id}/messages"), ['body' => "پیام {$n}"])->getStatusCode(), "message {$n}");
         }
         $refused = $this->postJson($this->storeApi($this->website, "/tickets/{$ticket->id}/messages"), ['body' => 'باز هم']);
-        self::assertSame([429, 'پیام زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.'], [$refused->getStatusCode(), $this->decode($refused)['message']]);
+        self::assertSame([429, 'پیام‌های زیادی فرستاده‌اید؛ ۱۰ دقیقه دیگر دوباره امتحان کنید.'], [$refused->getStatusCode(), $this->decode($refused)['message']]);
 
         Carbon::setTestNow(now()->addMinutes(11));
         self::assertSame(200, $this->postJson($this->storeApi($this->website, "/tickets/{$ticket->id}/messages"), ['body' => 'حالا'])->getStatusCode(), 'the window over');
@@ -307,9 +309,8 @@ final class StoreTicketsTest extends HttpTestCase
 
     public function testPicturesAreOneBudgetWithTheReceiptsTenAnHour(): void
     {
-        // The review's: a picture with every message, and 89 of them were kept on the host in half an hour.
         $ticket = $this->open();
-        $picture = fn(string $words): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', 'shot.png', (string) base64_decode(self::PNG), ['body' => $words]);
+        $picture = fn(string $words): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', 'shot.png', Pixel::PNG, ['body' => $words]);
         foreach (range(1, CustomerPictures::UPLOADS) as $n) {
             self::assertSame(200, $picture("پیام {$n}")->getStatusCode(), "picture {$n}");
         }
@@ -317,14 +318,14 @@ final class StoreTicketsTest extends HttpTestCase
         $refused = $picture('یکی دیگر');
 
         self::assertSame([429, '3600'], [$refused->getStatusCode(), $refused->getHeaderLine('Retry-After')]);
-        self::assertSame('تصویر زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
-        self::assertCount(CustomerPictures::UPLOADS, glob($this->tickets() . '/*') ?: [], 'nothing more kept');
+        self::assertSame('تصویرهای زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($refused)['message']);
+        self::assertCount(CustomerPictures::UPLOADS, Files::in($this->tickets()), 'nothing more kept');
         self::assertSame(200, $this->postJson($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), ['body' => 'بدون تصویر'])->getStatusCode(), 'words alone still go: the refused picture cost no message');
 
         // A receipt is a picture of the same budget.
         $payment = $this->cardPayment($this->topUpOrder($this->customer, '50000.00'), $this->cardMethod());
-        $receipt = $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
-        self::assertSame([429, 'تصویر زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.'], [$receipt->getStatusCode(), $this->decode($receipt)['message']]);
+        $receipt = $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', Pixel::PNG);
+        self::assertSame([429, 'تصویرهای زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.'], [$receipt->getStatusCode(), $this->decode($receipt)['message']]);
 
         Carbon::setTestNow(now()->addHour());
         self::assertSame(200, $picture('حالا')->getStatusCode(), 'the hour over');
@@ -332,13 +333,13 @@ final class StoreTicketsTest extends HttpTestCase
 
     public function testAClosedTicketsUploadedPicturesGoAMonthAfterItClosedItsMessageSayingItHadOne(): void
     {
-        $withPicture = fn(string $subject): array => $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', (string) base64_decode(self::PNG), ['subject' => $subject, 'body' => 'این خطا را می‌بینم.']))['ticket'];
+        $withPicture = fn(string $subject): array => $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', Pixel::PNG, ['subject' => $subject, 'body' => 'این خطا را می‌بینم.']))['ticket'];
         $closed = $withPicture('قطعی اتصال');
         $open = $withPicture('سوال دیگر');
         $reopened = $withPicture('سوال سوم');
         $this->postJson($this->storeApi($this->website, "/tickets/{$closed['id']}/close"));
         $this->postJson($this->storeApi($this->website, "/tickets/{$reopened['id']}/close"));
-        $files = fn(): int => count(glob($this->tickets() . '/*') ?: []);
+        $files = fn(): int => count(Files::in($this->tickets()));
         $task = $this->service(PruneTicketsTask::class);
 
         Carbon::setTestNow(now()->addDays(29));
@@ -377,7 +378,7 @@ final class StoreTicketsTest extends HttpTestCase
         $rate(['rating' => 5, 'note' => 'سریع بود']);
         self::assertSame($before + 3, $reports(), 'one that changed is heard');
 
-        // The review's: sixty ratings in a row each queued a report — each is a message of the customer's window now.
+        // Each rating is a message of the customer's window, so sixty in a row are not sixty reports.
         $statuses = [];
         foreach (range(1, 60) as $n) {
             $statuses[] = $rate(['rating' => 1 + $n % 5])->getStatusCode();
@@ -440,22 +441,22 @@ final class StoreTicketsTest extends HttpTestCase
     public function testAPictureSentAgainWithItsKeyIsKeptOnce(): void
     {
         $ticket = $this->open();
-        $send = fn(string $name): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', $name, (string) base64_decode(self::PNG), ['body' => 'این هم تصویر'], [IdempotencyKey::HEADER => 'picture-1']);
+        $send = fn(string $name): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', $name, Pixel::PNG, ['body' => 'این هم تصویر'], [IdempotencyKey::HEADER => 'picture-1']);
 
         $first = $send('screen.png');
         $again = $send('screen.png');
 
         self::assertSame([200, 200], [$first->getStatusCode(), $again->getStatusCode()], (string) $again->getBody());
         self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket['id'])->count());
-        self::assertCount(1, glob($this->tickets() . '/*') ?: [], 'the picture kept once');
+        self::assertCount(1, Files::in($this->tickets()), 'the picture kept once');
 
         $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $send('other.png'), message: 'another picture');
-        self::assertCount(1, glob($this->tickets() . '/*') ?: [], 'a refused message keeps no picture');
+        self::assertCount(1, Files::in($this->tickets()), 'a refused message keeps no picture');
     }
 
     public function testTheWebsiteAsksForAHundredAndTwentyPicturesAnHour(): void
     {
-        $ticket = $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', (string) base64_decode(self::PNG), ['subject' => 'قطعی اتصال', 'body' => 'این خطا']))['ticket'];
+        $ticket = $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', Pixel::PNG, ['subject' => 'قطعی اتصال', 'body' => 'این خطا']))['ticket'];
         $address = $this->storeApi($this->website, "/tickets/{$ticket['id']}/messages/{$ticket['messages'][0]['id']}/attachment");
         foreach (range(1, CustomerTickets::PICTURES) as $n) {
             self::assertSame(200, $this->get($address)->getStatusCode(), "picture {$n}");
@@ -463,15 +464,15 @@ final class StoreTicketsTest extends HttpTestCase
 
         $refused = $this->get($address);
 
-        self::assertSame([429, '3600', 'تصویر زیادی خواسته‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.'], [$refused->getStatusCode(), $refused->getHeaderLine('Retry-After'), $this->decode($refused)['message']]);
+        self::assertSame([429, '3600', 'تصویرهای زیادی خواسته‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.'], [$refused->getStatusCode(), $refused->getHeaderLine('Retry-After'), $this->decode($refused)['message']]);
         Carbon::setTestNow(now()->addHour());
         self::assertSame(200, $this->get($address)->getStatusCode(), 'the hour over');
     }
 
     public function testATicketTakesTwentyPicturesTheCustomerUploads(): void
     {
-        $ticket = $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', (string) base64_decode(self::PNG), ['subject' => 'قطعی اتصال', 'body' => 'این خطا']))['ticket'];
-        $write = fn(): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', 'shot.png', (string) base64_decode(self::PNG), ['body' => 'و این یکی']);
+        $ticket = $this->decode($this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', Pixel::PNG, ['subject' => 'قطعی اتصال', 'body' => 'این خطا']))['ticket'];
+        $write = fn(): ResponseInterface => $this->upload($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), 'file', 'shot.png', Pixel::PNG, ['body' => 'و این یکی']);
         for ($picture = 2; $picture <= Tickets::PICTURES_MAX; $picture++) {
             // The customer's budget of uploads is an hour's: each picture an hour after the last.
             Carbon::setTestNow(now()->addHour());
@@ -483,7 +484,7 @@ final class StoreTicketsTest extends HttpTestCase
 
         self::assertSame([422, ['file' => [sprintf(Tickets::PICTURES_FULL, '۲۰')]]], [$refused->getStatusCode(), $this->decode($refused)['errors']]);
         self::assertSame(Tickets::PICTURES_MAX, TicketMessage::query()->where('ticket_id', $ticket['id'])->count(), 'nothing written, nothing kept');
-        self::assertCount(Tickets::PICTURES_MAX, glob($this->tickets() . '/*') ?: []);
+        self::assertCount(Tickets::PICTURES_MAX, Files::in($this->tickets()));
         self::assertSame(200, $this->postJson($this->storeApi($this->website, "/tickets/{$ticket['id']}/messages"), ['body' => 'بدون تصویر'])->getStatusCode(), 'words alone still go');
     }
 
@@ -497,11 +498,11 @@ final class StoreTicketsTest extends HttpTestCase
         $this->swap(CustomerPictures::class, $full, TicketAttachments::class, Tickets::class, StoreTicketsController::class);
         $logs = $this->logs();
 
-        $refused = $this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', (string) base64_decode(self::PNG), ['subject' => 'قطعی اتصال', 'body' => 'این خطا']);
+        $refused = $this->upload($this->storeApi($this->website, '/tickets'), 'file', 'shot.png', Pixel::PNG, ['subject' => 'قطعی اتصال', 'body' => 'این خطا']);
 
         self::assertSame([503, 'فضای ذخیره سرور پر شده و فعلا تصویری پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.'], [$refused->getStatusCode(), $this->decode($refused)['message']]);
         self::assertSame('', $refused->getHeaderLine('Retry-After'), 'the room comes back when the owner makes it');
-        self::assertSame([0, []], [Ticket::query()->count(), glob($this->tickets() . '/*') ?: []]);
+        self::assertSame([0, []], [Ticket::query()->count(), Files::in($this->tickets())]);
         self::assertTrue($logs->hasWarningThatContains('An upload was refused'), 'the owner hears it');
         self::assertSame(201, $this->postJson($this->storeApi($this->website, '/tickets'), ['subject' => 'قطعی اتصال', 'body' => 'بدون تصویر', 'subscription_id' => null])->getStatusCode(), 'words alone still go — about no service');
     }

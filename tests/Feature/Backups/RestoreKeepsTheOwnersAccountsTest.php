@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Backups;
 
-use App\Modules\Backups\BackupReader;
 use App\Modules\Backups\BackupScope;
-use App\Modules\Backups\BackupWriter;
-use App\Modules\Backups\Restorer;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Settings\Services\Settings;
@@ -16,6 +13,7 @@ use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Telegram\Admin\SeatKind;
 use App\Modules\Users\Enums\UserRole;
 use Tests\BotTestCase;
+use Tests\Support\BackupFiles;
 
 /**
  * A whole installation's restore puts the database back as the file has it — but not who is the owner in the bot, which
@@ -26,6 +24,8 @@ use Tests\BotTestCase;
  */
 final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
 {
+    use BackupFiles;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -39,9 +39,9 @@ final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
         $second = $this->customer(['telegram_id' => 7002, 'first_name' => 'Amir 2']);
         $this->linkFromTheBot(7001);
         // A link made and left open when the backup is made.
-        $open = self::payload($this->links()->link());
+        $open = $this->ownerLink();
         self::assertSame([UserRole::Admin, UserRole::Customer], [$first->refresh()->role, $second->refresh()->role]);
-        $path = $this->backup();
+        $path = $this->backup(BackupScope::installation());
 
         // Since the backup: another account linked, and the first let go.
         $this->linkFromTheBot(7002);
@@ -70,7 +70,7 @@ final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
     {
         $first = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
         $this->linkFromTheBot(7001);
-        $path = $this->backup();
+        $path = $this->backup(BackupScope::installation());
         // The owner made the account an admin by hand (OwnerLinks::chosen()), then let its link go: it stays an admin.
         $this->links()->chosen(7001);
         $this->links()->unlink(7001);
@@ -88,7 +88,7 @@ final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
     {
         $first = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
         $this->linkFromTheBot(7001);
-        $path = $this->backup();
+        $path = $this->backup(BackupScope::installation());
         // As a new installation has it: no owner's setting at all, nobody's role a link's.
         $this->db()->table('settings')->where('bot_id', Bot::MAIN)->whereIn('key', OwnerLinks::KEYS)->delete();
         $first->refresh()->forceFill(['role' => UserRole::Customer])->save();
@@ -105,7 +105,7 @@ final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
     /** `$telegramId` opens a new owner's link in the main bot, as the panel's «مدیریت از ربات» makes it. */
     private function linkFromTheBot(int $telegramId): void
     {
-        $this->send($this->message('/start ' . self::payload($this->links()->link()), chat: $telegramId));
+        $this->send($this->message('/start ' . $this->ownerLink(), chat: $telegramId));
         self::assertTrue($this->links()->isOwner($telegramId));
     }
 
@@ -121,29 +121,5 @@ final class RestoreKeepsTheOwnersAccountsTest extends BotTestCase
         self::assertNotSame([], $rows);
 
         return $rows;
-    }
-
-    private function backup(): string
-    {
-        $path = $this->scratchDir() . '/' . bin2hex(random_bytes(4)) . '.json.gz';
-        $this->service(BackupWriter::class)->write(BackupScope::installation(), $path);
-
-        return $path;
-    }
-
-    private function restore(string $path): void
-    {
-        $contents = $this->service(BackupReader::class)->read($path);
-        $restorer = $this->service(Restorer::class);
-        $restorer->restore($path, $contents, $restorer->analyse($path, $contents));
-        self::assertSame([], $this->db()->select('PRAGMA foreign_key_check'), 'every key holds after the restore');
-    }
-
-    /** @param array{url: string, expires_at: mixed}|null $link */
-    private static function payload(?array $link): string
-    {
-        self::assertNotNull($link);
-
-        return substr($link['url'], (int) strpos($link['url'], '=') + 1);
     }
 }

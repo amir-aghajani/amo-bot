@@ -8,6 +8,7 @@ use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Tasks\ExpireOrdersTask;
+use App\Modules\Payments\Drivers\CubePay\CubePayGateway;
 use App\Modules\Payments\Enums\MethodRule;
 use App\Modules\Payments\Enums\PaymentStatus;
 use App\Modules\Payments\Exceptions\MethodUnavailableException;
@@ -23,7 +24,7 @@ use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\HttpTestCase;
-use Tests\Support\FakeCubePay;
+use Tests\Support\Pixel;
 
 /**
  * The website and the mini app follow who may use a payment method (MethodAccess) as the bot does: the methods listed for
@@ -33,11 +34,8 @@ use Tests\Support\FakeCubePay;
  */
 final class StorePaymentAccessTest extends HttpTestCase
 {
-    /** A PNG of one pixel. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     /** The block list's refusal, naming the method — the one wording of the website and the mini app. */
-    private const BLOCKED = '«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام دهید.';
+    private const BLOCKED = '«کارت به کارت (ملت)» برای حساب شما فعال نیست؛ روش دیگری انتخاب کنید یا به پشتیبانی پیام بدهید.';
     private const NOT_PAYABLE = 'این روش پرداخت برای این سفارش در دسترس نیست.';
 
     private Website $website;
@@ -128,7 +126,7 @@ final class StorePaymentAccessTest extends HttpTestCase
     public function testAnOnlineGatewaysPageOpensForAnAllowedCustomerWhileItIsOffAndNeverForABlockedOne(): void
     {
         $this->config(['app.url' => 'https://shop.example']);
-        $this->cubePay();
+        $cubePay = $this->cubePay();
         $gateway = $this->cubePayMethod(overrides: ['enabled' => false]);
 
         $this->assertRefusedUnder('method_id', '«پرداخت آنلاین» فعلا در دسترس نیست؛ روش دیگری انتخاب کنید.', $this->placeTopUp($this->website, 50000, $gateway));
@@ -146,11 +144,11 @@ final class StorePaymentAccessTest extends HttpTestCase
         } catch (MethodUnavailableException $e) {
             self::assertTrue($e->isBlocked());
         }
-        self::assertSame(0, $order->payments()->count(), 'nothing opened on the gateway');
-        self::assertInstanceOf(FakeCubePay::class, $this->cubePay());
+        self::assertSame(0, $order->payments()->count());
+        self::assertCount(1, $cubePay->callsTo(CubePayGateway::CREATE), 'nothing opened on the gateway but the page before');
     }
 
-    public function testABlockedCustomersReceiptForAnOpenPaymentIsRefusedAndTheirReceiptInReviewWaits(): void
+    public function testABlockedCustomersReceiptForAnOpenPaymentIsRefused(): void
     {
         $payment = $this->transfer();
         $this->rule($this->card, MethodRule::Block);
@@ -204,7 +202,7 @@ final class StorePaymentAccessTest extends HttpTestCase
 
     private function transfer(): Payment
     {
-        $response = $this->placeOrder($this->website, $this->plan, $this->server, $this->card, key: 'card-' . random_int(1, 1_000_000));
+        $response = $this->placeOrder($this->website, $this->plan, $this->server, $this->card);
         $id = $this->decode($response)['checkout']['transfer']['payment_id'] ?? self::fail((string) $response->getBody());
 
         return Payment::query()->findOrFail($id);
@@ -212,7 +210,7 @@ final class StorePaymentAccessTest extends HttpTestCase
 
     private function sendReceipt(Payment $payment): ResponseInterface
     {
-        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
+        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', Pixel::PNG);
     }
 
     private function rule(PaymentMethod $method, MethodRule $rule): void

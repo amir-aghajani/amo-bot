@@ -9,6 +9,7 @@ use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Support\Money;
 use App\Support\Persian;
 
 /**
@@ -29,7 +30,7 @@ final class PaymentWords
     private const TO_SUPPORT = 'پرداخت کارت به کارت به پیوی پشتیبانی می‌رود؛ کارت‌ها به مشتری نشان داده نمی‌شوند و سقف روزانه‌شان پر نمی‌شود.';
 
     /** Who is shown a card limited to customer groups (PaymentCards::pick()), in the panel's words (cards-editor.tsx). */
-    public const FOR_GROUPS = 'کارتی که برای گروه‌هایی است فقط به مشتری‌های همان گروه‌ها نشان داده می‌شود: به آن‌ها اول کارت‌های گروهشان، و کارت‌های بدون گروه فقط وقتی که آن‌ها پر یا غیرفعال باشند؛ بقیه مشتری‌ها هیچ‌وقت آن را نمی‌بینند.';
+    public const FOR_GROUPS = 'کارتی که مخصوص چند گروه است فقط به مشتری‌های همان گروه‌ها نشان داده می‌شود. این مشتری‌ها اول کارت‌های گروه خودشان را می‌بینند و کارت‌های بدون گروه را فقط وقتی که کارت‌های گروهشان پر یا غیرفعال باشد؛ بقیه مشتری‌ها هیچ‌وقت این کارت را نمی‌بینند.';
 
     /** The longest one-line description of a driver (gist()). */
     private const GIST_MOST = 90;
@@ -95,9 +96,18 @@ final class PaymentWords
      */
     public static function allowed(array $method): int
     {
-        $counts = $method['counts'] ?? null;
+        return (int) (Json::text(Json::part($method, 'counts'), 'allowed') ?? 0);
+    }
 
-        return is_array($counts) && is_numeric($counts['allowed'] ?? null) ? (int) $counts['allowed'] : 0;
+    /**
+     * What is said first of a method switched on that not every customer is offered (plain text): why it is offered to
+     * nobody (unoffered()), else to nobody outside its cards' groups (groupsOnly()); null for neither.
+     *
+     * @param array<string, mixed> $method
+     */
+    public static function warning(array $method): ?string
+    {
+        return self::unoffered($method) ?? self::groupsOnly($method);
     }
 
     /**
@@ -117,7 +127,7 @@ final class PaymentWords
         if (($method['driver'] ?? null) !== 'manual' || Json::on($method, 'to_support')) {
             return null;
         }
-        $cards = array_values(array_filter((array) ($method['cards'] ?? []), is_array(...)));
+        $cards = Json::rows($method, 'cards');
         $on = array_filter($cards, static fn(array $card): bool => Json::on($card, 'enabled'));
 
         return match (true) {
@@ -129,42 +139,24 @@ final class PaymentWords
     }
 
     /**
-     * Why a card method switched on and offered is offered only to some (plain text): every card switched on is limited
-     * to customer groups, so a customer in none of them is not offered card-to-card; null otherwise — and while card
-     * payments go to support's private chat (no card is shown), or when unoffered() says why it is offered to nobody.
+     * Why a card method some customers are offered (unoffered(): null) is not offered to one in none of its cards' groups
+     * (plain text): every card switched on is limited to groups, or every one for everyone took its cap today (until
+     * tomorrow); null otherwise — and while card payments go to support's private chat, where no card is shown.
      *
      * @param array<string, mixed> $method
      */
-    public static function groupsOnly(array $method): ?string
+    private static function groupsOnly(array $method): ?string
     {
-        if (($method['driver'] ?? null) !== 'manual' || Json::on($method, 'to_support') || !Json::on($method, 'enabled') || self::unoffered($method) !== null) {
+        if (($method['driver'] ?? null) !== 'manual' || Json::on($method, 'to_support') || !Json::on($method, 'enabled')) {
             return null;
         }
-        $on = array_filter(Json::rows($method, 'cards'), static fn(array $card): bool => Json::on($card, 'enabled'));
+        $everyone = array_filter(Json::rows($method, 'cards'), static fn(array $card): bool => Json::on($card, 'enabled') && self::groups($card) === []);
 
-        return $on !== [] && array_filter($on, static fn(array $card): bool => self::groups($card) === []) === []
-            ? 'همه کارت‌های فعال فقط برای گروه‌اند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.'
-            : null;
-    }
-
-    /**
-     * Why a card method switched on and offered is offered only to some until tomorrow (plain text): its cards switched on
-     * are some for everyone and some limited to groups, and every one for everyone took its cap today, so a customer in
-     * none of those groups is not offered card-to-card; null otherwise — and when unoffered() or groupsOnly() says more.
-     *
-     * @param array<string, mixed> $method
-     */
-    public static function everyoneFull(array $method): ?string
-    {
-        if (($method['driver'] ?? null) !== 'manual' || Json::on($method, 'to_support') || !Json::on($method, 'enabled') || self::unoffered($method) !== null || self::groupsOnly($method) !== null) {
-            return null;
-        }
-        $on = array_filter(Json::rows($method, 'cards'), static fn(array $card): bool => Json::on($card, 'enabled'));
-        $everyone = array_filter($on, static fn(array $card): bool => self::groups($card) === []);
-
-        return $everyone !== [] && count($everyone) < count($on) && array_filter($everyone, static fn(array $card): bool => !self::full($card)) === []
-            ? 'سقف روزانه کارت‌های فعال بدون گروه پر شده؛ تا فردا به مشتری‌ای که در هیچ‌کدام از گروه‌های کارت‌ها نیست کارت به کارت پیشنهاد نمی‌شود.'
-            : null;
+        return match (true) {
+            $everyone === [] => 'همه کارت‌های فعال مخصوص گروه‌ها هستند؛ به مشتری‌ای که در هیچ‌کدام از این گروه‌ها نیست کارت به کارت پیشنهاد نمی‌شود.',
+            array_filter($everyone, static fn(array $card): bool => !self::full($card)) === [] => 'سقف روزانه کارت‌های فعال بدون گروه پر شده؛ تا فردا به مشتری‌ای که در هیچ‌کدام از گروه‌های کارت‌ها نیست کارت به کارت پیشنهاد نمی‌شود.',
+            default => null,
+        };
     }
 
     /**
@@ -191,8 +183,8 @@ final class PaymentWords
     }
 
     /**
-     * What a method's card says of how it works besides its facts (HTML lines): an online gateway's own word, a card
-     * method's automatic approval.
+     * What a method's card says of how it works (HTML, by label): an online gateway's own word and where it is paid, a
+     * card method's automatic approval.
      *
      * @param array<string, mixed> $method
      * @return array<string, string>
@@ -217,12 +209,11 @@ final class PaymentWords
      * A card method's cards, a line each — the customer groups it is shown to alone, and switched off or its cap taken
      * today, said; while card payments go to support's private chat, that instead of the groups and the caps.
      *
-     * @param array<mixed> $cards
+     * @param list<array<string, mixed>> $cards
      * @return list<string>
      */
     public static function cards(array $cards, bool $toSupport): array
     {
-        $cards = array_values(array_filter($cards, is_array(...)));
         $lines = [];
         foreach ($cards as $card) {
             $line = self::dot($card, $toSupport) . ' ' . self::summary((string) ($card['summary'] ?? ''));
@@ -278,6 +269,8 @@ final class PaymentWords
      */
     public static function full(array $card): bool
     {
-        return is_scalar($card['daily_cap'] ?? null) && (float) ($card['today'] ?? 0) >= (float) $card['daily_cap'];
+        $cap = Json::text($card, 'daily_cap');
+
+        return $cap !== null && Money::compare(Json::text($card, 'today') ?? '0', $cap) >= 0;
     }
 }

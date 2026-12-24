@@ -11,6 +11,7 @@ use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * A PasarGuard panel through the generic code, against a fake of its HTTP API: added and checked on the servers screen,
@@ -46,7 +47,7 @@ final class PasarGuardConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('PasarGuard', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'username' => '', 'password' => false, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'token', 'api_token' => true, 'username' => '', 'password' => false, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no two-factor secret of its own',
         );
@@ -134,6 +135,21 @@ final class PasarGuardConnectorTest extends HttpTestCase
         self::assertSame('2026-11-04 10:00:00', $subscription->expires_at?->format('Y-m-d H:i:s'));
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(1024 ** 3, $subscription->usedBytes());
+    }
+
+    /** A sale whose answer never came: the user PasarGuard made, on hold for the term asked, is the service — sent once. */
+    public function testASaleWhoseAnswerWasLostIsTheUserThePanelMade(): void
+    {
+        $server = $this->panelServer('PG', ['driver' => 'pasarguard', 'base_url' => 'https://pg.example:8000', 'api_token' => self::KEY, 'serves_subscriptions' => true]);
+        $this->inbound($server, '3', ['remark' => 'VIP', 'protocol' => '', 'port' => 0]);
+        $plan = $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server);
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(self::user(['status' => 'on_hold', 'expire' => null, 'on_hold_expire_duration' => 30 * 86400])));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $plan, $server);
+
+        self::assertSame(['POST /api/user', 'GET /api/user/by-username/amir_1'], $this->panelHttp()->calls());
+        self::assertSame(['amir_1', 'https://pg.example:8000/sub/dG9rZW4.sig', 720], [$order->subscription?->remote_name, $order->subscription?->subscription_url, $order->subscription?->duration_hours]);
     }
 
     /**

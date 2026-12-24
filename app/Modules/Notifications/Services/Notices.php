@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Notifications\Services;
 
+use App\Core\Database\Ledger;
 use App\Core\Mail\Mailer;
 use App\Core\Mail\MailFailedException;
 use App\Modules\Bots\CurrentBot;
@@ -19,10 +20,10 @@ use App\Modules\Support\Models\Ticket;
 use App\Modules\Users\Models\User;
 
 /**
- * Delivers every notice CustomerNotifier composes: kept for the customer's website feed (`notifications`, as long as the owner's «زمان‌بندی کارها» says),
- * then sent to their Telegram chat (CustomerChats) or — no Telegram account, or one that turned the bot away — to their
- * email when they have one and the shop's email works (Mailer). The same words everywhere: the bot text as the bot sends
- * it, rendered for the web and email by WebText.
+ * Delivers every notice CustomerNotifier composes: kept for the customer's website feed (`notifications`, as long as the
+ * owner's «زمان‌بندی کارها» says), then sent to their Telegram chat (CustomerChats) or — no Telegram account, or they
+ * turned the bot away — to their email when they have one and the shop's email works (Mailer). The same words
+ * everywhere: the bot text as the bot sends it, rendered for the web and email by WebText.
  */
 final class Notices
 {
@@ -53,7 +54,7 @@ final class Notices
             $subject instanceof Ticket => NoticeSubject::Ticket,
             default => null,
         };
-        Notification::query()->create([
+        $this->keep($customer, [
             'user_id' => $customer->id,
             'type' => $type,
             'text' => $text,
@@ -75,6 +76,22 @@ final class Notices
         }
 
         return $delivery;
+    }
+
+    /**
+     * The notice's row, its customer's row locked first: its foreign keys lock the shop's row and then the customer's, the
+     * other way round from the meter (Metering\Services\Meter::settle()), which would deadlock. One lost to a deadlock all
+     * the same is written again (Ledger::ATTEMPTS): what it tells of has happened.
+     *
+     * @param array<string, mixed> $values
+     */
+    private function keep(User $customer, array $values): void
+    {
+        $notices = Notification::query();
+        $notices->getConnection()->transaction(static function () use ($customer, $notices, $values): void {
+            User::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey($customer->id)->sharedLock()->value('id');
+            $notices->create($values);
+        }, Ledger::ATTEMPTS);
     }
 
     /** Delete every shop's notices older than `$days`: the website's feed goes back that far, no further. */

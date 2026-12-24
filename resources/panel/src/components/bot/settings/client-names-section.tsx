@@ -9,11 +9,8 @@ import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { BotClientNamesSettingsRequest, BotSettingsData, BotSettingsResponse } from '@/lib/api-types'
 
-/** What a pattern left blank is kept as: the names every shop's clients had before («amir_3», «test_amir_3»). */
-const PATTERN_DEFAULT = '{username}_{seq}'
-const TEST_PATTERN_DEFAULT = 'test_{username}_{seq}'
-
-type PatternField = 'name_pattern' | 'test_name_pattern'
+type Defaults = BotSettingsResponse['name_defaults']
+type PatternField = keyof Defaults
 type Variables = BotSettingsResponse['name_variables']
 
 /**
@@ -33,10 +30,11 @@ function Token({ name }: { name: string }) {
 /**
  * «نام کاربری سرویس»: what a service's client is called on its panel — the pattern a sold service's name follows and a
  * free test's, of the variables the server lists (`name_variables`; a tap writes one at the end of the pattern last
- * edited), each with the name it would give the server's sample customer — and whether a buyer may instead take a
+ * edited), each with the name it would give the server's sample customer, blank as the server's default
+ * (`name_defaults`) — and whether a buyer may instead take a
  * random name or type their own at the checkout.
  */
-export function ClientNamesSection({ settings, variables }: { settings: BotSettingsData; variables: Variables }) {
+export function ClientNamesSection({ settings, defaults, variables }: { settings: BotSettingsData; defaults: Defaults; variables: Variables }) {
   const group = useBotSettingsGroup(
     {
       name_pattern: settings.name_pattern,
@@ -49,7 +47,7 @@ export function ClientNamesSection({ settings, variables }: { settings: BotSetti
   const { values, set, error } = group
   const [editing, setEditing] = useState<PatternField>('name_pattern')
 
-  const pattern = (field: PatternField, label: string, fallback: string) => (
+  const pattern = (field: PatternField, label: string) => (
     <Field
       id={`bot_${field}`}
       label={label}
@@ -58,7 +56,7 @@ export function ClientNamesSection({ settings, variables }: { settings: BotSetti
         <>
           نمونه:{' '}
           <bdi dir="ltr" className="text-foreground">
-            {exampleName(values[field], fallback, variables)}
+            {exampleName(values[field], defaults[field], variables)}
           </bdi>
         </>
       }
@@ -70,7 +68,7 @@ export function ClientNamesSection({ settings, variables }: { settings: BotSetti
         value={values[field]}
         onChange={(e) => set(field, e.target.value)}
         onFocus={() => setEditing(field)}
-        placeholder={fallback}
+        placeholder={defaults[field]}
         className="sm:max-w-sm"
       />
     </Field>
@@ -80,10 +78,10 @@ export function ClientNamesSection({ settings, variables }: { settings: BotSetti
     <SectionCard
       form={group}
       title="نام کاربری سرویس"
-      description="نام کلاینت هر سرویس روی پنل سرور، که در لیست کلاینت‌های پنل هم همین را می‌بینید. نام کاربری سرویس‌های تازه با الگو ساخته می‌شود؛ سرویس‌هایی که از قبل ساخته شده‌اند نام کاربری‌شان عوض نمی‌شود."
+      description="نام کلاینت هر سرویس روی پنل سرور، که در لیست کلاینت‌های پنل هم همین را می‌بینید. نام کاربری سرویس‌های تازه با الگو ساخته می‌شود؛ نام کاربری سرویس‌هایی که از قبل ساخته شده‌اند عوض نمی‌شود."
     >
-      {pattern('name_pattern', 'الگوی نام کاربری سرویس', PATTERN_DEFAULT)}
-      {pattern('test_name_pattern', 'الگوی نام کاربری اکانت تست', TEST_PATTERN_DEFAULT)}
+      {pattern('name_pattern', 'الگوی نام کاربری سرویس')}
+      {pattern('test_name_pattern', 'الگوی نام کاربری اکانت تست')}
       <div className="grid gap-2">
         <div className="grid gap-0.5">
           <p className="text-body font-medium">متغیرها</p>

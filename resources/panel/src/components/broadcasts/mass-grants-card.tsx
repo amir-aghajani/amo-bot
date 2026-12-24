@@ -14,6 +14,7 @@ import { isolate } from '@/lib/direction'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { trimmed, useForm } from '@/lib/use-form'
+import { requestParts, useRequestKey } from '@/lib/use-request-key'
 
 const AUDIENCES: Record<MassGrantAudience, string> = {
   all: 'همه سرویس‌ها',
@@ -42,8 +43,8 @@ function audienceLabel(grant: MassGrantRow): string {
       return grant.group ? `سرویس‌های گروه «${isolate(grant.group.name)}»` : 'سرویس‌های گروهی که حذف شد'
     case 'agents':
       return 'سرویس‌های نماینده‌ها'
-    default:
-      return 'همه سرویس‌ها'
+    case 'all':
+      return AUDIENCES.all
   }
 }
 
@@ -81,7 +82,7 @@ export function MassGrantsCard() {
           // Each server's part set apart: Latin names and their counts in one line would run left to right as one, last first.
           detail={`روی ${formatNumber(grant.parts.length)} سرور: ${grant.parts.map((part) => isolate(`${part.server.name} ${formatNumber(reached(part))}/${formatNumber(part.total)}`)).join('، ')}`}
           waiting={grant.parts.filter((part) => part.status === 'running' && part.waiting_reason).map((part) => `${isolate(part.server.name)}: ${part.waiting_reason}`)}
-          waitingNote="کار روی این سرورها تا رفع مشکل پنلشان منتظر می‌ماند و خودکار دوباره تلاش می‌شود؛ بقیه سرورها جلو می‌روند."
+          waitingNote="تا مشکل پنل این سرورها رفع نشود، کارشان منتظر می‌ماند و خودکار دوباره امتحان می‌شود؛ بقیه سرورها جلو می‌روند."
           failure={grant.parts.find((part) => part.last_failure)?.last_failure ?? null}
           onStop={stop}
         />
@@ -124,18 +125,24 @@ const bodyOf = (values: MassGrantDraft) => ({
 
 function MassGrantForm({ audience, onCancel, onStarted }: MassGrantFormProps) {
   // A server picked and then left for everyone's services is no part of the gift: what is unsaved is what it sends.
-  const { values, set, patch, error, formError, busy, dirty, submit, handleSubmit } = useForm<MassGrantDraft>(
+  const { values, set, patch, error, formError, failure, busy, dirty, submit, handleSubmit } = useForm<MassGrantDraft>(
     { ...GRANT_TERMS, audience: 'all', server_id: '', group_id: '' },
     { reads: (draft) => trimmed(bodyOf(draft)) },
   )
+  const requestKey = useRequestKey()
   const server = audience.servers.find((s) => String(s.id) === values.server_id)
   const group = audience.groups.find((g) => String(g.id) === values.group_id)
   // Not known while one server's — or one group's — services are meant and none is picked: the save then asks for it.
   const reach = values.audience === 'server' ? (server ?? null) : values.audience === 'group' ? (group ?? null) : audience[values.audience]
 
   const start = handleSubmit(async () => {
-    const result = await submit(() => api.post('/mass-grants', bodyOf(values)))
-    if (result) onStarted(result.grant)
+    const request = bodyOf(values)
+    // Sent again after no answer, the same gift goes under the same key: it is given once.
+    const idempotencyKey = requestKey.keyFor(requestParts(request))
+    const result = await submit(() => api.post('/mass-grants', request, { idempotencyKey }))
+    if (!result) return
+    requestKey.done()
+    onStarted(result.grant)
   })
 
   return (
@@ -189,7 +196,17 @@ function MassGrantForm({ audience, onCancel, onStarted }: MassGrantFormProps) {
         choose={values.audience === 'group' ? 'اول گروهی انتخاب کنید که به سرویس‌های مشتری‌هایش اضافه شود.' : undefined}
         reasonPlaceholder="مثلا: هدیه نوروز"
       />
-      <FormActions error={formError} onCancel={onCancel} submitLabel="شروع هدیه" busy={busy} disabled={reach !== null && reachOf(reach, values) === 0} icon={Gift} dirty={dirty} />
+      <FormActions
+        error={formError}
+        failure={failure}
+        keyed
+        onCancel={onCancel}
+        submitLabel="شروع هدیه"
+        busy={busy}
+        disabled={reach !== null && reachOf(reach, values) === 0}
+        icon={Gift}
+        dirty={dirty}
+      />
     </form>
   )
 }

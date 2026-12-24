@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Agency\Services;
 
 use App\Core\Database\Ledger;
+use App\Core\Database\OpenedRow;
 use App\Core\Database\Transitions;
 use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
@@ -23,13 +24,17 @@ use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Telegram\Reports\ShopReports;
 use App\Modules\Tutorials\Services\DefaultTutorials;
+use App\Modules\Users\Exceptions\AccountChangedException;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Services\StaffAccounts;
 use App\Support\Input;
 use App\Support\LocalTime;
 use App\Support\Money;
+use App\Support\Persian;
 use App\Support\Traffic;
 use App\Support\Validation;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 
 /**
@@ -51,12 +56,12 @@ final class AgencyActions
     /** Refusals of a renewal's end: the program's term to give, an agency with no end to move on, an end not ahead. */
     public const RENEWAL_NO_TERM = 'در تنظیمات نمایندگی مدتی برای نمایندگی تعیین نشده است؛ پایان تازه را خودتان بدهید: در «نمایندگان» پنل یا «⚙️ مدیریت» ربات.';
     public const RENEWAL_NO_END = 'نمایندگی این نماینده دیگر تاریخ پایان ندارد؛ درخواست را رد کنید، یا پایان تازه را خودتان بدهید: در «نمایندگان» پنل یا «⚙️ مدیریت» ربات.';
-    public const END_PASSED = 'تاریخ پایان تازه باید بعد از همین حالا باشد.';
+    public const END_PASSED = 'تاریخ پایان تازه باید در آینده باشد.';
     public const END_EARLIER = 'پایان تازه نمی‌تواند زودتر از پایان فعلی نمایندگی باشد؛ برای کوتاه کردن نمایندگی، شرایط فروش نماینده را عوض کنید.';
 
     /** Why an agent's renewal request is not filed: one waits already, or their agency has no end to move on. */
     public const RENEWAL_WAITING = 'درخواست تمدید نمایندگی شما در انتظار بررسی است؛ نتیجه به شما اعلام می‌شود.';
-    public const RENEWAL_NOT_NEEDED = 'نمایندگی شما تاریخ پایان ندارد و تمدید لازم ندارد.';
+    public const RENEWAL_NOT_NEEDED = 'نمایندگی شما تاریخ پایان ندارد؛ نیازی به تمدید نیست.';
 
     /** A renewal request still waiting when the agency ended: closed with it. */
     public const RENEWAL_CLOSED = 'با لغو نمایندگی بسته شد.';
@@ -140,9 +145,7 @@ final class AgencyActions
             throw ValidationException::on('expires_at', self::RENEWAL_NO_END);
         }
         $end = $this->standing->renewalEnd($bot) ?? throw ValidationException::on('expires_at', self::RENEWAL_NO_TERM);
-        if (LocalTime::tooLate($end)) {
-            throw ValidationException::on('expires_at', LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ مدت نمایندگی را در تنظیمات نمایندگی کوتاه‌تر کنید یا تاریخ پایان را خودتان بنویسید.');
-        }
+        self::refuseTooLongTerm($end);
 
         return $end;
     }
@@ -151,7 +154,7 @@ final class AgencyActions
      * Approves an agent's renewal request: their agency's end becomes `$end` (null: none at all) — never earlier than an
      * end still ahead —, written with the request's verdict in one transaction that takes the agent's row first, as
      * revoke() does. Once committed they are told the renewal, and the end settles as a changed end does
-     * (AgencyStanding::extended()): a suspension for an end passed lifts when the new one lies ahead — their bot selling
+     * (AgencyStanding::settle()): a suspension for an end passed lifts when the new one lies ahead — their bot selling
      * again told after the renewal. Nobody approves their own request.
      *
      * @throws ActorRefusedException 403 their own request
@@ -173,7 +176,7 @@ final class AgencyActions
             throw ValidationException::on('expires_at', self::END_PASSED);
         }
         if ($end !== null && LocalTime::tooLate($end)) {
-            throw ValidationException::on('expires_at', LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ برای بدون پایان، خالی بگذارید.');
+            throw ValidationException::on('expires_at', SellingTerms::endTooLate());
         }
 
         [$agent, $bot] = $this->db->transaction(function () use ($request, $actor, $end): array {
@@ -191,14 +194,17 @@ final class AgencyActions
             if (!Transitions::move($request, 'status', [AgencyRequestStatus::Pending], AgencyRequestStatus::Approved, ['extended_to' => $end, 'reviewer' => $actor->name(), 'decided_at' => now()])) {
                 throw ValidationException::on('status', self::decided($request));
             }
-            $this->standing->moveEnd($bot, $end);
+            if ($this->standing->moveEnd($bot, $end)) {
+                // One of the terms a form of theirs holds (change()).
+                $agent->forceFill(['agency_saved_at' => OpenedRow::stamp($agent->agency_saved_at)])->save();
+            }
             $this->reports->agencyDecided($request);
 
             return [$agent, $bot];
         });
 
         $this->notifier->agencyRenewed($agent, $end);
-        $this->standing->extended($bot);
+        $this->standing->settle($bot);
 
         return $request;
     }
@@ -233,8 +239,11 @@ final class AgencyActions
      * opens and they are notified. Nobody approves their own request.
      *
      * @throws ActorRefusedException 403 their own request
-     * @throws ValidationException 422 on `status`: decided meanwhile (decided()); on `expires_at`: the program's term,
-     *                             counted from now, ends past the last day the shop keeps (LocalTime::LAST_DAY)
+     * @throws ValidationException 422 on `status`: decided meanwhile (decided()); on `level_id`: the level deleted
+     *                             meanwhile; on `expires_at`: the program's term, counted from now, ends past the last
+     *                             day the shop keeps (LocalTime::LAST_DAY)
+     * @throws AccountChangedException 409 its customer's Telegram account changed since the request was read
+     * @throws ModelNotFoundException their account was merged into another since, the request with it
      */
     public function approve(AgencyRequest $request, Actor $actor, AgencyLevel $level, ?string $credit, ?SellingTerms $selling = null): AgencyRequest
     {
@@ -245,17 +254,18 @@ final class AgencyActions
         if ($actor->is($request->user_id)) {
             throw ActorRefusedException::ownRequest();
         }
-        $terms = new AgencyTerms($level, $credit ?? $this->settings->defaultCredit(), $selling ?? $this->standing->defaults());
+        $credit ??= $this->settings->defaultCredit();
+        $selling ??= $this->standing->defaults();
         // An end the owner typed is held to the bound as it is read (SellingTerms::fromInput()); the program's is here.
-        $end = $terms->selling?->expiresAt;
-        if ($end !== null && LocalTime::tooLate($end)) {
-            throw ValidationException::on('expires_at', LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ مدت نمایندگی را در تنظیمات نمایندگی کوتاه‌تر کنید یا تاریخ پایان را خودتان بنویسید.');
-        }
-        $returning = $this->db->transaction(function () use ($request, $terms, $actor): ?Bot {
-            if (!Transitions::move($request, 'status', [AgencyRequestStatus::Pending], AgencyRequestStatus::Approved, ['level_id' => $terms->level->id, 'reviewer' => $actor->name(), 'decided_at' => now()])) {
+        self::refuseTooLongTerm($selling->expiresAt);
+        $returning = $this->db->transaction(function () use ($request, $level, $credit, $selling, $actor): ?Bot {
+            if (!self::hold($level)) {
+                throw ValidationException::on('level_id', AgencyTerms::NO_LEVEL);
+            }
+            if (!Transitions::move($request, 'status', [AgencyRequestStatus::Pending], AgencyRequestStatus::Approved, ['level_id' => $level->id, 'reviewer' => $actor->name(), 'decided_at' => now()])) {
                 throw ValidationException::on('status', self::decided($request));
             }
-            $returning = $this->assign($request->user, $terms);
+            $returning = StaffAccounts::change($request->user, fn(): ?Bot => $this->assign($request->user, $level, $credit, $selling));
             $this->reports->agencyDecided($request);
 
             return $returning;
@@ -292,24 +302,55 @@ final class AgencyActions
     }
 
     /**
-     * Changes an agent's level or credit, by a conditional write that only lands while they are an agent (so an agency
-     * ended at the same moment is not given back), and their terms of selling when given (AgencyStanding::change()).
-     * Returns whether they were told; null when nothing changed.
+     * Changes an agent's level or credit, and their terms of selling when given (AgencyStanding::change()) — on the terms
+     * as they were opened (OpenedRow, `users.agency_saved_at`), read under the agent's lock: an agency ended at the same
+     * moment is not given back. Returns whether they were told; null when nothing changed.
      *
-     * @throws ValidationException 422 on `status`: not an agent
+     * @param array<string, mixed> $input AgencyTerms::fromInput()'s, and `updated_at`
+     * @throws ValidationException 422 on `updated_at` (changed since the form was opened), on `status` (not an agent), or
+     *                             under the terms' fields
      */
-    public function change(User $agent, AgencyTerms $terms): ?Delivery
+    public function change(User $agent, array $input): ?Delivery
     {
-        $changed = $agent->agency_level_id !== $terms->level->id || Money::compare($agent->credit_limit, $terms->credit) !== 0;
-        if (!self::whileAgent($agent, ['agency_level_id' => $terms->level->id, 'credit_limit' => $terms->credit]) || $agent->refresh()->agencyLevel === null) {
-            throw ValidationException::on('status', self::notAgent($agent));
-        }
-        $bot = $agent->ownBot;
-        if ($terms->selling !== null && $bot !== null && $this->standing->change($bot, $terms->selling)) {
-            $changed = true;
+        $level = AgencyLevel::query()->find(Input::integer($input, 'level_id') ?? 0);
+        [$changed, $moved] = $this->db->transaction(function () use ($agent, $input, $level): array {
+            // The level's lock before the agent's, as its delete takes them; one deleted meanwhile is refused with the terms.
+            if ($level !== null) {
+                self::hold($level);
+            }
+
+            return OpenedRow::save($agent, $input, fn(): array => $this->write($agent, $input), 'agency_saved_at');
+        }, Ledger::ATTEMPTS);
+
+        if ($moved !== null) {
+            $this->standing->settle($moved);
         }
 
         return $changed ? $this->notifier->agencyChanged($agent) : null;
+    }
+
+    /**
+     * change()'s write, under the agent's lock: whether anything changed, and their shop when its terms of selling did.
+     *
+     * @param array<string, mixed> $input
+     * @return array{bool, Bot|null}
+     * @throws ValidationException
+     */
+    private function write(User $agent, array $input): array
+    {
+        if (!$agent->isAgent()) {
+            throw ValidationException::on('status', self::notAgent($agent));
+        }
+        $bot = $agent->ownBot()->first();
+        $terms = AgencyTerms::fromInput($input, $bot === null ? null : SellingTerms::of($bot));
+        $moved = $terms->selling !== null && $bot !== null && $this->standing->change($bot, $terms->selling) ? $bot : null;
+        $changed = $moved !== null || $agent->agency_level_id !== $terms->level->id || Money::compare($agent->credit_limit, $terms->credit) !== 0;
+        if ($changed) {
+            $agent->forceFill(['agency_level_id' => $terms->level->id, 'credit_limit' => $terms->credit, 'agency_saved_at' => OpenedRow::stamp($agent->agency_saved_at)])->save();
+        }
+        $agent->setRelation('agencyLevel', $terms->level)->setRelation('ownBot', $bot);
+
+        return [$changed, $moved];
     }
 
     /**
@@ -322,7 +363,8 @@ final class AgencyActions
     public function revoke(User $agent, ?string $note): void
     {
         $bot = $this->db->transaction(function () use ($agent): ?Bot {
-            if (!self::whileAgent($agent, ['agency_level_id' => null, 'credit_limit' => '0'])) {
+            // Lands only while they are an agent: of two at once, one ends it.
+            if ($agent->newModelQuery()->whereKey($agent->id)->whereNotNull('agency_level_id')->update(['agency_level_id' => null, 'credit_limit' => '0']) !== 1) {
                 throw ValidationException::on('status', self::notAgent($agent));
             }
             AgencyRequest::query()->where('user_id', $agent->id)->where('kind', AgencyRequestKind::Renewal->value)->where('status', AgencyRequestStatus::Pending->value)
@@ -359,8 +401,11 @@ final class AgencyActions
         $text = Input::text($input, 'gb');
         $less = in_array(mb_substr($text, 0, 1), ['-', '−'], true);
         $gb = Input::decimalOf($less ? mb_substr($text, 1) : $text);
-        if ($gb === null || (float) $gb <= 0 || (float) $gb > self::ADJUST_MAX_GB) {
-            throw ValidationException::on('gb', 'حجم را به گیگابایت وارد کنید؛ برای کم کردن، عدد منفی.');
+        if ($gb === null || (float) $gb <= 0) {
+            throw ValidationException::on('gb', 'حجم را به گیگابایت وارد کنید؛ برای کم کردن، عدد منفی بنویسید.');
+        }
+        if ((float) $gb > self::ADJUST_MAX_GB) {
+            throw ValidationException::on('gb', 'هر بار حداکثر ' . Persian::number(self::ADJUST_MAX_GB) . ' گیگابایت اضافه یا کم می‌شود.');
         }
 
         $bot = $agent->ownBot ?? throw new \LogicException("Agent #{$agent->id} has no shop.");
@@ -368,26 +413,26 @@ final class AgencyActions
     }
 
     /**
-     * Writes the agent's terms and opens their shop (bot row, wallet and «آموزش» the first time), its terms of selling begun afresh
-     * (AgencyStanding::begin()), in the caller's transaction. Returns their existing bot when it must be resumed after the
-     * commit (AgentBots::resume()).
+     * Writes the agent's level, credit and terms of selling (begun afresh: AgencyStanding::begin()) and opens their shop —
+     * bot row, wallet and «آموزش» — the first time, in the caller's transaction. Returns their existing bot when it must
+     * be resumed after the commit (AgentBots::resume()).
      */
-    private function assign(User $agent, AgencyTerms $terms): ?Bot
+    private function assign(User $agent, AgencyLevel $level, string $credit, SellingTerms $selling): ?Bot
     {
         $returning = !$agent->isAgent();
-        $agent->forceFill(['agency_level_id' => $terms->level->id, 'credit_limit' => $terms->credit])->save();
-        $agent->setRelation('agencyLevel', $terms->level);
+        $agent->forceFill(['agency_level_id' => $level->id, 'credit_limit' => $credit, 'agency_saved_at' => OpenedRow::stamp($agent->agency_saved_at)])->save();
+        $agent->setRelation('agencyLevel', $level);
 
         $bot = $agent->ownBot;
         if ($bot !== null) {
-            $this->standing->begin($bot, $terms->selling ?? $this->standing->defaults());
+            $this->standing->begin($bot, $selling);
 
             return $returning ? $bot : null;
         }
 
         $bot = $agent->ownBot()->create();
         $agent->setRelation('ownBot', $bot);
-        $this->standing->begin($bot, $terms->selling ?? $this->standing->defaults());
+        $this->standing->begin($bot, $selling);
         // What every shop starts with: its built-in payment methods, and the default «آموزش».
         CurrentBot::run($bot, function (): void {
             $this->methods->createBuiltins();
@@ -395,6 +440,18 @@ final class AgencyActions
         });
 
         return null;
+    }
+
+    /**
+     * Refuses an end the program's term works out past the last day the shop keeps (LocalTime::LAST_DAY).
+     *
+     * @throws ValidationException 422 on `expires_at`
+     */
+    private static function refuseTooLongTerm(?Carbon $end): void
+    {
+        if ($end !== null && LocalTime::tooLate($end)) {
+            throw ValidationException::on('expires_at', LocalTime::tooLateFor('تاریخ پایان نمایندگی') . '؛ مدت نمایندگی را در تنظیمات نمایندگی کوتاه‌تر کنید یا تاریخ پایان را خودتان بنویسید.');
+        }
     }
 
     /** The verdict that stood, for a verdict refused because the request was decided first. */
@@ -420,12 +477,11 @@ final class AgencyActions
     }
 
     /**
-     * Writes the agency columns only while the customer is an agent — one conditional UPDATE; true when it wrote them.
-     *
-     * @param array{agency_level_id: int|null, credit_limit: string} $terms
+     * Holds the level an agent is about to be put on, for the caller's transaction, whose first statement it is: its
+     * delete (AgencyLevels::delete()) waits for the agent to be on it, or was first; false when it was.
      */
-    private static function whileAgent(User $agent, array $terms): bool
+    private static function hold(AgencyLevel $level): bool
     {
-        return $agent->newModelQuery()->whereKey($agent->id)->whereNotNull('agency_level_id')->update($terms) === 1;
+        return AgencyLevel::query()->whereKey($level->id)->sharedLock()->value('id') !== null;
     }
 }

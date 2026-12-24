@@ -8,8 +8,7 @@ import { AGENCY_SECTIONS } from '@/apps/admin/nav'
 import { agencySettingsQuery, agencySummaryQuery } from '@/components/agency/queries'
 import { MenuButtonNotice } from '@/components/bot/menu-button-notice'
 import { Callout } from '@/components/callout'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { ProgramOff } from '@/components/program-off'
 import { SectionedPage } from '@/components/sectioned-page'
 import { StatCard, StatGrid } from '@/components/stat-card'
@@ -25,7 +24,7 @@ const HEADERS: Record<Section, { title: string; description: string }> = {
   requests: {
     title: 'درخواست‌های نمایندگی',
     description:
-      'درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند؛ با تایید روی یک سطح و با یک اعتبار، نماینده می‌شوند. درخواست تمدید نماینده‌ها هم این‌جاست؛ با تایید، نمایندگی تا تاریخی که تعیین می‌کنید تمدید می‌شود.',
+      'درخواست‌هایی که مشتری‌ها از صفحه «نمایندگی» ربات می‌فرستند؛ با تایید روی یک سطح و با یک اعتبار، نماینده می‌شوند. درخواست تمدید نماینده‌ها هم اینجاست؛ با تایید، نمایندگی تا تاریخی که تعیین می‌کنید تمدید می‌شود.',
   },
   agents: {
     title: 'نماینده‌ها',
@@ -61,7 +60,6 @@ export function AgentsPage() {
   // Either read failing leaves the program's state unknown: one word for both, one retry — said while it asks again.
   const summaryFailure = useReadFailure(summaryRead)
   const rulesFailure = useReadFailure(rulesRead)
-  const failure = summaryFailure.error ?? rulesFailure.error
 
   return (
     <SectionedPage
@@ -85,7 +83,7 @@ export function AgentsPage() {
                 نمایندگی خاموش است: درخواست تازه‌ای ثبت نمی‌شود و دکمه نمایندگی برای مشتری‌ها دیده نمی‌شود. نماینده‌ها، ربات‌ها و حسابشان سر جایشان می‌مانند.
               </ProgramOff>
             )}
-            {mainShop && rules?.enabled && <MenuButtonNotice action="agency" label="نمایندگی" screen="درخواست نمایندگی و حساب نماینده‌ها" />}
+            {mainShop && rules?.enabled && <MenuButtonNotice action="agency" label="نمایندگی" what="درخواست نمایندگی بدهند و نماینده‌ها به حسابشان دسترسی ندارند" />}
             {summary && summary.levels === 0 && (
               <Callout tone="info" icon={Info}>
                 هنوز سطحی تعریف نشده است؛ درخواست‌ها روی یک سطح تایید می‌شوند.{' '}
@@ -98,17 +96,17 @@ export function AgentsPage() {
                 )}
               </Callout>
             )}
-            {failure && (
-              <ErrorState
-                what="وضعیت نمایندگی"
-                error={failure}
-                onRetry={() => {
-                  if (summaryFailure.error) void summaryRead.refetch()
-                  if (rulesFailure.error) void rulesRead.refetch()
-                }}
-                retrying={summaryFailure.retrying || rulesFailure.retrying}
-              />
-            )}
+            <ReadFailure
+              what="وضعیت نمایندگی"
+              failure={{
+                error: summaryFailure.error ?? rulesFailure.error,
+                retrying: summaryFailure.retrying || rulesFailure.retrying,
+                retry: () => {
+                  if (summaryFailure.error) summaryFailure.retry()
+                  if (rulesFailure.error) rulesFailure.retry()
+                },
+              }}
+            />
             <Numbers summary={summary} rules={rules} loading={summaryRead.isPending} />
           </>
         )

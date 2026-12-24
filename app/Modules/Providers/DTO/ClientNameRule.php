@@ -39,7 +39,7 @@ final readonly class ClientNameRule
 
         return match (true) {
             $length < $this->min || ($this->max !== null && $length > $this->max) => NameProblem::Length,
-            $this->characters !== null && preg_match('/^[' . $this->characters . ']*$/u', $name) !== 1 => NameProblem::Characters,
+            $this->characters !== null && preg_match('/^[' . $this->characters . ']*$/Du', $name) !== 1 => NameProblem::Characters,
             !$this->separatorRuns && preg_match(self::RUN, $name) === 1 => NameProblem::Runs,
             default => null,
         };

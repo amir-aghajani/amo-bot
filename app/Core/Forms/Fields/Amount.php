@@ -24,8 +24,8 @@ final class Amount extends Field
         string $default,
         /** What the messages call it */
         public readonly string $label,
-        private readonly string $min,
-        private readonly string $max,
+        public readonly string $min,
+        public readonly string $max,
         ?FieldSpec $spec = null,
     ) {
         parent::__construct($name, $key, Money::normalize($default), $spec);
@@ -46,7 +46,7 @@ final class Amount extends Field
         // Whole Toman, the shop's only unit: a fraction is refused like any other amount out of place.
         $value = Input::amount($input, $this->name);
         if ($value === null || !$this->within((string) $value)) {
-            throw new FieldRefused(sprintf('%s باید مبلغی بین %s تا %s باشد.', $this->label, Money::format($this->min), Money::format($this->max)));
+            throw new FieldRefused(sprintf('%s باید بین %s تا %s باشد.', $this->label, Money::format($this->min), Money::format($this->max)));
         }
 
         return Money::normalize((string) $value);
@@ -61,7 +61,7 @@ final class Amount extends Field
 
     protected function bounds(): array
     {
-        return [(float) $this->min, (float) $this->max];
+        return [(int) $this->min, (int) $this->max];
     }
 
     private function within(string $value): bool

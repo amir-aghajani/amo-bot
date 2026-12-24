@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\BotAdmin;
 
 use App\Core\Http\Urls;
+use App\Core\Installation;
 use App\Modules\Admin\Api\PaymentRikhtamController;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Bots\Models\Bot;
@@ -16,8 +17,10 @@ use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Telegram\Admin\Ui\Fmt;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
+use Illuminate\Support\Carbon;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Tests\BotTestCase;
@@ -72,6 +75,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->send($this->message('rk_wrong', chat: self::OWNER));
         self::assertStringContainsString(RikhtamDeposits::BAD_KEY, implode("\n", $this->said()), 'Rikhtam\'s refusal over the question, asked again');
         self::assertStringContainsString('دوباره بفرستید', implode("\n", $this->said()));
+        self::assertStringNotContainsString('rk_wrong', implode("\n", $this->said()), 'nor said back in the refusal');
         self::assertFalse($this->service(DepositSettings::class)->rikhtamConnected());
         self::assertContains('deleteMessage', $this->calls(), 'the typed key taken away');
 
@@ -98,9 +102,21 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->send($this->tap(Nav::to('pmd', 'rx'), chat: self::OWNER));
         self::assertStringContainsString('اتصال ریختم قطع شود؟', $this->said()[0], 'asked first');
         self::assertTrue($this->service(DepositSettings::class)->rikhtamConnected());
-        self::assertContains(Nav::to('pmd', 'rxy'), $this->callbacks(0));
+        $yes = $this->marked(Nav::to('pmd', 'rxy'));
+        $this->send($this->tap($yes, chat: self::OWNER, message: ['message_id' => 41]));
+        self::assertStringContainsString(Words::OLD_WINDOW, $this->lastSaid());
+        self::assertTrue($this->service(DepositSettings::class)->rikhtamConnected(), 'a yes in a message left from before cuts nothing');
 
-        $this->send($this->tap(Nav::to('pmd', 'rxy'), chat: self::OWNER));
+        // Connected anew while the question was open (its key made again on Rikhtam, sent from the panel): that one stays.
+        Carbon::setTestNow(now()->addMinute());
+        $this->service(RikhtamDeposits::class)->disconnect();
+        $this->service(RikhtamDeposits::class)->connect(FakeRikhtam::KEY);
+        $this->send($this->tap($yes, chat: self::OWNER));
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
+        self::assertTrue($this->service(DepositSettings::class)->rikhtamConnected(), 'not the connection asked about');
+
+        $this->send($this->tap(Nav::to('pmd', 'rx'), chat: self::OWNER));
+        $this->send($this->tap($this->marked(Nav::to('pmd', 'rxy')), chat: self::OWNER));
         self::assertFalse($this->service(DepositSettings::class)->rikhtamConnected());
         self::assertSame('✂️ اتصال ریختم قطع شد', $this->popup());
         self::assertContains(Nav::to('pmd', 'rk'), $this->callbacks($this->windowCall()), 'its steps again');
@@ -153,7 +169,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->owner();
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card, ['amount' => '50120.00']);
-        $this->rikhtam->pending = [['uid' => 'dep_short_77aa01', 'amount' => 49990, 'time' => time() - 120, 'account' => '1234']];
+        $this->rikhtam->pending = [['uid' => 'dep_short_77aa01', 'amount' => 49990, 'time' => now()->getTimestamp() - 120, 'account' => '1234']];
 
         $this->send($this->tap(Nav::to('pyv', 'bg', $payment->id), chat: self::OWNER));
         self::assertStringStartsWith('⚠️ ' . Fmt::money(49990), $this->buttonLabels(0)[0], 'short of the order\'s own 50,000');
@@ -172,8 +188,8 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card, ['amount' => '50120.00']);
         $this->rikhtam->pending = [
-            ['uid' => 'dep_round_5f1c9a', 'amount' => 50000, 'time' => time() - 600, 'account' => '1234'],
-            ['uid' => 'dep_exact_0b7e2d', 'amount' => 50120, 'time' => time() - 300, 'account' => '5678'],
+            ['uid' => 'dep_round_5f1c9a', 'amount' => 50000, 'time' => now()->getTimestamp() - 600, 'account' => '1234'],
+            ['uid' => 'dep_exact_0b7e2d', 'amount' => 50120, 'time' => now()->getTimestamp() - 300, 'account' => '5678'],
         ];
         $this->rikhtam->onAttach = fn(string $uid, string $invoice): int => $this->rikhtamSends($this->rikhtam->deposit(500000, $uid, ['invoice' => $invoice, 'manual' => '1']));
 
@@ -226,8 +242,8 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card, ['amount' => '50120.00']);
         $this->rikhtam->pending = [
-            ['uid' => 'dep_exact_0b7e2d', 'amount' => 50120, 'time' => time() - 300, 'account' => '5678'],
-            ['uid' => 'dep_round_5f1c9a', 'amount' => 50000, 'time' => time() - 600, 'account' => '1234'],
+            ['uid' => 'dep_exact_0b7e2d', 'amount' => 50120, 'time' => now()->getTimestamp() - 300, 'account' => '5678'],
+            ['uid' => 'dep_round_5f1c9a', 'amount' => 50000, 'time' => now()->getTimestamp() - 600, 'account' => '1234'],
         ];
         $this->send($this->tap(Nav::to('pyv', 'bg', $payment->id), chat: self::OWNER));
         $this->send($this->tap($this->button(0, 'bgp', $payment->id, 0), chat: self::OWNER));
@@ -249,10 +265,9 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->owner();
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card);
-        $this->rikhtam->pending = [['uid' => 'dep_late_3c9e01', 'amount' => 50000, 'time' => time() - 60, 'account' => '1234']];
+        $this->rikhtam->pending = [['uid' => 'dep_late_3c9e01', 'amount' => 50000, 'time' => now()->getTimestamp() - 60, 'account' => '1234']];
         $this->send($this->tap(Nav::to('pyv', 'bg', $payment->id), chat: self::OWNER));
-        $confirm = $this->button(0, 'bgp', $payment->id, 0);
-        $this->send($this->tap($confirm, chat: self::OWNER));
+        $this->send($this->tap($this->button(0, 'bgp', $payment->id, 0), chat: self::OWNER));
         $confirm = $this->button(0, 'bgy', $payment->id, 0);
 
         $this->rikhtam->down();
@@ -270,7 +285,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->owner();
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card);
-        $this->rikhtam->pending = [['uid' => 'dep_lost_8d2a77', 'amount' => 50000, 'time' => time() - 60, 'account' => '1234']];
+        $this->rikhtam->pending = [['uid' => 'dep_lost_8d2a77', 'amount' => 50000, 'time' => now()->getTimestamp() - 60, 'account' => '1234']];
         // Rikhtam says attached, though what it sent never reached the shop.
         $this->rikhtam->onAttach = static fn(): int => 200;
 
@@ -290,7 +305,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->owner();
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card);
-        $this->rikhtam->pending = [['uid' => 'dep_open_51be04', 'amount' => 50000, 'time' => time() - 60, 'account' => '1234']];
+        $this->rikhtam->pending = [['uid' => 'dep_open_51be04', 'amount' => 50000, 'time' => now()->getTimestamp() - 60, 'account' => '1234']];
         $this->send($this->tap(Nav::to('pyv', 'bg', $payment->id), chat: self::OWNER));
         $this->send($this->tap($this->button(0, 'bgp', $payment->id, 0), chat: self::OWNER));
         $confirm = $this->button(0, 'bgy', $payment->id, 0);
@@ -316,7 +331,7 @@ final class RikhtamDepositsTest extends BotTestCase
         $this->owner();
         $this->connect();
         $payment = $this->cardPayment($this->topUpOrder($this->ali, '50000.00'), $this->card);
-        $this->rikhtam->pending = [['uid' => 'dep_taken_77aa10', 'amount' => 50000, 'time' => time() - 60, 'account' => '1234']];
+        $this->rikhtam->pending = [['uid' => 'dep_taken_77aa10', 'amount' => 50000, 'time' => now()->getTimestamp() - 60, 'account' => '1234']];
         $this->rikhtam->onAttach = static fn(): int => 409;
 
         $this->send($this->tap(Nav::to('pyv', 'bg', $payment->id), chat: self::OWNER));
@@ -402,7 +417,7 @@ final class RikhtamDepositsTest extends BotTestCase
             ->withBody((new StreamFactory())->createStream(http_build_query($form)));
 
         // An installed shop's address, as HttpTestCase plays one: the bot's own requests never ask.
-        touch((string) $this->app()->container()->get('installation.lock'));
+        $this->service(Installation::class)->markInstalled();
 
         return $this->app()->http()->handle($request)->getStatusCode();
     }

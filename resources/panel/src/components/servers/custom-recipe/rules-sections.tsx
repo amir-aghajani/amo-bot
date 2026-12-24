@@ -5,7 +5,6 @@ import { SwitchRow } from '@/components/switch-row'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { hintsAt, MAX_MOST, MIN_MOST, type Hint } from '@/lib/custom-panel/check'
 import { NAME_CHARS, newSecret, SECRET_CHARS, SECRET_LENGTH, sellsPackages, type Absent, type NameChars, type Recipe, type SecretChars } from '@/lib/custom-panel/recipe'
-import { formatNumber } from '@/lib/format'
 
 /** Each set of characters a name may hold, in words. */
 const CHARS_LABELS: Record<NameChars, string> = {
@@ -46,10 +45,10 @@ export function NamesSection({ recipe, onChange, hints, id }: SectionProps) {
     <div className="grid grid-cols-1 gap-4">
       <SectionIntro>نامی که فروشگاه برای هر کاربر در پنل می‌سازد با این قاعده جور می‌شود، تا پنل آن را رد نکند.</SectionIntro>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field id={`${id}-min`} label="کوتاه‌ترین نام (حرف)" hint={`حداکثر ${formatNumber(MIN_MOST)} حرف، تا نامی که خریدار برای سرویس خودش می‌نویسد پذیرفته شود.`}>
+        <Field id={`${id}-min`} label="کوتاه‌ترین نام (حرف)" hint={`حداکثر ${MIN_MOST} حرف، تا نامی که خریدار برای سرویس خودش می‌نویسد پذیرفته شود.`}>
           <WholeInput value={names.min} onChange={(min) => set({ min })} />
         </Field>
-        <Field id={`${id}-max`} label="بلندترین نام (حرف)" hint={`حداکثر ${formatNumber(MAX_MOST)} حرف.`}>
+        <Field id={`${id}-max`} label="بلندترین نام (حرف)" hint={`حداکثر ${MAX_MOST} حرف.`}>
           <WholeInput value={names.max} onChange={(max) => set({ max })} />
         </Field>
         <Field id={`${id}-chars`} label="حرف‌های مجاز" className="sm:col-span-2">
@@ -148,19 +147,11 @@ export function ValuesSection({ recipe, onChange, hints, id }: SectionProps) {
           }
           checked={secret !== undefined}
           bordered={false}
-          onCheckedChange={(on) => {
-            if (on) {
-              setSecret({})
-            } else {
-              const next = { ...recipe }
-              delete next.secret
-              onChange(next)
-            }
-          }}
+          onCheckedChange={(on) => onChange({ ...recipe, secret: on ? newSecret() : undefined })}
         />
         {secret && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id={`${id}-secret-length`} label="طول رمز (حرف)" hint={`از ${formatNumber(SECRET_LENGTH.min)} تا ${formatNumber(SECRET_LENGTH.max)} حرف.`}>
+            <Field id={`${id}-secret-length`} label="طول رمز (حرف)" hint={`از ${SECRET_LENGTH.min} تا ${SECRET_LENGTH.max} حرف.`}>
               <WholeInput value={secret.length} onChange={(length) => setSecret({ length })} />
             </Field>
             <Field id={`${id}-secret-chars`} label="حرف‌های مجاز">

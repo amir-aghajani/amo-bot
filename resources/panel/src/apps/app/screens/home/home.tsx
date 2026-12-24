@@ -10,7 +10,7 @@ import { Shortcuts } from '@/apps/app/screens/home/parts/shortcuts'
 import { WalletCard } from '@/apps/app/screens/home/parts/wallet-card'
 import { useAppActive } from '@/apps/app/telegram/active'
 import { Screen } from '@/apps/app/ui/screen'
-import { ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
+import { FirstRead, LoadingBlocks, Notice } from '@/apps/app/ui/states'
 import type { StoreAccountResponse } from '@/lib/api-types'
 
 /*
@@ -28,17 +28,12 @@ export default function HomeScreen() {
   // GET /me, read again every minute for the bell while the app is in front (and when it comes back into view).
   const account = useQuery({ queryKey: keys.me, queryFn: () => store.get<StoreAccountResponse>('/me'), refetchInterval: active ? BELL_MS : false })
 
-  if (shop.isError) {
-    return (
-      <Screen bottom="tabs">
-        <ErrorView error={shop.error} retry={() => void shop.refetch()} />
-      </Screen>
-    )
-  }
   if (shop.data === undefined) {
     return (
       <Screen bottom="tabs">
-        <LoadingBlocks count={4} />
+        <FirstRead of={shop}>
+          <LoadingBlocks count={4} />
+        </FirstRead>
       </Screen>
     )
   }

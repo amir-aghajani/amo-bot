@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionedPage } from '@/components/sectioned-page'
 import { WEBSITE_SETTINGS_SECTIONS } from '@/components/shell/nav'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -23,7 +22,7 @@ import { websiteQuery } from '@/components/website/website-query'
  */
 export function WebsiteSettingsPage({ mailSettings, smsSettings }: { mailSettings?: string; smsSettings?: string }) {
   const read = useQuery(websiteQuery)
-  const { data, refetch } = read
+  const { data } = read
   const failure = useReadFailure(read)
 
   return (
@@ -33,7 +32,7 @@ export function WebsiteSettingsPage({ mailSettings, smsSettings }: { mailSetting
       header={() => ({ title: 'تنظیمات وب‌سایت', description: 'وب‌سایت فروشگاه از راه API به فروشگاه وصل می‌شود و مشتری در آن با تلگرام، گوگل، ایمیل یا شماره موبایل وارد حسابش می‌شود.' })}
       above={() => (
         <>
-          {failure.error && <ErrorState what="تنظیمات وب‌سایت" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+          <ReadFailure what="تنظیمات وب‌سایت" failure={failure} />
           {!data && !failure.error && <Skeleton className="h-64 w-full rounded-xl" />}
         </>
       )}

@@ -9,7 +9,9 @@ use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\ServiceConfigs;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * An HMPanel panel through the generic code, against a fake of its key API: added and checked on the servers screen,
@@ -23,6 +25,7 @@ final class HmPanelConnectorTest extends HttpTestCase
     {
         parent::setUp();
 
+        Carbon::setTestNow('2026-10-05 12:00:00');
         $this->loginAsAdmin();
     }
 
@@ -43,7 +46,7 @@ final class HmPanelConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('HMPanel (HMray)', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its key, never shown, and no username or password',
         );
@@ -122,6 +125,20 @@ final class HmPanelConnectorTest extends HttpTestCase
         self::assertSame('2026-11-04 10:00:00', $subscription->expires_at?->format('Y-m-d H:i:s'));
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(1024 ** 3 + 1024 ** 2, $subscription->usedBytes());
+    }
+
+    public function testASaleWhoseCreateGotNoAnswerKeepsTheClientHmPanelMade(): void
+    {
+        $server = $this->panelServer('HM', ['driver' => 'hmpanel', 'base_url' => 'https://hm.example', 'api_token' => self::KEY, 'serves_subscriptions' => true]);
+        $this->inbound($server, 'p1:in1', ['remark' => 'Germany · DE', 'protocol' => 'vless', 'port' => 443]);
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(self::client([])));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server);
+
+        self::assertSame(['POST /api/v1/clients', 'GET /api/v1/clients/lookup'], $this->panelHttp()->calls(), 'looked for, never made again');
+        $service = $order->refresh()->subscription()->sole();
+        self::assertSame(['amir_1', 'https://hm.example/s/9f8e7d6c5b'], [$service->remote_name, $service->subscription_url]);
     }
 
     /**

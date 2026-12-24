@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Modules\Payments\Drivers\NowPayments\NowPaymentsGateway;
-use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\NetworkTimeoutException;
 use GuzzleHttp\Promise\FulfilledPromise;
 use GuzzleHttp\Promise\PromiseInterface;
 use GuzzleHttp\Promise\RejectedPromise;
@@ -58,7 +58,7 @@ final class FakeNowPayments
         $body = is_array($body) ? $body : [];
         $this->calls[] = ['method' => $request->getMethod(), 'path' => $path, 'key' => $request->getHeaderLine('x-api-key'), 'body' => $body];
         if ($this->down) {
-            return new RejectedPromise(new ConnectException('cURL error 28: Operation timed out for ' . $request->getUri(), $request));
+            return new RejectedPromise(new NetworkTimeoutException('cURL error 28: Operation timed out for ' . $request->getUri(), $request));
         }
         if ($request->getHeaderLine('x-api-key') !== self::KEY) {
             return self::error(403, 'INVALID_API_KEY', 'Invalid api key');
@@ -67,7 +67,7 @@ final class FakeNowPayments
 
         return match (true) {
             $request->getMethod() === 'POST' && $path === $base . '/invoice' => $this->open($body),
-            $request->getMethod() === 'GET' && preg_match('~^' . preg_quote($base, '~') . '/payment/([0-9]+)$~', $path, $id) === 1 => $this->payment((int) $id[1]),
+            $request->getMethod() === 'GET' && preg_match('~^' . preg_quote($base, '~') . '/payment/([0-9]+)\z~', $path, $id) === 1 => $this->payment((int) $id[1]),
             default => throw new \LogicException("FakeNowPayments has no {$request->getMethod()} {$path}."),
         };
     }
@@ -97,8 +97,8 @@ final class FakeNowPayments
             'outcome_currency' => $coin,
             'payout_hash' => null,
             'payin_hash' => null,
-            'created_at' => gmdate('Y-m-d\TH:i:s.000\Z'),
-            'updated_at' => gmdate('Y-m-d\TH:i:s.000\Z'),
+            'created_at' => gmdate('Y-m-d\TH:i:s.000\Z', now()->getTimestamp()),
+            'updated_at' => gmdate('Y-m-d\TH:i:s.000\Z', now()->getTimestamp()),
             'type' => 'crypto2crypto',
             'payment_extra_ids' => null,
         ];
@@ -304,7 +304,7 @@ final class FakeNowPayments
         }
         $id = (string) random_int(1_000_000_000, 9_999_999_999);
         $this->invoices[$id] = $body;
-        $now = gmdate('Y-m-d\TH:i:s.000\Z');
+        $now = gmdate('Y-m-d\TH:i:s.000\Z', now()->getTimestamp());
 
         return self::answer(201, [
             'id' => $id,

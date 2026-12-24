@@ -27,6 +27,8 @@ use App\Modules\Imports\Survey\SurveyGroup;
 use App\Modules\Imports\Writers\Run;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Providers\ProviderRegistry;
+use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fakes\ArrayStaged;
 use Tests\TestCase;
 
@@ -51,8 +53,15 @@ final class MirzaBotMigratorTest extends TestCase
     private const UNCHECKED_TLS = 'ربات قبلی گواهی TLS پنل‌ها را بررسی نمی‌کرد، ولی این فروشگاه بررسی می‌کند: پنلی با گواهی خودامضا یا منقضی به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» با «بررسی گواهی TLS» خاموش اضافه کنید و همان را برایش انتخاب کنید.';
     private const RESELLER_WALLETS = 'کیف پول مشتری‌های ربات‌های نمایندگی (در فایل‌های ربات قبلی است، نه دیتابیسش)';
     private const OPTIONS = 'تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند، فقط برای مشتری تازه، ریست دوره‌ای حجم)';
-    private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان بدهید.';
-    private const EXTRAS_LEFT = 'قیمت‌های حجم و زمان اضافه پنل‌ها که به قیمت فروشگاه نرسید (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)';
+    private const UNFIT_TESTS = 'پنل %s در ربات قبلی اکانت تست با حجم یا زمان نامحدود، یا بیش از ۳۰ روز یا ۱۰۰ گیگ می‌داد که اینجا ممکن نیست؛ سرور تازه‌اش با حجم و زمان پیش‌فرض اکانت تست اضافه می‌شود: پیش از روشن کردن اکانت تستش، حجم و زمانش را خودتان تعیین کنید.';
+    private const EXTRAS_LEFT = 'قیمت‌های حجم و زمان اضافه پنل‌ها که قیمت فروشگاه نشد (پنل‌هایی با قیمت‌های متفاوت، یا قیمت جدای نماینده‌ها)';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The shop below keeps codes and agencies that end on a day of their own.
+        Carbon::setTestNow('2026-11-15 12:00:00');
+    }
 
     public function testItsCardNamesTheBotAndAsksNothing(): void
     {
@@ -80,7 +89,7 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertSame(['url_panel', 'password_panel', 'secret_code', 'linksubx'], $tables['marzban_panel']->secrets, 'a 3x-ui panel\'s API token is kept there too; a Hiddify panel\'s admin UUID in `secret_code`, or at the end of an address or links pasted whole');
         self::assertSame(
-            ['id', 'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'secret_code', 'linksubx', 'subvip', 'limit_panel', 'agent', 'hide_user', 'display_order', 'version_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime', 'TestAccount', 'val_usertest', 'time_usertest', 'on_hold_test', 'Methodextend', 'MethodUsername', 'namecustom', 'customvolume', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'status_extend', 'changeloc', 'priceChangeloc', 'inboundid'],
+            ['id', 'name_panel', 'code_panel', 'type', 'status', 'url_panel', 'username_panel', 'password_panel', 'secret_code', 'linksubx', 'subvip', 'limit_panel', 'agent', 'hide_user', 'display_order', 'version_panel', 'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime', 'TestAccount', 'val_usertest', 'time_usertest', 'on_hold_test', 'Methodextend', 'MethodUsername', 'namecustom', 'customvolume', 'mainvolume', 'maxvolume', 'maintime', 'maxtime', 'status_extend', 'changeloc'],
             $tables['marzban_panel']->columns,
             'who a panel was shown to, and hidden from; its test terms, renewal method, client names and the custom and extra purchases it sold',
         );
@@ -91,8 +100,10 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame(['id_admin', 'rule'], $tables['admin']->columns, 'never an admin\'s web password');
         self::assertSame(['id', 'id_user', 'payment_Status', 'bottype'], $tables['payment_report']->columns, 'history is counted, not read: whose a payment was, and whether one of the bot itself still awaits approval');
         self::assertSame(['bottype'], $tables['payment_report']->secrets);
-        self::assertSame([null, ['scope', 'name', 'value'], ['NamePay', 'ValuePay'], ['Namevalue', 'value']], [$tables['setting']->columns, $tables['config']->columns, $tables['paysetting']->columns, $tables['shopsetting']->columns], 'its settings, in either layout (Config)');
-        self::assertSame([['webhook_secret', 'api_token'], ['value'], ['ValuePay']], [$tables['setting']->secrets, $tables['config']->secrets, $tables['paysetting']->secrets], 'gateway keys and the bot\'s own secrets encrypted');
+        self::assertSame([['scope', 'name', 'value'], ['NamePay', 'ValuePay'], ['Namevalue', 'value']], [$tables['config']->columns, $tables['paysetting']->columns, $tables['shopsetting']->columns], 'its settings, in either layout (Config)');
+        self::assertSame([['value'], ['ValuePay']], [$tables['config']->secrets, $tables['paysetting']->secrets], 'gateway keys encrypted');
+        self::assertContains('limit_usertest_all', (array) $tables['setting']->columns);
+        self::assertSame([], array_intersect(['webhook_secret', 'api_token'], (array) $tables['setting']->columns), 'the one-row settings by the columns read: the bot\'s own secrets never staged');
         self::assertSame([], array_diff(['hide_panel', 'status_product', 'display_order'], (array) $tables['product']->columns));
         self::assertSame(['discountsell', 'discount', 'giftcodeconsumed'], array_values(array_intersect(array_keys($tables), ['discountsell', 'discount', 'giftcodeconsumed'])), 'its names since 0.9.3, lower-case');
         self::assertArrayNotHasKey('textbot', $tables, 'its texts say nothing to the owner');
@@ -157,7 +168,7 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame('ربات نماینده حذف‌شده', $customers['555555555']->reseller, 'a token of a reseller bot MirzaBot no longer has');
 
         $odd = $customers['777777777'];
-        self::assertSame([null, null, 100, null, 'نماینده پیشرفته'], [$odd->referrerKey, $odd->joinedAt, $odd->discountPercent, $odd->reseller, $odd->group], 'brought by themselves, a «none» join date, a percent past 100, «0» for the bot itself');
+        self::assertSame([null, null, 0, '150', null, 'نماینده پیشرفته'], [$odd->referrerKey, $odd->joinedAt, $odd->discountPercent, $odd->discountRefused, $odd->reseller, $odd->group], 'brought by themselves, a «none» join date, a percent past 100 (none, never everything free), «0» for the bot itself');
 
         self::assertTrue($customers['999999999']->admin, 'MirzaBot\'s administrator');
         self::assertFalse($customers['333333333']->admin, 'its support staff: listed, never made an admin here');
@@ -287,6 +298,60 @@ final class MirzaBotMigratorTest extends TestCase
         );
     }
 
+    /** A product whose price, traffic or days is no number is no plan of 0 — free, or unlimited —, nor another's twin. */
+    public function testAProductWhoseNumbersCannotBeReadIsNoPlanOfItsOwnNorATwin(): void
+    {
+        $product = static fn(string $id, string $agent, string $price, string $volume): array => ['id' => $id, 'code_product' => "c{$id}", 'name_product' => "پلن {$id}", 'price_product' => $price, 'Volume_constraint' => $volume, 'Service_time' => '30', 'Location' => '/all', 'agent' => $agent, 'hide_panel' => '{}', 'display_order' => $id];
+        $rows = [$product('1', 'f', '100000', '0'), $product('2', 'f', '50000', '1,5'), $product('3', 'n', '80,00', '0'), $product('4', 'n', '90,000', '0'), $product('5', 'f', '50000', '-5')];
+
+        foreach ([new MirzaBotMigrator(), new FaoximaMigrator()] as $migrator) {
+            $plans = self::byKey($migrator->plans(new ArrayStaged(['product' => $rows])));
+            self::assertSame(['c1' => true, 'c2' => false, 'c3' => false, 'c5' => false], array_map(static fn(ImportedPlan $plan): bool => $plan->readable, $plans));
+            self::assertSame('90000.00', $plans['c1']->agentPrice, 'never the price that could not be read, as 0');
+        }
+    }
+
+    /** Each term by itself, in both bots: what is no number, below zero, past any number, or so small that it would be cut to 0. */
+    #[DataProvider('unreadableTerms')]
+    public function testATermThatWouldComeAsNothingLeavesThePlanBehind(string $column, string $kept): void
+    {
+        $product = [$column => $kept] + ['id' => '1', 'code_product' => 'c1', 'name_product' => 'پلن', 'price_product' => '100000', 'Volume_constraint' => '30', 'Service_time' => '30', 'Location' => '/all', 'agent' => 'f'];
+
+        foreach ([new MirzaBotMigrator(), new FaoximaMigrator()] as $migrator) {
+            self::assertFalse(self::byKey($migrator->plans(new ArrayStaged(['product' => [$product]])))['c1']->readable, "{$migrator->key()}: never free or unlimited");
+        }
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function unreadableTerms(): iterable
+    {
+        foreach (['price_product' => '0.5', 'Volume_constraint' => '0.001', 'Service_time' => '0.5'] as $column => $tooSmall) {
+            foreach (['1,5', '-1', 'abc', '1e5', '30x', '1405/10/01', '99999999999999999999', $tooSmall] as $kept) {
+                yield "{$column}: {$kept}" => [$column, $kept];
+            }
+        }
+    }
+
+    public function testATermLeftEmptyOrAtZeroIsNoneAsTheBotsMeantIt(): void
+    {
+        foreach (['', 'none', '0', '0.00', null] as $kept) {
+            $product = ['id' => '1', 'code_product' => 'c1', 'name_product' => 'پلن', 'price_product' => '100000', 'Volume_constraint' => $kept, 'Service_time' => $kept, 'Location' => '/all', 'agent' => 'f'];
+            foreach ([new MirzaBotMigrator(), new FaoximaMigrator()] as $migrator) {
+                $plan = self::byKey($migrator->plans(new ArrayStaged(['product' => [$product]])))['c1'];
+                self::assertSame([true, '0', 0], [$plan->readable, $plan->trafficGb, $plan->durationDays], $migrator->key() . ': ' . json_encode($kept));
+            }
+        }
+    }
+
+    public function testADeviceLimitThatIsNoNumberIsNeverNoLimit(): void
+    {
+        foreach (['2x' => [false, 0], '-1' => [false, 0], '0.5' => [false, 0], '' => [true, 0], '0' => [true, 0], '2' => [true, 2]] as $kept => $expected) {
+            $product = ['limit_ip' => (string) $kept, 'id' => '1', 'code_product' => 'c1', 'name_product' => 'پلن', 'price_product' => '1000', 'Volume_constraint' => '10', 'Service_time' => '30', 'Location' => 'ثنایی', 'agent' => 'f'];
+            $plan = self::byKey((new MirzaBotMigrator())->plans(new ArrayStaged(['marzban_panel' => [self::panelRow('1', 'ثنایی', 'x-ui_single')], 'product' => [$product]])))['c1'];
+            self::assertSame($expected, [$plan->readable, $plan->ipLimit], "«{$kept}»");
+        }
+    }
+
     public function testAProductCodeThatRepeatsKeysTheSecondByItsId(): void
     {
         $staged = new ArrayStaged(['product' => [
@@ -339,10 +404,11 @@ final class MirzaBotMigratorTest extends TestCase
         $services = self::byKey((new MirzaBotMigrator())->services(self::staged()));
 
         self::assertSame(
-            ['inv1', 'inv2', 'inv3', 'inv4', 'inv5', 'inv10', 'inv13', 'inv14', 'inv15', 'inv16', 'inv17', 'inv18', 'inv20', 'inv23', 'inv24', 'inv25'],
+            ['inv1', 'inv2', 'inv3', 'inv4', 'inv5', 'inv10', 'inv13', 'inv14', 'inv15', 'inv16', 'inv17', 'inv18', 'inv20', 'inv21', 'inv23', 'inv24', 'inv25'],
             array_keys($services),
-            'not disabled (a test or paid alike), removed, sold by hand, on a panel MirzaBot no longer has, unpaid, unsuccessful, or without a client name',
+            'not disabled (a test or paid alike), removed, sold by hand, on a panel MirzaBot no longer has, unpaid or unsuccessful',
         );
+        self::assertSame('', $services['inv21']->remoteName, 'without a client name: the core names it as unreadable');
         self::assertSame(['inv20'], array_keys(array_filter($services, static fn(ImportedService $service): bool => $service->maybeGone)), 'one MirzaBot found gone from its panel (disabledn) comes only if the panel still lists its client');
         self::assertEquals(new ImportedService(key: 'inv1', customerKey: '111111111', panelKey: 'آلمان ۱', remoteName: 'ali_1', planKey: 'p1', label: 'گوشی'), $services['inv1']);
         self::assertSame('p1', $services['inv2']->planKey, 'bought under the agents\' twin: its plan');
@@ -413,7 +479,8 @@ final class MirzaBotMigratorTest extends TestCase
     {
         $codes = self::byKey((new MirzaBotMigrator())->discountCodes(self::staged()));
 
-        self::assertSame(['SUMMER20', 'BUY10', 'USEDUP', 'NOLIMIT', 'EXT', 'AGENTN', 'AGENTN2', 'ONLYF', 'WEIRD', 'TYPEX', 'NOPRODUCT', 'NOPANEL', 'NOAGENT', 'EXPIRED'], array_keys($codes), 'one with no code is none');
+        self::assertSame(['SUMMER20', 'BUY10', 'USEDUP', 'NOLIMIT', 'EXT', 'AGENTN', 'AGENTN2', 'ONLYF', 'WEIRD', 'TYPEX', '#11', 'NOPRODUCT', 'NOPANEL', 'NOAGENT', 'EXPIRED'], array_keys($codes), 'one with no code by its row\'s number');
+        self::assertSame(['', false], [$codes['#11']->code, $codes['#11']->readable], 'which the report names as unreadable');
         self::assertEquals(new ImportedDiscountCode(
             key: 'SUMMER20',
             code: 'SUMMER20',
@@ -451,7 +518,8 @@ final class MirzaBotMigratorTest extends TestCase
     {
         $gifts = self::byKey((new MirzaBotMigrator())->giftCodes(self::staged()));
 
-        self::assertSame(['GIFT1', 'GIFT2', 'GIFT3', 'GIFT4'], array_keys($gifts), 'one with no code is none');
+        self::assertSame(['GIFT1', 'GIFT2', 'GIFT3', 'GIFT4', '#5'], array_keys($gifts), 'one with no code by its row\'s number');
+        self::assertSame(['', false], [$gifts['#5']->code, $gifts['#5']->readable], 'which the report names as unreadable');
         self::assertEquals(new ImportedGiftCode(key: 'GIFT1', code: 'GIFT1', amount: '25000.00', usesLeft: 1), $gifts['GIFT1'], 'by its code');
         self::assertSame([0, 0, 2], [$gifts['GIFT2']->usesLeft, $gifts['GIFT3']->usesLeft, $gifts['GIFT4']->usesLeft], 'used up; a limit of 0 is used up, never unlimited');
         self::assertSame([[null, true, null]], array_values(array_unique(array_map(static fn(ImportedGiftCode $gift): array => [$gift->expiresAt, $gift->enabled, $gift->forCustomer], $gifts), SORT_REGULAR)), 'MirzaBot\'s gift codes have no end, switch or customer');
@@ -482,7 +550,7 @@ final class MirzaBotMigratorTest extends TestCase
 
         self::assertNull($survey->version);
         self::assertSame(
-            ['customers' => 9, 'balances' => 3, 'services' => 13, 'tests' => 3, 'plans' => 8, 'discount_codes' => 14, 'gift_codes' => 4, 'channels' => 5, 'cards' => 3, 'resellers' => 2, 'test_usage' => 0, 'payment_methods' => 1, 'method_rules' => 3, 'cashback' => 0, 'settings' => 2, 'tutorials' => 0, 'tickets' => 3, 'emojis' => 0],
+            ['customers' => 9, 'balances' => 3, 'services' => 14,'tests' => 3, 'plans' => 8, 'discount_codes' => 15, 'gift_codes' => 5, 'channels' => 5, 'cards' => 3, 'resellers' => 2, 'test_usage' => 0, 'payment_methods' => 1, 'method_rules' => 3, 'cashback' => 0, 'settings' => 2, 'tutorials' => 0, 'tickets' => 3, 'emojis' => 0],
             $survey->counts,
         );
         self::assertSame('21000.00', $survey->balanceTotal, 'a debt taken off; reseller bots\' customers left out');
@@ -518,7 +586,7 @@ final class MirzaBotMigratorTest extends TestCase
             "لینک اشتراک مشتری‌های پنل «\u{2068}فرانسه\u{2069}» از دامنه ربات قبلی می‌گذشت؛ با خاموش شدن آن ربات این لینک‌ها کار نمی‌کنند و مشتری‌ها باید لینک تازه را از این ربات بگیرند.",
             self::UNCHECKED_TLS,
             "ربات قبلی ساعت سرور پنل «\u{2068}هیدیفای\u{2069}» را نگه نمی‌داشت؛ سرور تازه با «ساعت سرور پنل» تهران (نصب معمولی) اضافه می‌شود. اگر پنل با \u{2068}Docker\u{2069} یا برای روسیه یا چین نصب شده، بعد از انتقال آن را در تنظیمات پیشرفته سرور عوض کنید تا پایان سرویس‌ها درست خوانده شود.",
-            "پنل «\u{2068}بی‌رمز\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
+            "پنل «\u{2068}بی‌رمز\u{2069}» در ربات قبلی آدرس یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
             "پنل «\u{2068}PG\u{2069}»، «\u{2068}هیدیفای\u{2069}» در ربات قبلی فقط به بخشی از مشتری‌ها (کاربران عادی یا یکی از سطح‌های نمایندگی) نشان داده می‌شد؛ اینجا پلن‌های روی آن به همه فروخته می‌شوند، پس پیش از روشن کردنشان بررسی کنید.",
             "پنل «\u{2068}آلمان ۱\u{2069}» در ربات قبلی از چند مشتری انتخاب‌شده پنهان بود؛ اینجا از کسی پنهان نمی‌ماند.",
         ], $survey->warnings, 'every advanced agent buys on credit, with no cap too; a still-running agency; no word on personal discounts (MirzaBot adds them on top of a code, as this shop does); a custom build, an unknown product\'s and one of two plans; a sold-out plan; the bot\'s own payments waiting (not a reseller bot\'s, nor a rejected one); its own customers excused from channels or kept from cards (not a reseller bot\'s); links through the bot of a panel with services alone; no old 3x-ui in a later MirzaBot; panels for one audience, or hidden from some (a «فروش دستی» one, an emptied list, «all» or none are no word)');
@@ -554,6 +622,51 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame([['1001', false]], $rules($tables), 'blocked on the card method');
     }
 
+    public function testACodeWhoseLimitsAreNoNumbersIsUnreadable(): void
+    {
+        $row = static fn(string $code, array $odd): array => $odd + ['codeDiscount' => $code, 'code' => $code, 'price' => '10', 'limitDiscount' => '5', 'usedDiscount' => '0', 'useuser' => '1', 'time' => '0', 'limituse' => '1', 'limitused' => '0', 'agent' => 'allusers', 'code_product' => 'all', 'code_panel' => '/all', 'type' => 'all'];
+        $readable = static fn(ImportedDiscountCode|ImportedGiftCode $code): bool => $code->readable;
+
+        self::assertSame(
+            ['FINE' => true, 'LIMIT' => false, 'HALF' => false, 'BELOW' => false, 'EACHHALF' => false, 'USEDBELOW' => false, 'USED' => false, 'EACH' => false, 'END' => false],
+            array_map($readable, self::byKey((new MirzaBotMigrator())->discountCodes(new ArrayStaged(['discountsell' => [
+                $row('FINE', []),
+                $row('LIMIT', ['limitDiscount' => '1,5']),
+                $row('HALF', ['limitDiscount' => '0.5']),
+                $row('BELOW', ['limitDiscount' => '-1']),
+                $row('EACHHALF', ['useuser' => '1.5']),
+                $row('USEDBELOW', ['usedDiscount' => '-3']),
+                $row('USED', ['usedDiscount' => '3x']),
+                $row('EACH', ['useuser' => 'یکی']),
+                $row('END', ['time' => '1405/10/01']),
+            ]])))),
+        );
+        self::assertSame(
+            ['FINE' => true, 'LIMIT' => false, 'HALF' => false, 'USED' => false, 'USEDBELOW' => false],
+            array_map($readable, self::byKey((new MirzaBotMigrator())->giftCodes(new ArrayStaged(['discount' => [
+                $row('FINE', []),
+                $row('LIMIT', ['limituse' => '1,5']),
+                $row('HALF', ['limituse' => '1.5']),
+                $row('USED', ['limitused' => '3x']),
+                $row('USEDBELOW', ['limitused' => '-1']),
+            ]])))),
+        );
+    }
+
+    /** A value that is no number is worth nothing, which the codes' own bounds refuse; one past them comes as it was, for them to refuse. */
+    public function testWhatACodeIsWorthIsNeverReadAsMore(): void
+    {
+        foreach (['1,5' => '0', 'abc' => '0', '15%' => '0', '' => '0', '-5' => '-5', '150' => '150', '99999999999999999999' => '0'] as $kept => $value) {
+            $row = ['id' => '1', 'codeDiscount' => 'C', 'code' => 'C', 'price' => (string) $kept, 'limitDiscount' => '5', 'usedDiscount' => '0', 'useuser' => '1', 'limituse' => '1', 'limitused' => '0', 'agent' => 'allusers', 'code_product' => 'all', 'code_panel' => '/all', 'type' => 'all', 'section' => 'all', 'status' => 'active'];
+            foreach ([[new MirzaBotMigrator(), 'discountsell', 'discount'], [new FaoximaMigrator(), 'DiscountSell', 'Discount']] as [$migrator, $codes, $gifts]) {
+                $staged = new ArrayStaged([$codes => [$row], $gifts => [$row]]);
+                $code = self::byKey($migrator->discountCodes($staged))['C'];
+                self::assertSame(['percent', $value], [$code->type, $code->value], "{$migrator->key()}: a discount of «{$kept}»");
+                self::assertSame("{$value}.00", self::byKey($migrator->giftCodes($staged))['C']->amount, "{$migrator->key()}: a gift of «{$kept}»");
+            }
+        }
+    }
+
     public function testMirzaBotHasNoWordOnPersonalDiscounts(): void
     {
         $tables = [
@@ -578,7 +691,7 @@ final class MirzaBotMigratorTest extends TestCase
             'a Marzban panel whose version is 1 is PasarGuard',
         );
         self::assertSame(['marzneshin', 'x-ui_single', 'marzban', 'x-ui_single', 'marzban', 'rebecca', 'hiddify', 'marzban'], array_values(array_map(static fn(ImportedPanel $panel): string => $panel->type, $panels)), 'MirzaBot\'s word for its kind, as it is');
-        self::assertSame([1, 7, 4, 1, 2, 1, 0, 0], array_values(array_map(static fn(ImportedPanel $panel): int => $panel->services, $panels)), 'tests among them, and one MirzaBot found gone, looked for there');
+        self::assertSame([1, 7, 5, 1, 2, 1, 0, 0], array_values(array_map(static fn(ImportedPanel $panel): int => $panel->services, $panels)), 'tests among them, one MirzaBot found gone, looked for there, and one without a client name');
         self::assertSame(['PG'], array_keys(array_filter($panels, static fn(ImportedPanel $panel): bool => !$panel->active)), 'closed to new sales in MirzaBot');
         self::assertSame(['هلند' => 150], array_filter(array_map(static fn(ImportedPanel $panel): ?int => $panel->capacity, $panels), static fn(?int $capacity): bool => $capacity !== null), 'its sales limit; «unlimited» and «unlimted» are none');
 
@@ -599,9 +712,7 @@ final class MirzaBotMigratorTest extends TestCase
             $panels['هیدیفای']->connection,
             'Hiddify on the admin\'s UUID MirzaBot kept in `secret_code`, at its admin path; the links MirzaBot gave',
         );
-        foreach (['مرزنشین'] as $name) {
-            self::assertSame([[], 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false], [$panels[$name]->connection, $panels[$name]->unsupported, $panels[$name]->addable()], $name);
-        }
+        self::assertSame([[], 'این فروشگاه هنوز کانکتوری برای این نوع پنل ندارد.', false], [$panels['مرزنشین']->connection, $panels['مرزنشین']->unsupported, $panels['مرزنشین']->addable()]);
         self::assertSame([[], null, false], [$panels['بی‌رمز']->connection, $panels['بی‌رمز']->unsupported, $panels['بی‌رمز']->addable()], 'a connector, nothing to sign in with: mapped to a server, never added');
 
         // Every connection is what its connector's own form takes, as the servers screen would send it.
@@ -712,6 +823,16 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame(['الف', 'ج'], $left($tables), '…extra days on (`ontimeextraa`): a day at two prices');
     }
 
+    public function testAgentsPaidAsCustomersDidWhenAFractionIsAllThatIsCut(): void
+    {
+        $staged = new ArrayStaged([
+            'marzban_panel' => [self::panelRow('1', 'آلمان', 'marzban', ['priceextratime' => '{"f":"4000.50","n":"4000.50","n2":"4000"}'])],
+            'config' => [['scope' => 'shop', 'name' => 'statustimeextra', 'value' => 'ontimeextraa']],
+        ]);
+
+        self::assertSame(['4000', false], [Panels::of($staged)->extraPrice('آلمان', 'time', Config::of($staged)), Panels::of($staged)->agentsPaidOtherwise('آلمان', 'time', Config::of($staged))]);
+    }
+
     public function testTestUsageIsWhatEachCustomerSpentOfMirzaBotsAllowance(): void
     {
         $user = static fn(string $id, ?string $left, ?string $bot = null): array => ['id' => $id, 'Balance' => '0', 'User_Status' => 'Active', 'agent' => 'f', 'limit_usertest' => $left, 'bottype' => $bot];
@@ -733,6 +854,31 @@ final class MirzaBotMigratorTest extends TestCase
             new ImportedTest(new \DateTimeImmutable('@1700000200'), 'آلمان', 't_new', 100 * 1048576, 2, false),
         ], $uses[1001]->tests, 'the live one first, which no ended one outlasts, then the newest; not one whose making failed (its quota given back); as many as spent; counted from its making on a panel whose `on_hold_test` was 0');
         self::assertSame(4, $migrator->survey(new ArrayStaged($tables))->counts['test_usage']);
+    }
+
+    public function testATestOfAbsurdTermsIsHeldToWhatAPanelCouldGive(): void
+    {
+        $tables = [
+            'config' => [['scope' => 'setting', 'name' => 'limit_usertest_all', 'value' => '1']],
+            'user' => [['id' => '1001', 'agent' => 'f', 'limit_usertest' => '0']],
+            'invoice' => [['id_invoice' => 't1', 'id_user' => '1001', 'username' => 'c1', 'Service_location' => 'آلمان', 'name_product' => 'سرویس تست', 'Volume' => '999999999999999', 'Service_time' => '999999999999999', 'Status' => 'active']],
+        ];
+
+        $test = self::byKey((new MirzaBotMigrator())->testUsage(new ArrayStaged($tables)))[1001]->tests[0];
+        self::assertSame([10485760 * 1048576, 87600], [$test->trafficBytes, $test->durationHours]);
+
+        foreach (['99999999999999999999', '-3', '0', '1,5', 'abc'] as $allowance) {
+            $tables['config'][0]['value'] = $allowance;
+            self::assertSame([], iterator_to_array((new MirzaBotMigrator())->testUsage(new ArrayStaged($tables))), "an allowance of «{$allowance}» is none anyone spent");
+        }
+    }
+
+    public function testASalesLimitThatIsNoWholeNumberIsNone(): void
+    {
+        foreach (['150' => 150, '0' => 0, '-5' => null, '1,5' => null, '12.5' => null, '9999999999' => null, 'abc' => null] as $kept => $capacity) {
+            $survey = (new MirzaBotMigrator())->survey(new ArrayStaged(['marzban_panel' => [self::panelRow('1', 'آلمان', 'marzban', ['limit_panel' => (string) $kept])]]));
+            self::assertSame($capacity, $survey->panels[0]->capacity, "«{$kept}»");
+        }
     }
 
     public function testAPanelsFreeTestsComeWithItsServerAsTheServersTestFormHoldsThem(): void
@@ -824,7 +970,7 @@ final class MirzaBotMigratorTest extends TestCase
         ]);
 
         self::assertSame(
-            ["پنل «\u{2068}هیدیفای\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید."],
+            ["پنل «\u{2068}هیدیفای\u{2069}» در ربات قبلی آدرس یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید."],
             (new MirzaBotMigrator())->survey($staged)->warnings,
             'no TLS word: http alone, and https on a panel never added (one kept with no key, which is said); links through the bot of a panel without services',
         );
@@ -896,8 +1042,7 @@ final class MirzaBotMigratorTest extends TestCase
         $panel = $survey->panels[0];
 
         self::assertSame(['https://hd.example.com/AdminPath', 'https://hd.example.com/AdminPath', $uuid], [$panel->url, $panel->connection['base_url'] ?? null, $panel->connection['api_token'] ?? null]);
-        self::assertStringNotContainsString($uuid, $panel->key . implode('
-', $survey->warnings), 'the connection alone carries it, the key it is added by');
+        self::assertStringNotContainsString($uuid, $panel->key . implode("\n", $survey->warnings), 'the connection alone carries it, the key it is added by');
     }
 
     /**
@@ -934,7 +1079,7 @@ final class MirzaBotMigratorTest extends TestCase
         self::assertSame('https://hd3.example.com/AdminPath', $panels['لینک کامل']->url);
         self::assertSame([
             "لینک اشتراک مشتری‌های پنل «\u{2068}ویرایش‌شده\u{2069}» در ربات قبلی کلید ادمین پنل (\u{2068}UUID\u{2069}) را در خود داشت: هر کسی که یکی از این لینک‌ها را دارد می‌تواند پنل را مدیریت کند. \u{2068}UUID\u{2069} ادمین را در خود پنل عوض کنید و تازه‌اش را برای سرور آن در «سرورها» بگذارید؛ لینک‌های این فروشگاه آن را در خود ندارند.",
-            "پنل «\u{2068}بی‌کلید\u{2069}» در ربات قبلی نشانی یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
+            "پنل «\u{2068}بی‌کلید\u{2069}» در ربات قبلی آدرس یا کلید ورود (برای \u{2068}Hiddify\u{2069} کلید \u{2068}UUID\u{2069} ادمین، برای بقیه توکن یا نام کاربری و رمز) نداشت و به‌عنوان سرور تازه اضافه نمی‌شود؛ آن را در «سرورها» خودتان اضافه کنید و همان را برایش انتخاب کنید.",
         ], array_values(array_filter($survey->warnings, static fn(string $warning): bool => str_contains($warning, 'کلید'))), 'the links that carried the key (the moved one\'s never did); the panel kept with no key');
     }
 

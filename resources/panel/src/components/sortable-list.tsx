@@ -10,7 +10,6 @@ import { OrderControls } from '@/components/order-controls'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { TableCell, TableHead } from '@/components/ui/table'
-import { messageOf } from '@/lib/failure'
 
 /*
  * The pieces every admin-ordered list page shares (plans, categories, payment methods, customer groups, agency levels,
@@ -45,10 +44,10 @@ export function OrderCell({ list, index, label }: { list: Ordered; index: number
   )
 }
 
-/** The actions column's head, as the order column's. */
-export function ActionsHead() {
+/** The head of every table's actions column, for assistive tech alone: as wide as a row's menu button, unless `className` says another width. */
+export function ActionsHead({ className = 'w-10' }: { className?: string }) {
   return (
-    <TableHead className="w-10">
+    <TableHead className={className}>
       <span className="sr-only">عملیات</span>
     </TableHead>
   )
@@ -127,7 +126,7 @@ export function RemoveConfirm<Row>({ row, remove, title, description, details, k
         confirmLabel="حذف"
         destructive
         pending={remove.isPending}
-        error={remove.error && messageOf(remove.error)}
+        failure={remove.error}
         onConfirm={() =>
           row &&
           remove.mutate(row, {

@@ -1,9 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { agencyLevelsQuery } from '@/components/agency/queries'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
 import { MoneyField } from '@/components/money-field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { AgencyTermsRequest } from '@/lib/api-types'
 import { decimalInput, formatPricePerGb } from '@/lib/format'
@@ -32,10 +31,12 @@ export function AgencyTermsFields({ values, set, error }: AgencyTermsFieldsProps
   const levels = useQuery(agencyLevelsQuery)
   const { data } = levels
   const failure = useReadFailure(levels)
+  // An agent's level has no name to show until the levels are read.
+  const unread = data ? undefined : failure.error ? 'لیست سطح‌ها خوانده نشد' : 'در حال خواندن سطح‌ها…'
 
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      {failure.error && !data && <ErrorState what="لیست سطح‌ها" error={failure.error} onRetry={() => void levels.refetch()} retrying={failure.retrying} className="sm:col-span-2" />}
+      {!data && <ReadFailure what="لیست سطح‌ها" failure={failure} className="sm:col-span-2" />}
       <Field
         id="agency_level"
         label="سطح"
@@ -43,9 +44,10 @@ export function AgencyTermsFields({ values, set, error }: AgencyTermsFieldsProps
         hint={data && data.levels.length === 0 ? 'هنوز سطحی ندارید؛ از بخش «سطح‌ها» بسازید.' : 'قیمتی که نماینده هر گیگابایت حجم رباتش را با آن می‌خرد.'}
       >
         {(control) => (
-          <Select value={values.level_id} onValueChange={(value) => set('level_id', value)}>
+          // The select says '' of itself while its value is a level not in the list yet: no pick of the owner's.
+          <Select value={values.level_id} onValueChange={(value) => value !== '' && set('level_id', value)}>
             <SelectTrigger {...control} className="w-full">
-              <SelectValue placeholder="انتخاب سطح" />
+              <SelectValue placeholder={unread ?? 'انتخاب سطح'}>{unread}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {data?.levels.map((level) => (

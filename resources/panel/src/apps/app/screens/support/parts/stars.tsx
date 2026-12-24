@@ -19,10 +19,13 @@ const SIZES = { sm: 'size-3.5', md: 'size-5' } as const
 const FULL = 'fill-current text-warning'
 const EMPTY = 'fill-current text-hint opacity-30'
 
+/** An average of stars as it reads: one decimal, «۴٫۶». */
+export const averageOf = (value: number): string => formatNumber(Math.round(value * 10) / 10)
+
 /** A rating shown: `value` of five stars (a fraction fills the last in part). */
-export function Stars({ value, size = 'sm', className }: { value: number; size?: keyof typeof SIZES; className?: string }) {
+export function Stars({ value, size = 'sm' }: { value: number; size?: keyof typeof SIZES }) {
   return (
-    <span className={cn('inline-flex items-center gap-0.5', className)} role="img" aria-label={`${formatNumber(Math.round(value * 10) / 10)} از ۵ ستاره`}>
+    <span className="inline-flex items-center gap-0.5" role="img" aria-label={`${averageOf(value)} از ۵ ستاره`}>
       {[1, 2, 3, 4, 5].map((star) => {
         const fill = Math.min(1, Math.max(0, value - star + 1))
         return (
@@ -37,9 +40,9 @@ export function Stars({ value, size = 'sm', className }: { value: number; size?:
 }
 
 /** Five stars to pick from — 32px, each tapped over 44px; 0 is none picked yet. */
-export function StarPicker({ value, onChange, label = 'امتیاز' }: { value: number; onChange: (value: number) => void; label?: string }) {
+export function StarPicker({ value, onChange }: { value: number; onChange: (value: number) => void }) {
   return (
-    <div className="flex items-center justify-center gap-1" role="radiogroup" aria-label={label}>
+    <div className="flex items-center justify-center gap-1" role="radiogroup" aria-label="امتیاز">
       {[1, 2, 3, 4, 5].map((star) => (
         <button
           key={star}

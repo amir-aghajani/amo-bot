@@ -35,7 +35,7 @@ final class TextGroupScreen extends BaseScreen
             $admin->remember(self::ID, ['group' => $key, 'page' => $page]);
 
             $view = View::make(Icons::TEXTS . ' ' . $group['title'], ...[...BotScreens::PATH, Fmt::bare(TextsScreen::TITLE)])
-                ->total(count($texts), 'متن', $changed ? 'فقط تغییر یافته' : ($mine > 0 ? Fmt::plain(Fmt::number($mine)) . ' تغییر یافته' : ''));
+                ->total(count($texts), 'متن', $changed ? 'فقط تغییریافته' : ($mine > 0 ? Fmt::number($mine) . ' تغییریافته' : ''));
             if ($texts === []) {
                 $view->line()->line('در این گروه متنی تغییر نکرده است.');
             }
@@ -44,7 +44,7 @@ final class TextGroupScreen extends BaseScreen
             }
             $view->pager($page, $pages, self::ID, 'show', $key);
 
-            return $view->note('✏️ تغییر یافته · 📄 متن پیش‌فرض')->back(TextsScreen::ID);
+            return $view->note('✏️ تغییریافته · 📄 متن پیش‌فرض')->back(TextsScreen::ID);
         }
 
         return $admin->open(TextsScreen::ID);

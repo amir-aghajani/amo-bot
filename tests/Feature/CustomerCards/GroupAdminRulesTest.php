@@ -11,7 +11,6 @@ use App\Modules\Auth\Principal;
 use App\Modules\Auth\PrincipalKind;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Discounts\Services\PersonalDiscounts;
-use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Enums\UserRole;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserActions;
@@ -40,13 +39,8 @@ final class GroupAdminRulesTest extends DatabaseTestCase
             ActorRefusedException::ADMIN_DISCOUNT => $this->admin(['telegram_id' => 9191]),
         ];
         foreach ($refused as $why => $user) {
-            try {
-                $discounts->set($user, $boss, ['percent' => 50]);
-                self::fail("{$why}: set all the same");
-            } catch (ActorRefusedException $e) {
-                self::assertSame($why, $e->getMessage());
-                self::assertSame(0, $user->refresh()->discount_percent);
-            }
+            self::assertRefused($why, static fn() => $discounts->set($user, $boss, ['percent' => 50]));
+            self::assertSame(0, $user->refresh()->discount_percent);
         }
 
         $admin = $this->admin(['telegram_id' => 9393]);
@@ -94,12 +88,7 @@ final class GroupAdminRulesTest extends DatabaseTestCase
 
         // A debit too, which by hand may leave a debt: never from the group.
         foreach (['credit', 'debit'] as $type) {
-            try {
-                $actions->adjustWallet($agent, $this->groupAdminActor(), ['type' => $type, 'amount' => 50000]);
-                self::fail("{$type} made all the same");
-            } catch (ActorRefusedException $e) {
-                self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $e->getMessage(), $type);
-            }
+            self::assertRefused(ActorRefusedException::AGENT_ACCOUNT, fn() => $actions->adjustWallet($agent, $this->groupAdminActor(), ['type' => $type, 'amount' => 50000]), $type);
         }
         self::assertSame('0.00', $agent->balance());
 
@@ -113,17 +102,15 @@ final class GroupAdminRulesTest extends DatabaseTestCase
         $boss = $this->groupAdminActor();
         $admin = $this->admin(['telegram_id' => 9191]);
 
+        $this->customerSession($admin);
         foreach (['disableTwoFactor', 'endSessions'] as $action) {
-            try {
-                $actions->{$action}($admin, $boss);
-                self::fail("{$action}: done all the same");
-            } catch (ActorRefusedException $e) {
-                self::assertSame(ActorRefusedException::ADMIN_ACCOUNT, $e->getMessage(), $action);
-            }
+            self::assertRefused(ActorRefusedException::ADMIN_ACCOUNT, static fn() => $actions->{$action}($admin, $boss), $action);
         }
 
-        $ali = $this->customer(['telegram_id' => 7070]);
         $sessions = $this->service(CustomerSessions::class);
+        self::assertSame(1, $sessions->count($admin), 'signed in still');
+
+        $ali = $this->customer(['telegram_id' => 7070]);
         $this->customerSession($ali);
         self::assertSame(1, $sessions->count($ali));
         $actions->endSessions($ali, $boss);
@@ -140,9 +127,7 @@ final class GroupAdminRulesTest extends DatabaseTestCase
         $actions = $this->service(UserActions::class);
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $linked = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link() ?? self::fail('No owner link.');
-        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), 7001));
+        $this->linkOwner(7001);
         $linked->refresh()->forceFill(['role' => UserRole::Customer])->save();
         $bot = $this->agentBot();
 

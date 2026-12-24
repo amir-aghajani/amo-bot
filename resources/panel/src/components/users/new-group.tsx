@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
+import { focusOnceShown } from '@/components/form-footer'
 import { useHoldOpen } from '@/components/modal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
 import type { CustomerGroupRow, CustomerGroupsResponse } from '@/lib/api-types'
+import { blank } from '@/lib/blank'
+import { isolate } from '@/lib/direction'
 import { queryKeys } from '@/lib/query-keys'
 import { useForm } from '@/lib/use-form'
 import { useUnsavedGuard } from '@/lib/use-unsaved-guard'
@@ -20,7 +23,13 @@ import { cn } from '@/lib/utils'
 export const GROUP_WRITES = [queryKeys.users, queryKeys.paymentMethods, queryKeys.loyaltyTiers, queryKeys.cashbackRules]
 
 /** What a save of the form around the row says while a name waits in it, not added. */
-const waiting = (name: string) => `گروه «${name.trim()}» هنوز اضافه نشده؛ «افزودن» یا «انصراف» را بزنید.`
+const waiting = (name: string) => `گروه «${isolate(name.trim())}» هنوز اضافه نشده؛ «افزودن» یا «انصراف» را بزنید.`
+
+/** The tab that shows `panel` (page-tabs' tabPanel() names it); null when it is no tab's panel, or is itself out of sight. */
+function tabOf(panel: HTMLElement): HTMLElement | null {
+  if (panel.getAttribute('role') !== 'tabpanel' || panel.parentElement?.closest('[hidden], [inert]')) return null
+  return document.getElementById(panel.getAttribute('aria-labelledby') ?? '')
+}
 
 /**
  * A group just made, into the cached list at once — in the list's order (`sort`, then id: a new one's `sort` is the
@@ -50,7 +59,7 @@ interface NewGroupProps {
  * «گروه تازه» in a customer-group picker (before its boxes, under its select): a row to name a group and add it there
  * and then, without leaving the form for «گروه‌ها». Not a form of its own (it sits inside one): Enter in the name adds,
  * Escape anywhere in the row gives up — neither reaching the form or the dialog around it —, and while a name waits in
- * it, not added, the form's own save is held, the focus back in the name saying so. Its switches start off. Closed
+ * it, not added, the form's own save is held, the focus back in the name saying so — its tab shown first. Its switches start off. Closed
  * again, the focus goes back to the control. No toast: the group shows ticked or picked right there, and on a phone a
  * toast would cover the sheet's save; a hidden status line tells a screen reader instead.
  */
@@ -127,7 +136,7 @@ function NewGroupRow({ onCreated, onCancel, className }: { onCreated: (group: Cu
       mounted.current = false
     }
   }, [])
-  const waits = values.name.trim() !== ''
+  const waits = !blank(values.name)
   // The form's save refused for the name waiting: said until it is typed on.
   const [held, setHeld] = useState(false)
   useHoldOpen(busy)
@@ -136,21 +145,30 @@ function NewGroupRow({ onCreated, onCancel, className }: { onCreated: (group: Cu
 
   // While a name waits, the form around the row does not save — it would go without the group, the name dropped: the
   // focus comes back to the name instead, saying so. Caught on the form itself, before React's onSubmit (on the root),
-  // and the browser's own submit with it. Of two rows waiting, the first caught takes the focus. A row out of sight (in
-  // a tab not shown) could say nothing nor take the focus: the save goes as it would.
+  // and the browser's own submit with it. Of two rows waiting, the first caught takes the focus. In a tab not shown, its
+  // tab is pressed first. A row out of sight otherwise could say nothing nor take the focus: the save goes as it would.
   useEffect(() => {
     const form = input.current?.form
     if (!waits || !form) return
+    let stopWaiting = () => {}
     const hold = (event: Event) => {
-      if (input.current?.closest('[hidden], [inert]')) return
+      const name = input.current
+      const panel = name?.closest<HTMLElement>('[hidden], [inert]') ?? null
+      const tab = panel === null ? null : tabOf(panel)
+      if (name === null || (panel !== null && tab === null)) return
       const first = !event.defaultPrevented
       event.preventDefault()
       event.stopPropagation()
       setHeld(true)
-      if (first) input.current?.focus()
+      if (!first) return
+      tab?.click()
+      stopWaiting = focusOnceShown(name, panel === null ? [] : [panel])
     }
     form.addEventListener('submit', hold)
-    return () => form.removeEventListener('submit', hold)
+    return () => {
+      stopWaiting()
+      form.removeEventListener('submit', hold)
+    }
   }, [waits])
 
   const add = async () => {

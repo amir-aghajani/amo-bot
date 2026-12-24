@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Imports\Sources;
 
+use App\Core\Http\LinkLocal;
+
 /**
  * The other bot's MySQL (or MariaDB) database: utf8mb4, a few seconds to connect, a limit on each statement and on each
  * wait for the server's answer, every value read as text, the session read-only where the server can say so (MySQL
@@ -27,6 +29,12 @@ final class MySqlDialect implements Dialect
 
     public function connect(array $connection): \PDO
     {
+        // A name that leads to a link-local address is refused as the address itself is.
+        foreach (gethostbynamel($connection['host']) ?: [] as $address) {
+            if (LinkLocal::holds($address)) {
+                throw new \PDOException('The name leads to a link-local address');
+            }
+        }
         // mysqlnd takes its read timeout from the setting as a connection opens, and keeps it: set for this one alone.
         $before = ini_set('mysqlnd.net_read_timeout', (string) $this->readSeconds);
         try {

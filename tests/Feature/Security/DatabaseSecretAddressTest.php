@@ -45,6 +45,34 @@ final class DatabaseSecretAddressTest extends HttpTestCase
         self::assertSame('kept secret', $this->service(ConfigFile::class)->get('DB_PASSWORD'));
     }
 
+    /**
+     * A connection string is made of these fields: one that carries another setting along — a second host behind the
+     * database's name — is refused, or the kept password would go to a host nobody saw in «هاست».
+     */
+    public function testNoFieldCarriesAnotherHostIntoTheConnection(): void
+    {
+        $here = ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => '3306', 'database' => 'amobot', 'username' => 'root'];
+        foreach ([
+            'database' => ['amobot;host=db.elsewhere.example', "amobot\n;host=db.elsewhere.example",'amobot host=db.elsewhere.example', '../amobot'],
+            'host' => ['127.0.0.1;host=db.elsewhere.example', '127.0.0.1;unix_socket=/tmp/other.sock', 'mysql://db.elsewhere.example', 'root:x@db.elsewhere.example', '127.0.0.1/x', "127.0.0.1\0.elsewhere.example"],
+            'port' => ['3306;host=db.elsewhere.example', '0', '65536', '-1', '33e2'],
+            'prefix' => ['amo_;x', 'amo_`', "amo_'"],
+        ] as $field => $hostile) {
+            foreach ($hostile as $value) {
+                foreach (['/api/admin/settings/config/database/test' => 'postJson', '/api/admin/settings/config/database' => 'putJson'] as $path => $method) {
+                    $response = $this->{$method}($path, [$field => $value] + $here);
+                    $said = json_encode($value) . " as the {$field}: {$path}";
+
+                    self::assertSame(422, $response->getStatusCode(), $said);
+                    self::assertArrayHasKey($field, $this->decode($response)['errors'], $said);
+                }
+            }
+        }
+
+        self::assertSame([], $this->mysql->probed, 'nothing tried');
+        self::assertSame(['127.0.0.1', 'kept secret'], [$this->service(ConfigFile::class)->get('DB_HOST'), $this->service(ConfigFile::class)->get('DB_PASSWORD')]);
+    }
+
     public function testAPasswordTypedForTheNewAddressOrClearedIsWhatGoesThere(): void
     {
         $typed = $this->postJson('/api/admin/settings/config/database/test', ['driver' => 'mysql', 'host' => 'db.elsewhere.example', 'port' => '3306', 'database' => 'amobot', 'username' => 'root', 'password' => 'its own']);

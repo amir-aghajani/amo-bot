@@ -80,6 +80,12 @@ final class CustomTrial
     /** How far a deadline read back may be from the one sent: a panel may keep whole days. */
     private const DEADLINE_SLACK = self::DAY + 120;
 
+    /**
+     * The least an end sent a day on must have moved: DEADLINE_SLACK alone takes one that stayed, and one counted in days
+     * left drifts with the clock.
+     */
+    private const DEADLINE_MOVED = self::DAY / 2;
+
     public function __construct(
         private readonly ServerService $servers,
         private readonly CustomDriver $driver,
@@ -240,10 +246,14 @@ final class CustomTrial
                 return null;
             } : null,
             'get_updated' => $updates ? function () use ($provider, $second, $ipLimit, $package, &$user, &$secret): array {
+                $before = $user?->client->expiry->deadline()?->getTimestamp();
                 $user = $this->found($provider, $second->name, $secret);
                 // A package panel's update changes details alone: the user there, switched on, is all there is to hold.
                 if ($package === null) {
                     self::terms($user, 2 * self::GIB, (int) $second->expiry->deadline()?->getTimestamp());
+                    if (!self::moved($user, $before)) {
+                        throw new StepFailed('ویرایش یک روز به زمان کاربر آزمایشی اضافه می‌کرد، اما انقضایش جلو نرفت؛ مقدار انقضا در درخواست «ویرایش کاربر» را بررسی کنید.');
+                    }
                 }
                 self::switch($user, true);
                 if ($ipLimit && $user->client->ipLimit !== 2) {
@@ -389,7 +399,8 @@ final class CustomTrial
                 $provider->client()->until(self::CLEANUP_SECONDS);
                 try {
                     $this->cleanUp($provider, $name, $user, $sure, $steps);
-                } catch (\Throwable) {
+                } catch (\Throwable $left) {
+                    $this->logger->warning('The test user {name} may be left on its custom panel: its clean-up broke too', ['name' => $name, 'exception' => $left]);
                 }
             }
 
@@ -560,9 +571,15 @@ final class CustomTrial
         }
     }
 
+    /** Whether the user's end is later than `$before` (read before it was sent a day on), DEADLINE_MOVED at least. */
+    private static function moved(UserReading $user, ?int $before): bool
+    {
+        return (int) $user->client->expiry->deadline()?->getTimestamp() - (int) $before >= self::DEADLINE_MOVED;
+    }
+
     /**
-     * Hold a user given a day to an end a day past `$before` (within a day, and later than it): none to move for a user
-     * that never ended.
+     * Hold a user given a day to an end a day past `$before` (within a day, and moved()): none to move for a user that
+     * never ended.
      *
      * @throws StepFailed
      */
@@ -572,7 +589,7 @@ final class CustomTrial
             return;
         }
         $at = $user->client->expiry->deadline()?->getTimestamp();
-        if ($at === null || $at <= $before || abs($at - ($before + self::DAY)) > self::DEADLINE_SLACK) {
+        if ($at === null || !self::moved($user, $before) || abs($at - ($before + self::DAY)) > self::DEADLINE_SLACK) {
             throw new StepFailed('یک روز افزوده شد، اما انقضای کاربر آزمایشی یک روز جلو نرفت؛ درخواست «افزودن روز» و «خواندن جواب › انقضا» را بررسی کنید.');
         }
     }

@@ -17,6 +17,7 @@ use App\Modules\Users\Models\User;
 use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * A card payment on the website, as the bot takes one: the checkout's answer gives the card — or, while the shop takes
@@ -27,9 +28,6 @@ use Tests\HttpTestCase;
  */
 final class StoreCardPaymentsTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
     private User $customer;
     private Server $server;
@@ -122,7 +120,7 @@ final class StoreCardPaymentsTest extends HttpTestCase
         self::assertSame(['status' => [$refusal]], $this->decode($checkout)['errors']);
         self::assertSame(2, Order::query()->count(), 'nothing ordered');
 
-        $upload = $this->upload($this->storeApi($this->website, "/payments/{$other->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
+        $upload = $this->upload($this->storeApi($this->website, "/payments/{$other->id}/receipt"), 'file', 'receipt.png', Pixel::PNG);
         self::assertSame(422, $upload->getStatusCode());
         self::assertSame(['status' => [$refusal]], $this->decode($upload)['errors']);
         self::assertSame(PaymentStatus::Pending, $other->refresh()->status);
@@ -132,6 +130,6 @@ final class StoreCardPaymentsTest extends HttpTestCase
 
         $this->botSettings('payments', ['receipt_single' => false]);
         self::assertSame(200, $this->placeOrder($this->website, $this->plan, $this->server, $this->card, key: 'card-2')->getStatusCode());
-        self::assertSame(200, $this->upload($this->storeApi($this->website, "/payments/{$other->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG))->getStatusCode());
+        self::assertSame(200, $this->upload($this->storeApi($this->website, "/payments/{$other->id}/receipt"), 'file', 'receipt.png', Pixel::PNG)->getStatusCode());
     }
 }

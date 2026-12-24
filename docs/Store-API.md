@@ -83,7 +83,7 @@ website's key: the mini app is the customer side only.
 | Access | What |
 |---|---|
 | **Public** (the store key alone) | the shop (`GET /`), what it sells (`GET /plans`, `GET /plans/{id}` — a signed-in customer's token optional, read as theirs: [read signed in](Store-API-Shop.md#read-signed-in)), the timed sales running (`GET /sales`), what a customer may build (`GET /custom-services`), how its servers stand (`GET /status`), its tutorial (`GET /tutorial`), the reviews it shows and a review written, while the website takes them (`/reviews` — a signed-in customer's token optional, a guest's review behind the captcha), every way to sign in (`/auth/*`, but `POST /auth/logout`), the website's captcha (`/captcha/*`) and the mini app's logo (`GET /app/logo`) |
-| **A customer's own** (their bearer token) | their account (`/me/*`); their services (`/subscriptions/*` — their own name for one and its QR card among them), one added by its link or handed to another customer among them; buying (`/payment-methods`, `/orders`, a service they build, renewals, extra traffic, time and devices, wallet top-ups, discount codes checked, receipts, online payments asked about); their orders and payments; the wallet, its ledger, money sent to another customer and gift codes; a free test account (`/test-account`), the lucky wheel (`/wheel`) and the nightly draw (`GET /lottery`); the referral program; every notice the shop sent them; and their support tickets (`/tickets/*`) |
+| **A customer's own** (their bearer token) | their account (`/me/*`); their services (`/subscriptions/*` — their own name for one, its configs one by one and its QR cards among them), one added by its link, one handed to another customer and one paid as it is used deleted among them; buying (`/payment-methods`, `/orders`, a service they build, renewals, extra traffic, time and devices, wallet top-ups, discount codes checked and those their orders gave them (`GET /discount-codes`), receipts, online payments asked about); their orders and payments; the wallet, its ledger, money sent to another customer and gift codes; a free test account (`/test-account`), the lucky wheel (`/wheel`) and the nightly draw (`GET /lottery`); the referral program; every notice the shop sent them; and their support tickets (`/tickets/*`) |
 | **The shop's admins** (an admin's bearer token, while the website lets them in) | the shop's daily work as its panels do it — receipts and payments, orders, services, customers, tickets, reviews, plans, referrals, broadcasts — under `/admin/*` ([the shop's admins](Store-API-Admins.md)) |
 
 Not covered: the site's own content (blog, FAQ, app downloads). Every way the shop takes money goes through this API:
@@ -94,18 +94,21 @@ its wallet, card-to-card transfers with a receipt, and the online gateways its o
 
 The calls a typical shop website makes, in the order it needs them. Each step links to its page.
 
-1. **The shop.** `GET /`, on your server: the shop's name, its bot and support link, whether it takes orders now, the
-   ways to sign in and the captcha ([what the site asks first](Store-API-Shop.md#what-the-site-asks-first)).
+1. **The shop.** `GET /`, on your server: the shop's name, its bot and support link, whether it takes orders now, how
+   it shows a price, the ways to sign in and the captcha
+   ([what the site asks first](Store-API-Shop.md#what-the-site-asks-first)).
 2. **The catalogue.** `GET /plans`, `GET /status`, `GET /reviews` and, while the shop offers it, `GET /custom-services`.
    They are public: render them on your server and cache them for a minute ([the shop](Store-API-Shop.md)).
-3. **Signing in.** Telegram, Google, or an email and a password, as `GET /`'s `sign_in` offers. Keep the token the
-   sign-in answers ([signing in](Store-API-Sign-In.md)).
+3. **Signing in.** Telegram, Google, an email and a password, or a code by SMS, as `GET /`'s `sign_in` offers. Keep the
+   token the sign-in answers, and after a sign-up with an email look at `customer.has_password`: while it is `false`, ask
+   for a password there and then ([signing up with an email](Store-API-Sign-In.md#signing-up-with-an-email)).
 4. **The customer.** `GET /me` for the account and the bell's count ([the account](Store-API-Account.md)). Read
    `GET /plans` again with the token: a signed-in customer may pay other prices
    ([read signed in](Store-API-Shop.md#read-signed-in)).
-5. **The checkout.** `GET /payment-methods` for the ways to pay, `POST /discount-codes/check` for a code the customer
-   types, then the ordering request — `POST /orders` for a plan — with a new `Idempotency-Key`
-   ([buying](Store-API-Buying.md)).
+5. **The checkout.** The gifts that come with the plan and the one the customer picks
+   ([the gifts shown](Store-API-Buying.md#the-gifts-shown)), `GET /payment-methods` for the ways to pay,
+   `POST /discount-codes/check` for a code they type, then the ordering request — `POST /orders` for a plan — with a new
+   `Idempotency-Key` ([buying](Store-API-Buying.md)).
 6. **Paying.** The checkout's answer says what comes next: the service delivered from the wallet; a card to pay and a
    receipt to upload; or an online gateway's page to open
    ([what a checkout answers](Store-API-Buying.md#what-a-checkout-answers)).
@@ -117,8 +120,9 @@ The calls a typical shop website makes, in the order it needs them. Each step li
 
 **A Telegram mini app** needs no building: the shop has its own, on the same API under its own key
 ([two doors](#two-doors)), and its bot opens it — from the menu button beside the message box and from the main
-menu's «📱 اپلیکیشن فروشگاه». A website that wants its customers in Telegram links to the bot (`GET /`'s `shop.bot`). The mini app's key
-signs nobody in but by Telegram's launch data and answers no other origin, so it is no key for a website.
+menu's «📱 اپلیکیشن فروشگاه». A website that wants its customers in Telegram links to the bot (`GET /`'s `shop.bot`).
+The mini app's key signs nobody in but by Telegram's launch data and answers no other origin, so it is no key for a
+website.
 
 The rest of this page is what every call shares: the address, CORS, the conventions, the errors, a minimal client, and
 the messages worth recognising.
@@ -207,8 +211,10 @@ the visitor's address to `X-Forwarded-For` and pass their `User-Agent` on.
   held to 1 MiB: its picture may be up to 10 MB (`422` on `file` past it). A file past what the host's PHP takes for
   one file is `422` on `file` (`فایل بزرگ‌تر از حد مجاز سرور است.`), and a form past what it takes for a whole request
   is `413` — never read as a form that sent nothing.
-- **Money** is Toman as a decimal string with two places: `"120000.00"`. Never do arithmetic on floats; format for
-  display, e.g. `Math.trunc(Number(amount)).toLocaleString('fa-IR')`. A negative balance is a debt (an agent's credit in use, or support's debit by hand). An amount
+- **Money** is Toman as a decimal string with two places: `"120000.00"` — whole Toman, whatever the shop shows its
+  customers. Never do arithmetic on floats; show an amount as the shop does, from `GET /`'s `shop.price_display` — full
+  Toman («۱۲۰٬۰۰۰ تومان») until the shop chooses another display, «۱۲۰ ت» say
+  ([showing a price](Store-API-Shop.md#showing-a-price)). A negative balance is a debt (an agent's credit in use, or support's debit by hand). An amount
   the API wrote is taken back as written (a top-up preset, [a wallet top-up](Store-API-Buying.md#a-wallet-top-up)).
 - **Traffic** is bytes, as integers; a gigabyte is 1024³ bytes (`traffic_gb: 50` is 53 687 091 200 bytes). A traffic
   of `0` is unlimited, a term of `0` hours never ends, `0` devices is no limit.
@@ -225,8 +231,11 @@ the visitor's address to `X-Forwarded-For` and pass their `User-Agent` on.
   id, and the amounts below.
   - **Money** — a top-up, money sent to another customer, `GET /payment-methods`' `amount`, an order's
     `expected_amount` — is whole Toman, and takes
-    thousands separators (`۱۵۰٬۰۰۰`, `150,000`, `150 000`), «هزار» or «میلیون» (`۵۰ هزار` is 50,000) and «تومان» after
-    it. Any other word after it (`۵۰۰ ریال`) is refused, never read in the wrong unit.
+    thousands separators (`۱۵۰٬۰۰۰`, `۱۵۰،۰۰۰`, `150,000`, `150 000`), «هزار» or «میلیون» (`۵۰ هزار` is 50,000) and «تومان» after
+    it. Any other word after it (`۵۰۰ ریال`) is refused, never read in the wrong unit. It is whole Toman whatever
+    `shop.price_display` shows: where the shop drops zeros or counts Rial, read what the customer typed in the unit they
+    see and send the Toman it makes («۸۸۰» typed where «۸۸۰ ت» shows is `880000`)
+    ([showing a price](Store-API-Shop.md#showing-a-price)).
   - **Extra traffic, time or devices** are whole GB, days or devices: digits alone (separators allowed), no unit word.
 - **Ids and switches**: send a row's id (`plan_id`, `server_id`, `method_id` …) as a JSON number — `true` is no id —
   and a switch as a JSON boolean.
@@ -243,7 +252,9 @@ the visitor's address to `X-Forwarded-For` and pass their `User-Agent` on.
 - **Enums** are lower-case strings (`active`, `awaiting_review`). New values may appear: show something sensible for
   one you do not know.
 - **Words** the API sends — error messages, notices, method labels, plan and server names — are Persian, written for
-  the customer. Show them as they are, in a right-to-left layout or with `dir="auto"`.
+  the customer. Show them as they are, in a right-to-left layout or with `dir="auto"`. An amount in them is in the
+  shop's `price_display`; a notice's, in the display of its bot's messages, as the bot sent it
+  ([notifications](Store-API-Notifications.md)); the admin API's, in full Toman.
 
 ## Errors
 
@@ -255,7 +266,7 @@ Every refusal and failure has one shape:
   "message": "اطلاعات واردشده معتبر نیست.",
   "errors": {
     "email": ["ایمیل درست نیست؛ آن را مثل name@example.com بنویسید."],
-    "password": ["رمز عبور دست‌کم 8 کاراکتر است."]
+    "password": ["رمز عبور باید دست‌کم 8 کاراکتر باشد."]
   },
   "request_id": "a47fde7a40fa8ca1"
 }
@@ -264,7 +275,7 @@ Every refusal and failure has one shape:
 - `message` — always there, in Persian: show it.
 - `errors` — only when the refusal concerns request fields: each field's messages. Show them under their inputs. Some
   fields are not inputs the customer types — `status`, `plan_id`, `server_id`, `method_id`, `for`, `idempotency_key`,
-  `expected_amount`, `panel`, `captcha`, `ids`, a provider's proof and its parts (`id_token`, `nonce`, a redirect's `code`, `state`,
+  `expected_amount`, `expected_gb_price`, `expected_replaces`, `expected_gifts`, `gift_picks`, `panel`, `captcha`, `ids`, a provider's proof and its parts (`id_token`, `nonce`, a redirect's `code`, `state`,
   `code_verifier`, `code_challenge`, `redirect_uri`), the mini app's `init_data` and fingerprint `token`, and the
   captcha check's `token` and `action` — so show those as the
   form's message. A refusal of the request as a whole has no `errors`.
@@ -278,14 +289,14 @@ Every refusal and failure has one shape:
 | `202` | Taken, one more step: a code was emailed or texted, the account asks its second step, or a merge is offered | follow the answer's shape |
 | `204` | Done, no body: signed out, a session ended | — |
 | `401` | On a customer endpoint: no token, or its session ended — and on `GET /plans`, `GET /plans/{id}` and `POST /reviews`, a token sent whose session ended ([tokens and sessions](Store-API-Sign-In.md#tokens-and-sessions)) — the only meaning it has there, and the only `401` with `WWW-Authenticate: Bearer`. On `/auth/*`: the sign-in's proof did not hold (no such header) | forget the token and show the sign-in; on `/auth/*`, let them try again |
-| `403` | The customer is banned (`حساب کاربری شما مسدود شده است.`) — or, on a change of how the account is signed in to or on handing a service or money to another customer, a sign-in not recent enough: `WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age=900` ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)). On `POST /reviews`: a guest's review while the website asks no captcha. On `/admin/*`: the admin API's door, or a decision no admin makes ([the shop's admins](Store-API-Admins.md#refusals)) | show the message and the support link; or prove a way in again, then retry |
+| `403` | The customer is banned (`حساب کاربری شما مسدود شده است.`) — or, on a change of how the account is signed in to or on handing a service or money to another customer, or deleting a service, a sign-in not recent enough: `WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age=900` ([a recent sign-in](Store-API-Account.md#a-recent-sign-in)) —, or one too weak for an account that holds a role: `acr_values` in its place ([there](Store-API-Account.md#an-account-that-holds-a-role)). On `POST /reviews`: a guest's review while the website asks no captcha. On `/admin/*`: the admin API's door, or a decision no admin makes ([the shop's admins](Store-API-Admins.md#refusals)) | show the message and the support link; or prove a way in again, then retry (with `acr_values`, sign in anew) |
 | `404` | The store key opens no website and no mini app (seen from a server only: a browser gets no answer); a row that is not this customer's, or no longer exists; a plan not on sale now; the reviews while the website (or the mini app) shows none; a captcha challenge asked of a website whose captcha takes none from the shop; the test accounts or the nightly draw while the shop runs none; the mini app's logo while it has none; an address no route has — one only the other door has among them ([two doors](#two-doors)) | — |
 | `405` | An endpoint called with a method it does not take | — |
-| `409` | Something changed in the same moment: the address took an account, the order was paid or closed elsewhere, the service is being changed — or an ordering request made again finds its order cancelled since ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key)), or an ordering request's price is no longer the `expected_amount` it was sent with ([the price shown](Store-API-Buying.md#the-price-shown)). On `POST /auth/google`: the address is an account's that Google's word alone may not open ([Google](Store-API-Sign-In.md#google)). On `POST /subscriptions/claim`: the service is in another customer's account. On `POST /captcha/verify`: the website asks no captcha | read again, show the new state |
+| `409` | Something changed in the same moment: the address took an account, the order was paid or closed elsewhere, the service is being changed — or an ordering request made again finds its order cancelled since ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key)), or an ordering request's price is no longer the `expected_amount` it was sent with ([the price shown](Store-API-Buying.md#the-price-shown)), nor its gifts those of its `expected_gifts` ([the gifts shown](Store-API-Buying.md#the-gifts-shown)), nor what a renewal replaces that of its `expected_replaces` ([a renewal](Store-API-Buying.md#a-renewal)). On `POST /auth/google`: the address is an account's that Google's word alone may not open ([Google](Store-API-Sign-In.md#google)). On `POST /subscriptions/claim`: the service is in another customer's account. On `POST /captcha/verify`: the website asks no captcha | read again, show the new state |
 | `413` | A JSON body over 1 MiB, or a form over what the host's PHP takes for a whole request ([conventions](#conventions)) | a form: shrink its picture |
 | `415` | A body that is not JSON — nor, where a picture goes, a form ([conventions](#conventions)) | send `Content-Type: application/json` |
 | `422` | Refused: fields under `errors` — on `/me/*` a Telegram or Google proof that did not hold too, and the mini app's launch data or fingerprint secret —, a state under `errors.status`, or the request as a whole (a way in switched off, a nonce asked while neither Telegram nor Google sign-in is on) | show the messages |
-| `429` | Too many tries ([limits and lifetimes](Store-API-Sign-In.md#limits-and-lifetimes)), or past one of the customer's own caps ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key), [the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [an online payment asked about](Store-API-Buying.md#paying-online), [reading a service now](Store-API-After-Buying.md#reading-a-service-now), [a new link](Store-API-After-Buying.md#a-new-link), [the QR card](Store-API-After-Buying.md#the-qr-card), [sending money](Store-API-After-Buying.md#sending-money-to-another-customer), [the channels checked](Store-API-After-Buying.md#test-accounts), [the tickets' limits](Store-API-Support-Tickets.md#limits)) — or the admins' work on the VPN panels ([the shop's admins](Store-API-Admins.md#refusals)); wait the seconds `Retry-After` says | hold the action that long |
+| `429` | Too many tries ([limits and lifetimes](Store-API-Sign-In.md#limits-and-lifetimes)), or past one of the customer's own caps ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key), [the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [an online payment asked about](Store-API-Buying.md#paying-online), [reading a service now](Store-API-After-Buying.md#reading-a-service-now), [a service's configs](Store-API-After-Buying.md#a-services-configs-one-by-one), [a new link](Store-API-After-Buying.md#a-new-link), [the QR card](Store-API-After-Buying.md#the-qr-card), [sending money](Store-API-After-Buying.md#sending-money-to-another-customer), [the channels checked](Store-API-After-Buying.md#test-accounts), [the tickets' limits](Store-API-Support-Tickets.md#limits)) — or the admins' work on the VPN panels ([the shop's admins](Store-API-Admins.md#refusals)); wait the seconds `Retry-After` says | hold the action that long |
 | `500` | The server failed (logged under `request_id`) | message and «کد پیگیری» |
 | `502` | Something the shop relies on did not answer: Telegram, Google, a VPN server's panel, the mail server, the SMS provider | try again later |
 | `503` | The shop's email does not go out — or its budget of sign-in emails is spent for now —, its budget of SMS is spent for now, the captcha could not be judged, an online payment's gateway could not be asked, the server's disk is too full to take a picture or the shop took its pictures for the day, the shop takes no orders now (its bot switched off — or, an agent's shop, its selling suspended by the main shop, where a receipt is still taken and what only prices an order answers a `422` on `status`: [buying](Store-API-Buying.md#the-flow)), the shop keeps as many sign-ins begun — or reviews waiting on support — as it takes, a service's QR card the server cannot draw ([the QR card](Store-API-After-Buying.md#the-qr-card)), the shop's database cannot be reached, or the shop is not installed | another way in, or later |
@@ -342,7 +353,11 @@ export class StoreError extends Error {
   }
   /** A change of how the account is signed in to, refused for a sign-in that is not recent. */
   get needsRecentSignIn(): boolean {
-    return this.status === 403 && /insufficient_user_authentication/.test(this.challenge ?? '')
+    return this.status === 403 && /insufficient_user_authentication.*max_age/.test(this.challenge ?? '')
+  }
+  /** An admin's or an agent's session signed in too weakly: only a new sign-in, by a strong way, helps. */
+  get needsStrongSignIn(): boolean {
+    return this.status === 403 && /insufficient_user_authentication.*acr_values/.test(this.challenge ?? '')
   }
 }
 
@@ -403,17 +418,25 @@ Every operation — who may call it, its parameters, its body field by field, it
 [Store API reference](Store-API-Reference.md): the public ones first, then the signed-in customer's; the shop's admins' are
 the [admin API reference](Store-Admin-API-Reference.md). Across all of them: a customer's operation answers `401` with
 `WWW-Authenticate: Bearer` once the session ended, and `403` to a banned customer; one that changes how the account is
-signed in to, or gives a service or money to another customer, answers `403` with the challenge of
+signed in to, gives a service or money to another customer, or deletes a service answers `403` with the challenge of
 [a recent sign-in](Store-API-Account.md#a-recent-sign-in) unless the sign-in is at most 15 minutes old or proven again
 since; an ordering request, and money sent to another customer, carries its
-[Idempotency-Key](Store-API-Buying.md#the-idempotency-key) — an admin's change of a wallet, and their answer to a ticket,
-may carry one ([a change sent again](Store-API-Admins.md#what-it-is)); and any of them may answer the error shape
+[Idempotency-Key](Store-API-Buying.md#the-idempotency-key) — a ticket opened, a message in it and a review may carry one
+([opening one](Store-API-Support-Tickets.md#opening-one), [writing one](Store-API-Reviews.md#writing-one)), and so may an
+admin's change that would add up or reach a customer twice
+([a change sent again](Store-API-Admins.md#what-it-is)) —; and any of them may answer the error shape
 ([errors](#errors)).
 
 ## Messages worth recognising
 
-Branch on the status and on the `errors` field; the words are for the customer and may be reworded. These are the ones
-a site may want to tell apart, or explain better.
+**Never match on the Persian words.** They are for the customer, may be reworded in any release, and carry what varies —
+an amount, a name, a wait («۵ دقیقه دیگر»), more than one reason for one status. Branch on the status, on the field
+under `errors`, on `WWW-Authenticate` and on `Retry-After`. The table is for reading: what each answer means, and what to
+do about it. An amount in them is in the shop's `price_display`: the examples show the default, full Toman.
+
+What ordering, paying, a receipt and an online payment's check refuse is on the page that sells:
+[refusals and what to do](Store-API-Buying.md#refusals-and-what-to-do),
+[the receipt](Store-API-Buying.md#card-transfer-and-the-receipt), [paying online](Store-API-Buying.md#paying-online).
 
 | Status | Message | Where, and what it means |
 |---|---|---|
@@ -422,9 +445,9 @@ a site may want to tell apart, or explain better.
 | 405 | `این روش درخواست پشتیبانی نمی‌شود.` | an endpoint called with another method |
 | 401 | `برای دسترسی باید وارد شوید.` | a customer endpoint: no token, or the session ended — the only 401 there, the only one with `WWW-Authenticate: Bearer` |
 | 403 | `حساب کاربری شما مسدود شده است.` | the customer is banned |
-| 403 | `برای این کار دوباره وارد شوید.` | a change of how the account is signed in to, or a service or money handed to another customer, the sign-in not recent (`WWW-Authenticate` says so): prove a way in again and retry |
+| 403 | `برای این کار دوباره وارد شوید.` | a change of how the account is signed in to, a service or money handed to another customer, or a service deleted, the sign-in not recent (`WWW-Authenticate` says so): prove a way in again and retry |
 | 403 | `این بخش فقط برای پشتیبانی فروشگاه است.` | `/admin/*`: the customer is no admin of the shop — the admin API's other refusals are [the shop's admins](Store-API-Admins.md#refusals)' |
-| 409 | `حسابی با این ایمیل هست؛ با همان روش وارد شوید و گوگل را از تنظیمات حساب وصل کنید.` | `POST /auth/google`: the address is an account's Google may not open by itself — sign in its way, then add Google |
+| 409 | `این ایمیل از قبل حساب دارد؛ با روش همیشگی‌تان وارد شوید و گوگل را از تنظیمات حساب وصل کنید.` | `POST /auth/google`: the address is an account's Google may not open by itself — sign in its way, then add Google |
 | 404 | `مورد درخواستی پیدا نشد؛ ممکن است حذف شده باشد.` | a row that is not theirs or no longer exists, a plan not on sale — or not theirs to buy (read signed in) |
 | 415 | `بدنه این درخواست باید JSON باشد؛ آن را با Content-Type: application/json بفرستید.` | a body that is not JSON |
 | 415 | `بدنه این درخواست باید JSON یا فرم چندبخشی (multipart/form-data) باشد.` | a receipt or a ticket's message in neither JSON nor a form |
@@ -454,55 +477,37 @@ a site may want to tell apart, or explain better.
 | 409 | `با این ایمیل همین حالا حسابی ساخته شد؛ با ایمیل و رمز عبور وارد شوید.` | `POST /auth/register/verify`: sign in instead |
 | 429 | `تلاش‌های ناموفق زیاد بود؛ ۵ دقیقه دیگر دوباره امتحان کنید.` | too many failed sign-ins (the minutes vary; `Retry-After` has the seconds) |
 | 429 | `درخواست‌ها زیاد بود؛ ۵ دقیقه دیگر دوباره امتحان کنید.` | too many nonces, states, codes or refused captcha tokens asked for |
-| 429 | `درخواست تایید زیادی فرستاده شد؛ …` | `POST /captcha/verify`: the website's 3,000 tokens in 10 minutes, or 120 refused ones from the visitor's network |
+| 429 | `درخواست‌های تایید زیادی فرستاده شد؛ …` | `POST /captcha/verify`: the website's 3,000 tokens in 10 minutes, or 120 refused ones from the visitor's network |
 | 429 | `برای این ایمیل همین حالا درخواست شد؛ ۴۵ ثانیه دیگر دوباره امتحان کنید.` | a code went to this address a moment ago |
-| 429 | `امروز ایمیل زیادی برای این آدرس فرستاده شد؛ …` / `ایمیل زیادی درخواست کرده‌اید؛ …` | the address had its emails for the day, or this network (or this customer, adding an email) asked for too many |
-| 429 | `کد اشتباه زیادی برای این ایمیل وارد شد؛ …` | the codes emailed to this address were failed until it waits: no new code goes to it meanwhile |
+| 429 | `امروز ایمیل‌های زیادی برای این آدرس فرستاده شد؛ …` / `ایمیل‌های زیادی درخواست کرده‌اید؛ …` | the address had its emails for the day, or this network (or this customer, adding an email) asked for too many |
+| 429 | `کدهای اشتباه زیادی برای این ایمیل وارد شد؛ …` | the codes emailed to this address were failed until it waits: no new code goes to it meanwhile |
 | 422 | `حداقل یک روش ورود باید بماند.` | `DELETE /me/identities/{kind}`: the last way in |
 | 422 | `این پیشنهاد ادغام دیگر معتبر نیست؛ دوباره تلاش کنید.` | `POST /me/merge`: start over |
 | 422 | `نام حساب‌های تلگرامی از تلگرام خوانده می‌شود.` | `PATCH /me` on an account with Telegram |
-| 404 | `نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.` | `GET` and `POST /reviews` while the website's reviews are switched off (as a website starts) |
+| 404 | `بخش نظرات مشتریان فعلا خاموش است و نظر تازه‌ای نمی‌گیرد.` | `GET` and `POST /reviews` while the website's reviews are switched off (as a website starts) |
 | 403 | `برای نوشتن نظر، اول وارد حساب خود شوید.` | `POST /reviews` from a guest while the website asks no captcha: sign in first |
 | 503 | `این فروشگاه الان نظر تازه‌ای نمی‌گیرد؛ کمی بعد دوباره امتحان کنید.` | `POST /reviews` while 200 reviews wait on support: later |
-| 429 | `نظر زیادی ثبت شده است؛ …` | `POST /reviews`: 20 reviews an hour from the network (IPv6 by its /48), 3 a day from the customer, or 20 an hour from every guest together |
-| 503 | `فروشگاه فعلا سفارش نمی‌گیرد؛ کمی بعد دوباره سر بزنید.` | an order, a renewal, extra traffic, time or devices, a top-up or a receipt while the shop takes no orders (`GET /`'s `shop.taking_orders` false) |
-| 503 | `فروش این فروشگاه فعلا متوقف است؛ …` | an order, a renewal, extra traffic, time or devices or a top-up in an agent's shop whose selling the main shop suspended (`shop.taking_orders` false; receipts still taken) — a renewal's preview and a code's check for a renewal or an extra say it as a 422 on `errors.status` |
-| 422 | `موجودی کیف پول کافی نیست؛ ۷۰٬۰۰۰ تومان کم است.` | the wallet short (`errors.method_id`; the amount varies) |
-| 409 | `این سفارش همین حالا جای دیگری پرداخت یا بسته شد؛ وضعیت آن را در سفارش‌ها ببینید.` | a checkout overtaken by another payment or a cancellation in the same moment |
-| 409 | `این سفارش لغو شده است؛ پرداخت نشد یا پشتیبانی آن را لغو کرد. برای خرید دوباره از نو شروع کنید.` | an ordering request made again with its key, its order cancelled since — by support, or unpaid in its time: a new attempt, a new key |
-| 409 | `قیمت این سفارش تغییر کرده و الان ۱۲۰٬۰۰۰ تومان است؛ اگر هنوز می‌خواهید، دوباره پرداخت کنید.` | `errors.expected_amount`: the price now is not the one the site showed (the amount varies); nothing was ordered — show the new price and let the customer confirm again |
-| 422 | `مبلغ نمایش‌داده‌شده (expected_amount) را به تومان و بدون اعشار بنویسید.` | `errors.expected_amount`: not an amount of whole Toman — the site's code |
-| 422 | `این پلن الان فروخته نمی‌شود.` | `errors.plan_id` |
-| 422 | `سرور #2 برای پلن «یک ماهه ۵۰ گیگ» در دسترس نیست.` | `errors.server_id`: another of the plan's locations sells it (the number and name vary) |
-| 422 | `سفارش‌های پرداخت‌نشده شما زیاد است؛ اول آن‌ها را پرداخت کنید یا بگذارید منقضی شوند.` | 5 unpaid orders open, no field |
+| 429 | `نظرهای زیادی ثبت شده است؛ …` | `POST /reviews`: 20 reviews an hour from the network (IPv6 by its /48), 3 a day from the customer, or 20 an hour from every guest together |
 | 422 | `این درخواست باید هدر Idempotency-Key داشته باشد؛ …` / `Idempotency-Key باید 1 تا 64 کاراکتر از حروف و ارقام لاتین، «-» یا «_» باشد.` | `errors.idempotency_key`: an ordering request, or money sent, without its key or with a malformed one — the site's code |
-| 422 | `این Idempotency-Key پیش‌تر برای سفارش دیگری به کار رفته است.` | `errors.idempotency_key`: the key came to an order of something else |
-| 422 | `این Idempotency-Key پیش‌تر با روش پرداخت دیگری به کار رفته است؛ برای پرداخت به روش دیگر کلید تازه‌ای بسازید.` | `errors.idempotency_key`: the key was first sent with another `method_id` — another way to pay is a new attempt |
-| 422 | `این Idempotency-Key پیش‌تر برای درخواست دیگری به کار رفته است؛ برای هر تغییر کلید تازه‌ای بسازید.` | `errors.idempotency_key`, on `/admin/*`: a wallet's change or a ticket's answer sent with a key that did another one ([a change sent again](Store-API-Admins.md#what-it-is)) |
-| 422 | `تاریخ پایان سرویس نمی‌تواند بعد از ۲۸ دی ۱۴۱۶ باشد؛ مدت کوتاه‌تری انتخاب کنید.` | a purchase, a service built or a renewal that would end its service after 17 January 2038 («۲۸ دی ۱۴۱۶»), the last day the shop's dates hold (no field): nothing ordered — offer a shorter one |
-| 422 | `این کد تخفیف روی سفارش پرداخت‌نشده دیگری از شما ثبت است (سفارش #53)؛ …` | `errors.discount_code`: the code's last use for this customer is held by their own other unpaid order (the number varies) — pay that one, or wait until its time to pay runs out and the code is free |
-| 422 | `تمدید این سرویس در حال حاضر ممکن نیست؛ با پشتیبانی در تماس باشید.` | a renewal not possible now (`errors.status`) |
-| 422 | `یک پلن برای تمدید این سرویس انتخاب کنید.` / `این پلن برای تمدید این سرویس در دسترس نیست.` | the renewal of a service without a plan: none picked, or one not in `GET /subscriptions/{id}/renewal-plans` (`errors.plan_id`) |
+| 422 | `این درخواست پیش‌تر با اطلاعات دیگری فرستاده شده بود و این بار انجام نشد. اول نتیجه بار قبل را بررسی کنید؛ اگر این تغییر هم لازم است، فرم را ببندید و از نو بفرستید.` | `errors.idempotency_key`: a ticket, a message in it, a review, or on `/admin/*` a change, sent with a key that did another one ([a change sent again](Store-API-Admins.md#what-it-is)) |
+| 409 | `همین درخواست یک بار فرستاده شده و هنوز در حال انجام است؛ چند ثانیه دیگر دوباره امتحان کنید.` | an admin's extension of a service, message or reminder sent again with its key while the first is still at work: the same request, the same key, a little later |
+| 409 | `درخواست قبلی نیمه‌کاره ماند و معلوم نیست انجام شده یا نه؛ برای همین تکرار نشد. اول نتیجه را بررسی کنید؛ اگر انجام نشده بود، فرم را ببندید و از نو بفرستید.` | the same, once the first was cut short where nobody can say whether it was done (a panel that gave no answer): look first, then send it under a new key if it was not |
 | 422 / 409 / 502 | `سرویسی با این لینک روی سرورهای فروشگاه پیدا نشد.`, `این سرویس در حساب مشتری دیگری است؛ …` and the like | `POST /subscriptions/claim` refused (`errors.link`; [adding a service by its link](Store-API-After-Buying.md#adding-a-service-by-its-link)) |
-| 422 | `این سرویس فعال نیست؛ با پشتیبانی در تماس باشید.` | extra traffic, time or devices for a service switched off by support or gone from its server (`errors.status`; the service's other refusals: [extra traffic, time and devices](Store-API-Buying.md#extra-traffic-time-and-devices)) |
-| 422 | `این فروشگاه برای این سرویس حجم اضافه نمی‌فروشد.` / `… زمان اضافه نمی‌فروشد.` | none of it sold for that service now (`errors.gb`, `errors.days`): its `extras` flag is false |
-| 422 | `این مقدار فروخته نمی‌شود؛ …` | an amount of extra traffic, time or devices not on offer (`errors.gb`, `errors.days`, `errors.devices`) — the rest of the message says what is: read `GET /subscriptions/{id}/extras` again |
-| 422 | `رسید این پرداخت رسیده و در انتظار بررسی است.` | a second receipt for one payment (`errors.status`) |
-| 422 | `رسید فقط برای پرداخت کارت به کارت فرستاده می‌شود.` | a receipt for an online payment, which takes none (`errors.status`) |
-| 422 | `درگاه پرداخت الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید یا روش دیگری را انتخاب کنید.` | an online gateway out of reach, or one that would not open the payment: a checkout's `422` on `errors.method_id` (the order stays open) |
-| 503 | `الان نمی‌شود از درگاه پرسید؛ اگر پرداخت کرده‌اید کمی بعد دوباره بررسی کنید.` | `POST /payments/{id}/check` while the gateway cannot be asked: nothing changed, ask again later |
-| 503 | `فروشگاه نتیجه این پرداخت را خودکار از درگاه نمی‌گیرد؛ اگر پرداخت کرده‌اید دوباره پرداخت نکنید و به پشتیبانی پیام بدهید.` | `POST /payments/{id}/check` for a payment opened under a merchant code or key its method has changed since: the shop will not ask its gateway about it — asking again brings nothing; send a customer who paid to support |
-| 422 | `پرداخت سفارش #53 برای بررسی به پشتیبانی رسیده است؛ دوباره پرداخت نکنید و برای پیگیری به پشتیبانی پیام بدهید.` | an online payment held for support (`errors.status`): its check, and any checkout of its order — send the customer to support ([a payment held for support](Store-API-Buying.md#a-payment-held-for-support)) |
-| 422 | `بررسی پرداخت فقط برای پرداخت آنلاین است.` | `POST /payments/{id}/check` for a payment that is no online one (`errors.status`) |
-| 429 | `درخواست پرداخت زیادی فرستاده‌اید؛ …` / `پرداخت را زیاد بررسی کرده‌اید؛ …` / `اطلاعات سرویس را زیاد به‌روز کرده‌اید؛ …` / `لینک سرویس را زیاد عوض کرده‌اید؛ …` / `تلاش برای افزودن سرویس زیاد بود؛ …` / `درخواست زیادی فرستاده‌اید؛ …` | a customer's own caps: ordering requests, online payments asked about, a service read now, new links, links sent to add a service, requests that ask Telegram about the shop's required channels (20 a minute) |
-| 429 | `تصویر زیادی فرستاده‌اید؛ …` | 10 pictures uploaded in an hour — receipts and tickets' pictures together, one budget |
+| 422 | `سرویس «پرداخت به ازای مصرف» تمدید نمی‌شود؛ …` / `سرویس «پرداخت به ازای مصرف» حجم، زمان یا کاربر اضافه نمی‌گیرد؛ …` / `سرویس «پرداخت به ازای مصرف» به حساب دیگری منتقل نمی‌شود.` | what a service paid as it is used does not have (`errors.status`): offer none of it when the service's `metered` is true ([such a service](Store-API-After-Buying.md#a-service-paid-as-it-is-used)) |
+| 422 / 502 | `سرور الان جواب نمی‌دهد؛ کمی بعد دوباره امتحان کنید. …` | `POST /subscriptions/{id}/delete`: its last usage could not be read, so nothing was deleted — later ([deleting a service](Store-API-After-Buying.md#deleting-a-service)) |
+| 429 | `درخواست‌های پرداخت زیادی فرستاده‌اید؛ …` / `پرداخت را زیاد بررسی کرده‌اید؛ …` / `اطلاعات سرویس را زیاد به‌روز کرده‌اید؛ …` / `لینک سرویس را زیاد عوض کرده‌اید؛ …` / `برای افزودن سرویس زیاد تلاش کرده‌اید؛ …` / `درخواست‌های زیادی فرستاده‌اید؛ …` | a customer's own caps: ordering requests, online payments asked about, a service read now, new links, links sent to add a service, requests that ask Telegram about the shop's required channels (20 a minute) |
+| 429 | `تصویرهای زیادی فرستاده‌اید؛ …` | 10 pictures uploaded in an hour — receipts and tickets' pictures together, one budget |
 | 503 | `فضای ذخیره سرور پر شده و فعلا تصویری پذیرفته نمی‌شود؛ کمی بعد دوباره امتحان کنید.` | a receipt or a ticket's picture while the server's disk is too full: try again later |
 | 503 | `امروز بیش از این تصویری پذیرفته نمی‌شود؛ چند ساعت دیگر دوباره بفرستید.` | a receipt or a ticket's picture once the shop took 1 GB of pictures in a day: try again in a few hours |
 | 502 | `اطلاعات این سرویس الان از سرور خوانده نشد؛ کمی بعد دوباره تلاش کنید.` | `POST /subscriptions/{id}/refresh` |
 | 422 | `چیزی برای تغییر فرستاده نشد؛ تمدید خودکار یا نام دلخواه سرویس را بفرستید.` | `PATCH /subscriptions/{id}` with neither `auto_renew` nor `label` |
 | 503 | `تصویر QR این سرویس الان ساخته نشد؛ لینک اشتراک را کپی کنید.` | `GET /subscriptions/{id}/qr`: the server cannot draw the card — show the link to copy |
-| 503 | `تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.` | `GET /subscriptions/{id}/qr?config=N`: no config at `N` now, or one too long for a code — show the config to copy |
+| 503 | `تصویر QR این کانفیگ ساخته نشد؛ خود کانفیگ را کپی کنید.` | `GET /subscriptions/{id}/qr?config=N`: a config too long for a code (no field) — show the config to copy |
+| 503 | `این کانفیگ در کانفیگ‌های فعلی سرویس نیست؛ کانفیگ‌ها را دوباره بگیرید.` | `GET /subscriptions/{id}/qr?config=N` (`errors.config`): no config at `N` among those last read for the service — read them again (`GET …/configs`), never offer that one ([the QR card](Store-API-After-Buying.md#the-qr-card)) |
 | 429 | `تصویر QR سرویس را زیاد خواسته‌اید؛ …` | `GET /subscriptions/{id}/qr`: 30 cards a minute |
+| 422 | `الان نمی‌شود کانفیگ‌های این سرویس را جدا گرفت.` | `GET /subscriptions/{id}/configs` (`errors.status`): the service offers no configs to open (`configs_offered` false) — read it again |
+| 503 | `کانفیگ‌های این سرویس الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید.` | `GET /subscriptions/{id}/configs`: none could be had now ([a service's configs one by one](Store-API-After-Buying.md#a-services-configs-one-by-one)) — later |
+| 429 | `کانفیگ‌ها و اطلاعات سرویس را زیاد از سرور خوانده‌اید؛ …` | `GET /subscriptions/{id}/configs`: 10 a minute, together with `POST …/refresh` |
 | 404 | `این فروشگاه فعلا اکانت تست نمی‌دهد.` / `این فروشگاه فعلا قرعه‌کشی شبانه ندارد.` | `/test-account` or `GET /lottery` while the shop runs none (`GET /`'s `shop.programs`) |
 | 404 | `این مینی‌اپ لوگویی ندارد.` | `GET /app/logo` while the mini app has none (`app.logo_url` is `null`) |
 | 422 | `این بخش برای حساب‌هایی است که به تلگرام وصل‌اند؛ …` / `اول در ربات فروشگاه شماره موبایل خود را تایید کنید و بعد دوباره امتحان کنید.` / `اول در «…» عضو شوید و بعد دوباره امتحان کنید.` | `POST /test-account` and `POST /wheel/spin` (`errors.status`; `GET /test-account`'s `refusal`): what the bot asks before anything free — a Telegram account, the customer's own number, the shop's channels joined ([test accounts](Store-API-After-Buying.md#test-accounts)) |
@@ -512,7 +517,7 @@ a site may want to tell apart, or explain better.
 | 422 | `امتیاز را پس از بسته شدن تیکت می‌توانید ثبت کنید.` | `POST /tickets/{id}/rating` on a ticket not closed (`errors.status`) |
 | 422 | `این تیکت به سقف پیام‌ها رسیده؛ تیکت تازه‌ای باز کنید.` | `POST /tickets/{id}/messages`: the ticket holds 200 messages — offer a new ticket (`errors.status`) |
 | 422 | `این تیکت بیشتر از ۲۰ تصویر از شما نمی‌گیرد؛ پیام را بدون تصویر بفرستید، یا تیکت تازه‌ای باز کنید.` | `POST /tickets/{id}/messages` with a picture: the ticket keeps 20 the customer uploaded (`errors.file`) |
-| 429 | `تیکت زیادی باز کرده‌اید؛ …` / `پیام زیادی فرستاده‌اید؛ …` / `تصویر زیادی خواسته‌اید؛ …` | the tickets' caps: tickets opened, messages and ratings written, pictures read |
+| 429 | `تیکت‌های زیادی باز کرده‌اید؛ …` / `پیام‌های زیادی فرستاده‌اید؛ …` / `تصویرهای زیادی خواسته‌اید؛ …` | the tickets' caps: tickets opened, messages and ratings written, pictures read |
 | 404 | `این پیام تصویری ندارد.` | a ticket message's attachment address, for a message without a picture |
 | 404 | `فایل این تصویر دیگر روی سرور نیست.` | a ticket message's picture no longer kept (`attachment.kept` false: do not ask for it) |
 | 404 | `این تصویر دیگر در تلگرام نیست.` | a ticket message's picture sent in the bot, which Telegram no longer hands over (`kept` stays true for those) |

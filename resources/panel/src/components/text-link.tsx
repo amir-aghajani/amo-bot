@@ -10,7 +10,7 @@ type TextLinkProps = {
   inline?: boolean
   className?: string
   children: ReactNode
-} & ({ to: string; href?: never } | { href: string; to?: never })
+} & ({ to: string; href?: never; onClick?: () => void } | { href: string; to?: never; onClick?: never })
 
 /** The schemes a link out of the panel may lead to: the web, and Telegram's apps. */
 const SCHEMES = new Set(['https:', 'http:', 'tg:'])
@@ -29,10 +29,11 @@ export function externalHref(address: string): string | null {
 }
 
 /**
- * A link in the panel's link blue: `to` another screen of the panel, or `href` out of it (a new tab). An `href` that
- * externalHref refuses renders as plain text.
+ * A link in the panel's link blue: `to` another screen of the panel — `onClick` besides, for what the screen it is on
+ * does as it is followed (a dialog over the very page it leads to, closed) —, or `href` out of it (a new tab). An `href`
+ * that externalHref refuses renders as plain text.
  */
-export function TextLink({ to, href, inline = false, className, children }: TextLinkProps) {
+export function TextLink({ to, href, onClick, inline = false, className, children }: TextLinkProps) {
   const classes = cn(
     'rounded-sm text-link underline-offset-4 outline-none focus-visible:focus-ring',
     inline ? 'underline decoration-link/40 transition-colors hover:decoration-link' : 'hover:underline',
@@ -41,7 +42,7 @@ export function TextLink({ to, href, inline = false, className, children }: Text
 
   if (to !== undefined) {
     return (
-      <Link to={to} className={classes}>
+      <Link to={to} onClick={onClick} className={classes}>
         {children}
       </Link>
     )

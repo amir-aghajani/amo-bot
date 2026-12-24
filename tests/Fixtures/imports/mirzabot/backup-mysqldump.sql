@@ -664,7 +664,7 @@ CREATE TABLE `setting` (
 
 LOCK TABLES `setting` WRITE;
 /*!40000 ALTER TABLE `setting` DISABLE KEYS */;
-INSERT INTO `setting` VALUES ('botstatuson','rolleon','onAuthenticationphone','onAuthenticationiran','offnotuser','-1001234500099','1','offaffiliates','10','2','1','0','offnewuser','onrequestagent','offcategory',NULL,'2','offinline','offverify','mirza_support','offnamecustom','offcategorys','onpvsupport','0','onbulk','4','5','offverify','1','{\"one\":\"50000\",\"tow\":\"30000\",\"theree\":\"0\"}','1','20000',NULL,'3','1','1','0','1','0','0','0','0','0','1','0','{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}]]}','1','0','4','1','{\"day\":true,\"volume\":true,\"remove\":true,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}','{\"free\":100,\"all\":100}');
+INSERT INTO `setting` VALUES ('botstatuson','rolleon','onAuthenticationphone','onAuthenticationiran','offnotuser','-1001234500099','1','offaffiliates','10','2','1','0','offnewuser','onrequestagent','offcategory',NULL,'2','offinline','offverify','mirzashop_help','offnamecustom','offcategorys','onpvsupport','0','onbulk','4','5','offverify','1','{\"one\":\"50000\",\"tow\":\"30000\",\"theree\":\"0\"}','1','20000',NULL,'3','1','1','0','1','0','0','0','0','0','1','0','{\"keyboard\":[[{\"text\":\"text_sell\"},{\"text\":\"text_extend\"}],[{\"text\":\"text_usertest\"},{\"text\":\"text_wheel_luck\"}]]}','1','0','4','1','{\"day\":true,\"volume\":true,\"remove\":true,\"remove_volume\":false,\"test\":false,\"on_hold\":false,\"uptime_node\":false,\"uptime_panel\":false}','{\"free\":100,\"all\":100}');
 /*!40000 ALTER TABLE `setting` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -710,7 +710,7 @@ CREATE TABLE `support_message` (
   `time` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,
   `status` enum('Answered','Pending','Unseen','Customerresponse','close') COLLATE utf8mb4_unicode_ci NOT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=6DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

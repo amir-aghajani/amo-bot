@@ -21,6 +21,7 @@ use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Telegram\Keyboard\MainMenu;
 use App\Modules\Telegram\Messages;
 use App\Modules\Users\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Tests\BotTestCase;
 
 /**
@@ -48,6 +49,21 @@ final class AgentPerksTest extends BotTestCase
         $this->sale('فروش ویژه', 20);
         $this->loyaltyTier('همه', '0', 10, 5);
         $this->discountCode('NOWRUZ', 10);
+    }
+
+    public function testWhoPaysAgentPricesIsReadFromTheGroupsLoadedWithTheRow(): void
+    {
+        $plain = $this->customer(['telegram_id' => 7003]);
+        $this->customerGroup('معمولی', [$plain]);
+        $loaded = User::query()->with('groups')->findMany([$this->colleague->id, $plain->id])->keyBy('id');
+        $queries = 0;
+
+        $pays = $this->whileListening(QueryExecuted::class, static function () use (&$queries): void {
+            ++$queries;
+        }, fn(): array => [$loaded[$this->colleague->id]?->paysAgentPrices(), $loaded[$plain->id]?->paysAgentPrices()]);
+
+        self::assertSame([[true, false], 0], [$pays, $queries], 'a page of customers asks nothing per row');
+        self::assertTrue($this->colleague->paysAgentPrices(), 'asked, while they are not loaded');
     }
 
     public function testOffTheyHaveEveryPerkAsBefore(): void

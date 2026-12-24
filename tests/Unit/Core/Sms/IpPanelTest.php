@@ -221,7 +221,7 @@ final class IpPanelTest extends TestCase
         $ippanel->raw(self::refusal(401, 'اطلاعات وارد شده صحیح نمی باشد'));
         self::assertStringStartsWith('IPPanel کلید دسترسی را نپذیرفت', self::failure(static fn() => self::sender($ippanel)->credit())->reason);
         $ippanel->raw(self::answer(['gift' => 0]));
-        self::assertSame('IPPanel اعتبار حساب را نگفت.', self::failure(static fn() => self::sender($ippanel)->credit())->reason);
+        self::assertSame('IPPanel اعتبار حساب را اعلام نکرد.', self::failure(static fn() => self::sender($ippanel)->credit())->reason);
     }
 
     private static function driver(): IpPanel

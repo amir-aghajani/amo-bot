@@ -7,7 +7,7 @@ namespace Tests\Unit\Imports\Sources;
 use App\Core\Security\Encrypter;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Enums\ImportSource;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Table;
 use Illuminate\Database\QueryException;
@@ -71,14 +71,17 @@ final class DatabaseStagingTest extends StagingTestCase
         $refused = fn(array $input): array => $this->refusedWith(fn() => $this->stager()->keepConnection($this->import(ImportSource::Database), $input));
 
         self::assertSame([
-            'host' => [ImportRefusedException::HOST_MISSING],
-            'database' => [ImportRefusedException::DATABASE_MISSING],
-            'username' => [ImportRefusedException::USERNAME_MISSING],
+            'host' => [ImportRefusals::HOST_MISSING],
+            'database' => [ImportRefusals::DATABASE_MISSING],
+            'username' => [ImportRefusals::USERNAME_MISSING],
         ], $refused([]));
-        self::assertSame(['port' => [ImportRefusedException::PORT_INVALID]], $refused(['port' => 'abc'] + $this->connection()));
-        self::assertSame(['port' => [ImportRefusedException::PORT_INVALID]], $refused(['port' => 70000] + $this->connection()));
-        self::assertSame(['host' => [ImportRefusedException::HOST_INVALID]], $refused(['host' => 'db;unix_socket=/tmp/mysql.sock'] + $this->connection()));
-        self::assertSame(['host' => [ImportRefusedException::HOST_INVALID]], $refused(['host' => 'mysql://db.example.com'] + $this->connection()));
+        self::assertSame(['port' => [ImportRefusals::PORT_INVALID]], $refused(['port' => 'abc'] + $this->connection()));
+        self::assertSame(['port' => [ImportRefusals::PORT_INVALID]], $refused(['port' => 70000] + $this->connection()));
+        self::assertSame(['host' => [ImportRefusals::HOST_INVALID]], $refused(['host' => 'db;unix_socket=/tmp/mysql.sock'] + $this->connection()));
+        self::assertSame(['host' => [ImportRefusals::HOST_INVALID]], $refused(['host' => 'mysql://db.example.com'] + $this->connection()));
+        foreach (['169.254.169.254', '2852039166', 'fe80::1'] as $linkLocal) {
+            self::assertSame(['host' => [ImportRefusals::HOST_LINK_LOCAL]], $refused(['host' => $linkLocal] + $this->connection()), $linkLocal);
+        }
         self::assertSame([], $this->dialect->connections);
     }
 
@@ -86,13 +89,13 @@ final class DatabaseStagingTest extends StagingTestCase
     public static function refusals(): array
     {
         return [
-            'a wrong password' => [new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'bot'@'203.0.113.7' (using password: YES)", 1045), ['username', 'password'], ImportRefusedException::DENIED],
-            'an account of the socket alone' => [new \PDOException("SQLSTATE[HY000] [1698] Access denied for user 'root'@'localhost'", 1698), ['username', 'password'], ImportRefusedException::DENIED],
-            'no rights to the database' => [new \PDOException("SQLSTATE[HY000] [1044] Access denied for user 'bot'@'%' to database 'vpnbot'", 1044), ['database'], ImportRefusedException::NO_ACCESS],
-            'no such database' => [new \PDOException("SQLSTATE[HY000] [1049] Unknown database 'vpnbot'", 1049), ['database'], ImportRefusedException::UNKNOWN_DATABASE],
-            'a closed port' => [new \PDOException('SQLSTATE[HY000] [2002] Connection refused', 2002), ['host'], ImportRefusedException::UNREACHABLE],
-            'no such host' => [new \PDOException("SQLSTATE[HY000] [2005] Unknown MySQL server host 'db.example.com' (11001)", 2005), ['host'], ImportRefusedException::UNREACHABLE],
-            'a number in the words alone' => [new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'bot'@'localhost' (using password: YES)"), ['username', 'password'], ImportRefusedException::DENIED],
+            'a wrong password' => [new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'bot'@'203.0.113.7' (using password: YES)", 1045), ['username', 'password'], ImportRefusals::DENIED],
+            'an account of the socket alone' => [new \PDOException("SQLSTATE[HY000] [1698] Access denied for user 'root'@'localhost'", 1698), ['username', 'password'], ImportRefusals::DENIED],
+            'no rights to the database' => [new \PDOException("SQLSTATE[HY000] [1044] Access denied for user 'bot'@'%' to database 'vpnbot'", 1044), ['database'], ImportRefusals::NO_ACCESS],
+            'no such database' => [new \PDOException("SQLSTATE[HY000] [1049] Unknown database 'vpnbot'", 1049), ['database'], ImportRefusals::UNKNOWN_DATABASE],
+            'a closed port' => [new \PDOException('SQLSTATE[HY000] [2002] Connection refused', 2002), ['host'], ImportRefusals::UNREACHABLE],
+            'no such host' => [new \PDOException("SQLSTATE[HY000] [2005] Unknown MySQL server host 'db.example.com' (11001)", 2005), ['host'], ImportRefusals::UNREACHABLE],
+            'a number in the words alone' => [new \PDOException("SQLSTATE[HY000] [1045] Access denied for user 'bot'@'localhost' (using password: YES)"), ['username', 'password'], ImportRefusals::DENIED],
         ];
     }
 
@@ -115,7 +118,7 @@ final class DatabaseStagingTest extends StagingTestCase
     {
         $this->dialect->refusal = new \PDOException('could not find driver');
 
-        self::assertSame(['host' => [ImportRefusedException::NO_MYSQL]], $this->refusedWith(fn() => $this->stager()->keepConnection($this->import(ImportSource::Database), $this->connection())));
+        self::assertSame(['host' => [ImportRefusals::NO_MYSQL]], $this->refusedWith(fn() => $this->stager()->keepConnection($this->import(ImportSource::Database), $this->connection())));
     }
 
     public function testRefusesADatabaseWithoutTables(): void
@@ -123,7 +126,7 @@ final class DatabaseStagingTest extends StagingTestCase
         $empty = $this->scratchDir() . '/empty.sqlite';
         touch($empty);
 
-        self::assertSame(['database' => [ImportRefusedException::EMPTY_DATABASE]], $this->refusedWith(fn() => $this->stager()->keepConnection($this->import(ImportSource::Database), ['database' => $empty] + $this->connection())));
+        self::assertSame(['database' => [ImportRefusals::EMPTY_DATABASE]], $this->refusedWith(fn() => $this->stager()->keepConnection($this->import(ImportSource::Database), ['database' => $empty] + $this->connection())));
     }
 
     public function testStagesTheTablesTheMigratorReads(): void
@@ -190,7 +193,7 @@ final class DatabaseStagingTest extends StagingTestCase
         $errors = $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited()));
 
         self::assertSame(['connection'], array_keys($errors));
-        self::assertStringStartsWith(ImportRefusedException::DENIED, $errors['connection'][0]);
+        self::assertStringStartsWith(ImportRefusals::DENIED, $errors['connection'][0]);
     }
 
     public function testRefusesToReadOnWhenATableGoesAway(): void
@@ -214,7 +217,7 @@ final class DatabaseStagingTest extends StagingTestCase
         $this->other()->exec('UPDATE "user" SET "username" = \'' . str_repeat('x', 5000) . '\' WHERE rowid = 1');
         $import = $this->keptConnection();
 
-        self::assertSame(['connection' => [ImportRefusedException::ROW_TOO_LARGE]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['connection' => [ImportRefusals::ROW_TOO_LARGE]], $this->refusedWith(fn() => $this->stager()->stage($import, TablesMigrator::bot(), Budget::unlimited())));
     }
 
     /**
@@ -270,7 +273,7 @@ final class DatabaseStagingTest extends StagingTestCase
         $import = $this->keptConnection();
         $this->stager()->discard($import);
 
-        self::assertSame(['connection' => [ImportRefusedException::GONE]], $this->refusedWith(fn() => $this->stager()->stage(Import::query()->findOrFail($import->id), TablesMigrator::bot(), Budget::unlimited())));
+        self::assertSame(['connection' => [ImportRefusals::GONE]], $this->refusedWith(fn() => $this->stager()->stage(Import::query()->findOrFail($import->id), TablesMigrator::bot(), Budget::unlimited())));
     }
 
     /** Every row the tables the migrator reads hold: the customers, two panels, 610 payments and the settings' row. */

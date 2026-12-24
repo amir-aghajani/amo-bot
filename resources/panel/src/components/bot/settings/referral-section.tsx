@@ -12,7 +12,7 @@ import { TextLink } from '@/components/text-link'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
 import type { BotReferralSettingsRequest, BotSettingsData, ReferralStartTrigger } from '@/lib/api-types'
-import { amountDraft, formatMoney, formatNumber, wholeNumberOf, wholeOf } from '@/lib/format'
+import { amountDraft, formatMoney, formatNumber, wholeNumberOf } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { asNumbers } from '@/lib/use-form'
 
@@ -58,7 +58,7 @@ export function ReferralSection({ settings }: { settings: BotSettingsData }) {
   const { values, set, error } = group
   // Read as the server reads the percent (a whole number, 1 to 100): «۱٫۵» or "1,5" is no rate, not 15.
   const rate = wholeNumberOf(values.referral_rate) ?? 0
-  const renewalRate = wholeOf(values.referral_renewal_rate)
+  const renewalRate = wholeNumberOf(values.referral_renewal_rate)
   const every = wholeNumberOf(values.referral_reward_every) ?? 0
   // Switched off, the program's numbers wait as they are kept — and the reward's plan while no count gives one; one
   // changed stays open, as the save still carries it.
@@ -67,7 +67,7 @@ export function ReferralSection({ settings }: { settings: BotSettingsData }) {
 
   return (
     <>
-      {settings.referral_enabled && <MenuButtonNotice action="affiliates" label="زیرمجموعه‌گیری" screen="صفحه لینک دعوتشان" />}
+      {settings.referral_enabled && <MenuButtonNotice action="affiliates" label="زیرمجموعه‌گیری" what="لینک دعوتشان را ببینند" />}
       <SectionCard
         form={group}
         title="زیرمجموعه‌گیری"
@@ -95,7 +95,7 @@ export function ReferralSection({ settings }: { settings: BotSettingsData }) {
               id="referral_renewal_rate"
               label="درصد پورسانت تمدید"
               error={error('referral_renewal_rate')}
-              hint={renewalRate === '0' ? 'تمدید سرویس پورسانت ندارد.' : 'پرداخت تمدید سرویس به جای درصد بالا این درصد را دارد؛ 0 یعنی بدون پورسانت.'}
+              hint={renewalRate === 0 ? 'تمدید سرویس پورسانت ندارد.' : 'پرداخت تمدید سرویس به جای درصد بالا این درصد را دارد؛ 0 یعنی بدون پورسانت.'}
             >
               <Input dir="ltr" inputMode="numeric" value={values.referral_renewal_rate} onChange={(e) => set('referral_renewal_rate', e.target.value)} disabled={held('referral_renewal_rate')} />
             </Field>
@@ -174,7 +174,7 @@ export function ReferralSection({ settings }: { settings: BotSettingsData }) {
         <FormPart
           icon={ShieldAlert}
           title="هشدار زیرمجموعه‌گیری فیک"
-          about="معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، در گروه گزارش‌ها (بخش کاربران جدید) و صفحه «زیرمجموعه‌گیری» هشدار می‌گیرد. تا پشتیبانی هشدار را رفع نکند، هدیه شروع و جایزه دعوت به او داده نمی‌شود — و بعد از رفع هم داده نمی‌شود؛ پورسانت‌ها مثل قبل است. 0 یعنی بدون آن هشدار."
+          about="معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، در گروه گزارش‌ها (بخش کاربران جدید) و صفحه «زیرمجموعه‌گیری» هشدار می‌گیرد. تا پشتیبانی هشدار را رفع نکند، هدیه شروع و جایزه دعوت به او داده نمی‌شود و آنچه در این مدت نگرفته، بعد از رفع هشدار هم داده نمی‌شود؛ پورسانت‌ها مثل قبل پرداخت می‌شود. 0 یعنی بدون آن هشدار."
         >
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="referral_alert_burst" label="عضویت پشت سر هم" error={error('referral_alert_burst')} hint="این تعداد زیرمجموعه با یک لینک در بازه هشدار">

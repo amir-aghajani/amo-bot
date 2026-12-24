@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Telegram;
 
+use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -41,6 +42,7 @@ final class TelegramHtmlTest extends TestCase
         yield 'a premium emoji in bold, a quote, a spoiler' => ['<b>خرید <tg-emoji emoji-id="1">🔥</tg-emoji></b><blockquote><tg-emoji emoji-id="2">✅</tg-emoji></blockquote><tg-spoiler><tg-emoji emoji-id="3">🎁</tg-emoji></tg-spoiler>'];
         yield 'a premium flag, keycap, joined and toned emoji' => ['<tg-emoji emoji-id="4">🇮🇷</tg-emoji><tg-emoji emoji-id="5">1️⃣</tg-emoji><tg-emoji emoji-id="6">👨‍💻</tg-emoji><tg-emoji emoji-id="7">👍🏽</tg-emoji><tg-emoji emoji-id="8">⬅️</tg-emoji>'];
         yield 'a premium emoji written as an entity' => ['<tg-emoji emoji-id="9">&#128512;</tg-emoji>'];
+        yield 'a premium information sign, a letter to Unicode' => ['<tg-emoji emoji-id="10">ℹ️</tg-emoji>'];
         // As the Bot API writes a date: its Unix time, a format of its control characters, or none — the words as they are.
         yield 'a date and time' => ['<tg-time unix="1647531900" format="wDT">۲۲:۴۵ فردا</tg-time>'];
         yield 'each format Telegram reads' => ['<tg-time unix="1647531900" format="r">x</tg-time><tg-time unix="1647531900" format="t">x</tg-time><tg-time unix="1647531900" format="wd">x</tg-time><tg-time unix="1647531900" format="DT">x</tg-time><tg-time unix="1647531900" format="">x</tg-time>'];
@@ -66,6 +68,11 @@ final class TelegramHtmlTest extends TestCase
         yield 'a close without an open' => ['پررنگ</b>', 'تگ </b> بسته شده ولی پیش از آن باز نشده است'];
         yield 'a close of another tag' => ['<b>پررنگ</i>', 'تگ </i> بسته شده ولی پیش از آن باز نشده است'];
         yield 'crossed tags' => ['<b><i>پررنگ</b></i>', 'پیش از </b> باید </i> بسته شود'];
+        yield 'the outer of two left open' => ['<b>پررنگ <i>و کج</i>', 'تگ <b> بسته نشده است'];
+        yield 'one closed twice' => ['<b>پررنگ</b></b>', 'تگ </b> بسته شده ولی پیش از آن باز نشده است'];
+        yield 'a comment' => ['<!-- x -->سلام', '&lt;'];
+        yield 'a tag cut off in a value that holds a «>»' => ['<a href="x>y', 'بسته نشده است'];
+        yield 'a link in bold in a link' => ['<a href="x"><b><a href="y">z</a></b></a>', 'داخل لینک'];
         yield 'an unfinished tag' => ['<b پررنگ', 'تگ <b> با > بسته نشده است'];
         yield 'an unfinished end tag' => ['<b>x</b', 'تگ </b> با > بسته نشده است'];
         yield 'a span that is no spoiler' => ['<span>متن</span>', 'tg-spoiler'];
@@ -81,6 +88,8 @@ final class TelegramHtmlTest extends TestCase
         yield 'a premium emoji without its id' => ['<tg-emoji>👍</tg-emoji>', 'شناسه عددی'];
         yield 'a premium emoji with an id that is no number' => ['<tg-emoji emoji-id="like">👍</tg-emoji>', 'شناسه عددی'];
         yield 'a premium emoji whose id ends in a line break' => ["<tg-emoji emoji-id=\"5\n\">👍</tg-emoji>", 'شناسه عددی'];
+        yield 'a premium emoji whose id is zero' => ['<tg-emoji emoji-id="0">👍</tg-emoji>', 'شناسه عددی'];
+        yield 'a premium emoji whose id is past 64 bits' => ['<tg-emoji emoji-id="9223372036854775808">👍</tg-emoji>', 'شناسه عددی'];
         yield 'words in a premium emoji' => ['<tg-emoji emoji-id="5">لایک</tg-emoji>', 'فقط یک ایموجی'];
         yield 'a tag in a premium emoji' => ['<tg-emoji emoji-id="5"><b>👍</b></tg-emoji>', 'فقط یک ایموجی'];
         yield 'an empty premium emoji' => ['<tg-emoji emoji-id="5"></tg-emoji>', 'فقط یک ایموجی'];
@@ -126,7 +135,7 @@ final class TelegramHtmlTest extends TestCase
         yield 'zero' => ['&#0;', '«&#0;»'];
         yield 'past the last character' => ['&#1114111;', '«&#1114111;»'];
         yield 'too long to be a number' => ['&#00000000065;', '«&#00000000065;»'];
-        yield 'half an emoji' => ['&#55357;&#56832;', 'نیمی از یک نویسه'];
+        yield 'half an emoji' => ['&#55357;&#56832;', 'نیمی از یک کاراکتر'];
     }
 
     #[DataProvider('refused')]
@@ -143,6 +152,25 @@ final class TelegramHtmlTest extends TestCase
         self::assertSame(7, TelegramHtml::visibleLength('&nbsp;a'), 'an entity Telegram does not read is shown as typed: counted so');
         self::assertSame(3, TelegramHtml::visibleLength('&lt&#65&#x42;'), 'one it reads is one character, its «;» or not');
         self::assertSame(10, TelegramHtml::visibleLength('<tg-time unix="1647531900" format="wDT">۲۲:۴۵ فردا</tg-time>'), "a date's words, as the message carries them");
+    }
+
+    /** Neither an address, however long, nor a «>» in it is counted; a Persian letter is one unit, though two bytes. */
+    public function testALongAddressCostsNothingAndAPersianLetterIsOneUnit(): void
+    {
+        self::assertSame(4, TelegramHtml::visibleLength('<a href="https://x.test/?a=1>2&amp;b=' . str_repeat('ب', 3000) . '">لینک</a>'));
+        self::assertSame(Limits::MESSAGE, TelegramHtml::visibleLength('<b>' . str_repeat('ب', Limits::MESSAGE) . '</b>'), 'a full message, 8192 bytes of it');
+        self::assertSame(Limits::MESSAGE + 1, TelegramHtml::visibleLength(str_repeat('ب', Limits::MESSAGE - 1) . '&#128512;'), 'one unit too many, by an emoji written as an entity');
+    }
+
+    /** mapWords() rewrites the words alone, and nothing of what Telegram would refuse. */
+    public function testOnlyTheWordsOutsideTheTagsSkippedAreRewritten(): void
+    {
+        $upper = static fn(string $words): string => strtoupper($words);
+
+        self::assertSame('AB <b>CD</b> <code>ef</code> <a href="x">GH</a>', TelegramHtml::mapWords('ab <b>cd</b> <code>ef</code> <a href="x">gh</a>', $upper, ['code']));
+        self::assertSame('<code><b>ab</b></code> cd', TelegramHtml::mapWords('<code><b>ab</b></code> cd', $upper, ['code']), 'what Telegram would refuse, as it is');
+        self::assertSame('<b>ab', TelegramHtml::mapWords('<b>ab', $upper, []), 'a tag left open too');
+        self::assertSame('AB', TelegramHtml::mapWords('ab', $upper, ['code']));
     }
 
     public function testADatesWordsAreWhatIsReadOfIt(): void

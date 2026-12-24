@@ -8,13 +8,11 @@ use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Customers\CustomerCards;
 use App\Modules\Telegram\Reports\GroupButtons;
-use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Enums\WalletTransactionType;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
 use App\Support\Persian;
-use Tests\BotTestCase;
 
 /**
  * «👛 کیف پول» on a customer's card in the report group: the balance, an agent's credit and the ledger's latest lines —
@@ -22,25 +20,14 @@ use Tests\BotTestCase;
  * line) and adjusting the wallet by the reply, keyed by the question: a reply served twice writes one line. Never the
  * admin's own account nor an agent's; only the bot's admins reply.
  */
-final class CustomerWalletTest extends BotTestCase
+final class CustomerWalletTest extends CustomerCardTestCase
 {
-    /** A card of the bot's in the group, under which the buttons are pressed. */
-    private const CARD = 5252;
-
-    /** @var array<string, int> */
-    private array $threads;
-
-    private User $boss;
-
     private User $ali;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->config(['telegram.username' => 'amo_shop_bot']);
-        $this->threads = $this->reportGroup();
-        $this->boss = $this->admin(['telegram_id' => self::GROUP_ADMIN, 'username' => 'boss']);
         $this->ali = $this->customer(['telegram_id' => 7070, 'username' => 'ali']);
     }
 
@@ -57,7 +44,7 @@ final class CustomerWalletTest extends BotTestCase
         $this->send($this->press("uw:o:{$this->ali->id}"));
 
         self::assertSame(['editMessageText', 'answerCallbackQuery'], $this->calls());
-        $today = Persian::date(new \DateTimeImmutable());
+        $today = Persian::date(now());
         self::assertSame(implode("\n", [
             "⚙️ <b>مدیریت کاربر › کیف پول</b> · \u{200E}#{$this->ali->id}",
             "👤 <a href=\"tg://user?id=7070\">Ali</a> · \u{200E}@ali · <code>7070</code>",
@@ -65,9 +52,9 @@ final class CustomerWalletTest extends BotTestCase
             '',
             '🧾 <b>آخرین تراکنش‌ها</b>',
             '➖ ۵۰۰ تومان · ' . rtrim(mb_substr(str_repeat('خیلی بلند ', 20), 0, 79)) . "… · {$today}",
-            "➕ ۳٬۰۰۰ تومان · افزایش موجودی توسط پشتیبانی · 🎧 شناسه تلگرام \u{200E}5555 · {$today}",
+            "➕ ۳٬۰۰۰ تومان · افزایش موجودی از طرف پشتیبانی · 🎧 شناسه تلگرام \u{200E}5555 · {$today}",
             "➕ ۲٬۰۰۰ تومان · جبران &lt;قطعی&gt; · 🎧 پشتیبانی · {$today}",
-            "➕ ۱٬۰۰۰ تومان · افزایش موجودی توسط پشتیبانی · 🎧 Boss · {$today}",
+            "➕ ۱٬۰۰۰ تومان · افزایش موجودی از طرف پشتیبانی · 🎧 Boss · {$today}",
             "➖ ۵٬۰۰۰ تومان · پرداخت سفارش \u{200E}#4 (خرید) · {$today}",
         ]), $this->params(0)['text'], 'the oldest line left out; the owner\'s login read as «پشتیبانی»');
         self::assertSame([['➖ کاهش موجودی', '➕ افزایش موجودی'], ['⬅️ بازگشت']], $this->labels(0), 'the increase on the right');
@@ -104,7 +91,7 @@ final class CustomerWalletTest extends BotTestCase
         self::assertSame(["um:o:{$this->boss->id}"], $this->callbacks(0));
         $this->send($this->press("uw:d:{$this->boss->id}"));
         self::assertSame(ActorRefusedException::OWN_ACCOUNT, $this->popup());
-        self::assertSame(0, ReportMessage::query()->where('ref', 'like', 'ask:uw:%')->count());
+        self::assertNull($this->question());
     }
 
     public function testACreditIsAskedAndMadeByTheReplyWithItsNote(): void
@@ -114,7 +101,7 @@ final class CustomerWalletTest extends BotTestCase
         self::assertSame(['sendMessage', 'answerCallbackQuery'], $this->calls());
         $question = $this->params(0);
         self::assertSame(
-            "➕ چه مبلغی به کیف پول اضافه شود؟ مبلغ را به تومان در خط اول بنویسید.\nاگر خواستید، در خط دوم توضیحی بنویسید که مشتری در تاریخچه کیف پولش می‌بیند (تا ۱۹۰ حرف). \u{200E}@boss",
+            "➕ چه مبلغی به کیف پول اضافه شود؟ مبلغ را به تومان در خط اول بنویسید.\nاگر خواستید، در خط دوم توضیحی بنویسید که مشتری در تاریخچه کیف پولش می‌بیند (حداکثر ۱۹۰ کاراکتر). \u{200E}@boss",
             $question['text'],
         );
         self::assertSame((string) self::CARD, (string) json_decode($question['reply_parameters'], true)['message_id'], 'under the card');
@@ -135,7 +122,7 @@ final class CustomerWalletTest extends BotTestCase
 
         self::assertSame((string) self::CARD, $this->params(0)['message_id'], 'the card rewritten');
         self::assertStringContainsString("\n👛 موجودی: ۱۲٬۰۰۰ تومان\n", $this->params(0)['text']);
-        self::assertStringContainsString('➕ ۱۲٬۰۰۰ تومان · هدیه تولد · 🎧 Boss · ' . Persian::date(new \DateTimeImmutable()), $this->params(0)['text']);
+        self::assertStringContainsString('➕ ۱۲٬۰۰۰ تومان · هدیه تولد · 🎧 Boss · ' . Persian::date(now()), $this->params(0)['text']);
         self::assertSame(["uw:d:{$this->ali->id}", "uw:c:{$this->ali->id}", "um:o:{$this->ali->id}"], $this->callbacks(0));
         self::assertSame((string) $prompt, $this->params(1)['message_id'], 'the question deleted');
         self::assertSame('✅ ۱۲٬۰۰۰ تومان به کیف پول اضافه شد؛ موجودی: ۱۲٬۰۰۰ تومان.', $this->params(2)['text']);
@@ -266,7 +253,7 @@ final class CustomerWalletTest extends BotTestCase
 
         // What the wallet refuses anyway is said at once too, not asked again.
         $this->send($this->reply($prompt, '0'));
-        self::assertSame(['مبلغ باید عددی مثبت به تومان و بدون اعشار باشد.'], $this->said());
+        self::assertSame(['مبلغ باید عددی بیشتر از صفر به تومان و بدون اعشار باشد؛ حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان.'], $this->said());
         $this->send($this->reply($prompt, "۳۰۰۰\n" . str_repeat('ی', 191)));
         self::assertSame(['توضیح حداکثر 190 کاراکتر است.'], $this->said());
 
@@ -325,14 +312,16 @@ final class CustomerWalletTest extends BotTestCase
         $this->send($this->reply($prompt, '5000', from: self::GROUP_MEMBER));
         self::assertSame([GroupButtons::onlyAdmins(CustomerCards::MAY)], $this->said());
 
-        foreach (['سلام', '-', "\nفقط توضیح", '12.5'] as $typed) {
+        foreach (['سلام', '-', "\nفقط توضیح", '12.5', '12,5', '۵۰،۵', '30 10'] as $typed) {
             $this->send($this->reply($prompt, $typed));
             self::assertSame(['مبلغ را به تومان و با رقم در خط اول بنویسید، مثلا ۵۰٬۰۰۰؛ توضیح، اگر خواستید، در خط دوم.'], $this->said(), $typed);
         }
         self::assertSame(0, WalletTransaction::query()->where('user_id', $this->ali->id)->count());
 
-        $this->send($this->reply($prompt, '0'));
-        self::assertSame(['مبلغ باید عددی مثبت به تومان و بدون اعشار باشد.'], $this->said(), 'the wallet\'s own refusal');
+        foreach (['0', '1000000001'] as $typed) {
+            $this->send($this->reply($prompt, $typed));
+            self::assertSame(['مبلغ باید عددی بیشتر از صفر به تومان و بدون اعشار باشد؛ حداکثر ۱٬۰۰۰٬۰۰۰٬۰۰۰ تومان.'], $this->said(), "the wallet's own refusal: {$typed}");
+        }
 
         $this->send($this->reply($prompt, "۵۰ هزار تومان\n" . str_repeat('ی', 191)));
         self::assertSame(['توضیح حداکثر 190 کاراکتر است.'], $this->said(), 'a note past its length');
@@ -359,29 +348,5 @@ final class CustomerWalletTest extends BotTestCase
         self::assertSame([ActorRefusedException::OWN_ACCOUNT], $this->said());
         $this->send($this->reply($prompt, '1000'));
         self::assertSame('1000.00', $sara->balance());
-    }
-
-    /** A press on the card's buttons, by the report group's bot admin. */
-    private function press(string $data, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupTap($data, self::CARD, $this->threads['users'], $from);
-    }
-
-    /** A reply to the bot's question `$prompt`, by the report group's bot admin unless told otherwise. */
-    private function reply(int $prompt, string $text, int $from = self::GROUP_ADMIN): Update
-    {
-        return $this->groupReply('…', $text, $this->threads['users'], $prompt, $from);
-    }
-
-    /** The message id of the section's latest question. */
-    private function prompt(): int
-    {
-        return (int) ReportMessage::query()->where('ref', 'like', 'ask:uw:%')->latest('id')->value('message_id');
-    }
-
-    /** @return list<list<string>> The labels of the n-th call's inline buttons, row by row. */
-    private function labels(int $call): array
-    {
-        return array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard($call));
     }
 }

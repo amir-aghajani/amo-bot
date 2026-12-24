@@ -5,8 +5,7 @@ import { ShopName } from '@/components/backups/shop-name'
 import { keptPath, useSaveBackup } from '@/components/backups/use-save-backup'
 import { Callout } from '@/components/callout'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { useSectionShown } from '@/components/sectioned-page'
 import { SwitchRow } from '@/components/switch-row'
 import { TextLink } from '@/components/text-link'
@@ -75,7 +74,7 @@ export function BackupsSection({ scheduleSettings }: BackupsSectionProps) {
   const shown = useSectionShown()
   const read = useQuery({ queryKey: queryKeys.backups, queryFn: () => api.get<BackupsResponse>('/backups'), enabled: shown })
   const failure = useReadFailure(read)
-  const failed = failure.error && <ErrorState what="پشتیبان‌گیری" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+  const failed = failure.error && <ReadFailure what="پشتیبان‌گیری" failure={failure} />
 
   // A later read that fails is said over the cards, which keep a file picked.
   if (!read.data) return failed || <Skeleton className="h-96 w-full rounded-xl" aria-busy="true" aria-label="در حال بارگذاری پشتیبان‌گیری" />
@@ -208,12 +207,12 @@ function KeptCard({ kept }: { kept: BackupKept[] }) {
       <CardHeader>
         <CardHeading>
           <CardTitle className="text-heading">پیش از بازگردانی‌ها</CardTitle>
-          <CardDescription>پیش از هر بازگردانی، حالت همان لحظه این‌جا نگه داشته می‌شود (سه مورد آخر)، تا اگر فایل اشتباهی بازگردانی شد، بتوانید با آن به حالت قبل برگردید.</CardDescription>
+          <CardDescription>پیش از هر بازگردانی، حالت همان لحظه اینجا نگه داشته می‌شود (سه مورد آخر)، تا اگر فایل اشتباهی بازگردانی شد، بتوانید با آن به حالت قبل برگردید.</CardDescription>
         </CardHeading>
       </CardHeader>
       <CardContent>
         {kept.length === 0 ? (
-          <EmptyState compact framed icon={History} title="هنوز بازگردانی‌ای انجام نشده است" description="پیش از اولین بازگردانی، حالت همان لحظه این‌جا نگه داشته می‌شود." />
+          <EmptyState compact framed icon={History} title="هنوز بازگردانی‌ای انجام نشده است" description="پیش از اولین بازگردانی، حالت همان لحظه اینجا نگه داشته می‌شود." />
         ) : (
           <ul aria-label="حالت‌های پیش از بازگردانی" className="divide-y divide-border rounded-lg border border-border">
             {kept.map((each) => {

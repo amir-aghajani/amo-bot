@@ -8,7 +8,6 @@ use App\Modules\Providers\Contracts\ProviderInterface;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
-use App\Modules\Providers\DTO\Expiry;
 use App\Modules\Providers\DTO\InboundInfo;
 use App\Modules\Providers\DTO\PanelStatus;
 use App\Modules\Providers\Enums\CoreState;
@@ -17,9 +16,12 @@ use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
+use App\Modules\Providers\Support\MarzbanFamily;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
 use App\Modules\Providers\Support\SubscriptionPath;
+use App\Modules\Providers\Support\UserPages;
 
 /**
  * ProviderInterface for Marzban panels (0.8 and later), on MarzbanClient — the client of one server's panel, built by
@@ -56,24 +58,14 @@ final class MarzbanProvider implements ProviderInterface
 
     private const USER = '/api/user/';
 
-    /**
-     * What a subscription token looks like: base64url — a payload and its signature, or an older panel's JWT of three
-     * dotted parts —, at least 15 characters: Marzban reads nothing shorter.
-     */
-    private const TOKEN = '/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){0,2}$/';
+    /** The shortest subscription token Marzban reads. */
     private const TOKEN_MIN = 15;
-
-    /** The most parts of a link shown to the panel's subscription route at one try: each is a request. */
-    private const TOKENS_MAX = 3;
 
     /** What a next plan is, as Marzban takes it back (NextPlanModel). */
     private const NEXT_PLAN = ['data_limit', 'expire', 'add_remaining_traffic', 'fire_on_either'];
 
     /** The proxy settings that are credentials: a protocol's id or password. */
     private const CREDENTIALS = ['id', 'password'];
-
-    /** The longest note Marzban keeps. */
-    private const NOTE_MAX = 500;
 
     /** A user's auto-delete days that keep the panel from ever deleting it (crud.autodelete_expired_users skips negatives). */
     private const NEVER_AUTODELETE = -1;
@@ -95,7 +87,7 @@ final class MarzbanProvider implements ProviderInterface
     /** One user read: proves the credentials (any admin of the panel may manage users of its own). */
     public function testConnection(): void
     {
-        $this->client->get('/api/users', ['limit' => 1]);
+        PanelHttp::rows($this->client->get('/api/users', ['limit' => 1]), 'users');
     }
 
     /**
@@ -162,37 +154,14 @@ final class MarzbanProvider implements ProviderInterface
             // Never removed by the panel's own clean-up of ended users (USERS_AUTODELETE_DAYS): the shop removes an ended
             // service itself, after its renewal window — a user's days are set only as it is made.
             'auto_delete_in_days' => self::NEVER_AUTODELETE,
-        ] + self::term($spec->expiry) + self::note($spec));
+        ] + MarzbanFamily::term($spec->expiry) + MarzbanFamily::note($spec));
         if (!$spec->enabled) {
-            $user = $this->switchedOff($spec->name);
+            // Its term is kept as it was made: a duration still waiting stays on it, for setClientEnabled().
+            $path = self::path($spec->name);
+            $user = MarzbanFamily::switchedOff(fn(): array => $this->client->put($path, ['status' => 'disabled']), fn() => $this->client->delete($path));
         }
 
-        return $this->clientOf($user, online: null);
-    }
-
-    /**
-     * A user just made, switched off — Marzban makes a user active or on hold only —, its term kept as it was made (a
-     * duration still waiting stays on it, for setClientEnabled() to put back on hold). One the panel will not switch off
-     * is taken back: nothing was made. One it will not take back either is there switched on, a failure after the write
-     * (ProviderException::afterWrite()).
-     *
-     * @return array<string, mixed> The user as the panel has it then
-     * @throws ProviderException
-     */
-    private function switchedOff(string $name): array
-    {
-        $path = self::USER . rawurlencode($name);
-        try {
-            return $this->client->put($path, ['status' => 'disabled']);
-        } catch (ProviderException $e) {
-            try {
-                $this->client->delete($path);
-            } catch (ProviderException) {
-                throw $e->afterWrite();
-            }
-
-            throw $e;
-        }
+        return $this->clientOf(self::written($user, $spec->name), online: null);
     }
 
     /**
@@ -202,21 +171,21 @@ final class MarzbanProvider implements ProviderInterface
      */
     public function updateClient(ClientSpec $spec): ClientInfo
     {
-        $path = self::USER . rawurlencode($spec->name);
-        $before = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $path = self::path($spec->name);
+        $before = ProviderException::readBefore(fn(): array => $this->user($spec->name));
         $leftover = $spec->expiry->pendingSeconds() === null && Raw::int($before, 'on_hold_expire_duration') > 0;
         $user = $this->client->put($path, [
             'data_limit' => $spec->totalBytes,
             'data_limit_reset_strategy' => 'no_reset',
-        ] + self::term($spec->expiry, $spec->enabled) + ($leftover ? ['on_hold_expire_duration' => self::NO_DURATION] : []) + self::note($spec) + self::nextPlan($before));
+        ] + MarzbanFamily::term($spec->expiry, $spec->enabled) + ($leftover ? ['on_hold_expire_duration' => self::NO_DURATION] : []) + MarzbanFamily::note($spec) + self::nextPlan($before));
 
-        return $this->clientOf($user, online: null);
+        return $this->clientOf(self::written($user, $spec->name), online: null);
     }
 
     /** revoke_sub: fresh proxy credentials and a new link; every link signed before stops working. */
     public function rotateClientCredentials(string $name): ClientInfo
     {
-        return $this->clientOf($this->client->post(self::USER . rawurlencode($name) . '/revoke_sub'), online: null);
+        return $this->clientOf(self::written($this->client->post(self::path($name) . '/revoke_sub'), $name), online: null);
     }
 
     /**
@@ -227,8 +196,8 @@ final class MarzbanProvider implements ProviderInterface
      */
     public function setClientEnabled(string $name, bool $enabled): void
     {
-        $path = self::USER . rawurlencode($name);
-        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $path = self::path($name);
+        $user = ProviderException::readBefore(fn(): array => $this->user($name));
         $off = Raw::string($user, 'status') === 'disabled';
         if ($off === !$enabled) {
             return;
@@ -264,8 +233,8 @@ final class MarzbanProvider implements ProviderInterface
      */
     public function deleteClient(string $name): void
     {
-        $path = self::USER . rawurlencode($name);
-        $user = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $path = self::path($name);
+        $user = ProviderException::readBefore(fn(): array => $this->user($name));
         $switched = ($user['admin'] ?? null) === null && Raw::string($user, 'status') !== 'disabled';
         if ($switched) {
             $this->client->put($path, ['status' => 'disabled'] + self::nextPlan($user));
@@ -288,7 +257,7 @@ final class MarzbanProvider implements ProviderInterface
                 throw $e;
             }
             // The delete's own failure is what goes on — it may have been done —, whatever the look after it says.
-            if ($e instanceof UnexpectedResponseException && $e->httpStatus >= 500) {
+            if (($e instanceof UnexpectedResponseException || $e instanceof MarzbanApiException) && $e->httpStatus >= 500) {
                 try {
                     $this->client->get($path);
                 } catch (NotFoundException) {
@@ -313,7 +282,7 @@ final class MarzbanProvider implements ProviderInterface
     public function findClient(string $name, bool $presence = false): ?ClientInfo
     {
         try {
-            $user = $this->client->get(self::USER . rawurlencode($name));
+            $user = $this->user($name);
         } catch (NotFoundException) {
             return null;
         }
@@ -336,7 +305,9 @@ final class MarzbanProvider implements ProviderInterface
         $clients = [];
         foreach ($this->users() as $user) {
             $client = $this->clientOf($user, online: null);
-            $clients[$client->name] = $client;
+            if ($client->name !== '') {
+                $clients[$client->name] = $client;
+            }
         }
 
         return array_values($clients);
@@ -345,21 +316,15 @@ final class MarzbanProvider implements ProviderInterface
     /**
      * A subscription link's token is shown to the panel's own subscription route — `…/{token}/info`, under the path its
      * links use — which answers the user it was signed for: the shop cannot check Marzban's signature itself (it is made
-     * with the panel's own secret), and a token's payload is no proof. At most TOKENS_MAX parts that can be a token are
-     * asked about, first: they are cheap. A config's credentials are then matched against every user's proxy settings
-     * (users(): the one that matches is read on its own).
+     * with the panel's own secret), and a token's payload is no proof. The few parts that can be a token
+     * (MarzbanFamily::tokens()) are asked about first: they are cheap. A config's credentials are then matched against
+     * every user's proxy settings (users(): the one that matches is read on its own).
      */
     public function findClientByLink(ClientLink $link): ?ClientInfo
     {
-        $tokens = array_slice(array_values(array_filter($link->tokens, static fn(string $token): bool => strlen($token) >= self::TOKEN_MIN && preg_match(self::TOKEN, $token) === 1)), 0, self::TOKENS_MAX);
-        $path = $tokens === [] ? null : $this->subscriptionPath();
-        if ($path !== null) {
-            foreach ($tokens as $token) {
-                $name = $this->owner($path, $token);
-                if ($name !== '') {
-                    return $this->findClient($name);
-                }
-            }
+        $name = SubscriptionPath::ownerOf(MarzbanFamily::tokens($link, self::TOKEN_MIN), $this->subscriptionPath(...), $this->owner(...));
+        if ($name !== '') {
+            return $this->findClient($name);
         }
 
         if ($link->credentials !== []) {
@@ -383,8 +348,8 @@ final class MarzbanProvider implements ProviderInterface
      */
     public function resetClientTraffic(string $name): void
     {
-        $path = self::USER . rawurlencode($name);
-        $before = ProviderException::readBefore(fn(): array => $this->client->get($path));
+        $path = self::path($name);
+        $before = ProviderException::readBefore(fn(): array => $this->user($name));
         $after = $this->client->post($path . '/reset');
 
         $pending = self::waitingTerm($before);
@@ -408,10 +373,11 @@ final class MarzbanProvider implements ProviderInterface
      * (`sub_last_user_agent`) and so would show the shop as the customer's app. Marzban gives a switched-off or ended
      * user its links all the same (the shop asks for running services only). The panel's EXTERNAL_CONFIG, appended to
      * every user's, is the admin's own extra config and is kept — unless it is a web address (a subscription, no config).
+     * An answer without its `links` is a failure, never a user without configs.
      */
     public function configsOf(string $name): array
     {
-        return ConfigLinks::clean(Raw::stringsOf($this->client->get(self::USER . rawurlencode($name))['links'] ?? null));
+        return ConfigLinks::clean(PanelHttp::strings($this->user($name), 'links'));
     }
 
     /** Whether the admin signed in with is a sudo admin (GET /api/admin), asked once for the client's life. */
@@ -436,7 +402,7 @@ final class MarzbanProvider implements ProviderInterface
 
     /**
      * The panel's inbounds by tag, each with the protocol it is listed under and its row — GET /api/inbounds groups them
-     * by protocol.
+     * by protocol; an answer whose values are no lists is not Marzban's.
      *
      * @return array<string, array{string, array<string, mixed>}>
      * @throws ProviderException
@@ -445,7 +411,7 @@ final class MarzbanProvider implements ProviderInterface
     {
         $inbounds = [];
         foreach ($this->client->get('/api/inbounds') as $protocol => $list) {
-            foreach (Raw::objectsOf($list) as $inbound) {
+            foreach (is_array($list) ? Raw::objectsOf($list) : throw new UnexpectedResponseException(200, 'an answer without the inbounds', hint: MarzbanClient::HINT_NOT_API) as $inbound) {
                 $tag = Raw::string($inbound, 'tag');
                 if ($tag !== '') {
                     $inbounds[$tag] = [Raw::string($inbound, 'protocol', (string) $protocol), $inbound];
@@ -478,30 +444,15 @@ final class MarzbanProvider implements ProviderInterface
     }
 
     /**
-     * Every user, page by page, ordered by the unique username so a page boundary never shifts on a stable panel, until a
-     * short page or the total the answer reports (an answer without one pages on). A panel past MAX_PAGES — or one that
-     * never stops answering full pages — is not listed at once: the sync then asks for each service on its own.
+     * Every user, page by page (UserPages), ordered by the unique username so a page boundary never shifts on a stable
+     * panel.
      *
      * @return \Generator<int, array<string, mixed>>
      * @throws UnsupportedOperationException past MAX_PAGES
      */
     private function users(): \Generator
     {
-        $names = [];
-        for ($page = 0; $page < self::MAX_PAGES; $page++) {
-            $answer = $this->client->get('/api/users', ['offset' => $page * self::PAGE_SIZE, 'limit' => self::PAGE_SIZE, 'sort' => 'username']);
-            $users = Raw::objectsOf($answer['users'] ?? null);
-            foreach ($users as $user) {
-                $names[Raw::string($user, 'username')] = true;
-
-                yield $user;
-            }
-            if (count($users) < self::PAGE_SIZE || count($names) >= Raw::int($answer, 'total', PHP_INT_MAX)) {
-                return;
-            }
-        }
-
-        throw new UnsupportedOperationException(sprintf('The Marzban panel lists more than %d users; its clients are read one by one.', self::MAX_PAGES * self::PAGE_SIZE));
+        return UserPages::each('Marzban', self::PAGE_SIZE, self::MAX_PAGES, fn(int $offset, int $size): array => $this->client->get('/api/users', ['offset' => $offset, 'limit' => $size, 'sort' => 'username']));
     }
 
     /**
@@ -511,7 +462,7 @@ final class MarzbanProvider implements ProviderInterface
      */
     private function subscriptionPath(): ?string
     {
-        $user = Raw::objectsOf($this->client->get('/api/users', ['offset' => 0, 'limit' => 1])['users'] ?? null)[0] ?? [];
+        $user = PanelHttp::rows($this->client->get('/api/users', ['offset' => 0, 'limit' => 1]), 'users')[0] ?? [];
         $name = Raw::string($user, 'username');
 
         return SubscriptionPath::find(Raw::string($user, 'subscription_url'), fn(string $path, string $token): bool => $this->owner($path, $token) === $name);
@@ -531,97 +482,51 @@ final class MarzbanProvider implements ProviderInterface
      */
     private static function credentialsOf(array $user): array
     {
-        $credentials = [];
-        foreach (Raw::nullableArray($user, 'proxies') ?? [] as $settings) {
-            foreach (is_array($settings) ? $settings : [] as $key => $value) {
-                if (is_string($value) && in_array($key, self::CREDENTIALS, true)) {
-                    $credentials[] = $value;
-                }
-            }
-        }
-
-        return $credentials;
+        return MarzbanFamily::credentials(Raw::nullableArray($user, 'proxies'), self::CREDENTIALS);
     }
 
     /**
-     * The term of a client, as Marzban words it: on hold with its duration, or active with a deadline — `expire: 0`
-     * says "none" (null would mean "leave it"). One kept switched off is `disabled` with its term all the same: a term
-     * still waiting keeps its duration, which setClientEnabled() puts back on hold.
+     * The user `$name`, read by its username.
      *
-     * @return array<string, int|string>
+     * @return array<string, mixed>
+     * @throws NotFoundException when the panel has none
+     * @throws ProviderException
      */
-    private static function term(Expiry $expiry, bool $enabled = true): array
+    private function user(string $name): array
     {
-        $pending = $expiry->pendingSeconds();
-
-        return [
-            'status' => match (true) {
-                !$enabled => 'disabled',
-                $pending !== null => 'on_hold',
-                default => 'active',
-            },
-            'expire' => $expiry->deadline()?->getTimestamp() ?? 0,
-        ] + ($pending !== null ? ['on_hold_expire_duration' => $pending] : []);
+        return MarzbanFamily::held($this->client->get(self::path($name)), $name, MarzbanClient::HINT_NOT_API);
     }
 
     /**
-     * The comment (which carries the Telegram id) as the user's note, cut to what Marzban keeps — its users have no
-     * Telegram field; nothing to say leaves the panel's note alone.
+     * The user `$name` a write answered with; an answer without it is a failure after the write.
      *
-     * @return array{note?: string}
+     * @param array<string, mixed> $answer
+     * @return array<string, mixed>
+     * @throws UnexpectedResponseException
      */
-    private static function note(ClientSpec $spec): array
+    private static function written(array $answer, string $name): array
     {
-        $note = $spec->comment ?? ($spec->telegramId !== null ? (string) $spec->telegramId : null);
-
-        return $note !== null ? ['note' => mb_substr($note, 0, self::NOTE_MAX)] : [];
+        return MarzbanFamily::written($answer, $name, MarzbanClient::HINT_NOT_API);
     }
 
     /**
-     * A user as the contract's client. Marzban counts one total, reported as download (the shop adds the two).
+     * A user as the contract's client.
      *
      * @param array<string, mixed> $user
      */
     private function clientOf(array $user, ?bool $online): ClientInfo
     {
-        $pending = self::waitingTerm($user);
-        $deadline = self::deadline($user);
-
-        return new ClientInfo(
-            name: Raw::string($user, 'username'),
-            enabled: Raw::string($user, 'status') !== 'disabled',
-            downloadBytes: Raw::int($user, 'used_traffic'),
-            totalBytes: Raw::int($user, 'data_limit'),
-            expiry: match (true) {
-                $pending !== null => Expiry::afterFirstUse($pending),
-                $deadline !== null => Expiry::at($deadline),
-                default => Expiry::never(),
-            },
-            subscriptionUrl: $this->connection->subscriptionLink(Raw::string($user, 'subscription_url')),
-            online: $online,
-            lastOnlineAt: Raw::moment($user['online_at'] ?? null),
-        );
+        return MarzbanFamily::client($this->connection, $user, self::deadline($user), $online);
     }
 
     /**
-     * The term still waiting for the user's first connection, in seconds: on hold, or switched off before its clock
-     * started (switched on, it goes back on hold); null otherwise.
-     *
-     * Marzban's API cannot clear a duration (its validator reads 0 as "no change"); only the panel's own start of a term
-     * does (crud.start_user_expire), so one may stay on a user whose term was replaced. On an active, limited or expired
-     * user, or beside a deadline, it is never a term. On a switched-off one without a deadline it is read as waiting, as
-     * the panel reads it: the panel cannot tell it from a leftover — not by `online_at` either, since a term starts only
-     * at traffic since the user's last edit (review_users), and a user that connected before is put back on hold when an
-     * ended service is renewed.
+     * The term still waiting for the user's first connection, in seconds; null for none.
      *
      * @param array<string, mixed> $user
      */
     private static function waitingTerm(array $user): ?int
     {
-        $seconds = Raw::int($user, 'on_hold_expire_duration');
-        $waits = $seconds > 0 && self::deadline($user) === null && in_array(Raw::string($user, 'status'), ['on_hold', 'disabled'], true);
-
-        return $waits ? $seconds : null;
+        return MarzbanFamily::waitingTerm($user, self::deadline($user));
     }
 
     /**
@@ -632,5 +537,10 @@ final class MarzbanProvider implements ProviderInterface
     private static function deadline(array $user): ?\DateTimeImmutable
     {
         return Raw::seconds(Raw::int($user, 'expire'));
+    }
+
+    private static function path(string $name): string
+    {
+        return self::USER . rawurlencode($name);
     }
 }

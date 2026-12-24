@@ -62,7 +62,7 @@ final class MiniAppConnectionScreen extends MiniAppCard
         return [
             FieldDef::toggle('enabled', 'مینی‌اپ روشن باشد', 'خاموش که باشد، آدرس مینی‌اپ چیزی نشان نمی‌دهد و ربات دکمه‌ای برای آن ندارد.'),
             FieldDef::toggle('menu_button', 'دکمه منوی ربات', 'دکمه کنار جای نوشتن پیام در ربات، تا وقتی مینی‌اپ روشن است آن را باز می‌کند؛ خاموش باشد، همان دکمه همیشگی تلگرام می‌ماند.'),
-            FieldDef::text('menu_button_text', 'متن دکمه منو', 'خالی بماند، متن پیش‌فرض نوشته می‌شود.')->nullable()->limits('حداکثر ۳۲ نویسه'),
+            FieldDef::text('menu_button_text', 'متن دکمه منو', 'خالی بماند، متن پیش‌فرض نوشته می‌شود.')->nullable()->limits('حداکثر ۳۲ کاراکتر'),
         ];
     }
 

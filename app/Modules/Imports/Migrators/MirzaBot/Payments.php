@@ -43,9 +43,6 @@ final class Payments
     /** The renewal cashback's keys, after the catalogue: everyone's, then each agent level's. */
     private const RENEWAL = 'renewal';
 
-    /** The agent levels a renewal cashback may be set for (`chashbackextend_agent`), as People names their groups. */
-    private const LEVELS = ['n', 'n2'];
-
     /** The kinds of order a cashback on a payment comes for: what the bot sold, every one paid directly. */
     private const PAID = [OrderType::Purchase, OrderType::Renewal, OrderType::ExtraTraffic, OrderType::ExtraTime];
 
@@ -67,7 +64,6 @@ final class Payments
     private const FIELDS = [
         'api_key' => 'کلید API',
         'ipn_secret' => "کلید \u{2068}IPN\u{2069}",
-        'usd_rate' => 'نرخ هر دلار',
         'webhook_secret' => 'کلید امضای وب‌هوک',
     ];
 
@@ -77,13 +73,18 @@ final class Payments
     private const CANNOT = 'درگاه %s؛ %s';
     private const AUTO_APPROVE = 'تایید خودکار رسیدهای کارت به کارت بعد از %s؛ اینجا خاموش می‌آید';
     private const HELP_MEDIA = 'راهنمای عکس یا ویدیوی کارت به کارت';
-    private const HELP_LONG = 'راهنمای کارت به کارت بلندتر از ۱۰۰۰ نویسه';
+    private const HELP_LONG = 'راهنمای کارت به کارت بلندتر از ۱۰۰۰ کاراکتر';
     private const DAILY_LIMIT = 'سقف روزانه پرداخت‌های آبان گیت وی';
     private const TOP_UPS = 'کش‌بک شارژ کیف پول (کش‌بک اینجا فقط برای خرید، تمدید و حجم و زمان اضافه است)';
     private const TARGETED = 'کش‌بک‌هایی که فقط برای اولین پرداخت یا مشتری‌های تازه بود';
     private const RENEWAL_ALL = 'کش‌بک تمدید مشتری‌های عادی (اینجا به نماینده‌هایی که کش‌بک کمتری داشتند هم می‌رسید)';
-    private const SOME_CARDS = 'منع مشتری‌ها از بعضی کارت‌ها (اینجا هر کارت برای همه است)';
+    private const SOME_CARDS = 'منع مشتری‌ها از بعضی کارت‌ها (اینجا کارت را فقط به گروه‌های مشتری می‌شود محدود کرد)';
     private const NO_AMOUNT = 'حد مبلغ پرداخت با %s، که در ربات قبلی هیچ مبلغی را نمی‌پذیرفت';
+    private const UNREADABLE = '%s %s، که عدد درستی در ربات قبلی نداشت؛ خودتان در «روش‌های پرداخت» بگذاریدش';
+    private const UNREADABLE_CASHBACK = 'درصد کش‌بک %s، که عدد درستی در ربات قبلی نداشت؛ خودتان در «کش‌بک» برایش قانون بسازید';
+    private const LEAST = 'حداقل مبلغ پرداخت با';
+    private const MOST = 'حداکثر مبلغ پرداخت با';
+    private const FEE = 'کارمزد';
 
     // Warnings.
     private const BLOCKS = '%s مشتری در ربات قبلی کارت به کارت را نمی‌دیدند؛ با «روش‌های پرداخت» و «کارت‌های بانکی» در «لیست سیاه» روش کارت به کارت می‌آیند، وگرنه هر کارت روشن به آن‌ها هم نشان داده می‌شود.';
@@ -136,10 +137,10 @@ final class Payments
 
         return new self($staged, $config, [
             new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', null, ['key' => ['apinowpayment']]),
-            new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['marchent_tronseller']], ['ipn_secret', 'usd_rate'], 'nowpayment', 'cashbacknowpayment'),
+            new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['marchent_tronseller']], ['ipn_secret'], 'nowpayment', 'cashbacknowpayment'),
             new Gateway('iranpay2', "\u{2068}CubePay\u{2069}", 'statustarnado', 'onternado', CubePayGateway::key(), ['token' => ['apiternado']], [], 'iranpay2', 'chashbackiranpay2', static fn(): array|string => $staged->count('config') === 0
                 ? "تا نسخه \u{2068}0.9.3\u{2069} جای این درگاه مال \u{2068}Tronado\u{2069} هم بود و از این داده‌ها معلوم نیست کلیدش مال \u{2068}CubePay\u{2069} باشد؛ اگر هست، خودتان در «روش‌های پرداخت» بسازیدش"
-                : ($config->is(Config::PAY, 'feestatusternado', 'onfeeternado') ? self::fee($config->get(Config::PAY, 'feeternado')) : [])),
+                : [], fee: $config->is(Config::PAY, 'feestatusternado', 'onfeeternado') ? 'feeternado' : null),
             new Gateway('iranpay4', 'آبان گیت وی', 'statusiranpay4', 'oniranpay4', AbanGateway::key(), ['api_key' => ['apiiranpay4']], [], 'iranpay4', 'chashbackiranpay4', static fn(): array|string => self::aban($config->get(Config::PAY, 'endpointiranpay4')) ?? [], ['dailylimitiranpay4' => self::DAILY_LIMIT]),
             new Gateway('aqayepardakht', 'آقای پرداخت', 'statusaqayepardakht', 'onaqayepardakht', AqayePardakhtGateway::key(), ['pin' => ['merchant_id_aqayepardakht']], [], 'aqayepardakht', 'chashbackaqaypardokht'),
             new Gateway('zarinpal', 'زرین‌پال', 'zarinpalstatus', 'onzarinpal', ZarinpalGateway::key(), ['merchant_id' => ['merchant_zarinpal']], [], 'zarinpal', 'chashbackzarinpal'),
@@ -162,8 +163,8 @@ final class Payments
 
         return new self($staged, $config, [
             new Gateway('plisio', "\u{2068}Plisio\u{2069}", 'nowpaymentstatus', 'onnowpayment', null, ['key' => ['api_plisio', 'apinowpayment']]),
-            new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['api_nowpayment', 'marchent_tronseller'], 'ipn_secret' => ['nowpayment_ipn_secret']], ['ipn_secret', 'usd_rate'], 'nowpayment', 'cashbacknowpayment'),
-            new Gateway('cubepay', "\u{2068}CubePay\u{2069}", 'statuscubepay', 'oncubepay', CubePayGateway::key(), ['token' => ['apicubepay']], [], 'cubepay', 'chashbackcubepay', static fn(): array => self::fee($config->get(Config::PAY, 'feecubepay'))),
+            new Gateway('nowpayment', "\u{2068}NOWPayments\u{2069}", 'statusnowpayment', '1', NowPaymentsGateway::key(), ['api_key' => ['api_nowpayment', 'marchent_tronseller'], 'ipn_secret' => ['nowpayment_ipn_secret']], ['ipn_secret'], 'nowpayment', 'cashbacknowpayment'),
+            new Gateway('cubepay', "\u{2068}CubePay\u{2069}", 'statuscubepay', 'oncubepay', CubePayGateway::key(), ['token' => ['apicubepay']], [], 'cubepay', 'chashbackcubepay', fee: 'feecubepay'),
             new Gateway('abangateway', 'آبان گیت وی', 'statusabangateway', 'onabangateway', AbanGateway::key(), ['api_key' => ['apiabangateway']], [], 'abangateway', 'chashbackabangateway', static fn(): array|string => self::aban($config->get(Config::PAY, 'urlabangateway')) ?? []),
             new Gateway('atlaspay', 'اطلس‌پی', 'statusatlaspay', 'onatlaspay', AtlasPayGateway::key(), ['api_key' => ['apiatlaspay']], [], 'atlaspay', 'chashbackatlaspay'),
             new Gateway('rialit', 'ریالیت', 'statusrialit', 'onrialit', RialitGateway::key(), ['api_key' => ['apirialit']], [], 'rialit', 'chashbackrialit'),
@@ -274,7 +275,7 @@ final class Payments
         $direct = array_filter($read['cashback'], static fn(ImportedCashbackRule $rule): bool => $rule->methodKey !== null);
         $rialit = array_filter($read['methods'], static fn(ImportedPaymentMethod $method): bool => $method->driver === RialitGateway::key());
         // What the bot's card-to-card asked or did that the shop's does not, while it showed it at all.
-        $cards = $this->config->is(Config::PAY, 'Cartstatus', 'oncard');
+        $cards = $this->cardsOn();
         $firstPayment = $cards && isset($read['methods'][1]) && $this->firstPayment();
 
         return array_values(array_filter([
@@ -329,8 +330,8 @@ final class Payments
         $card = $this->card($left);
         if ($card !== null) {
             $methods[1] = $card;
-            if ($this->config->is(Config::PAY, 'Cartstatus', 'oncard')) {
-                $cashback[1] = $this->paidBack(self::CARD, 'chashbackcart', $topUps, $targeted);
+            if ($this->cardsOn()) {
+                $cashback[1] = $this->paidBack(self::CARD, self::CARD_NAME, 'chashbackcart', $topUps, $targeted, $left);
             }
         }
         foreach ($this->gateways as $index => $gateway) {
@@ -340,9 +341,9 @@ final class Payments
                 $left[] = new LeftBehind($judged, 1);
             } elseif ($judged !== null) {
                 $methods[$place] = $judged;
-                $cashback[$place] = $gateway->cashback === null ? null : $this->paidBack($gateway->slot, $gateway->cashback, $topUps, $targeted);
+                $cashback[$place] = $gateway->cashback === null ? null : $this->paidBack($gateway->slot, $gateway->name, $gateway->cashback, $topUps, $targeted, $left);
                 foreach ($gateway->unkept as $setting => $what) {
-                    if ($this->positive($this->config->get(Config::PAY, $setting)) !== null) {
+                    if (self::positive($this->config->get(Config::PAY, $setting)) !== null) {
                         $left[] = new LeftBehind($what, 1);
                     }
                 }
@@ -378,9 +379,9 @@ final class Payments
         $help = $this->config->get(Config::PAY, 'helpcart');
         $config = [];
         if ($help !== null && !in_array($help, self::NO_HELP, true)) {
-            $data = json_decode($help, true);
-            $text = is_array($data) && is_string($data['text'] ?? null) ? trim(html_entity_decode(strip_tags($data['text']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
-            if (!is_array($data) || ($data['type'] ?? null) !== 'text') {
+            $data = Cell::json($help);
+            $text = is_string($data['text'] ?? null) ? trim(html_entity_decode(strip_tags($data['text']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
+            if (($data['type'] ?? null) !== 'text') {
                 $left[] = new LeftBehind(self::HELP_MEDIA, 1);
             } elseif (mb_strlen($text) > self::HELP_MAX) {
                 $left[] = new LeftBehind(self::HELP_LONG, 1);
@@ -395,7 +396,8 @@ final class Payments
 
     /**
      * A gateway as it comes (its record), why it does not (in the owner's words), or null when the bot never had it:
-     * switched off, or without its key. Bounds it took no amount within stay behind (`$left`).
+     * switched off, or without its key. Bounds it took no amount within, and a bound or a fee that is no number, stay
+     * behind (`$left`).
      *
      * @param list<LeftBehind> $left
      */
@@ -426,6 +428,9 @@ final class Payments
         if (is_string($more)) {
             return sprintf(self::CANNOT, $gateway->name, $more);
         }
+        if ($gateway->fee !== null) {
+            $more += self::fee($this->figure($gateway->fee, self::FEE, $gateway->name, $left));
+        }
         [$min, $max] = $gateway->bounds === null ? [null, null] : $this->bounds($gateway->bounds, $gateway->name, $left);
 
         return new ImportedPaymentMethod($gateway->slot, $gateway->driver, $more + $values, $min, $max);
@@ -435,11 +440,17 @@ final class Payments
      * A way of paying's cashback (`$setting`, a percent): for what the bot paid it on — every payment by it; for Faoxima,
      * the kinds its scope names, and only one for everyone —, a top-up aside (`$topUps` counts those it took in); null
      * when there is none, or nothing of it the shop's rules can hold (`$targeted` counts one for a first purchase or for
-     * newcomers alone).
+     * newcomers alone). A percent that is no number is named under the method's `$name` (`$left`).
+     *
+     * @param list<LeftBehind> $left
      */
-    private function paidBack(string $methodKey, string $setting, int &$topUps, int &$targeted): ?ImportedCashbackRule
+    private function paidBack(string $methodKey, string $name, string $setting, int &$topUps, int &$targeted, array &$left): ?ImportedCashbackRule
     {
-        $percent = $this->positive($this->config->get(Config::PAY, $setting));
+        $value = $this->config->get(Config::PAY, $setting);
+        if (!Cell::readable($value)) {
+            $left[] = new LeftBehind(sprintf(self::UNREADABLE_CASHBACK, $name), 1);
+        }
+        $percent = self::positive($value);
         if ($percent === null) {
             return null;
         }
@@ -469,12 +480,15 @@ final class Payments
      */
     private function renewals(int $place, array &$left, int &$targeted): array
     {
-        $customers = $this->positive($this->config->get(Config::SHOP, 'chashbackextend'));
-        $agents = $this->config->json(Config::SHOP, 'chashbackextend_agent') ?? [];
-        $levels = [];
-        foreach (self::LEVELS as $level) {
-            $value = $agents[$level] ?? null;
-            $levels[$level] = $this->positive(is_scalar($value) ? (string) $value : null);
+        $everyones = $this->config->get(Config::SHOP, 'chashbackextend');
+        $customers = self::positive($everyones);
+        $agents = $this->config->json(Config::SHOP, 'chashbackextend_agent');
+        $kept = array_map(static fn(string $level): ?string => is_scalar($agents[$level] ?? null) ? (string) $agents[$level] : null, array_combine(Twins::TIERS, Twins::TIERS));
+        $levels = array_map(self::positive(...), $kept);
+        foreach (['تمدید مشتری‌ها' => [$everyones], 'تمدید نماینده‌ها' => array_values($kept)] as $whose => $values) {
+            if (!Cell::readable(...$values)) {
+                $left[] = new LeftBehind(sprintf(self::UNREADABLE_CASHBACK, $whose), 1);
+            }
         }
         if ($customers === null && array_filter($levels) === []) {
             return [];
@@ -494,7 +508,7 @@ final class Payments
         $renewal = [OrderType::Renewal->value];
         $rules = [];
         $forAll = $customers !== null;
-        foreach (self::LEVELS as $level) {
+        foreach (Twins::TIERS as $level) {
             if ($customers !== null && isset($present[People::GROUPS[$level]]) && bccomp($levels[$level] ?? '0', $customers, 6) < 0) {
                 $forAll = false;
             }
@@ -504,7 +518,7 @@ final class Payments
         } elseif ($customers !== null) {
             $left[] = new LeftBehind(self::RENEWAL_ALL, 1);
         }
-        foreach (self::LEVELS as $index => $level) {
+        foreach (Twins::TIERS as $index => $level) {
             $percent = $levels[$level];
             $group = People::GROUPS[$level];
             if ($percent !== null && isset($present[$group]) && !($forAll && bccomp($percent, (string) $customers, 6) <= 0)) {
@@ -534,7 +548,7 @@ final class Payments
     }
 
     /**
-     * The card rule of a customer's row: false a block, true an allow, null none (cardRule's reasons: rules()).
+     * The card rule of a customer's row, as rules() says: false a block, true an allow, null none.
      *
      * @param array<string, ?string> $row
      */
@@ -557,7 +571,13 @@ final class Payments
     /** Whether the cards were shown only to whom the bot let see them (`showcard` 0), its card method on: allows come. */
     private function allowing(): bool
     {
-        return $this->config->get(Config::SETTING, 'showcard') === '0' && $this->config->is(Config::PAY, 'Cartstatus', 'oncard');
+        return $this->config->get(Config::SETTING, 'showcard') === '0' && $this->cardsOn();
+    }
+
+    /** Whether the bot's card-to-card was switched on at all. */
+    private function cardsOn(): bool
+    {
+        return $this->config->is(Config::PAY, 'Cartstatus', 'oncard');
     }
 
     /** Whether the bot hid its card-to-card from a customer until their first paid payment (`checkpaycartfirst`). */
@@ -659,16 +679,16 @@ final class Payments
 
     /**
      * A way of paying's bounds (`minbalance…`, `maxbalance…`), as bound() takes each. Bounds the bot took no amount
-     * within — crossed, or one taking none — come as neither and stay behind (`$left`, under the method's `$name`): the
-     * method comes switched off all the same, for the owner to set them.
+     * within — crossed, or one taking none — come as neither and stay behind (`$left`, under the method's `$name`), as one
+     * that is no number does (figure()): the method comes switched off all the same, for the owner to set them.
      *
      * @param list<LeftBehind> $left
      * @return array{0: ?string, 1: ?string}
      */
     private function bounds(string $suffix, string $name, array &$left): array
     {
-        $min = self::bound($this->config->get(Config::PAY, 'minbalance' . $suffix), false);
-        $max = self::bound($this->config->get(Config::PAY, 'maxbalance' . $suffix), true);
+        $min = self::bound($this->figure('minbalance' . $suffix, self::LEAST, $name, $left), false);
+        $max = self::bound($this->figure('maxbalance' . $suffix, self::MOST, $name, $left), true);
         if ($min === false || $max === false || ($min !== null && $max !== null && Money::compare($min, $max) > 0)) {
             $left[] = new LeftBehind(sprintf(self::NO_AMOUNT, $name), 1);
 
@@ -679,6 +699,23 @@ final class Payments
     }
 
     /**
+     * A figure of a way of paying (`$setting`); null for none, or for what is no number, which stays behind (`$left`)
+     * under what it is (`$what`) and the method's name.
+     *
+     * @param list<LeftBehind> $left
+     */
+    private function figure(string $setting, string $what, string $name, array &$left): ?string
+    {
+        $value = $this->config->get(Config::PAY, $setting);
+        if (Cell::readable($value)) {
+            return $value;
+        }
+        $left[] = new LeftBehind(sprintf(self::UNREADABLE, $what, $name), 1);
+
+        return null;
+    }
+
+    /**
      * A bound in whole Toman, as the shop's form takes it — a fraction rounded inward (a minimum up, a maximum down),
      * which keeps every whole amount the bot took —; null for none (blank or no number, a minimum of 0 or below, a
      * maximum above Money::AMOUNT_MAX); false for one that took no amount at all (a maximum below 1, a minimum above
@@ -686,7 +723,7 @@ final class Payments
      */
     private static function bound(?string $value, bool $upper): string|false|null
     {
-        $number = Cell::number(str_replace('،', '', (string) $value));
+        $number = Cell::number($value);
         if ($number === null) {
             return null;
         }
@@ -707,9 +744,9 @@ final class Payments
      *
      * @return numeric-string|null
      */
-    private function positive(?string $value): ?string
+    private static function positive(?string $value): ?string
     {
-        $number = Cell::number(str_replace('،', '', (string) $value));
+        $number = Cell::number($value);
 
         return $number !== null && bccomp($number, '0', 6) > 0 ? $number : null;
     }
@@ -739,12 +776,12 @@ final class Payments
      */
     private static function fee(?string $value): array
     {
-        $fee = Cell::number(str_replace('،', '', (string) $value));
-        if ($fee === null || bccomp($fee, '0', 6) <= 0) {
+        $fee = self::positive($value);
+        if ($fee === null) {
             return [];
         }
 
-        return bccomp($fee, '100', 6) <= 0 ? ['fee_percent' => $fee] : ['fee_fixed' => (string) (int) round((float) $fee)];
+        return bccomp($fee, '100', 6) <= 0 ? ['fee_percent' => $fee] : ['fee_fixed' => Money::digits($fee)];
     }
 
     /** Why an AbanGateway the bot reached at `$endpoint` is not the one the shop knows; null when it is. */

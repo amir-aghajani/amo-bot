@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Providers\Drivers\Custom\Recipe;
 
+use App\Support\Text;
+
 /**
  * What a recipe check found wrong, each in the owner's words and naming where («درخواست ساخت کاربر › مسیر: …»), and the
  * readers the recipe's parts share: a value of the kind asked for, or a problem noted and null. A part read with problems
@@ -12,10 +14,16 @@ namespace App\Modules\Providers\Drivers\Custom\Recipe;
 final class Problems
 {
     /** The longest text a recipe keeps in one place: a template, a path, a word. */
-    public const TEXT_MAX = 2000;
+    private const TEXT_MAX = 2000;
 
     /** The longest dot path. */
-    public const PATH_MAX = 200;
+    private const PATH_MAX = 200;
+
+    /** The longest name of a row: a query parameter's, a header's, a form field's. */
+    private const NAME_MAX = 200;
+
+    /** The most values an answer's value is compared with. */
+    private const SCALARS_MOST = 20;
 
     /** @var list<string> */
     private array $found = [];
@@ -153,9 +161,28 @@ final class Problems
                 return $value;
             }
         }
-        $this->add($where, 'باید یکی از این‌ها باشد: ' . implode('، ', $allowed) . '.');
+        $this->add($where, 'باید یکی از این‌ها باشد: ' . implode('، ', array_map(self::latin(...), $allowed)) . '.');
 
         return null;
+    }
+
+    /**
+     * The JSON scalars a list holds: one at least, SCALARS_MOST at most; null (noted, `$asked` saying what to give) for
+     * anything else.
+     *
+     * @return list<mixed>|null
+     */
+    public function scalars(mixed $raw, string $where, string $asked): ?array
+    {
+        if (!is_array($raw) || !array_is_list($raw) || $raw === [] || count($raw) > self::SCALARS_MOST) {
+            $this->add($where, sprintf('%s، حداکثر %d تا.', $asked, self::SCALARS_MOST));
+
+            return null;
+        }
+        $before = count($this->found);
+        $scalars = array_map(fn(mixed $value): mixed => $this->scalar($value, $where), $raw);
+
+        return count($this->found) > $before ? null : $scalars;
     }
 
     /** A JSON scalar (a string, a number, true/false or null) — what an answer's value is compared with. */
@@ -176,7 +203,7 @@ final class Problems
     }
 
     /**
-     * Rows of [name, template]: at most `$most`, each name a line within `$nameMax` (and of `$namePattern` when given).
+     * Rows of [name, template]: at most `$most`, each name a line within NAME_MAX (and of `$namePattern` when given).
      *
      * @return list<array{string, string}>
      */
@@ -203,7 +230,7 @@ final class Problems
 
                 continue;
             }
-            $name = $this->text($row[0], "{$at}، نام", max: 200);
+            $name = $this->text($row[0], "{$at}، نام", max: self::NAME_MAX);
             $value = $this->text($row[1], "{$at}، مقدار", required: false);
             if ($name !== null && $namePattern !== null && preg_match($namePattern, $name) !== 1) {
                 $this->add("{$at}، نام", $nameRefusal);
@@ -221,6 +248,6 @@ final class Problems
     /** Latin text set apart in a right-to-left line (Unicode isolates), so «/api» never reads «api/». */
     public static function latin(string $text): string
     {
-        return "\u{2068}" . mb_substr($text, 0, 100) . "\u{2069}";
+        return Text::isolated(mb_substr($text, 0, 100));
     }
 }

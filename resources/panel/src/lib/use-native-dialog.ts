@@ -1,16 +1,24 @@
 import { useEffect, useRef, type DialogHTMLAttributes, type RefObject } from 'react'
-import { PHONE } from '@/lib/use-media-query'
+import { bringsKeyboard, firstField } from '@/lib/focus'
 
-/** The fields a dialog's initial focus may go to: ones the keyboard reaches (not a hidden input behind a custom control). */
-const FIELDS = ['input:not([type="hidden"]):not([readonly])', 'textarea:not([readonly])', 'select', 'button[role="combobox"]'].map((field) => `${field}:not(:disabled):not([tabindex="-1"])`).join(', ')
+/** The dialogs open now, and the page's own scrolling, put back once the last of them closes — in whatever order they do. */
+let locks = 0
+let unlocked = { overflow: '', gutter: '' }
 
-/** The inputs that take no typing: focused, they bring up no keyboard. */
-const UNTYPED = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'])
-
-/** Whether the focus on `element` brings up a phone's keyboard: a field typed into. */
-function typedInto(element: HTMLElement): boolean {
-  if (element instanceof HTMLTextAreaElement || element.isContentEditable) return true
-  return element instanceof HTMLInputElement && !UNTYPED.has(element.type)
+/** Stop the page behind a dialog from scrolling; returns what lets it go. */
+function lockScroll(): () => void {
+  const root = document.documentElement
+  if (locks++ === 0) {
+    unlocked = { overflow: root.style.overflow, gutter: root.style.scrollbarGutter }
+    // The page's scrollbar keeps its room while it is gone, so nothing behind the dialog moves sideways.
+    if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable'
+    root.style.overflow = 'hidden'
+  }
+  return () => {
+    if (--locks > 0) return
+    root.style.overflow = unlocked.overflow
+    root.style.scrollbarGutter = unlocked.gutter
+  }
 }
 
 interface NativeDialogOptions {
@@ -45,8 +53,8 @@ export function useNativeDialog(
     if (open && !dialog.open) {
       opener.current = openerOf(document.activeElement)
       dialog.showModal()
-      const first = dialog.querySelector<HTMLElement>('[data-autofocus]') ?? [...dialog.querySelectorAll<HTMLElement>(FIELDS)].find((field) => field.closest('[hidden]') === null)
-      const keyboard = first !== undefined && !typing && typedInto(first) && window.matchMedia(PHONE).matches
+      const first = dialog.querySelector<HTMLElement>('[data-autofocus]') ?? firstField(dialog)
+      const keyboard = first !== undefined && !typing && bringsKeyboard(first)
       ;(keyboard ? dialog : first)?.focus()
     } else if (!open && dialog.open) {
       dialog.close()
@@ -60,18 +68,7 @@ export function useNativeDialog(
     }
   }, [ref, open, typing])
 
-  useEffect(() => {
-    if (!open) return
-    const root = document.documentElement
-    const previous = { overflow: root.style.overflow, gutter: root.style.scrollbarGutter }
-    // The page's scrollbar keeps its room while it is gone, so nothing behind the dialog moves sideways.
-    if (window.innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable'
-    root.style.overflow = 'hidden'
-    return () => {
-      root.style.overflow = previous.overflow
-      root.style.scrollbarGutter = previous.gutter
-    }
-  }, [open])
+  useEffect(() => (open ? lockScroll() : undefined), [open])
 
   return {
     onCancel: (event) => {

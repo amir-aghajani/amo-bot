@@ -84,10 +84,10 @@ final class BluepalPaymentsTest extends HttpTestCase
 
         self::assertSame(CheckoutOutcome::Link, $result->outcome);
         $track = $this->bluepal->onlyPayment();
-        self::assertMatchesRegularExpression('/^TRK-\d{10}$/', $track);
+        self::assertMatchesRegularExpression('/^TRK-\d{10}\z/', $track);
         self::assertSame("https://bluepal.ir/pay/{$track}", $result->payLink()->url, 'Bluepal\'s own page');
         self::assertSame(['50000.00', null], [$result->payLink()->amount, $result->payLink()->fee]);
-        self::assertEqualsWithDelta(time() + BluepalGateway::PAGE_MINUTES * 60, $result->payLink()->expiresAt?->getTimestamp(), 5);
+        self::assertSame(now()->addMinutes(BluepalGateway::PAGE_MINUTES)->getTimestamp(), $result->payLink()->expiresAt?->getTimestamp());
 
         $payment = $result->payment()->refresh();
         self::assertSame([
@@ -190,7 +190,7 @@ final class BluepalPaymentsTest extends HttpTestCase
         $this->bluepal->loose = true;
         $payment = $this->topUp('40000')->payment()->refresh();
         $track = $this->bluepal->onlyPayment();
-        self::assertMatchesRegularExpression('/^\d{10}$/', $track);
+        self::assertMatchesRegularExpression('/^\d{10}\z/', $track);
         self::assertSame([$track, $track], [$payment->reference, $payment->invoice['track_id']]);
 
         self::assertSame(OnlineState::Waiting, $this->service(OnlinePayments::class)->check($payment), '"202" is 202');

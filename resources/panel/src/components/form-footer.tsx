@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { CircleAlert, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, CircleAlert, RefreshCw, Undo2, type LucideIcon } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { ErrorState } from '@/components/error-state'
 import { useHoldOpen } from '@/components/modal'
 import { Button } from '@/components/ui/button'
 import { CardFooter } from '@/components/ui/card'
+import { unanswered } from '@/lib/api'
+import { KEYED_NO_ANSWER } from '@/lib/failure'
+import { useFocusReturn } from '@/lib/focus'
 import { formatNumber } from '@/lib/format'
+import type { Theirs } from '@/lib/use-opened-settings'
 import { useConfirmDiscard, useUnsavedGuard } from '@/lib/use-unsaved-guard'
 import { cn } from '@/lib/utils'
 
@@ -19,26 +23,78 @@ import { cn } from '@/lib/utils'
 export function FormError({ message, failure }: { message: string | null | undefined; failure?: unknown }) {
   if (!message) return null
 
-  return <ErrorState variant="inline" error={failure ?? undefined} description={message} />
+  return <ErrorState variant="inline" error={failure} description={message} />
+}
+
+interface ChangedElsewhereProps {
+  shown: boolean
+  /** Put the draft aside for the new copy. */
+  onTake: () => void
+  /** The form can show the new copy without dropping the draft (useOpenedSettings), and save over it from here. */
+  settings?: { theirs: Theirs; onSaveOver: () => void; busy: boolean }
 }
 
 /**
  * A card edited in place whose server copy changed under its unsaved draft (useForm's `elsewhere`: another tab saved
  * it, a live refresh): the draft stays, as typed — saved, it takes the new copy's place —, and its button shows the new
- * copy instead, putting the draft aside (`onTake`, the form's revert).
+ * copy instead, putting the draft aside (`onTake`, the form's revert). A settings form (`settings`, useOpenedSettings)
+ * first lets the two be compared in its own fields, then one be kept: theirs, or the draft saved over them. Its buttons
+ * are held while a save runs, and once it goes the focus on them returns to the form (useFocusReturn).
  */
-export function ChangedElsewhere({ shown, onTake }: { shown: boolean; onTake: () => void }) {
+export function ChangedElsewhere({ shown, onTake, settings }: ChangedElsewhereProps) {
+  const back = useFocusReturn()
   if (!shown) return null
 
   return (
-    <Callout tone="info" icon={RefreshCw} role="status">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <span className="min-w-0">این بخش جای دیگری هم ذخیره شد. تغییرهای شما سر جایش مانده و با ذخیره جای آن را می‌گیرد؛ یا نسخه تازه را ببینید و تغییرها را کنار بگذارید.</span>
-        <Button variant="secondary" size="sm" onClick={onTake}>
-          دیدن نسخه تازه
-        </Button>
-      </div>
+    <Callout ref={back} tone="info" icon={RefreshCw} role="status">
+      {settings ? (
+        <div className="grid gap-2">
+          <span>
+            {`${settings.theirs.count > 1 ? `${formatNumber(settings.theirs.count)} مورد` : 'یک مورد'} از این تنظیمات جای دیگری عوض شد؛ مقدار تازه را با مقدار خودتان مقایسه کنید و یکی را نگه دارید.`}
+            {settings.theirs.shown && <span className="block font-medium">الان مقدار تازه را می‌بینید؛ آنچه خودتان نوشته‌اید سر جایش است.</span>}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" icon={ArrowLeftRight} onClick={settings.theirs.toggle} aria-disabled={settings.busy}>
+              {settings.theirs.shown ? 'دیدن مقدار خودم' : 'دیدن مقدار تازه'}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={onTake} aria-disabled={settings.busy}>
+              نگه داشتن مقدار تازه
+            </Button>
+            <Button variant="secondary" size="sm" onClick={settings.onSaveOver} aria-disabled={settings.busy}>
+              ذخیره مقدار خودم
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <span className="min-w-0">این بخش جای دیگری هم ذخیره شد. تغییرهای شما از بین نرفته‌اند: اگر ذخیره کنید، جای آن را می‌گیرند؛ اگر نسخه تازه را ببینید، کنار گذاشته می‌شوند.</span>
+          <Button variant="secondary" size="sm" onClick={onTake}>
+            دیدن نسخه تازه
+          </Button>
+        </div>
+      )}
     </Callout>
+  )
+}
+
+interface SettingsFieldsProps {
+  /** The settings form's (useOpenedSettings). */
+  form: { theirs?: Theirs | null; revert: () => void; busy: boolean }
+  onSaveOver: () => void
+  children: ReactNode
+}
+
+/** A settings form's fields under what someone else changed meanwhile, if anything; locked while they show that person's values. */
+export function SettingsFields({ form, onSaveOver, children }: SettingsFieldsProps) {
+  const { theirs, revert, busy } = form
+
+  return (
+    <>
+      {theirs && <ChangedElsewhere shown onTake={revert} settings={{ theirs, onSaveOver, busy }} />}
+      <fieldset disabled={theirs?.shown} className="contents">
+        {children}
+      </fieldset>
+    </>
   )
 }
 
@@ -67,8 +123,8 @@ function foldsOver(field: HTMLElement): HTMLElement[] | null {
   return folds
 }
 
-/** Focus the field once its folds have opened; returns what stops the wait. */
-function focusOnceShown(field: HTMLElement, folds: HTMLElement[]): () => void {
+/** Focus the field once what hides it (its folds, a tab's panel) has opened; returns what stops the wait. */
+export function focusOnceShown(field: HTMLElement, folds: HTMLElement[]): () => void {
   const shown = () => folds.every((fold) => !fold.hasAttribute('hidden'))
   if (shown()) {
     field.focus()
@@ -144,8 +200,12 @@ const CreatingContext = createContext(false)
 export const Creating = CreatingContext.Provider
 
 interface FormActionsProps {
-  /** The form's failure (FormError), shown above the row. */
+  /** The form's failure in words (FormError), shown above the row. */
   error?: string | null
+  /** What it came from (useForm's `failure`): a 429's wait counts down under the words. */
+  failure?: unknown
+  /** What it sends goes under a request key (useRequestKey): with no answer, it says that sending it again here is safe, and starting over is not. */
+  keyed?: boolean
   /** Close the dialog without saving; absent for a form that is a card on a page. */
   onCancel?: () => void
   submitLabel: string
@@ -173,7 +233,7 @@ interface FormActionsProps {
  * dialog's ✕) asks first; while the submit runs, the dialog waits for it. On a phone its buttons are a finger's 44px,
  * and in a dialog's sheet the row sticks to the sheet's foot, so the submit of a long form stays in reach.
  */
-export function FormActions({ error, onCancel, submitLabel, busy = false, disabled = false, held = false, icon, start, dirty = false, onRevert }: FormActionsProps) {
+export function FormActions({ error, failure, keyed = false, onCancel, submitLabel, busy = false, disabled = false, held = false, icon, start, dirty = false, onRevert }: FormActionsProps) {
   useUnsavedGuard(dirty && !busy)
   useHoldOpen(busy)
   const confirmDiscard = useConfirmDiscard()
@@ -182,7 +242,7 @@ export function FormActions({ error, onCancel, submitLabel, busy = false, disabl
 
   return (
     <>
-      <FormError message={error} />
+      <FormError message={keyed && unanswered(failure) ? KEYED_NO_ANSWER : error} failure={failure} />
       <div ref={anchor} className={cn('flex flex-wrap items-center gap-2 pt-2', SHEET_FOOT)}>
         {start}
         {/* Wraps on a phone: revert, cancel and submit side by side are wider than a phone-wide dialog. */}

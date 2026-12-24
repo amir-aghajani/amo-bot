@@ -7,7 +7,9 @@ namespace Tests\Feature;
 use App\Core\Config\ConfigFile;
 use App\Core\Database\DatabaseManager;
 use App\Core\Database\Drivers\ProbeFailedException;
+use App\Core\Database\Schema;
 use App\Core\Installation;
+use App\Core\Scheduling\Budget;
 use App\Modules\Auth\Services\AdminAccount;
 use App\Modules\Installer\Controllers\InstallerController;
 use App\Modules\Installer\Middleware\InstallKeyMiddleware;
@@ -16,9 +18,13 @@ use App\Modules\Installer\Services\InstallKey;
 use App\Modules\Telegram\Api\BotToken;
 use App\Support\Password;
 use App\Support\Requirements;
+use Illuminate\Database\Schema\Blueprint;
+use Monolog\Level;
+use Monolog\LogRecord;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\ProbedDriver;
 use Tests\HttpTestCase;
+use Tests\Support\OlderDatabase;
 
 /**
  * The web installer over /api/install, on a fresh shop of the run's own — no config.php, no login, no lock —, opened with the
@@ -28,6 +34,8 @@ use Tests\HttpTestCase;
  */
 final class InstallerApiTest extends HttpTestCase
 {
+    use OlderDatabase;
+
     private const TOKEN = '123456789:AAF' . 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
 
     private ProbedDriver $mysql;
@@ -49,7 +57,7 @@ final class InstallerApiTest extends HttpTestCase
         self::assertSame(403, $locked->getStatusCode());
         self::assertSame([InstallKeyMiddleware::MISSING], $this->decode($locked)['errors']['key']);
         $key = (string) file_get_contents((string) $this->app()->container()->get('install.key'));
-        self::assertMatchesRegularExpression('/^[2-9A-Z]{4}(-[2-9A-Z]{4}){3}\n$/', $key, 'made by the first request, for the owner to read off the host');
+        self::assertMatchesRegularExpression('/^[2-9A-Z]{4}(-[2-9A-Z]{4}){3}\n\z/', $key, 'made by the first request, for the owner to read off the host');
 
         $wrong = $this->send('GET', '/api/install', null, [InstallKey::HEADER => 'AAAA-BBBB-CCCC-DDDD']);
         self::assertSame([InstallKeyMiddleware::WRONG], $this->decode($wrong)['errors']['key']);
@@ -77,7 +85,7 @@ final class InstallerApiTest extends HttpTestCase
         self::assertSame(array_column($this->service(Requirements::class)->check(), null, 'name'), array_column($status['requirements'], null, 'name'), "the host's requirements, each named and worded");
         self::assertSame(['mysql'], array_column($status['database']['drivers'], 'key'), 'the installable drivers');
         self::assertSame(
-            ['driver' => 'mysql', 'values' => ['host' => 'localhost', 'port' => 3306, 'database' => 'amobot', 'username' => 'root', 'password' => ['set' => false, 'hint' => ''], 'socket' => '', 'prefix' => ''], 'connected' => false, 'tables' => false, 'error' => null],
+            ['driver' => 'mysql', 'values' => ['host' => 'localhost', 'port' => 3306, 'database' => 'amobot', 'username' => 'root', 'password' => ['set' => false, 'hint' => ''], 'socket' => '', 'prefix' => ''], 'connected' => false, 'tables' => false, 'older' => null, 'error' => null],
             array_diff_key($status['database'], ['drivers' => true]),
             'the fields\' defaults, nothing tried before the database step',
         );
@@ -89,6 +97,10 @@ final class InstallerApiTest extends HttpTestCase
     public function testTheStatusSaysWhyTheDatabaseTheFileNamesDoesNotAnswer(): void
     {
         $this->configFile(['DB_CONNECTION' => 'mysql', 'DB_HOST' => 'db.internal']);
+        $database = $this->decode($this->install('GET', '/api/install'))['database'];
+        self::assertSame([false, null, []], [$database['connected'], $database['error'], $this->mysql->probed], 'a server but no database: the step is to do, and what the form suggests («amobot») is not tried');
+
+        $this->configFile(['DB_CONNECTION' => 'mysql', 'DB_HOST' => 'db.internal', 'DB_DATABASE' => 'shop_db']);
         $this->mysql->answers[] = new ProbeFailedException('سرور دیتابیس جواب نداد.');
 
         $database = $this->decode($this->install('GET', '/api/install'))['database'];
@@ -121,6 +133,23 @@ final class InstallerApiTest extends HttpTestCase
         self::assertSame(422, $refused->getStatusCode());
         self::assertStringContainsString('already an index named ' . self::TABLE_PREFIX . 'sequences', $this->decode($refused)['errors']['tables'][0], "the database's words: what the owner fixes it by");
         self::assertTrue($logs->hasErrorThatContains('The tables could not be made'));
+    }
+
+    public function testAnEmptyDatabaseGetsItsTablesAndRowsAndNothingIsLogged(): void
+    {
+        $this->install('POST', '/api/install/database', $this->database());
+        $schema = $this->service(Schema::class);
+        foreach (array_reverse($schema->tables()) as $table) {
+            $this->db()->getSchemaBuilder()->drop($table);
+        }
+        self::assertSame($schema->tables(), $schema->missing());
+        $logs = $this->logs();
+
+        self::assertSame(200, $this->install('POST', '/api/install/tables')->getStatusCode());
+
+        self::assertSame([], $schema->missing());
+        self::assertSame([1, 2], [$this->db()->table('bots')->count(), $this->db()->table('payment_methods')->count()], 'the rows a new shop starts with');
+        self::assertSame([], array_column(array_filter($logs->getRecords(), static fn(LogRecord $record): bool => $record->level->value >= Level::Warning->value), 'message'), "a new shop's log begins with no warning");
     }
 
     public function testAConfigFileTheServerMayNotWriteIsSaid(): void
@@ -247,6 +276,93 @@ final class InstallerApiTest extends HttpTestCase
         self::assertTrue($this->decode($this->get('/api/app'))['installed']);
     }
 
+    /**
+     * storage/ lost, or not copied to a new host, and the database a shop's of an older version: no fresh installation. No
+     * table is made of what its upgrades make, the installer says which version it found, and the lock says it too — so the
+     * shop is held until its owner runs them.
+     */
+    public function testADatabaseThatIsAnOlderShopIsRecordedAtItsOwnVersion(): void
+    {
+        $this->playDatabaseOf('0.12.1');
+        $this->install('POST', '/api/install/database', $this->database());
+
+        $database = $this->decode($this->install('POST', '/api/install/tables'))['database'];
+        self::assertSame([true, '0.12.1'], [$database['tables'], $database['older']]);
+        self::assertFalse($this->db()->getSchemaBuilder()->hasTable('kept_gifts'), 'its upgrade makes it');
+
+        $this->install('POST', '/api/install/admin', ['username' => 'boss', 'password' => 'long-enough', 'password_confirmation' => 'long-enough']);
+        self::assertSame(['installed' => true], $this->decode($this->install('POST', '/api/install/finish')));
+
+        self::assertSame('0.12.1', $this->service(Installation::class)->version());
+        self::assertTrue($this->decode($this->get('/api/app'))['updating'], 'the panel opens on the update screen');
+        self::assertSame(503, $this->get('/health')->getStatusCode());
+    }
+
+    /** An installation cut short among its tables is still a fresh one: the rest of them are made. */
+    public function testTablesLeftByAnInstallationCutShortAreMade(): void
+    {
+        $this->install('POST', '/api/install/database', $this->database());
+        $schema = $this->service(Schema::class);
+        foreach (array_reverse(array_slice($schema->tables(), 40)) as $table) {
+            $this->db()->getSchemaBuilder()->drop($table);
+        }
+
+        $database = $this->decode($this->install('POST', '/api/install/tables'))['database'];
+
+        self::assertSame([true, null, []], [$database['tables'], $database['older'], $schema->missing()]);
+    }
+
+    /**
+     * An installation cut short inside a table — MySQL is sent it first and its keys after — is not taken for done: the
+     * table is finished, the wallet's request key (which keeps one request from being booked twice) with it, and the rest made.
+     */
+    public function testATableAnInstallationWasCutShortInIsFinished(): void
+    {
+        $this->install('POST', '/api/install/database', $this->database());
+        $schema = $this->service(Schema::class);
+        $builder = $this->db()->getSchemaBuilder();
+        foreach (array_reverse(array_slice($schema->tables(), (int) array_search('wallet_transactions', $schema->tables(), true) + 1)) as $table) {
+            $builder->drop($table);
+        }
+        $builder->table('wallet_transactions', static fn(Blueprint $table) => $table->dropUnique(['user_id', 'request_key']));
+        self::assertFalse($builder->hasIndex('wallet_transactions', ['user_id', 'request_key'], 'unique'));
+
+        self::assertTrue($this->decode($this->install('POST', '/api/install/tables'))['database']['tables']);
+
+        self::assertTrue($builder->hasIndex('wallet_transactions', ['user_id', 'request_key'], 'unique'));
+        $builder->table('wallet_transactions', static fn(Blueprint $table) => $table->dropUnique(['user_id', 'request_key']));
+        self::assertFalse($this->decode($this->install('GET', '/api/install'))['database']['tables'], 'every table there is not every table whole');
+    }
+
+    /** A slow host's request makes as many tables as it has time for, and says there are more. */
+    public function testTablesThatTakeLongerThanARequestAreMadeInSeveral(): void
+    {
+        $this->install('POST', '/api/install/database', $this->database());
+        $schema = $this->service(Schema::class);
+        foreach (array_reverse($schema->tables()) as $table) {
+            $this->db()->getSchemaBuilder()->drop($table);
+        }
+        Budget::setTestNow(1_000.0);
+        // Half a second a table, by the clock a request's share is measured by.
+        $this->db()->beforeExecuting(static function (string $query): void {
+            if (str_starts_with($query, 'create table')) {
+                Budget::setTestNow(Budget::now() + 0.5);
+            }
+        });
+
+        try {
+            for ($requests = 1; !$this->decode($this->install('POST', '/api/install/tables'))['database']['tables']; $requests++) {
+                self::assertLessThan(5, $requests);
+            }
+        } finally {
+            Budget::setTestNow(null);
+        }
+
+        self::assertSame((int) ceil(count($schema->tables()) / 30), $requests, 'fifteen seconds of them a request');
+        self::assertSame([], $schema->missing());
+        self::assertSame([1, 2], [$this->db()->table('bots')->count(), $this->db()->table('payment_methods')->count()]);
+    }
+
     public function testAConfigFileWrittenByHandWithoutItsKeyGetsOneAsTheInstallationEnds(): void
     {
         // The database's settings typed into config.php by hand, its tables there already: no step that writes one ran.
@@ -254,7 +370,7 @@ final class InstallerApiTest extends HttpTestCase
         $this->configureAdmin();
 
         self::assertSame(['installed' => true], $this->decode($this->install('POST', '/api/install/finish')));
-        self::assertMatchesRegularExpression('#^base64:[A-Za-z0-9+/]{43}=$#', (string) $this->file()->get('APP_KEY'), 'what the shop encrypts its secrets with');
+        self::assertMatchesRegularExpression('#^base64:[A-Za-z0-9+/]{43}=\z#', (string) $this->file()->get('APP_KEY'), 'what the shop encrypts its secrets with');
         self::assertSame('shop_db', $this->file()->get('DB_DATABASE'), 'the rest as it was');
     }
 

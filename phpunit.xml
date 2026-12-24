@@ -8,6 +8,8 @@
          failOnWarning="true"
          failOnDeprecation="true"
          failOnNotice="true"
+         failOnRisky="true"
+         failOnPhpunitDeprecation="true"
          beStrictAboutOutputDuringTests="true">
     <testsuites>
         <testsuite name="Unit">
@@ -28,8 +30,9 @@
              console, which costs a process on Windows): the console application asks both as it runs. -->
         <env name="COLUMNS" value="120" force="true"/>
         <env name="LINES" value="50" force="true"/>
-        <!-- The whole suite runs in one process and nears PHP's common 512 MB limit by its end (the dump reader's
-             large-value tests take a hundred more at their peak): run late, they would stop it. -->
-        <ini name="memory_limit" value="1G"/>
+        <!-- The whole suite runs in one process (CI's does) and holds some 800 MB by its end, the dump reader's
+             large-value tests a hundred more at their peak. What reads by the memory left (a panel's list, a picture, a
+             dump) must find its room whenever it runs: twice what the suite takes. -->
+        <ini name="memory_limit" value="2G"/>
     </php>
 </phpunit>

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
+use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\ListScreen;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\View;
@@ -27,7 +29,7 @@ final class ReferralAlertsScreen extends ListScreen
     public const REASON = ['burst' => '%s عضویت پشت سر هم با یک لینک', 'idle' => '%s زیرمجموعه بدون هیچ خرید'];
 
     /** What an alert holds back, and what it does not. */
-    public const HELD = 'تا هشدار رفع نشود، هدیه شروع و جایزه دعوت به معرف داده نمی‌شود — و بعد از رفع هم آنچه نگه داشته شد داده نمی‌شود؛ پورسانت‌ها مثل قبل است.';
+    public const HELD = 'تا هشدار رفع نشود، هدیه شروع و جایزه دعوت به معرف داده نمی‌شود — و بعد از رفع هم آنچه نگه داشته شد داده نمی‌شود؛ پورسانت‌ها مثل قبل پرداخت می‌شود.';
 
     protected function screen(): string
     {
@@ -66,7 +68,7 @@ final class ReferralAlertsScreen extends ListScreen
 
     protected function empty(): string
     {
-        return '✅ هشداری نیست. معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، این‌جا و در گروه گزارش‌ها می‌آید.';
+        return '✅ هشداری نیست. معرفی که زیرمجموعه‌هایش ساختگی به نظر برسند، اینجا و در گروه گزارش‌ها می‌آید.';
     }
 
     protected function extra(View $view, Admin $admin): void
@@ -86,9 +88,9 @@ final class ReferralAlertsScreen extends ListScreen
 
     protected function item(array $row): Button
     {
-        $referrer = is_array($row['referrer'] ?? null) ? $row['referrer'] : null;
+        $referrer = Json::object($row, 'referrer');
 
-        return Button::to(ReferralsScreen::ALERT . ' ' . Fmt::cut(Words::name($referrer), 16) . ' · ' . self::reason($row), ReferralAlertScreen::ID, Nav::SHOW, (int) ($row['id'] ?? 0));
+        return Button::to(ReferralsScreen::ALERT . ' ' . Customer::short($referrer, 16) . ' · ' . self::reason($row), ReferralAlertScreen::ID, Nav::SHOW, (int) ($row['id'] ?? 0));
     }
 
     protected function action(Admin $admin, string $action, array $args): View

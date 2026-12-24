@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Paperclip, SendHorizontal, X } from 'lucide-react'
-import { fileOf, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
+import { LoaderCircle, Paperclip, SendHorizontal, X } from 'lucide-react'
+import { fileOf, PICTURE_READING, PICTURE_TYPES, usePicture } from '@/apps/app/parts/picture'
 import { tap } from '@/apps/app/telegram/haptics'
+import { FieldError, TYPED_TEXT } from '@/apps/app/ui/fields'
+import { TICKETS } from '@/lib/limits'
 import { cn } from '@/lib/utils'
 
 /*
@@ -11,9 +13,6 @@ import { cn } from '@/lib/utils'
  * the keyboard where the browser can (index.html's interactive-widget), and where it cannot (an iPhone's) the box rises
  * by what the keyboard covers of the page. Its height is told to the screen, which leaves that room under the messages.
  */
-
-/** The longest message the shop takes (Support\Services\Tickets::BODY_MAX). */
-const BODY_MAX = 4000
 
 /** The most lines the box grows to before it scrolls. */
 const MOST_HEIGHT_PX = 140
@@ -57,7 +56,8 @@ export function Composer({ onSend, placeholder, onHeight }: ComposerProps) {
   const picker = useRef<HTMLInputElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const inset = useKeyboardInset()
-  const ready = text.trim() !== ''
+  const written = text.trim() !== ''
+  const ready = written && !picture.reading
 
   // The box as tall as its words, up to a few lines.
   useLayoutEffect(() => {
@@ -102,13 +102,17 @@ export function Composer({ onSend, placeholder, onHeight }: ComposerProps) {
       style={{ bottom: inset, paddingBottom: inset > 0 ? '8px' : 'calc(var(--app-bottom) + 8px)' }}
     >
       <div className="mx-auto flex max-w-xl flex-col gap-2 px-3 pt-2">
-        {picture.picked !== null && (
+        {(picture.picked !== null || picture.reading) && (
           <div className="animate-rise rounded-control bg-section flex items-center gap-3 p-2 shadow-card">
             {/* 8px in from the box's 14px corners: 6px round. */}
-            <img src={picture.picked.preview} alt="تصویر انتخاب‌شده" className="size-12 shrink-0 rounded-md object-cover" />
-            <span className="flex min-w-0 flex-1 flex-col">
+            {picture.picked === null ? (
+              <LoaderCircle aria-hidden className="text-hint size-12 shrink-0 animate-spin p-3" />
+            ) : (
+              <img src={picture.picked.preview} alt="تصویر انتخاب‌شده" className="size-12 shrink-0 rounded-md object-cover" />
+            )}
+            <span className="flex min-w-0 flex-1 flex-col" role="status">
               <span className="text-footnote font-semibold">تصویر پیوست</span>
-              <span className="text-hint text-caption">{ready ? 'با این پیام فرستاده می‌شود' : 'چند کلمه هم برای تصویر بنویسید'}</span>
+              <span className="text-hint text-caption">{picture.reading ? PICTURE_READING : written ? 'با این پیام فرستاده می‌شود' : 'چند کلمه هم برای تصویر بنویسید'}</span>
             </span>
             <button
               type="button"
@@ -123,11 +127,7 @@ export function Composer({ onSend, placeholder, onHeight }: ComposerProps) {
             </button>
           </div>
         )}
-        {picture.problem !== null && (
-          <p className="px-3 text-caption text-danger" role="alert">
-            {picture.problem}
-          </p>
-        )}
+        {picture.problem !== null && <FieldError className="px-3">{picture.problem}</FieldError>}
         {/* Three things 44px high — the attach button, the box (its first line), the send button —, the buttons' icons 20px at their centres. */}
         <div className="flex items-end gap-2">
           <button
@@ -156,12 +156,15 @@ export function Composer({ onSend, placeholder, onHeight }: ComposerProps) {
             ref={box}
             rows={1}
             value={text}
-            maxLength={BODY_MAX}
+            maxLength={TICKETS.BODY_MAX}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={keyDown}
             placeholder={placeholder}
             aria-label="متن پیام"
-            className="placeholder:text-hint/80 focus:ring-accent/40 text-text min-h-11 flex-1 resize-none rounded-[22px] bg-fill px-4 py-2.5 text-body outline-none [unicode-bidi:plaintext] focus:ring-2"
+            className={cn(
+              'placeholder:text-hint/80 focus:ring-accent/40 text-text min-h-11 flex-1 resize-none rounded-[22px] bg-fill px-4 py-2.5 outline-none [unicode-bidi:plaintext] focus:ring-2',
+              TYPED_TEXT,
+            )}
           />
           <button
             type="button"

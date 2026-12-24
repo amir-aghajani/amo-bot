@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { EmptyState } from '@/components/empty-state'
 import { Dash, PhoneFacts } from '@/components/list-view'
@@ -39,11 +40,90 @@ export function InboundsCard({ page, server, inbounds }: { page: ServerPage; ser
   if (server.capabilities.packages === true) return <PackagesCard page={page} inbounds={inbounds} selling={selling} />
 
   return (
+    <StockCard
+      page={page}
+      title="اینباندها"
+      description={`${formatNumber(selling)} از ${formatNumber(inbounds.length)} اینباند برای فروش انتخاب شده است.`}
+      empty={
+        inbounds.length === 0 && <EmptyState compact title="اینباندی ثبت نشده است" description="با «به‌روزرسانی از پنل» لیست اینباندها را بگیرید و آن‌هایی را که می‌خواهید بفروشید علامت بزنید." />
+      }
+    >
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>اینباند</TableHead>
+            <TableHead className="hidden md:table-cell">پروتکل</TableHead>
+            <TableHead className="hidden sm:table-cell">پورت</TableHead>
+            <TableHead className="hidden md:table-cell">کلاینت‌ها</TableHead>
+            <TableHead className="text-end">فروش</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {inbounds.map((inbound) => (
+            <TableRow key={inbound.id} className={cn(!inbound.enabled && 'text-muted-foreground')}>
+              <TableCell>
+                <div className="flex items-center gap-2.5">
+                  <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} />
+                  <div className="grid">
+                    <span className="font-medium" dir="auto">
+                      {inboundName(inbound)}
+                    </span>
+                    {/* A long tag breaks on a phone rather than push the switch out of sight. */}
+                    <span className="text-caption text-faint max-md:break-all max-md:whitespace-normal" dir="ltr">
+                      #{inbound.remote_key} · {inbound.tag}
+                    </span>
+                    {inbound.protocol !== null && (
+                      <PhoneFacts>
+                        <Protocol inbound={inbound} />
+                      </PhoneFacts>
+                    )}
+                  </div>
+                  <span className="sr-only">{inbound.enabled ? 'فعال در پنل' : 'غیرفعال در پنل'}</span>
+                </div>
+              </TableCell>
+              <TableCell className="hidden md:table-cell">
+                {/* A PasarGuard group is no one protocol and has no port of its own. */}
+                {inbound.protocol === null ? <Dash /> : <Protocol inbound={inbound} />}
+              </TableCell>
+              <TableCell className="hidden sm:table-cell">
+                {inbound.port === null ? (
+                  <Dash />
+                ) : (
+                  <bdi dir="ltr" className="text-footnote">
+                    {inbound.port}
+                  </bdi>
+                )}
+              </TableCell>
+              <TableCell className="hidden tabular md:table-cell">{formatNumber(inbound.client_count)}</TableCell>
+              <TableCell className="text-end">
+                <SaleSwitch page={page} inbound={inbound} label={`فروش روی ${inboundName(inbound)}`} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </StockCard>
+  )
+}
+
+interface StockCardProps {
+  page: ServerPage
+  title: string
+  /** How many are on sale; said once the panel's list is read. */
+  description: string
+  /** In place of the list while there is none. */
+  empty: ReactNode
+  children: ReactNode
+}
+
+/** What the panel lists for sale (its inbounds, its packages): the button that reads it again, then the list. */
+function StockCard({ page, title, description, empty, children }: StockCardProps) {
+  return (
     <Card>
       <CardHeader>
         <CardHeading>
-          <CardTitle className="text-heading">اینباندها</CardTitle>
-          <CardDescription>{inbounds.length === 0 ? 'هنوز از پنل خوانده نشده است.' : `${formatNumber(selling)} از ${formatNumber(inbounds.length)} اینباند برای فروش انتخاب شده است.`}</CardDescription>
+          <CardTitle className="text-heading">{title}</CardTitle>
+          <CardDescription>{empty ? 'هنوز از پنل خوانده نشده است.' : description}</CardDescription>
         </CardHeading>
         <CardAction>
           <Button variant="secondary" size="sm" icon={RefreshCw} busy={page.sync.isPending} onClick={() => page.sync.mutate()}>
@@ -51,79 +131,20 @@ export function InboundsCard({ page, server, inbounds }: { page: ServerPage; ser
           </Button>
         </CardAction>
       </CardHeader>
-      <CardContent>
-        {inbounds.length === 0 ? (
-          <EmptyState compact title="اینباندی ثبت نشده است" description="با «به‌روزرسانی از پنل» لیست اینباندها را بگیرید و آن‌هایی را که می‌خواهید بفروشید علامت بزنید." />
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>اینباند</TableHead>
-                <TableHead className="hidden md:table-cell">پروتکل</TableHead>
-                <TableHead className="hidden sm:table-cell">پورت</TableHead>
-                <TableHead className="hidden md:table-cell">کلاینت‌ها</TableHead>
-                <TableHead className="text-end">فروش</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {inbounds.map((inbound) => (
-                <TableRow key={inbound.id} className={cn(!inbound.enabled && 'text-muted-foreground')}>
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} />
-                      <div className="grid">
-                        <span className="font-medium" dir="auto">
-                          {inboundName(inbound)}
-                        </span>
-                        {/* A long tag breaks on a phone rather than push the switch out of sight. */}
-                        <span className="text-caption text-faint max-md:break-all max-md:whitespace-normal" dir="ltr">
-                          #{inbound.remote_key} · {inbound.tag}
-                        </span>
-                        {inbound.protocol !== null && (
-                          <PhoneFacts>
-                            <Protocol inbound={inbound} />
-                          </PhoneFacts>
-                        )}
-                      </div>
-                      <span className="sr-only">{inbound.enabled ? 'فعال در پنل' : 'غیرفعال در پنل'}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    {/* A PasarGuard group is no one protocol and has no port of its own. */}
-                    {inbound.protocol === null ? <Dash /> : <Protocol inbound={inbound} />}
-                  </TableCell>
-                  <TableCell className="hidden sm:table-cell">
-                    {inbound.port === null ? (
-                      <Dash />
-                    ) : (
-                      <bdi dir="ltr" className="text-footnote">
-                        {inbound.port}
-                      </bdi>
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden tabular md:table-cell">{formatNumber(inbound.client_count)}</TableCell>
-                  <TableCell className="text-end">
-                    {/* One change at a time — each answer is the whole list —, the switch pressed keeping the focus meanwhile. */}
-                    <Switch
-                      checked={inbound.is_selectable}
-                      disabled={!inbound.enabled}
-                      held={page.sell.isPending}
-                      onCheckedChange={(selectable) => page.sell.mutate({ inbound, selectable })}
-                      aria-label={`فروش روی ${inboundName(inbound)}`}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </CardContent>
+      <CardContent>{empty || children}</CardContent>
     </Card>
   )
 }
 
+/** Whether an inbound (or a package) is sold. One change at a time — each answer is the whole list —, the switch pressed keeping the focus meanwhile. */
+function SaleSwitch({ page, inbound, label }: { page: ServerPage; inbound: ServerInboundRow; label: string }) {
+  return (
+    <Switch checked={inbound.is_selectable} disabled={!inbound.enabled} held={page.sell.isPending} onCheckedChange={(selectable) => page.sell.mutate({ inbound, selectable })} aria-label={label} />
+  )
+}
+
 /** An inbound's protocol, its transport and its security («vless/tcp+reality»), left to right. */
-function Protocol({ inbound }: { inbound: ServerInboundRow }) {
+export function Protocol({ inbound }: { inbound: Pick<ProbeInbound, 'protocol' | 'network' | 'security'> }) {
   return (
     <span className="text-footnote" dir="ltr">
       {inbound.protocol}
@@ -160,79 +181,58 @@ function PackagePrice({ price }: { price: string }) {
  */
 function PackagesCard({ page, inbounds, selling }: { page: ServerPage; inbounds: ServerInboundRow[]; selling: number }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardHeading>
-          <CardTitle className="text-heading">پکیج‌ها</CardTitle>
-          <CardDescription>
-            {inbounds.length === 0
-              ? 'هنوز از پنل خوانده نشده است.'
-              : `${formatNumber(selling)} از ${formatNumber(inbounds.length)} پکیج برای فروش انتخاب شده است. هر پلن روی این سرور یکی از پکیج‌ها را می‌فروشد و حجم، مدت و تعداد کاربرش باید با همان پکیج یکی باشد.`}
-          </CardDescription>
-        </CardHeading>
-        <CardAction>
-          <Button variant="secondary" size="sm" icon={RefreshCw} busy={page.sync.isPending} onClick={() => page.sync.mutate()}>
-            به‌روزرسانی از پنل
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        {inbounds.length === 0 ? (
-          <EmptyState compact title="پکیجی ثبت نشده است" description="با «به‌روزرسانی از پنل» لیست پکیج‌های پنل را بگیرید و آن‌هایی را که می‌خواهید بفروشید علامت بزنید." />
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>پکیج</TableHead>
-                <TableHead className="hidden md:table-cell">حجم</TableHead>
-                <TableHead className="hidden md:table-cell">مدت</TableHead>
-                <TableHead className="hidden md:table-cell">تعداد کاربر</TableHead>
-                <TableHead className="hidden md:table-cell">قیمت در پنل</TableHead>
-                <TableHead className="text-end">فروش</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {inbounds.map((inbound) => (
-                <TableRow key={inbound.id} className={cn(!inbound.enabled && 'text-muted-foreground')}>
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} />
-                      <div className="grid whitespace-normal">
-                        <span className="font-medium" dir="auto">
-                          {inboundName(inbound)}
-                        </span>
-                        <span className="text-caption break-all text-faint" dir="ltr">
-                          #{inbound.remote_key}
-                        </span>
-                        {inbound.package && (
-                          <PhoneFacts>
-                            <PackageFacts terms={inbound.package} />
-                          </PhoneFacts>
-                        )}
-                      </div>
-                      <span className="sr-only">{inbound.enabled ? 'در پنل فروخته می‌شود' : 'دیگر در پنل نیست'}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{inbound.package ? packageTraffic(inbound.package) : <Dash />}</TableCell>
-                  <TableCell className="hidden md:table-cell">{inbound.package ? packageDays(inbound.package) : <Dash />}</TableCell>
-                  <TableCell className="hidden md:table-cell">{inbound.package ? packageDevices(inbound.package) : <Dash />}</TableCell>
-                  <TableCell className="hidden md:table-cell">{inbound.package?.price != null ? <PackagePrice price={inbound.package.price} /> : <Dash />}</TableCell>
-                  <TableCell className="text-end">
-                    {/* One change at a time — each answer is the whole list —, the switch pressed keeping the focus meanwhile. */}
-                    <Switch
-                      checked={inbound.is_selectable}
-                      disabled={!inbound.enabled}
-                      held={page.sell.isPending}
-                      onCheckedChange={(selectable) => page.sell.mutate({ inbound, selectable })}
-                      aria-label={`فروش پکیج ${inboundName(inbound)}`}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </CardContent>
-    </Card>
+    <StockCard
+      page={page}
+      title="پکیج‌ها"
+      description={`${formatNumber(selling)} از ${formatNumber(inbounds.length)} پکیج برای فروش انتخاب شده است. هر پلن روی این سرور یکی از پکیج‌ها را می‌فروشد و حجم، مدت و تعداد کاربرش باید با همان پکیج یکی باشد.`}
+      empty={
+        inbounds.length === 0 && <EmptyState compact title="پکیجی ثبت نشده است" description="با «به‌روزرسانی از پنل» لیست پکیج‌های پنل را بگیرید و آن‌هایی را که می‌خواهید بفروشید علامت بزنید." />
+      }
+    >
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>پکیج</TableHead>
+            <TableHead className="hidden md:table-cell">حجم</TableHead>
+            <TableHead className="hidden md:table-cell">مدت</TableHead>
+            <TableHead className="hidden md:table-cell">تعداد کاربر</TableHead>
+            <TableHead className="hidden md:table-cell">قیمت در پنل</TableHead>
+            <TableHead className="text-end">فروش</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {inbounds.map((inbound) => (
+            <TableRow key={inbound.id} className={cn(!inbound.enabled && 'text-muted-foreground')}>
+              <TableCell>
+                <div className="flex items-center gap-2.5">
+                  <StatusDot tone={inbound.enabled ? 'success' : 'neutral'} />
+                  <div className="grid whitespace-normal">
+                    <span className="font-medium" dir="auto">
+                      {inboundName(inbound)}
+                    </span>
+                    <span className="text-caption break-all text-faint" dir="ltr">
+                      #{inbound.remote_key}
+                    </span>
+                    {inbound.package && (
+                      <PhoneFacts>
+                        <PackageFacts terms={inbound.package} />
+                      </PhoneFacts>
+                    )}
+                  </div>
+                  <span className="sr-only">{inbound.enabled ? 'در پنل فروخته می‌شود' : 'دیگر در پنل نیست'}</span>
+                </div>
+              </TableCell>
+              <TableCell className="hidden md:table-cell">{inbound.package ? packageTraffic(inbound.package) : <Dash />}</TableCell>
+              <TableCell className="hidden md:table-cell">{inbound.package ? packageDays(inbound.package) : <Dash />}</TableCell>
+              <TableCell className="hidden md:table-cell">{inbound.package ? packageDevices(inbound.package) : <Dash />}</TableCell>
+              <TableCell className="hidden md:table-cell">{inbound.package?.price != null ? <PackagePrice price={inbound.package.price} /> : <Dash />}</TableCell>
+              <TableCell className="text-end">
+                <SaleSwitch page={page} inbound={inbound} label={`فروش پکیج ${inboundName(inbound)}`} />
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </StockCard>
   )
 }

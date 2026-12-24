@@ -173,7 +173,6 @@ final class ReportGroupConnectTest extends BotTestCase
         $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));
         self::assertSame(['sendMessage'], $this->calls(), 'an hour later the link is dead');
         self::assertNull($state->chatId());
-        Carbon::setTestNow();
 
         $code = $this->code();
         $this->send($this->groupText('/start@' . self::BOT . ' reports_' . $code));

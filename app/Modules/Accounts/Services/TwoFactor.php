@@ -15,6 +15,7 @@ use App\Modules\Accounts\DTO\SignedIn;
 use App\Modules\Accounts\Enums\ChallengePurpose;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Accounts\Exceptions\AccountRefusedException;
+use App\Modules\Accounts\Http\Customer;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\SignInRefusedException;
 use App\Modules\Auth\Services\SignInThrottle;
@@ -29,25 +30,18 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Two-factor sign-in on the website: the email-and-password sign-in's second step, an authenticator app's code (RFC 6238,
- * Core\Security\Totp) — asked of a sign-in by a code texted to the account's mobile too (PhoneSignIn), which a SIM
- * swapped or a number given to someone else reads. Telegram and Google sign-ins are not asked — the provider signed them
- * in.
- *
- * On: setup() keeps a new secret waiting, enable() takes the app's first code and hands out RECOVERY_CODES one-time
- * codes (shown once, kept as keyed hashes). Then a password sign-in (EmailSignIn) or one by SMS answers a challenge that
- * signIn() opens with the app's code or a recovery code. Every code tried is counted first against the account's
- * second-step budget (SignInThrottle::secondStep()), so someone holding the password cannot guess on from many addresses;
- * no app code opens twice (`totp_last_step`), and a recovery code is spent. A reset's new password waits in the challenge
- * and is set only when the second step opens. Off: disable() with the password, or turnOff() by support. The customer is
- * told every time.
+ * Two-factor sign-in on the website: an authenticator app's code (RFC 6238, Core\Security\Totp), or a one-time recovery
+ * code, asked after a password or a code by SMS — not after Telegram or Google, which signed the customer in themselves.
+ * Every code is counted first against the account's second-step budget, so someone holding the password cannot guess on
+ * from many addresses; no app code opens twice. A reset's new password waits in the challenge and is set only once the
+ * second step opens. The customer is told whenever it goes on or off.
  */
 final class TwoFactor
 {
     /** How long a new secret waits for the app's first code. */
     public const SETUP_SECONDS = 900;
 
-    /** How long a password sign-in's second step waits for its code. */
+    /** How long a sign-in's second step waits for its code. */
     public const CHALLENGE_SECONDS = 300;
 
     /** How many recovery codes, and how long each is (ReadableCode). */
@@ -117,7 +111,7 @@ final class TwoFactor
         $pending = $this->challenges->held(ChallengePurpose::TotpSetup, $user) ?? throw ValidationException::on('code', self::SETUP_GONE);
 
         $step = null;
-        $kept = preg_match('/^\d{6}$/', $code) !== 1 ? null : $this->challenges->attempt($pending, static function (array $payload) use ($code, &$step): bool {
+        $kept = preg_match('/^\d{6}$/D', $code) !== 1 ? null : $this->challenges->attempt($pending, static function (array $payload) use ($code, &$step): bool {
             $step = is_string($payload['secret'] ?? null) ? Totp::verify($payload['secret'], $code) : null;
 
             return $step !== null;
@@ -233,7 +227,7 @@ final class TwoFactor
         }
         $signedIn = $this->sessions->open($user, $request, SignInMethod::PhoneAndCode);
 
-        return new SignedIn($signedIn->token, $signedIn->session, $this->phone->mergeOffer($user, $phone));
+        return new SignedIn($signedIn->token, $signedIn->session, $this->phone->mergeOffer(new Customer($signedIn->session, $user), $phone));
     }
 
     /**
@@ -294,7 +288,7 @@ final class TwoFactor
      */
     private function passes(User $user, string $code): bool
     {
-        if (preg_match('/^\d{6}$/', $code) === 1) {
+        if (preg_match('/^\d{6}$/D', $code) === 1) {
             $step = Totp::verify((string) $user->totp_secret, $code, $user->totp_last_step);
 
             return $step !== null && $this->changes->quietly(static fn(): int => User::query()->whereKey($user->id)
@@ -357,6 +351,6 @@ final class TwoFactor
     /** A code of either shape: an app's six digits, or a recovery code's RECOVERY_LENGTH characters of ReadableCode's. */
     private static function shaped(string $code): bool
     {
-        return preg_match('/^(\d{6}|[' . ReadableCode::ALPHABET . ']{' . self::RECOVERY_LENGTH . '})$/', $code) === 1;
+        return preg_match('/^(\d{6}|[' . ReadableCode::ALPHABET . ']{' . self::RECOVERY_LENGTH . '})$/D', $code) === 1;
     }
 }

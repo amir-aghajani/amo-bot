@@ -26,9 +26,9 @@ const TICKS: Record<Tick, { icon: typeof Check; label: string }> = {
 
 /** A web address in a message's words; a closing mark after it is the sentence's, not the address's. */
 const ADDRESS = /https?:\/\/[^\s<>«»"']+/g
-const TRAILING = /[.,،؛:!?)\]]+$/
+const TRAILING = /[.,،؛;:!?؟…)\]]+$/
 
-/** The words, each web address in them a link that opens in Telegram's browser. */
+/** The words, each web address in them a link the app opens without leaving it. */
 function Linked({ text }: { text: string }) {
   const parts: ReactNode[] = []
   let from = 0
@@ -186,7 +186,7 @@ export function RemotePicture({ ticketId, messageId, onOpen }: { ticketId: numbe
 
   return (
     <div ref={frame}>
-      {picture.isSuccess ? (
+      {picture.data !== undefined ? (
         <Frame label="دیدن تصویر" onOpen={() => onOpen(picture.data)}>
           <img src={picture.data} alt="تصویر پیوست" className="max-h-72 w-full object-cover" />
         </Frame>

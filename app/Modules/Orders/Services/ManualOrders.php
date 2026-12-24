@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Orders\Services;
 
+use App\Core\Exceptions\KeyReusedException;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
@@ -14,11 +15,13 @@ use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\CustomServiceSettings;
 use App\Modules\Catalog\Services\ServerSelector;
+use App\Modules\Catalog\Support\ShownGbPrice;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Orders\DTO\ManualOrder;
 use App\Modules\Orders\DTO\OrderKey;
 use App\Modules\Orders\Enums\ManualPayment;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Exceptions\OrderNotPayableException;
 use App\Modules\Orders\Exceptions\RequestKeyReusedException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Enums\PaymentStatus;
@@ -27,12 +30,15 @@ use App\Modules\Payments\Services\Checkout;
 use App\Modules\Payments\Services\PaymentMethods;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Rewards\DTO\GiftAsk;
+use App\Modules\Rewards\DTO\GiftPromise;
+use App\Modules\Rewards\Exceptions\GiftsChangedException;
 use App\Modules\Subscriptions\Services\ClientNaming;
 use App\Modules\Telegram\Messages;
 use App\Modules\Users\Models\User;
 use App\Support\Input;
 use App\Support\Money;
-use App\Support\Persian;
+use App\Support\Validation;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -56,7 +62,8 @@ use Psr\Log\LoggerInterface;
  * - outside the shop: the same purchase, and the shop's takings too, earning the referrer's commission as a card's does.
  *
  * Made again with its Idempotency-Key, the request is answered by the order the key came to, as it stands — never a
- * second order or charge —, before anything that changed since (the wallet it charged, the name it took) is asked.
+ * second order or charge —, before anything that changed since (the wallet it charged, the name it took) is asked. Only
+ * one the first try left unpaid, its process dead between making it and paying it (unpaid()), goes on to be paid.
  */
 final class ManualOrders
 {
@@ -64,12 +71,18 @@ final class ManualOrders
     public const AMOUNT_MAX = Package::PRICE_MAX;
 
     public const NO_PAYMENT = 'روش پرداخت را انتخاب کنید: رایگان، از کیف پول مشتری یا پرداخت خارج از فروشگاه.';
-    public const NOT_AN_AMOUNT = 'مبلغ باید عددی بیشتر از صفر به تومان و بدون اعشار باشد؛ حداکثر %s.';
     public const NO_PLAN = 'این پلن در این فروشگاه نیست.';
     public const NO_SERVER = 'سرور سرویس را انتخاب کنید.';
     public const NOT_GB = 'حجم را به گیگابایت و بدون اعشار بنویسید؛ از 0 (نامحدود) تا %d.';
     public const NOT_DAYS = 'تعداد روز باید عددی از 0 (بدون پایان) تا %d باشد.';
     public const NOT_DEVICES = 'تعداد کاربر باید عددی از 0 (نامحدود) تا %d باشد.';
+
+    /** A plan the wallet pays as used, in an agent's shop whose traffic is used up: its service would draw from nothing. */
+    public const USAGE_NO_TRAFFIC = 'حجم نمایندگی تمام شده است و سرویس «پرداخت به ازای مصرف» از همین حجم مصرف می‌کند؛ پس از خرید حجم از ربات اصلی، دوباره امتحان کنید.';
+
+    /** A usage plan's price per GB (%s) not shown by the page the order is made on, or another than it showed (ShownGbPrice). */
+    public const GB_PRICE_UNSEEN = 'این پلن «پرداخت به ازای مصرف» است و هر گیگابایت مصرفش با قیمت %s از کیف پول مشتری برداشته می‌شود، ولی این صفحه آن را نشان نداده است. صفحه را تازه کنید؛ اگر باز همین پیام آمد، سفارش را از پنل یا ربات بسازید.';
+    public const GB_REPRICED = 'قیمت هر گیگابایت این پلن تغییر کرده و الان %s است؛ آن را ببینید و اگر هنوز می‌خواهید، سفارش را دوباره ثبت کنید.';
 
     /** The shop's wallet is switched off: no balance is spent (Payments\Services\PaymentMethods::enabledWallet()). */
     public const WALLET_OFF = 'کیف پول در این فروشگاه خاموش است و از موجودی مشتری چیزی پرداخت نمی‌شود؛ روش پرداخت دیگری انتخاب کنید.';
@@ -92,12 +105,18 @@ final class ManualOrders
      * Makes, pays and delivers the order `$input` asks for the customer, by `$actor`, under the request's `$key`; the
      * order as it ended (fulfilled, or failed and waiting for a retry) — or, made again with its key, as it stands.
      *
-     * @param array<string, mixed> $input {plan_id? | traffic_gb + days + devices, server_id, client_name?, payment, amount?, note?}
+     * @param array<string, mixed> $input {plan_id? (a usage plan's with expected_gb_price) | traffic_gb + days + devices,
+     *                                    server_id, client_name?, payment, amount?, note?, gift_picks?: list<int>,
+     *                                    expected_gifts?: gifts()' key as the screen showed them, with_gifts?: bool
+     *                                    (true when left out)}
      * @throws ActorRefusedException 403 a shop admin's own account
+     * @throws GiftsChangedException 409 on `expected_gifts`: other gifts than the screen showed; nothing is made
      * @throws ValidationException 422 under the field refused: every refusal of the form at once, then the agent's shop
-     *                             not selling (on `status`), the wallet switched off, what the owner keeps from the shop,
-     *                             the server, the agent's pool, the name and the wallet's balance, one at a time
-     * @throws RequestKeyReusedException 422 on `idempotency_key`: the key came to an order of something else
+     *                             not selling (on `status`), the wallet switched off, a usage plan's price per GB not
+     *                             shown or changed (on `expected_gb_price`), what the owner keeps from the shop, the
+     *                             server, the agent's pool, the name, the wallet's balance and the gifts picked, one at a
+     *                             time
+     * @throws KeyReusedException 422 on `idempotency_key`: the key came to an order of something else
      */
     public function make(User $customer, Actor $actor, array $input, string $key): Order
     {
@@ -107,8 +126,9 @@ final class ManualOrders
         $manual = $this->read($input, $actor->name());
         $method = $manual->payment === ManualPayment::Outside ? $this->methods->outside() : $this->methods->wallet();
         $request = new OrderKey($key, $method->id);
-        if ($this->orders->keyed($customer, $key) !== null) {
-            return $this->orders->openManual($customer, $manual, $request);
+        $earlier = $this->orders->keyed($customer, $key) !== null ? $this->opened($customer, $manual, $request) : null;
+        if ($earlier !== null && !self::unpaid($earlier)) {
+            return $earlier;
         }
 
         if (!$customer->shop()->sells()) {
@@ -117,15 +137,24 @@ final class ManualOrders
         if ($manual->payment === ManualPayment::Wallet && !$method->enabled) {
             throw ValidationException::on('payment', self::WALLET_OFF);
         }
+        if ($manual->plan !== null) {
+            ShownGbPrice::hold($manual->plan, $input, self::GB_PRICE_UNSEEN, self::GB_REPRICED, Money::format(...));
+        }
         $this->deliverable($customer, $manual);
-        $manual = $this->named($manual);
+        // The name an order left unpaid was made with is its own already.
+        $manual = $earlier === null ? $this->named($manual) : $manual;
         $this->affordable($customer, $method, $manual);
 
-        $order = $this->orders->openManual($customer, $manual, $request);
-        if (!$order->wasRecentlyCreated) {
+        $order = $earlier ?? $this->opened($customer, $manual, $request);
+        if (!$order->wasRecentlyCreated && !self::unpaid($order)) {
             return $order;
         }
-        $payment = $this->payments->payBySupport($order, $method, $manual->by);
+        try {
+            $payment = $this->payments->payBySupport($order, $method, $manual->by);
+        } catch (OrderNotPayableException) {
+            // The same request made at the same moment paid it first: that order is the answer.
+            return $order->refresh();
+        }
         if ($payment->status !== PaymentStatus::Paid) {
             // The wallet was spent in the same moment: nothing is left half-made.
             $this->orders->cancel($order, $payment->note ?? OrderService::NOTE_CANCELLED_BY_SUPPORT);
@@ -151,9 +180,54 @@ final class ManualOrders
     }
 
     /**
+     * The key's order, or a new one; the key of something else refused in an admin's words, not a customer's.
+     *
+     * @throws KeyReusedException|GiftsChangedException
+     */
+    private function opened(User $customer, ManualOrder $manual, OrderKey $request): Order
+    {
+        try {
+            return $this->orders->openManual($customer, $manual, $request);
+        } catch (RequestKeyReusedException) {
+            throw new KeyReusedException();
+        }
+    }
+
+    /** Whether the order was made and never went on to be paid: pending, with no payment at all. */
+    private static function unpaid(Order $order): bool
+    {
+        return $order->status === OrderStatus::Pending && !$order->payments()->exists();
+    }
+
+    /**
+     * The gifts a paid order of a plan would bring the customer if make() made it now («هدیه همراه خرید») — a first
+     * purchase, a cap, the agent's traffic, what the server's panel can do and what is paid all told —, for the form to
+     * show before anything is made: it sends their key back as `expected_gifts`, so what is shown is what is given.
+     * None for a plan the wallet pays as it is used. Whether the order itself can be made is make()'s to say.
+     *
+     * @param array<string, mixed> $query {plan_id, server_id, amount?: the plan's price while none is typed,
+     *                                    gift_picks?: "12,45", the gifts picked so far}
+     * @throws ActorRefusedException 403 a shop admin's own account
+     * @throws ValidationException 422 on `plan_id`, `server_id`, `amount` or `gift_picks`
+     */
+    public function gifts(User $customer, Actor $actor, array $query): GiftPromise
+    {
+        if ($actor->is($customer->id)) {
+            throw ActorRefusedException::ownOrder();
+        }
+        $plan = self::planOf($query) ?? throw ValidationException::on('plan_id', self::NO_PLAN);
+        $server = self::serverOf($query) ?? throw ValidationException::on('server_id', self::NO_SERVER);
+        self::keptFrom($customer->shop(), $plan, $server);
+        $amount = Input::text($query, 'amount') === '' ? $plan->price : Money::normalize(self::amountOf($query) ?? throw ValidationException::on('amount', Validation::notAnAmount(self::AMOUNT_MAX)));
+        $picks = Input::text($query, 'gift_picks');
+
+        return $this->orders->manualGifts($customer, $plan, $server, $amount, GiftAsk::read(['gift_picks' => $picks === '' ? [] : explode(',', $picks)]));
+    }
+
+    /**
      * What the form asks, every refusal at once: how it is paid and at what amount, a plan of the shop or numbers of
-     * support's own, the server, the name as typed — its Persian digits read as Latin ones, as its order keeps it, so a
-     * request made again with its key asks the same (checked against the server later, named()) — and the note.
+     * support's own, the server, the name as its order keeps it (ClientNaming::asTyped()), so a request made again with its
+     * key asks the same — judged later, named() —, the note, and the gifts that go with it.
      *
      * @param array<string, mixed> $input
      * @throws ValidationException
@@ -167,17 +241,16 @@ final class ManualOrders
         }
         $amount = 0;
         if ($payment !== null && $payment !== ManualPayment::Free) {
-            $amount = Input::amount($input, 'amount');
-            if ($amount === null || $amount <= 0 || $amount > self::AMOUNT_MAX) {
-                $errors['amount'][] = sprintf(self::NOT_AN_AMOUNT, Money::format(self::AMOUNT_MAX));
+            $amount = self::amountOf($input);
+            if ($amount === null) {
+                $errors['amount'][] = Validation::notAnAmount(self::AMOUNT_MAX);
             }
         }
 
         $plan = null;
         $built = null;
         if (Input::text($input, 'plan_id') !== '') {
-            $id = Input::integer($input, 'plan_id');
-            $plan = $id === null ? null : Plan::query()->find($id);
+            $plan = self::planOf($input);
             if ($plan === null) {
                 $errors['plan_id'][] = self::NO_PLAN;
             }
@@ -185,8 +258,7 @@ final class ManualOrders
             $built = self::numbers($input, $errors);
         }
 
-        $serverId = Input::integer($input, 'server_id');
-        $server = $serverId === null ? null : Server::query()->find($serverId);
+        $server = self::serverOf($input);
         if ($server === null) {
             $errors['server_id'][] = self::NO_SERVER;
         }
@@ -197,11 +269,45 @@ final class ManualOrders
             $errors += $e->errors();
             $note = null;
         }
+        try {
+            $gifts = GiftAsk::read($input);
+        } catch (ValidationException $e) {
+            $errors += $e->errors();
+            $gifts = new GiftAsk();
+        }
         if ($payment === null || $amount === null || $server === null || $errors !== []) {
             throw new ValidationException($errors);
         }
 
-        return new ManualOrder($plan, $built, $server, $typed === '' ? null : Persian::latinDigits($typed), $payment, $amount, $note, $by);
+        return new ManualOrder($plan, $built, $server, $typed === '' ? null : $this->naming->asTyped($typed, $server), $payment, $amount, $note, $by, $gifts, Input::truthy($input['with_gifts'] ?? true));
+    }
+
+    /**
+     * Whole Toman a paid order may be made at; null for anything else.
+     *
+     * @param array<string, mixed> $input
+     */
+    private static function amountOf(array $input): ?int
+    {
+        $amount = Input::amount($input, 'amount');
+
+        return $amount !== null && $amount > 0 && $amount <= self::AMOUNT_MAX ? $amount : null;
+    }
+
+    /** @param array<string, mixed> $input */
+    private static function planOf(array $input): ?Plan
+    {
+        $id = Input::integer($input, 'plan_id');
+
+        return $id === null ? null : Plan::query()->find($id);
+    }
+
+    /** @param array<string, mixed> $input */
+    private static function serverOf(array $input): ?Server
+    {
+        $id = Input::integer($input, 'server_id');
+
+        return $id === null ? null : Server::query()->find($id);
     }
 
     /**
@@ -228,22 +334,18 @@ final class ManualOrders
     /**
      * Whether the order can be delivered now: the plan on the server picked (one of its servers that can sell it), or
      * support's numbers on a server that can take a client — and in an agent's shop, neither a server nor a plan the owner
-     * keeps from it, and a quota the agent's traffic pays for as the delivery will ask (Bot::trafficRefusal()).
+     * keeps from it, and a quota the agent's traffic pays for as the delivery will ask (Bot::trafficRefusal()) — a plan the
+     * wallet pays as used, any traffic left: its service draws what it uses, nothing at its delivery.
      *
      * @throws ValidationException 422 on `server_id`, or on `plan_id` / `traffic_gb` for a hidden plan or the agent's pool
      */
     private function deliverable(User $customer, ManualOrder $manual): void
     {
         $shop = $customer->shop();
-        if ($shop->hidesServer($manual->server->id)) {
-            throw ValidationException::on('server_id', ServerSelector::HIDDEN_SERVER);
-        }
-        if ($manual->plan?->hidden_by_owner === true) {
-            throw ValidationException::on('plan_id', ServerSelector::HIDDEN_PLAN);
-        }
+        self::keptFrom($shop, $manual->plan, $manual->server);
         try {
             if ($manual->plan !== null) {
-                $this->selector->resolve($manual->plan, $manual->server->id);
+                $this->selector->resolve($manual->plan, $manual->server->id, priced: false);
             } else {
                 $this->selector->builtOn($manual->server);
             }
@@ -251,9 +353,28 @@ final class ManualOrders
             throw ValidationException::on('server_id', $e->getMessage());
         }
 
-        $short = $shop->isMain() ? null : Bot::trafficRefusal($manual->package()->bytes, $shop->trafficBalance());
+        $short = match (true) {
+            $shop->isMain() => null,
+            $manual->plan?->isUsage() === true => $shop->trafficBalance() > 0 ? null : self::USAGE_NO_TRAFFIC,
+            default => Bot::trafficRefusal($manual->package()->bytes, $shop->trafficBalance()),
+        };
         if ($short !== null) {
             throw ValidationException::on($manual->plan !== null ? 'plan_id' : 'traffic_gb', $short);
+        }
+    }
+
+    /**
+     * Refuse a server or a plan the owner keeps from an agent's shop.
+     *
+     * @throws ValidationException 422 on `server_id` or `plan_id`
+     */
+    private static function keptFrom(Bot $shop, ?Plan $plan, Server $server): void
+    {
+        if ($shop->hidesServer($server->id)) {
+            throw ValidationException::on('server_id', ServerSelector::HIDDEN_SERVER);
+        }
+        if ($plan?->hidden_by_owner === true) {
+            throw ValidationException::on('plan_id', ServerSelector::HIDDEN_PLAN);
         }
     }
 
@@ -269,7 +390,7 @@ final class ManualOrders
             return $manual;
         }
 
-        return new ManualOrder($manual->plan, $manual->built, $manual->server, $this->naming->chosen($manual->clientName, $manual->server), $manual->payment, $manual->amount, $manual->note, $manual->by);
+        return new ManualOrder($manual->plan, $manual->built, $manual->server, $this->naming->chosen($manual->clientName, $manual->server), $manual->payment, $manual->amount, $manual->note, $manual->by, $manual->gifts, $manual->withGifts);
     }
 
     /**

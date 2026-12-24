@@ -103,6 +103,14 @@ final class ConfigLinksTest extends TestCase
         ]), 'a config whose options name no web address is kept');
     }
 
+    public function testAnInstallingLinkIsSeenHoweverManyOptionsItHas(): void
+    {
+        $padded = 'clash://install-config?' . str_repeat('a&', 1200) . 'url=https://de.example.com/sub/abc';
+
+        self::assertLessThan(ConfigLinks::MAX_LENGTH, strlen($padded));
+        self::assertSame([], ConfigLinks::clean([$padded]), 'more options than PHP reads of a query (max_input_vars)');
+    }
+
     public function testALinkThatInstallsASubscriptionByItsPathIsLeftOut(): void
     {
         $hosted = 'vless://' . self::ID . '@import.example.com:443?type=ws&path=%2Fimport%2Fhttps%3A%2F%2Fcdn.example.com#import/https://de.example.com';
@@ -128,6 +136,13 @@ final class ConfigLinksTest extends TestCase
         self::assertSame(ConfigLinks::fromBody($lines), ConfigLinks::fromBody(chunk_split(base64_encode($lines), 20, "\n")));
         self::assertSame([], ConfigLinks::fromBody(''));
         self::assertSame([], ConfigLinks::fromBody('<html>not found</html>'));
+    }
+
+    public function testABodyOfEndlessLinesIsReadToABound(): void
+    {
+        $config = 'trojan://pass-word-1@de.example.com:443#B';
+
+        self::assertSame([$config], ConfigLinks::fromBody("{$config}\n" . str_repeat("#\n", 10000) . 'trojan://pass-word-2@de.example.com:443#C'));
     }
 
     public function testAConfigNamesItself(): void

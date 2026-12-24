@@ -21,7 +21,7 @@ final class DirectionMarksTest extends TestCase
         $base = dirname(__DIR__, 3);
         $files = 0;
         $typed = [];
-        foreach (['app', 'database'] as $folder) {
+        foreach (['app', 'bootstrap', 'config', 'database', 'phpstan', 'routes', 'scripts'] as $folder) {
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("{$base}/{$folder}", \FilesystemIterator::SKIP_DOTS)) as $file) {
                 if ($file instanceof \SplFileInfo && $file->getExtension() === 'php') {
                     $files++;

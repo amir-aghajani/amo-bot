@@ -57,8 +57,7 @@ final class OnlineExpirySweepTest extends HttpTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // The fakes stamp page ends with the real clock (time()): the test clock starts at the real minute.
-        $this->t0 = Carbon::now()->startOfMinute();
+        $this->t0 = Carbon::parse('2026-12-23 10:00:00');
         Carbon::setTestNow($this->t0);
         $this->fakePanel();
         $this->telegram();

@@ -6,6 +6,7 @@ namespace App\Modules\Payments\Drivers;
 
 use App\Core\Http\AnswerCap;
 use App\Core\Security\Encrypter;
+use App\Core\Security\SecretMask;
 use App\Modules\Payments\Contracts\CredentialBound;
 use App\Modules\Payments\Exceptions\GatewayUnavailableException;
 use App\Modules\Payments\Models\Payment;
@@ -18,8 +19,8 @@ use Psr\Http\Message\ResponseInterface;
  * the gateway's own host's or none), an error status read like any other, an answer past ANSWER_MOST never read (the
  * gateway out of reach) — and back its HTTP status and what it answered: its JSON object, empty for anything else (a
  * list, a page, nothing: call()), or its bare text (text()). Each driver brings its address, its credentials, its guard
- * against an empty one and what to make of a refusal — the gateway's own words in it cut short alike (said()), a sum it
- * names read alike (whole()), the page it sends a customer to held to its own host (page()), and the credential a
+ * against an empty one and what to make of a refusal — the gateway's own words in it cut short alike (said()), a sum, a
+ * code and an id it names read alike (whole(), code(), id()), the page it sends a customer to held to its own host (page()), and the credential a
  * payment was opened with told apart by a keyed fingerprint alike (fingerprint(), Contracts\CredentialBound).
  */
 final class GatewayHttp
@@ -30,16 +31,59 @@ final class GatewayHttp
     /** The most of a gateway's answer read, bytes: its JSON is a few hundred; past this it is no answer to read. */
     public const ANSWER_MOST = 1024 * 1024;
 
+    /** A bank's reference of a payment, as a gateway names it (id()): short enough for `payments.reference`. */
+    public const REFERENCE = '/^[A-Za-z0-9-]{1,64}$/D';
+
     /** The HKDF label of a credential's fingerprint (fingerprint()). */
     private const PRINT_PURPOSE = 'amobot-gateway-credential';
 
     /** Hex characters of a credential's fingerprint: enough to tell two apart, nothing to give one away. */
     private const PRINT_LENGTH = 16;
 
-    /** A gateway's own words for a log line, cut short; '' for none (anything but text). */
+    /** The headers a request carries the shop's credential in: Authorization, X-API-Key. */
+    private const SECRET_HEADERS = '/auth|key/i';
+
+    /** The fields of a request's body it does: AqayePardakht's pin, BitPay.ir's api, Zibal's merchant, Rikhtam's key and secret… */
+    private const SECRET_FIELDS = ['api', 'api_key', 'key', 'merchant', 'merchant_id', 'pin', 'secret'];
+
+    /** A credential shorter than this is a gateway's public test one (`zibal`, `sandbox`): its own name, not to be masked. */
+    private const SECRET_LEAST = 8;
+
+    /** @var list<string> The credentials the gateway asked last was sent. */
+    private static array $sent = [];
+
+    /** A gateway's own words for a log line, the shop's credential out of them (hide()), cut short; '' for none (anything but text). */
     public static function said(mixed $words): string
     {
-        return is_string($words) ? mb_substr($words, 0, self::SAID_MAX) : '';
+        return is_string($words) ? mb_substr(self::hide($words), 0, self::SAID_MAX) : '';
+    }
+
+    /**
+     * `$text`, which may quote the gateway asked last, without the credential it was sent: one that writes it back —
+     * «bad key …», a page that quotes the request — must not put it in the log or the report group.
+     * GatewayUnavailableException passes its detail through here, whatever the driver quoted.
+     */
+    public static function hide(string $text): string
+    {
+        return SecretMask::hide($text, self::$sent);
+    }
+
+    /**
+     * The credentials a request carries, in its headers and its body.
+     *
+     * @param array<string, string> $headers
+     * @param array<string, mixed> $options
+     * @return list<string>
+     */
+    private static function credentials(array $headers, array $options): array
+    {
+        $body = (array) ($options['json'] ?? $options['form_params'] ?? []);
+        $secrets = [
+            ...array_map(static fn(string $value): string => (string) preg_replace('/^Bearer /', '', $value), array_filter($headers, static fn(string $name): bool => preg_match(self::SECRET_HEADERS, $name) === 1, ARRAY_FILTER_USE_KEY)),
+            ...array_filter(array_intersect_key($body, array_flip(self::SECRET_FIELDS)), is_string(...)),
+        ];
+
+        return array_values(array_filter($secrets, static fn(string $secret): bool => strlen($secret) >= self::SECRET_LEAST));
     }
 
     /**
@@ -54,6 +98,30 @@ final class GatewayHttp
             is_string($value) && preg_match('/^\d{1,15}$/D', $value) === 1 => (int) $value,
             default => null,
         };
+    }
+
+    /**
+     * A code or status as a gateway may write one in its answer — a number, or its digits, below 0 too —; null for
+     * anything else.
+     */
+    public static function code(mixed $value): ?int
+    {
+        return match (true) {
+            is_int($value) => $value,
+            is_string($value) && preg_match('/^\s*-?\d{1,9}\s*$/D', $value) === 1 => (int) $value,
+            default => null,
+        };
+    }
+
+    /**
+     * An id as a gateway may write one in its answer — text, or a number above 0 —, held to `$pattern` (REFERENCE for a
+     * bank's reference); null for anything else.
+     */
+    public static function id(mixed $value, string $pattern): ?string
+    {
+        $id = is_int($value) && $value > 0 ? (string) $value : $value;
+
+        return is_string($id) && preg_match($pattern, $id) === 1 ? $id : null;
     }
 
     /**
@@ -127,6 +195,7 @@ final class GatewayHttp
      */
     private static function send(ClientInterface $http, string $name, string $method, string $url, array $options, array $headers): ResponseInterface
     {
+        self::$sent = self::credentials($headers, $options);
         $stopped = false;
         $tooLarge = sprintf('%s answered more than %d KiB; the answer was not read', $name, intdiv(self::ANSWER_MOST, 1024));
         try {

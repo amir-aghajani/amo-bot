@@ -9,7 +9,7 @@ nothing of it. Paths are under the [base address](Store-API.md#the-base-address)
 
 **The website shows reviews only while the shop says so**: the panel's «تنظیمات وب‌سایت › نظرات» switch
 ([Website](Website.md#reviews)), off as a website starts. Off, `GET` and `POST /reviews` both answer `404`
-(`نظرات مشتریان خاموش است: نظری نشان داده نمی‌شود و نظر تازه‌ای گرفته نمی‌شود.`): hide the reviews and their form.
+(`بخش نظرات مشتریان فعلا خاموش است و نظر تازه‌ای نمی‌گیرد.`): hide the reviews and their form.
 
 ## The reviews the shop shows
 
@@ -42,6 +42,11 @@ nothing of it. Paths are under the [base address](Store-API.md#the-base-address)
 Render the list on your server and keep it briefly, as the catalogue ([calling from your server](Store-API.md#calling-from-your-server)).
 
 ## Writing one
+
+It takes an optional `Idempotency-Key` header: a key your site makes for each review (a UUID), kept while that review is
+sent again after no answer. Sent again with it, the request answers the review the key wrote — never a second one, nor
+counted again, and its captcha token, good once, is not asked again —; the same key with other values is a `422` on
+`idempotency_key`. A key is remembered for 7 days.
 
 `POST /reviews` request
 ```json
@@ -81,7 +86,7 @@ read `GET /reviews` again to see it there.
    that is no key (`آواتار باید کلید یکی از آواتارهای خود وب‌سایت باشد: …`).
 3. The shop's room — `503` (`این فروشگاه الان نظر تازه‌ای نمی‌گیرد؛ کمی بعد دوباره امتحان کنید.`) while 200 reviews wait
    on support: try again later.
-4. The writer's pace — `429` with `Retry-After` (`نظر زیادی ثبت شده است؛ …`): 20 reviews an hour from one address
+4. The writer's pace — `429` with `Retry-After` (`نظرهای زیادی ثبت شده است؛ …`): 20 reviews an hour from one address
    network (an IPv6 address counted by its /48), 3 a day from one signed-in customer, and 20 an hour from every guest
    together — the shop's whole guest book.
 5. The captcha — `422` on `captcha` (`تایید امنیتی انجام نشد؛ دوباره تلاش کنید.`): a refused token still counts against

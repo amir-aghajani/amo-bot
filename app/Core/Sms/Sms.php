@@ -21,9 +21,9 @@ final class Sms
     /** Whether codes can go out: a driver is chosen and its sender built. */
     public function available(): bool
     {
-        $driver = trim((string) $this->config->get('sms.driver', 'none'));
+        $driver = trim((string) $this->config->get('sms.driver', SmsSenders::NONE));
 
-        return $this->sender !== null && $driver !== '' && $driver !== 'none';
+        return $this->sender !== null && $driver !== '' && $driver !== SmsSenders::NONE;
     }
 
     /** Whether agents' websites may send codes too, on the owner's account. */

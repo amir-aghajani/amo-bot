@@ -19,6 +19,16 @@ final class Validation
     /** A rating that is not RATING_MIN to RATING_MAX stars. */
     public const RATING_RANGE = 'امتیاز باید عددی بین 1 تا 5 باشد.';
 
+    /** A share taken off a price, or given of one, in whole percents: PERCENT_MIN to PERCENT_MAX — from 0 where none is a choice. */
+    public const PERCENT_MIN = 1;
+    public const PERCENT_MAX = 100;
+
+    /** «درصد تخفیف باید عددی بین 1 تا 100 باشد.» — a percent outside `$least` to PERCENT_MAX. */
+    public static function percentRange(string $label, int $least = self::PERCENT_MIN): string
+    {
+        return sprintf('%s باید عددی بین %d تا %d باشد.', $label, $least, self::PERCENT_MAX);
+    }
+
     /** A rating's stars, RATING_MIN to RATING_MAX (Persian digits too); null for anything else. */
     public static function rating(mixed $value): ?int
     {
@@ -43,6 +53,12 @@ final class Validation
     public static function noControl(string $label): string
     {
         return "{$label} نباید کاراکتر کنترلی داشته باشد.";
+    }
+
+    /** An amount of Toman typed that is none, is not above zero, or is past `$most`. */
+    public static function notAnAmount(int $most): string
+    {
+        return 'مبلغ باید عددی بیشتر از صفر به تومان و بدون اعشار باشد؛ حداکثر ' . Money::format($most) . '.';
     }
 
     /**

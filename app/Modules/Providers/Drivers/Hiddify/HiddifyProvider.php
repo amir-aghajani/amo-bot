@@ -14,11 +14,13 @@ use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\Raw;
+use Ramsey\Uuid\Uuid;
 
 /**
  * ProviderInterface for Hiddify Manager (10.50 and later), on HiddifyClient — the client of one server's panel, built by
@@ -74,12 +76,10 @@ final class HiddifyProvider implements ProviderInterface
     /** The category of a row of all-configs that is one config (the others are subscriptions). */
     private const CONFIG = 'config';
 
-    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/';
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
     /** One of Hiddify's paths (an admin's, the users'). */
-    private const SEGMENT = '/^[A-Za-z0-9_-]+$/';
-
-    private const HINT_SHAPE = "پاسخ پنل شکل \u{2068}API\u{2069} \u{2068}Hiddify\u{2069} را نداشت؛ آدرس پنل لینک پنل ادمین است تا پیش از UUID ادمین.";
+    private const SEGMENT = '/^[A-Za-z0-9_-]+$/D';
 
     /** @var array<string, string> The UUID of each client read or made (or being made), by name. */
     private array $uuids = [];
@@ -113,7 +113,7 @@ final class HiddifyProvider implements ProviderInterface
         $this->base = null;
         $me = Raw::objectOf($this->client->get(HiddifyClient::ADMIN . '/me/'));
         if (Raw::string($me, 'uuid') === '' && Raw::string($me, 'mode') === '') {
-            throw new UnexpectedResponseException(200, 'an answer without the admin', hint: self::HINT_SHAPE);
+            throw new UnexpectedResponseException(200, 'an answer without the admin', hint: HiddifyClient::HINT_SHAPE);
         }
         $this->role = Raw::string($me, 'mode');
 
@@ -132,7 +132,7 @@ final class HiddifyProvider implements ProviderInterface
     {
         $system = Raw::array(Raw::array(Raw::objectOf($this->client->get(HiddifyClient::ADMIN . '/server_status/')), 'stats'), 'system');
         if ($system === []) {
-            throw new UnexpectedResponseException(200, 'an answer without the host statistics', hint: self::HINT_SHAPE);
+            throw new UnexpectedResponseException(200, 'an answer without the host statistics', hint: HiddifyClient::HINT_SHAPE);
         }
 
         return new PanelStatus(
@@ -178,7 +178,7 @@ final class HiddifyProvider implements ProviderInterface
         if ($taken) {
             throw HiddifyApiException::nameTaken(self::USERS);
         }
-        $uuid = HiddifyKeys::uuid4();
+        $uuid = Uuid::uuid4()->toString();
         $this->uuids[$spec->name] = $uuid;
         unset($this->unanswered[$spec->name]);
         try {
@@ -220,7 +220,7 @@ final class HiddifyProvider implements ProviderInterface
         $base = ProviderException::readBefore(fn(): ?string => $this->linkBase()) ?? throw new ProviderException("Hiddify serves no subscription link the shop knows, so the link of {$name} is not renewed.");
 
         return $this->byName($name, function (string $uuid) use ($name, $base): ClientInfo {
-            $fresh = HiddifyKeys::uuid4();
+            $fresh = Uuid::uuid4()->toString();
             $user = $this->client->patch(self::path($uuid), ['uuid' => $fresh] + HiddifyKeys::wireGuard() + HiddifyKeys::ssh());
             $this->uuids[$name] = $fresh;
 
@@ -317,10 +317,7 @@ final class HiddifyProvider implements ProviderInterface
         }
         $base = $this->linkBase() ?? throw new ProviderException("Hiddify serves no subscription link the shop knows, so the configs of {$name}, served beside it, are not read.");
 
-        $rows = $this->client->asUser($base, self::uuidOf($user))->get(HiddifyClient::USER . '/all-configs/');
-        if ($rows !== [] && !array_is_list($rows)) {
-            throw new UnexpectedResponseException(200, 'an answer that is not the list of configs', hint: self::HINT_SHAPE);
-        }
+        $rows = $this->client->asUser($base, self::uuidOf($user))->list(HiddifyClient::USER . '/all-configs/');
 
         return ConfigLinks::clean(array_map(
             static fn(array $row): string => Raw::string($row, 'link'),
@@ -453,7 +450,7 @@ final class HiddifyProvider implements ProviderInterface
         $user = Raw::objectOf($this->client->get(self::path($uuid)));
         if (self::uuidOf($user) !== $uuid) {
             // Something answering with another shape is no user: read as one, it would be a client with no name or term.
-            throw new UnexpectedResponseException(200, 'an answer without the user asked for', hint: self::HINT_SHAPE);
+            throw new UnexpectedResponseException(200, 'an answer without the user asked for', hint: HiddifyClient::HINT_SHAPE);
         }
         if (Raw::bool($user, 'deleted')) {
             throw new NotFoundException('Hiddify GET ' . HiddifyClient::mask(self::path($uuid)) . ': the user is deleted');
@@ -463,7 +460,8 @@ final class HiddifyProvider implements ProviderInterface
     }
 
     /**
-     * Every user of the key's admin's branch; Hiddify answers none with a 404.
+     * Every user of the key's admin's branch; Hiddify answers none with a 404. A list without one user's UUID in it is
+     * something else's: read as one, it would say that every client is gone.
      *
      * @return list<array<string, mixed>>
      * @throws ProviderException
@@ -471,15 +469,18 @@ final class HiddifyProvider implements ProviderInterface
     private function users(): array
     {
         try {
-            $answer = $this->client->get(self::USERS);
+            $answer = $this->client->list(self::USERS);
         } catch (NotFoundException) {
             return [];
+        } catch (ResponseTooLargeException $e) {
+            throw $e->findsClients();
         }
-        if ($answer !== [] && !array_is_list($answer)) {
-            throw new UnexpectedResponseException(200, 'an answer that is not the list of users', hint: self::HINT_SHAPE);
+        $users = Raw::objectsOf($answer);
+        if ($answer !== [] && array_filter($users, static fn(array $user): bool => self::uuidOf($user) !== '') === []) {
+            throw new UnexpectedResponseException(200, 'a list of something else than users', hint: HiddifyClient::HINT_SHAPE);
         }
 
-        return Raw::objectsOf($answer);
+        return $users;
     }
 
     /**
@@ -588,7 +589,7 @@ final class HiddifyProvider implements ProviderInterface
             if ($kept !== false && $path === null) {
                 $path = $this->toldPath();
             }
-            $this->base = $path !== null ? self::origin($this->connection->baseUrl) . '/' . $path . '/' : false;
+            $this->base = $path !== null ? $this->connection->origin() . '/' . $path . '/' : false;
         }
 
         return $this->base === false ? null : $this->base;
@@ -678,7 +679,7 @@ final class HiddifyProvider implements ProviderInterface
         if ($this->version === null) {
             $version = Raw::string(Raw::objectOf($this->client->get(HiddifyClient::PANEL . '/info/')), 'version');
             if ($version === '') {
-                throw new UnexpectedResponseException(200, 'an answer without the panel\'s version', hint: self::HINT_SHAPE);
+                throw new UnexpectedResponseException(200, 'an answer without the panel\'s version', hint: HiddifyClient::HINT_SHAPE);
             }
             $this->version = $version;
         }
@@ -710,15 +711,6 @@ final class HiddifyProvider implements ProviderInterface
         return preg_match(self::SEGMENT, $path) === 1 ? $path : null;
     }
 
-    /** The scheme, host and port of an address. */
-    private static function origin(string $url): string
-    {
-        $parts = parse_url($url);
-        $port = isset($parts['port']) ? ':' . $parts['port'] : '';
-
-        return ($parts['scheme'] ?? 'https') . '://' . ($parts['host'] ?? '') . $port;
-    }
-
     /**
      * The UUID a value of a link is, or carries: itself, or base64 of its 16 bytes or its 32 hex digits (a Shadowsocks
      * 2022 user key); null for any other.
@@ -729,13 +721,12 @@ final class HiddifyProvider implements ProviderInterface
         if (preg_match(self::UUID, $lower) === 1) {
             return $lower;
         }
-        $text = strtr(trim($value), '-_', '+/');
-        $decoded = base64_decode($text . str_repeat('=', (4 - strlen($text) % 4) % 4), true);
+        $decoded = Raw::base64($value);
 
         return match (true) {
-            $decoded === false => null,
+            $decoded === null => null,
             strlen($decoded) === 16 => HiddifyKeys::format(bin2hex($decoded)),
-            preg_match('/^[0-9a-f]{32}$/i', $decoded) === 1 => HiddifyKeys::format($decoded),
+            preg_match('/^[0-9a-f]{32}$/Di', $decoded) === 1 => HiddifyKeys::format($decoded),
             default => null,
         };
     }

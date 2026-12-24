@@ -49,6 +49,26 @@ final class CallbackData
     }
 
     /**
+     * What a button that confirms something carries of its subject — a draft's values, a file's token, the key in force —,
+     * last among its arguments, for isAbout() to read back: a short mark, since a button holds no secret nor so long a
+     * text.
+     */
+    public static function mark(string|int ...$subject): string
+    {
+        return hash('crc32b', implode("\n", $subject));
+    }
+
+    /**
+     * Whether a button's `$args` say it is about `$subject` as it is now (mark()); one that says nothing is not.
+     *
+     * @param list<string> $args
+     */
+    public static function isAbout(array $args, string|int ...$subject): bool
+    {
+        return $args !== [] && end($args) === self::mark(...$subject);
+    }
+
+    /**
      * The arguments after `$prefix` — "plan:12:srv:3" after "plan:" is ['12', 'srv', '3'], "menu:subs" after
      * "menu:subs" is [] — or null when the data is not under that prefix ("menu:subsX" is not "menu:subs").
      *

@@ -20,7 +20,8 @@ use Illuminate\Database\Connection;
  * A card of a card method added or edited (a row of the panel's CardsEditor): its number, holder, bank, daily cap and
  * switch — a new one walked, an edit on its card; a card payments were shown keeps its number —, saved with the
  * method's other cards as they are now in one PUT, under the method's lock (Methods::saveCards(), Methods::locked()); an
- * edited card deleted meanwhile is said gone, nothing saved. A refusal names the card by its place («کارت ۲: …»). While the
+ * edited card deleted meanwhile is said gone, nothing saved, and one whose method was saved since the form was opened is
+ * refused (opened()). A refusal names the card by its place («کارت ۲: …»). While the
  * shop has customer groups a new card has no switch: it is made off and its groups open at once (pickGroups()), so a
  * card meant for a group is never shown to everyone meanwhile (and kept off, as the form said, when every group is
  * deleted before it is made); a shop without groups adds it as before.
@@ -76,11 +77,6 @@ final class PaymentCardFormScreen extends FormScreen
         return PaymentWords::under((string) ($state['label'] ?? ''), Fmt::bare(PaymentCardsScreen::TITLE));
     }
 
-    protected function saveLabel(array $state): string
-    {
-        return self::isNew($state) ? Words::CREATE : Words::SAVE;
-    }
-
     protected function intro(View $view, Admin $admin, array $state): void
     {
         if (Json::on($state, 'paid')) {
@@ -110,21 +106,23 @@ final class PaymentCardFormScreen extends FormScreen
         }
         if ($action === 'edit') {
             $method = Methods::find($admin, (int) ($admin->state(PaymentCardsScreen::ID)['method'] ?? 0));
-            foreach ((array) ($method['cards'] ?? []) as $card) {
-                if (is_array($card) && (int) ($card['id'] ?? 0) === self::id($args)) {
+            foreach (Json::rows($method ?? [], 'cards') as $card) {
+                if ((int) ($card['id'] ?? 0) === self::id($args)) {
                     $state = [
                         'key' => (int) $card['id'],
                         'method' => (int) ($method['id'] ?? 0),
                         'label' => (string) ($method['label'] ?? ''),
                         'paid' => (int) ($card['payments'] ?? 0) > 0,
-                        'number' => trim(chunk_split((string) ($card['number'] ?? ''), 4, ' ')),
+                        'number' => DescribedForm::grouped((string) ($card['number'] ?? '')),
                         'stored' => [
                             'number' => (string) ($card['number'] ?? ''),
                             'holder' => (string) ($card['holder'] ?? ''),
                             'bank' => (string) ($card['bank'] ?? ''),
-                            'daily_cap' => is_scalar($card['daily_cap'] ?? null) ? (string) (int) round((float) $card['daily_cap']) : null,
+                            'daily_cap' => Methods::cap($card),
                             'enabled' => Json::on($card, 'enabled'),
                         ],
+                        // Its method's: a card changed is a save of its method.
+                        'opened' => (string) ($method['updated_at'] ?? ''),
                     ];
 
                     return $this->begin($admin, $state, $this->form($admin, $state), walk: false);
@@ -164,7 +162,7 @@ final class PaymentCardFormScreen extends FormScreen
                 $cards[$index] = $typed + $cards[$index];
             }
 
-            return ['method' => Methods::saveCards($admin, $this->crypt, $method, $cards), 'before' => $before];
+            return ['method' => Methods::saveCards($admin, $this->crypt, self::opened($state) + $method, $cards), 'before' => $before];
         }, $methodId);
         $admin->forget(self::ID);
         if ($saved === null) {

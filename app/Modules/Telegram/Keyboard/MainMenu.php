@@ -181,8 +181,8 @@ final class MainMenu
 
     /**
      * A screen the menu opens, in place of the tapped message — or, `$fresh`, as a new message (under the greeting a
-     * /start link opened); with an inline menu it also gets «بازگشت» to the menu, since nothing under the text field
-     * leads back.
+     * /start link opened, or under a service's screen its «📚 آموزش اتصال» keeps); with an inline menu it also gets
+     * «بازگشت» to the menu, since nothing under the text field leads back.
      */
     public function screen(Context $ctx, string $text, ?InlineKeyboard $keyboard = null, ?string $backStyle = null, bool $fresh = false): void
     {
@@ -202,9 +202,9 @@ final class MainMenu
      * The menu's `reply_markup` for a customer, without the buttons of programs switched off (an agent keeps
      * «نمایندگی»: it is their account; the wheel is off for one without the customers' perks, Perks) — nor «📱 اپلیکیشن
      * فروشگاه» while the shop's mini app gives no address (it is off, or the shop is not on https). They stay on the
-     * admin's layout and come back with their program. A layout of
-     * nothing but such buttons, all off, gives the built-in menu in its form — never an empty keyboard, which Telegram
-     * refuses —, as KeyboardLayouts::get() does for one with nothing left in this shop.
+     * admin's layout and come back with their program. A layout of nothing but such buttons, all off, gives the built-in
+     * menu in its form — never an empty keyboard, which Telegram refuses —, as KeyboardLayouts::get() does for one with
+     * nothing left in this shop.
      *
      * @return array<string, mixed>
      */

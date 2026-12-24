@@ -55,6 +55,8 @@ final class ChangeFeed
         // A method's allow and block lists: its card's counts, and the customer page's «روش‌های پرداخت».
         'payment_method_users' => 'payment_methods',
         'orders' => 'orders',
+        // What came with an order: shown on its row, and given by a task that writes nothing else of it.
+        'order_gifts' => 'orders',
         'payments' => 'payments',
         // A bank SMS forwarded (Payments\Deposits): its list and its card's status follow the payments.
         'deposits' => 'payments',
@@ -83,6 +85,8 @@ final class ChangeFeed
         'wheel_spins' => 'rewards',
         'loyalty_tiers' => 'rewards',
         'cashback_rules' => 'rewards',
+        'gift_offers' => 'rewards',
+        'gift_items' => 'rewards',
         'lottery_draws' => 'rewards',
         'lottery_winners' => 'rewards',
         'discount_codes' => 'discounts',
@@ -90,7 +94,15 @@ final class ChangeFeed
         'tutorial_platforms' => 'tutorials',
         'tutorial_guides' => 'tutorials',
         'tutorial_media' => 'tutorials',
+        // Every settings page but a server's test terms (on the server's row); config.php's come through configWritten().
+        'settings' => self::SETTINGS,
+        'websites' => self::SETTINGS,
+        'mini_apps' => self::SETTINGS,
+        // «نرخ ارز»: the rates beside their settings, on one screen.
+        'exchange_rates' => self::SETTINGS,
     ];
+
+    private const SETTINGS = 'settings';
 
     /** The areas that are the installation's, not a shop's — the servers and the owner's work on them: one number each. */
     private const INSTALLATION = ['servers', 'grants', 'migrations'];
@@ -215,6 +227,13 @@ final class ChangeFeed
         }
     }
 
+    /** config.php was saved: settings the panels show, which no table keeps. */
+    public function configWritten(): void
+    {
+        $this->written(self::SETTINGS);
+        $this->count();
+    }
+
     /**
      * Treat a commit back to `$level` as the commit. The tests run each case inside a transaction rolled back
      * afterwards; for the feed, that transaction is the database.
@@ -233,10 +252,14 @@ final class ChangeFeed
         }
 
         $area = self::AREAS[$this->unprefixed($match[1])] ?? null;
-        if ($area === null) {
-            return;
+        if ($area !== null) {
+            $this->written($area);
         }
+    }
 
+    /** A write to `$area` counts from the commit it is part of. */
+    private function written(string $area): void
+    {
         // The installation's number, and the shop's own — every shop's while no one shop is the writer's.
         $keys = [self::key($area, null) => true];
         if (!in_array($area, self::INSTALLATION, true)) {

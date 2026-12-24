@@ -58,7 +58,7 @@ export interface ImportRunner {
 }
 
 /**
- * The import's steps while it reads or writes and the screen is on: `POST continue` — a step of the server's work, about
+ * The import's steps while it reads or writes and its page is open, on another of its sections too:`POST continue` — a step of the server's work, about
  * fifteen seconds — over and over, a second apart, each answer handed to `put`, until the import is no longer stepping
  * (reviewed, done, failed, cancelled). A step not taken — another one holds the import (another tab, the console) — is
  * asked again after a few seconds. A step that got no answer, or the server's own failure, is tried again after a wait

@@ -56,7 +56,7 @@ final class MiniAppSignInTest extends HttpTestCase
 
         self::assertSame(200, $response->getStatusCode(), (string) $response->getBody());
         $answer = $this->decode($response);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $answer['token']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}\z/', $answer['token']);
         self::assertSame([$customer->id, 'Ali', 'Rezaei', ['id' => self::TELEGRAM_ID, 'username' => 'ali'], '50000.00'], [
             $answer['customer']['id'],
             $answer['customer']['first_name'],

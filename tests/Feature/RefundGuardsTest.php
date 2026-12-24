@@ -22,6 +22,7 @@ use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
+use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Subscriptions\Services\ProvisioningService;
 use App\Modules\Subscriptions\Services\RefundQuotes;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
@@ -39,15 +40,14 @@ use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 
 /**
- * The prorated refund's guards, from the V10 review's probes (each with the value worked out by hand): the stale quote
- * caught by its fingerprint (the orders counted and what each counts), not only by what was paid; the term read off the
- * deadline when days were added on the panel by hand; a renewal inside a queued period begun but not yet started keeping
+ * The prorated refund's guards, each amount worked out by hand: the stale quote caught by its fingerprint (the orders
+ * counted and what each counts), not only by what was paid; the term read off the deadline when days were added on the panel by hand; a renewal inside a queued period begun but not yet started keeping
  * what its cap took; a refunded reset-traffic renewal putting its count back; an ended service brought back by a cheap
  * extra counting only what was bought since (`counted_from`); the orders from before 0.11.1 filled in by its upgrade, what
  * their counts used before a move or a renewed period seeded by it, and a count that lost track of its traffic since
  * refunding nothing of it (`unknown_usage`); extra devices measured over the days they were charged for; counters reset
- * on the panel by hand kept as used. Then the cases V10 checked by hand, and the integrity of the delete's one
- * transaction.
+ * on the panel by hand kept as used. Then renewals, extras, moves and transfers together, and the integrity of the
+ * delete's one transaction.
  */
 final class RefundGuardsTest extends HttpTestCase
 {
@@ -73,7 +73,7 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAQuoteWhoseOrdersChangedIsRefusedThoughWhatWasPaidIsTheSame(): void
     {
-        // V10 F1, under each rule: a renewal quoted, its payment refunded, the purchase of the same price counted in its place.
+        // Under each rule: a renewal quoted, its payment refunded, the purchase of the same price counted in its place.
         $cases = [
             'time' => [RenewalMethod::ResetTime, 25, 5, '120000.00', '20000.00'],
             'traffic' => [RenewalMethod::ResetTraffic, 5, 25, '120000.00', '20000.00'],
@@ -94,37 +94,39 @@ final class RefundGuardsTest extends HttpTestCase
             $response = $this->postJson("/api/admin/subscriptions/{$service->id}/delete", ['refund_amount' => '120000', 'refund_fingerprint' => $seen['fingerprint']]);
 
             $this->assertRefusedUnder('refund_amount', sprintf(SubscriptionActions::QUOTE_STALE, Money::format($paid), Money::format($amount)), $response);
-            self::assertSame($balance, $this->ali->balance(), "{$basis}: before: 120,000 more given back");
+            self::assertSame($balance, $this->ali->balance(), "{$basis}: nothing more given back");
             self::assertTrue(Subscription::query()->whereKey($service->id)->exists());
         }
     }
 
     public function testAQuoteWhoseOrdersChangedIsRefusedUnderBoth(): void
     {
-        // V10 F1c, P9's orders: purchase, reset traffic on day 10, reset time on day 20 — [R1, R2] counted; R2's payment
-        // refunded leaves [P, R1], 240,000 again.
+        // A purchase, its time reset on day 10, its traffic on day 20 (a reset of the traffic first would be ahead of the
+        // period in use, replaced by the next): the two renewals counted; the second one's payment refunded leaves the
+        // purchase and the first, 240,000 again.
         $service = $this->running();
         $this->sold($service);
         $this->day(10, $service, usedGb: 10);
-        $this->renewBy($service, RenewalMethod::ResetTraffic);
+        $this->renewBy($service, RenewalMethod::ResetTime);
         $this->day(20, $service->refresh(), usedGb: 20);
-        $second = $this->renewBy($service, RenewalMethod::ResetTime);
-        $this->day(25, $service->refresh(), usedGb: 23);
+        $second = $this->renewBy($service, RenewalMethod::ResetTraffic);
+        $this->day(25, $service->refresh(), usedGb: 3);
         $seen = $this->quote($service);
+        self::assertSame('240000.00', $seen['paid']);
         self::assertSame(200, $this->postJson("/api/admin/payments/{$second->payments()->firstOrFail()->id}/refund", [])->getStatusCode());
         $after = $this->quote($service);
-        self::assertSame(['240000.00', '28000.00'], [$after['paid'], $after['amount']]);
+        self::assertSame(['240000.00', '60000.00'], [$after['paid'], $after['amount']]);
         self::assertNotSame($seen['fingerprint'], $after['fingerprint']);
 
         $response = $this->postJson("/api/admin/subscriptions/{$service->id}/delete", ['refund_amount' => (string) (int) $seen['amount'], 'refund_fingerprint' => $seen['fingerprint']]);
 
-        $this->assertRefusedUnder('refund_amount', sprintf(SubscriptionActions::QUOTE_STALE, Money::format('240000'), Money::format('28000')), $response);
-        self::assertSame('120000.00', $this->ali->balance(), 'the refunded renewal\'s money alone (before: 100,000 more)');
+        $this->assertRefusedUnder('refund_amount', sprintf(SubscriptionActions::QUOTE_STALE, Money::format('240000'), Money::format('60000')), $response);
+        self::assertSame('120000.00', $this->ali->balance(), 'the refunded renewal\'s money alone');
     }
 
     public function testARefundedResetTrafficRenewalPutsItsCountBack(): void
     {
-        // V10 F2: 30 GB paid and 30 free, a reset-traffic renewal, then its payment refunded.
+        // 30 GB paid and 30 free, a reset-traffic renewal, then its payment refunded.
         $this->botSettings('refunds', ['refund_basis' => 'traffic']);
         foreach ([50 => '0.00', 20 => '40000.00'] as $usedGb => $true) {
             Carbon::setTestNow('2026-11-01 12:00:00');
@@ -140,13 +142,12 @@ final class RefundGuardsTest extends HttpTestCase
             self::assertSame(200, $this->postJson("/api/admin/payments/{$renewal->payments()->firstOrFail()->id}/refund", [])->getStatusCode());
 
             self::assertSame($usedGb * Traffic::GIGABYTE, $service->refresh()->prior_used_bytes, 'put back with the count');
-            self::assertSame($true, $this->quote($service)['amount'], "{$usedGb} GB used of 30 paid and 30 free (before: 40,000 and 120,000)");
+            self::assertSame($true, $this->quote($service)['amount'], "{$usedGb} GB used of 30 paid and 30 free");
         }
     }
 
     public function testAnEndedServiceBroughtBackByACheapExtraCountsOnlyWhatWasBoughtSince(): void
     {
-        // V10 F3.
         $this->extrasOnSale();
         // (a) Its traffic used up on day 1, then 1 GB bought for 2,000.
         $this->botSettings('refunds', ['refund_basis' => 'time']);
@@ -157,7 +158,7 @@ final class RefundGuardsTest extends HttpTestCase
         $this->paidExtra($depleted->refresh(), ExtraKind::Traffic, 1, '2000');
         self::assertSame([now()->getTimestamp(), 30 * Traffic::GIGABYTE], [$depleted->refresh()->counted_from?->getTimestamp(), $depleted->counted_used_bytes]);
         $quote = $this->quote($depleted);
-        self::assertSame(['2000.00', '0.00', 'not_counted'], [$quote['paid'], $quote['amount'], $quote['reason']], 'by time: extra traffic has none (before: 116,000 for 2,000)');
+        self::assertSame(['2000.00', '0.00', 'not_counted'], [$quote['paid'], $quote['amount'], $quote['reason']], 'by time: extra traffic has none');
         $this->botSettings('refunds', ['refund_basis' => 'both']);
         self::assertSame('2000.00', $this->quote($depleted)['amount'], 'the 1 GB, unused');
 
@@ -169,7 +170,7 @@ final class RefundGuardsTest extends HttpTestCase
         $this->used($expired, 3);
         $this->paidExtra($expired->refresh(), ExtraKind::Time, 1, '1000');
         $quote = $this->quote($expired);
-        self::assertSame(['1000.00', '0.00', 'not_counted'], [$quote['paid'], $quote['amount'], $quote['reason']], 'by traffic: extra time has none (before: 108,000 for 1,000)');
+        self::assertSame(['1000.00', '0.00', 'not_counted'], [$quote['paid'], $quote['amount'], $quote['reason']], 'by traffic: extra time has none');
         $this->botSettings('refunds', ['refund_basis' => 'both']);
         self::assertSame('1000.00', $this->quote($expired)['amount'], 'the day, its term waiting for the first connection');
     }
@@ -206,7 +207,7 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAHalfAppliedDeliveryRetriedStillCountsOnlyWhatBroughtItBack(): void
     {
-        // V10 R3: by time; its traffic used up on day 1; a reset-traffic renewal whose panel update fails after the counters reset.
+        // By time; its traffic used up on day 1; a reset-traffic renewal whose panel update fails after the counters reset.
         $this->botSettings('refunds', ['refund_basis' => 'time']);
         $service = $this->running();
         $this->sold($service);
@@ -232,12 +233,12 @@ final class RefundGuardsTest extends HttpTestCase
 
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status);
         self::assertNotNull($service->refresh()->counted_from, 'brought back from its end, though the retry read the counters reset');
-        self::assertSame(['120000.00', '120000.00'], [$this->quote($service)['paid'], $this->quote($service)['amount']], 'the purchase ended with its traffic: the renewal alone (before: 236,000)');
+        self::assertSame(['120000.00', '120000.00'], [$this->quote($service)['paid'], $this->quote($service)['amount']], 'the purchase ended with its traffic: the renewal alone');
     }
 
     public function testExtraDaysBoughtInAQueuedPeriodBegunButNotStartedBeginItFirst(): void
     {
-        // V10 R4: 5 days (5,000) bought on day 31; the period queued behind day 30 not begun by NextPeriodTask yet.
+        // 5 days (5,000) bought on day 31; the period queued behind day 30 not begun by NextPeriodTask yet.
         $this->extrasOnSale();
         $this->botSettings('refunds', ['refund_basis' => 'traffic']);
         $service = $this->running();
@@ -251,7 +252,7 @@ final class RefundGuardsTest extends HttpTestCase
 
         $service->refresh();
         self::assertSame([null, null, 40, 10, 20], [$service->period_ends_at, $service->next_period_bytes, intdiv($service->traffic_limit_bytes, Traffic::GIGABYTE), intdiv($service->usedBytes(), Traffic::GIGABYTE), intdiv($service->prior_used_bytes, Traffic::GIGABYTE)], 'begun as the task would: 30 GB left, the 20 the cap took kept as used');
-        self::assertSame('120000.00', $this->quote($service)['amount'], 'the renewal\'s 30 GB; the days have none (before: 200,000)');
+        self::assertSame('120000.00', $this->quote($service)['amount'], 'the renewal\'s 30 GB; the days have none');
         $this->botSettings('refunds', ['refund_basis' => 'both']);
         self::assertSame('121000.00', $this->quote($service)['amount'], 'the renewal\'s 29 days of 30 (116,000), the 5 days bought (5,000)');
     }
@@ -265,18 +266,23 @@ final class RefundGuardsTest extends HttpTestCase
         $this->day(1, $depleted, usedGb: 30);
         $this->service(ProvisioningService::class)->grant($depleted->refresh(), 0, 10 * Traffic::GIGABYTE);
         self::assertSame([now()->getTimestamp(), 30 * Traffic::GIGABYTE], [$depleted->refresh()->counted_from?->getTimestamp(), $depleted->counted_used_bytes]);
-        self::assertSame(['0.00', '0.00', 'nothing_paid'], [$this->quote($depleted)['paid'], $this->quote($depleted)['amount'], $this->quote($depleted)['reason']], 'its purchase ended with its traffic (before: 116,000 by time)');
+        self::assertSame(['0.00', '0.00', 'nothing_paid'], [$this->quote($depleted)['paid'], $this->quote($depleted)['amount'], $this->quote($depleted)['reason']], 'its purchase ended with its traffic');
 
         // A days prize for one whose deadline passed though no sync has said so: not taken.
         $expired = $this->running('ali_2', null, ['starts_at' => now()->subDays(31), 'expires_at' => now()->subDay()]);
         $this->sold($expired, ['fulfilled_at' => now()->subDays(31), 'created_at' => now()->subDays(31)]);
-        $this->expectException(RewardUnavailableException::class);
-        $this->service(Rewards::class)->give($this->ali, Reward::days(5), 'test', $expired->refresh());
+        $updated = count(FakeProvider::$updated);
+        try {
+            $this->service(Rewards::class)->give($this->ali, Reward::days(5), 'test', $expired->refresh());
+            self::fail('a service that ended was given days');
+        } catch (RewardUnavailableException) {
+            self::assertSame([$updated, null], [count(FakeProvider::$updated), $expired->refresh()->counted_from], 'nothing sent to its panel, nothing brought back');
+        }
     }
 
     public function testOldOrdersFilledInByTheUpgradeRefundNoMoreWhenThePlanChangesAfter(): void
     {
-        // V10 F4 (a): V8 T8 on an order from before 0.11.1 — 30 free days on day 1, the plan's term raised to 60 days later.
+        // (a) An order from before 0.11.1: 30 free days on day 1, the plan's term raised to 60 days later.
         $old = $this->running('ali_1');
         $this->sold($old, ['delivered_bytes' => null, 'delivered_hours' => null]);
         $this->day(1, $old, usedGb: 1);
@@ -292,15 +298,15 @@ final class RefundGuardsTest extends HttpTestCase
         $plan->forceFill(['traffic_gb' => 60])->save();
 
         $this->day(29, $old->refresh(), usedGb: 3);
-        self::assertSame('4000.00', $this->quote($old)['amount'], 'one paid day of 30 left (before: 62,000)');
+        self::assertSame('4000.00', $this->quote($old)['amount'], 'one paid day of 30 left');
         $this->used($oldB->refresh(), 20);
         $this->botSettings('refunds', ['refund_basis' => 'traffic']);
-        self::assertSame('40000.00', $this->quote($oldB)['amount'], '10 of the paid 30 GB left, the free 30 first (before: 80,000)');
+        self::assertSame('40000.00', $this->quote($oldB)['amount'], '10 of the paid 30 GB left, the free 30 first');
     }
 
     public function testAMoveBeforeTheUpgradeIsSeededAsUsedItsFreeTrafficTakenAsNone(): void
     {
-        // V10 F4 (c): V8 T3 moved before 0.11.1 kept what was used — 30 GB paid, 30 free, 50 used, then the move.
+        // A service moved before 0.11.1, what it had used kept by nothing: 30 GB paid, 30 free, 50 used, then the move.
         $target = $this->sellingServer('هلند');
         $this->planEntry($this->plan, $target);
         $moved = $this->running();
@@ -323,7 +329,7 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testARenewedPeriodBegunBeforeTheUpgradeIsSeeded(): void
     {
-        // V8 T2's queued period begun before 0.11.1 kept what the cap took: the count holds 30 GB of the 60 its orders delivered.
+        // A queued period begun before 0.11.1, what its cap took kept by nothing: the count holds 30 GB of the 60 its orders delivered.
         $service = $this->running();
         $this->sold($service);
         $this->day(20, $service, usedGb: 10);
@@ -345,7 +351,7 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testDaysAddedOnThePanelByHandAreFree(): void
     {
-        // V10 F5: support adds 30 days on the panel itself on day 1; the next sync moves the deadline alone.
+        // Support adds 30 days on the panel itself on day 1; the next sync moves the deadline alone.
         $service = $this->running();
         $this->sold($service);
         $this->day(1, $service, usedGb: 1);
@@ -355,14 +361,14 @@ final class RefundGuardsTest extends HttpTestCase
         self::assertSame(720, $service->refresh()->duration_hours, 'the row\'s term as it was');
         $this->day(29, $service, usedGb: 3);
 
-        self::assertSame(['4000.00', 0.0333], [$this->quote($service)['amount'], $this->quote($service)['time_left']], 'one paid day of 30 left, the 30 days added used last (before: 108,000)');
+        self::assertSame(['4000.00', 0.0333], [$this->quote($service)['amount'], $this->quote($service)['time_left']], 'one paid day of 30 left, the 30 days added used last');
         $this->botSettings('refunds', ['refund_basis' => 'time']);
-        self::assertSame('4000.00', $this->quote($service)['amount'], 'before: 120,000');
+        self::assertSame('4000.00', $this->quote($service)['amount'], 'by time alone too');
     }
 
     public function testExtraDevicesAreMeasuredOverTheDaysTheyWereChargedFor(): void
     {
-        // V10 F6: devices bought on day 10 (20 days charged), 30 free days given that day.
+        // Devices bought on day 10 (20 days charged), 30 free days given that day.
         $this->extraDevicesOnSale();
         $service = $this->running();
         $this->sold($service);
@@ -372,16 +378,16 @@ final class RefundGuardsTest extends HttpTestCase
         $this->service(SubscriptionActions::class)->extend($service->refresh(), $this->panelActor(), ['days' => 30, 'traffic_gb' => 0, 'notify' => false]);
 
         $this->day(20, $service->refresh(), usedGb: 10);
-        self::assertSame('45000.00', $this->quote($service)['amount'], 'the purchase\'s 10 days of 30 (40,000), the devices\' 10 of their 20 (5,000) — before: 48,000');
+        self::assertSame('45000.00', $this->quote($service)['amount'], 'the purchase\'s 10 days of 30 (40,000), the devices\' 10 of their 20 (5,000)');
         $this->day(35, $service->refresh(), usedGb: 10);
-        self::assertSame('0.00', $this->quote($service)['amount'], 'every paid day used, the devices\' too (before: 5,000)');
+        self::assertSame('0.00', $this->quote($service)['amount'], 'every paid day used, the devices\' too');
     }
 
     public function testARenewalInsideAQueuedPeriodBegunButNotStartedKeepsWhatTheCapTook(): void
     {
-        // V10 F7: traffic basis, unused traffic not carried. The free 30 GB were given before the renewal was queued: the
-        // queued period holds the renewal's 30 GB alone, so it is left whole (before 0.11.1 round 3: 0) — and once that
-        // period began, what the cap took of the free traffic is not told apart from free traffic given since: last.
+        // Traffic basis, unused traffic not carried. The free 30 GB were given before the renewal was queued: the queued
+        // period holds the renewal's 30 GB alone, so it is left whole — and once that period began, what the cap took of
+        // the free traffic is not told apart from free traffic given since: last.
         $this->botSettings('refunds', ['refund_basis' => 'traffic']);
         foreach ([30 => ['120000.00', '120000.00', 50], 0 => ['120000.00', '240000.00', 20]] as $freeGb => [$before, $after, $prior]) {
             Carbon::setTestNow('2026-11-01 12:00:00');
@@ -398,7 +404,7 @@ final class RefundGuardsTest extends HttpTestCase
             self::assertSame($before, $this->quote($service)['amount'], "{$freeGb} GB free, before the second renewal");
             $this->renewBy($service, RenewalMethod::Extend);
             self::assertSame($prior * Traffic::GIGABYTE, $service->prior_used_bytes, 'what the cap took kept as used');
-            self::assertSame($after, $this->quote($service)['amount'], "{$freeGb} GB free, after it (before: 240,000 either way)");
+            self::assertSame($after, $this->quote($service)['amount'], "{$freeGb} GB free, after it");
             $this->service(NextPeriodTask::class)->run();
             self::assertSame($after, $this->quote($service->refresh())['amount'], 'nothing more once the task ran');
         }
@@ -406,7 +412,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testCountersResetOnThePanelByHandAreKeptAsUsed(): void
     {
-        // V10 F8.
         $service = $this->running();
         $this->sold($service);
         $this->day(10, $service, usedGb: 20);
@@ -416,34 +421,37 @@ final class RefundGuardsTest extends HttpTestCase
         $this->service(ProvisioningService::class)->inspect($service);
 
         self::assertSame([0, 20 * Traffic::GIGABYTE], [$service->refresh()->usedBytes(), $service->prior_used_bytes]);
-        self::assertSame('40000.00', $this->quote($service)['amount'], 'before: 80,000');
+        self::assertSame('40000.00', $this->quote($service)['amount'], 'no more than before the reset');
     }
 
     public function testTwoRenewalsOfDifferentPlansAndAQueuedPeriod(): void
     {
-        // V10 G1: A on day 0, B (200,000, 60 days, 100 GB) on day 10, A on day 20.
+        // A on day 0, B (200,000, 60 days, 100 GB) on day 10, A on day 20 — which replaces B, ahead of the period
+        // in use (its money the shop's): the purchase and the second A counted, A running days 30-60.
         $big = $this->plan(['name' => 'دوماهه', 'price' => '200000.00', 'duration_hours' => 1440, 'traffic_gb' => 100], $this->server);
         $service = $this->running();
         $this->sold($service);
         $this->day(10, $service, usedGb: 10);
-        $this->renewBy($service, RenewalMethod::Extend, $big);
+        $b = $this->renewBy($service, RenewalMethod::Extend, $big);
         $this->day(20, $service->refresh(), usedGb: 20);
-        $this->renewBy($service, RenewalMethod::Extend);
+        $a = $this->renewBy($service, RenewalMethod::Extend);
+        self::assertSame([$a->id, $this->plan->id], [$b->refresh()->replaced_by, $service->plan_id]);
         $this->day(25, $service, usedGb: 25);
-        self::assertSame(['440000.00', '340000.00'], [$this->quote($service)['paid'], $this->quote($service)['amount']]);
+        self::assertSame(['240000.00', '140000.00'], [$this->quote($service)['paid'], $this->quote($service)['amount']], 'the purchase\'s 5 days and 5 GB left of 30, the second A whole');
         $this->day(31, $service->refresh(), usedGb: 26);
-        self::assertSame('316666.00', $this->quote($service)['amount']);
+        self::assertSame('116000.00', $this->quote($service)['amount']);
         $this->service(NextPeriodTask::class)->run();
         $service->refresh();
-        self::assertSame([130, 0, 30], [intdiv($service->traffic_limit_bytes, Traffic::GIGABYTE), $service->usedBytes(), intdiv($service->prior_used_bytes, Traffic::GIGABYTE)]);
-        self::assertSame('316666.00', $this->quote($service)['amount']);
+        self::assertSame([30, 0, 30], [intdiv($service->traffic_limit_bytes, Traffic::GIGABYTE), $service->usedBytes(), intdiv($service->prior_used_bytes, Traffic::GIGABYTE)]);
+        self::assertSame('116000.00', $this->quote($service)['amount']);
         $this->day(40, $service, usedGb: 10);
-        self::assertSame('286666.00', $this->quote($service)['amount']);
+        self::assertSame('80000.00', $this->quote($service)['amount']);
     }
 
     public function testExtraTimeTrafficAndDevicesTogether(): void
     {
-        // V10 G2.
+        // On day 20: the purchase's 8 GB of 30, less than its 10 days of 30 (32,000), the extra traffic and days whole
+        // (30,000), the devices' 20 of the 30 days they were charged for (13,333).
         $this->extraDevicesOnSale();
         $service = $this->running();
         $this->sold($service);
@@ -458,7 +466,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAMoveAfterFreeTrafficAndAPaidExtra(): void
     {
-        // V10 G4.
         $this->extrasOnSale();
         $target = $this->sellingServer('هلند');
         $this->planEntry($this->plan, $target);
@@ -481,7 +488,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAResetTermRenewalThenExtras(): void
     {
-        // V10 G6.
         $this->extrasOnSale();
         $service = $this->running();
         $this->sold($service);
@@ -497,7 +503,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testATransferARenewalATransferBackAndARenewal(): void
     {
-        // V10 G7.
         $service = $this->running();
         $this->sold($service);
         $this->day(1, $service, usedGb: 0);
@@ -511,8 +516,8 @@ final class RefundGuardsTest extends HttpTestCase
         $mine = $this->renewBy($service->refresh(), RenewalMethod::Extend);
         $this->day(10, $service->refresh(), usedGb: 5);
 
-        // Ali's purchase runs days 0-30, Sara's renewal 30-60, his own 60-90 — all queued behind day 30: on day 10 his
-        // renewal is whole, whoever paid for the days before it (before 0.11.1 round 3: 80,000, Sara's taken as free).
+        // Ali's purchase runs days 0-30; Sara's renewal, queued behind day 30, was replaced by his own (30-60): on day 10
+        // his renewal is whole, whoever paid for the days before it.
         $this->botSettings('refunds', ['refund_basis' => 'time']);
         self::assertSame([[$mine->id], '120000.00'], [array_column($this->quote($service)['orders'], 'id'), $this->quote($service)['amount']]);
         $this->botSettings('refunds', ['refund_basis' => 'both']);
@@ -521,7 +526,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testOnlyGiftOrdersGiveNothing(): void
     {
-        // V10 G8.
         $service = $this->running();
         $this->sold($service, ['pricing' => OrderPricing::Gift]);
         $quote = $this->quote($service);
@@ -533,7 +537,7 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAFeeOfThirtySevenPercent(): void
     {
-        // V10 G9.
+        // 19 of 30 GB left, less than the 23 of 30 days: 78,189.99…; 63% of it is 49,259.69…
         $service = $this->running();
         $this->sold($service, ['amount' => '123457.89']);
         $this->botSettings('refunds', ['refund_fee_percent' => 37]);
@@ -544,7 +548,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testThreeOrdersTheirSharesAddUpWithinEach(): void
     {
-        // V10 G10.
         $this->extrasOnSale();
         $service = $this->running();
         $this->sold($service, ['amount' => '100000.01']);
@@ -566,7 +569,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testNothingMovesWhenTheRemovingTransactionFailsAfterTheCredit(): void
     {
-        // V10 H1.
         $db = $this->service(ConnectionInterface::class);
         self::assertInstanceOf(Connection::class, $db);
         $orders = $db->getTablePrefix() . 'orders';
@@ -584,7 +586,6 @@ final class RefundGuardsTest extends HttpTestCase
 
     public function testAnAgentsPoolLineThatFailsTakesTheWholeDeleteBack(): void
     {
-        // V10 H2.
         $db = $this->service(ConnectionInterface::class);
         self::assertInstanceOf(Connection::class, $db);
         $lines = $db->getTablePrefix() . 'traffic_transactions';
@@ -672,12 +673,16 @@ final class RefundGuardsTest extends HttpTestCase
         FakeProvider::mirror($service);
     }
 
-    /** A renewal of the service on `$plan` (the shop's) by `$method`, paid from the wallet and delivered; the service read again. */
+    /**
+     * A renewal of the service on `$plan` (the shop's) by `$method`, paid from the wallet and delivered — replacing a
+     * renewal ahead, its customer shown it (CustomerRenewal::ahead()) —; the service read again.
+     */
     private function renewBy(Subscription $service, RenewalMethod $method, ?Plan $plan = null): Order
     {
         $plan ??= $this->plan;
         $this->service(WalletService::class)->credit($service->user, $plan->price, 'test');
         $order = $this->service(OrderService::class)->createRenewal($service->user, $service, $plan, $method);
+        $order->forceFill(['replaces_seen' => CustomerRenewal::ahead($service)->modelKeys()])->save();
         $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
         self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, (string) $order->notes);
         $service->refresh();

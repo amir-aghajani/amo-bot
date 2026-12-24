@@ -41,9 +41,13 @@ export function useReportGroupActions() {
     mutationFn: () => api.post('/bot/report-group/test'),
     onSuccess: (result) => {
       apply(result)
-      if (result.queued === 0) toast.error('همه بخش‌های گزارش خاموش است؛ پیامی فرستاده نشد')
-      else if (result.sent === result.queued) toast.success(`پیام تست به ${formatNumber(result.sent)} تاپیک فرستاده شد`)
-      else toast.warning(`${formatNumber(result.queued - result.sent)} پیام تست در صف ارسال ماند`)
+      const { queued, sent, group } = result
+      // `sent` counts the reports that waited before the test too: what is left of it is told by the queue.
+      const left = Math.min(queued, group.waiting)
+      if (queued === 0) toast.error('همه بخش‌های گزارش خاموش است؛ پیامی فرستاده نشد')
+      else if (left > 0) toast.warning(`${formatNumber(left)} پیام تست در صف ارسال ماند`)
+      else if (sent < queued) toast.error(`تلگرام ${formatNumber(queued - sent)} پیام تست را نپذیرفت؛ «بررسی دوباره» را بزنید`)
+      else toast.success(`پیام تست به ${formatNumber(queued)} تاپیک فرستاده شد`)
     },
   })
 

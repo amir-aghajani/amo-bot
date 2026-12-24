@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Exceptions\TooManyAttemptsException;
+use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\PlanCategoryService;
@@ -27,18 +28,24 @@ use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Enums\ExtraKind;
+use App\Modules\Subscriptions\Enums\RenewalMethod;
 use App\Modules\Subscriptions\Services\AutoRenewal;
 use App\Modules\Subscriptions\Services\CustomerRenewal;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Telegram\Texts\BotText;
 use App\Modules\Users\Models\User;
+use App\Modules\Users\Models\WalletTransaction;
 use App\Modules\Users\Services\WalletService;
+use App\Support\Prices\CustomerPriceStyle;
+use App\Support\Prices\PriceCurrency;
+use App\Support\Prices\PriceStyle;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
 
@@ -83,6 +90,26 @@ final class DiscountsTest extends DatabaseTestCase
         self::assertSame(20, $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'pct')->code?->percent, 'typed in any case');
     }
 
+    /** All of the price off, or more than all of it: the order costs nothing, uses the code once, and gives nothing back. */
+    #[TestWith([DiscountType::Free, '0'])]
+    #[TestWith([DiscountType::Fixed, '500000'])]
+    #[TestWith([DiscountType::Percent, '100'])]
+    public function testACodeOfTheWholePriceMakesAnOrderThatCostsNothingAndGivesNothingBack(DiscountType $type, string $value): void
+    {
+        $code = $this->discountCode('WHOLE', 0, ['type' => $type, 'value' => $value, 'per_user' => 1]);
+        $order = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->server, quote: $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'WHOLE'));
+        self::assertSame(['0.00', '100000.00', $code->id], [$order->amount, $order->discount_amount, $order->discount_code_id]);
+
+        $this->service(PaymentService::class)->createForOrder($order, $this->walletMethod());
+
+        self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status, (string) $order->notes);
+        self::assertCount(1, FakeProvider::$created);
+        $this->assertRefused(DiscountCodes::USED_BY_YOU, fn() => $this->pricing()->purchase($this->ali->refresh(), $this->plan, $this->server, 'WHOLE'));
+
+        self::assertTrue($this->service(PaymentService::class)->refund($order->payments()->firstOrFail(), 'admin', null));
+        self::assertSame(['0.00', 0], [$this->ali->balance(), WalletTransaction::query()->count()], 'nothing paid, nothing back');
+    }
+
     public function testACodeIsTypedInAnyCaseAndWithPersianDigits(): void
     {
         $this->discountCode('YALDA1405', 10);
@@ -114,12 +141,21 @@ final class DiscountsTest extends DatabaseTestCase
         $this->assertRefused($words, fn() => $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'NOWRUZ'));
     }
 
+    public function testALargerOrdersRefusalSaysItsLeastInThePriceStyleOfTheCustomerItAnswers(): void
+    {
+        $this->discountCode('NOWRUZ', 20, ['min_amount' => '150000']);
+        $price = fn() => $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'NOWRUZ');
+
+        CustomerPriceStyle::run(new PriceStyle(PriceCurrency::Toman, 3, 'هزار تومان'), fn() => $this->assertRefused('این کد تخفیف برای سفارش‌های دست‌کم ۱۵۰ هزار تومان است.', $price));
+        $this->assertRefused('این کد تخفیف برای سفارش‌های دست‌کم ۱۵۰٬۰۰۰ تومان است.', $price, 'answering no customer: full Toman');
+    }
+
     public function testAnUnknownCodeAndOneNotStartedSaySo(): void
     {
         $this->assertRefused(DiscountCodes::NOT_FOUND, fn() => $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'NOPE'));
 
         $this->discountCode('LATER', 20, ['starts_at' => '2026-10-08 20:30:00']);
-        $this->assertRefused('این کد تخفیف از ۱۶ مهر ۱۴۰۵، ۲۰:۳۰ فعال می‌شود.', fn() => $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'LATER'));
+        $this->assertRefused('این کد تخفیف از ۱۷ مهر ۱۴۰۵، ۰۰:۰۰ فعال می‌شود.', fn() => $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'LATER'));
 
         // Another shop's code is no code of this one's.
         $bot = $this->agentBot($this->agent(overrides: ['telegram_id' => 6001]));
@@ -362,6 +398,28 @@ final class DiscountsTest extends DatabaseTestCase
         $codes->delete($code);
     }
 
+    public function testAnOrderMadeWithACodeAsItIsBeingDeletedKeepsIt(): void
+    {
+        $code = $this->discountCode('ONCE', 10);
+        $quote = $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'ONCE');
+        $order = null;
+        // The order comes in while the delete waits for the code's row lock.
+        $this->db()->beforeExecuting(function (string $sql) use (&$order, $quote): void {
+            if ($order === null && preg_match('/^select .* from "\w*discount_codes"/', $sql) === 1) {
+                $order = false;
+                $order = $this->service(OrderService::class)->openPurchase($this->ali, $this->plan, $this->server, quote: $quote);
+            }
+        });
+
+        try {
+            $this->service(DiscountCodes::class)->delete($code);
+            self::fail('the code was deleted under an order made with it');
+        } catch (DiscountInUseException) {
+            self::assertInstanceOf(Order::class, $order);
+            self::assertTrue(DiscountCode::query()->whereKey($code->id)->exists());
+        }
+    }
+
     public function testAUseTheirOwnOtherUnpaidOrderHoldsIsSaidSoWithThatOrder(): void
     {
         $this->discountCode('ONE', 10, ['per_user' => 1]);
@@ -401,9 +459,26 @@ final class DiscountsTest extends DatabaseTestCase
         $this->service(PaymentActions::class)->approve($this->receipt($this->cardPayment($second, $this->cardMethod())), $this->panelActor());
 
         self::assertSame(OrderStatus::Fulfilled, $first->refresh()->status, 'the first paid is their first purchase');
-        self::assertSame([OrderStatus::Failed, FirstPurchaseUsedException::code('WELCOME')->getMessage()], [$second->refresh()->status, $second->notes], 'the other fails for support to give its money back');
+        self::assertSame([OrderStatus::Cancelled, FirstPurchaseUsedException::code('WELCOME')->getMessage()], [$second->refresh()->status, $second->notes], 'the other is not theirs at that price');
+        self::assertSame($second->amount, $this->ali->balance(), 'its money in their wallet');
         self::assertCount(1, FakeProvider::$created);
         self::assertSame([self::text(BotText::PayFirstPurchaseUsed, ['order' => $second->id])], $this->telegram()->sentTo(self::TELEGRAM_ID), 'its customer told why, as for the first-purchase price');
+    }
+
+    public function testOfOrdersMadeWithAFirstPurchaseCodeAndPaidAtOnceTheNewestFirstOneIsDelivered(): void
+    {
+        $this->discountCode('WELCOME', 50, ['first_purchase_only' => true]);
+        $orders = [];
+        foreach ([$this->plan, $this->plan(['name' => 'دوماهه', 'price' => '200000.00'], $this->server), $this->plan(['name' => 'سه‌ماهه', 'price' => '300000.00'], $this->server)] as $plan) {
+            $orders[] = $this->service(OrderService::class)->openPurchase($this->ali, $plan, $this->server, quote: $this->pricing()->purchase($this->ali, $plan, $this->server, 'WELCOME'));
+        }
+
+        foreach (array_reverse($orders) as $order) {
+            $this->paidByCard($order);
+        }
+
+        $used = [OrderStatus::Cancelled,FirstPurchaseUsedException::code('WELCOME')->getMessage()];
+        self::assertSame([$used, $used, [OrderStatus::Fulfilled, null]], array_map(static fn(Order $order): array => [$order->refresh()->status, $order->notes], $orders));
     }
 
     public function testAFirstPurchaseCodeHoldsAgainOnceTheFirstPurchaseWasRefunded(): void
@@ -446,33 +521,33 @@ final class DiscountsTest extends DatabaseTestCase
         self::assertSame(0, Order::query()->where('user_id', $this->ali->id)->count(), 'he ordered nothing');
     }
 
-    public function testTheUsesAreCountedByALockingReadUnderTheCodesLock(): void
+    public function testTheCodesRowIsLockedBeforeItsOrderReadsAnythingAndItsUsesAreCountedPlainly(): void
     {
-        // Under MySQL's repeatable read a plain count after the code's row lock may read the snapshot the checkout's
-        // transaction took before it (an agent's shop reads its own row first), without the order another customer just
-        // made with the code. SQLite has no row locks: the lock each read asks for is written into its SQL as a comment.
-        $code = $this->discountCode('LAST', 10, ['max_uses' => 1]);
-        $db = $this->db();
-        $grammar = $db->getQueryGrammar();
-        $db->setQueryGrammar(new class ($db) extends SQLiteGrammar {
-            protected function compileLock(QueryBuilder $query, $value): string
-            {
-                return $value === false ? '/* shared lock */' : '/* update lock */';
-            }
-        });
-        $counts = [];
-        try {
-            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$counts): void {
-                if (str_contains($query->sql, 'AS uses_all')) {
-                    $counts[] = $query->sql;
-                }
-            }, fn() => $this->service(DiscountCodes::class)->reserve($code->id, $this->ali));
-        } finally {
-            $db->setQueryGrammar($grammar);
-        }
+        // Under MySQL's repeatable read the first plain read of a transaction fixes what its later ones see: the code's
+        // row locked after one, the count could miss the order another customer just made with it. A count that locks
+        // what it reads would hold up another unused code's order. SQLite has no row locks: the lock each read asks for is
+        // written into its SQL as a comment. A renewal reads plainly before it locks the customer, a purchase after.
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali-lock');
+        $orders = $this->service(OrderService::class);
+        $codes = [$this->discountCode('BUY', 10, ['max_uses' => 1]), $this->discountCode('RENEW', 10, ['max_uses' => 1])];
+        $bought = $this->pricing()->purchase($this->ali, $this->plan, $this->server, 'BUY');
+        $renewed = $this->pricing()->renewal($this->ali, $service, $this->plan, 'RENEW');
+        $asked = [
+            'a purchase' => $this->selectsOf(fn() => $orders->openPurchase($this->ali, $this->plan, $this->server, quote: $bought)),
+            'a renewal' => $this->selectsOf(fn() => $orders->openRenewal($this->ali, $service, $this->plan, RenewalMethod::Extend, quote: $renewed)),
+        ];
 
-        self::assertCount(1, $counts);
-        self::assertStringContainsString('/* shared lock */', $counts[0], 'the orders made with it committed by now, whatever the transaction read before');
+        foreach ($asked as $order => $selects) {
+            $locks = array_keys(array_filter($selects, static fn(string $sql): bool => str_contains($sql, 'discount_codes" where') && str_contains($sql, '/* update lock */')));
+            $plain = array_keys(array_filter($selects, static fn(string $sql): bool => !str_contains($sql, ' lock */')));
+            $counts = array_keys(array_filter($selects, static fn(string $sql): bool => str_contains($sql, 'AS uses_all')));
+            self::assertNotSame([], $locks, "{$order} locks its code's row");
+            self::assertNotSame([], $plain);
+            self::assertLessThan($plain[0], $locks[0], "{$order} read before it: {$selects[$plain[0]]}");
+            self::assertCount(1, $counts);
+            self::assertContains($counts[0], $plain, "{$order} counts the uses without a lock");
+        }
+        self::assertSame([1, 1], array_map(static fn(DiscountCode $code): int => $code->orders()->count(), $codes));
     }
 
     public function testAnOrderMadeWithACodeExpiresOnceItsHoldIsOverAndGivesItsUseBack(): void
@@ -509,7 +584,8 @@ final class DiscountsTest extends DatabaseTestCase
         self::assertSame(OrderStatus::Pending, $order->refresh()->status, 'its receipt is with support');
 
         $this->botSettings('discounts', ['hold_minutes' => 0]);
-        $other = $this->service(OrderService::class)->openPurchase($this->customer(['telegram_id' => 7001]), $this->plan, $this->server, quote: $this->pricing()->purchase($this->customer(['telegram_id' => 7002]), $this->plan, $this->server, 'ONCE'));
+        $sara = $this->customer(['telegram_id' => 7001]);
+        $other = $this->service(OrderService::class)->openPurchase($sara, $this->plan, $this->server, quote: $this->pricing()->purchase($sara, $this->plan, $this->server, 'ONCE'));
         Carbon::setTestNow('2026-10-09 15:00:00');
         $this->service(ExpireOrdersTask::class)->run();
         self::assertSame(OrderStatus::Pending, $other->refresh()->status, 'no hold of its own: the two days');
@@ -553,7 +629,7 @@ final class DiscountsTest extends DatabaseTestCase
         $this->buyWith($order);
 
         $report = ReportMessage::query()->where('topic', Topic::Purchases->value)->latest('id')->value('text');
-        self::assertStringContainsString('🏷 تخفیف: ۱۵٬۰۰۰ تومان · حراج ۱۰٪ · کد NOWRUZ', (string) $report);
+        self::assertStringContainsString("🏷 تخفیف: ۱۵٬۰۰۰ تومان · حراج ۱۰٪ · \u{200F}\u{2068}کد NOWRUZ\u{2069}", (string) $report);
     }
 
     public function testAnAgentsShopHasItsOwnCodesAndSales(): void
@@ -596,7 +672,7 @@ final class DiscountsTest extends DatabaseTestCase
         $this->ali->forceFill(['discount_percent' => 5])->save();
         $web = $this->webCustomer(['discount_percent' => 12]);
 
-        $kept = $this->service(\App\Modules\Accounts\Services\AccountMerger::class)->merge($this->ali, $web, \App\Modules\Accounts\Services\AccountMerger::BY_CUSTOMER);
+        $kept = $this->service(AccountMerger::class)->merge($this->ali, $web, AccountMerger::BY_CUSTOMER);
 
         self::assertSame(12, $kept->refresh()->discount_percent);
     }
@@ -604,6 +680,37 @@ final class DiscountsTest extends DatabaseTestCase
     private function pricing(): Pricing
     {
         return $this->service(Pricing::class);
+    }
+
+    /**
+     * What `$work` selects inside a transaction of its own, in order, the lock a select asks for written in it.
+     *
+     * @param \Closure(): Order $work
+     * @return list<string>
+     */
+    private function selectsOf(\Closure $work): array
+    {
+        $db = $this->db();
+        $grammar = $db->getQueryGrammar();
+        $db->setQueryGrammar(new class ($db) extends SQLiteGrammar {
+            protected function compileLock(QueryBuilder $query, $value): string
+            {
+                return $value === false ? '/* shared lock */' : '/* update lock */';
+            }
+        });
+        $selects = [];
+        $outside = $db->transactionLevel();
+        try {
+            $this->whileListening(QueryExecuted::class, static function (QueryExecuted $query) use (&$selects, $db, $outside): void {
+                if ($db->transactionLevel() > $outside && str_starts_with($query->sql, 'select')) {
+                    $selects[] = $query->sql;
+                }
+            }, $work);
+        } finally {
+            $db->setQueryGrammar($grammar);
+        }
+
+        return $selects;
     }
 
     /** The order paid from the wallet, its price credited first — and delivered. */

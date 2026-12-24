@@ -28,7 +28,9 @@ use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -40,6 +42,8 @@ use Tests\TestCase;
  */
 final class NxPanelProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const TOKEN = 'nxt_4f9a1c7e2b8d6a3f5e0c9b7a1d2e4f6a8c0b3d5e';
     private const NOW = '2026-12-03 10:00:00';
     private const MONTH = 30 * 86400;
@@ -57,12 +61,6 @@ final class NxPanelProviderTest extends TestCase
     {
         parent::setUp();
         Carbon::setTestNow(new Carbon(self::NOW, 'UTC'));
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        parent::tearDown();
     }
 
     public function testTheConnectionTestReadsTheTokenHoldsItsScopesAndThePanelsRelease(): void
@@ -214,7 +212,7 @@ final class NxPanelProviderTest extends TestCase
 
         $first = $this->panel->request(0)->getHeaderLine('Idempotency-Key');
         $second = $this->panel->request(1)->getHeaderLine('Idempotency-Key');
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $first);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', $first);
         self::assertNotSame($first, $second, 'never one of a name: the panel would replay an old answer after a delete');
 
         // Made again under the same name (deleted in between): a key of its own still.
@@ -350,6 +348,29 @@ final class NxPanelProviderTest extends TestCase
         $provider->updateClient(new ClientSpec('amir_1', enabled: false, telegramId: 42));
         self::assertSame(['GET /api/v1/users/7', 'PATCH /api/v1/users/7'], $this->sent());
         self::assertSame(['enable' => false, 'volume' => 0, 'ipLimit' => 0, 'expiry' => 0, 'duration' => 0], $this->panel->params(1), 'its contacts as they were: not sent');
+    }
+
+    public function testAnUpdateSwitchesOffAnAutomaticResetTheUserHad(): void
+    {
+        $provider = $this->provider([self::json(200, self::page([self::user(['autoReset' => true, 'resetDays' => 30])])), self::json(200, self::user())]);
+
+        $provider->updateClient(new ClientSpec('amir_1', telegramId: 42));
+
+        self::assertFalse($this->panel->params(1)['autoReset'] ?? null, 'the quota is once a term');
+    }
+
+    /** A user answered without its id is no address: user 0's 404 would read as a client gone, a delete as done. */
+    public function testAUserWithoutItsIdIsNeverWrittenTo(): void
+    {
+        $provider = $this->provider([self::json(200, self::page([self::user(['id' => null])]))]);
+
+        try {
+            $provider->deleteClient('amir_1');
+            self::fail('no id to delete by');
+        } catch (UnexpectedResponseException $e) {
+            self::assertFalse($e->mayHaveBeenDone());
+            self::assertSame(['GET /api/v1/users'], $this->sent());
+        }
     }
 
     public function testACustomerWithoutATelegramIdLeavesNoneOfTheOneBefore(): void
@@ -551,13 +572,13 @@ final class NxPanelProviderTest extends TestCase
         self::assertSame(['GET /api/v1/users', 'PATCH /api/v1/users/7', 'PATCH /api/v1/users/7'], $this->sent(), 'the link first: credentials changed under the old link would reach whoever holds it');
         $subId = $this->panel->params(1)['subId'];
         self::assertSame(['subId'], array_keys($this->panel->params(1)));
-        self::assertMatchesRegularExpression('/^[0-9a-f]{24}$/', $subId);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{24}\z/', $subId);
 
         $sent = $this->panel->params(2)['config'];
         self::assertSame(['config'], array_keys($this->panel->params(2)));
-        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $sent['uuid']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $sent['uuid']);
         self::assertNotSame(self::UUID, $sent['uuid']);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $sent['password']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', $sent['password']);
         self::assertSame([16, 32], [strlen((string) base64_decode($sent['ss16'], true)), strlen((string) base64_decode($sent['ss32'], true))], 'Shadowsocks 2022 keys of their own lengths');
         self::assertNotSame([$config['ss16'], $config['ss32']], [$sent['ss16'], $sent['ss32']]);
         $wireGuard = (string) base64_decode($sent['wgPrivateKey'], true);
@@ -623,15 +644,16 @@ final class NxPanelProviderTest extends TestCase
             self::assertTrue($e->mayHaveBeenDone(), 'the link changed already: whoever asked reads the panel');
         }
 
-        // An answer that is no refusal may have been taken: nothing is put back over it.
+        // An answer that is no refusal may have been taken, and the user read after it does not answer: nothing is put back over it.
         foreach (['an error of its own' => new Response(500, ['Content-Type' => 'application/json'], '{"error":"database is locked"}'), 'a success cut short' => new Response(200, ['Content-Type' => 'application/json'], '{"id":7,"name":"amir_1","config":{"uuid":"0f0e0d0c')] as $case => $answer) {
             $provider = $this->provider([self::json(200, self::page([self::user()])), $moved(), $answer]);
+            $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
             try {
                 $provider->rotateClientCredentials('amir_1');
                 self::fail("{$case}: no clear answer");
             } catch (ProviderException $e) {
                 self::assertTrue($e->mayHaveBeenDone(), $case);
-                self::assertSame(['GET /api/v1/users', 'PATCH /api/v1/users/7', 'PATCH /api/v1/users/7'], $this->sent(), "{$case}: no id put back");
+                self::assertSame(['GET /api/v1/users', 'PATCH /api/v1/users/7', 'PATCH /api/v1/users/7', 'GET /api/v1/users/7'], $this->sent(), "{$case}: no id put back");
             }
         }
 
@@ -755,6 +777,87 @@ final class NxPanelProviderTest extends TestCase
         }
     }
 
+    /**
+     * Every write, met by every failure: whether it may have been done is said right, and it is never sent twice. A page
+     * answering a write counts as maybe done for NX-Panel alone (NxPanelClient::decode()); new credentials that certainly
+     * did not go in are followed by the old subscription id put back. A rotation's write maybe done is looked for once —
+     * here the look goes unanswered too (NxPanelLostRotationTest has the ones that are answered).
+     */
+    public function testEveryWriteThatFailsSaysWhetherItMayHaveBeenDoneAndIsSentOnce(): void
+    {
+        $user = self::page([self::user()]);
+        $moved = self::user(['subId' => self::NEW_SUB_ID, 'subUrl' => 'https://sub.example.com/sub/' . self::NEW_SUB_ID]);
+        $writes = [
+            'create' => [[], static fn(ProviderInterface $p) => $p->createClient(['3'], new ClientSpec('amir_1'))],
+            'update' => [[$user], static fn(ProviderInterface $p) => $p->updateClient(new ClientSpec('amir_1'))],
+            'a new link' => [[$user], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'new credentials' => [[$user, $moved], static fn(ProviderInterface $p) => $p->rotateClientCredentials('amir_1')],
+            'switch' => [[$user], static fn(ProviderInterface $p) => $p->setClientEnabled('amir_1', false)],
+            'delete' => [[$user], static fn(ProviderInterface $p) => $p->deleteClient('amir_1')],
+            'reset' => [[$user], static fn(ProviderInterface $p) => $p->resetClientTraffic('amir_1')],
+        ];
+        foreach ($writes as $write => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure, $mayHave]) {
+                $mayHave = $mayHave || ($failure instanceof Response && $failure->getStatusCode() === 200);
+                $putBack = $write === 'new credentials' && !$mayHave ? 1 : 0;
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+                $this->panel->raw(...array_fill(0, $putBack, self::json(200, self::user())));
+                $look = $mayHave && in_array($write, ['a new link', 'new credentials'], true) ? ['GET /api/v1/users/7'] : [];
+                if ($look !== []) {
+                    $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+                }
+
+                self::assertSame($mayHave, self::failure(static fn() => $call($provider), "{$write}: {$case}")->mayHaveBeenDone(), "{$write}: {$case}");
+                self::assertCount(count($before) + 1 + $putBack, array_diff($this->sent(), $look), "{$write}: {$case}: sent once");
+                self::assertCount(count($before) + 1 + $putBack + count($look), $this->sent(), "{$write}: {$case}: looked for once at most");
+            }
+        }
+    }
+
+    /** A read that fails is thrown, whatever failed it: never "no such user", nor an empty panel; nor is a kept id searched for anew. */
+    public function testAReadThatFailsIsNeverNothingThere(): void
+    {
+        $user = self::page([self::user()]);
+        $reads = [
+            'the connection test' => [[], static fn(ProviderInterface $p) => $p->testConnection()],
+            'the status' => [[], static fn(ProviderInterface $p) => $p->status()],
+            'the templates' => [[], static fn(ProviderInterface $p) => $p->listInbounds()],
+            'a user' => [[], static fn(ProviderInterface $p) => $p->findClient('amir_1')],
+            'a user by its kept id' => [[$user], static fn(ProviderInterface $p) => [$p->findClient('amir_1'), $p->findClient('amir_1')]],
+            'every user' => [[], static fn(ProviderInterface $p) => $p->listClients()],
+            'a link\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('https://sub.example.com/sub/' . self::SUB_ID))],
+            'a config\'s' => [[], static fn(ProviderInterface $p) => $p->findClientByLink(self::link('trojan://Tr0jan-Pass-0123456789@de1.example.com:443'))],
+            'the configs' => [[$user], static fn(ProviderInterface $p) => $p->configsOf('amir_1')],
+        ];
+        foreach ($reads as $read => [$before, $call]) {
+            foreach (PanelFailures::all() as $case => [$failure]) {
+                $provider = $this->provider(array_map(static fn(array $answer): Response => self::json(200, $answer), $before));
+                PanelFailures::queue($this->panel, $failure);
+
+                self::assertNotInstanceOf(NotFoundException::class, self::failure(static fn() => $call($provider), "{$read}: {$case}"), "{$read}: {$case}");
+                self::assertCount(count($before) + 1, $this->sent(), "{$read}: {$case}: asked once");
+            }
+        }
+    }
+
+    /** Bytes and seconds as they are, at the smallest and the largest a plan has: a byte left is never the 0 of no limit. */
+    public function testAQuotaAndATermGoAndComeBackUnchangedAtTheirEdges(): void
+    {
+        foreach ([1, (int) (1.5 * self::GIB), 1_000_000 * self::GIB] as $bytes) {
+            foreach ([1, 3600, 3650 * 86400] as $seconds) {
+                $user = self::user(['volume' => $bytes, 'duration' => $seconds]);
+                $provider = $this->provider([self::json(200, $user), self::json(200, self::user(['volume' => 5, 'duration' => 5])), self::json(200, $user)]);
+                $spec = new ClientSpec('amir_1', $bytes, Expiry::afterFirstUse($seconds), ipLimit: 1);
+
+                foreach ([0 => $provider->createClient(['3'], $spec), 2 => $provider->updateClient($spec)] as $write => $client) {
+                    self::assertSame([$bytes, $seconds, 0, 1], [$this->panel->params($write)['volume'], $this->panel->params($write)['duration'], $this->panel->params($write)['expiry'], $this->panel->params($write)['ipLimit']]);
+                    self::assertSame([$bytes, $seconds], [$client->totalBytes, $client->expiry->pendingSeconds()]);
+                }
+            }
+        }
+    }
+
     public function testDeletingAndResettingAddressTheUserByItsId(): void
     {
         $provider = $this->provider([
@@ -810,6 +913,16 @@ final class NxPanelProviderTest extends TestCase
         self::assertSame($seen, $client?->lastOnlineAt?->getTimestamp());
         self::assertFalse($provider->findClient('amir_1', presence: true)?->online, 'traffic ten minutes ago: not within NX-Panel\'s 90 seconds');
         self::assertNull($provider->findClient('amir_1')?->online, 'not asked');
+    }
+
+    public function testOnlineIsTrafficSeenInTheLast90Seconds(): void
+    {
+        foreach ([[90, true], [91, false]] as [$ago, $online]) {
+            $provider = $this->provider([self::json(200, self::page([self::user(['onlineAt' => Carbon::now()->getTimestamp() - $ago])]))]);
+
+            self::assertSame($online, $provider->findClient('amir_1', presence: true)?->online, "{$ago} seconds ago");
+        }
+        self::assertFalse($this->provider([self::json(200, self::page([self::user()]))])->findClient('amir_1', presence: true)?->online, 'never seen');
     }
 
     public function testFindClientIsNullForAMissingUserButARateLimitIsNoAnswer(): void
@@ -1058,15 +1171,39 @@ final class NxPanelProviderTest extends TestCase
         }
     }
 
+    /**
+     * A list the panel wrote as null (Go's list never filled) is an empty one only beside a total of 0; rows missing beside
+     * any other total, or a user's 404 in none of the panel's words, are no word that the user is gone.
+     */
+    public function testAUserIsGoneOnlyWhenThePanelsListAndItsTotalSaySo(): void
+    {
+        self::assertNull($this->provider([self::json(200, ['items' => null, 'total' => 0])])->findClient('amir_1'));
+        self::assertNull($this->provider([self::json(200, self::page([]))])->findClient('amir_1'));
+
+        foreach (['null beside a total' => ['items' => null, 'total' => 3], 'null without one' => ['items' => null], 'no rows beside a total' => ['items' => [], 'total' => 3]] as $case => $answer) {
+            self::assertInstanceOf(UnexpectedResponseException::class, self::failure(fn() => $this->provider([self::json(200, $answer)])->findClient('amir_1'), $case), $case);
+        }
+
+        // Deleted by hand between the read and the delete: the panel's own 404. A gateway's says nothing of the user.
+        foreach (['the panel\'s' => [['error' => 'user not found'], NotFoundException::class], 'a gateway\'s' => [['status' => 404, 'message' => 'no route'], UnexpectedResponseException::class]] as $case => [$body, $kind]) {
+            self::assertInstanceOf($kind, self::failure(fn() => $this->provider([self::json(200, self::page([self::user()])), self::json(404, $body)])->deleteClient('amir_1'), $case), $case);
+        }
+    }
+
     /** Go may write no links as null: none. An answer without the field is no answer of the panel's. */
     public function testConfigsOfNoneAndAnAnswerWithoutTheLinks(): void
     {
         $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, ['links' => null])]);
         self::assertSame([], $provider->configsOf('amir_1'));
 
-        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, ['items' => []])]);
-        $this->expectException(UnexpectedResponseException::class);
-        $provider->configsOf('amir_1');
+        foreach (['another list' => ['items' => []], 'a word in place of the links' => ['links' => 'none']] as $case => $answer) {
+            $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(200, $answer)]);
+            self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1'), $case), $case);
+        }
+
+        // A 404 of the links, and the user read again answered by something else: no word that the user is gone.
+        $provider = $this->provider([self::json(200, self::page([self::user()])), self::json(404, ['error' => 'not found']), self::json(200, ['status' => 'ok'])]);
+        self::assertInstanceOf(UnexpectedResponseException::class, self::failure(static fn() => $provider->configsOf('amir_1')));
     }
 
     /**

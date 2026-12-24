@@ -113,6 +113,20 @@ final class ServiceRemindersTest extends BotTestCase
         self::assertSame([0, '300000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing ordered, nothing charged');
     }
 
+    public function testAServiceOfAPlanTakenOutOfRenewalsIsRemindedAndNeverRenewsItself(): void
+    {
+        $this->enable(expiry: true);
+        $this->plan->forceFill(['for_renewal' => false])->save();
+        $switched = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['expires_at' => now()->addDays(2), 'auto_renew' => true]);
+        $this->wallet($this->ali, '300000');
+
+        $this->remind();
+        $this->service(AutoRenewTask::class)->run();
+
+        self::assertSame([$this->endsSoon($switched, hint: false)], $this->telegram()->sentTo(self::CHAT), 'its plan is no renewal any more: its customer is reminded of its end, without the switch');
+        self::assertSame([0, '300000.00'], [Order::query()->count(), $this->ali->balance()], 'nothing ordered, nothing charged');
+    }
+
     public function testAServiceWhoseRenewalWouldEndPastTheLastDayTheShopKeepsIsRemindedWithoutTheSwitch(): void
     {
         // Twenty days before the TIMESTAMP columns' last moment: the plan's 30 days on its deadline would pass it.
@@ -204,6 +218,19 @@ final class ServiceRemindersTest extends BotTestCase
 
         $this->remind();
         self::assertSame([$this->endsSoon(end($ending), hint: true), $this->runsLow($low)], $this->telegram()->sentTo(self::CHAT), 'the rest on the next run');
+    }
+
+    public function testARunWithNoTimeLeftSendsNothingAndTheNextOneDoes(): void
+    {
+        $this->enable(expiry: true, traffic: true);
+        $service = $this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['expires_at' => now()->addDay(), 'download_bytes' => 25 * Traffic::GIGABYTE]);
+
+        $this->withTheTurnOver($this->remind(...));
+        self::assertSame([], $this->calls());
+        self::assertNull($service->refresh()->expiry_reminded_at, 'not marked as told');
+
+        $this->remind();
+        self::assertCount(2, $this->calls());
     }
 
     private function enable(bool $expiry = false, bool $traffic = false): void

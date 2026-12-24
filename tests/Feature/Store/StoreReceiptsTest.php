@@ -7,6 +7,7 @@ namespace Tests\Feature\Store;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\AfterResponse;
 use App\Core\Http\ErrorHandler;
+use App\Core\Support\Files;
 use App\Modules\Accounts\Enums\SignInMethod;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -36,6 +37,7 @@ use Slim\Psr7\UploadedFile;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
 use Tests\Support\FakeTelegram;
+use Tests\Support\Pixel;
 
 /**
  * Receipts uploaded from the website: taken as the bot takes one (own payment, a real picture, the size limit), the same
@@ -44,9 +46,6 @@ use Tests\Support\FakeTelegram;
  */
 final class StoreReceiptsTest extends HttpTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private Website $website;
 
     private User $customer;
@@ -84,7 +83,7 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame(['pending', 'awaiting_review', '2026-10-07T12:00:00+00:00'], [$order['status'], $order['payments'][0]['status'], $order['payments'][0]['receipt']['sent_at']]);
         $payment->refresh();
         self::assertSame([PaymentStatus::AwaitingReview, null, null, 'رسیدgpj.png', 'از کارت پدرم'], [$payment->status, $payment->receipt_file_id, $payment->receipt_message_id, $payment->receipt_name, $payment->receipt_note], "the device's name its last part, without what turns it around");
-        self::assertMatchesRegularExpression("/^1-{$payment->id}-[0-9a-f]{16}\\.png$/", (string) $payment->receipt_path, 'a name of the shop\'s own');
+        self::assertMatchesRegularExpression("/^1-{$payment->id}-[0-9a-f]{16}\\.png\\z/", (string) $payment->receipt_path, 'a name of the shop\'s own');
         $kept = (string) file_get_contents($this->receipts() . '/' . $payment->receipt_path);
         self::assertSame([1, 1, 'image/png'], self::imageOf($kept), 'the picture as the shop keeps it');
 
@@ -161,6 +160,27 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame([404, 'فایل این رسید دیگر روی سرور نیست.'], [$response->getStatusCode(), $this->decode($response)['message']]);
     }
 
+    /** The same file uploaded for another order: the panel names each payment on the other, and the review window leaves it. */
+    public function testAPictureUploadedForAnotherOrderTooIsSaidAndNeverApprovedUnseen(): void
+    {
+        $first = $this->transfer();
+        $this->sendReceipt($first, 'a.png');
+        $this->loginAsAdmin();
+        self::assertNull($this->decode($this->get("/api/admin/payments/{$first->id}"))['payment']['same_receipt']);
+        Carbon::setTestNow(now()->addMinutes(31));
+        $this->service(AutoApproveReceiptsTask::class)->run();
+        self::assertSame(PaymentStatus::Paid, $first->refresh()->status);
+
+        $second = $this->transfer('card-2');
+        self::assertSame(200, $this->sendReceipt($second, 'another-name.png')->getStatusCode());
+        Carbon::setTestNow(now()->addMinutes(31));
+        $this->service(AutoApproveReceiptsTask::class)->run();
+
+        self::assertSame(PaymentStatus::AwaitingReview, $second->refresh()->status);
+        $rows = array_column($this->decode($this->get('/api/admin/payments'))['payments'], 'same_receipt', 'id');
+        self::assertSame([$second->id => $first->id, $first->id => $second->id], $rows);
+    }
+
     /**
      * The mini app's customers — and the website's who signed in with Telegram — are Telegram accounts, as the bot's are:
      * the review window accepts their uploads too. One an email alone vouches for may be a minute old: it waits for support.
@@ -174,7 +194,8 @@ final class StoreReceiptsTest extends HttpTestCase
         $this->reportGroup();
         $this->bearer($this->customerSession($this->customer(['telegram_id' => null, 'email' => 'sara@example.com', 'first_name' => 'Sara'])));
         $emails = $this->transfer('card-2');
-        $this->sendReceipt($emails, 'receipt.png');
+        // A picture of its own: the same one twice waits for support for that (the test above).
+        $this->sendReceipt($emails, 'receipt.png', bytes: Pixel::OTHER_PNG);
         self::assertStringContainsString('حساب این مشتری به تلگرام وصل نیست، پس رسیدش خودکار تایید نمی‌شود', $this->latestReport(), 'the report group told it waits for them');
 
         Carbon::setTestNow(now()->addMinutes(31));
@@ -189,14 +210,13 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame(OrderStatus::Fulfilled, $emails->order->refresh()->status);
     }
 
-    /** The report a shop owner made: a card receipt sent from the mini app waited for support whatever the window. */
     public function testAReceiptSentFromTheMiniAppIsAcceptedByTheReviewWindow(): void
     {
         $miniApp = $this->miniApp();
         $this->bearer($this->customerSession($this->customer, ['method' => SignInMethod::MiniApp]));
         $response = $this->send('POST', $this->storeApi($miniApp, '/orders'), ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'method_id' => $this->card->id], ['Idempotency-Key' => 'mini-1']);
         $payment = Payment::query()->findOrFail($this->decode($response)['checkout']['transfer']['payment_id'] ?? self::fail((string) $response->getBody()));
-        $sent = $this->upload($this->storeApi($miniApp, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', (string) base64_decode(self::PNG));
+        $sent = $this->upload($this->storeApi($miniApp, "/payments/{$payment->id}/receipt"), 'file', 'receipt.png', Pixel::PNG);
         self::assertSame(200, $sent->getStatusCode(), (string) $sent->getBody());
 
         Carbon::setTestNow(now()->addMinutes(31));
@@ -204,11 +224,6 @@ final class StoreReceiptsTest extends HttpTestCase
 
         self::assertTrue($payment->refresh()->wasAutoApproved());
         self::assertSame(OrderStatus::Fulfilled, $payment->order->status, 'the service delivered');
-    }
-
-    private function latestReport(): string
-    {
-        return (string) ReportMessage::query()->latest('id')->firstOrFail()->text;
     }
 
     public function testACustomerUploadsTenReceiptsAnHourAtMost(): void
@@ -228,9 +243,9 @@ final class StoreReceiptsTest extends HttpTestCase
         $response = $this->sendReceipt($payments[CustomerPictures::UPLOADS], 'receipt.png');
 
         self::assertSame([429, '3600'], [$response->getStatusCode(), $response->getHeaderLine('Retry-After')]);
-        self::assertSame('تصویر زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($response)['message']);
+        self::assertSame('تصویرهای زیادی فرستاده‌اید؛ ۶۰ دقیقه دیگر دوباره امتحان کنید.', $this->decode($response)['message']);
         self::assertSame(PaymentStatus::Pending, $payments[CustomerPictures::UPLOADS]->refresh()->status);
-        self::assertCount(CustomerPictures::UPLOADS, glob($this->receipts() . '/*') ?: [], 'the last one not kept');
+        self::assertCount(CustomerPictures::UPLOADS, Files::in($this->receipts()), 'the last one not kept');
 
         Carbon::setTestNow(now()->addHour());
         self::assertSame(200, $this->sendReceipt($payments[CustomerPictures::UPLOADS], 'receipt.png')->getStatusCode(), 'the hour over');
@@ -242,7 +257,7 @@ final class StoreReceiptsTest extends HttpTestCase
         $refusals = [
             'words named a picture' => $this->sendReceipt($payment, 'receipt.png', bytes: 'just some words'),
             'a GIF' => $this->sendReceipt($payment, 'receipt.gif', bytes: 'GIF89a' . str_repeat("\0", 32)),
-            'past 10 MB' => $this->sendReceipt($payment, 'receipt.png', bytes: base64_decode(self::PNG) . str_repeat("\0", 10 * 1024 * 1024)),
+            'past 10 MB' => $this->sendReceipt($payment, 'receipt.png', bytes: Pixel::PNG . str_repeat("\0", 10 * 1024 * 1024)),
         ];
 
         foreach ($refusals as $why => $response) {
@@ -251,7 +266,7 @@ final class StoreReceiptsTest extends HttpTestCase
         }
         self::assertSame('حجم تصویر رسید حداکثر ۱۰ مگابایت می‌تواند باشد.', $this->decode($refusals['past 10 MB'])['errors']['file'][0]);
         self::assertSame([PaymentStatus::Pending, null], [$payment->refresh()->status, $payment->receipt_path]);
-        self::assertSame([], glob($this->receipts() . '/*'), 'nothing kept');
+        self::assertSame([], Files::in($this->receipts()), 'nothing kept');
     }
 
     public function testNoFileOrOnePhpDidNotTakeWholeIsSaidSo(): void
@@ -323,7 +338,7 @@ final class StoreReceiptsTest extends HttpTestCase
             $response = $this->sendReceipt($payment, 'receipt.png');
             self::assertSame([422, [$words]], [$response->getStatusCode(), $this->decode($response)['errors']['status'] ?? null], $words);
         }
-        self::assertCount(1, glob($this->receipts() . '/*') ?: [], 'the first receipt alone was kept');
+        self::assertCount(1, Files::in($this->receipts()), 'the first receipt alone was kept');
     }
 
     public function testAnAlbumsSecondPictureInTheSameMomentChangesNothing(): void
@@ -345,7 +360,7 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame([422, ['رسید این پرداخت رسیده و در انتظار بررسی است.']], [$response->getStatusCode(), $this->decode($response)['errors']['status'] ?? null]);
         $payment->refresh();
         self::assertSame('first.png', $payment->receipt_name);
-        self::assertSame([$this->receipts() . '/' . $payment->receipt_path], glob($this->receipts() . '/*'), 'the second picture was not kept');
+        self::assertSame([$this->receipts() . '/' . $payment->receipt_path], Files::in($this->receipts()), 'the second picture was not kept');
         self::assertSame(1, ReportMessage::query()->count(), 'one receipt for the group');
     }
 
@@ -409,6 +424,12 @@ final class StoreReceiptsTest extends HttpTestCase
         self::assertSame([], $this->telegram()->calls(), 'no Telegram account: their website says it');
     }
 
+    /** The words of the report group's latest line. */
+    private function latestReport(): string
+    {
+        return (string) ReportMessage::query()->latest('id')->firstOrFail()->text;
+    }
+
     /** The checkout of the plan by card, as the website makes it: the payment the receipt is for. */
     private function transfer(string $key = 'card-1'): Payment
     {
@@ -421,7 +442,7 @@ final class StoreReceiptsTest extends HttpTestCase
     /** @param array<string, string> $fields */
     private function sendReceipt(Payment $payment, string $name, array $fields = [], ?string $bytes = null): ResponseInterface
     {
-        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', $name, $bytes ?? (string) base64_decode(self::PNG), $fields);
+        return $this->upload($this->storeApi($this->website, "/payments/{$payment->id}/receipt"), 'file', $name, $bytes ?? Pixel::PNG, $fields);
     }
 
     /** Where the uploads are kept: the run's own folder. */

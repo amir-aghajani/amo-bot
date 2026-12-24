@@ -45,7 +45,7 @@ final class FakeRikhtam
     /** @var array<string, array{order_id: string, amount: string, currency: string, coin: string|null, status: string, body: array<string, mixed>, expires?: int}> By invoice_id; `expires` once a coin is chosen */
     public array $invoices = [];
 
-    /** @var list<array{uid: string, amount: int, time: int, account: string}> What bg_pending lists: amounts in Toman */
+    /** @var list<array{uid: string, amount: int|string, time: int, account: string}> What bg_pending lists: amounts in Toman */
     public array $pending = [];
 
     /** @var (\Closure(string $uid, string $invoice): int)|null What the shop's address answered a manual attach, by its HTTP status; null: 200 */
@@ -130,7 +130,7 @@ final class FakeRikhtam
      */
     public function deposit(int $amountRial, string $uid = 'a1b2c3d4', array $fields = [], string $key = self::KEY): array
     {
-        $now = time();
+        $now = now()->getTimestamp();
 
         return $fields + [
             'project_id' => (string) self::PROJECT,
@@ -261,7 +261,7 @@ final class FakeRikhtam
         $invoice = $this->invoices[$id];
         $answer = ['ok' => true, 'invoice_id' => $this->numbered ? (int) $id : $id, 'order_id' => $invoice['order_id'], 'pay_url' => "https://rikhtam.com/pay/{$id}", 'status' => $invoice['status']];
         if ($invoice['coin'] !== null) {
-            $answer += ['address' => 'TXYZ1234567890abcdefghijklmnopqrs', 'amount' => '3.25', 'comment' => substr($id, 4), 'expires' => $invoice['expires'] ?? time() + 1800];
+            $answer += ['address' => 'TXYZ1234567890abcdefghijklmnopqrs', 'amount' => '3.25', 'comment' => substr($id, 4), 'expires' => $invoice['expires'] ?? now()->getTimestamp() + 1800];
         }
 
         return $answer;

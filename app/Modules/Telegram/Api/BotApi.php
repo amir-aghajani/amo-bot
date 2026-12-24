@@ -10,7 +10,9 @@ use App\Core\Support\Sleeper;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Emoji\PremiumEmojiStatus;
 use App\Modules\Telegram\Texts\PlainWording;
+use App\Modules\Telegram\Texts\PremiumText;
 use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Promise\PromiseInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -258,8 +260,8 @@ final class BotApi
     }
 
     /**
-     * A file's bytes by its file id; null when Telegram offers no download, or its size as Telegram knows it (never as an
-     * update claims it) is over `$maxBytes`.
+     * A file's bytes by its file id; null when Telegram offers no download, or its size — as Telegram knows it (never as
+     * an update claims it), or as the download's headers declare it — is over `$maxBytes`.
      *
      * @throws TelegramApiException
      */
@@ -267,35 +269,56 @@ final class BotApi
     {
         $file = $this->getFile($fileId);
         $path = (string) ($file['file_path'] ?? '');
+        if ($path === '' || (int) ($file['file_size'] ?? 0) > $maxBytes) {
+            return null;
+        }
+        $response = $this->download($path, $maxBytes);
 
-        return $path === '' || (int) ($file['file_size'] ?? 0) > $maxBytes ? null : $this->downloadFile($path);
+        return $response === null ? null : (string) $response->getBody();
     }
 
-    /** @return array<string, mixed> The File object; `file_path` is what downloadFile() takes (valid for about an hour). */
+    /** @return array<string, mixed> The File object; `file_path` is what download() takes (valid for about an hour). */
     private function getFile(string $fileId): array
     {
         return (array) $this->call('getFile', ['file_id' => $fileId]);
     }
 
     /**
-     * The bytes behind a path getFile() gave.
+     * The file behind a path getFile() gave; null when its headers declare more than `$maxBytes` (stopped before its body).
      *
+     * @param array<string, mixed> $options Guzzle request options of the caller's own (`timeout`, `sink`)
      * @throws TelegramApiException with no error code: the download is not an API call Telegram describes
      */
-    private function downloadFile(string $filePath): string
+    private function download(string $filePath, int $maxBytes, array $options = []): ?ResponseInterface
     {
         $token = $this->requireToken();
+        $tooBig = false;
 
         try {
-            $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), self::REQUEST);
+            $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), self::REQUEST + $options + [
+                'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$tooBig): void {
+                    if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                        $tooBig = true;
+
+                        throw new \LengthException('The download is larger than it may be.');
+                    }
+                },
+            ]);
         } catch (GuzzleException $e) {
+            if ($tooBig) {
+                return null;
+            }
+
             throw new TelegramApiException('Telegram file download failed: ' . Redact::text($e->getMessage()), 0, [], $e);
         }
         if ($response->getStatusCode() !== 200) {
+            // A sink's handle is let go of, so its file can be deleted on Windows.
+            $response->getBody()->close();
+
             throw new TelegramApiException(self::isRedirect($response) ? self::redirected('file download', $response) : "Telegram file download failed (HTTP {$response->getStatusCode()}).");
         }
 
-        return (string) $response->getBody();
+        return $response;
     }
 
     /**
@@ -519,38 +542,21 @@ final class BotApi
         if ($filePath === '' || $declared > $maxBytes) {
             return false;
         }
-        $token = $this->requireToken();
         if (!is_dir(dirname($path))) {
             throw new TelegramApiException('The downloaded file could not be written.');
         }
         $temporary = $path . '.' . bin2hex(random_bytes(4)) . '.part';
-        $tooBig = false;
 
         try {
-            try {
-                $response = $this->http->request('GET', "{$this->apiUrl}/file/bot{$token}/" . ltrim($filePath, '/'), self::REQUEST + [
-                    'timeout' => self::uploadTimeout($declared > 0 ? $declared : $maxBytes),
-                    'sink' => $temporary,
-                    'on_headers' => static function (ResponseInterface $response) use ($maxBytes, &$tooBig): void {
-                        if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
-                            $tooBig = true;
-
-                            throw new \LengthException('The download is larger than it may be.');
-                        }
-                    },
-                ]);
-            } catch (GuzzleException $e) {
-                if ($tooBig) {
-                    return false;
-                }
-
-                throw new TelegramApiException('Telegram file download failed: ' . Redact::text($e->getMessage()), 0, [], $e);
+            $response = $this->download($filePath, $maxBytes, [
+                'timeout' => self::uploadTimeout($declared > 0 ? $declared : $maxBytes),
+                'sink' => $temporary,
+            ]);
+            if ($response === null) {
+                return false;
             }
             // The sink's handle let go of first: a file still open is not renamed on Windows.
             $response->getBody()->close();
-            if ($response->getStatusCode() !== 200) {
-                throw new TelegramApiException(self::isRedirect($response) ? self::redirected('file download', $response) : "Telegram file download failed (HTTP {$response->getStatusCode()}).");
-            }
             clearstatcache(true, $temporary);
             $size = is_file($temporary) ? @filesize($temporary) : false;
             if ($size === false) {
@@ -666,8 +672,9 @@ final class BotApi
             return $this->request($method, $plain, $files, $timeout);
         }
 
+        $capped = self::capped($params);
         try {
-            $result = $this->request($method, self::withIcons(self::capped($params)), $files, $timeout);
+            $result = $this->request($method, self::withIcons($capped), $files, $timeout);
         } catch (TelegramApiException $e) {
             // Refused over its premium emoji — or refused at all (a 400) while it carries some, which may be why: sent plain
             // once. Only the first says the bot may not send them. An edit to what the message shows already is no
@@ -685,7 +692,7 @@ final class BotApi
         }
 
         if ($plain !== null) {
-            $this->learn($method, $params, $result);
+            $this->learn($method, $capped, $result);
         }
 
         return $result;
@@ -722,7 +729,8 @@ final class BotApi
 
     /**
      * The parameters with no more premium emoji in a text or a caption — a picture's inside its media too — than Telegram
-     * draws in one message (Limits::CUSTOM_EMOJI): the rest their plain emoji.
+     * draws in one message (Limits::CUSTOM_EMOJI): the rest their plain emoji — as is one whose id Telegram does not read
+     * (PremiumText::isId()), kept in a wording from before that rule: it would refuse the whole message.
      *
      * @param array<string, mixed> $params
      * @return array<string, mixed>
@@ -730,14 +738,16 @@ final class BotApi
     private static function capped(array $params): array
     {
         $cap = static function (mixed $words): mixed {
-            if (!is_string($words) || preg_match_all('~<tg-emoji\b~i', $words) <= Limits::CUSTOM_EMOJI) {
+            if (!is_string($words) || stripos($words, '<tg-emoji') === false) {
                 return $words;
             }
             $count = 0;
 
-            return (string) preg_replace_callback(self::PREMIUM_EMOJI, static function (array $tag) use (&$count): string {
-                return ++$count > Limits::CUSTOM_EMOJI ? $tag[1] : $tag[0];
-            }, $words);
+            return preg_replace_callback(self::PREMIUM_EMOJI, static function (array $tag) use (&$count): string {
+                $id = preg_match('/\semoji-id\s*=\s*["\']?([^"\'\s>]*)/i', $tag[0], $found) === 1 ? $found[1] : null;
+
+                return PremiumText::isId($id) && ++$count <= Limits::CUSTOM_EMOJI ? $tag[0] : $tag[1];
+            }, $words) ?? $words;
         };
 
         foreach (['text', 'caption'] as $key) {
@@ -932,7 +942,8 @@ final class BotApi
             // Telegram describes failures in the JSON envelope (error_code/description); read it instead of throwing on 4xx.
             $response = $this->http->request('POST', $url, $options + self::REQUEST);
         } catch (GuzzleException $e) {
-            throw new TelegramApiException("Telegram request {$method} failed: " . Redact::text($e->getMessage()), 0, [], $e);
+            // Guzzle's ConnectException: no address, no connection, no TLS handshake — a timeout of one of these too.
+            throw new TelegramApiException("Telegram request {$method} failed: " . Redact::text($e->getMessage()), 0, [], $e, undone: $e instanceof ConnectException);
         }
 
         return self::decode($method, $response);
@@ -945,11 +956,14 @@ final class BotApi
     private static function decode(string $method, ResponseInterface $response): array
     {
         if (self::isRedirect($response)) {
-            throw new TelegramApiException(self::redirected($method, $response));
+            throw new TelegramApiException(self::redirected($method, $response), undone: true);
         }
         $body = json_decode((string) $response->getBody(), true);
 
-        return is_array($body) ? $body : throw new TelegramApiException("Telegram returned a non-JSON response for {$method} (HTTP {$response->getStatusCode()}).");
+        return is_array($body) ? $body : throw new TelegramApiException(
+            "Telegram returned a non-JSON response for {$method} (HTTP {$response->getStatusCode()}).",
+            undone: TelegramApiException::serverFailed($response->getStatusCode()),
+        );
     }
 
     private static function isRedirect(ResponseInterface $response): bool
@@ -1008,6 +1022,6 @@ final class BotApi
     {
         $token = $this->token();
 
-        return $token !== '' ? $token : throw new TelegramApiException('Telegram bot token is not configured.');
+        return $token !== '' ? $token : throw new TelegramApiException('Telegram bot token is not configured.', undone: true);
     }
 }

@@ -1,9 +1,8 @@
 import { ReportGroupCard } from '@/components/bot/report-group-card'
 import { useBotSettingsGroup, useHeldWhile } from '@/components/bot/settings/use-bot-settings-group'
 import { useReportGroup } from '@/components/bot/use-report-group'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SectionCard } from '@/components/section-card'
 import { SwitchRow } from '@/components/switch-row'
 import { TimePicker } from '@/components/time-picker'
@@ -67,7 +66,7 @@ function switchesOf(settings: BotSettingsData): BotReportsSettingsRequest {
  */
 function TopicsCard({ settings }: { settings: BotSettingsData }) {
   const read = useReportGroup()
-  const { data: group, refetch } = read
+  const { data: group } = read
   const failure = useReadFailure(read)
   const saved = switchesOf(settings)
   // The group card shows which topics are on; «پشتیبان‌گیری» shows the backups' switch.
@@ -95,7 +94,7 @@ function TopicsCard({ settings }: { settings: BotSettingsData }) {
                 id="daily_report_time"
                 label="ساعت گزارش روزانه"
                 error={error('daily_report_time')}
-                hint="به وقت منطقه زمانی فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب."
+                hint="به وقت فروشگاه، هر ساعت و دقیقه‌ای که بخواهید؛ از این زمان به بعد، گزارش روزی که گذشت یک بار فرستاده می‌شود. ۰۰:۰۰ یعنی کمی بعد از نیمه‌شب."
                 className="ps-4"
               >
                 {(control) => (
@@ -106,7 +105,7 @@ function TopicsCard({ settings }: { settings: BotSettingsData }) {
           )
         })
       ) : failure.error ? (
-        <ErrorState what="بخش‌های گزارش" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />
+        <ReadFailure what="بخش‌های گزارش" failure={failure} />
       ) : (
         <Skeleton className="h-64 w-full" aria-busy="true" aria-label="در حال بارگذاری بخش‌های گزارش" />
       )}

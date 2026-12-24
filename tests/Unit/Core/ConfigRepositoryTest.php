@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Core;
 
+use App\Core\Config\ConfigValues;
 use App\Core\Config\Repository;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCase;
 
+/** The configuration by dot notation, and its parts read from a folder's files. */
 final class ConfigRepositoryTest extends TestCase
 {
     public function testDotNotationAccess(): void
@@ -26,5 +28,15 @@ final class ConfigRepositoryTest extends TestCase
         $config->set('telegram.username', 'amo_bot');
 
         self::assertSame(['token' => 'abc', 'username' => 'amo_bot'], $config->get('telegram'));
+    }
+
+    /** A shop installed under a path holding [ ] has its configuration: without it nothing of it runs. */
+    public function testThePartsAreReadFromAFolderWhosePathReadsAsAPattern(): void
+    {
+        $folder = $this->scratchDir() . '/a[1]';
+        mkdir($folder);
+        file_put_contents($folder . '/session.php', '<?php return static fn(): array => ["lifetime" => 120];');
+
+        self::assertSame(120, Repository::fromDirectory($folder . '/', new ConfigValues([]))->get('session.lifetime'));
     }
 }

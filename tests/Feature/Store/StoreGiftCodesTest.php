@@ -64,7 +64,7 @@ final class StoreGiftCodesTest extends HttpTestCase
 
         $taken = $this->postJson($this->storeApi($this->website, '/gift-codes/redeem'), ['code' => 'TAKENCODE234']);
         self::assertSame(422, $taken->getStatusCode());
-        self::assertSame(['code' => ['این کد پیش‌تر استفاده شده است.']], $this->decode($taken)['errors']);
+        self::assertSame(['code' => ['این کد قبلا استفاده شده است.']], $this->decode($taken)['errors']);
 
         for ($i = 0; $i < GiftCodes::WRONG_CODES; $i++) {
             self::assertSame(422, $this->postJson($this->storeApi($this->website, '/gift-codes/redeem'), ['code' => "WRONG{$i}CODE"])->getStatusCode());

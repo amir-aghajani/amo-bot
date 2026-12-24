@@ -1,10 +1,9 @@
 import { useQuery, type QueryKey } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { toast } from 'sonner'
-import { ErrorState } from '@/components/error-state'
 import { FormActions } from '@/components/form-footer'
 import { Modal } from '@/components/modal'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { TextLink } from '@/components/text-link'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -44,7 +43,18 @@ export function GroupsModal({ user, invalidates, onClose, onSaved }: GroupsModal
 function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; invalidates: readonly QueryKey[]; onCancel: () => void; onSaved: (user: UserRow) => void }) {
   const groups = useQuery(customerGroupsQuery)
   // The customer's groups are a set: ticked off and on again, a group is no change, wherever it came back in the list.
-  const { values, set, revert, error, formError, busy, dirty, submit, handleSubmit } = useForm({ group_ids: user.groups.map((group) => group.id) }, { reads: ({ group_ids }) => asSet(group_ids) })
+  const {
+    values,
+    set,
+    revert,
+    error,
+    formError,
+    failure: refusal,
+    busy,
+    dirty,
+    submit,
+    handleSubmit,
+  } = useForm({ group_ids: user.groups.map((group) => group.id) }, { reads: ({ group_ids }) => asSet(group_ids) })
 
   const toggle = (id: number, on: boolean) => set('group_ids', on ? [...values.group_ids, id] : values.group_ids.filter((groupId) => groupId !== id))
 
@@ -64,7 +74,7 @@ function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; i
   return (
     <form onSubmit={save} noValidate className="grid gap-4">
       {failure.error && !data ? (
-        <ErrorState what="گروه‌ها" error={failure.error} onRetry={() => void groups.refetch()} retrying={failure.retrying} />
+        <ReadFailure what="گروه‌ها" failure={failure} />
       ) : !data ? (
         <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری گروه‌ها" />
       ) : (
@@ -97,7 +107,17 @@ function GroupsForm({ user, invalidates, onCancel, onSaved }: { user: UserRow; i
         </div>
       )}
       {/* An unknown group (deleted meanwhile) is refused on the list as a whole. */}
-      <FormActions error={error('group_ids') ?? formError} onCancel={onCancel} submitLabel="ذخیره گروه‌ها" busy={busy} disabled={!choosable} icon={Check} dirty={dirty} onRevert={revert} />
+      <FormActions
+        error={error('group_ids') ?? formError}
+        failure={refusal}
+        onCancel={onCancel}
+        submitLabel="ذخیره گروه‌ها"
+        busy={busy}
+        disabled={!choosable}
+        icon={Check}
+        dirty={dirty}
+        onRevert={revert}
+      />
     </form>
   )
 }

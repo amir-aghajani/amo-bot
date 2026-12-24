@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
  * written, so composing it asks nothing of the database. Income is money that came in (the dashboard's revenue: paid
  * payments not made from the wallet, top-ups among them); sales are orders whose payment was accepted that day, by the
  * line they are said in — wallet-paid ones too, so the two never add up and the report says them apart; a service given
- * free (a gift) is no sale.
+ * free (a gift) is no sale. What «پرداخت به ازای مصرف» took from wallets that day is said apart from both (usage).
  */
 final readonly class DailyFigures
 {
@@ -25,6 +25,8 @@ final readonly class DailyFigures
      * @param array<string, int> $waiting What waits on support now, by the dashboard's keys (payments_to_review, stuck_orders, open_tickets, pending_reviews)
      * @param array{rows: list<array{bot: string, agent: string, count: int, amount: string}>, count: int, amount: string, more: int}|null $agents What each agent's bot sold (the main shop's report alone)
      * @param int|null $trafficLeft The agency's traffic left, bytes (an agent's report alone)
+     * @param array{bytes: int, amount: string, customers: int, pool: int}|null $usage The shop's «پرداخت به ازای مصرف» charges: bytes, Toman, customers charged, bytes drawn from an agent's traffic; null for none
+     * @param array{bytes: int, amount: string, customers: int, pool: int}|null $agentsUsage The same of every agent's shop at once (the main shop's report alone)
      */
     public function __construct(
         public Carbon $day,
@@ -41,6 +43,8 @@ final readonly class DailyFigures
         public array $waiting,
         public ?array $agents,
         public ?int $trafficLeft,
+        public ?array $usage = null,
+        public ?array $agentsUsage = null,
     ) {}
 
     /** Whether the shop sold nothing that day — whatever money came in (a refunded order's, one that went to the wallet). */
@@ -73,6 +77,6 @@ final readonly class DailyFigures
             return null;
         }
 
-        return new self($this->day, $this->income, $this->incomeBefore, $methods, $this->sales, $plans, $servers, $this->buyers, $this->newUsers, $this->tests, $this->activeServices, $this->waiting, $agents, $this->trafficLeft);
+        return new self($this->day, $this->income, $this->incomeBefore, $methods, $this->sales, $plans, $servers, $this->buyers, $this->newUsers, $this->tests, $this->activeServices, $this->waiting, $agents, $this->trafficLeft, $this->usage, $this->agentsUsage);
     }
 }

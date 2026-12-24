@@ -34,6 +34,15 @@ final class MySqlDialectTest extends TestCase
         }
     }
 
+    /** What the name leads to is asked before anything is connected to (an address leads to itself, so no name is looked up here). */
+    public function testAServerWhoseNameLeadsToALinkLocalAddressIsNotConnectedTo(): void
+    {
+        $this->expectException(\PDOException::class);
+        $this->expectExceptionMessage('link-local');
+
+        (new MySqlDialect(readSeconds: 1))->connect(['host' => '169.254.169.254', 'port' => 80, 'database' => 'bot', 'username' => 'bot', 'password' => 'secret']);
+    }
+
     public function testAServerThatNeverAnswersIsGivenUpOnWithinTheReadTimeout(): void
     {
         // Listening, never accepting: the system takes the connection, and nothing ever greets it.
@@ -41,6 +50,7 @@ final class MySqlDialectTest extends TestCase
         self::assertNotFalse($server, $message);
         $port = (int) substr((string) strrchr((string) stream_socket_get_name($server, false), ':'), 1);
 
+        // Real time, on a real socket: a second, against eight for the slowest of machines.
         $started = microtime(true);
         try {
             (new MySqlDialect(readSeconds: 1))->connect(['host' => '127.0.0.1', 'port' => $port, 'database' => 'bot', 'username' => 'bot', 'password' => 'secret']);

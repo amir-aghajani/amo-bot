@@ -6,6 +6,7 @@ namespace App\Modules\Telegram\Reports;
 
 use App\Core\Database\Lease;
 use App\Core\Http\AfterResponse;
+use App\Modules\Accounts\Models\AccountMerge;
 use App\Modules\Agency\Enums\AgencyRequestStatus;
 use App\Modules\Agency\Models\AgencyRequest;
 use App\Modules\Auth\Actor;
@@ -13,6 +14,7 @@ use App\Modules\Auth\Services\Reviewers;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Bots\Models\Bot;
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Discounts\DTO\DiscountLine;
 use App\Modules\Orders\Enums\OrderPricing;
 use App\Modules\Orders\Enums\OrderType;
@@ -24,12 +26,21 @@ use App\Modules\Payments\Models\Deposit;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\OnlinePayments;
 use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Payments\Services\Receipts;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Providers\Services\ProviderErrorPresenter;
+use App\Modules\Rates\Enums\Currency;
+use App\Modules\Rates\Support\Decimal;
 use App\Modules\Referrals\Models\ReferralAlert;
 use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Reviews\Models\Review;
+use App\Modules\Rewards\DTO\GiftLine;
+use App\Modules\Rewards\Enums\OrderGiftStatus;
+use App\Modules\Rewards\Enums\PrizeState;
 use App\Modules\Rewards\Models\LotteryDraw;
 use App\Modules\Rewards\Models\LotteryWinner;
+use App\Modules\Rewards\Models\OrderGift;
+use App\Modules\Rewards\Services\GiftGiving;
 use App\Modules\Subscriptions\Enums\ExtraKind;
 use App\Modules\Subscriptions\Enums\MigrationMode;
 use App\Modules\Subscriptions\Enums\MigrationStatus;
@@ -44,27 +55,28 @@ use App\Modules\Support\Models\TicketMessage;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Texts\ForeignAmount;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Enums\PictureFolder;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Models\WalletTransfer;
 use App\Modules\Users\Services\CustomerPictures;
+use App\Support\LocalTime;
 use App\Support\Money;
 use App\Support\Persian;
 use App\Support\Text;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
- * Queues what the shop tells its admins' report group (report_messages, sent by ReportSender): sales, renewals, free
- * tests taken, services deleted (by support, by a refund, by the clean-up of ended ones), top-ups and wallet transfers,
- * receipts and their verdicts, newcomers, agency requests and agents' selling suspended
- * or resumed, failed deliveries, online payments held for support, panels down and up, servers' services moved, ticket
- * conversations and reviews — and the shop's day in figures, once a day (daily()). Each goes to the group of the bot it happened in (servers and the agency to the main
- * bot's), only while a group is connected and the admin wants the topic. Who of support did something is named as
- * anyone but the owner reads it (bySupport()). Every report about a customer carries «⚙️ مدیریت کاربر», their card
+ * Queues what the shop tells its admins' report group (report_messages, sent by ReportSender) — what each topic carries
+ * is Topic::about() — and words it. Each goes to the group of the bot it happened in (servers, rates and the agency to
+ * the main bot's), only while a group is connected and the admin wants the topic. Who of support did something is named
+ * as anyone but the owner reads it (bySupport()). Every report about a customer carries «⚙️ مدیریت کاربر», their card
  * (managing()). Nothing here talks to Telegram.
  *
  * A report is written in a savepoint of the caller's transaction, so it stands or falls with what it reports. Words
@@ -175,7 +187,7 @@ final class ShopReports
             '⚠️ <b>هشدار زیرمجموعه‌گیری</b>',
             '👥 معرف: ' . self::customer($alert->referrer),
             '🔎 ' . $alert->reason->words(Persian::number($alert->count), Persian::number($minutes)),
-            'تا این هشدار در صفحه «زیرمجموعه‌گیری» پنل رفع نشود، هدیه شروع و جایزه دعوت به این معرف داده نمی‌شود؛ پورسانت‌ها مثل قبل است.',
+            'تا این هشدار در صفحه «زیرمجموعه‌گیری» پنل رفع نشود، هدیه شروع و جایزه دعوت به این معرف داده نمی‌شود؛ پورسانت‌ها مثل قبل پرداخت می‌شود.',
         ]), 'keyboard' => self::managing($alert->referrer)]);
     }
 
@@ -196,7 +208,7 @@ final class ShopReports
                 sprintf("🔄 <b>درخواست تمدید نمایندگی</b> · \u{200E}#%d", $request->id),
                 ...self::agentLines($bot),
                 '📅 پایان نمایندگی: ' . ($bot->agency_expires_at === null ? 'ندارد' : Persian::date($bot->agency_expires_at, withTime: true)) . ($bot->agency_expires_at?->isPast() ? ' (گذشته است)' : ''),
-                '⏳ در انتظار بررسی — «تایید» همین‌جا نمایندگی را به اندازه «مدت نمایندگی» تنظیمات نمایندگی تمدید می‌کند؛ برای تاریخی دیگر، «نمایندگان» پنل یا «⚙️ مدیریت» ربات',
+                '⏳ در انتظار بررسی — «تایید» همین‌جا نمایندگی را به اندازه «مدت نمایندگی» (در تنظیمات نمایندگی) تمدید می‌کند؛ برای تاریخ دیگری، از «نمایندگان» پنل یا «⚙️ مدیریت» ربات تمدید کنید',
             ];
 
             return [
@@ -216,7 +228,7 @@ final class ShopReports
             $text = match (true) {
                 $request->isRenewal() && $approved => sprintf("✅ درخواست تمدید نمایندگی \u{200E}#%d تایید شد: %s.", $request->id, $request->extended_to === null ? 'نمایندگی دیگر پایانی ندارد' : 'پایان نمایندگی ' . Persian::date($request->extended_to, withTime: true)),
                 $request->isRenewal() => sprintf("❌ درخواست تمدید نمایندگی \u{200E}#%d رد شد.", $request->id),
-                $approved => sprintf("✅ درخواست نمایندگی \u{200E}#%d تایید شد: سطح «%s»، هر گیگابایت %s.", $request->id, self::name($level->name ?? '—'), Money::format($level->price_per_gb ?? '0')),
+                $approved => sprintf("✅ درخواست نمایندگی \u{200E}#%d تایید شد: سطح «%s»، هر گیگابایت %s.", $request->id, self::inLine($level->name ?? '—'), Money::format($level->price_per_gb ?? '0')),
                 default => sprintf("❌ درخواست نمایندگی \u{200E}#%d رد شد.", $request->id),
             };
 
@@ -248,10 +260,8 @@ final class ShopReports
     /** @return list<string> An agent's lines in an agency report: the agent as the group reads a customer, and their bot. */
     private static function agentLines(Bot $bot): array
     {
-        $agent = $bot->agent;
-
         return [
-            '👤 ' . ($agent === null ? '—' : self::customer($agent)),
+            '👤 ' . self::customer($bot->agent),
             '🤖 ' . (($bot->username ?? '') !== '' ? '@' . htmlspecialchars((string) $bot->username) : 'ربات هنوز وصل نشده'),
         ];
     }
@@ -270,7 +280,8 @@ final class ShopReports
                 sprintf("🧾 <b>رسید جدید</b> · پرداخت \u{200E}#%d", $payment->id),
                 '👤 ' . self::customer($customer),
                 self::purpose($payment->order),
-                sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($method->label)),
+                ...self::gifts($payment->order),
+                sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::inLine($method->label)),
                 // Which of the method's cards it was shown, or support's private chat: where to look for the money. The
                 // card after a left-to-right mark: after the Persian words its masked number would read backwards.
                 ...match (true) {
@@ -279,11 +290,16 @@ final class ShopReports
                     default => [],
                 },
             ];
-            // Approved on a timer only when sent in the bot or by a Telegram account (Payment::selfApproving()).
+            $same = $payment->samePicture();
+            if ($same !== null) {
+                $lines[] = '⚠️ ' . sprintf(Receipts::SAME_PICTURE, "\u{200E}#{$same}");
+            }
+            // Approved on a timer only when sent in the bot or by a Telegram account, its picture for this payment alone
+            // (Payment::selfApproving()).
             $window = $this->gateways->isManual($method) ? ManualGateway::reviewWindow($method) : 0;
             $waits = match (true) {
-                $window === 0 => '⏳ در انتظار بررسی در پنل مدیریت',
-                !$payment->selfApproving() => '⏳ در انتظار بررسی؛ حساب این مشتری به تلگرام وصل نیست، پس رسیدش خودکار تایید نمی‌شود.',
+                $window > 0 && $payment->receipt_file_id === null && $customer->telegram_id === null => '⏳ در انتظار بررسی؛ حساب این مشتری به تلگرام وصل نیست، پس رسیدش خودکار تایید نمی‌شود.',
+                $window === 0 || !$payment->selfApproving() => '⏳ در انتظار بررسی در پنل مدیریت',
                 default => sprintf('⏳ در انتظار بررسی؛ اگر تا %s بررسی نشود، خودکار تایید می‌شود.', Persian::minutes($window)),
             };
             $note = Text::fit(trim((string) $payment->receipt_note), self::FIELD_MAX);
@@ -305,17 +321,54 @@ final class ShopReports
 
     /**
      * An online gateway took the money of a payment whose order had closed meanwhile (paid another way, cancelled, or
-     * expired): it went to the customer's wallet (Payments\Services\PaymentService::settleOnline()).
+     * expired): it went to the customer's wallet (Payments\Services\PaymentService::settleOnline()) — what it was worth
+     * (Payment::worth()), its sum in another currency beside it when it was asked in one (worth()).
      */
     public function latePayment(Payment $payment): void
     {
         $this->report($payment->shop(), Topic::Wallet, static fn(): array => ['text' => implode("\n", [
             sprintf("💳 <b>پرداخت آنلاین پس از بسته شدن سفارش</b> · پرداخت \u{200E}#%d", $payment->id),
             '👤 ' . self::customer($payment->order->user),
-            sprintf('💰 %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
+            sprintf('💰 %s · %s', self::worth($payment), self::inLine($payment->method->label)),
             sprintf("سفارش \u{200E}#%d پیش از رسیدن این پرداخت بسته شده بود؛ مبلغ به کیف پول مشتری رفت.", $payment->order_id),
             '👛 موجودی: ' . Messages::balance($payment->order->user->balance()),
         ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
+    /**
+     * A paid renewal not delivered: another renewal of its service delivered before it was not in its checkout, so its
+     * money went to the customer's wallet (Orders\Services\OrderService, Subscriptions\Exceptions\
+     * RenewalAheadUnseenException) — as latePayment() reports a payment that went there, at what it was worth. A free
+     * one (no amount) moved no money: only that it was cancelled, not a word of money or the wallet.
+     */
+    public function renewalNotDelivered(Order $order, Payment $payment): void
+    {
+        $free = !Money::isPositive($order->amount);
+        $this->report($order->shop(), Topic::Wallet, static fn(): array => ['text' => implode("\n", [
+            sprintf($free ? "♻️ <b>تمدید رایگان انجام نشد</b> · سفارش \u{200E}#%d" : "♻️ <b>تمدید انجام نشد؛ مبلغ به کیف پول رفت</b> · سفارش \u{200E}#%d", $order->id),
+            '👤 ' . self::customer($order->user),
+            ...($free ? [] : [sprintf('💰 %s · %s', self::worth($payment), self::inLine($payment->method->label))]),
+            ...($order->subscription !== null ? [self::service($order->subscription)] : []),
+            'پیش از تحویل این تمدید، تمدید دیگری برای این سرویس ثبت شد که در پیش‌فاکتور آن نبود؛ سفارش لغو شد' . ($free ? '.' : ' و مبلغ به کیف پول مشتری رفت.'),
+            ...($free ? [] : ['👛 موجودی: ' . Messages::balance($order->user->balance())]),
+        ]), 'keyboard' => self::managing($order->user)]);
+    }
+
+    /**
+     * A paid order the shop's own rule refused at its delivery (Orders\Services\OrderService: no longer its customer's
+     * first purchase, or its service no longer theirs), why — its notes — and what it was worth, in the customer's wallet
+     * now; no word of the wallet for a free one, but in its notes.
+     */
+    public function orderNotDelivered(Order $order, Payment $payment): void
+    {
+        $free = !Money::isPositive($payment->worth());
+        $this->report($order->shop(), Topic::Wallet, static fn(): array => ['text' => implode("\n", [
+            sprintf($free ? "↩️ <b>سفارش رایگان انجام نشد</b> · سفارش \u{200E}#%d" : "↩️ <b>سفارش انجام نشد؛ مبلغ به کیف پول رفت</b> · سفارش \u{200E}#%d", $order->id),
+            '👤 ' . self::customer($order->user),
+            ...($free ? [] : [sprintf('💰 %s · %s', self::worth($payment), self::inLine($payment->method->label))]),
+            self::field((string) $order->notes),
+            ...($free ? [] : ['👛 موجودی: ' . Messages::balance($order->user->balance())]),
+        ]), 'keyboard' => self::managing($order->user)]);
     }
 
     /**
@@ -331,10 +384,7 @@ final class ShopReports
     {
         $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
             sprintf("⚠️ <b>پرداخت آنلاین برای بررسی پشتیبانی نگه داشته شد</b> · پرداخت \u{200E}#%d", $payment->id),
-            '👤 ' . self::customer($payment->order->user),
-            self::purpose($payment->order),
-            sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
-            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            ...self::onlinePayment($payment, $gatewayId),
             '❗️ علت: ' . self::field((string) $payment->note),
             '🔎 پاسخ درگاه: ' . self::field($detail),
             ...($by === null ? [] : [$this->bySupport($by, 'استعلام توسط پشتیبانی')]),
@@ -342,15 +392,22 @@ final class ShopReports
             ...(OnlinePayments::awaitsSupport($payment) && OnlinePayments::foundMoved($payment) ? [self::OLD_CREDENTIAL . '.'] : []),
             // Its order, still open, waits for support (Payments\Services\Checkout, PaymentService::expire()).
             ...(OnlinePayments::awaitsSupport($payment) ? ['تا پشتیبانی آن را در پنل درگاه بررسی نکند، سفارشش پرداخت دیگری نمی‌گیرد و خودکار لغو نمی‌شود؛ در صفحه «پرداخت‌ها» پنل می‌شود آن را لغو کرد.'] : []),
-            // Held once its order had closed (dropped unpaid, or paid another way): the money may be the customer's — unless
-            // its gateway hands it back (PaymentService::NOTE_HELD_MONEY_BACK), nothing of it to give them by hand. One opened
-            // under a merchant code or key changed since was never asked (OnlinePayments::foundMoved()): no gateway's word.
-            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [match (true) {
-                $payment->note === PaymentService::NOTE_HELD_MONEY_BACK => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده) و درگاه پول این پرداخت را به مشتری برمی‌گرداند. آن را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id),
-                OnlinePayments::foundMoved($payment) => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده) و %s، اگر پرداخت شده است حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id, self::OLD_CREDENTIAL),
-                default => sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی) و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.", $payment->order_id),
-            }] : []),
+            ...(!OnlinePayments::awaitsSupport($payment) && OnlinePayments::awaitsDecision($payment) ? [self::heldAfterClosing($payment)] : []),
         ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
+    /**
+     * What support does about a payment held once its order had closed (dropped unpaid, or paid another way): its money may
+     * be the customer's, to give by hand — unless its gateway hands it back (PaymentService::NOTE_HELD_MONEY_BACK). One
+     * opened under a merchant code or key changed since was never asked: no gateway's word of money.
+     */
+    private static function heldAfterClosing(Payment $payment): string
+    {
+        return sprintf("سفارش \u{200E}#%d پیش‌تر بسته شده بود (مهلت پرداختش تمام شده یا با روش دیگری پرداخت شده)", $payment->order_id) . match (true) {
+            $payment->note === PaymentService::NOTE_HELD_MONEY_BACK => ' و درگاه پول این پرداخت را به مشتری برمی‌گرداند. آن را در پنل درگاه بررسی کنید',
+            OnlinePayments::foundMoved($payment) => ' و ' . self::OLD_CREDENTIAL . '، اگر پرداخت شده است حق مشتری را دستی بدهید (کیف پول یا سفارش دستی)',
+            default => '، ولی درگاه برای این پرداخت از پولی خبر داده است؛ مشتری اگر پیگیری کند می‌شنود که پرداختش به بررسی پشتیبانی رسیده است. آن را در پنل درگاه بررسی کنید، حق مشتری را دستی بدهید (کیف پول یا سفارش دستی)',
+        } . ' و در صفحه «پرداخت‌ها» پنل «لغو پرداخت» را بزنید تا از فهرست «نگه داشته شده» بیرون برود.';
     }
 
     /**
@@ -363,10 +420,7 @@ final class ShopReports
     {
         $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
             sprintf("⚠️ <b>پول دیگری روی پرداخت آنلاین تسویه‌شده</b> · پرداخت \u{200E}#%d", $payment->id),
-            '👤 ' . self::customer($payment->order->user),
-            self::purpose($payment->order),
-            sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
-            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            ...self::onlinePayment($payment, $gatewayId),
             '🔎 پاسخ درگاه: ' . self::field($detail),
             'این پرداخت پیش‌تر تایید و تسویه شده است، ولی درگاه از پول دیگری روی همان پرداخت خبر می‌دهد که فروشگاه خودکار به حساب نمی‌گذارد. آن را در پنل درگاه بررسی کنید و اگر حق مشتری است، دستی بدهید (کیف پول یا سفارش دستی).',
         ]), 'keyboard' => self::managing($payment->order->user)]);
@@ -383,15 +437,45 @@ final class ShopReports
     {
         $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
             sprintf("⚠️ <b>شماره تراکنش پرداخت آنلاین از درگاه پرسیده نشد</b> · پرداخت \u{200E}#%d", $payment->id),
-            '👤 ' . self::customer($payment->order->user),
-            self::purpose($payment->order),
-            sprintf('💳 مبلغ: %s · %s', Money::format($payment->amount), self::name($payment->method->label)),
-            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+            ...self::onlinePayment($payment, $gatewayId),
             '🔢 شماره تراکنش: <code>' . self::field($named) . '</code>',
             '🔎 علت: ' . self::field($detail),
             'فروشگاه این شماره را دیگر از درگاه نمی‌پرسد. اگر این پرداخت هنوز تایید نشده است، '
                 . ($byHand ? 'شماره را در پنل درگاه بررسی کنید و در صفحه «پرداخت‌ها» پنل با «ثبت شماره تراکنش» ثبت کنید.' : 'آن را در پنل درگاه بررسی کنید.'),
         ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
+    /**
+     * An online payment the shop gave up on while its gateway could not say what came of it (Payments\Services\
+     * OnlinePayments::close(); its note PaymentService::NOTE_UNANSWERED): closed, its customer free to pay again, though its
+     * money may be at the gateway. Who, for what, how much on which method, its id at the gateway (`$gatewayId`) and what
+     * went wrong as it was asked last (`$detail`, no secret in it).
+     */
+    public function unansweredPayment(Payment $payment, string $gatewayId, string $detail): void
+    {
+        $this->report($payment->shop(), Topic::Errors, fn(): array => ['text' => implode("\n", [
+            sprintf("⚠️ <b>درگاه نتیجه پرداخت آنلاین را نگفت</b> · پرداخت \u{200E}#%d", $payment->id),
+            ...self::onlinePayment($payment, $gatewayId),
+            '🔎 آخرین خطا: ' . self::field($detail),
+            'مهلت این پرداخت تمام شد و فروشگاه آن را بست، ولی شاید مشتری پولش را داده باشد. آن را در پنل درگاه بررسی کنید؛ اگر پرداخت شده است، وقتی درگاه جواب داد در صفحه «پرداخت‌ها» پنل «استعلام از درگاه» را بزنید تا ثبت شود.',
+            'از هر روش پرداخت، روزی چند مورد اول گزارش می‌شود؛ بقیه با همین توضیح در صفحه «پرداخت‌ها» هستند.',
+        ]), 'keyboard' => self::managing($payment->order->user)]);
+    }
+
+    /**
+     * What a report about an online payment opens with: whose, for what, how much on which method, and its id at the
+     * gateway.
+     *
+     * @return list<string>
+     */
+    private static function onlinePayment(Payment $payment, string $gatewayId): array
+    {
+        return [
+            '👤 ' . self::customer($payment->order->user),
+            self::purpose($payment->order),
+            sprintf('💳 مبلغ: %s · %s', ForeignAmount::paymentSum($payment), self::inLine($payment->method->label)),
+            '🔖 شناسه در درگاه: <code>' . self::field($gatewayId) . '</code>',
+        ];
     }
 
     /** The receipt was accepted — by the admin, or by the timer when nobody looked inside the method's window. */
@@ -427,7 +511,7 @@ final class ShopReports
         $this->report(CurrentBot::id(), Topic::Receipts, static fn(): array => ['text' => implode("\n", [
             '⚠️ <b>واریز با چند پرداخت هم‌مبلغ</b> · ' . self::depositSum($deposit),
             ...self::depositLines($deposit),
-            '❔ پرداخت‌های ' . implode('، ', array_map(static fn(int $id): string => "\u{200E}#{$id}", $paymentIds)) . ' همین مبلغ را می‌خواهند؛ هیچ‌کدام خودکار تایید نشد. رسیدها را ببینید و درست را دستی تایید کنید.',
+            '❔ پرداخت‌های ' . implode('، ', array_map(static fn(int $id): string => "\u{200E}#{$id}", $paymentIds)) . ' همین مبلغ را می‌خواهند؛ هیچ‌کدام خودکار تایید نشد. رسیدها را ببینید و پرداخت درست را دستی تایید کنید.',
         ])]);
     }
 
@@ -491,6 +575,8 @@ final class ShopReports
             OrderType::WalletTopUp => $this->report($order->shop(), Topic::Wallet, static fn(): array => ['text' => self::topUpText($order)] + $manage()),
             // An agent bought traffic for their bot: the main bot's group, under the agency.
             OrderType::Traffic => $this->report(Bot::MAIN, Topic::Agency, static fn(): array => ['text' => self::trafficText($order)] + $manage()),
+            // A month's usage is charged as it is used, and no charge is reported.
+            OrderType::Usage => null,
         };
 
         $this->report($order->shop(), Topic::Errors, static fn(): ?array => ReportMessage::query()->where('ref', self::DELIVERY_REF . $order->id)->exists() ? [
@@ -554,34 +640,40 @@ final class ShopReports
             sprintf("🧪 <b>اکانت تست ساخته شد</b> · اشتراک \u{200E}#%d", $subscription->id),
             '👤 ' . self::customer($subscription->user),
             ...self::heldService($subscription),
-            '📦 حجم: ' . Messages::traffic($subscription->traffic_limit_bytes) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic()),
+            '📦 حجم: ' . Messages::traffic($subscription->traffic_limit_bytes) . ' · 📅 پایان: ' . self::ends($subscription),
             '🔢 تست‌های این مشتری تا حالا: ' . Persian::number(TestAccount::query()->where('user_id', $subscription->user_id)->whereNotNull('issued_at')->count()),
         ]), 'keyboard' => self::managing($subscription->user)]);
     }
 
     /**
-     * Support deleted a service (SubscriptionActions::delete()), or a refund of its purchase took it back (`$refunded`):
-     * whose, which client and where, what it still had, what support gave back to the customer's wallet with it
-     * (`$givenBack`, RefundQuotes), who of support (bySupport()) and their note — and a client left on its panel
-     * (`$leftOnPanel`), for support to remove there.
+     * Support deleted a service (SubscriptionActions::delete()), or a refund of its purchase took it back (`$refunded`) —
+     * or its customer did, one the wallet paid as it was used (SubscriptionActions::deleteOwn(): `$by` the customer, no
+     * support line): whose, which client and where, what it still had — one the wallet paid as used, what it used and cost
+     * in all —, what support gave back to the customer's wallet with it (`$givenBack`, RefundQuotes), who of support
+     * (bySupport()) and their note — and a client left on its panel (`$leftOnPanel`), for support to remove there.
      *
      * @param numeric-string|null $givenBack
      */
     public function serviceDeleted(Subscription $subscription, Actor $by, ?string $note, ?Order $refunded, bool $leftOnPanel, ?string $givenBack = null): void
     {
+        $title = match (true) {
+            $by->isCustomer() => 'مشتری سرویسش را حذف کرد',
+            $refunded !== null => 'سرویس خرید برگشتی حذف شد',
+            default => 'سرویس حذف شد',
+        };
         $this->report($subscription->shop(), Topic::Deletions, fn(): array => ['text' => implode("\n", [
-            sprintf("🗑 <b>%s</b> · اشتراک \u{200E}#%d", $refunded === null ? 'سرویس حذف شد' : 'سرویس خرید برگشتی حذف شد', $subscription->id),
-            '👤 ' . self::customer($subscription->user),
-            self::service($subscription, self::name($subscription->is_test ? 'اکانت تست' : $subscription->plan->name ?? '—')),
+            sprintf("🗑 <b>%s</b> · اشتراک \u{200E}#%d", $title, $subscription->id),
+            '👤 ' . self::customer(self::lastCustomer($subscription)),
+            self::service($subscription, self::inLine($subscription->is_test ? 'اکانت تست' : $subscription->plan->name ?? '—')),
             self::location($subscription->server),
-            self::leftover($subscription),
+            $subscription->isMetered() ? self::metered($subscription) : self::leftover($subscription),
             // Before its money goes back (Payments\Services\PaymentActions::refund()): «for», not «refunded».
             ...($refunded === null ? [] : [sprintf("💸 برای برگشت مبلغ سفارش \u{200E}#%d", $refunded->id)]),
             ...($givenBack !== null && Money::isPositive($givenBack) ? ['💰 بازگشت به کیف پول مشتری: ' . Money::format($givenBack)] : []),
-            $this->bySupport($by->reviewer),
+            ...($by->isCustomer() ? [] : [$this->bySupport($by->reviewer)]),
             ...self::note(self::SUPPORT_NOTE, $note),
             ...($leftOnPanel ? ['⚠️ کلاینتش روی پنل سرور ماند؛ آن را از خود پنل حذف کنید.'] : []),
-        ]), 'keyboard' => self::managing($subscription->user)]);
+        ]), 'keyboard' => self::managing(self::lastCustomer($subscription))]);
     }
 
     /**
@@ -593,18 +685,40 @@ final class ShopReports
      */
     public function servicesCleanedUp(array $services): void
     {
+        $this->cleanedUp($services, '🧹 <b>%s سرویس منقضی‌شده خودکار حذف شد</b>');
+    }
+
+    /**
+     * The «پرداخت به ازای مصرف» services the current shop's clean-up removed in one run, their clients gone from their
+     * panels already: a metered service never ends, so only that removes one there.
+     *
+     * @param list<Subscription> $services
+     */
+    public function meteredCleanedUp(array $services): void
+    {
+        $this->cleanedUp($services, '🧹 <b>%s سرویس پرداخت به ازای مصرف که کلاینتش روی پنل نبود خودکار حذف شد</b>');
+    }
+
+    /**
+     * One report of services a clean-up removed: `$head` with their count, then as many of them as fit a message, then
+     * how many more.
+     *
+     * @param list<Subscription> $services
+     */
+    private function cleanedUp(array $services, string $head): void
+    {
         if ($services === []) {
             return;
         }
 
-        $this->report(CurrentBot::id(), Topic::Deletions, static function () use ($services): array {
+        $this->report(CurrentBot::id(), Topic::Deletions, static function () use ($services, $head): array {
             (new Collection($services))->load(['user', 'server']);
-            $head = sprintf('🧹 <b>%s سرویس منقضی‌شده خودکار حذف شد</b>', Persian::number(count($services)));
+            $head = sprintf($head, Persian::number(count($services)));
             $more = static fn(int $left): string => sprintf('… و %s سرویس دیگر', Persian::number($left));
             $room = Limits::MESSAGE - self::ROOM - TelegramHtml::visibleLength($head . "\n" . $more(count($services)));
             $lines = [];
             foreach ($services as $service) {
-                $line = sprintf('🔖 <code>%s</code> · %s · %s', htmlspecialchars($service->remote_name), self::who($service->user), self::name($service->server->name ?? '—'));
+                $line = sprintf('🔖 <code>%s</code> · %s · %s', htmlspecialchars($service->remote_name), self::who(self::lastCustomer($service)), self::inLine($service->server->name ?? '—'));
                 $room -= TelegramHtml::visibleLength($line) + 1;
                 if ($room < 0) {
                     break;
@@ -617,15 +731,53 @@ final class ShopReports
         });
     }
 
+    /**
+     * The current shop deleted a metered service by itself (Metering\Tasks\RollupUsageTask): off for its customer's wallet
+     * since `$offSince`, longer than the `$days` of «حذف سرویس خاموش‌شده».
+     */
+    public function meteredRemoved(Subscription $subscription, int $days, ?Carbon $offSince): void
+    {
+        $this->report($subscription->shop(), Topic::Deletions, fn(): array => ['text' => implode("\n", [
+            sprintf("🗑 <b>سرویس خاموش‌مانده به‌خاطر موجودی حذف شد</b> · اشتراک \u{200E}#%d", $subscription->id),
+            '👤 ' . self::customer(self::lastCustomer($subscription)),
+            self::service($subscription, self::inLine($subscription->plan->name ?? '—')),
+            self::location($subscription->server),
+            self::metered($subscription),
+            sprintf('⏳ خاموش به‌خاطر موجودی کیف پول از %s؛ «حذف سرویس خاموش‌شده»: %s روز', Persian::date($offSince, withTime: true), Persian::number($days)),
+        ]), 'keyboard' => self::managing(self::lastCustomer($subscription))]);
+    }
+
     /** What a deleted service still had: its traffic left and its end — or that its panel had lost its client already. */
     private static function leftover(Subscription $subscription): string
     {
         if ($subscription->status === SubscriptionStatus::Deleted) {
             return '🔎 کلاینتش از قبل روی پنل نبود.';
         }
+
+        return self::trafficLeft($subscription) . ' · 📅 پایان: ' . self::ends($subscription);
+    }
+
+    /** «📥 حجم باقی‌مانده: ۱۲٫۵ گیگابایت». */
+    private static function trafficLeft(Subscription $subscription): string
+    {
         $remaining = $subscription->remainingBytes();
 
-        return '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining)) . ' · 📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
+        return '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining));
+    }
+
+    /** A service's end, as the bot writes it to its customer. */
+    private static function ends(Subscription $subscription): string
+    {
+        return Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
+    }
+
+    /**
+     * What a service the wallet paid as it was used («پرداخت به ازای مصرف») used and cost in all, as its last reading was
+     * charged: «📊 مصرف: ۱۲٫۵ گیگابایت · 💳 هزینه: ۶۲٬۵۰۰ تومان».
+     */
+    private static function metered(Subscription $subscription): string
+    {
+        return '📊 مصرف: ' . Messages::bytes($subscription->meteredBytes()) . ' · 💳 هزینه: ' . Money::format($subscription->meter_spent);
     }
 
     /**
@@ -648,7 +800,7 @@ final class ShopReports
     /** The line naming where a service is: «📍 لوکیشن: آلمان». */
     private static function location(?Server $server): string
     {
-        return '📍 لوکیشن: ' . self::name($server->name ?? '—');
+        return '📍 لوکیشن: ' . self::inLine($server->name ?? '—');
     }
 
     /**
@@ -664,7 +816,7 @@ final class ShopReports
             ];
             $server = $order->type->forService() ? self::subscriptionOf($order)?->server : $order->server;
             if ($server !== null) {
-                $lines[] = '📍 سرور: ' . self::name($server->name);
+                $lines[] = '📍 سرور: ' . self::inLine($server->name);
             }
             $lines[] = '❗️ علت: ' . self::field(self::failure($order) ?? 'نامشخص');
             $lines[] = 'پول این سفارش پرداخت شده است؛ وقتی مشکل برطرف شد، «تلاش دوباره برای تحویل» را بزنید — همین‌جا یا در صفحه «سفارش‌ها» در پنل.';
@@ -677,6 +829,20 @@ final class ShopReports
                 'clears_buttons' => true,
             ];
         });
+    }
+
+    /**
+     * A gift an order came with that could not be given in days of trying (Rewards\Services\GiftGiving): what, whose and
+     * with which order — support gives it by hand from the order's page, once what kept it is put right.
+     */
+    public function giftGivenUp(OrderGift $gift, Order $order): void
+    {
+        $this->report($order->shop(), Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf("🎁 <b>هدیه سفارش \u{200E}#%d داده نشد</b>", $order->id),
+            '👤 ' . self::customer($order->user),
+            '🎁 ' . self::field($gift->line()?->words() ?? $gift->offer_name) . ' · ' . self::inLine($gift->offer_name),
+            sprintf('ربات %s روز تلاش کرد و نتوانست هدیه را بدهد (سروری برای تحویلش در دسترس نبود یا فروش متوقف بود). برای امتحان دوباره، در صفحه همین سفارش «دوباره بده» را بزنید.', Persian::number(GiftGiving::GIVE_UP_DAYS)),
+        ]), 'keyboard' => self::managing($order->user)]);
     }
 
     /**
@@ -767,7 +933,8 @@ final class ShopReports
     }
 
     /**
-     * The nightly draw among buyers («قرعه‌کشی شبانه»), under «خریدها»: its entries, its prize and its winners.
+     * The nightly draw among buyers («قرعه‌کشی شبانه»), under «خریدها»: the day it is of (one late in it may be drawn past
+     * midnight), its entries, its prize and its winners.
      *
      * @param list<LotteryWinner> $winners Their customers loaded
      */
@@ -775,7 +942,7 @@ final class ShopReports
     {
         $this->report($draw->shop(), Topic::Purchases, static function () use ($draw, $winners): array {
             $lines = [
-                '🎲 <b>قرعه‌کشی شبانه</b> · ' . Persian::date($draw->created_at),
+                '🎲 <b>قرعه‌کشی شبانه</b> · ' . Persian::date(LocalTime::dayStart($draw->day)),
                 '🎟 شانس‌ها: ' . Persian::number($draw->entries),
                 '🎁 جایزه: ' . self::name($draw->reward()?->words() ?? $draw->prize_kind->label()),
             ];
@@ -784,12 +951,51 @@ final class ShopReports
             } else {
                 $lines[] = '🏆 برنده‌ها:';
                 foreach ($winners as $winner) {
-                    $lines[] = '• ' . self::customer($winner->user);
+                    $lines[] = '• ' . self::customer($winner->user) . ($winner->state() === PrizeState::Unsure ? "\n  ⏳ هنوز معلوم نیست جایزه‌اش رسیده باشد." : '');
                 }
             }
 
             return ['text' => implode("\n", $lines)];
         });
+    }
+
+    /**
+     * A prize of traffic or days (`$words`; `$of`: the wheel's, the draw's) whose panel did not say whether it took it: not
+     * given again nor given back until it is known (Rewards\Services\HeldPrizes) — on a panel that sells packages, by
+     * support alone, its service maybe gone by then (`$service` null).
+     */
+    public function prizeUnsure(User $customer, string $of, string $words, ?Subscription $service): void
+    {
+        $this->report($customer->shop(), Topic::Purchases, static fn(): array => ['text' => implode("\n", [
+            "⏳ <b>معلوم نیست جایزه {$of} رسیده باشد</b>",
+            '👤 ' . self::customer($customer),
+            '🎁 جایزه: ' . self::name($words),
+            ...($service === null
+                ? ['پنل سرور جواب نداد و خود سرویس هم بعد از آن حذف شد؛ اگر لازم است، جایزه را خودتان جبران کنید.']
+                : [...self::heldService($service), 'پنل سرور جواب نداد. اگر تا یک ساعت دیگر نتیجه‌اش اینجا نیامد، سرویس را روی پنل ببینید.']),
+        ]), 'keyboard' => self::managing($customer)]);
+    }
+
+    /** What became of such a prize, once its panel was asked: added to the service, or not (`$service` null: gone since). */
+    public function prizeSettled(User $customer, string $of, string $words, ?Subscription $service, bool $given): void
+    {
+        $this->report($customer->shop(), Topic::Purchases, static fn(): array => ['text' => implode("\n", [
+            $given ? "✅ <b>جایزه {$of} رسیده بود</b>" : "⚠️ <b>جایزه {$of} نرسیده بود</b>",
+            '👤 ' . self::customer($customer),
+            '🎁 جایزه: ' . self::name($words),
+            ...($service === null ? [] : self::heldService($service)),
+        ]), 'keyboard' => self::managing($customer)]);
+    }
+
+    /** A prize of Toman or a free service given later: the process that was giving it died (`$service`: the one it made). */
+    public function prizeGivenLate(User $customer, string $of, string $words, ?Subscription $service): void
+    {
+        $this->report($customer->shop(), Topic::Purchases, static fn(): array => ['text' => implode("\n", [
+            "✅ <b>جایزه {$of} با تاخیر داده شد</b>",
+            '👤 ' . self::customer($customer),
+            '🎁 جایزه: ' . self::name($words),
+            ...($service === null ? [] : self::heldService($service)),
+        ]), 'keyboard' => self::managing($customer)]);
     }
 
     /** The shop's day before in figures (DailyReport), its row carrying `$ref` — the day — so it goes once. */
@@ -802,7 +1008,7 @@ final class ShopReports
     public function serverDown(Server $server, string $reason): void
     {
         $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
-            'text' => sprintf("🔴 <b>پنل سرور «%s» جواب نمی‌دهد</b>\n❗️ علت: %s", self::name($server->name), self::field($reason)),
+            'text' => sprintf("🔴 <b>پنل سرور «%s» جواب نمی‌دهد</b>\n❗️ علت: %s", self::inLine($server->name), self::field($reason)),
         ]);
     }
 
@@ -810,8 +1016,33 @@ final class ShopReports
     public function serverUp(Server $server): void
     {
         $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
-            'text' => sprintf('🟢 <b>پنل سرور «%s» دوباره جواب می‌دهد</b>', self::name($server->name)),
+            'text' => sprintf('🟢 <b>پنل سرور «%s» دوباره جواب می‌دهد</b>', self::inLine($server->name)),
         ]);
+    }
+
+    /**
+     * A client the panel may have been left with by a sale, a free test or a move — made and never recorded, not taken
+     * back, or another by its name —: the shop keeps no such client, so whoever runs the panel looks for it there, or the
+     * order's next try does (`$retried`). To the owner, whichever shop sold it.
+     */
+    public function clientMaybeLeft(Server $server, string $client, bool $retried = false): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('🧹 <b>شاید کلاینتی روی پنل سرور «%s» مانده باشد</b>', self::inLine($server->name)),
+            '❗️ ' . self::field(ProviderErrorPresenter::leftClient($client, $retried)),
+        ])]);
+    }
+
+    /**
+     * A move cut short left the service (`$client`) without a client on either server: its customer has nothing that works,
+     * and only the owner can say what becomes of it. `$to`: the server it was moving to, null once deleted.
+     */
+    public function serviceLost(string $client, Server $from, ?Server $to): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('⚠️ <b>کلاینت سرویس %s پیدا نمی‌شود</b>', self::inLine($client)),
+            sprintf('❗️ انتقالش از سرور «%s» به سرور «%s» نیمه‌کاره ماند و حالا روی پنل هیچ‌کدام نیست؛ سرویس مشتری قطع است. سرویس را در «اشتراک‌ها» باز کنید و با «انتقال به سرور دیگر» و بعد «انتقال بدون حذف از سرور قبلی» دوباره بسازیدش، یا پولش را برگردانید.', self::inLine($from->name), self::inLine($to->name ?? '—')),
+        ])]);
     }
 
     /**
@@ -821,7 +1052,7 @@ final class ShopReports
     public function migrationStarted(ServerMigration $job): void
     {
         $this->report(Bot::MAIN, Topic::Errors, fn(): array => ['text' => implode("\n", [
-            sprintf('🚚 <b>انتقال سرویس‌های سرور «%s» به سرور «%s» شروع شد</b>', self::name($job->source->name ?? '—'), self::name($job->target->name ?? '—')),
+            sprintf('🚚 <b>انتقال سرویس‌های سرور «%s» به سرور «%s» شروع شد</b>', self::inLine($job->source->name ?? '—'), self::inLine($job->target->name ?? '—')),
             '🧭 حالت: ' . $job->mode->label() . ($job->mode === MigrationMode::Rescue ? ' (بدون تماس با پنل سرور مبدا)' : ''),
             '📦 سرویس‌ها: ' . Persian::number($job->total),
             $this->bySupport($job->reviewer),
@@ -844,12 +1075,90 @@ final class ShopReports
             };
 
             return ['text' => implode("\n", [
-                sprintf('%s <b>انتقال سرویس‌های سرور «%s» به سرور «%s» %s</b>', $icon, self::name($job->source->name ?? '—'), self::name($job->target->name ?? '—'), $end),
+                sprintf('%s <b>انتقال سرویس‌های سرور «%s» به سرور «%s» %s</b>', $icon, self::inLine($job->source->name ?? '—'), self::inLine($job->target->name ?? '—'), $end),
                 sprintf('📊 منتقل‌شده: %s · ناموفق: %s · ردشده: %s', Persian::number($job->moved), Persian::number($job->failed), Persian::number($job->skipped)),
                 ...($job->status === MigrationStatus::Failed ? ['❗️ علت: ' . self::field((string) $job->reason)] : []),
                 ...($left > 0 ? [sprintf('🧹 %s کلاینت روی پنل مانده است؛ وقتی پنل جواب بدهد، خودکار حذف می‌شوند.', Persian::number($left))] : []),
             ])];
         });
+    }
+
+    /** «نرخ ارز»: a currency's rate grew older than the owner's limit — what is priced or paid in it waits. */
+    public function rateStale(Currency $currency, ?\DateTimeInterface $since, ?string $why): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('🔴 <b>نرخ «%s» به‌روز نیست</b>', $currency->title()),
+            sprintf('⏸ هر چه به %s قیمت دارد یا با آن پرداخت می‌شود، تا خواندن نرخ تازه فروخته نمی‌شود.', $currency->title()),
+            '🕒 آخرین نرخ: ' . Persian::date($since, withTime: true),
+            ...self::note('❗️ علت: ', $why),
+        ])]);
+    }
+
+    /** …and is fresh again. */
+    public function rateFresh(Currency $currency): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
+            'text' => sprintf('🟢 <b>نرخ «%s» دوباره به‌روز است</b>', $currency->title()),
+        ]);
+    }
+
+    /**
+     * A new rate further from the accepted one than the owner's spike bound, held (`$apart`: how far, in percent): the
+     * accepted one stands until the owner accepts it, or the rate comes back.
+     */
+    public function rateHeld(Currency $currency, string $held, string $source, string $accepted, string $apart): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('⚠️ <b>نرخ تازه «%s» نگه داشته شد</b>', $currency->title()),
+            sprintf('📈 نرخ تازه: %s (منبع %s)', self::rate($held), self::inLine($source)),
+            sprintf('💱 نرخ پذیرفته‌شده: %s — فاصله: %s درصد', self::rate($accepted), self::percent($apart)),
+            'تا نرخ تازه را در «نرخ ارز» پنل یا ربات نپذیرید یا نرخ به محدوده برنگردد، با نرخ پذیرفته‌شده فروخته می‌شود؛ وقتی آن هم از «حداکثر عمر نرخ» گذشت، فروش به این ارز متوقف می‌شود.',
+        ])]);
+    }
+
+    /** A currency's first rate its sources did not agree on: nothing priced in it sells until the owner accepts one. */
+    public function rateWaiting(Currency $currency, string $rate, string $source, string $why): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('🆕 <b>اولین نرخ «%s» منتظر تایید شماست</b>', $currency->title()),
+            sprintf('💱 نرخ: %s (منبع %s)', self::rate($rate), self::inLine($source)),
+            '❔ ' . self::field($why),
+            sprintf('تا آن را در «نرخ ارز» پنل یا ربات نپذیرید، هر چه به %s قیمت دارد فروخته نمی‌شود.', $currency->title()),
+        ])]);
+    }
+
+    /** A rate source gave nothing `$runs` runs in a row. */
+    public function rateSourceDown(string $source, string $why, int $runs): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => ['text' => implode("\n", [
+            sprintf('🔴 <b>منبع نرخ «%s» جواب نمی‌دهد</b>', self::inLine($source)),
+            '🔁 ' . Persian::digits($runs) . ' بار پشت سر هم',
+            '❗️ علت: ' . self::field($why),
+        ])]);
+    }
+
+    /** …and answers again. */
+    public function rateSourceUp(string $source): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
+            'text' => sprintf('🟢 <b>منبع نرخ «%s» دوباره جواب می‌دهد</b>', self::inLine($source)),
+        ]);
+    }
+
+    /** A scheduled task that ran clean broke (TaskOutcomes): what broke it may hold a secret, so only the log has it. */
+    public function taskBroke(string $task): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
+            'text' => sprintf("🔴 <b>کار زمان‌بندی‌شده «%s» با خطا روبه‌رو شد</b>\nجزئیات خطا در لاگ فروشگاه است. وقتی دوباره درست اجرا شود، همین‌جا خبر می‌دهیم.", self::inLine($task)),
+        ]);
+    }
+
+    /** …and runs clean again. */
+    public function taskMended(string $task): void
+    {
+        $this->report(Bot::MAIN, Topic::Errors, static fn(): array => [
+            'text' => sprintf('🟢 <b>کار زمان‌بندی‌شده «%s» دوباره درست اجرا شد</b>', self::inLine($task)),
+        ]);
     }
 
     /**
@@ -1056,12 +1365,20 @@ final class ShopReports
                 $lines[] = '🌍 سرورهای پرفروش: ' . implode('، ', array_map(static fn(array $server): string => self::short($server['name']) . ' (' . Persian::number($server['count']) . ')', $figures->servers));
             }
         }
+        // A day that only drew an agent's traffic charged no customer: its bytes are said beside the traffic left.
+        if ($figures->usage !== null && $figures->usage['customers'] > 0) {
+            $lines[] = '';
+            $lines[] = '📶 <b>پرداخت به ازای مصرف</b>: ' . self::usageLine($figures->usage);
+        }
 
         $lines[] = '';
         $lines[] = sprintf('👥 کاربران تازه: %s، خریداران: %s، اکانت تست: %s', Persian::number($figures->newUsers), Persian::number($figures->buyers), Persian::number($figures->tests));
         $lines[] = '📦 سرویس‌های فعال: ' . Persian::number($figures->activeServices);
         if ($figures->trafficLeft !== null) {
-            $lines[] = '🗄 حجم باقی‌مانده نمایندگی: ' . Messages::bytes($figures->trafficLeft);
+            $lines[] = '🗄 حجم باقی‌مانده نمایندگی: ' . Messages::trafficBalance($figures->trafficLeft);
+            if (($figures->usage['pool'] ?? 0) > 0) {
+                $lines[] = '📉 کم‌شده از آن با پرداخت به ازای مصرف: ' . Messages::bytes($figures->usage['pool'] ?? 0);
+            }
         }
 
         if ($figures->agents !== null) {
@@ -1073,6 +1390,12 @@ final class ShopReports
             if ($figures->agents['more'] > 0) {
                 $lines[] = '• و ' . Persian::number($figures->agents['more']) . ' نماینده دیگر';
             }
+        }
+        if ($figures->agentsUsage !== null && $figures->agentsUsage['customers'] > 0) {
+            if ($figures->agents === null) {
+                $lines[] = '';
+            }
+            $lines[] = '📶 پرداخت به ازای مصرف نماینده‌ها: ' . self::usageLine($figures->agentsUsage);
         }
 
         $waiting = array_filter([
@@ -1090,6 +1413,16 @@ final class ShopReports
     }
 
     /**
+     * A day's «پرداخت به ازای مصرف» in a line: the traffic used, what it took from wallets, how many customers.
+     *
+     * @param array{bytes: int, amount: string, customers: int, pool: int} $usage
+     */
+    private static function usageLine(array $usage): string
+    {
+        return sprintf('%s، %s از کیف پول، %s مشتری', Messages::bytes($usage['bytes']), Money::format($usage['amount']), Persian::number($usage['customers']));
+    }
+
+    /**
      * The day's income against the day before's: «📈 ۱۸٪ بیشتر از روز قبل (…)» — «کمتر از ۱٪» for a change that rounds to
      * none, «➖ هم‌اندازه» for the same amount alone —; null when neither had any.
      */
@@ -1099,8 +1432,8 @@ final class ShopReports
             return Money::isPositive($now) ? '↗️ روز قبل: ' . Money::format('0') : null;
         }
         $direction = Money::compare($now, $before);
-        $percent = abs((int) round(((float) $now - (float) $before) / (float) $before * 100));
-        $much = $percent === 0 ? 'کمتر از ۱٪' : Persian::number($percent) . '٪';
+        $percent = (int) Decimal::round(Decimal::percentApart($now, $before), 0);
+        $much = $percent === 0 ? 'کمتر از ۱٪' : Persian::percent($percent);
         $said = match (true) {
             $direction > 0 => '📈 ' . $much . ' بیشتر از روز قبل',
             $direction < 0 => '📉 ' . $much . ' کمتر از روز قبل',
@@ -1122,11 +1455,15 @@ final class ShopReports
     private function purchaseText(Order $order): string
     {
         $subscription = self::subscriptionOf($order);
+        // A free service another order came with («هدیه همراه خرید») is no sale of its own.
+        $with = $order->pricing === OrderPricing::Gift ? OrderGift::query()->where('gift_order_id', $order->id)->value('order_id') : null;
         $lines = [
-            sprintf("🛍️ <b>خرید جدید</b> · سفارش \u{200E}#%d", $order->id),
+            $with === null
+                ? sprintf("🛍️ <b>خرید جدید</b> · سفارش \u{200E}#%d", $order->id)
+                : sprintf("🎁 <b>سرویس هدیه سفارش \u{200E}#%d</b> · سفارش \u{200E}#%d", $with, $order->id),
             '👤 ' . self::customer($order->user),
             // A service the customer built has no plan: its GB and days say what it is.
-            ($order->isBuilt() ? '📦 ' : '📦 پلن: ') . self::name($order->packageName() ?? '—'),
+            ($order->isBuilt() ? '📦 ' : '📦 پلن: ') . self::inLine($order->packageName() ?? '—'),
             self::location($subscription->server ?? $order->server),
         ];
         if ($subscription !== null) {
@@ -1137,7 +1474,25 @@ final class ShopReports
             $lines[] = '⚠️ ' . self::field($order->diagnosis);
         }
 
-        return implode("\n", [...$lines, ...self::takings($order), ...$this->madeBySupport($order)]);
+        return implode("\n", [...$lines, ...self::gifts($order), ...self::takings($order), ...$this->madeBySupport($order)]);
+    }
+
+    /**
+     * @return list<string> «🎁 هدیه: …» — what a plan's order comes with («هدیه همراه خرید»), in full Toman, a lucky box not
+     *                      drawn yet by what it may give; nothing for an order without gifts, nor of a gift it will not get
+     */
+    private static function gifts(Order $order): array
+    {
+        if ($order->plan_id === null || ($order->relationLoaded('gifts') && $order->gifts->isEmpty())) {
+            return [];
+        }
+        // Read as they stand: the delivery that reports the order gives some of them in the same transaction.
+        $gifts = $order->gifts()
+            ->whereNotIn('status', [OrderGiftStatus::Void->value, OrderGiftStatus::TakenBack->value])
+            ->get()
+            ->map(static fn(OrderGift $gift): string => $gift->line()?->words() ?? 'جعبه شانس (' . Persian::either(array_map(static fn(GiftLine $line): string => $line->words(), $gift->boxLines())) . ')');
+
+        return $gifts->isEmpty() ? [] : ['🎁 هدیه: ' . self::field($gifts->implode('، '))];
     }
 
     /**
@@ -1169,7 +1524,11 @@ final class ShopReports
         return '🎧 ' . $did . ($by === Reviewers::SUPPORT ? '' : ": \u{200E}" . self::name($by));
     }
 
-    /** A renewal: the service renewed, its new end — and its method, unless the usual «تمدید پلن فعلی». */
+    /**
+     * A renewal: the service renewed, its new end — and its method, unless the usual «افزایش روز و حجم» —, the plan it moved
+     * the service from («پلن: A ← B», `plan_was`), and each renewal ahead it replaced (`replaced_by`): its plan and term,
+     * its money kept (renewalChanges()).
+     */
     private static function renewalText(Order $order): string
     {
         $subscription = self::subscriptionOf($order);
@@ -1179,11 +1538,49 @@ final class ShopReports
             '👤 ' . self::customer($order->user),
         ];
         if ($subscription !== null) {
-            $lines[] = self::service($subscription, self::name($order->packageName() ?? $subscription->plan->name ?? '—'), self::name($subscription->server->name));
-            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
+            $lines[] = self::service($subscription, self::inLine($order->packageName() ?? $subscription->plan->name ?? '—'), self::inLine($subscription->server->name));
+            $lines[] = '📅 پایان: ' . self::ends($subscription);
         }
 
-        return implode("\n", [...$lines, ...self::takings($order)]);
+        return implode("\n", [...$lines, ...self::renewalChanges($order), ...self::gifts($order), ...self::takings($order)]);
+    }
+
+    /**
+     * @return list<string> What a renewal changed besides its term: «🔀 پلن: A ← B» for one onto another plan, and «↪️
+     *                      جایگزین تمدید #12 · plan · term — مبلغش برنگشت» for each renewal ahead it replaced — its id
+     *                      closed by a right-to-left mark, so the Persian digits after it keep the line right to left; a
+     *                      package built by its name alone, which says its days; its money kept unless it had none —,
+     *                      each name set apart as the bot's lines set it (inLine()), so the arrow points from the plan
+     *                      before to the plan after whatever their letters
+     */
+    private static function renewalChanges(Order $order): array
+    {
+        $lines = [];
+        // Read as it stands: the delivery records the plan before in the transaction that reports it.
+        $was = $order->plan_was ?? Order::query()->whereKey($order->id)->value('plan_was');
+        if ($was !== null) {
+            $plan = Plan::query()->find((int) $was);
+            $lines[] = '🔀 پلن: ' . self::inLine($plan->name ?? '—') . ' ← ' . self::inLine($order->packageName() ?? '—');
+        }
+        foreach (Order::query()->where('replaced_by', $order->id)->with('plan')->orderBy('id')->get() as $replaced) {
+            $hours = $replaced->isBuilt() ? 0 : $replaced->renewedHours();
+            $lines[] = sprintf("↪️ جایگزین تمدید \u{200E}#%d\u{200F} · %s", $replaced->id, self::inLine($replaced->packageName() ?? '—'))
+                . ($hours > 0 ? ' · ' . Messages::duration($hours) : '') . (Money::isPositive($replaced->amount) ? ' — مبلغش برنگشت' : '');
+        }
+
+        return $lines;
+    }
+
+    /**
+     * A name (name(): its direction controls dropped, at most NAME_MAX characters) set apart for a Persian line as the
+     * bot's texts set one (PremiumText::inLine()): a leading emoji or flag behind a right-to-left mark, Latin words in an
+     * isolate — set apart before it is escaped, so an entity's letters are never taken for Latin ones.
+     */
+    private static function inLine(string $name): string
+    {
+        $plain = mb_substr(trim(preg_replace(self::DIRECTION_CONTROLS, '', $name) ?? $name), 0, self::NAME_MAX);
+
+        return htmlspecialchars(PremiumText::name($plain, null)->inLine());
     }
 
     /** Extra traffic, time or devices bought for a service: what, onto which service, and the service now. */
@@ -1195,13 +1592,12 @@ final class ShopReports
             '👤 ' . self::customer($order->user),
         ];
         if ($subscription !== null) {
-            $lines[] = self::service($subscription, self::name($subscription->server->name));
+            $lines[] = self::service($subscription, self::inLine($subscription->server->name));
         }
         $lines[] = '➕ ' . self::quantity($order);
         if ($subscription !== null) {
-            $remaining = $subscription->remainingBytes();
-            $lines[] = '📥 حجم باقی‌مانده: ' . ($remaining === null ? Messages::UNLIMITED : Messages::bytes($remaining));
-            $lines[] = '📅 پایان: ' . Messages::expiry($subscription->expires_at, $subscription->duration_hours, $subscription->isExpiredByTraffic());
+            $lines[] = self::trafficLeft($subscription);
+            $lines[] = '📅 پایان: ' . self::ends($subscription);
             if ($order->type === OrderType::ExtraDevices) {
                 $lines[] = '👥 تعداد کاربر: ' . Messages::devices($subscription->ip_limit);
             }
@@ -1249,7 +1645,7 @@ final class ShopReports
             self::paid($order, $payment),
         ];
         if ($bot !== null) {
-            $lines[] = '🗄 حجم باقی‌مانده نماینده: ' . Messages::bytes($bot->trafficBalance());
+            $lines[] = '🗄 حجم باقی‌مانده نماینده: ' . Messages::trafficBalance($bot->trafficBalance());
         }
 
         return implode("\n", $lines);
@@ -1288,7 +1684,7 @@ final class ShopReports
             return [];
         }
 
-        return ['🏷 تخفیف: ' . Money::format($order->discount_amount) . ' · ' . implode(' · ', array_map(static fn(DiscountLine $line): string => self::name($line->label), $lines))];
+        return ['🏷 تخفیف: ' . Money::format($order->discount_amount) . ' · ' . implode(' · ', array_map(static fn(DiscountLine $line): string => self::inLine($line->label), $lines))];
     }
 
     /** "💳 مبلغ: ۱۲۰٬۰۰۰ تومان · کارت به کارت (ملت)" — what was paid and how. */
@@ -1296,8 +1692,17 @@ final class ShopReports
     {
         $method = $payment?->method->label;
 
-        return '💳 مبلغ: ' . Money::format($payment->amount ?? $order->amount) . ($method !== null ? ' · ' . self::name($method) : '')
+        return '💳 مبلغ: ' . ($payment === null ? Money::format($order->amount) : self::worth($payment)) . ($method !== null ? ' · ' . self::inLine($method) : '')
             . ($payment?->reviewer === Deposits::REVIEWER ? ' · ✅ تایید با پیامک بانک' : '');
+    }
+
+    /**
+     * What the payment moved — what it was worth (Payment::worth()) — and, asked in another currency, its sum there
+     * beside it, set apart for the line (ForeignAmount::beside()): «۳۰۰٬۰۰۰ تومان (3.00 USD)».
+     */
+    private static function worth(Payment $payment): string
+    {
+        return Money::format($payment->worth()) . ForeignAmount::beside($payment);
     }
 
     /** @return list<string> The line saying what the payment earned the customer's referrer, when it earned anything. */
@@ -1315,11 +1720,12 @@ final class ShopReports
     private static function purpose(Order $order): string
     {
         return match ($order->type) {
-            OrderType::Purchase => sprintf("📦 خرید %s · %s · سفارش \u{200E}#%d", self::name($order->packageName() ?? '—'), self::name($order->server->name ?? '—'), $order->id),
+            OrderType::Purchase => sprintf("📦 خرید %s · %s · سفارش \u{200E}#%d", self::inLine($order->packageName() ?? '—'), self::inLine($order->server->name ?? '—'), $order->id),
             OrderType::Renewal => sprintf("♻️ تمدید <code>%s</code> · سفارش \u{200E}#%d", htmlspecialchars(self::subscriptionOf($order)->remote_name ?? '—'), $order->id),
             OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices => sprintf("%s %s %s برای <code>%s</code> · سفارش \u{200E}#%d", self::extraIcon($order), $order->type->label(), self::quantity($order), htmlspecialchars(self::subscriptionOf($order)->remote_name ?? '—'), $order->id),
             OrderType::WalletTopUp => sprintf("💰 شارژ کیف پول · سفارش \u{200E}#%d", $order->id),
             OrderType::Traffic => sprintf("💾 خرید حجم نمایندگی (%s) · سفارش \u{200E}#%d", Messages::bytes((int) $order->traffic_bytes), $order->id),
+            OrderType::Usage => sprintf("📊 پرداخت به ازای مصرف (%s) · سفارش \u{200E}#%d", Messages::bytes((int) $order->traffic_bytes), $order->id),
         };
     }
 
@@ -1360,10 +1766,13 @@ final class ShopReports
     /**
      * A customer as the group reads them: the name (a profile link), the handle and the Telegram id side by side. One
      * without Telegram shows the name, their email (else their mobile) and their number in the shop («#12»). The handle comes after the name,
-     * a left-to-right mark before it as before the number: after a Persian name «@sara» would read «sara@».
+     * a left-to-right mark before it as before the number: after a Persian name «@sara» would read «sara@». «—» for none.
      */
-    public static function customer(User $user): string
+    public static function customer(?User $user): string
     {
+        if ($user === null) {
+            return '—';
+        }
         $name = self::name($user->name() ?? 'بدون نام');
         if ($user->telegram_id === null) {
             return sprintf("%s · %s · \u{200E}<code>#%d</code>", $name, match (true) {
@@ -1380,10 +1789,13 @@ final class ShopReports
 
     /**
      * A customer on a line shared with more (servicesCleanedUp()): the name — a profile link for one with Telegram, with
-     * their number in the shop («#12») for one without.
+     * their number in the shop («#12») for one without; «—» for none.
      */
-    private static function who(User $user): string
+    private static function who(?User $user): string
     {
+        if ($user === null) {
+            return '—';
+        }
         $name = self::name($user->name() ?? 'بدون نام');
 
         return $user->telegram_id === null ? sprintf("%s \u{200E}<code>#%d</code>", $name, $user->id) : sprintf('<a href="tg://user?id=%d">%s</a>', $user->telegram_id, $name);
@@ -1395,10 +1807,21 @@ final class ShopReports
         return $order->subscription_id === null ? null : Subscription::query()->with(['plan', 'server'])->find($order->subscription_id);
     }
 
-    /** The payment that paid the order — never one an online gateway took after it closed, which went to the wallet. */
+    /**
+     * The customer of a service deleted since it was read: the account that stays when theirs was merged into another
+     * meanwhile, its row no more there to say so; null for none.
+     */
+    private static function lastCustomer(Subscription $deleted): ?User
+    {
+        $customer = $deleted->getRelationValue('user');
+
+        return $customer instanceof User ? $customer : AccountMerge::survivorOf((int) $deleted->user_id);
+    }
+
+    /** The payment that paid the order, with its method — never one an online gateway took after it closed, which went to the wallet. */
     private static function paymentOf(Order $order): ?Payment
     {
-        return $order->load('payments')->paidBy();
+        return $order->load('payments.method')->paidBy();
     }
 
     /** A name in a report, at most `$max` characters, without the direction controls (DIRECTION_CONTROLS) it may carry. */
@@ -1410,6 +1833,18 @@ final class ShopReports
     private static function field(string $text): string
     {
         return htmlspecialchars(Text::fit(trim($text), self::FIELD_MAX));
+    }
+
+    /** A percent as the reports write it: one decimal at most, Persian digits and «٫» («۲۱٫۵», «۹۹٬۹۰۰»). */
+    private static function percent(string $percent): string
+    {
+        return Persian::decimal(Decimal::round($percent, 1));
+    }
+
+    /** A rate, Toman a unit, with every decimal it has: one of nearly nothing is no «۰ تومان». */
+    private static function rate(string $rate): string
+    {
+        return Persian::decimal($rate) . ' ' . Money::UNIT;
     }
 
     /** @return list<string> Someone's words on a line of their own, after whose they are (`$label`); none when there are none. */

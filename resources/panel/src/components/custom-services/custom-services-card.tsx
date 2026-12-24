@@ -3,7 +3,19 @@ import { useQuery } from '@tanstack/react-query'
 import { Calculator, CalendarDays, HardDrive, Server, type LucideIcon } from 'lucide-react'
 import { useBotSettingsGroup, useHeldWhile } from '@/components/bot/settings/use-bot-settings-group'
 import { CheckList, optionsRead } from '@/components/check-list'
-import { customPrice, customServicesDraft, customServicesRead, customServicesRequest, offeredOf, type CustomServicesDraft, type Offered, type QuantityKind } from '@/components/custom-services/draft'
+import { CurrencyPicker } from '@/components/currencies/currency-picker'
+import { useCurrencies } from '@/components/currencies/use-currencies'
+import {
+  customPrice,
+  customServicesDraft,
+  customServicesRead,
+  customServicesRequest,
+  offeredOf,
+  tiersWithoutPrices,
+  type CustomServicesDraft,
+  type Offered,
+  type QuantityKind,
+} from '@/components/custom-services/draft'
 import { Field, FormPart } from '@/components/field'
 import { PricedRowsEditor } from '@/components/priced-rows-editor'
 import { SectionCard } from '@/components/section-card'
@@ -11,7 +23,9 @@ import { serversQuery } from '@/components/servers/queries'
 import { SwitchRow } from '@/components/switch-row'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
-import type { BotSettingsData } from '@/lib/api-types'
+import type { BotSettingsData, CurrencyCode, CurrencyOption } from '@/lib/api-types'
+import { formatIn, TOMAN, tomanNow } from '@/lib/currencies'
+import { isolate } from '@/lib/direction'
 import { formatDays, formatDevices, formatGb, formatMoney, formatNumber, wholeNumberOf } from '@/lib/format'
 import { CUSTOM_SERVICE_SETTINGS, EXTRA_OPTIONS, PACKAGE, TIER_PRICES } from '@/lib/limits'
 import type { Form } from '@/lib/use-form'
@@ -66,21 +80,41 @@ const QUANTITIES: Record<QuantityKind, QuantityWords> = {
 
 type HostForm = Pick<Form<CustomServicesDraft>, 'values' | 'set' | 'error'>
 
+/** The tiers' currency as the list has it, and what a price in it comes to in whole Toman now (null without a usable rate). */
+interface TierPricing {
+  currency: CurrencyOption
+  toman: (amount: string) => string | null
+  /** The currencies are not read yet (or could not be): nothing is said of the rate. */
+  unread: boolean
+}
+
 /**
- * The `custom_services` bot-settings group (main shop only): the switch, the GB's and the days' price tiers with their
- * bounds and the amounts offered as buttons, the devices of a built service, the servers it is built on — the numbers
- * held while the switch is off — and a calculator of what a customer pays for what they build, from the tiers as typed.
+ * The `custom_services` bot-settings group (main shop only): the switch, the currency the tiers are written in, the GB's
+ * and the days' price tiers with their bounds and the amounts offered as buttons, the devices of a built service, the
+ * servers it is built on — the numbers held while the switch is off — and a calculator of what a customer pays for what
+ * they build, from the tiers as typed (in Toman at the currency's rate now). A change of currency empties the tiers'
+ * prices, to be written in the new one.
  */
 export function CustomServicesCard({ settings }: { settings: BotSettingsData }) {
   const saved = customServicesDraft(settings)
-  const group = useBotSettingsGroup(saved, (values) => api.put('/bot/settings/custom_services', customServicesRequest(values)), {
-    reads: customServicesRead,
+  const currencies = useCurrencies()
+  const group = useBotSettingsGroup(saved, (body) => api.put('/bot/settings/custom_services', body), {
+    request: customServicesRequest,
+    reads: (values) => customServicesRead(values, currencies.of(values.custom_currency)),
   })
-  const { values, set, error } = group
+  const { values, set, patch, error } = group
   const devices = wholeNumberOf(values.custom_devices)
   // While nothing is built its prices and numbers wait as they are kept, held; one changed stays open, as the save still
   // carries it.
   const held = useHeldWhile(!values.custom_enabled, group, saved)
+  const currency = currencies.of(values.custom_currency)
+  const pricing: TierPricing = { currency, toman: (amount) => tomanNow(amount, currency, 1), unread: !currencies.read }
+
+  // Another currency: the tiers' prices were the old one's — emptied, to be written again; their starts stay.
+  const choose = (code: CurrencyCode) => {
+    if (code === values.custom_currency) return
+    patch({ custom_currency: code, custom_traffic_tiers: tiersWithoutPrices(values.custom_traffic_tiers), custom_days_tiers: tiersWithoutPrices(values.custom_days_tiers) })
+  }
 
   return (
     <SectionCard
@@ -96,10 +130,23 @@ export function CustomServicesCard({ settings }: { settings: BotSettingsData }) 
         error={error('custom_enabled')}
       />
 
+      <CurrencyPicker
+        id="custom_currency"
+        label="ارز قیمت"
+        value={values.custom_currency}
+        onChange={choose}
+        saved={saved.custom_currency}
+        currencies={currencies.list}
+        chosen={currency}
+        error={error('custom_currency')}
+        disabled={held('custom_currency')}
+        hint="قیمت پله‌ها به همین ارز نوشته می‌شود و مشتری به تومان می‌پردازد: قیمت حجم و مدت به این ارز جمع و با نرخ فعلی آن به تومان (گرد به بالا) حساب می‌شود، و تا نرخ آن آماده نباشد سرویس دلخواه فروخته نمی‌شود. با عوض کردن ارز، قیمت پله‌ها پاک می‌شود تا به ارز تازه نوشته شود؛ همان عددهای قبلی پذیرفته نمی‌شوند."
+      />
+
       <div className="@container">
         <div className="grid gap-4 @xl:grid-cols-2">
-          <QuantityPart kind="traffic" form={group} held={held} />
-          <QuantityPart kind="days" form={group} held={held} />
+          <QuantityPart kind="traffic" form={group} held={held} pricing={pricing} />
+          <QuantityPart kind="days" form={group} held={held} pricing={pricing} />
         </div>
       </div>
 
@@ -123,7 +170,7 @@ export function CustomServicesCard({ settings }: { settings: BotSettingsData }) 
         <ServerChoice value={values.custom_servers} onChange={(ids) => set('custom_servers', ids)} error={error('custom_servers')} />
       </FormPart>
 
-      <PriceCalculator draft={values} />
+      <PriceCalculator draft={values} pricing={pricing} />
     </SectionCard>
   )
 }
@@ -132,30 +179,36 @@ export function CustomServicesCard({ settings }: { settings: BotSettingsData }) 
  * One quantity's prices: its tiers, the bounds a customer builds within and the amounts offered as buttons — each held
  * while it waits (`held`).
  */
-function QuantityPart({ kind, form, held }: { kind: QuantityKind; form: HostForm; held: (field: keyof CustomServicesDraft) => boolean }) {
+function QuantityPart({ kind, form, held, pricing }: { kind: QuantityKind; form: HostForm; held: (field: keyof CustomServicesDraft) => boolean; pricing: TierPricing }) {
   const id = useId()
   const words = QUANTITIES[kind]
   const { values, set, error } = form
   const field = words.fields
-  const offered = offeredOf(values[field.tiers], values[field.min], values[field.max], values[field.options])
+  const { currency } = pricing
+  const offered = offeredOf(values[field.tiers], values[field.min], values[field.max], values[field.options], currency)
+  // «تومان», or another currency by its code, set apart.
+  const toman = currency.code === TOMAN
+  const unitName = toman ? 'تومان' : isolate(currency.code)
 
   return (
     <FormPart icon={words.icon} title={words.title} about={words.about}>
       {/* Tiers may be typed in any order (the server keeps them smallest first); a row with both blank is nothing. */}
       <PricedRowsEditor
         label={words.unitPrice}
-        description={`هر پله: از چند ${words.unit} به بالا، هر ${words.unit} چند تومان. همه ${words.unit}‌ها با قیمت پله‌ای حساب می‌شوند که عدد مشتری در آن است.`}
+        // The price's unit is the column's heading («قیمت هر گیگابایت (تومان)», «… (USDT)»): the words say none.
+        description={`هر پله: از چند ${words.unit} به بالا، و هر ${words.unit} به چه قیمتی. همه ${words.unit}‌ها با قیمت پله‌ای حساب می‌شوند که عدد مشتری در آن است.`}
         error={error(field.tiers)}
         rows={values[field.tiers]}
         onChange={(rows) => set(field.tiers, rows)}
         amount="from"
-        headings={{ amount: `از (${words.unit})`, price: `قیمت هر ${words.unit} (تومان)` }}
+        headings={{ amount: `از (${words.unit})`, price: `قیمت هر ${words.unit} (${unitName})` }}
         wide
         names={(place) => {
           const row = `پله ${place}`
-          return { row, amount: `${row}: از (${words.unit})`, price: `${row}: قیمت هر ${words.unit} (تومان)` }
+          return { row, amount: `${row}: از (${words.unit})`, price: `${row}: قیمت هر ${words.unit} (${unitName})` }
         }}
         example={words.example}
+        decimals={!toman}
         noun="پله"
         most={TIER_PRICES.MOST}
         empty="بدون پله قیمت، سرویس دلخواه فروخته نمی‌شود."
@@ -183,6 +236,12 @@ function QuantityPart({ kind, form, held }: { kind: QuantityKind; form: HostForm
       </Field>
     </FormPart>
   )
+}
+
+/** An amount of the tiers' currency in words: Toman as money, another currency Latin and set apart. */
+function amountWords(amount: string, currency: Pick<CurrencyOption, 'code'>): string {
+  const words = formatIn(amount, currency)
+  return currency.code === TOMAN ? words : isolate(words)
 }
 
 /**
@@ -226,12 +285,20 @@ function ServerChoice({ value, onChange, error }: { value: number[]; onChange: (
   )
 }
 
-/** What a customer pays for the GB and days typed here — before their discounts —, from the tiers as typed now. */
-function PriceCalculator({ draft }: { draft: CustomServicesDraft }) {
+/**
+ * What a customer pays for the GB and days typed here — before their discounts —, from the tiers as typed now: in Toman,
+ * at the tiers' currency's rate now when it is another (each line, and the sum in that currency beside it); in that
+ * currency alone while its rate is not usable.
+ */
+function PriceCalculator({ draft, pricing }: { draft: CustomServicesDraft; pricing: TierPricing }) {
   const id = useId()
   const [gb, setGb] = useState('50')
   const [days, setDays] = useState('30')
-  const price = customPrice(draft, gb, days)
+  const { currency } = pricing
+  const price = customPrice(draft, gb, days, currency, pricing.toman)
+  const foreign = currency.code !== TOMAN
+  // A line's sum as charged: its Toman when it can be said, else in the currency.
+  const line = (toman: string | undefined, exact: string) => (toman !== undefined ? formatMoney(toman) : amountWords(exact, currency))
 
   return (
     <FormPart icon={Calculator} title="ماشین حساب قیمت" about="قیمتی که مشتری برای این حجم و مدت می‌بیند، پیش از تخفیف‌هایش؛ با همین پله‌ها و مرزها، حتی پیش از ذخیره.">
@@ -244,21 +311,30 @@ function PriceCalculator({ draft }: { draft: CustomServicesDraft }) {
         </Field>
       </div>
       <div aria-live="polite">
-        {'total' in price && (
-          <dl aria-label="قیمت سرویس" className="grid gap-1 text-footnote">
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">{`${formatGb(price.traffic.quantity)} × ${formatMoney(price.traffic.unit)}`}</dt>
-              <dd className="tabular">{formatMoney(price.traffic.total)}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted-foreground">{`${formatDays(price.days.quantity)} × ${formatMoney(price.days.unit)}`}</dt>
-              <dd className="tabular">{formatMoney(price.days.total)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 border-t border-border pt-1 text-body font-medium">
-              <dt>{`سرویس ${formatNumber(price.traffic.quantity)} گیگابایتی ${formatNumber(price.days.quantity)} روزه`}</dt>
-              <dd className="tabular">{formatMoney(price.total)}</dd>
-            </div>
-          </dl>
+        {'exact' in price && (
+          <>
+            <dl aria-label="قیمت سرویس" className="grid gap-1 text-footnote">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">{`${formatGb(price.traffic.quantity)} × ${amountWords(price.traffic.unit, currency)}`}</dt>
+                <dd className="tabular">{line(price.toman?.traffic, price.traffic.total)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">{`${formatDays(price.days.quantity)} × ${amountWords(price.days.unit, currency)}`}</dt>
+                <dd className="tabular">{line(price.toman?.days, price.days.total)}</dd>
+              </div>
+              <div className="flex justify-between gap-3 border-t border-border pt-1 text-body font-medium">
+                <dt>{`سرویس ${formatNumber(price.traffic.quantity)} گیگابایتی ${formatNumber(price.days.quantity)} روزه`}</dt>
+                <dd className="tabular">{line(price.toman?.total, price.exact)}</dd>
+              </div>
+            </dl>
+            {foreign && !(price.toman === null && pricing.unread) && (
+              <p className="mt-1 text-footnote text-muted-foreground">
+                {price.toman === null
+                  ? `نرخ ${currency.name} الان آماده نیست؛ تا آماده نشود سرویس دلخواه فروخته نمی‌شود.`
+                  : `${amountWords(price.exact, currency)} با نرخ فعلی، یک‌جا به تومان گرد به بالا شده است.`}
+              </p>
+            )}
+          </>
         )}
       </div>
     </FormPart>

@@ -28,9 +28,10 @@ use Tests\DatabaseTestCase;
  * A card method's cards (Payments\Services\PaymentCards): each payment is shown one at random among those switched on
  * whose daily cap — what came to it today on the shop's clock — leaves room for the amount, and always that one after;
  * none left, and the method is not offered. A card-to-card top-up asks a few Toman more, a sum no other open payment to
- * its card asks and never past its method's most, and the whole of it is credited — and taken back by its refund. While the shop takes card payments in
- * support's private chat, no card is picked: none's room is taken, the method is offered whatever its cards, and the
- * payment says it went there — shown a card later, it keeps its sum unless another open payment to the card asks it.
+ * its card asks and never past its method's most, and the whole of it is credited — and taken back by its refund. While
+ * the shop takes card payments in support's private chat, no card is picked: none's room is taken, the method is offered
+ * whatever its cards, and the payment says it went there — shown a card later, it keeps its sum unless another open
+ * payment to the card asks it.
  */
 final class PaymentCardsTest extends DatabaseTestCase
 {
@@ -67,40 +68,56 @@ final class PaymentCardsTest extends DatabaseTestCase
     public function testACardWhoseDailyCapIsTakenIsLeftOutTillTheShopsMidnight(): void
     {
         LocalTime::use('Asia/Tehran');
+        $melli = $this->paymentCard($this->method, ['number' => self::CARD_2]);
+        $this->mellat->forceFill(['daily_cap' => '300000'])->save();
+        // Taken today: a paid payment and an open one; a rejected one and yesterday's do not count.
+        $this->cardPayment($this->topUpOrder($this->customer, '150000'), $this->method, ['card_id' => $this->mellat->id, 'status' => PaymentStatus::Paid, 'paid_at' => now()]);
+        $this->cardPayment($this->topUpOrder($this->customer, '100000'), $this->method, ['card_id' => $this->mellat->id]);
+        $this->cardPayment($this->topUpOrder($this->customer, '900000'), $this->method, ['card_id' => $this->mellat->id, 'status' => PaymentStatus::Failed]);
+        // 2026-10-07 00:00 in Tehran is 2026-10-06 20:30 UTC: a payment a second before it was yesterday's.
+        $this->cardPayment($this->topUpOrder($this->customer, '900000'), $this->method, ['card_id' => $this->mellat->id])->forceFill(['created_at' => '2026-10-06 20:29:59'])->save();
+
+        for ($i = 0; $i < 10; ++$i) {
+            self::assertSame($melli->id, $this->pay($this->topUpOrder($this->customer, '60000'))->card_id, 'no room for 60,000 more on the capped card');
+        }
+
+        $melli->forceFill(['enabled' => false])->save();
+        self::assertSame([], $this->offeredFor('50001.00'), 'no card with room, by one Toman: the method is not offered');
+        self::assertSame([$this->method->id], $this->offeredFor('50000.00'), 'the last of its room still fits');
+
+        $order = $this->topUpOrder($this->customer, '60000');
         try {
-            $melli = $this->paymentCard($this->method, ['number' => self::CARD_2]);
-            $this->mellat->forceFill(['daily_cap' => '300000'])->save();
-            // Taken today: a paid payment and an open one; a rejected one and yesterday's do not count.
-            $this->cardPayment($this->topUpOrder($this->customer, '150000'), $this->method, ['card_id' => $this->mellat->id, 'status' => PaymentStatus::Paid, 'paid_at' => now()]);
-            $this->cardPayment($this->topUpOrder($this->customer, '100000'), $this->method, ['card_id' => $this->mellat->id]);
-            $this->cardPayment($this->topUpOrder($this->customer, '900000'), $this->method, ['card_id' => $this->mellat->id, 'status' => PaymentStatus::Failed]);
-            // 2026-10-07 00:00 in Tehran is 2026-10-06 20:30 UTC: a payment of 20:00 UTC was yesterday's.
-            $this->cardPayment($this->topUpOrder($this->customer, '900000'), $this->method, ['card_id' => $this->mellat->id])->forceFill(['created_at' => '2026-10-06 20:00:00'])->save();
+            $this->service(PaymentService::class)->createForOrder($order, $this->method);
+            self::fail('no card has room for it');
+        } catch (MethodUnavailableException $e) {
+            self::assertSame('«کارت به کارت (ملت)» امروز برای این مبلغ در دسترس نیست؛ روش دیگری انتخاب کنید.', $e->getMessage());
+            self::assertSame(['method_id' => [$e->getMessage()]], $e->errors());
+        }
+        self::assertSame(0, $order->payments()->count(), 'nothing made');
 
-            for ($i = 0; $i < 10; ++$i) {
-                self::assertSame($melli->id, $this->pay($this->topUpOrder($this->customer, '60000'))->card_id, 'no room for 60,000 more on the capped card');
-            }
+        // The cap is whole again as the shop's next day begins, not a second sooner.
+        Carbon::setTestNow('2026-10-07 20:29:59');
+        self::assertSame([], $this->offeredFor('250000.00'));
+        Carbon::setTestNow('2026-10-07 20:30:00');
+        self::assertSame($this->mellat->id, $this->pay($this->topUpOrder($this->customer, '250000'))->card_id);
+    }
 
-            $melli->forceFill(['enabled' => false])->save();
-            $methods = $this->service(PaymentMethods::class);
-            self::assertSame([], array_map(static fn(PaymentMethod $method): int => $method->id, $methods->forOrder(OrderType::WalletTopUp, '60000.00')), 'no card with room: the method is not offered');
-            self::assertSame([$this->method->id], array_map(static fn(PaymentMethod $method): int => $method->id, $methods->forOrder(OrderType::WalletTopUp, '10000.00')), 'a smaller amount still fits');
+    public function testOfTwoCustomersOfferedTheLastOfACardsRoomOneIsShownIt(): void
+    {
+        $this->mellat->forceFill(['daily_cap' => '100000'])->save();
+        $sara = $this->customer(['telegram_id' => 7002]);
+        $methods = $this->service(PaymentMethods::class);
+        foreach ([$this->customer, $sara] as $customer) {
+            self::assertNotNull($methods->payable($this->method->id, OrderType::WalletTopUp, '100000.00', $customer), 'both offered it');
+        }
 
-            $order = $this->topUpOrder($this->customer, '60000');
-            try {
-                $this->service(PaymentService::class)->createForOrder($order, $this->method);
-                self::fail('no card has room for it');
-            } catch (MethodUnavailableException $e) {
-                self::assertSame('«کارت به کارت (ملت)» امروز برای این مبلغ در دسترس نیست؛ روش دیگری انتخاب کنید.', $e->getMessage());
-                self::assertSame(['method_id' => [$e->getMessage()]], $e->errors());
-            }
-            self::assertSame(0, $order->payments()->count(), 'nothing made');
-
-            // The shop's next day: the cap is whole again.
-            Carbon::setTestNow('2026-10-07 20:31:00');
-            self::assertSame($this->mellat->id, $this->pay($this->topUpOrder($this->customer, '250000'))->card_id);
-        } finally {
-            LocalTime::use('UTC');
+        self::assertSame($this->mellat->id, $this->pay($this->topUpOrder($this->customer, '100000'))->card_id);
+        $second = $this->topUpOrder($sara, '100000');
+        try {
+            $this->pay($second);
+            self::fail('past the card\'s cap');
+        } catch (MethodUnavailableException) {
+            self::assertSame(0, $second->payments()->count(), 'nothing made');
         }
     }
 
@@ -149,7 +166,7 @@ final class PaymentCardsTest extends DatabaseTestCase
         self::assertTrue($this->service(PaymentService::class)->approve($first->refresh(), 'admin'));
         self::assertSame([OrderStatus::Fulfilled, $first->amount], [$first->order->refresh()->status, $this->customer->balance()], 'the whole sum paid is credited');
 
-        self::assertEquals((float) $first->amount, (float) Payment::moneyIn()->sum('amount'), "the shop's takings: the whole sum");
+        self::assertSame($first->amount, Money::normalize((string) Payment::moneyIn()->sum('amount')), "the shop's takings: the whole sum");
 
         self::assertTrue($this->service(PaymentService::class)->refund($first->refresh(), 'admin', null));
         self::assertSame('0.00', $this->customer->balance(), 'and the whole sum taken back');
@@ -182,7 +199,7 @@ final class PaymentCardsTest extends DatabaseTestCase
         $this->method->forceFill(['max_amount' => '100020'])->save();
         $this->mellat->forceFill(['daily_cap' => '100020'])->save();
 
-        self::assertSame([$this->method->id], array_map(static fn(PaymentMethod $method): int => $method->id, $this->service(PaymentMethods::class)->forOrder(OrderType::WalletTopUp, '100000.00')), 'room for the most it may ask: 20 Toman more, not 50');
+        self::assertSame([$this->method->id], $this->offeredFor('100000.00'), 'room for the most it may ask: 20 Toman more, not 50');
         $this->mellat->forceFill(['daily_cap' => null])->save();
         for ($i = 0; $i < 10; ++$i) {
             $amount = $this->pay($this->topUpOrder($this->customer, '100000'))->amount;
@@ -251,7 +268,7 @@ final class PaymentCardsTest extends DatabaseTestCase
         $this->mellat->forceFill(['enabled' => false, 'daily_cap' => '50000'])->save();
         $methods = $this->service(PaymentMethods::class);
 
-        self::assertSame([$this->method->id], array_map(static fn(PaymentMethod $method): int => $method->id, $methods->forOrder(OrderType::WalletTopUp, '100000.00')), 'offered whatever its cards\' switches and caps');
+        self::assertSame([$this->method->id], $this->offeredFor('100000.00'), 'offered whatever its cards\' switches and caps');
         $first = $this->pay($this->topUpOrder($this->customer, '100000'));
         $second = $this->pay($this->topUpOrder($this->customer(['telegram_id' => 7002]), '100000'));
 
@@ -294,6 +311,12 @@ final class PaymentCardsTest extends DatabaseTestCase
         $left = array_values(array_diff(['100001.00', '100002.00', '100003.00'], [$first->amount, $second->amount]));
         self::assertSame([$first->id, $this->mellat->id, $left], [$moved->id, $moved->card_id, [$moved->amount]], 'a fresh sum, the one no open payment to the card asks');
         self::assertSame($moved->amount, $this->pay($first->order)->amount, 'and kept from then on');
+    }
+
+    /** @return list<int> The ways a top-up of `$amount` may be paid, for nobody in particular */
+    private function offeredFor(string $amount): array
+    {
+        return array_map(static fn(PaymentMethod $method): int => $method->id, $this->service(PaymentMethods::class)->forOrder(OrderType::WalletTopUp, $amount));
     }
 
     /** The order's card payment, as the checkout makes it (PaymentService::createForOrder()). */

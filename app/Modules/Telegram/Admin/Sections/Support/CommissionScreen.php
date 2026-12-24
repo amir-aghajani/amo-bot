@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Support;
 
 use App\Modules\Telegram\Admin\Sections\Customers\CustomerRowsScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\OrderScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\PaymentScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\Sales;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -29,14 +31,13 @@ final class CommissionScreen extends KeptRowScreen
 
     protected function view(Admin $admin, array $row): View
     {
-        $referrer = is_array($row['referrer'] ?? null) ? $row['referrer'] : null;
-        $customer = is_array($row['customer'] ?? null) ? $row['customer'] : null;
+        $referrer = Json::object($row, 'referrer');
+        $customer = Json::object($row, 'customer');
         $payment = Json::part($row, 'payment');
         $order = Json::part($row, 'order');
         $paymentId = is_int($payment['id'] ?? null) ? $payment['id'] : 0;
         $orderId = is_int($order['id'] ?? null) ? $order['id'] : 0;
-        $type = (string) ($order['type'] ?? '');
-        $created = is_string($row['created_at'] ?? null) ? $row['created_at'] : null;
+        $created = Json::text($row, 'created_at');
         // Their «⬅️ بازگشت» comes back here (CustomerRowsScreen::opened()), the payment not counted part of the receipts queue.
         $from = CustomerRowsScreen::FROM . self::ID . '.' . (is_int($row['id'] ?? null) ? $row['id'] : 0);
 
@@ -46,14 +47,14 @@ final class CommissionScreen extends KeptRowScreen
                 'معرف' => Words::account($referrer),
                 'زیرمجموعه' => Words::account($customer),
                 'پرداخت' => Fmt::id($paymentId) . ' · ' . Fmt::money(Words::figure($payment['amount'] ?? null)),
-                'سفارش' => $orderId > 0 ? Fmt::id($orderId) . ' · ' . Fmt::e(Sales::ORDER_TYPE[$type] ?? $type) : null,
+                'سفارش' => $orderId > 0 ? Fmt::id($orderId) . ' · ' . Fmt::e(Sales::orderType($order['type'] ?? '')) : null,
                 'زمان' => Fmt::date($created, true) . ' (' . Words::ago($created) . ')',
             ]);
 
         return $view->grid(
             2,
-            $paymentId > 0 ? Links::to($admin, Icons::PAYMENTS . ' صفحه پرداخت', Links::PAYMENT, Nav::SHOW, $paymentId, $from) : null,
-            $orderId > 0 ? Links::to($admin, Icons::ORDERS . ' صفحه سفارش', Links::ORDER, Nav::SHOW, $orderId, $from) : null,
+            $paymentId > 0 ? $admin->link(Icons::PAYMENTS . ' صفحه پرداخت', PaymentScreen::ID, Nav::SHOW, $paymentId, $from) : null,
+            $orderId > 0 ? $admin->link(Icons::ORDERS . ' صفحه سفارش', OrderScreen::ID, Nav::SHOW, $orderId, $from) : null,
             Links::customer($admin, $referrer, 'صفحه معرف'),
             Links::customer($admin, $customer, 'صفحه زیرمجموعه'),
         )->back(CommissionsScreen::ID);

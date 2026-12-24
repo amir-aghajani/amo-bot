@@ -89,7 +89,7 @@ final class AccountSettingsTest extends HttpTestCase
         $this->bearer($this->customerSession($sara));
 
         $blank = $this->putJson($this->storeApi($this->website, '/me/password'), ['password' => 'short']);
-        self::assertSame(['password' => ['رمز عبور دست‌کم 8 کاراکتر است.'], 'current_password' => ['رمز عبور فعلی را وارد کنید.']], $this->decode($blank)['errors'], 'every refusal at once — the one password rule');
+        self::assertSame(['password' => ['رمز عبور باید دست‌کم 8 کاراکتر باشد.'], 'current_password' => ['رمز عبور فعلی را وارد کنید.']], $this->decode($blank)['errors'], 'every refusal at once — the one password rule');
         $wrong = $this->putJson($this->storeApi($this->website, '/me/password'), ['current_password' => 'not-it', 'password' => 'a-new-secret']);
         self::assertSame([422, ['current_password' => [EmailSignIn::WRONG_PASSWORD]]], [$wrong->getStatusCode(), $this->decode($wrong)['errors']]);
 

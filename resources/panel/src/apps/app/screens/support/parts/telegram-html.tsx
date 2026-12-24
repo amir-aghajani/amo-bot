@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { selection, tap } from '@/apps/app/telegram/haptics'
-import { openLink, openTelegramLink } from '@/apps/app/telegram/webapp'
+import { openLink } from '@/apps/app/telegram/webapp'
 import { copyText } from '@/apps/app/ui/toaster'
 import { cn } from '@/lib/utils'
 
@@ -89,8 +89,7 @@ function telegramForm(url: URL): string | null {
 }
 
 /**
- * Where a link may lead: a web address (http, https — telegram.me and http t.me as https://t.me), or a tg:// one by its
- * t.me form. Null for anything else (javascript:, data:, a path of the page), which then shows as words alone.
+ * Where a link may lead: a web address (http, https), or a tg:// one by its t.me form. Null for anything else (javascript:, data:, a path of the page), which then shows as words alone.
  */
 function linkTarget(href: string | null): string | null {
   if (href === null) return null
@@ -102,17 +101,8 @@ function linkTarget(href: string | null): string | null {
   }
   if (url.protocol === 'tg:') return telegramForm(url)
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-  if (url.username !== '' || url.password !== '') return null
-  if (['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'].includes(url.hostname)) return `https://t.me${url.pathname}${url.search}${url.hash}`
 
-  return url.href
-}
-
-/** Open a link: a t.me one inside Telegram, any other in Telegram's browser. */
-function follow(target: string): void {
-  tap()
-  if (target.startsWith('https://t.me/')) openTelegramLink(target)
-  else openLink(target)
+  return url.username === '' && url.password === '' ? url.href : null
 }
 
 /** The keys that press a button: Enter and Space. */
@@ -147,7 +137,10 @@ function Spoiler({ children }: { children: ReactNode }) {
       }}
       className="bg-fill-strong cursor-pointer rounded-sm text-transparent select-none [text-shadow:0_0_8px_var(--app-hint)]"
     >
-      <span aria-hidden>{children}</span>
+      {/* Inert: a link or a code inside is out of the keyboard's reach too until the words show. */}
+      <span aria-hidden inert>
+        {children}
+      </span>
     </span>
   )
 }
@@ -256,7 +249,8 @@ function render(node: ChildNode, key: number, inPre: boolean): ReactNode {
           rel="noopener noreferrer"
           onClick={(event) => {
             event.preventDefault()
-            follow(target)
+            tap()
+            openLink(target)
           }}
           className="text-link underline decoration-current/40 underline-offset-2"
         >

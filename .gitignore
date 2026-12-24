@@ -1,6 +1,9 @@
 # The shop's own configuration, and any copy an editor leaves beside it (config.php.bak): secrets, never committed.
 /config.php*
 
+# A release signing key (scripts/release-key.php writes it outside the repository), should one be brought in here.
+*.key
+
 # What the shop writes as it runs: storage/ keeps its .htaccess and its folders (a .gitkeep each) — a folder added
 # later included — and nothing else.
 /storage/*
@@ -26,7 +29,6 @@
 # The tools' caches and local files.
 /.phpunit.cache/
 /.php-cs-fixer.cache
-/phpstan.neon.local
 /coverage/
 *.log
 *.sqlite*

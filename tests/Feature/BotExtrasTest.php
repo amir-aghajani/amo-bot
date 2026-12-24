@@ -82,11 +82,13 @@ final class BotExtrasTest extends BotTestCase
         $this->send($this->tap($this->serviceScreen()));
 
         $keyboard = $this->inlineKeyboard(0);
-        self::assertSame([self::text(BotText::ServiceLink), self::text(BotText::ServiceRenew)], array_column($keyboard[1], 'text'));
+        // The link and the configs inside it on a row of their own, renew under them.
+        self::assertSame([self::text(BotText::ServiceLink), self::text(BotText::ServiceConfigsButton)], array_column($keyboard[1], 'text'));
+        self::assertSame([self::text(BotText::ServiceRenew)], array_column($keyboard[2], 'text'));
         self::assertSame([
             ['text' => self::text(BotText::ServiceExtraTime), 'callback_data' => $this->screen(ExtraKind::Time)],
             ['text' => self::text(BotText::ServiceExtraTraffic), 'callback_data' => $this->screen(ExtraKind::Traffic)],
-        ], $keyboard[2], '«حجم اضافه» on the right, read first');
+        ], $keyboard[3], '«حجم اضافه» on the right, read first');
 
         $this->extrasOnSale(['extras_enabled' => false]);
         $this->send($this->tap($this->serviceScreen()));
@@ -183,9 +185,9 @@ final class BotExtrasTest extends BotTestCase
     {
         $this->send($this->tap($this->screen(ExtraKind::Traffic)));
 
-        foreach (['۵۰۰', 'سلام', '0', '۵۰ روز', '۵۰ کاربر'] as $typed) {
-            $this->send($this->message($typed));
-            self::assertSame([self::text(BotText::ExtraInvalid, ['least' => Persian::number(1), 'most' => Persian::number(100)])], $this->said(), $typed . ' (GB are awaited, in no other unit)');
+        foreach (['۵۰۰', 'سلام', '0', '۵۰ روز', '۵۰ کاربر', '۱٬۵', '۵۰،۰۰', '۱۲٫۵', '1e1', '-5', '۱۰ ۲۰', str_repeat('5', 4096), null] as $typed) {
+            $this->send($this->message($typed, $typed === null ? ['sticker' => ['file_id' => 's1']] : []));
+            self::assertSame([self::text(BotText::ExtraInvalid, ['least' => Persian::number(1), 'most' => Persian::number(100)])], $this->said(), mb_substr((string) $typed, 0, 20) . ' (whole GB are awaited, in no other unit)');
             self::assertSame([$this->screen(ExtraKind::Traffic)], $this->callbacks(0), 'back to the amounts');
         }
         self::assertSame(0, Order::query()->count());
@@ -590,7 +592,7 @@ final class BotExtrasTest extends BotTestCase
         $this->send($this->tap(ExtrasHandler::screenCallback($theirs->id, ExtraKind::Traffic)));
 
         self::assertSame([self::text(BotText::ServiceNotFound)], $this->said());
-        self::assertSame([MenuHandler::subscriptionsCallback(1)], $this->callbacks(0));
+        self::assertSame([[['text' => self::text(BotText::ServiceBack), 'callback_data' => MenuHandler::subscriptionsCallback(1), 'style' => 'danger']]], $this->inlineKeyboard(0), 'the button says where it goes, as on the service\'s screen');
     }
 
     public function testTheServiceScreenAsksTheDatabaseNothingMoreForItsExtras(): void

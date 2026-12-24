@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Core\Application;
+use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
@@ -16,6 +17,7 @@ use App\Support\LocalTime;
 use App\Support\PhpVersion;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\HttpTestCase;
 
 /**
@@ -39,7 +41,7 @@ final class AdminDashboardApiTest extends HttpTestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertSame(7, $data['range']['days']);
         self::assertCount(7, $data['series']);
-        self::assertSame(['value' => '0.00', 'previous' => '0.00'], $data['kpis']['revenue']);
+        self::assertSame(['value' => '0.00', 'previous' => '0.00', 'average' => '0.00'], $data['kpis']['revenue']);
         self::assertSame([0, 0], [$data['kpis']['users_total'], $data['kpis']['active_subscriptions']]);
         self::assertSame([], $data['recent_orders']);
         self::assertSame(SubscriptionDirectory::EXPIRING_DAYS, $data['expiring_days']);
@@ -59,20 +61,74 @@ final class AdminDashboardApiTest extends HttpTestCase
 
     public function testTheDaysAreTheShopsOwn(): void
     {
-        LocalTime::use('Asia/Tehran');
-        try {
-            // 22:00 UTC on the 5th is 01:30 on the 6th in Tehran: today's order there, yesterday's in UTC.
-            Carbon::setTestNow(Carbon::parse('2026-10-05 22:00:00', 'UTC'));
-            $this->purchaseOrder($this->customer(), $this->plan(), $this->fakeServer());
-            Carbon::setTestNow(Carbon::parse('2026-10-06 08:00:00', 'UTC'));
+        // 22:00 UTC on the 5th is 01:30 on the 6th in Tehran: today's order there, yesterday's in UTC.
+        Carbon::setTestNow(Carbon::parse('2026-10-05 22:00:00', 'UTC'));
+        $this->purchaseOrder($this->customer(), $this->plan(), $this->fakeServer());
+        Carbon::setTestNow(Carbon::parse('2026-10-06 08:00:00', 'UTC'));
 
-            $series = array_column($this->decode($this->get('/api/admin/dashboard?range=7'))['series'], 'orders', 'date');
+        $series = array_column($this->decode($this->get('/api/admin/dashboard?range=7'))['series'], 'orders', 'date');
 
-            self::assertSame(1, $series['2026-10-06']);
-            self::assertSame(0, $series['2026-10-05']);
-        } finally {
-            LocalTime::use('UTC');
+        self::assertSame(1, $series['2026-10-06']);
+        self::assertSame(0, $series['2026-10-05']);
+    }
+
+    /**
+     * A row counts on the day the shop's clock showed when it came, whatever the clock shows now.
+     *
+     * @param array<string, string> $orders The day each is to count on, and when it came (UTC)
+     */
+    #[DataProvider('clockChanges')]
+    public function testARowCountsOnItsOwnDayAcrossAClockChange(string $zone, int $range, string $now, array $orders): void
+    {
+        LocalTime::use($zone);
+        [$customer, $plan, $server] = [$this->customer(), $this->plan(), $this->fakeServer()];
+        foreach ($orders as $at) {
+            Carbon::setTestNow(Carbon::parse($at, 'UTC'));
+            $this->purchaseOrder($customer, $plan, $server);
         }
+        Carbon::setTestNow(Carbon::parse($now, 'UTC'));
+
+        $series = array_column($this->decode($this->get("/api/admin/dashboard?range={$range}"))['series'], 'orders', 'date');
+
+        self::assertCount($range, $series, 'every day once');
+        self::assertSame(array_fill_keys(array_keys($orders), 1), array_filter($series));
+    }
+
+    /** @return iterable<string, array{string, int, string, array<string, string>}> */
+    public static function clockChanges(): iterable
+    {
+        yield 'Berlin, an hour back on 25 October' => ['Europe/Berlin', 7, '2026-10-26 12:00:00', [
+            '2026-10-24' => '2026-10-23 22:30:00',
+            '2026-10-25' => '2026-10-25 22:30:00',
+            '2026-10-26' => '2026-10-25 23:30:00',
+        ]];
+        yield 'Casablanca, two changes in one range' => ['Africa/Casablanca', 90, '2026-04-05 12:00:00', [
+            '2026-02-01' => '2026-01-31 23:30:00',
+            '2026-03-01' => '2026-03-01 23:30:00',
+            '2026-04-01' => '2026-03-31 23:30:00',
+        ]];
+        yield 'Cairo, the first midnight skipped, and today half an hour old' => ['Africa/Cairo', 7, '2026-04-29 21:30:00', [
+            '2026-04-24' => '2026-04-23 22:10:00',
+            '2026-04-30' => '2026-04-29 21:10:00',
+        ]];
+        yield 'Havana, the first midnight twice, a row between the two' => ['America/Havana', 7, '2024-11-09 17:00:00', [
+            '2024-11-03' => '2024-11-03 04:30:00',
+        ]];
+    }
+
+    public function testTheKpisCountTheDaysTheChartDrawsWhereMidnightComesTwice(): void
+    {
+        LocalTime::use('America/Havana');
+        // 00:30 on 3 November, the first time the clock said so: the range's first day.
+        Carbon::setTestNow(Carbon::parse('2024-11-03 04:30:00', 'UTC'));
+        $this->purchaseOrder($this->customer(), $this->plan(), $this->fakeServer());
+        Carbon::setTestNow(Carbon::parse('2024-11-09 17:00:00', 'UTC'));
+
+        $data = $this->decode($this->get('/api/admin/dashboard?range=7'));
+
+        self::assertSame(['days' => 7, 'from' => '2024-11-03', 'to' => '2024-11-09'], $data['range']);
+        self::assertSame([1, 0], [$data['kpis']['orders']['value'], $data['kpis']['orders']['previous']]);
+        self::assertSame(1, array_sum(array_column($data['series'], 'orders')));
     }
 
     public function testActivityShowsUpInKpisSeriesAndLists(): void
@@ -80,9 +136,10 @@ final class AdminDashboardApiTest extends HttpTestCase
         $plan = $this->plan(['name' => 'Pro', 'price' => '7.00']);
         $server = $this->panelServer(overrides: ['api_token' => null, 'username' => 'a', 'password' => 'b', 'last_error' => 'login failed']);
         // Last period's customer and order.
-        Carbon::setTestNow(now()->subDays(10));
+        $today = now();
+        Carbon::setTestNow($today->copy()->subDays(10));
         $this->purchaseOrder($this->customer(['telegram_id' => 5000]), $plan, $server, ['status' => OrderStatus::Cancelled]);
-        Carbon::setTestNow();
+        Carbon::setTestNow($today);
 
         $customer = $this->customer(['telegram_id' => 5001, 'first_name' => 'Sara']);
         $paidOrder = $this->purchaseOrder($customer, $plan, $server, ['status' => OrderStatus::Fulfilled]);
@@ -96,7 +153,7 @@ final class AdminDashboardApiTest extends HttpTestCase
 
         self::assertSame(2, $data['kpis']['users_total']);
         self::assertSame('7.00', $data['kpis']['revenue']['value']);
-        self::assertSame([['value' => 3, 'previous' => 1], ['value' => 1, 'previous' => 1]], [$data['kpis']['orders'], $data['kpis']['new_users']], 'each figure against the period before');
+        self::assertSame([['value' => 3, 'previous' => 1, 'average' => 0.4], ['value' => 1, 'previous' => 1, 'average' => 0.1]], [$data['kpis']['orders'], $data['kpis']['new_users']], 'each figure against the period before');
         self::assertSame(3, array_sum(array_column($data['series'], 'orders')), 'series and KPI must count the same orders');
         self::assertEqualsWithDelta(7.0, array_sum(array_map(static fn(array $p): float => (float) $p['revenue'], $data['series'])), 0.001);
         self::assertCount(4, $data['recent_orders']);
@@ -151,7 +208,7 @@ final class AdminDashboardApiTest extends HttpTestCase
 
         $data = $this->decode($this->get('/api/admin/dashboard?range=7'));
 
-        self::assertSame(['value' => '200.00', 'previous' => '100.00'], $data['kpis']['revenue']);
+        self::assertSame(['value' => '200.00', 'previous' => '100.00', 'average' => '29.00'], $data['kpis']['revenue'], 'a day on average: 28.57 Toman, whole');
         self::assertSame('200.00', number_format(array_sum(array_map(floatval(...), array_column($data['series'], 'revenue'))), 2, '.', ''), 'the chart counts the same money');
     }
 
@@ -177,6 +234,24 @@ final class AdminDashboardApiTest extends HttpTestCase
         $system = $this->decode($this->get('/api/admin/system'))['system'];
 
         self::assertSame(['8.3.10', false, '8.3.36'], [$system['php'], $system['php_safe'], $system['php_required']], 'the panel says so over every page, naming the release to move to');
+    }
+
+    public function testTheSystemSaysWhenTheSchedulerStopped(): void
+    {
+        $cron = fn(): array => $this->decode($this->get('/api/admin/system'))['system']['cron'];
+        $tasks = count($this->service(Scheduler::class)->tasks());
+        self::assertSame(['last_run_at' => null, 'running' => false, 'tasks' => $tasks], $cron(), 'never set up');
+
+        Carbon::setTestNow('2026-10-06 08:00:00');
+        $this->service(Scheduler::class)->run();
+        self::assertSame(['last_run_at' => '2026-10-06T08:00:00+00:00', 'running' => true, 'tasks' => $tasks], $cron());
+        Carbon::setTestNow('2026-10-06 09:20:00');
+        self::assertTrue($cron()['running'], 'a host that runs its cron once an hour, twenty minutes late');
+        Carbon::setTestNow('2026-10-06 09:30:00');
+        self::assertSame(['last_run_at' => '2026-10-06T08:00:00+00:00', 'running' => false, 'tasks' => $tasks], $cron(), 'stopped, and since when');
+
+        $this->service(Scheduler::class)->run();
+        self::assertTrue($cron()['running'], 'back');
     }
 
     public function testTheSystemSaysHowTheOpenShopsBotAndTheMainBotGetTheirUpdates(): void

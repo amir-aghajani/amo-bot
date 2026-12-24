@@ -3,11 +3,10 @@ import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { CircleAlert, Gift, ServerOff } from 'lucide-react'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { giftLabel, outcome, progress, reached } from '@/components/grants/grant-format'
 import type { GrantRowBase } from '@/components/grants/use-grants'
 import { Modal } from '@/components/modal'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { ProgressBar } from '@/components/progress-bar'
 import { Reviewer } from '@/components/reviewer'
 import { StatusBadge } from '@/components/status-badge'
@@ -64,7 +63,7 @@ export function GrantCard<Row extends GrantRowBase>({ title, description, noun, 
         <Button variant="secondary" icon={Gift} className="w-fit" onClick={() => setAdding(true)} aria-disabled={!read.data || running !== null}>
           {addLabel}
         </Button>
-        {failure.error && <ErrorState what="لیست" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
+        <ReadFailure what="لیست" failure={failure} />
         {read.data
           ? read.data.grants.length > 0 && (
               <ul className="grid divide-y divide-border overflow-hidden rounded-xl border border-border" aria-label={listLabel}>
@@ -114,7 +113,7 @@ export function LastFailure({ failure }: { failure: string }) {
 /** What a grant's line shows of it, whichever card lists it. */
 type GrantSummary = Pick<
   ServerGrantRow,
-  'days' | 'traffic_bytes' | 'reason' | 'status' | 'total' | 'granted' | 'skipped' | 'failed' | 'reviewer' | 'reviewer_name' | 'created_at' | 'include_unstarted' | 'notify'
+  'days' | 'traffic_bytes' | 'reason' | 'status' | 'total' | 'granted' | 'skipped' | 'failed' | 'moved' | 'reviewer' | 'reviewer_name' | 'created_at' | 'include_unstarted' | 'notify'
 >
 
 interface GrantItemProps {

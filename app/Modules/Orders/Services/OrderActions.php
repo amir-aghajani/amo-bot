@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Orders\Services;
 
+use App\Core\Database\Ledger;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Auth\Actor;
 use App\Modules\Notifications\Services\CustomerNotifier;
@@ -104,10 +105,13 @@ final class OrderActions
     {
         $this->allow($order, 'cancel');
 
+        // Tried again on a deadlock, as every cancel is (PaymentService::dropping(), whose own tries do nothing inside this
+        // one): so the payments are read in here, behind the order's lock — one the rollback took back says so again.
         $newest = $this->db->transaction(function () use ($order, $actor, $note): ?Payment {
+            Order::query()->whereKey($order->id)->lockForUpdate()->value('id');
             $newest = null;
             // Newest first: one decided otherwise in the same moment leaves it to the next.
-            foreach ($order->payments as $payment) {
+            foreach ($order->payments()->get() as $payment) {
                 if ($payment->status->isOpen() && $this->payments->cancelWithOrder($payment, $actor->name(), $note) !== CancelOutcome::Lost) {
                     $newest = $payment;
                     break;
@@ -125,7 +129,7 @@ final class OrderActions
             }
 
             return $newest;
-        });
+        }, Ledger::ATTEMPTS);
 
         $order->refresh();
         if ($newest !== null) {
@@ -169,7 +173,7 @@ final class OrderActions
     {
         if (self::stalled($order)) {
             // Stalled and not stuck: what paid it was given back.
-            return 'پرداخت این سفارش بازپرداخت شده است؛ چیزی برای تحویل نمانده.';
+            return 'مبلغ این سفارش بازپرداخت شده است؛ چیزی برای تحویل نمانده.';
         }
 
         return match ($order->status) {

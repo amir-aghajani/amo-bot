@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { AddRow, nextKey, useRowFocus } from '@/components/add-row'
+import { AddRow, useRowFocus } from '@/components/add-row'
 import { FieldGroup } from '@/components/field'
 import { IconButton } from '@/components/icon-button'
 import { Input } from '@/components/ui/input'
 import { formatNumber } from '@/lib/format'
+import { nextKey } from '@/lib/next-key'
 import { cn } from '@/lib/utils'
 
 /**
@@ -40,6 +41,8 @@ interface PricedRowsEditorProps<K extends string> {
   example: string
   /** A row's price placeholder — what its price left blank comes to —; none where blank means nothing. */
   pricePlaceholder?: (row: PricedRowDraft<K>) => string | undefined
+  /** The prices are in a currency with decimals: a phone's pad offers the point. Whole Toman by default. */
+  decimals?: boolean
   /** What a row is called on the add button and in the «حداکثر» line: «پله», «مقدار». */
   noun: string
   /** How many rows the list holds at most (the server's bound, lib/limits). */
@@ -68,6 +71,7 @@ export function PricedRowsEditor<K extends string>({
   names,
   example,
   pricePlaceholder,
+  decimals = false,
   noun,
   most,
   empty,
@@ -115,7 +119,7 @@ export function PricedRowsEditor<K extends string>({
                     />
                     <Input
                       dir="ltr"
-                      inputMode="numeric"
+                      inputMode={decimals ? 'decimal' : 'numeric'}
                       autoComplete="off"
                       aria-label={name.price}
                       placeholder={pricePlaceholder?.(row)}

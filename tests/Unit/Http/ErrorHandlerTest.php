@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Http;
 
+use App\Core\Exceptions\RequestCrossedException;
 use App\Core\Exceptions\TooManyAttemptsException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Http\ErrorHandler;
@@ -17,6 +18,7 @@ use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Subscriptions\Exceptions\MoveException;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Monolog\Handler\TestHandler;
@@ -113,6 +115,25 @@ final class ErrorHandlerTest extends TestCase
         self::assertSame(500, $this->handle($duplicate, details: false)->getStatusCode(), 'the driver\'s words decide, not a value the statement carried');
     }
 
+    public function testWhatAnotherRequestDidToItIsAnsweredInWordsAndStillLogged(): void
+    {
+        $deadlock = 'SQLSTATE[40001]: Serialization failure: 1213 Deadlock found when trying to get lock; try restarting transaction';
+        foreach ([new QueryException('mysql', 'update `orders`', [], new \PDOException($deadlock)), new DeadlockException($deadlock)] as $crossed) {
+            $answer = $this->handle($crossed, details: false);
+            self::assertSame([409, ['message' => RequestCrossedException::MESSAGE]], [$answer->getStatusCode(), $this->decode($answer)], $crossed::class);
+        }
+
+        $foreign = new \PDOException('SQLSTATE[23000]: Integrity constraint violation: 1452 Cannot add or update a child row: a foreign key constraint fails');
+        $foreign->errorInfo = ['23000', 1452, 'Cannot add or update a child row'];
+        $answer = $this->handle(new QueryException('mysql', 'insert into `orders`', [], $foreign), details: false);
+        self::assertSame([422, ['message' => ErrorHandler::GONE]], [$answer->getStatusCode(), $this->decode($answer)], 'a plan deleted as it was ordered');
+        self::assertCount(3, $this->log->getRecords());
+
+        $restricted = new \PDOException('SQLSTATE[23000]: Integrity constraint violation: 1451 Cannot delete or update a parent row: a foreign key constraint fails');
+        $restricted->errorInfo = ['23000', 1451, 'Cannot delete or update a parent row'];
+        self::assertSame(500, $this->handle(new QueryException('mysql', 'delete from `plans`', [], $restricted), details: false)->getStatusCode(), 'a delete the shop should have refused itself');
+    }
+
     public function testAClientErrorIsNotLogged(): void
     {
         $request = $this->request();
@@ -173,6 +194,15 @@ final class ErrorHandlerTest extends TestCase
         self::assertSame('GET, POST', $response->getHeaderLine('Allow'), 'as HTTP asks of a 405');
         self::assertSame(['message' => ErrorHandler::MESSAGES[405]], $this->decode($response));
         self::assertSame([], $this->log->getRecords());
+    }
+
+    public function testAnOptionsRequestIsAnsweredAsAnyOther(): void
+    {
+        $options = $this->request()->withMethod('OPTIONS');
+        $wrong = $this->handle((new HttpMethodNotAllowedException($options))->setAllowedMethods(['GET']), details: false, request: $options);
+        self::assertSame([405, 'GET', ErrorHandler::MESSAGES[405]], [$wrong->getStatusCode(), $wrong->getHeaderLine('Allow'), $this->decode($wrong)['message']], 'never a 200 with a failure\'s words');
+
+        self::assertSame(500, $this->handle(new \RuntimeException('disk on fire'), details: false, request: $options)->getStatusCode());
     }
 
     public function testAnErrorAnswerNamesTheRequestItAnswers(): void

@@ -6,9 +6,9 @@ namespace Tests\Feature;
 
 use App\Modules\Accounts\Services\TwoFactor;
 use App\Modules\Accounts\Tasks\PruneAccountsTask;
-use App\Modules\Agency\DTO\AgencyTerms;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Bots\Services\Bots;
 use App\Modules\Catalog\Models\Plan;
@@ -19,13 +19,19 @@ use App\Modules\Notifications\Models\Notification;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Notifications\Services\Notices;
 use App\Modules\Orders\Enums\OrderStatus;
+use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Services\PaymentActions;
 use App\Modules\Payments\Services\PaymentService;
 use App\Modules\Providers\Models\Server;
+use App\Modules\Referrals\Models\ReferralCommission;
 use App\Modules\Referrals\Services\ReferralService;
+use App\Modules\Rewards\DTO\Given;
+use App\Modules\Rewards\DTO\Reward;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Models\Cashback;
 use App\Modules\Settings\Services\ScheduleSettings;
 use App\Modules\Settings\Services\Settings;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -36,17 +42,22 @@ use App\Modules\Support\Models\Ticket;
 use App\Modules\Support\Services\Tickets;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Texts\BotText;
+use App\Modules\Telegram\Texts\PremiumText;
 use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Telegram\Texts\WebText;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\Customers;
+use App\Modules\Users\Services\WalletTransfers;
+use App\Support\JalaliMonth;
 use App\Support\Money;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Mime\Email;
 use Tests\Fakes\FakeProvider;
 use Tests\Fakes\RecordingMailTransport;
 use Tests\HttpTestCase;
+use Tests\Support\GiftRows;
 
 /**
  * Every notice is kept for the customer's website (its kind, what it is about — a payment's order, an order, a service, a
@@ -56,6 +67,8 @@ use Tests\HttpTestCase;
  */
 final class NoticesTest extends HttpTestCase
 {
+    use GiftRows;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -70,6 +83,133 @@ final class NoticesTest extends HttpTestCase
         $this->ali = $this->customer(['username' => 'ali']);
         $this->server = $this->sellingServer();
         $this->plan = $this->plan([], $this->server);
+    }
+
+    /** @return iterable<string, array{NoticeType}> */
+    public static function kinds(): iterable
+    {
+        foreach (NoticeType::cases() as $type) {
+            yield $type->value => [$type];
+        }
+    }
+
+    /** A new kind has no case in told(), and fails here until it is given one. */
+    #[DataProvider('kinds')]
+    public function testEveryKindIsKeptUnderItsNameWithWhatItIsAboutInTheWordsTheBotWrote(NoticeType $type): void
+    {
+        $subject = $this->told($type);
+
+        $this->assertKept($this->ali, $type, $subject);
+        self::assertNotSame('', trim($this->latest($this->ali)->text));
+    }
+
+    /** Ali told a notice of `$type` as the shop tells it; answers what it is about, null for the account or someone else's row. */
+    private function told(NoticeType $type): Order|Subscription|Ticket|null
+    {
+        $notifier = $this->service(CustomerNotifier::class);
+        $friend = $this->customer(['telegram_id' => 7_000_009, 'first_name' => 'Reza', 'username' => 'reza']);
+        $service = $this->mirrored($this->subscription($this->ali, $this->plan, $this->server, 'ali_1', ['expires_at' => now()->addDays(2)]));
+        $order = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['status' => OrderStatus::Fulfilled, 'subscription_id' => $service->id, 'fulfilled_at' => now()]);
+        $payment = $this->cardPayment($order, $this->cardMethod());
+        $topUp = $this->cardPayment($this->topUpOrder($this->ali, '50000'), $this->cardMethod());
+        $renewal = $this->purchaseOrder($this->ali, $this->plan, $this->server, ['type' => OrderType::Renewal, 'status' => OrderStatus::Fulfilled, 'subscription_id' => $service->id, 'fulfilled_at' => now()]);
+        $ticket = $this->ticket($this->ali);
+
+        [$about, $tell] = match ($type) {
+            NoticeType::PaymentSettled => [$order, fn() => $notifier->paymentSettled($payment)],
+            NoticeType::PaymentCredited => [$order, fn() => $notifier->paymentCredited($payment)],
+            NoticeType::PaymentHeld => [$order, fn() => $notifier->paymentHeld($payment)],
+            NoticeType::PaymentRejected => [$order, fn() => $notifier->paymentRejected($payment)],
+            NoticeType::OrderCancelled => [$order, fn() => $notifier->orderCancelled($payment)],
+            NoticeType::PaymentRefunded => [$order, fn() => $notifier->paymentRefunded($payment)],
+            NoticeType::TopUpRefunded => [$topUp->order, fn() => $notifier->paymentRefunded($topUp)],
+            NoticeType::PaymentReminder => [$order, fn() => $notifier->paymentReminder($payment)],
+            NoticeType::WalletSent => [null, fn() => $this->sent($this->ali, $friend)],
+            NoticeType::WalletReceived => [null, fn() => $this->sent($friend, $this->ali)],
+            NoticeType::ServiceDisabled => [$service, fn() => $notifier->serviceDisabled($service, null)],
+            NoticeType::ServiceEnabled => [$service, fn() => $notifier->serviceEnabled($service)],
+            NoticeType::ServiceDeleted => [null, fn() => $notifier->serviceDeleted($service, null)],
+            NoticeType::ServiceMoved => [$service, fn() => $notifier->serviceMoved($service)],
+            NoticeType::ServiceTransferred => [null, fn() => $notifier->serviceTransferred($this->subscription($friend, $this->plan, $this->server, 'reza_1'), $this->ali, [], 'ali_1')],
+            NoticeType::ServiceReceived => [$service, fn() => $notifier->serviceReceived($service, rotates: false)],
+            NoticeType::ServiceGranted => [$service, fn() => $notifier->serviceGranted($service, 3, 0, null)],
+            NoticeType::ExpiryReminder => [$service, fn() => $notifier->expiryReminder($service, autoRenewHint: false)],
+            NoticeType::TrafficReminder => [$service, fn() => $notifier->trafficReminder($service)],
+            NoticeType::UsageLow => [$service, fn() => $notifier->usageLow($service, '3000', Traffic::GIGABYTE)],
+            NoticeType::UsageOff => [$service, fn() => $notifier->usageOff($service)],
+            NoticeType::UsageOn => [$service, fn() => $notifier->usageOn($service)],
+            NoticeType::UsageDeleted => [null, fn() => $notifier->usageDeleted($service, 7)],
+            NoticeType::AutoRenewed => [$renewal, fn() => $notifier->autoRenewed($renewal)],
+            NoticeType::AutoRenewShort => [$service, fn() => $notifier->autoRenewShort($service, '120000.00')],
+            NoticeType::RenewalFailed => [$renewal, fn() => $notifier->renewalFailed($renewal)],
+            NoticeType::ReferralJoined => [null, fn() => $notifier->referralJoined($this->ali, $friend)],
+            NoticeType::ReferralCommission => [null, fn() => $notifier->commissionSettled($this->commission($friend)->payment)],
+            NoticeType::ReferralCommissionTakenBack => [null, fn() => $notifier->commissionTakenBack($this->commission($friend))],
+            NoticeType::ReferralStartGift => [null, fn() => $notifier->referralStartGift($this->ali, '10000.00', $friend)],
+            NoticeType::ReferralReward => [null, fn() => $notifier->referralRewarded($this->ali, PremiumText::plan($this->plan), 2)],
+            NoticeType::AgencyApproved => [null, fn() => $notifier->agencyApproved($this->asAgent())],
+            NoticeType::AgencyRejected => [null, fn() => $notifier->agencyRejected($this->ali, null)],
+            NoticeType::AgencyChanged => [null, fn() => $notifier->agencyChanged($this->asAgent())],
+            NoticeType::AgencyRevoked => [null, fn() => $notifier->agencyRevoked($this->ali, null)],
+            NoticeType::AgencyTrafficShort => [null, fn() => $notifier->agencyTrafficShort($this->orderOfTheirBot())],
+            NoticeType::AgencyExpiring => [null, fn() => $notifier->agencyExpiring($this->ali, now()->addDays(3))],
+            NoticeType::AgencyMinimumShort => [null, fn() => $notifier->agencyMinimumShort($this->ali, JalaliMonth::now(), '100000.00', '500000.00', 5)],
+            NoticeType::AgencySuspended => [null, fn() => $notifier->agencySuspended($this->ali, SellingSuspension::Minimum, null)],
+            NoticeType::AgencyResumed => [null, fn() => $notifier->agencyResumed($this->ali)],
+            NoticeType::AgencyRenewed => [null, fn() => $notifier->agencyRenewed($this->ali, now()->addDays(30))],
+            NoticeType::AgencyRenewalRejected => [null, fn() => $notifier->agencyRenewalRejected($this->ali, null)],
+            NoticeType::TwoFactorDisabled => [null, fn() => $notifier->twoFactorDisabled($this->ali)],
+            NoticeType::TwoFactorEnabled => [null, fn() => $notifier->twoFactorEnabled($this->ali)],
+            NoticeType::WayInAdded => [null, fn() => $notifier->wayInAdded($this->ali, 'ایمیل')],
+            NoticeType::WayInRemoved => [null, fn() => $notifier->wayInRemoved($this->ali, 'ایمیل')],
+            NoticeType::PasswordChanged => [null, fn() => $notifier->passwordChanged($this->ali)],
+            NoticeType::AccountMerged => [null, fn() => $notifier->accountMerged($this->ali)],
+            NoticeType::SecondStepLocked => [null, fn() => $notifier->secondStepLocked($this->ali)],
+            NoticeType::EmailCodesFailed => [null, fn() => $notifier->emailCodesFailed($this->ali)],
+            NoticeType::TicketAnswered => [$ticket, fn() => $notifier->ticketAnswered($ticket, $ticket->messages()->firstOrFail())],
+            NoticeType::TicketClosed => [$ticket, fn() => $notifier->ticketClosed($ticket)],
+            NoticeType::LoyaltyTierUp => [null, fn() => $notifier->loyaltyTierUp($this->ali, $this->loyaltyTier())],
+            NoticeType::CashbackEarned => [$order, fn() => $notifier->cashbackEarned(Cashback::query()->create(['order_id' => $order->id, 'user_id' => $this->ali->id, 'percent' => 10, 'amount' => '12000.00']), $order)],
+            NoticeType::PurchaseGifts => [$order, fn() => $notifier->purchaseGifts($order, [$this->orderGiftRow($order, $this->giftOfferRow(items: [['kind' => GiftKind::Wallet, 'amount' => '20000.00']])->items->firstOrFail())])],
+            NoticeType::LotteryWon => [null, fn() => $notifier->lotteryWon($this->ali, Reward::wallet('50000.00'))],
+            NoticeType::WheelWon => [null, fn() => $notifier->wheelPrizeGiven($this->ali, '۵۰ هزار تومان', new Given(Reward::wallet('50000.00')))],
+            NoticeType::PrizeNotAdded => [null, fn() => $notifier->wheelPrizeNotAdded($this->ali, '۵ گیگ', refunded: true)],
+            NoticeType::SupportMessage => [null, fn() => $notifier->supportMessage($this->ali, 'سلام')],
+        };
+        $tell();
+
+        return $about;
+    }
+
+    /** `$from` sends `$to` money from the website, so both are told in their chats. */
+    private function sent(User $from, User $to): void
+    {
+        $this->walletTransfersOn();
+        $this->service(WalletTransfers::class)->transfer($this->wallet($from, '50000'), $to, '20000', 'send-1');
+    }
+
+    /** What a payment of `$friend`'s earned Ali, not told yet. */
+    private function commission(User $friend): ReferralCommission
+    {
+        $payment = $this->cardPayment($this->topUpOrder($friend, '100000'), $this->cardMethod());
+
+        return ReferralCommission::query()->create(['payment_id' => $payment->id, 'referrer_id' => $this->ali->id, 'rate' => 10, 'commission' => '10000.00']);
+    }
+
+    private function asAgent(): User
+    {
+        $this->ali->forceFill(['agency_level_id' => $this->agencyLevel()->id])->save();
+
+        return $this->ali->refresh();
+    }
+
+    /** An order of a customer of Ali's own bot. */
+    private function orderOfTheirBot(): Order
+    {
+        $this->agencyProgram();
+        $this->service(AgencyActions::class)->approve($this->agencyRequest($this->ali), $this->panelActor(), $this->agencyLevel(), null);
+
+        return CurrentBot::run($this->agentBot($this->ali->refresh(), traffic: 1), fn(): Order => $this->purchaseOrder($this->customer(['telegram_id' => 7_000_010]), $this->plan(['traffic_gb' => 30], $this->server), $this->server));
     }
 
     public function testEveryNoticeOfAPaymentIsKeptWithItsOrder(): void
@@ -202,7 +342,7 @@ final class NoticesTest extends HttpTestCase
         $agent = $this->ali->refresh();
         $this->assertKept($agent, NoticeType::AgencyApproved, null);
 
-        self::assertSame(Delivery::Told, $actions->change($agent, new AgencyTerms($this->agencyLevel(['name' => 'نقره‌ای']), '50000')));
+        self::assertSame(Delivery::Told, $actions->change($agent, ['level_id' => $this->agencyLevel(['name' => 'نقره‌ای'])->id, 'credit_limit' => '50000']));
         $this->assertKept($agent, NoticeType::AgencyChanged, null);
 
         // Their bot cannot deliver its customer's renewal: the agent hears it in the main bot.
@@ -276,7 +416,7 @@ final class NoticesTest extends HttpTestCase
         $email = $this->emailOf($mail, $sara);
         self::assertSame(NoticeType::TwoFactorDisabled->subject(), $email->getSubject());
         self::assertSame($this->service(Bots::class)->name(CurrentBot::main()), $email->getFrom()[0]->getName(), 'from the shop');
-        self::assertStringContainsString('ورود دو مرحله‌ای حساب شما در وب‌سایت توسط پشتیبانی خاموش شد.<br><br>', (string) $email->getHtmlBody(), 'its lines, as the bot breaks them');
+        self::assertStringContainsString('پشتیبانی ورود دو مرحله‌ای حساب شما در وب‌سایت را خاموش کرد.<br><br>', (string) $email->getHtmlBody(), 'its lines, as the bot breaks them');
         $this->assertKept($sara, NoticeType::TwoFactorDisabled, null);
     }
 
@@ -331,6 +471,22 @@ final class NoticesTest extends HttpTestCase
         $this->ali->forceFill(['email' => null])->save();
         self::assertSame(Delivery::TurnedAway, $payments->remind($payment->refresh()));
         self::assertCount(3, Notification::query()->where(['user_id' => $this->ali->id, 'type' => NoticeType::PaymentReminder->value])->get());
+    }
+
+    public function testItsCustomersRowIsTakenBeforeTheNoticeIsWritten(): void
+    {
+        $outside = $this->db()->transactionLevel();
+        $asked = [];
+        $this->db()->beforeExecuting(function (string $query) use (&$asked): void {
+            $asked[] = [$query, $this->db()->transactionLevel()];
+        });
+
+        $this->service(Notices::class)->deliver($this->ali, NoticeType::UsageOff, 'خاموش شد.', null, static fn(): null => null);
+
+        $written = array_key_first(array_filter($asked, static fn(array $one): bool => str_starts_with($one[0], 'insert into ' . self::sqlTable('notifications'))));
+        self::assertGreaterThan(0, $written);
+        self::assertStringContainsString('from ' . self::sqlTable('users'), $asked[$written - 1][0], 'the meter\'s order: the customer, then the shop');
+        self::assertSame([$outside + 1, $outside + 1], [$asked[$written - 1][1], $asked[$written][1]], 'in one transaction');
     }
 
     public function testAMailServerThatRefusesLosesTheEmailButNotTheNotice(): void

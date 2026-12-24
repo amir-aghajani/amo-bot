@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Core\Database\Schema;
+use App\Core\Logging\Redact;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -45,7 +46,7 @@ final class DbRebuildCommand extends Command
         try {
             $tables = $this->schema->rebuild();
         } catch (\Throwable $e) {
-            $io->error(['The rebuild stopped: ' . $e->getMessage(), 'Fix database/schema.php if it is the cause and run db:rebuild again: it picks up where this one stopped, and the old rows wait in the <table>' . Schema::ASIDE . ' tables until then.']);
+            $io->error(['The rebuild stopped: ' . Redact::text($e->getMessage()), 'Fix database/schema.php if it is the cause and run db:rebuild again: it picks up where this one stopped, and the old rows wait in the <table>' . Schema::ASIDE . ' tables until then.']);
 
             return Command::FAILURE;
         }

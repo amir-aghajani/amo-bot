@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Feature\BotAdmin;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Services\MiniApps;
 use App\Modules\Telegram\Admin\Ui\Nav;
+use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
+use Tests\Support\Pixel;
 
 /**
  * «📱 مینی‌اپ تلگرام» in the bot (Telegram\Admin\Sections\Panel\MiniApp): its connection and look saved a field at a time
@@ -67,10 +71,26 @@ final class PanelMiniAppTest extends BotTestCase
         self::assertContains(Nav::to('mag', 'del'), $this->callbacks(array_search('sendPhoto', $this->calls(), true)));
 
         $this->tapAs(Nav::to('mag', 'del'));
-        self::assertContains(Nav::to('mag', 'gone'), $this->callbacks(0), 'asked first');
+        $yes = $this->marked(Nav::to('mag', 'gone'));
+        self::assertNotNull($this->theApp()->logo_path, 'asked first');
+        // Another logo, sent by another admin while the question was open: not the one asked about.
+        file_put_contents($this->app()->container()->get('miniapp.logos') . '/' . $this->theApp()->logo_path, 'another picture');
+        $this->tapAs($yes);
+        self::assertSame(Words::CHANGED_SINCE, $this->popup());
         self::assertNotNull($this->theApp()->logo_path);
-        $this->tapAs(Nav::to('mag', 'gone'));
+
+        $this->tapAs(Nav::to('mag', 'del'));
+        $yes = $this->marked(Nav::to('mag', 'gone'));
+        $this->tapAs($yes);
         self::assertNull($this->theApp()->logo_path);
+        $this->tapAs($yes);
+        self::assertSame(Words::CHANGED_SINCE, $this->popup(), 'a second yes says nothing was done');
+
+        // Its file gone from the host: said, the screen still there to send it again.
+        $this->theApp()->forceFill(['logo_path' => 'gone.png'])->save();
+        $this->tapAs(Nav::to('mag'));
+        self::assertStringContainsString('فایل لوگو روی هاست پیدا نشد', $this->said()[0]);
+        self::assertContains(Nav::to('mag', 'up'), $this->callbacks(0));
     }
 
     public function testThePreviewOpensAsACustomerSeesIt(): void
@@ -94,6 +114,52 @@ final class PanelMiniAppTest extends BotTestCase
 
         $this->tapAs(Nav::to('map', 'other'));
         self::assertStringContainsString('یک مشتری انتخاب کنید', $this->said()[0], 'another customer to pick');
+    }
+
+    /** What is no colour, no https link or no picture is refused over its question, and the app stays as it was. */
+    public function testWhatIsNoColourNoLinkOrNoPictureIsAskedAgain(): void
+    {
+        $before = $this->theApp()->getAttributes();
+        foreach (['accent_color' => ['red', '#fff', '#2481ccff', "#2481cc\n#ffffff"], 'announcement_url' => ['http://t.me/channel', 'javascript:alert(1)', 't.me/channel', "https://t.me/channel\nhttps://evil.example"], 'title' => [str_repeat('ا', 65)]] as $field => $answers) {
+            $this->tapAs(Nav::to('mal', 'e', $field));
+            foreach ($answers as $answer) {
+                $this->sayAs($answer);
+                self::assertStringContainsString('⚠️', $this->lastSaid(), "{$field}: {$answer}");
+                self::assertStringContainsString('✍️', $this->lastSaid(), "{$field}: asked again");
+            }
+        }
+
+        $this->tapAs(Nav::to('mag', 'up'));
+        $this->sayAs('https://shop.example/logo.png');
+        self::assertStringContainsString('⚠️ تصویری نرسید', $this->lastSaid());
+        $this->telegram()->reply(['file_path' => 'documents/logo.png']);
+        $this->telegram()->raw(new Response(200, [], '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+        $this->send($this->message(null, ['document' => ['file_id' => 'logo-2', 'file_name' => 'logo.png', 'mime_type' => 'image/png']], self::OWNER));
+        self::assertStringContainsString('⚠️', $this->lastSaid(), 'no picture inside, whatever it is called');
+        self::assertStringContainsString('✍️ تصویر لوگو', $this->lastSaid());
+        self::assertSame($before, $this->theApp()->getAttributes());
+    }
+
+    /** An agent's app is their own, and a preview is of their shop's customers: another shop's is no one there. */
+    public function testAnAgentSetsTheirOwnAppAndPreviewsTheirOwnCustomersAlone(): void
+    {
+        $sara = $this->customer(['telegram_id' => 501, 'first_name' => 'Sara']);
+        $bot = $this->agentBot();
+        $theirs = CurrentBot::run($bot, fn(): User => $this->customer(['telegram_id' => 502, 'first_name' => 'Nima']));
+        $press = fn(string $data) => $this->sendTo($bot, $this->tap($data, chat: self::AGENT_TELEGRAM_ID));
+
+        $press(Nav::to('mal', 'e', 'title'));
+        $this->sendTo($bot, $this->message('فروشگاه نماینده', chat: self::AGENT_TELEGRAM_ID));
+        self::assertSame('فروشگاه نماینده', CurrentBot::run($bot, fn(): ?string => $this->theApp()->title));
+        self::assertNull($this->theApp()->title, 'the main shop\'s as it was');
+
+        $press(Nav::to('map'));
+        self::assertNotContains(Nav::to('map', 'pick', $sara->id), $this->offered());
+        $press(Nav::to('map', 'pick', $sara->id));
+        self::assertSame([], $this->links(), 'pressed all the same: no preview as another shop\'s customer');
+        self::assertNotNull($this->popup());
+        $press(Nav::to('map', 'pick', $theirs->id));
+        self::assertCount(1, $this->links());
     }
 
     /**
@@ -120,7 +186,7 @@ final class PanelMiniAppTest extends BotTestCase
     private static function png(): string
     {
         if (!function_exists('imagecreatetruecolor')) {
-            return (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', true);
+            return Pixel::PNG;
         }
         $image = imagecreatetruecolor(64, 64);
         ob_start();

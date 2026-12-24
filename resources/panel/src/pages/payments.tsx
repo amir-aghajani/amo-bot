@@ -15,6 +15,7 @@ import { SearchBox } from '@/components/search-box'
 import { SectionedPage } from '@/components/sectioned-page'
 import { SelectionBar } from '@/components/selection-bar'
 import { PAYMENT_SECTIONS } from '@/components/shell/nav'
+import { ActionsHead } from '@/components/sortable-list'
 import { statusTabs } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -50,7 +51,7 @@ const HEADERS: Record<Section, { title: string; description: string }> = {
   payments: {
     title: 'پرداخت‌ها',
     description:
-      'هر پرداختی که مشتری‌ها شروع کرده‌اند. رسیدهای کارت به کارت این‌جا بررسی می‌شوند؛ تایید یعنی تحویل سرویس یا شارژ کیف پول. پرداخت آنلاین را خود درگاه تایید می‌کند و از جزئیاتش می‌شود از درگاه استعلام کرد. برای رد کردن چند رسید در انتظار با هم، انتخابشان کنید.',
+      'هر پرداختی که مشتری‌ها شروع کرده‌اند. رسیدهای کارت به کارت اینجا بررسی می‌شوند؛ تایید یعنی تحویل سرویس یا شارژ کیف پول. پرداخت آنلاین را خود درگاه تایید می‌کند و از جزئیاتش می‌شود از درگاه استعلام کرد. برای رد کردن چند رسید در انتظار با هم، انتخابشان کنید.',
   },
   deposits: {
     title: 'واریزهای پیامکی',
@@ -97,11 +98,12 @@ function PaymentsList() {
   // The review dialog's «بعدی»: the receipts of a queue reviewed in a row.
   const next = useNextRow({ queryKey: queryKeys.payments, list, open: opened.row, onOpen: opened.open })
   // Ticks belong to one list: another tab, search, customer or dates start with nothing selected (its pages keep theirs).
-  const selection = useSelection<PaymentRow>(`${list.filter}|${list.params.user}|${list.params.from}|${list.params.to}|${list.typed.trim()}`)
+  const selection = useSelection<PaymentRow>(`${list.filter}|${list.params.user}|${list.params.from}|${list.params.to}|${list.search}`)
   // A receipt ticked and then decided elsewhere (another tab, the report group) loses its box: its tick goes with it.
   selection.follow(list.rows, waiting)
   const [dismissing, setDismissing] = useState<DismissScope | null>(null)
-  const inReview = list.meta?.awaiting_review ?? 0
+  const { meta } = list
+  const inReview = meta?.awaiting_review ?? 0
 
   // A decision's row goes into the list and the dialog; a receipt decided is no longer one to dismiss.
   const reviewed = (payment: PaymentRow) => {
@@ -134,8 +136,8 @@ function PaymentsList() {
           />
           <CustomerFilter value={list.params.user ?? ''} onClear={() => list.setParam('user', '')} />
           {/* Every receipt of the shop: offered only while no search or filter makes the list look like fewer. */}
-          {list.filter === 'awaiting_review' && !list.narrowed && inReview > 0 && (
-            <Button size="sm" variant="secondary" icon={XCircle} className="ms-auto" onClick={() => setDismissing({ waiting: inReview })}>
+          {list.filter === 'awaiting_review' && !list.narrowed && meta && inReview > 0 && (
+            <Button size="sm" variant="secondary" icon={XCircle} className="ms-auto" onClick={() => setDismissing({ waiting: inReview, asOf: meta.as_of })}>
               رد همه رسیدهای در انتظار
             </Button>
           )}
@@ -155,7 +157,7 @@ function PaymentsList() {
           noun="پرداخت‌ها"
           unit="پرداخت"
           skeletonRows={6}
-          empty={<EmptyState framed icon={CreditCard} title="هنوز پرداختی ثبت نشده است" description="اولین خرید یا شارژ کیف پول از ربات این‌جا ظاهر می‌شود." />}
+          empty={<EmptyState framed icon={CreditCard} title="هنوز پرداختی ثبت نشده است" description="اولین خرید یا شارژ کیف پول از ربات اینجا ظاهر می‌شود." />}
           noMatch={
             <EmptyState
               framed
@@ -214,7 +216,7 @@ function PaymentsTable({
         <TableRow>
           <TableHead>
             {/* The page's receipts waiting for review: the only rows a dismissal takes. */}
-            <Checkbox {...selection.page(payments.filter(waiting))} aria-label="انتخاب همه رسیدهای در انتظار این صفحه" />
+            <Checkbox {...selection.page(payments.filter(waiting))} aria-label="انتخاب همه رسیدهای در انتظار این صفحه" className="touch-target" />
           </TableHead>
           <TableHead>پرداخت</TableHead>
           <TableHead className="hidden md:table-cell">مشتری</TableHead>
@@ -228,9 +230,7 @@ function PaymentsTable({
             زمان
           </SortableHead>
           {/* Its button says «بررسی» or «جزئیات», by the payment: the column is named for both. */}
-          <TableHead className="md:w-24">
-            <span className="sr-only">عملیات</span>
-          </TableHead>
+          <ActionsHead className="md:w-24" />
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -239,7 +239,9 @@ function PaymentsTable({
           return (
             <TableRow key={payment.id} data-state={isSelected ? 'selected' : undefined}>
               <TableCell>
-                {waiting(payment) && <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([payment], value === true)} aria-label={`انتخاب رسید پرداخت #${payment.id}`} />}
+                {waiting(payment) && (
+                  <Checkbox checked={isSelected} onCheckedChange={(value) => selection.set([payment], value === true)} aria-label={`انتخاب رسید پرداخت #${payment.id}`} className="touch-target" />
+                )}
               </TableCell>
               <TableCell>
                 <div className="grid">

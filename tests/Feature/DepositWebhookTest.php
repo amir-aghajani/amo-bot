@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Core\Http\Urls;
 use App\Modules\Auth\Services\Reviewers;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Orders\Enums\OrderStatus;
@@ -24,6 +25,7 @@ use App\Modules\Settings\Services\Settings;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
+use App\Support\Money;
 use Illuminate\Support\Carbon;
 use Monolog\LogRecord;
 use Psr\Http\Message\ResponseInterface;
@@ -71,9 +73,9 @@ final class DepositWebhookTest extends HttpTestCase
 
         self::assertCount(5, array_unique($sums), 'no two open card payments ask the same sum');
         foreach ($sums as $sum) {
-            self::assertGreaterThan(150000, (float) $sum);
-            self::assertLessThanOrEqual(150000 + PaymentCards::VERIFIED_EXTRA_MAX, (float) $sum);
-            self::assertSame(0.0, fmod((float) $sum, 1.0), 'whole Toman');
+            self::assertStringEndsWith('.00', $sum, 'whole Toman');
+            self::assertGreaterThan(150000, (int) $sum);
+            self::assertLessThanOrEqual(150000 + PaymentCards::VERIFIED_EXTRA_MAX, (int) $sum);
         }
 
         $this->service(DepositSettings::class)->enable(false);
@@ -201,6 +203,47 @@ final class DepositWebhookTest extends HttpTestCase
         self::assertSame(0, Deposit::query()->where('external_id', 'sms-10')->count());
     }
 
+    /** Two shops of one site listen side by side: a key opens its own shop's address alone, and an SMS pays there alone. */
+    public function testOneShopsKeyOpensNoOtherShopAndItsSmsPaysOnlyItsOwnPayments(): void
+    {
+        $agents = $this->agentBot();
+        [$theirKey, $theirs] = CurrentBot::run($agents, function (): array {
+            $settings = $this->service(DepositSettings::class);
+            $settings->enable(true);
+            $order = $this->purchaseOrder($this->customer(['telegram_id' => 7101]), $this->plan(['price' => '150000.00', 'traffic_gb' => 10], $this->server), $this->server, ['amount' => '150000.00']);
+
+            return [$settings->key(), $this->service(PaymentService::class)->createForOrder($order, $this->cardMethod('کارت نماینده'))['payment']];
+        });
+        $ours = $this->openCardPayment($this->ali);
+        // The same sum in both shops: each draws its own, so they may well meet.
+        Payment::query()->whereKey($ours->id)->update(['amount' => $theirs->amount]);
+        $sms = ['id' => 'sms-30', 'amount' => self::rial($theirs), 'is_deposit' => true];
+
+        self::assertNotSame($this->key, $theirKey);
+        self::assertSame(401, $this->forward($sms, bot: $agents->id)->getStatusCode(), "the main shop's key at the agent's address");
+        self::assertSame(401, $this->forward($sms, key: $theirKey)->getStatusCode(), "the agent's at the main shop's");
+        self::assertSame(0, CurrentBot::everywhere(static fn(): int => Deposit::query()->count()), 'nothing kept');
+
+        self::assertSame(['received' => true, 'status' => 'matched', 'payment_id' => $theirs->id], $this->decode($this->forward($sms, key: $theirKey, bot: $agents->id)));
+        self::assertSame([PaymentStatus::Paid, PaymentStatus::Pending], [$theirs->refresh()->status, $ours->refresh()->status], "the agent's customer paid, not the main shop's");
+
+        // The id is each phone app's own: the same one in the other shop is another SMS.
+        self::assertSame(['received' => true, 'status' => 'matched', 'payment_id' => $ours->id], $this->decode($this->forward($sms)));
+    }
+
+    /** A sum short of a payment's by a few Rial is another sum: never rounded to the one asked. */
+    public function testASumThatIsNoWholeTomanOrIsNothingPaysNothing(): void
+    {
+        $payment = $this->openCardPayment($this->ali);
+
+        self::assertSame('unmatched', $this->decode($this->forward(['id' => 'sms-31', 'amount' => self::rial($payment) + 9, 'is_deposit' => true]))['status'], 'nine Rial more');
+        self::assertSame('unmatched', $this->decode($this->forward(['id' => 'sms-32', 'amount' => self::rial($payment) - 1, 'is_deposit' => true]))['status'], 'a Rial short');
+        self::assertSame('ignored', $this->decode($this->forward(['id' => 'sms-33', 'amount' => 0, 'is_deposit' => true]))['status']);
+        self::assertSame(422, $this->forward(['id' => 'sms-34', 'amount' => -self::rial($payment), 'is_deposit' => true])->getStatusCode());
+
+        self::assertSame(PaymentStatus::Pending, $payment->refresh()->status);
+    }
+
     public function testAKeyThatNoLongerDecryptsIsMadeAnewAndSaidSoInTheLog(): void
     {
         $logs = $this->logs();
@@ -248,6 +291,17 @@ final class DepositWebhookTest extends HttpTestCase
         self::assertSame(200, $this->forward(['id' => 'sms-15', 'amount' => str_repeat('9', 18), 'is_deposit' => true])->getStatusCode(), '18 digits are a sum');
     }
 
+    /** A phone whose clock is broken gives a time the database keeps no row of: the SMS is taken as come now. */
+    public function testATimeTheShopCannotKeepReadsAsNow(): void
+    {
+        $times = [['received_at_ms' => PHP_INT_MAX], ['received_at_ms' => 5], ['received_at' => '2040-01-01T00:00:00Z'], ['received_at' => 'nonsense']];
+        foreach ($times as $n => $time) {
+            $body = ['id' => "clock-{$n}", 'amount' => 1500000, 'is_deposit' => true] + $time + ['received_at' => ''];
+            self::assertSame(200, $this->forward($body)->getStatusCode());
+            self::assertSame('2026-11-14 10:00:00', Deposit::query()->where('external_id', "clock-{$n}")->sole()->received_at?->toDateTimeString());
+        }
+    }
+
     public function testThePanelShowsWhereToSendThemAndWhatCame(): void
     {
         $this->loginAsAdmin();
@@ -263,6 +317,10 @@ final class DepositWebhookTest extends HttpTestCase
         $list = $this->decode($this->get('/api/admin/deposits?status=unmatched'))['deposits'];
         self::assertSame([['sms-11', '150000.00']], array_map(static fn(array $row): array => [Deposit::query()->findOrFail($row['id'])->external_id, $row['amount']], $list));
         self::assertSame(1, count($this->decode($this->get('/api/admin/deposits?search=150000'))['deposits']), 'by its sum in Toman');
+        // A sum as it is typed anywhere: thousands set apart in threes, Persian digits, Toman or Rial — never one read without a stray comma.
+        $found = fn(string $typed): int => count($this->decode($this->get('/api/admin/deposits?search=' . rawurlencode($typed)))['deposits']);
+        self::assertSame([1, 1, 1, 1], array_map($found, ['150,000', '۱۵۰٬۰۰۰', '۱۵۰،۰۰۰ تومان', '1,500,000']));
+        self::assertSame([0, 0], array_map($found, ['15,0000', '۱۵٬۰۰۰۰']));
 
         $off = $this->decode($this->putJson('/api/admin/deposits/settings', ['enabled' => false]));
         self::assertSame([false, null], [$off['enabled'], $off['key']]);
@@ -427,7 +485,7 @@ final class DepositWebhookTest extends HttpTestCase
     /** What the bank's SMS says of the payment's sum: Rial. */
     private static function rial(Payment $payment): int
     {
-        return (int) round((float) $payment->amount * 10);
+        return (int) bcmul(Money::normalize($payment->amount), '10', 0);
     }
 
     /**

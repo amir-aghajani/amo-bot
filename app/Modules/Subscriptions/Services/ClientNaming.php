@@ -46,13 +46,13 @@ final class ClientNaming
 
     /** Why a typed name the server's panel would refuse is refused: its length there, two separators side by side, or else. */
     public const PANEL_LENGTH = 'نام کاربری سرویس روی این سرور باید بین %s تا %s کاراکتر باشد.';
-    public const PANEL_RUNS = 'روی این سرور دو علامت _ یا - پشت سر هم در نام کاربری سرویس نمی‌آید.';
+    public const PANEL_RUNS = 'روی این سرور نام کاربری سرویس نمی‌تواند دو علامت _ یا - پشت سر هم داشته باشد.';
     public const PANEL_REFUSES = 'سرور این سرویس این نام را نمی‌پذیرد؛ نام دیگری بنویسید.';
 
     /** A name a buyer types: OWN_MIN to OWN_MAX letters, digits, `_` and `-`. */
     private const OWN_MIN = 3;
     private const OWN_MAX = 32;
-    private const OWN = '/^[A-Za-z0-9_-]{' . self::OWN_MIN . ',' . self::OWN_MAX . '}$/';
+    private const OWN = '/^[A-Za-z0-9_-]{' . self::OWN_MIN . ',' . self::OWN_MAX . '}$/D';
 
     /** Stands in for the username, in the name and the comment, when the account has none. */
     private const ANONYMOUS = 'USER';
@@ -137,20 +137,38 @@ final class ClientNaming
         return match ($mode) {
             ClientNameMode::Sequential => null,
             ClientNameMode::Random => $this->randomOn($server, $seed),
-            ClientNameMode::Custom => $this->typed((string) $typed, $server),
+            ClientNameMode::Custom => $this->chosen((string) $typed, $server),
         };
     }
 
     /**
-     * The name support typed for a service it makes for a customer (Orders\Services\ManualOrders), whichever ways the
-     * shop offers its buyers: held to a buyer's typed name's rules — one, the server's panel takes it as typed, and no
-     * service on the server carries it.
+     * A typed name — a buyer's (requested()), or support's for a service it makes for a customer (Orders\Services\
+     * ManualOrders), whichever ways the shop offers its buyers — as the shop keeps it (asTyped()), while it is one, the
+     * server's panel takes it as it is, and no service on the server carries it.
      *
      * @throws ValidationException 422 on `client_name`
      */
     public function chosen(string $typed, Server $server): string
     {
-        return $this->typed($typed, $server);
+        $name = $this->asTyped($typed, $server);
+        if (preg_match(self::OWN, $name) !== 1) {
+            throw ValidationException::on('client_name', self::NOT_A_NAME);
+        }
+        $rule = $this->rule($server);
+        $refused = match ($rule->problem($name)) {
+            null => null,
+            NameProblem::Length => sprintf(self::PANEL_LENGTH, Persian::number(max(self::OWN_MIN, $rule->min)), Persian::number(min(self::OWN_MAX, $rule->max ?? self::OWN_MAX))),
+            NameProblem::Runs => self::PANEL_RUNS,
+            NameProblem::Characters => self::PANEL_REFUSES,
+        };
+        if ($refused !== null) {
+            throw ValidationException::on('client_name', $refused);
+        }
+        if (self::taken($server, $name)) {
+            throw ValidationException::on('client_name', self::TAKEN);
+        }
+
+        return $name;
     }
 
     /**
@@ -255,35 +273,6 @@ final class ClientNaming
         }
 
         throw new NoServerAvailableException($none);
-    }
-
-    /**
-     * A name the buyer typed as the shop keeps it (asTyped()), while it is one, the server's panel takes it as it is, and
-     * no service on the server carries it.
-     *
-     * @throws ValidationException 422 on `client_name`
-     */
-    private function typed(string $typed, Server $server): string
-    {
-        $name = $this->asTyped($typed, $server);
-        if (preg_match(self::OWN, $name) !== 1) {
-            throw ValidationException::on('client_name', self::NOT_A_NAME);
-        }
-        $rule = $this->rule($server);
-        $refused = match ($rule->problem($name)) {
-            null => null,
-            NameProblem::Length => sprintf(self::PANEL_LENGTH, Persian::number(max(self::OWN_MIN, $rule->min)), Persian::number(min(self::OWN_MAX, $rule->max ?? self::OWN_MAX))),
-            NameProblem::Runs => self::PANEL_RUNS,
-            NameProblem::Characters => self::PANEL_REFUSES,
-        };
-        if ($refused !== null) {
-            throw ValidationException::on('client_name', $refused);
-        }
-        if (self::taken($server, $name)) {
-            throw ValidationException::on('client_name', self::TAKEN);
-        }
-
-        return $name;
     }
 
     /** What the server's panel takes as a client's name. */

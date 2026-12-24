@@ -1,23 +1,37 @@
 import { useQuery } from '@tanstack/react-query'
 import { keys } from '@/apps/app/lib/query'
 import { store } from '@/apps/app/lib/store'
+import { METER_STATE, split } from '@/apps/app/lib/usage'
 import { toneLeft, type Tone } from '@/apps/app/ui/visuals'
-import type { StoreSubscription, StoreSubscriptionResponse, SubscriptionStatus } from '@/lib/api-types'
+import type { StoreSubscription, StoreSubscriptionResponse, StoreSubscriptionsResponse, SubscriptionStatus } from '@/lib/api-types'
 import { formatBytes, formatDuration, formatNumber, UNLIMITED } from '@/lib/format'
 import { SUBSCRIPTION_STATUS } from '@/lib/statuses'
 
 /*
  * A customer's service as every screen that shows one words and draws it — its own pages, home's carousel, a ticket about
  * it: read by its id, its name, where it stands, and what is left of its traffic and its term (a ring's fill and the
- * figure in its middle).
+ * figure in its middle) — one the wallet pays as it is used shows its meter in their place (lib/usage).
  */
 
-/** One of the customer's services, as `GET /subscriptions/{id}` answers it (kept under keys.subscription(id)); read while `enabled`. */
-export function useService(id: number, enabled = true) {
+/**
+ * One of the customer's services, as `GET /subscriptions/{id}` answers it (kept under keys.subscription(id)); read while
+ * `enabled` — and again every `every` milliseconds while that is given (a metered service's page: its meter moves).
+ */
+export function useService(id: number, enabled = true, every?: number) {
   return useQuery({
     queryKey: keys.subscription(id),
     queryFn: () => store.get<StoreSubscriptionResponse>(`/subscriptions/${id}`),
     enabled: enabled && Number.isInteger(id) && id > 0,
+    refetchInterval: every ?? false,
+  })
+}
+
+/** The customer's running services, newest first — the first page of them —, read while `enabled` (home's carousel, a usage plan's checkout). */
+export function useActiveServices(enabled = true) {
+  return useQuery({
+    queryKey: [...keys.subscriptions, 'home', 'active'],
+    queryFn: () => store.get<StoreSubscriptionsResponse>('/subscriptions', new URLSearchParams({ status: 'active' })),
+    enabled,
   })
 }
 
@@ -33,10 +47,12 @@ const STATUS_TONE: Record<SubscriptionStatus, Tone> = { active: 'success', expir
  * first; then one whose traffic is used up says that, ended or not marked so yet (Subscription::isExpiredByTraffic()) —
  * the days its term still has stay on its ring, for extra traffic runs it again —; then one whose deadline passed is
  * expired, before the shop next reads its panel too (isExpiredByTime()); a new one that waits for its first connection
- * is said so.
+ * is said so. One the wallet pays as it is used (`meter`) says its meter's state: on, off for the wallet, off for a
+ * while, or switched off by support — gone from its panel first.
  */
 export function statusOf(service: StoreSubscription, now: number = Date.now()): { label: string; tone: Tone } {
   const { status } = service
+  if (service.meter !== null && status !== 'deleted') return METER_STATE[service.meter.state]
   const { limit_bytes: limit, used_bytes: used } = service.traffic
   const { expires_at: expires } = service.term
   if ((status === 'active' || status === 'expired') && limit > 0 && used >= limit) return { label: 'حجم تمام شده', tone: STATUS_TONE.expired }
@@ -60,13 +76,6 @@ export interface Left {
   /** The ring's label: «حجم مانده», «زمان مانده», «از اولین اتصال», «۲ گیگابایت مصرف». */
   caption: string
   tone: Tone
-}
-
-/** A quantity in words split for a ring's middle: «۶۰ گیگابایت» → «۶۰» and «گیگابایت». */
-function split(words: string): [string, string] {
-  const at = words.indexOf(' ')
-
-  return at === -1 ? [words, ''] : [words.slice(0, at), words.slice(at + 1)]
 }
 
 /** A running service's tone by what it has used; any other's is faint. */

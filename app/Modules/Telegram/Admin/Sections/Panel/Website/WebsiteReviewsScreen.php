@@ -47,7 +47,7 @@ final class WebsiteReviewsScreen extends WebsiteCard
         $none = (self::part($values, 'captcha')['driver'] ?? DraftForm::NONE) === DraftForm::NONE;
         $view->note('هر نظر تا وقتی در «' . Icons::REVIEWS . ' نظرات» تایید نشود، در وب‌سایت دیده نمی‌شود. ' . ($none
             ? 'تایید امنیتی وب‌سایت خاموش است، پس فقط مشتری‌هایی که وارد حسابشان شده‌اند نظر می‌نویسند؛ برای نظر مهمان، تایید امنیتی را روشن کنید.'
-            : 'مهمان‌ها هم پشت تایید امنیتی وب‌سایت نظر می‌نویسند.'))
+            : 'مهمان‌ها هم بعد از تایید امنیتی وب‌سایت می‌توانند نظر بنویسند.'))
             ->row(Button::to(Icons::REVIEWS . ' نظرات', ReviewsScreen::ID), $none ? Button::to('🛡 تایید امنیتی', CaptchaScreen::ID) : null);
     }
 }

@@ -19,6 +19,7 @@ use App\Modules\Telegram\Handlers\CustomServiceHandler;
 use App\Modules\Telegram\Handlers\DiscountCodeHandler;
 use App\Modules\Telegram\Handlers\ExtrasHandler;
 use App\Modules\Telegram\Handlers\FallbackHandler;
+use App\Modules\Telegram\Handlers\GiftChoiceHandler;
 use App\Modules\Telegram\Handlers\GiftCodeHandler;
 use App\Modules\Telegram\Handlers\JoinHandler;
 use App\Modules\Telegram\Handlers\MenuHandler;
@@ -70,13 +71,15 @@ return static function (Dispatcher $bot): void {
     // A contact card that passed the gates: the one the phone gate just took lands on the menu; any other (the mini
     // app's «share my number») gets a word, the chat left at its step.
     $bot->contact(ContactHandler::class);
-    $bot->callback(JoinPrompt::CHECK, JoinHandler::class);
+    // «✅ عضو شدم»: it opens the menu, so a step from before the channel gate is left (the /start link it held is not).
+    $bot->callback(JoinPrompt::CHECK, JoinHandler::class, navigation: true);
 
     // The main menu: the reply keyboard's labels (read per update: the admin edits them) and the inline `menu:*` taps.
     $bot->text(static fn(MainMenu $menu): array => $menu->labels(), MenuHandler::class);
     $bot->callback(MainMenu::PREFIX, MenuHandler::class, navigation: true);
-    $bot->callback(MenuHandler::CATEGORY, MenuHandler::class);
-    // «📚 آموزش»: a device's guides, and a guide sent (navigation, as the menu's screens).
+    $bot->callback(MenuHandler::CATEGORY, MenuHandler::class, navigation: true);
+    // «📚 آموزش»: a device's guides, a guide sent, and «📚 آموزش» sent anew under a service's screen (navigation, as the
+    // menu's screens).
     $bot->callback(TutorialHandler::PREFIX, TutorialHandler::class, navigation: true);
     // «🛠 ساخت سرویس دلخواه» under the plans: its steps and checkout, and an amount typed.
     $bot->callback(CustomServiceHandler::PREFIX, CustomServiceHandler::class);
@@ -90,13 +93,15 @@ return static function (Dispatcher $bot): void {
     $bot->callback(ExtrasHandler::PREFIX, ExtrasHandler::class);
     $bot->state(ExtrasHandler::STATE, ExtrasHandler::class);
     $bot->callback(PurchaseHandler::PLAN, PurchaseHandler::class);
-    $bot->callback(PurchaseHandler::CHECKOUT, PurchaseHandler::class);
+    $bot->callback(PurchaseHandler::CHECKOUT, PurchaseHandler::class, navigation: true);
     // «نام سرویس» under a purchase's checkout: the way chosen, a name typed.
     $bot->callback(ClientNameHandler::PREFIX, ClientNameHandler::class);
     $bot->state(ClientNameHandler::STATE, ClientNameHandler::class);
     // «🏷 کد تخفیف دارم» under a discountable checkout: the code awaited, typed, removed.
     $bot->callback(DiscountCodeHandler::PREFIX, DiscountCodeHandler::class);
     $bot->state(DiscountCodeHandler::STATE, DiscountCodeHandler::class);
+    // «هدیه همراه خرید» under a plan's checkout: the gift picked, where the customer picks one.
+    $bot->callback(GiftChoiceHandler::PREFIX, GiftChoiceHandler::class);
     $bot->state(ReceiptHandler::PREFIX, ReceiptHandler::class);
     $bot->callback(ReceiptHandler::PREFIX, ReceiptHandler::class);
     // «🔄 بررسی پرداخت» under an online gateway's page.
@@ -115,13 +120,13 @@ return static function (Dispatcher $bot): void {
     $bot->callback(AgencyHandler::CALLBACK, AgencyHandler::class);
     $bot->state(AgencyHandler::STATE, AgencyHandler::class);
 
-    // «🎁 کد هدیه»: the code typed; «🎡 گردونه شانس»: a spin.
+    // «🎁 کد هدیه»: the code typed; «🎡 گردونه شانس»: a spin, which claims the step its screen left the chat at.
     $bot->state(GiftCodeHandler::STATE, GiftCodeHandler::class);
     $bot->callback(WheelHandler::PREFIX, WheelHandler::class);
 
     // «🧪 اکانت تست»: /free opens its screen as the menu's button does; a server tapped takes a test there.
     $bot->command(TestAccountHandler::COMMAND, TestAccountHandler::class);
-    $bot->callback(TestAccountHandler::PREFIX, TestAccountHandler::class);
+    $bot->callback(TestAccountHandler::PREFIX, TestAccountHandler::class, navigation: true);
 
     // «➕ افزودن سرویس»: the link asked for and sent there — or sent at no step that takes it, from anywhere.
     $bot->callback(ServiceClaimHandler::PREFIX, ServiceClaimHandler::class, navigation: true);

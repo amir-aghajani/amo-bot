@@ -100,7 +100,7 @@ final class ReportGroupStateTest extends DatabaseTestCase
         $state = new ReportGroupState();
         $code = $state->issueCode()['code'];
 
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $code);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}\z/', $code);
         self::assertStringNotContainsString($code, (string) ReportChat::query()->toBase()->value('code'), 'kept encrypted');
         $outstanding = $state->code();
         self::assertNotNull($outstanding);

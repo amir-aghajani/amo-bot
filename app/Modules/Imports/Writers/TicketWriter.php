@@ -47,24 +47,12 @@ final class TicketWriter
         $subject = Text::fit($ticket->subject, Tickets::SUBJECT_MAX, true);
         $customer = $this->links->customer($run->import, $ticket->customerKey);
         if ($customer === null) {
-            // A customer brought and deleted by the owner since takes their history with them (brought once); a reseller
-            // bot's, not chosen, theirs.
-            $reason = match (true) {
-                $this->links->brought($run->import, Links::CUSTOMER, $ticket->customerKey) => ProblemReason::Removed,
-                $ticket->reseller !== null && !$run->choices->on('resellers') => ProblemReason::Reseller,
-                default => ProblemReason::NoCustomer,
-            };
-            $run->skipped(self::KIND, $ticket->key, $reason, Run::isolate($ticket->customerKey) . ": «{$subject}»");
+            $run->skipped(self::KIND, $ticket->key, $run->withoutCustomer($ticket->customerKey, $ticket->reseller), Text::isolated($ticket->customerKey) . ": «{$subject}»");
 
             return;
         }
         $cut = max(0, count($ticket->messages) - Tickets::MESSAGES_MAX);
         $messages = array_slice($ticket->messages, $cut);
-        if ($messages === []) {
-            $run->skipped(self::KIND, $ticket->key, ProblemReason::Unreadable, "«{$subject}»");
-
-            return;
-        }
 
         [$first, $last] = self::span($ticket->messages);
         $times = self::times($messages, $first);

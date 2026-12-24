@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Tasks;
 
+use App\Core\Database\Unreachable;
 use App\Core\Scheduling\Budget;
 use App\Core\Scheduling\Task;
 use App\Modules\Orders\Services\OrderService;
@@ -23,27 +24,12 @@ use Illuminate\Support\Carbon;
 use Psr\Log\LoggerInterface;
 
 /**
- * The online gateways' payments asked about now and then (OnlinePayments::check()), should a gateway's callback never
- * come — the shop was out of reach, the call was lost:
- * - one whose page takes money: every few minutes (ScheduleSettings::checkMinutes()) — and as often after, until the
- *   moment its gateway's open() asked to be asked until (ASK_UNTIL): a gateway that hands back money not verified within
- *   minutes of its payment (NextPay, PayPing, Vandar) is asked at that pace through its window, not at the late one;
- * - once its page closed (and that window with it: askedUntil()), for a while yet (lateHours()) and less often
- *   (lateCheckMinutes()) — a gateway may still take money late (CubePay's late receipts);
- * - each whether it is still unpaid, failed with its page, or cancelled with its order: money taken on it is settled, or
- *   goes to the wallet, all the same;
- * - an unpaid one past that: once more, then closed for good — unless its gateway holds money on it it has not settled
- *   (OnlinePayments::hasMoneyIn(): a part paid, a receipt in the gateway's review), asked on as often until the review hours
- *   (reviewHours()) after its page closed, then held for support — at once, should the gateway close it meanwhile (OnlinePayments);
- *   and one, whatever its status, its gateway would not be asked about for another credential its method has now than the
- *   one it was opened under (Contracts\CredentialBound): held for support then, a day after at most (MOVED_HOURS), never
- *   dropped unsaid — not once its gateway answered under its own credential (the mark gone), nor one it closed knowing
- *   nothing was paid (OnlinePayments::closedKnownUnpaid()).
- * Never one held for support (OnlinePayments::isHeld()): that is theirs. A few per run (BATCH) — those asked at the open
- * pace first, so late ones never crowd out a payment its gateway is about to hand back, a few kept for late ones all the
- * same (LATE_SHARE), asked right after the first few of those so a run its time cuts short still reaches them —, the
- * longest unasked first, within the run's share of time (Budget). Every minute by default, in every shop. Each time is
- * the owner's («زمان‌بندی کارها», ScheduleSettings).
+ * Asks the online gateways about unpaid payments by itself (OnlinePayments::check()), should a callback never come: every
+ * few minutes while a page takes money — and until its gateway's ASK_UNTIL —, less often for the late hours after, since
+ * a gateway may still take money late. Past those a payment is closed for good, or held for support when its gateway has
+ * money on it or was never asked under the credential it knows it by; one held is never asked about. A BATCH a run,
+ * within the run's time (Budget), at the owner's pace («زمان‌بندی کارها», ScheduleSettings). One that breaks is logged and
+ * stops no other, and waits its turn again like one asked. Every minute, in every shop.
  */
 final class OnlinePaymentsTask implements Task
 {
@@ -90,7 +76,12 @@ final class OnlinePaymentsTask implements Task
             if (microtime(true) >= $until) {
                 return;
             }
-            $this->ask($payment);
+            try {
+                $this->ask($payment);
+            } catch (\Throwable $e) {
+                Unreachable::rethrow($e);
+                $this->logger->error('What came of online payment {id} could not be written down: {message}', ['id' => $payment->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            }
         }
     }
 
@@ -167,7 +158,7 @@ final class OnlinePaymentsTask implements Task
         return Payment::query()
             ->whereIn('payment_method_id', $methods)
             ->whereNotNull('link')
-            ->whereIn('status', [PaymentStatus::Pending->value, PaymentStatus::Failed->value, PaymentStatus::Cancelled->value])
+            ->whereIn('status', array_column(PaymentStatus::awaitingGateway(), 'value'))
             ->whereNull('invoice->held')
             ->with(['method', 'order' => static fn(Relation $order) => $order->with(OrderService::DELIVERY_RELATIONS)])
             ->oldest('checked_at')
@@ -216,7 +207,8 @@ final class OnlinePaymentsTask implements Task
     }
 
     /**
-     * Asks about one payment. One still pending long after its page closed is closed, whatever the gateway says — unless
+     * Asks about one payment. One still pending long after its page closed is closed, whatever the gateway says — with a
+     * note and a report of its own when it could not say anything (OnlinePayments::close()) —, unless
      * its gateway holds money on it unsettled: that one (whatever its status) is held for support once the shop's review
      * hours have passed (ScheduleSettings::reviewHours(), «زمان‌بندی کارها») — as is one with things its gateway's webhooks
      * or its customer's returns named on it the gateway cannot say what came of, and one opened under another credential
@@ -227,17 +219,22 @@ final class OnlinePaymentsTask implements Task
      */
     private function ask(Payment $payment): void
     {
+        $unanswered = null;
         try {
             $this->payments->check($payment);
         } catch (GatewayUnavailableException $e) {
+            $unanswered = $e->detail;
             $this->logger->warning('Online payment {id} could not be asked about: {detail}', ['id' => $payment->id, 'detail' => $e->detail]);
         } catch (\Throwable $e) {
+            $unanswered = 'asking about it failed on a fault of the shop\'s own: the log has it';
             $this->logger->error('Asking about online payment {id} failed: {message}', ['id' => $payment->id, 'message' => $e->getMessage(), 'exception' => $e]);
+            // Maybe broken before its gateway was asked: its turn is over all the same.
+            OnlinePayments::looked($payment);
         }
         $payment->refresh();
         $closed = self::askedUntil($payment);
         if ($closed === null || !$closed->copy()->addHours($this->schedule->lateHours())->isPast()
-            || OnlinePayments::isHeld($payment) || !in_array($payment->status, [PaymentStatus::Pending, PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+            || OnlinePayments::isHeld($payment) || !$payment->status->awaitsGateway()) {
             return;
         }
         if (OnlinePayments::hasMoneyIn($payment)) {
@@ -248,6 +245,6 @@ final class OnlinePaymentsTask implements Task
 
             return;
         }
-        $this->payments->close($payment, $this->schedule->reviewHours());
+        $this->payments->close($payment, $this->schedule->reviewHours(), $unanswered);
     }
 }

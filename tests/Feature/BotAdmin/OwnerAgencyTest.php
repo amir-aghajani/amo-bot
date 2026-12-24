@@ -6,8 +6,10 @@ namespace Tests\Feature\BotAdmin;
 
 use App\Modules\Agency\Models\AgencyLevel;
 use App\Modules\Agency\Models\AgencyRequest;
+use App\Modules\Agency\Models\TrafficTransaction;
 use App\Modules\Agency\Services\AgencyActions;
 use App\Modules\Agency\Services\AgencySettings;
+use App\Modules\Agency\Services\TrafficPool;
 use App\Modules\Auth\Exceptions\ActorRefusedException;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Telegram\Admin\AdminSeats;
@@ -25,6 +27,7 @@ use App\Support\Persian;
 use App\Support\Traffic;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
+use Tests\Support\UnsavedChat;
 
 /**
  * «🤝 نمایندگان» in the bot (Telegram\Admin\Sections\Owner\Agency): the program's numbers, a request approved on a level
@@ -35,17 +38,21 @@ use Tests\BotTestCase;
  */
 final class OwnerAgencyTest extends BotTestCase
 {
+    use UnsavedChat;
+
     protected function setUp(): void
     {
         parent::setUp();
 
+        // The days typed below are ahead of this one, whenever the suite runs.
+        Carbon::setTestNow('2026-12-01 09:00:00');
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $this->owner();
     }
 
     public function testARequestIsApprovedOnALevelWithTheProgramsTermsChanged(): void
     {
-        $bronze = $this->agencyLevel(['name' => 'برنزی', 'price_per_gb' => '4000']);
+        $this->agencyLevel(['name' => 'برنزی', 'price_per_gb' => '4000']);
         $gold = $this->agencyLevel(['name' => 'طلایی']);
         $this->agencyProgram(credit: '50000');
         $customer = $this->customer(['telegram_id' => 8100, 'first_name' => 'Reza']);
@@ -70,10 +77,10 @@ final class OwnerAgencyTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('agra', 'save'), chat: self::OWNER));
         $customer->refresh();
-        self::assertSame([$gold->id, '100000'], [$customer->agency_level_id, (string) (int) $customer->credit_limit], 'approved through the panel\'s route');
+        self::assertSame([$gold->id, '100000.00'], [$customer->agency_level_id, $customer->credit_limit], 'approved through the panel\'s route');
         self::assertSame('approved', $request->refresh()->status->value);
+        self::assertCount(1, $this->telegram()->sentTo(8100), 'the new agent told');
         self::assertNotContains(Nav::to('agra', 'new', $request->id), $this->callbacks($this->buttonsCall()), 'approved: no approving again');
-        self::assertNotNull($bronze->id);
     }
 
     public function testARequestIsRejectedWithANoteTheCustomerReads(): void
@@ -93,6 +100,7 @@ final class OwnerAgencyTest extends BotTestCase
         $request->refresh();
         self::assertSame(['rejected', 'فعلا ظرفیت نداریم'], [$request->status->value, $request->reason]);
         self::assertStringContainsString('درخواست رد شد', implode("\n", $this->said()));
+        self::assertStringContainsString('فعلا ظرفیت نداریم', implode("\n", $this->telegram()->sentTo(8100)), 'the customer told, with why');
     }
 
     public function testARejectFromAWindowTheListHasMovedOnFromOpensTheList(): void
@@ -116,27 +124,137 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agt', 'sub'), chat: self::OWNER));
         $this->send($this->message('۵ گیگ', chat: self::OWNER));
         self::assertStringContainsString('۵ گیگابایت از حجم ربات', $this->said()[0], 'its unit typed with it');
-        $this->send($this->tap(Nav::to('agt', 'nn'), chat: self::OWNER));
+        $this->tapAs($this->marked(Nav::to('agt', 'nn')));
         self::assertSame(Traffic::bytesOfGb(15), $bot->refresh()->trafficBalance());
 
         $this->send($this->tap(Nav::to('agt', 'add'), chat: self::OWNER));
         $this->send($this->message('۲٫۵', chat: self::OWNER));
-        $this->send($this->tap(Nav::to('agt', 'nn'), chat: self::OWNER));
+        $this->tapAs($this->marked(Nav::to('agt', 'nn')));
         self::assertSame(Traffic::bytesOfGb('17.5'), $bot->refresh()->trafficBalance(), 'a decimal, as the panel takes it');
 
         // A fraction with its unit, typed on an Arabic keyboard («ي» for «ی»).
         $this->send($this->tap(Nav::to('agt', 'add'), chat: self::OWNER));
         $this->send($this->message("۱٫۵ گ\u{064A}گ", chat: self::OWNER));
         self::assertStringContainsString('۱٫۵ گیگابایت', $this->said()[0]);
-        $this->send($this->tap(Nav::to('agt', 'nn'), chat: self::OWNER));
+        $this->tapAs($this->marked(Nav::to('agt', 'nn')));
         self::assertSame(Traffic::bytesOfGb('19'), $bot->refresh()->trafficBalance());
+    }
+
+    /** Traffic is the agents' money: more taken than there is, or an answer that is no number, moves none of it. */
+    public function testAnAgentsTrafficNeverGoesBelowNothingNorMovesByAnAnswerThatIsNoNumber(): void
+    {
+        $bot = $this->agentBot(traffic: 20);
+        $lines = static fn(): array => array_map(intval(...), TrafficTransaction::query()->where('bot_id', $bot->id)->orderBy('id')->pluck('bytes')->all());
+        $before = $lines();
+
+        $this->tapAs(Nav::to('agt', 'show', $bot->user_id));
+        $this->tapAs(Nav::to('agt', 'sub'));
+        foreach (['۱٬۵', '۵۰،۰۰', '-5', '1e1', '۵ روز', 'پنج'] as $typed) {
+            $this->sayAs($typed);
+            self::assertStringContainsString('حجم را به گیگابایت بنویسید', $this->lastSaid(), "{$typed}: asked again");
+        }
+        $this->sayAs('۲۰٫۵');
+        $this->tapAs($this->marked(Nav::to('agt', 'nn')));
+        self::assertSame('حجم باقی‌مانده نماینده از این کمتر است.', $this->popup());
+        self::assertSame($before, $lines(), 'nothing moved');
+
+        $this->tapAs(Nav::to('agt', 'sub'));
+        $this->sayAs('۲۰');
+        $this->tapAs($this->marked(Nav::to('agt', 'nn')));
+        self::assertSame([...$before, -Traffic::bytesOfGb(20)], $lines(), 'all of it, no more');
+        self::assertSame(0, $bot->refresh()->trafficBalance());
+    }
+
+    /** The process died once the traffic was written, before the chat was saved: «⏭ بدون توضیح» again goes under the same key. */
+    public function testTrafficGivenAgainAfterItsProcessDiedIsGivenOnce(): void
+    {
+        $bot = $this->agentBot(traffic: 20);
+
+        $this->tapAs(Nav::to('agt', 'show', $bot->user_id));
+        $this->tapAs(Nav::to('agt', 'gp', 1, 0));
+        $this->pressedAgainUnsaved($this->marked(Nav::to('agt', 'nn')));
+        self::assertSame(Traffic::bytesOfGb(30), $bot->refresh()->trafficBalance());
+    }
+
+    /** A «⏭ بدون توضیح» is about the change it was drawn for: pressed once another is asked, or once it was sent, it moves nothing. */
+    public function testAYesToAnotherChangeOfTrafficMovesNone(): void
+    {
+        $bot = $this->agentBot(traffic: 20);
+        $this->tapAs(Nav::to('agt', 'show', $bot->user_id));
+        $this->tapAs(Nav::to('agt', 'gp', 1, 0));
+        $first = $this->marked(Nav::to('agt', 'nn'));
+        $this->tapAs(Nav::to('agt', 'gp', 0, 0));
+        $second = $this->marked(Nav::to('agt', 'nn'));
+
+        $this->tapAs($first);
+        self::assertSame([Words::CHANGED_SINCE, Traffic::bytesOfGb(20)], [$this->popup(), $bot->refresh()->trafficBalance()]);
+        $this->tapAs($second);
+        self::assertSame(Traffic::bytesOfGb(10), $bot->refresh()->trafficBalance());
+        $this->tapAs($second);
+        self::assertSame([Words::CHANGED_SINCE, Traffic::bytesOfGb(10)], [$this->popup(), $bot->refresh()->trafficBalance()]);
+    }
+
+    /** The agency is the owner's to run: an agent in their own bot gives themselves no traffic, no terms, no selling back. */
+    public function testAnAgentChangesNothingOfTheirAgencyFromTheirOwnBot(): void
+    {
+        $level = $this->agencyLevel(['name' => 'نقره‌ای']);
+        $bot = $this->agentBot(traffic: 20);
+        $agent = $bot->agent ?? self::fail('no agent');
+        $this->tapAs(Nav::to('agv', 'susn', $agent->id));
+        self::assertSame('manual', $bot->refresh()->sellingSuspension()?->value);
+        $was = [$agent->refresh()->agency_level_id, $agent->credit_limit];
+
+        foreach ([
+            Nav::to('ag'), Nav::to('agv', 'res', $agent->id), Nav::to('agt', 'show', $agent->id), Nav::to('agt', 'gp', 1, 0), Nav::to('agt', 'nn'),
+            Nav::to('age', 'edit', $agent->id), Nav::to('age', 'lvp', $level->id), Nav::to('age', 'save'), Nav::to('agkv', 'gone', $level->id), Nav::to('ags', 'e', 0),
+        ] as $button) {
+            $this->sendTo($bot, $this->tap($button, chat: self::AGENT_TELEGRAM_ID));
+            self::assertStringContainsString(Words::OLD_BUTTON, $this->lastSaid(), "{$button}: no screen of theirs");
+        }
+        self::assertSame(['manual', Traffic::bytesOfGb(20)], [$bot->refresh()->sellingSuspension()?->value, $bot->trafficBalance()]);
+        self::assertSame($was, [$agent->refresh()->agency_level_id, $agent->credit_limit]);
+        self::assertTrue(AgencyLevel::query()->whereKey($level->id)->exists());
+    }
+
+    public function testTheTrafficLedgerNamesWhatUsageServicesDrew(): void
+    {
+        $bot = $this->agentBot(traffic: 20);
+        $agent = $bot->agent ?? self::fail('no agent');
+        $this->service(TrafficPool::class)->meter($bot, Traffic::bytesOfGb(2), 'ali');
+
+        $this->send($this->tap(Nav::to('agt', 'show', $agent->id), chat: self::OWNER));
+        self::assertStringContainsString('➖ ۲ گیگابایت · پرداخت به ازای مصرف', $this->said()[0], 'in the panel\'s words, never the API\'s «usage»');
+    }
+
+    public function testARequestDecidedElsewhereIsShownAsItStandsNow(): void
+    {
+        $this->agencyLevel();
+        $request = $this->agencyRequest($this->customer(['telegram_id' => 8100]));
+        $this->send($this->tap(Nav::to('agr'), chat: self::OWNER));
+        $request->forceFill(['status' => 'rejected', 'decided_at' => Carbon::now()])->save();
+
+        $this->send($this->tap(Nav::to('agrv', 'show', $request->id), chat: self::OWNER));
+        self::assertStringContainsString('وضعیت: <b>🔴 ردشده', $this->said()[0], 'not as the list read it');
+        self::assertNotContains(Nav::to('agra', 'new', $request->id), $this->callbacks(0), 'nothing left to approve');
+
+        // Decided while its card, or its rejection's question, was open: why, and the request as it stands.
+        foreach ([[Nav::to('agra', 'new'), Nav::to('agra', 'save')], [Nav::to('agrv', 'no'), Nav::to('agrv', 'nn')]] as $n => [$open, $decide]) {
+            $request->forceFill(['status' => 'pending', 'decided_at' => null])->save();
+            $this->send($this->tap(Nav::to('agr'), chat: self::OWNER));
+            $this->send($this->tap("{$open}:{$request->id}", chat: self::OWNER));
+            $request->forceFill(['status' => 'rejected', 'decided_at' => Carbon::now()])->save();
+            $this->send($this->tap($n === 0 ? $decide : "{$decide}:{$request->id}", chat: self::OWNER));
+            self::assertSame('این درخواست رد شده است.', $this->popup(), $decide);
+            self::assertStringContainsString('وضعیت: <b>🔴 ردشده', $this->lastSaid(), $decide);
+            self::assertNotContains(Nav::to('agra', 'save'), $this->offered(), $decide);
+        }
     }
 
     public function testAnAgentsPageChangesTheirTermsTrafficHiddenServersAndSelling(): void
     {
         $this->fakePanel();
         $server = $this->fakeServer('آلمان');
-        $bot = $this->agentBot(traffic: 20);
+        $bot = $this->agentBot($this->agent(credit: '50000'), traffic: 20);
         $agent = $bot->agent ?? self::fail('no agent');
 
         $this->send($this->tap(Nav::to('agl'), chat: self::OWNER));
@@ -148,7 +266,7 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agt', 'show', $agent->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('agt', 'gp', 1, 0), chat: self::OWNER));
         self::assertStringContainsString('۱۰ گیگابایت به حجم ربات', $this->said()[0], 'the change asked first');
-        self::assertSame([Nav::to('agt', 'nn'), Nav::to('agt', 'nw'), Nav::to('agt', 'quit')], $this->callbacks(0), 'with a note on the right, without, or not');
+        self::assertSame([$this->marked(Nav::to('agt', 'nn')), Nav::to('agt', 'nw'), Nav::to('agt', 'quit')], $this->callbacks(0), 'with a note on the right, without, or not');
         $this->send($this->tap(Nav::to('agt', 'nw'), chat: self::OWNER));
         $this->send($this->message('هدیه شروع کار', chat: self::OWNER));
         self::assertSame(Traffic::bytesOfGb(30), $bot->refresh()->trafficBalance(), 'added through the panel\'s route, once');
@@ -158,6 +276,7 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agh', 'srv', $server->id, 1), chat: self::OWNER));
         self::assertStringContainsString('🙈 آلمان', json_encode($this->inlineKeyboard($this->buttonsCall()), JSON_UNESCAPED_UNICODE) ?: '');
         self::assertContains(Nav::to('agh', 'srv', $server->id, 0), $this->callbacks($this->buttonsCall()), 'shown again by its own button');
+        self::assertSame([$server->id], $bot->refresh()->hiddenServerIds());
 
         $this->send($this->tap(Nav::to('agv', 'sus', $agent->id), chat: self::OWNER));
         self::assertSame([Nav::to('agv', 'susn', $agent->id), Nav::to('agv', 'susw', $agent->id), Nav::to('agv', 'show', $agent->id)], $this->callbacks(0), 'asked first: with a note (on the right), without, or not');
@@ -174,7 +293,8 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('age', 'mn'), chat: self::OWNER));
         $this->send($this->message('۲۰۰۰۰۰', chat: self::OWNER));
         $this->send($this->tap(Nav::to('age', 'save'), chat: self::OWNER));
-        self::assertSame('200000', (string) (int) $bot->refresh()->monthly_minimum, 'its minimum changed, the rest kept');
+        self::assertSame(['200000.00', '0.00'], [$bot->refresh()->monthly_minimum, $agent->refresh()->credit_limit], 'its minimum set and its credit taken');
+        self::assertNotNull($agent->agency_level_id, 'the rest kept');
 
         $this->send($this->tap(Nav::to('agv', 'rev', $agent->id), chat: self::OWNER));
         self::assertSame([Nav::to('agv', 'revn', $agent->id), Nav::to('agv', 'revw', $agent->id), Nav::to('agv', 'show', $agent->id)], $this->callbacks(0), 'asked first, a note offered (on the right)');
@@ -612,13 +732,13 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agrn', 'new', $renewal->id), chat: self::OWNER));
         $this->send($this->tap(Nav::to('agrn', 'ex'), chat: self::OWNER));
         self::assertSame([Nav::to('agrn', 'exn'), Nav::to('agrn', 'ext'), Nav::to('agrn', 'exd', 90), Nav::to('agrn', 'exd', 30)], array_slice($this->callbacks(0), 0, 4), 'the program\'s end first (on the right), none, then some days from now');
-        self::assertStringContainsString('«🔁» پایانی است که مدت نمایندگی می‌دهد.', $this->said()[0], 'the program\'s end said for what it is');
+        self::assertStringContainsString('«🔁» پایانی است که با «مدت نمایندگی» تنظیمات حساب شده است.', $this->said()[0], 'the program\'s end said for what it is');
         $this->send($this->message('۱۴۱۰/۰۱/۱۵', chat: self::OWNER));
         self::assertStringContainsString('پایان تازه: <b>۱۵ فروردین ۱۴۱۰', implode("\n", $this->said()), 'a Jalali day typed');
         self::assertSame('pending', $renewal->refresh()->status->value, 'a typed end alone approves nothing');
         $this->send($this->tap(Nav::to('agrn', 'save'), chat: self::OWNER));
-        self::assertSame(['approved', '2031-04-04 23:00:00'], [$renewal->refresh()->status->value, $renewal->extended_to?->toDateTimeString()]);
-        self::assertSame('2031-04-04 23:00:00', $bot->refresh()->agency_expires_at?->toDateTimeString());
+        self::assertSame(['approved', '2031-04-04 19:30:00'], [$renewal->refresh()->status->value, $renewal->extended_to?->toDateTimeString()], "23:00 of that day on the shop's clock");
+        self::assertSame('2031-04-04 19:30:00', $bot->refresh()->agency_expires_at?->toDateTimeString());
 
         $again = $this->renewalRequest($renewal->user);
         $this->send($this->tap(Nav::to('agr'), chat: self::OWNER));
@@ -691,7 +811,7 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agrn', 'ex'), chat: self::OWNER));
         $this->send($this->message('۱۴۰۰/۰۱/۰۱', chat: self::OWNER));
         $this->send($this->tap(Nav::to('agrn', 'save'), chat: self::OWNER));
-        self::assertStringContainsString('تاریخ پایان تازه باید بعد از همین حالا باشد', (string) $this->popup(), 'the API\'s refusal, as a popup');
+        self::assertStringContainsString('تاریخ پایان تازه باید در آینده باشد', (string) $this->popup(), 'the API\'s refusal, as a popup');
         self::assertSame('pending', $renewal->refresh()->status->value);
         $this->send($this->tap(Nav::to('agrn', 'gone'), chat: self::OWNER));
         self::assertContains(Nav::to('agrv', 'no', $renewal->id), $this->callbacks(0), 'back on the request');
@@ -735,7 +855,7 @@ final class OwnerAgencyTest extends BotTestCase
         $actions->reject($renewal, $this->panelActor(), null);
         $this->send($this->tap(Nav::to('agrn', 'new', $renewal->id), chat: self::OWNER));
         self::assertStringContainsString('🔄 درخواست تمدید نمایندگی', $this->said()[0]);
-        self::assertStringContainsString('وضعیت: <b>' . Words::REJECTED, $this->said()[0]);
+        self::assertStringContainsString('وضعیت: <b>🔴 ردشده', $this->said()[0]);
         self::assertNotContains(Nav::to('agrn', 'new', $renewal->id), $this->offered(), 'nothing to approve');
         self::assertNotContains(Nav::to('agrv', 'no', $renewal->id), $this->offered());
 
@@ -748,7 +868,7 @@ final class OwnerAgencyTest extends BotTestCase
         $this->send($this->tap(Nav::to('agrn', 'save'), chat: self::OWNER));
         self::assertSame('این درخواست رد شده است.', $this->popup());
         self::assertSame(['rejected', null], [$again->refresh()->status->value, $again->extended_to]);
-        self::assertStringContainsString('وضعیت: <b>' . Words::REJECTED, implode("\n", $this->said()));
+        self::assertStringContainsString('وضعیت: <b>🔴 ردشده', implode("\n", $this->said()));
         self::assertNotContains(Nav::to('agrn', 'new', $again->id), $this->offered());
         self::assertNotContains(Nav::to('agrv', 'no', $again->id), $this->offered());
         self::assertContains(Nav::to('agr'), $this->offered(), 'back to the list');
@@ -782,6 +902,7 @@ final class OwnerAgencyTest extends BotTestCase
         self::assertNull(AgencyEnd::typed('۱۴۰۵/۱۲/۳۰'), '1405 is no leap year: Esfand has 29 days');
         self::assertNull(AgencyEnd::typed('1405/07/31'));
         self::assertSame('2030-03-20T23:00', AgencyEnd::typed('۱۴۰۸/۱۲/۳۰'), '1408 is');
+        self::assertSame('2030-03-20T18:00', AgencyEnd::typed('۱۴۰۸/۱۲/۳۰ ۱۸'), 'an hour typed with it, as the panel\'s field takes one');
 
         $renewal = $this->agentsRenewal();
         $this->send($this->tap(Nav::to('agr'), chat: self::OWNER));
@@ -792,6 +913,17 @@ final class OwnerAgencyTest extends BotTestCase
         self::assertStringNotContainsString('فروردین ۱۴۰۶', implode("\n", $this->said()), 'never the next month\'s first');
         $this->send($this->message('۱۴۰۸/۱۲/۳۰', chat: self::OWNER));
         self::assertStringContainsString('پایان تازه: <b>۳۰ اسفند ۱۴۰۸', implode("\n", $this->said()));
+
+        // A Gregorian day is asked again, never read as the Jalali year it says.
+        $this->send($this->tap(Nav::to('agrn', 'ex'), chat: self::OWNER));
+        $this->send($this->message('2027/03/20', chat: self::OWNER));
+        self::assertStringContainsString('تاریخ شمسی را مثل ۱۴۰۵/۰۷/۲۰', implode("\n", $this->said()));
+
+        // A Jalali day past what the shop keeps is never saved.
+        $this->send($this->message('1420/01/01', chat: self::OWNER));
+        $this->send($this->tap(Nav::to('agrn', 'save'), chat: self::OWNER));
+        self::assertStringContainsString('نمی‌تواند بعد از', (string) $this->popup());
+        self::assertSame(['pending', null], [$renewal->refresh()->status->value, $renewal->extended_to]);
     }
 
     /**

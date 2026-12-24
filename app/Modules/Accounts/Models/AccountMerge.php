@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Accounts\Models;
 
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
+use App\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -38,4 +40,17 @@ class AccountMerge extends Model
         'merged' => 'array',
         'moved' => 'array',
     ];
+
+    /** The account that stayed of the one merged away under the id `$merged`, itself merged since or not; null for none. */
+    public static function survivorOf(int $merged): ?User
+    {
+        $id = $merged;
+        do {
+            // The later record is always of a merge that came after: the walk ends.
+            $id = self::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('merged_user_id', $id)->latest('id')->value('user_id');
+            $stays = $id === null ? null : User::query()->withoutGlobalScope(CurrentBot::SCOPE)->find($id);
+        } while ($id !== null && $stays === null);
+
+        return $stays;
+    }
 }

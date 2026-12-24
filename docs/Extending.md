@@ -32,17 +32,11 @@ Every shop feature is an API endpoint and a screen:
 3. The React page — `resources/panel/src/pages` for both panels (each its own chunk, through `pages/lazy.ts`), or an
    app's own (`src/apps/<panel>/pages`) — built from the shared components, its route in each app's `app.tsx` and its
    entry in each app's `nav.ts`. The settings search finds a page and its sections by the nav as they are; a section
-   of settings is added to `SECTIONS` in `scripts/settings-index.mjs` too — its address, and the components that draw
-   it, `file#Export` —, then `pnpm settings:index`, so its single settings are found
-   ([the checks](Development.md#the-checks)); the search's tests hold every address there to one the nav has. The same
-   command writes the bot's copy of the index (`Sections/Panel/Search/PanelSettings.php`), and the new section needs its
-   place in the bot's management: an entry in `SettingsIndex::SECTIONS` (`app/Modules/Telegram/Admin/Sections/Panel/Search/`)
-   — the bot screen that has it, its name there and the menus it is under —, or `SettingsParityTest` fails
-   ([below](#a-setting)).
+   of settings needs [two entries more](#a-setting).
 4. Its tests: an `HttpTestCase` for the endpoint — and a new list's reads in `ListQueriesTest`, which holds every list to
-   a few queries however many rows it has; a route that takes a row's id gets its kind in `RouteGuardsTest`'s
-   `ROW_KINDS`, which tries it with another shop's row — and a Vitest test beside any logic it adds to `src/lib`;
-   the page itself is checked by looking at it ([Testing](Testing.md#the-panels)).
+   a few queries however many rows it has — and a Vitest test beside any logic it adds to `src/lib`; the page itself is
+   checked by looking at it ([Testing](Testing.md#the-panels)). A route that names a row by its id, a form of a whole row
+   and a settings page have [walks that ask for their line](#the-tests-that-ask-for-what-is-new).
 
 A table the panels show joins the change feed — its area in `ChangeFeed::AREAS` and `ChangesResponse`, and the queries
 it moves in `AREA_QUERIES` (`lib/use-live-updates.ts`) —, so open screens follow it. A write counts for the shop it is
@@ -97,8 +91,9 @@ hub's — when a menu opens it.
    buttons still open them, and one that no longer reads lands on the home.
 5. **Changes**: what cannot be undone behind `$admin->confirm()` with the panel's warning, its yes
    `Words::yes('حذف شود', '🗑')` (red by its icon, or `danger: true`); after the API answers, `$admin->notice('✅ …')` and
-   the row as the panel answers it now. A change of money, or an answer, sends an `Idempotency-Key` kept in the draft until
-   it succeeds, so a retry never repeats it.
+   the row as the panel answers it now. What a second identical request would do twice (money, days added, something sent)
+   goes under an `Idempotency-Key` made of the draft's `nonce` and the values sent
+   (`Sections\Customers\Customer::requestKey()`), so a retry never repeats it.
 6. **Typed values**: `$admin->ask((new Prompt($question, $screen, $action, $args, hint: …))->current(…)->example(…)
    ->limits(…))`, `->clearable()` where the field may be emptied and `->resettable()` where it has a default, quick
    choices for the common answers; `input()` reads the `Answer` (`amount(Unit::Toman)` takes «۵۰ هزار تومان»).
@@ -131,30 +126,62 @@ to date, and the [Store API](Store-API.md) pages say how to use it.
   registered on the bot's settings screen in `bootstrap/container.php` (`BotSettingsScreen`), its group's request in
   `resources/api/openapi.yaml`, and its card is a section of the panel's «تنظیمات ربات» (`components/bot/settings/`,
   on `useBotSettingsGroup`) — [Bot settings](Bot-Settings.md).
-- Either way, the panel's settings search finds the field by the words its section's source writes — its label, its
-  hint, its card and fold —: after adding or rewording one, `pnpm settings:index` (`pnpm check` fails while
-  `lib/settings-search/settings.generated.ts` is stale). It writes the bot's copy too,
-  `app/Modules/Telegram/Admin/Sections/Panel/Search/PanelSettings.php`, which the bot's «🔎 جستجوی تنظیمات» reads (a
-  release ships no panel source): commit both. **The bot must have the setting**: add it to the bot's card of its
-  section (a `FieldDef` in the card's `fields()`, in `app/Modules/Telegram/Admin/Sections/`), whose screen the search
-  then opens for it; where it opens otherwise — a field by its API name, a part of the card, another screen —, or the
-  panel alone sets it (with why), it gets its place under its section in `SettingsIndex::SETTINGS`, and a new section its
-  entry in `SettingsIndex::SECTIONS`. `SettingsParityTest` fails
-  until then: while `PanelSettings.php` is not the panel's index word for word, while a section has no place, or while a
-  place names a screen, a field or a part the bot does not have. It cannot tell a field left out of a card the bot
-  already has, which its section's screen still opens: adding the `FieldDef` is yours to remember. Words the panel does not write itself — a label the server
-  sends (a driver's fields, the schedule's tasks, the report group's topics), the English term, the ways owners spell
-  it («بک آپ») — go in `lib/settings-search/keywords.ts`, under the entry's id; its tests check every id there is one a
-  panel's index has.
+
+Either way, the settings search («جستجوی تنظیمات») has to find it, and the bot to have it:
+
+1. **The panels' search** reads the words the section's source writes — a field's label and hint, its card and fold —
+   from an index made of them: `pnpm settings:index` after adding or rewording one. A new section is added to `SECTIONS`
+   in `scripts/settings-index.mjs` first: its address, and the components that draw it (`file#Export`).
+2. **Commit both files it writes**: `lib/settings-search/settings.generated.ts`, and the bot's copy,
+   `app/Modules/Telegram/Admin/Sections/Panel/Search/PanelSettings.php` (a release ships no panel source).
+3. **Words the panel does not write itself** — a label the server sends (a driver's fields, the schedule's tasks, the
+   report group's topics), the English term, the ways owners spell it («بک آپ») — go in `lib/settings-search/keywords.ts`,
+   under the entry's id.
+4. **The bot's card**: a `FieldDef` in the `fields()` of the bot's card of that section
+   (`app/Modules/Telegram/Admin/Sections/`), whose screen the search then opens. No test can tell a field left out of a
+   card the bot has: remember it.
+5. **Its place in the bot's index** (`SettingsIndex`, beside `PanelSettings.php`): a new section's entry in `SECTIONS` —
+   its screen, its name there, the menus it is under —; in `SETTINGS`, a setting that opens elsewhere — a part of the
+   card, another screen —, or that the panel alone sets, with why.
+
+`SettingsParityTest` fails while the bot's copy is stale, a section has no place, or a place names a screen, a field or a
+part the bot does not have.
+
+## A kind of gift
+
+What a gift of [«هدیه همراه خرید»](Internals-Commerce.md#gifts-that-come-with-a-plan) may be is `Rewards\Enums\GiftKind`,
+kept as text in `gift_items.kind` and `order_gifts.kind`, so a new case needs no column unless it keeps something new. Most
+of the rules read it with a `match` that has no default: PHPStan names those a new case is missing from. The rest are listed
+here, each with the question it answers:
+
+- **What it comes to** — `GiftPromises::line()` works out an order's gift from the owner's, a percent as what it is of this
+  order; `DTO\GiftLine` carries it, words it (`words()`) and keeps it on the row (`columns()`, `of()`).
+- **Whether an order can take it** — `Support\GiftRoom`: `fit()`, the room it uses (`take()`: an agent's traffic, what was
+  paid, days up to the last one the shop keeps), and `needless()`, where there is nothing to add it to.
+- **How it is given** — on the terms of the order's own service (`GiftKind::onTerms()`), through
+  `GiftPromise::terms()` and `Package::plus()`, in the delivery's one panel call; or on its own once the delivery is
+  committed: a method of `GiftGiving` that `giveOne()` calls and a place in its `KINDS`, writing the gift's state in the
+  very transaction that gives it.
+- **What a refund does with it** — `GiftRefunds`: whether it stands, `takeBack()`, and what the quote and the notice say;
+  `RefundQuotes` where it counts in a prorated refund.
+- **What the owner sees** — its limits and form errors in `GiftOffers` (`readAmount()`), `GiftWarnings::takes()` and
+  `GiftReport`'s figures («دوباره بده» gives the kinds of `GiftGiving::KINDS`); in the panel
+  `lib/purchase-gifts.ts`, `lib/statuses.ts` and `components/purchase-gifts/`; in the bot's management `GiftItemForm` and
+  `Gifts`.
+- **What the customer sees** — `Telegram\Notifications\GiftLines`, and the mini app's `lib/gifts.ts` and
+  `parts/gifts.tsx`.
+
+`GiftKind` in `resources/api/openapi.yaml` gets the case too. A website already running does not know it, but every gift
+comes with its `words`, which the [Store API pages](Store-API-Shop.md#gifts-that-come-with-a-plan) tell it to show.
 
 ## A scheduled job
 
 A class implementing `App\Core\Scheduling\Task`, added in `bootstrap/schedule.php` with its default interval —
 `eachBot: true` for a shop's work, run in every shop in turn. Its title and what it does, as the owner reads them, go in
 `ScheduleSettings::TASKS` under its key (`Scheduler::key()`: the class's name without `Task`, in snake case), so
-«زمان‌بندی کارها» lists it and the owner may set another interval there ([the task schedule](Running-In-Production.md#the-task-schedule));
-a time it decides by that the owner should set too is a `Number` of `ScheduleSettings::timingFields()`, its default the
-value the task ran with before. A task that works through a queue stops at its share of the run's time
+«زمان‌بندی کارها» lists it and the owner may set another interval there
+([the task schedule](Running-In-Production.md#the-task-schedule)); a time it decides by that the owner should set too is a
+`Number` of `ScheduleSettings::timingFields()`. A task that works through a queue stops at its share of the run's time
 (`Core\Scheduling\Budget`).
 
 ## A console command
@@ -163,11 +190,25 @@ A Symfony command with `#[AsCommand]`, listed in `app/Console/Kernel.php` — it
 
 ## A table
 
-Edit `database/schema.php` and run `php bin/console db:rebuild` on your database — and, from the first release on, ship
-the same change as an upgrade for the shops already installed: `database/upgrades/<version>.php`
-([Database](Database.md#upgrades)). A test installs the first release's database, runs every upgrade on it and holds
-it to a fresh install's, table by table: a change without its upgrade fails it. A column that points at a customer joins
-`AccountMerger::REFERENCES`, so a merge carries it (a test fails until it does). A new table joins one of
-`Backups\BackupTables`' kinds — a shop's own, a shop's by its parent, the owner's, or what is true only now —, and a
-foreign key between a shop's rows and the owner's its references, so a backup holds it and a shop's restore knows what
-to do with it (`BackupTablesTest` fails until they do; [Architecture](Architecture.md#backups)).
+Edit `database/schema.php`, ship the same change as an upgrade for the shops already installed, and say which backup holds
+it and whether a merge of two accounts carries it: the steps are on [Database](Database.md#changing-a-table).
+
+## The tests that ask for what is new
+
+Some tests walk the live routes, the API's description or the database, and fail on a new thing until it has its line. The
+failure's message says which list to add it to; the lines are what a review of the change starts from.
+
+| You added | It asks for a line in |
+|---|---|
+| A route outside the guarded groups | `RouteGuardsTest`'s `OPEN`, the routes that check their caller by themselves |
+| A route of the shop's screens that names a row (`{id}`) | `ROW_KINDS` of `tests/Support/RowKinds.php`, and a row of that kind in `RouteGuardsTest` and `AnotherShopsRowsTest`, which try it from another shop |
+| A field of a request, or a filter, that names a shop's row | `AnotherShopsRowsTest` (the panels' API), `Store\CustomersWallTest` (the Store API) |
+| An amount a client of the Store API writes | `Store\StoreAmountsSentTest` |
+| A form that saves a whole row | `AdminFormsOverOthersTest` and `BotAdmin\FormsOverOthersTest`. No walk finds it: add the line yourself |
+| A settings page | `AdminSettingsOverOthersTest`; in the bot, `BotAdmin\SettingsParityTest` |
+| A thing the panels name | `AdminBlankNamesTest` |
+| An address an owner types | `Security\TypedAddressesTest` |
+| A question of the bot that asks for a secret | `BotAdmin\TypedSecretsTest` |
+| A secret in a connector's form, an online gateway | `Unit\Providers\PanelSecretsTest`, `GatewayAnswersLostTest` |
+| A bot text with an amount in it | `PriceLeakWalkTest` |
+| A column that names a customer, a table, a change of the schema | `AccountMergerReferencesTest`, `BackupTablesTest`, `UpgradesTest` |

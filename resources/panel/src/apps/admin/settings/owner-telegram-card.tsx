@@ -4,9 +4,8 @@ import { Copy, ExternalLink, Link2, Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { Field } from '@/components/field'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { SecretInput } from '@/components/secret-input'
 import { useSectionShown } from '@/components/sectioned-page'
 import { Button } from '@/components/ui/button'
@@ -18,10 +17,8 @@ import { copyText } from '@/lib/clipboard'
 import { handleLabel } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
 import { formatDate, formatNumber } from '@/lib/format'
+import { OWNER_LINKS } from '@/lib/limits'
 import { queryKeys } from '@/lib/query-keys'
-
-/** The most accounts linked at once (Telegram\Admin\OwnerLinks::MOST): a further one lets the oldest go. */
-const MOST = 5
 
 /** How often the accounts are read again while a link is open: the one it links shows up without a reload. */
 const WATCH_MS = 5_000
@@ -137,7 +134,7 @@ export function OwnerTelegramCard() {
       <CardContent className="grid gap-4">
         {!data ? (
           failure.error ? (
-            <ErrorState what="حساب‌های تلگرام مالک" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />
+            <ReadFailure what="حساب‌های تلگرام مالک" failure={failure} />
           ) : (
             <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری حساب‌های تلگرام مالک" />
           )
@@ -174,7 +171,7 @@ export function OwnerTelegramCard() {
                 ))}
               </ul>
             )}
-            <p className="text-footnote text-faint">{`حداکثر ${formatNumber(MOST)} حساب وصل می‌ماند؛ با وصل شدن یک حساب بیشتر، قدیمی‌ترین برداشته می‌شود، با نقش مدیر رباتی که لینک به آن داده بود. عوض کردن نام کاربری یا رمز عبور پنل همه حساب‌ها را برمی‌دارد.`}</p>
+            <p className="text-footnote text-faint">{`حداکثر ${formatNumber(OWNER_LINKS.MOST)} حساب وصل می‌ماند؛ با وصل شدن یک حساب بیشتر، قدیمی‌ترین برداشته می‌شود، با نقش مدیر رباتی که لینک به آن داده بود. عوض کردن نام کاربری یا رمز عبور پنل همه حساب‌ها را برمی‌دارد.`}</p>
 
             {shown ? (
               <Callout tone="info" icon={Link2} role="status">
@@ -265,7 +262,7 @@ export function OwnerTelegramCard() {
         confirmLabel="برداشتن"
         destructive
         pending={drop.isPending}
-        error={drop.error ? messageOf(drop.error) : null}
+        failure={drop.error}
         onConfirm={() => dropping && drop.mutate(dropping)}
       >
         این حساب دیگر مالک نیست و نقش مدیر رباتی که لینک به آن داده بود هم برداشته می‌شود: از پیام بعدی‌اش، مدیریت فروشگاه در ربات برایش بسته می‌شود. حسابی که پیش از وصل شدن مدیر ربات بوده، مدیر ربات

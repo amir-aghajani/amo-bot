@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature\Imports\Core;
 
 use App\Modules\Accounts\Services\AccountMerger;
+use App\Modules\Catalog\Models\Plan;
 use App\Modules\Imports\Budget;
 use App\Modules\Imports\Choices;
 use App\Modules\Imports\Enums\ImportPhase;
 use App\Modules\Imports\Enums\ImportStage;
 use App\Modules\Imports\Links;
+use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Models\ImportLink;
 use App\Modules\Imports\Records\ImportedCustomer;
 use App\Modules\Imports\Records\ImportedPlan;
@@ -22,6 +24,8 @@ use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ServiceReminders;
 use App\Modules\Users\Models\User;
+use App\Support\LocalTime;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Tests\Fakes\FakeProvider;
 
@@ -251,6 +255,31 @@ final class ServicesStageTest extends ImportTestCase
         self::assertSame($mine->id, ImportLink::query()->where(['kind' => Links::SERVICE, 'source_key' => 's1'])->value('target_id'));
     }
 
+    /** A panel added twice to sell two locations: a client sold on its other server is kept already, whoever's it is. */
+    public function testAClientTheShopKeepsOnThePanelsOtherServerIsNotTakenInAgain(): void
+    {
+        $this->server->forceFill(['base_url' => 'https://panel.example/base'])->save();
+        // The same address, written otherwise.
+        $twin = $this->fakeServer('آلمان ۲', ['base_url' => 'https://Panel.example:443/base/']);
+        $another = $this->fakeServer('فرانسه', ['base_url' => 'https://panel.example/other']);
+        $amir = $this->customer(['telegram_id' => 1001]);
+        $sara = $this->customer(['telegram_id' => 3003]);
+        $amirs = $this->claimedSubscription($amir, $twin, 'amir_1');
+        $saras = $this->claimedSubscription($sara, $twin, 'sara_1');
+        $this->claimedSubscription($sara, $another, 'reza_1');
+        foreach (['amir_1', 'sara_1', 'reza_1'] as $name) {
+            $this->client($name, "https://fake.test/sub/{$name}");
+        }
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'amir_1'), new ImportedService('s2', 'c2', 'p1', 'sara_1'), new ImportedService('s3', 'c2', 'p1', 'reza_1')];
+
+        $import = $this->importAll($this->onServer());
+
+        self::assertSame(['created' => 1, 'linked' => 1, 'skipped' => 1], self::counts($import)['services']);
+        self::assertSame($amirs->id, ImportLink::query()->where(['kind' => Links::SERVICE, 'source_key' => 's1'])->value('target_id'));
+        self::assertStringContainsString("(#{$saras->id})", (string) self::problemRows($import)[0]['detail']);
+        self::assertSame(['reza_1'], Subscription::query()->where('server_id', $this->server->id)->pluck('remote_name')->all(), 'a panel at another path is another panel');
+    }
+
     public function testAPanelSkippedLeavesItsServicesBehind(): void
     {
         $this->client('amir_1', 'https://fake.test/sub/a');
@@ -401,6 +430,125 @@ final class ServicesStageTest extends ImportTestCase
         $this->importAll($this->onServer());
 
         self::assertSame(SubscriptionStatus::Expired, Subscription::query()->sole()->status);
+    }
+
+    public function testAClientSwitchedOffBeforeItsEndComesSwitchedOffAndOneNeverConnectedKeepsItsTerm(): void
+    {
+        $this->client('off_1', 'https://fake.test/sub/f', deadline: '2026-12-13 12:00:00', enabled: false);
+        $this->client('used_up', 'https://fake.test/sub/u', deadline: '2026-12-13 12:00:00', total: 1024 ** 3, used: 1024 ** 3);
+        FakeProvider::put($this->server, new ClientInfo('waits_1', true, totalBytes: 1024 ** 3, expiry: Expiry::afterFirstUse(30 * 86400), subscriptionUrl: 'https://fake.test/sub/w'));
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'off_1'), new ImportedService('s2', 'c1', 'p1', 'used_up'), new ImportedService('s3', 'c1', 'p1', 'waits_1')];
+
+        $this->importAll($this->onServer());
+
+        self::assertSame([
+            // [status, hours, end]
+            'off_1' => [SubscriptionStatus::Disabled, 720, '2026-12-13 12:00:00'],
+            'used_up' => [SubscriptionStatus::Expired, 720, '2026-12-13 12:00:00'],
+            'waits_1' => [SubscriptionStatus::Active, 720, null],
+        ], Subscription::query()->orderBy('id')->get()->mapWithKeys(static fn(Subscription $service): array => [$service->remote_name => [$service->status, $service->duration_hours, $service->expires_at?->format('Y-m-d H:i:s')]])->all(), 'the panel\'s switch, its quota used, and a term whose clock has not started: none comes as one that runs for good');
+    }
+
+    public function testCountersAndAnEndNoRowHoldsComeAtTheNearestItHoldsAndStopNoOther(): void
+    {
+        FakeProvider::put($this->server, new ClientInfo('absurd_1', true, uploadBytes: PHP_INT_MAX, downloadBytes: -5, totalBytes: PHP_INT_MAX, expiry: Expiry::at(new \DateTimeImmutable('@253402300799')), subscriptionUrl: 'https://fake.test/sub/x'));
+        $this->client('amir_1', 'https://fake.test/sub/a');
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'absurd_1'), new ImportedService('s2', 'c1', 'p1', 'amir_1')];
+
+        $import = $this->importAll($this->onServer());
+
+        $absurd = Subscription::query()->where('remote_name', 'absurd_1')->sole();
+        self::assertSame([2 ** 60, 0, 2 ** 60], [$absurd->upload_bytes, $absurd->download_bytes, $absurd->traffic_limit_bytes]);
+        self::assertEquals(LocalTime::last(), $absurd->expires_at, 'an end in the year 9999: the last moment the shop keeps, never "no end"');
+        self::assertSame(SubscriptionStatus::Expired, $absurd->status, 'its count past its quota: used up');
+        self::assertSame(['created' => 2, 'linked' => 0, 'skipped' => 0], self::counts($import)['services']);
+    }
+
+    public function testTheSameClientTwiceInTheDataIsOneServiceOfTheFirstWhoHasIt(): void
+    {
+        $this->client('amir_1', 'https://fake.test/sub/a');
+        $this->migrator->services = [
+            new ImportedService('s1', 'c1', 'p1', 'amir_1', label: 'خانه'),
+            new ImportedService('s2', 'c1', 'p1', 'amir_1', label: 'گوشی'),
+            new ImportedService('s3', 'c2', 'p1', 'amir_1'),
+        ];
+
+        $import = $this->importAll($this->onServer());
+
+        $service = Subscription::query()->sole();
+        self::assertSame([1001, 'خانه'], [$service->user->telegram_id, $service->label]);
+        self::assertSame(['created' => 1, 'linked' => 1, 'skipped' => 1], self::counts($import)['services'], 'three in the data, three accounted for');
+        self::assertSame([['s3', 'kept_already', "\u{2068}amir_1\u{2069} — آلمان (#{$service->id})"]], array_map(static fn(array $row): array => [$row['key'], $row['reason'], $row['detail']], self::problemRows($import)), 'the other customer\'s is named, never handed over');
+    }
+
+    public function testAClientUnderAnotherNameOnThePanelIsNotTakenForIt(): void
+    {
+        foreach (['Amir_1', 'amir_1 ', 'amir_12'] as $i => $name) {
+            // Its device limit in the listing: the listing alone decides, no client is read on its own.
+            FakeProvider::put($this->server, new ClientInfo($name, true, subscriptionUrl: "https://fake.test/sub/{$i}", ipLimit: 1));
+        }
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'amir_1')];
+
+        $import = $this->importAll($this->onServer());
+
+        self::assertSame(0, Subscription::query()->count());
+        self::assertSame(['not_on_panel'], array_column(self::problemRows($import), 'reason'));
+    }
+
+    public function testAServiceWhoseCustomerClaimsItAsItIsWrittenStaysTheirsOnce(): void
+    {
+        $this->client('amir_1', 'https://fake.test/sub/a');
+        $plan = $this->plan();
+        $claimed = null;
+        // Claimed by its link right after the import looked for its row, before it writes one.
+        $claims = function (QueryExecuted $query) use ($plan, &$claimed): void {
+            if ($claimed === null && str_starts_with($query->sql, 'select') && str_contains($query->sql, self::sqlTable('subscriptions')) && in_array('amir_1', $query->bindings, true)) {
+                $claimed = $this->subscription(User::query()->where('telegram_id', 1001)->sole(), $plan, $this->server, 'amir_1');
+            }
+        };
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'amir_1')];
+
+        $import = $this->whileListening(QueryExecuted::class, $claims, fn(): Import => $this->importAll($this->onServer()));
+
+        self::assertSame([$claimed?->id], Subscription::query()->pluck('id')->all());
+        self::assertSame(['created' => 0, 'linked' => 1, 'skipped' => 0], self::counts($import)['services']);
+        self::assertSame([], self::problemRows($import));
+    }
+
+    public function testServicesOfAnImportCancelledHalfWayAreNotTakenInAgain(): void
+    {
+        $names = ['amir_1', 'amir_2', 'amir_3'];
+        foreach ($names as $i => $name) {
+            $this->client($name, "https://fake.test/sub/{$i}");
+        }
+        $this->migrator->services = array_map(static fn(string $name): ImportedService => new ImportedService("s-{$name}", 'c1', 'p1', $name), $names);
+        $import = $this->started($this->onServer());
+        for ($steps = 0; Subscription::query()->count() < 2; $steps++) {
+            self::assertLessThan(20, $steps, 'some of them come');
+            $this->step($import, Budget::checks(1));
+        }
+        $this->imports()->cancel($import);
+        $ids = Subscription::query()->orderBy('id')->pluck('id')->all();
+
+        $again = $this->importAll($this->onServer());
+
+        self::assertSame($names, Subscription::query()->orderBy('id')->pluck('remote_name')->all());
+        self::assertSame($ids, array_slice(Subscription::query()->orderBy('id')->pluck('id')->all(), 0, 2), 'the two it had written, as they were');
+        self::assertSame(['created' => 1, 'linked' => 2, 'skipped' => 0], self::counts($again)['services']);
+    }
+
+    public function testAServiceWhosePlanIsGoneFromTheShopComesAsAClaimedOne(): void
+    {
+        $this->client('amir_1', 'https://fake.test/sub/a');
+        $this->migrator->plans = [new ImportedPlan('pl', 'یک‌ماهه', null, '100000', null, '30', 30)];
+        $this->importAll();
+        Plan::query()->delete();
+        $this->migrator->services = [new ImportedService('s1', 'c1', 'p1', 'amir_1', planKey: 'pl')];
+
+        $this->importAll($this->onServer());
+
+        $service = Subscription::query()->sole();
+        self::assertSame([null, true], [$service->plan_id, $service->claimed_at !== null], 'to be given a plan at its first renewal');
     }
 
     /** @return array<string, mixed> The choices that find panel p1's services on the test's server. */

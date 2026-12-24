@@ -54,8 +54,8 @@ final class PhoneGate implements Gate
         }
         $number = (string) ($contact['phone_number'] ?? '');
         if (!$this->phone->accepts($number)) {
-            // Another country's, while the shop takes Iranian numbers alone: not kept; the button again, for another.
-            $this->ask->ask($ctx, BotText::PhoneNotIranian);
+            // Another country's, while the shop takes Iranian numbers alone, or none at all: not kept; the button again.
+            $this->ask->ask($ctx, PhoneRequirement::isNumber($number) ? BotText::PhoneNotIranian : BotText::PhonePrompt);
 
             return false;
         }

@@ -9,11 +9,14 @@ use App\Modules\Bots\Services\Bots;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\Settings\GeneralCard;
 use App\Modules\Telegram\Admin\Sections\Core\HomeScreen;
+use App\Modules\Telegram\Admin\Sections\Owner\Agency\AgencyScreen;
 use App\Modules\Telegram\Admin\Sections\Panel\Config\AdvancedScreen;
 use App\Modules\Telegram\Admin\Sections\Panel\Config\TelegramScreen;
 use App\Modules\Telegram\Admin\Sections\Panel\SystemScreen;
 use App\Modules\Telegram\Admin\Sections\Panel\UpdateScreen;
 use App\Modules\Telegram\Admin\Sections\Sales\AgentAccountScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\OrdersScreen;
+use App\Modules\Telegram\Admin\Sections\Sales\SubscriptionsScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -53,8 +56,8 @@ final class DashboardScreen extends BaseScreen
      * HomeScreen::QUEUES) — each count's button, and the list (and its filter) it leads to.
      */
     private const CUSTOMERS = [
-        'pending_orders' => ['🕒 در انتظار پرداخت', 'or', 'status', 'pending'],
-        'expiring_soon' => ['⌛️ رو به پایان', 'sb', 'status', 'expiring'],
+        'pending_orders' => ['🕒 در انتظار پرداخت', OrdersScreen::ID, 'status', 'pending'],
+        'expiring_soon' => ['⌛️ رو به پایان', SubscriptionsScreen::ID, 'status', 'expiring'],
     ];
 
     /** The range's figures against the range before (the server's kpis): each one's name. */
@@ -94,7 +97,7 @@ final class DashboardScreen extends BaseScreen
             )
             ->help(implode("\n\n", [
                 '<b>درآمد</b> پولی است که در این بازه واقعا وارد شد؛ خرید از کیف پول دوباره شمرده نمی‌شود، چون پولش موقع شارژ کیف پول شمرده شده است.',
-                '<b>' . UiWords::WAITING . '</b>: کارهایی که دست شما را لازم دارند، هر کدام دکمه‌ای به فهرستش. 🕒 و ⌛️ در انتظار مشتری‌اند: سفارش‌هایی که هنوز پرداخت نشده و اشتراک‌هایی که تا ' . Fmt::number($expiringDays) . ' روز دیگر تمام می‌شوند.',
+                '<b>' . UiWords::WAITING . '</b>: کارهایی که به شما نیاز دارند؛ دکمه هر کدام فهرستش را باز می‌کند. 🕒 و ⌛️ در انتظار مشتری‌اند: سفارش‌هایی که هنوز پرداخت نشده و سرویس‌هایی که تا ' . Fmt::number($expiringDays) . ' روز دیگر تمام می‌شوند.',
             ]))
             ->back(Screens::HOME)
             ->refresh(self::ID);
@@ -256,7 +259,7 @@ final class DashboardScreen extends BaseScreen
     private function standing(Admin $admin, View $view, array $data): array
     {
         $seat = $admin->seat;
-        $standing = is_array($data['agency_standing'] ?? null) ? $data['agency_standing'] : null;
+        $standing = Json::object($data, 'agency_standing');
         $selling = match (true) {
             $seat->isAgent() => Standing::toAgent($standing, Standing::aboutTheEnd($standing) && self::renewalWaits($admin)),
             $seat->isOwner() => Standing::toOwner($standing),
@@ -276,7 +279,7 @@ final class DashboardScreen extends BaseScreen
             $view->line($notice);
         }
         if ($seat->isOwner()) {
-            return array_values(array_filter([Links::to($admin, Icons::AGENTS . ' نمایندگان', 'ag')]));
+            return array_values(array_filter([$admin->link(Icons::AGENTS . ' نمایندگان', AgencyScreen::ID)]));
         }
         if (!$seat->isAgent()) {
             return [];
@@ -284,7 +287,7 @@ final class DashboardScreen extends BaseScreen
         $main = $this->bots->username(CurrentBot::main());
 
         return array_values(array_filter([
-            Links::to($admin, Icons::AGENT_ACCOUNT . ' حساب نمایندگی', AgentAccountScreen::ID)?->primary(),
+            $admin->link(Icons::AGENT_ACCOUNT . ' حساب نمایندگی', AgentAccountScreen::ID)?->primary(),
             $main !== '' ? Button::url('🛒 خرید حجم در ربات اصلی', 'https://t.me/' . rawurlencode($main)) : null,
         ]));
     }
@@ -333,31 +336,33 @@ final class DashboardScreen extends BaseScreen
         }
 
         $bot = Json::part($system, 'bot');
-        $main = (int) ($bot['id'] ?? 1) === 1;
+        $main = $admin->seat->shop()->isMain();
         $username = is_string($bot['username'] ?? null) && $bot['username'] !== '' ? $bot['username'] : null;
         $name = ($main ? 'ربات اصلی' : 'ربات این فروشگاه') . ($username === null ? '' : ' ' . Fmt::ltr('@' . $username));
         $mode = is_string($bot['mode'] ?? null) ? $bot['mode'] : 'offline';
         if (!Json::on($bot, 'configured')) {
-            $lines[] = '🔴 ' . $name . ': وصل نشده — ' . ($main ? 'توکن ربات تنظیم نشده است' : 'نماینده هنوز توکن رباتش را از ربات اصلی نفرستاده است');
-            $fixes[] = $main ? Links::to($admin, Icons::BOT . ' تنظیم توکن ربات', TelegramScreen::ID) : null;
+            $lines[] = '🔴 ' . $name . ': وصل نشده — ' . ($main ? 'توکن ربات تنظیم نشده است' : 'نماینده هنوز توکن رباتش را در ربات اصلی نفرستاده است');
+            $fixes[] = $main ? $admin->link(Icons::BOT . ' تنظیم توکن ربات', TelegramScreen::ID) : null;
         } elseif ($mode === 'offline') {
             $lines[] = '🟡 ' . $name . ': پیامی نمی‌رسد — ' . Fmt::ltr('Webhook') . ' ثبت نشده است';
-            $fixes[] = Links::to($admin, Icons::SYSTEM . ' ثبت Webhook', SystemScreen::ID);
+            $fixes[] = $admin->link(Icons::SYSTEM . ' ثبت Webhook', SystemScreen::ID);
         } elseif (!Json::on($bot, 'enabled')) {
-            $lines[] = '🟡 ' . $name . ': غیرفعال از تنظیمات — مشتری‌ها فقط پیام غیرفعال بودن را می‌گیرند';
-            $fixes[] = Links::to($admin, GeneralCard::TITLE . ' · ربات فعال باشد', GeneralCard::ID, SettingsScreen::FIELD, 'enabled');
+            $lines[] = '🟡 ' . $name . ': غیرفعال از تنظیمات — مشتری‌ها فقط پیام «ربات فعلا غیرفعال است» را می‌بینند';
+            $fixes[] = $admin->link(GeneralCard::TITLE . ' · ربات فعال باشد', GeneralCard::ID, SettingsScreen::FIELD, 'enabled');
         }
 
         $cron = Json::part($system, 'cron');
-        if (!is_string($cron['last_run_at'] ?? null)) {
-            $lines[] = '🟡 کارهای زمان‌بندی‌شده هنوز اجرا نشده‌اند';
-            $fixes[] = Links::to($admin, Icons::ADVANCED . ' راه‌اندازی Cron', AdvancedScreen::ID);
+        if (!Json::on($cron, 'running')) {
+            $lines[] = is_string($cron['last_run_at'] ?? null)
+                ? '🔴 کارهای زمان‌بندی‌شده متوقف شده‌اند — آخرین اجرا: ' . Fmt::date($cron['last_run_at'], true) . '. ' . Fmt::ltr('Cron') . ' را در هاست بررسی کنید؛ آدرس و خط آن در «پیشرفته» است.'
+                : '🟡 کارهای زمان‌بندی‌شده هنوز اجرا نشده‌اند';
+            $fixes[] = $admin->link(Icons::ADVANCED . ' راه‌اندازی Cron', AdvancedScreen::ID);
         }
 
-        $latest = is_array($update['latest'] ?? null) ? $update['latest'] : null;
+        $latest = Json::object($update, 'latest');
         if (Json::on($update, 'available') && $latest !== null) {
-            $lines[] = '🔵 نسخه تازه آماده نصب است: ' . Fmt::ltr(is_string($latest['version'] ?? null) ? $latest['version'] : null);
-            $fixes[] = Links::to($admin, UpdateScreen::TITLE, UpdateScreen::ID)?->primary();
+            $lines[] = '🔵 نسخه تازه آماده نصب است: ' . Fmt::ltr(Json::text($latest, 'version'));
+            $fixes[] = $admin->link(UpdateScreen::TITLE, UpdateScreen::ID)?->primary();
         }
 
         return [array_values(array_filter($fixes)), $lines];

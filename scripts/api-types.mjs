@@ -67,7 +67,22 @@ function comment(words, indent) {
   return `${indent}/**\n${lines.map((line) => `${indent} * ${line}`.trimEnd()).join('\n')}\n${indent} */\n`
 }
 
+/** What a schema may say that makes its type, and what only narrows or describes a value. */
+const TYPING = ['$ref', 'allOf', 'oneOf', 'type', 'enum', 'nullable', 'properties', 'required', 'additionalProperties', 'items', 'format']
+const NARROWING = ['description', 'pattern', 'minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'minProperties', 'not']
+const KEYWORDS = new Set([...TYPING, ...NARROWING])
+
+/** Fails on a schema this script would misread: a keyword it does not know, or one that is two things at once. */
+function refuseUnread(schema, where) {
+  const unknown = Object.keys(schema).filter((keyword) => !KEYWORDS.has(keyword))
+  if (unknown.length > 0) throw new Error(`${where}: scripts/api-types.mjs does not read ${unknown.join(', ')}`)
+  const kinds = ['$ref', 'allOf', 'oneOf', 'type'].filter((keyword) => keyword in schema)
+  if (kinds.length !== 1) throw new Error(`${where}: one of $ref, allOf, oneOf and type makes a type, not ${kinds.join(' with ') || 'none'}`)
+}
+
+/** A schema's TypeScript, its inner lines indented under `indent`; `where` names it in an error. */
 function typeOf(schema, indent, where) {
+  refuseUnread(schema, where)
   let type
   if (schema.$ref) {
     type = schema.$ref.replace('#/components/schemas/', '')
@@ -75,8 +90,8 @@ function typeOf(schema, indent, where) {
     // A part that is a union keeps its parentheses: `A | B & C` would be read A | (B & C).
     const parts = schema.allOf.map((part) => typeOf(part, indent, where))
     type = parts.length === 1 ? parts[0] : parts.map((part) => (part.includes(' | ') ? `(${part})` : part)).join(' & ')
-  } else if (schema.oneOf || schema.anyOf) {
-    type = (schema.oneOf ?? schema.anyOf).map((part) => typeOf(part, indent, where)).join(' | ')
+  } else if (schema.oneOf) {
+    type = schema.oneOf.map((part) => typeOf(part, indent, where)).join(' | ')
   } else if (schema.enum) {
     type = schema.enum.map((value) => JSON.stringify(value)).join(' | ')
   } else {
@@ -108,6 +123,7 @@ function typeOf(schema, indent, where) {
   return schema.nullable && !type.split(' | ').includes('null') ? `${type} | null` : type
 }
 
+/** An object's fields as a type literal, or a `Record` for one that names none. */
 function objectOf(schema, indent, where) {
   const properties = Object.entries(schema.properties ?? {})
   const required = new Set(schema.required ?? [])
@@ -215,9 +231,10 @@ let code = `/*
  */
 `
 for (const [name, schema] of Object.entries(schemas)) {
-  const isInterface = schema.type === 'object' && schema.properties && !schema.nullable && !schema.allOf
+  const type = typeOf(schema, '', name)
+  const isInterface = schema.type === 'object' && schema.properties && !schema.nullable
   code += `\n${comment(schema.description, '')}`
-  code += isInterface ? `export interface ${name} ${objectOf(schema, '', name)}\n` : `export type ${name} = ${typeOf(schema, '', name)}\n`
+  code += isInterface ? `export interface ${name} ${type}\n` : `export type ${name} = ${type}\n`
 }
 
 const claimed = new Set()

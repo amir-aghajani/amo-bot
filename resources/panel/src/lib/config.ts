@@ -54,16 +54,18 @@ export const panelBuild = __PANEL_BUILD__
 
 /** An address as the router reads it: a link's pathname without the panel's folder ("/shop/admin/users" → "/users"). */
 export function routePath(pathname: string): string {
-  return pathname.startsWith(routerBasename) ? pathname.slice(routerBasename.length) || '/' : pathname
+  return pathname === routerBasename || pathname.startsWith(`${routerBasename}/`) ? pathname.slice(routerBasename.length) || '/' : pathname
 }
 
 /**
  * The page an address belongs to: its first segment (/bot-settings/general → /bot-settings), since a page's sections
- * are one page — or, for one row's own page (/users/12, /servers/4), the first two. The error boundary, the
- * unsaved-changes guard and the sidebar all go by it.
+ * are one page — or, for one row's own page (/users/12, /servers/4), the first two; and for a row of that row's own
+ * (/tutorials/3/guides/12, or a new one: /tutorials/3/guides/new), all four. The error boundary, the unsaved-changes
+ * guard and the sidebar all go by it.
  */
 export function pageOf(path: string): string {
-  const [, page = '', subject = ''] = path.split('/')
+  const [, page = '', subject = '', part = '', item = ''] = path.split('/')
+  if (!/^\d+$/.test(subject)) return `/${page}`
 
-  return /^\d+$/.test(subject) ? `/${page}/${subject}` : `/${page}`
+  return part !== '' && /^(\d+|new)$/.test(item) ? `/${page}/${subject}/${part}/${item}` : `/${page}/${subject}`
 }

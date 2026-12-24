@@ -6,7 +6,6 @@ namespace Tests\Feature;
 
 use App\Core\Database\ChangeFeed;
 use App\Core\Database\Transitions;
-use App\Core\Scheduling\Budget;
 use App\Core\Scheduling\Scheduler;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Catalog\Models\Plan;
@@ -89,6 +88,28 @@ final class ResumeDeliveriesTest extends DatabaseTestCase
         self::assertCount(1, FakeProvider::$created);
     }
 
+    /** Several at once, each of a service of its own: what a delivery reads is read with the list, or the run stops there. */
+    public function testSeveralOrdersOfServicesAreResumedInOneRun(): void
+    {
+        $this->extrasOnSale();
+        $orders = [];
+        foreach ([OrderType::Renewal, OrderType::Renewal, OrderType::ExtraTraffic, OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraTime] as $i => $type) {
+            $service = $this->mirrored($this->subscription($this->customer, $this->plan, $this->server, "ali_{$i}"));
+            $orders[] = $this->paidOrder(Order::query()->create(['user_id' => $this->customer->id, 'type' => $type, 'status' => OrderStatus::Paid, 'plan_id' => $this->plan->id, 'subscription_id' => $service->id, 'amount' => '1000']
+                + match ($type) {
+                    OrderType::ExtraTraffic => ['traffic_bytes' => 1 << 30],
+                    OrderType::ExtraTime => ['days' => 5],
+                    default => [],
+                }));
+        }
+
+        $this->runAfter(OrderService::STALE_PAID_MINUTES);
+
+        foreach ($orders as $order) {
+            self::assertSame([OrderStatus::Fulfilled, null], [$order->refresh()->status, $order->diagnosis], $order->type->value);
+        }
+    }
+
     public function testAClaimGoneQuietIsTakenOverAndOneStillWorkedOnIsLeftAlone(): void
     {
         $order = $this->paidOrder($this->purchaseOrder($this->customer, $this->plan, $this->server, ['status' => OrderStatus::Processing]));
@@ -160,6 +181,25 @@ final class ResumeDeliveriesTest extends DatabaseTestCase
         self::assertSame(1, Subscription::query()->count());
     }
 
+    public function testADeliveryIsItsOwnWhicheverMomentTheSecondTurns(): void
+    {
+        // Twenty deliveries on a clock that goes on by a twentieth of a second at each look, each begun at another part of
+        // the second its order was paid in: at one of them the second turns as the order is claimed.
+        $start = now()->startOfSecond();
+        for ($part = 0; $part < 20; $part++) {
+            Carbon::setTestNow($start);
+            $order = $this->paidOrder($this->purchaseOrder($this->customer, $this->plan, $this->server, ['status' => OrderStatus::Paid]));
+            $looks = $part;
+            Carbon::setTestNow(static function () use ($start, &$looks): Carbon {
+                return $start->copy()->addMilliseconds(50 * $looks++);
+            });
+
+            self::assertTrue($this->service(OrderService::class)->deliver($order), "begun at {$part}/20 of the second");
+            self::assertSame(OrderStatus::Fulfilled, $order->refresh()->status);
+        }
+        self::assertCount(20, FakeProvider::$created);
+    }
+
     public function testAFailedDeliveryWaitsForSupport(): void
     {
         $order = $this->paidOrder($this->purchaseOrder($this->customer, $this->plan, $this->server, ['status' => OrderStatus::Failed, 'notes' => 'پنل جواب نداد.']));
@@ -228,14 +268,8 @@ final class ResumeDeliveriesTest extends DatabaseTestCase
     {
         $order = $this->paidOrder($this->topUpOrder($this->customer, '20000.00', ['status' => OrderStatus::Paid]));
         Carbon::setTestNow(now()->addMinutes(OrderService::STALE_PAID_MINUTES));
-        $budget = $this->service(Budget::class);
 
-        $budget->turn(0.0);
-        try {
-            $this->service(ResumeDeliveriesTask::class)->run();
-        } finally {
-            $budget->turn(null);
-        }
+        $this->withTheTurnOver($this->service(ResumeDeliveriesTask::class)->run(...));
 
         self::assertSame(OrderStatus::Paid, $order->refresh()->status, 'left for the next run');
     }

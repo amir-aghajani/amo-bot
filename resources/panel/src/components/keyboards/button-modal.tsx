@@ -14,6 +14,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ButtonStyle, KeyboardAction, KeyboardButtonSpec } from '@/lib/api-types'
+import { blank } from '@/lib/blank'
+import { isPremiumId } from '@/lib/bot-texts/wording-problem'
 import { formatNumber } from '@/lib/format'
 import { useForm } from '@/lib/use-form'
 import { cn } from '@/lib/utils'
@@ -51,7 +53,13 @@ const PREMIUM_TAG = /<\/?tg-emoji/i
 const PREMIUM_TAGS = /<tg-emoji\b[^>]*>[\s\S]*?(?:<\/tg-emoji\s*>|<\/[^>]*$|$)|<tg-emoji\b[^>]*$|<\/tg-emoji\s*>/gi
 
 /** A tag's emoji id, when it survived whole — and the plain emoji it holds, when that did too. */
-const PREMIUM_ID = /emoji-id="(\d{1,20})"(?:[^>]*>([^<]+)<)?/
+const PREMIUM_ID = /emoji-id="([^"]*)"(?:[^>]*>([^<]+)<)?/
+
+/** The premium emoji a label carries — its id, and its plain emoji when it survived —; null for none Telegram reads. */
+function premiumIn(label: string): { id: string; plain?: string } | null {
+  const [, id = '', plain] = label.match(PREMIUM_ID) ?? []
+  return isPremiumId(id) ? { id, plain } : null
+}
 
 /**
  * A line break in a label, with the spaces around it: a button's text is one line. The server's (KeyboardLayouts::
@@ -73,14 +81,14 @@ const oneLine = (label: string): string => flat(label).trim()
 
 /** Moves a premium emoji pasted into the label to the icon: the tags leave the label, the id becomes the icon (when whole). */
 function liftPremium(label: string): Partial<KeyboardButtonSpec> {
-  const [, id, plain] = label.match(PREMIUM_ID) ?? []
-  if (id && plain) notePlainEmoji(id, plain)
+  const premium = premiumIn(label)
+  if (premium?.plain) notePlainEmoji(premium.id, premium.plain)
   return {
     label: label
       .replace(PREMIUM_TAGS, ' ')
       .replace(/\s{2,}/g, ' ')
       .trim(),
-    ...(id ? { icon: id } : {}),
+    ...(premium ? { icon: premium.id } : {}),
   }
 }
 
@@ -110,6 +118,9 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
   })
   const { values, set, patch } = form
   const [picking, setPicking] = useState(false)
+  // Where the focus goes from a control that its own press takes away: the label's tags lifted, the icon picked or removed.
+  const labelField = useRef<HTMLInputElement>(null)
+  const iconButton = useRef<HTMLButtonElement>(null)
   const plainOf = usePlainEmoji()
   const tagged = PREMIUM_TAG.test(values.label)
 
@@ -124,7 +135,8 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
   const submit = form.handleSubmit(() => {
     const label = oneLine(values.label)
     if (values.action === '') return form.setErrors({ action: ['یک دکمه انتخاب کنید.'] })
-    if (label === '') return form.setErrors({ label: ['متن دکمه خالی است.'] })
+    // A label of invisible characters alone is no label (the server's Text::blank()).
+    if (blank(label)) return form.setErrors({ label: ['متن دکمه خالی است.'] })
     if ([...label].length > labelMax) return form.setErrors({ label: [`متن دکمه حداکثر ${formatNumber(labelMax)} کاراکتر است.`] })
     onSave({ ...values, label })
   })
@@ -159,14 +171,23 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
 
       <Field id="kb_label" label="متن دکمه" error={form.error('label')} hint={`همان چیزی که مشتری روی دکمه می‌بیند، در یک خط و حداکثر ${formatNumber(labelMax)} کاراکتر؛ ایموجی هم می‌شود.`}>
         {/* One line: a line break pasted, or kept from before, is a space (flat()). */}
-        <Input value={values.label} onChange={(event) => set('label', flat(event.target.value))} />
+        <Input ref={labelField} value={values.label} onChange={(event) => set('label', flat(event.target.value))} />
       </Field>
 
       {tagged && (
         <Callout tone="warning" icon={TriangleAlert}>
           <p className="leading-relaxed">ایموجی پرمیوم در متن دکمه به صورت کد دیده می‌شود؛ آن را به عنوان آیکون دکمه انتخاب کنید.</p>
-          <Button variant="secondary" size="sm" icon={Sparkles} className="mt-2" onClick={() => patch(liftPremium(values.label))}>
-            {PREMIUM_ID.test(values.label) ? 'انتقال به آیکون دکمه' : 'پاک کردن از متن'}
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Sparkles}
+            className="mt-2"
+            onClick={() => {
+              patch(liftPremium(values.label))
+              labelField.current?.focus()
+            }}
+          >
+            {premiumIn(values.label) ? 'انتقال به آیکون دکمه' : 'پاک کردن از متن'}
           </Button>
         </Callout>
       )}
@@ -183,11 +204,26 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
           </span>
           <span className="flex shrink-0 items-center gap-1">
             {values.icon && (
-              <Button variant="ghost" size="sm" icon={X} onClick={() => set('icon', null)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={X}
+                onClick={() => {
+                  set('icon', null)
+                  iconButton.current?.focus()
+                }}
+              >
                 برداشتن
               </Button>
             )}
-            <Button variant={picking ? 'default' : 'secondary'} size="sm" aria-expanded={picking} aria-controls={picking ? 'kb_icon_picker' : undefined} onClick={() => setPicking((open) => !open)}>
+            <Button
+              ref={iconButton}
+              variant={picking ? 'default' : 'secondary'}
+              size="sm"
+              aria-expanded={picking}
+              aria-controls={picking ? 'kb_icon_picker' : undefined}
+              onClick={() => setPicking((open) => !open)}
+            >
               {values.icon ? 'تغییر' : 'انتخاب'}
             </Button>
           </span>
@@ -199,6 +235,7 @@ function ButtonForm({ actions, styles, taken, button, labelMax, moves, onSave, o
               onPick={(emoji) => {
                 set('icon', emoji.id)
                 setPicking(false)
+                iconButton.current?.focus()
               }}
             />
           </div>

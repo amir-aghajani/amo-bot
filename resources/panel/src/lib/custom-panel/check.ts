@@ -1,5 +1,5 @@
 import { handsConfigs, handsCredentials, handsLink, type Delivery } from '@/lib/config-links'
-import { VALUE_FIELD_ORDER, VALUE_FIELDS, type ValueField } from '@/lib/custom-panel/fields'
+import { CREDENTIAL_LABELS, PACKAGE_FIELDS, USER_LABELS, VALUE_FIELD_ORDER, VALUE_FIELDS, type ValueField } from '@/lib/custom-panel/fields'
 import { isPath } from '@/lib/custom-panel/paths'
 import { allowedIn, isPlaceholder, placeholdersIn, TERMS, TOKEN_ONLY, unquotedPlaceholder, written } from '@/lib/custom-panel/placeholders'
 import {
@@ -29,7 +29,6 @@ import {
   type RequestSlot,
 } from '@/lib/custom-panel/recipe'
 import { hasControl } from '@/lib/custom-panel/scalars'
-import { formatNumber } from '@/lib/format'
 
 /*
  * The recipe's check as the editor runs it while it is typed: hints beside the fields, in the owner's words. The
@@ -131,16 +130,25 @@ function unfinished(template: string): boolean {
 
 const UNFINISHED = `جای‌نمایی ناقص است؛ هر جای‌نما به شکل ${written('username')} نوشته می‌شود.`
 
+/**
+ * Whether a path has a `.` or `..` part as any server may read it (Templates::climbs()): its dots and slashes
+ * percent-encoded or not, a backslash a slash.
+ */
+function climbs(path: string): boolean {
+  const read = path.replace(/%(?:2e|2f|5c)/gi, decodeURIComponent)
+  return read.split(/[\\/]/).some((part) => part === '.' || part === '..')
+}
+
 /** Why a request's path cannot be sent; null when it can. */
 export function pathProblem(path: string): string | null {
+  if (path === '') return 'مسیر خالی است.'
   if (!path.startsWith('/')) return 'مسیر باید با / شروع شود.'
   if (path.startsWith('//') || path.includes('://')) return 'فقط مسیر بعد از آدرس پنل را بنویسید، نه یک آدرس کامل.'
   if (path.includes('//')) return 'دو / پشت سر هم در مسیر نیاید.'
-  // A dot written as %2e is a dot all the same: the server reads each part decoded.
-  if (path.split('/').some((segment) => ['.', '..'].includes(segment.replace(/%2e/gi, '.')))) return 'بخشی از مسیر نباید . یا .. باشد.'
+  if (climbs(path)) return 'بخشی از مسیر نباید . یا .. باشد.'
   if (/\s/.test(path) || hasControl(path)) return 'فاصله یا حرف کنترلی در مسیر نیاید.'
   if (path.includes('?') || path.includes('#')) return 'پارامترها را در ردیف‌های query بنویسید، نه در مسیر.'
-  if (lengthOf(path) > PATH_MOST) return `مسیر بلندتر از ${formatNumber(PATH_MOST)} حرف است.`
+  if (lengthOf(path) > PATH_MOST) return `مسیر بلندتر از ${PATH_MOST} حرف است.`
   if (unfinished(path)) return UNFINISHED
   return null
 }
@@ -152,23 +160,30 @@ function keysOf(value: unknown): string[] {
   return Object.entries(value).flatMap(([key, item]) => [key, ...keysOf(item)])
 }
 
-/** How many lists and objects deep a JSON value nests. */
-function depthOf(value: unknown): number {
-  if (typeof value !== 'object' || value === null) return 0
-  return 1 + Math.max(0, ...Object.values(value).map(depthOf))
+/** The lists and objects among JSON values. */
+const nested = (values: unknown[]) => values.filter((value) => typeof value === 'object' && value !== null)
+
+/** Whether a JSON value nests more than `most` lists and objects deep — read a level at a time: any depth may be typed. */
+function deeperThan(value: unknown, most: number): boolean {
+  let level = nested([value])
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth === most) return true
+    level = nested(level.flatMap((item): unknown[] => Object.values(item)))
+  }
+  return false
 }
 
 /** Why a JSON body cannot be sent; null when it can. A placeholder outside quotes is said by name. */
 export function jsonProblem(json: string): string | null {
   if (json.trim() === '') return 'بدنه JSON خالی است.'
-  if (lengthOf(json) > JSON_MOST) return `بدنه JSON بلندتر از ${formatNumber(JSON_MOST)} حرف است.`
+  if (lengthOf(json) > JSON_MOST) return `بدنه JSON بلندتر از ${JSON_MOST} حرف است.`
   if (hasControl(json, true)) return 'بدنه JSON حرف کنترلی دارد؛ جز فاصله، تب و خط تازه چیزی از این دست نمی‌آید.'
   const bare = unquotedPlaceholder(json)
   if (bare !== null) return `جای‌نمای ${bare} باید داخل گیومه باشد: "${bare}" (عدد و true/false خودشان درست فرستاده می‌شوند).`
   const body = parsedJson(json)
   if (body === undefined) return 'متن JSON درست نیست؛ ویرگول‌ها، گیومه‌ها و آکولادها را بررسی کنید.'
   if (typeof body !== 'object' || body === null) return 'بدنه JSON باید یک شیء {…} یا لیست […] باشد.'
-  if (depthOf(body) > JSON_DEPTH_MOST) return `بدنه JSON بیش از ${formatNumber(JSON_DEPTH_MOST)} لایه تو در تو دارد.`
+  if (deeperThan(body, JSON_DEPTH_MOST)) return `بدنه JSON بیش از ${JSON_DEPTH_MOST} لایه تو در تو دارد.`
   if (keysOf(body).some((key) => key.includes('{{'))) return 'جای‌نما در نام کلیدها نمی‌آید؛ فقط در مقدارها.'
   if (stringsOf(body).some(unfinished)) return UNFINISHED
   return null
@@ -199,14 +214,14 @@ function placeholderHints(slot: RequestSlot, at: string, templates: string[], pa
  * too long or with a control character; a value too long, broken over lines or left with a placeholder unfinished.
  */
 function rowHints(label: string, rows: Pair[], nameMost = ROW_NAME_MOST): Hint[] {
-  if (rows.length > ROWS_MOST) return [{ at: '', message: `${label} حداکثر ${formatNumber(ROWS_MOST)} ردیف دارد.` }]
+  if (rows.length > ROWS_MOST) return [{ at: '', message: `${label} حداکثر ${ROWS_MOST} ردیف دارد.` }]
   const names = rows.map(([name = '']) => name)
   const values = rows.map(([, value = '']) => value)
   const faults = [
     names.some((name) => name.trim() === '') && `نام یکی از ${label} خالی است.`,
     names.some((name) => name.includes('{{')) && `نام ${label} جای‌نما نمی‌گیرد؛ فقط مقدارشان.`,
-    names.some((name) => lengthOf(name) > nameMost || hasControl(name)) && `نام یکی از ${label} بلندتر از ${formatNumber(nameMost)} حرف است یا حرف کنترلی دارد.`,
-    values.some((value) => lengthOf(value) > VALUE_MOST || hasControl(value)) && `مقدار یکی از ${label} بلندتر از ${formatNumber(VALUE_MOST)} حرف است یا خط تازه یا حرف کنترلی دارد.`,
+    names.some((name) => lengthOf(name) > nameMost || hasControl(name)) && `نام یکی از ${label} بلندتر از ${nameMost} حرف است یا حرف کنترلی دارد.`,
+    values.some((value) => lengthOf(value) > VALUE_MOST || hasControl(value)) && `مقدار یکی از ${label} بلندتر از ${VALUE_MOST} حرف است یا خط تازه یا حرف کنترلی دارد.`,
     values.some(unfinished) && UNFINISHED,
   ]
   return faults.filter((fault) => typeof fault === 'string').map((message) => ({ at: '', message }))
@@ -272,7 +287,7 @@ function requestHints(slot: RequestSlot, request: RecipeRequest, at: string, pac
 function answerPathHint(at: string, label: string, path: string | undefined): Hint[] {
   if (path === undefined) return []
   if (!isPath(path)) return [{ at, message: `مسیر «${label}» درست نوشته نشده؛ بخش‌ها با یک نقطه جدا می‌شوند (data.user.name).` }]
-  if (lengthOf(path) > ANSWER_PATH_MOST || hasControl(path)) return [{ at, message: `مسیر «${label}» بلندتر از ${formatNumber(ANSWER_PATH_MOST)} حرف است یا حرف کنترلی دارد.` }]
+  if (lengthOf(path) > ANSWER_PATH_MOST || hasControl(path)) return [{ at, message: `مسیر «${label}» بلندتر از ${ANSWER_PATH_MOST} حرف است یا حرف کنترلی دارد.` }]
   return []
 }
 
@@ -288,9 +303,9 @@ function requiredPathHint(at: string, label: string, path: string | undefined): 
 function matchHints(at: string, label: string, match: RecipeMatch): Hint[] {
   const statuses = match.status ?? []
   const contains = match.contains ?? ''
-  if (statuses.length > STATUSES_MOST) return [{ at, message: `${label}: حداکثر ${formatNumber(STATUSES_MOST)} کد وضعیت.` }]
+  if (statuses.length > STATUSES_MOST) return [{ at, message: `${label}: حداکثر ${STATUSES_MOST} کد وضعیت.` }]
   if (statuses.some((code) => code < 100 || code > 599)) return [{ at, message: `${label}: کد وضعیت باید بین ۱۰۰ و ۵۹۹ باشد.` }]
-  if (lengthOf(contains) > CONTAINS_MOST || hasControl(contains)) return [{ at, message: `${label}: متن بلندتر از ${formatNumber(CONTAINS_MOST)} حرف است یا حرف کنترلی دارد.` }]
+  if (lengthOf(contains) > CONTAINS_MOST || hasControl(contains)) return [{ at, message: `${label}: متن بلندتر از ${CONTAINS_MOST} حرف است یا حرف کنترلی دارد.` }]
   if (statuses.length === 0 && contains === '')
     return [{ at, message: (match.path ?? '') !== '' ? `${label}: متنی را که در آن مسیر می‌آید بنویسید.` : `${label}: کدهای وضعیت، یا متنی را که جواب باید داشته باشد بنویسید.` }]
   return answerPathHint(at, label, match.path)
@@ -303,7 +318,7 @@ function matchHints(at: string, label: string, match: RecipeMatch): Hint[] {
 function flagHints(at: string, label: string, word: string, flag: RecipeFlag | undefined): Hint[] {
   if (!flag?.path) return []
   if (flag.values.length === 0) return [{ at, message: `دست‌کم یک مقدار که یعنی «${word}» بنویسید.` }]
-  if (flag.values.length > ON_MOST) return [{ at, message: `حداکثر ${formatNumber(ON_MOST)} مقدار برای «${word}».` }]
+  if (flag.values.length > ON_MOST) return [{ at, message: `حداکثر ${ON_MOST} مقدار برای «${word}».` }]
   return answerPathHint(at, label, flag.path)
 }
 
@@ -321,7 +336,7 @@ function sendHints(at: string, send: { in: string; name: string; value: string }
   else if (!SEND_NAME.test(send.name)) hints.push({ at, message: 'نام هدر، پارامتر یا کوکی توکن فقط حرف انگلیسی، عدد و - _ . دارد (حداکثر ۱۰۰ حرف).' })
   if (send.in === 'query') return hints
   if (!send.value.includes(written('token'))) hints.push({ at, message: `مقدار فرستاده‌شده باید ${written('token')} را داشته باشد.` })
-  if (lengthOf(send.value) > SEND_VALUE_MOST || hasControl(send.value)) hints.push({ at, message: `مقدار فرستاده‌شده بلندتر از ${formatNumber(SEND_VALUE_MOST)} حرف است یا حرف کنترلی دارد.` })
+  if (lengthOf(send.value) > SEND_VALUE_MOST || hasControl(send.value)) hints.push({ at, message: `مقدار فرستاده‌شده بلندتر از ${SEND_VALUE_MOST} حرف است یا حرف کنترلی دارد.` })
   if (unfinished(send.value)) hints.push({ at, message: UNFINISHED })
   for (const name of placeholdersIn(send.value)) if (!TOKEN_ONLY.includes(name)) hints.push({ at, message: `${written(name)} در فرستادن توکن به کار نمی‌آید؛ فقط ${written('token')}.` })
   return hints
@@ -342,7 +357,7 @@ function authHints(recipe: Recipe): Hint[] {
     })
   if (login.token_path !== '') hints.push(...(login.send ? sendHints('auth.login.send', login.send) : [{ at: 'auth.login.send', message: 'گفته نشده توکن ورود چطور فرستاده شود.' }]))
   if (!Number.isInteger(login.minutes) || login.minutes < MINUTES.min || login.minutes > MINUTES.max)
-    hints.push({ at: 'auth.login.minutes', message: `مدت نگه داشتن ورود باید بین ${formatNumber(MINUTES.min)} و ${formatNumber(MINUTES.max)} دقیقه باشد.` })
+    hints.push({ at: 'auth.login.minutes', message: `مدت نگه داشتن ورود باید بین ${MINUTES.min} و ${MINUTES.max} دقیقه باشد.` })
   return hints
 }
 
@@ -364,26 +379,26 @@ function userHints(recipe: Recipe, packages: boolean): Hint[] {
   if (user.expire.path === '') hints.push({ at: 'user.expire', message: 'جای انقضای کاربر در جواب گفته نشده.' })
   if (user.enabled.path === '') hints.push({ at: 'user.enabled', message: 'جای روشن یا خاموش بودن کاربر در جواب گفته نشده.' })
   else if (user.enabled.on.length === 0) hints.push({ at: 'user.enabled', message: 'دست‌کم یک مقدار که یعنی «روشن» بنویسید.' })
-  else if (user.enabled.on.length > ON_MOST) hints.push({ at: 'user.enabled', message: `حداکثر ${formatNumber(ON_MOST)} مقدار برای «روشن».` })
+  else if (user.enabled.on.length > ON_MOST) hints.push({ at: 'user.enabled', message: `حداکثر ${ON_MOST} مقدار برای «روشن».` })
   if (!user.used?.path && !(user.upload?.path && user.download?.path)) hints.push({ at: 'user.used', message: 'جای مصرف کاربر (یا آپلود و دانلودش) در جواب گفته نشده.' })
   for (const field of VALUE_FIELD_ORDER) {
     const value: { path: string; unit?: string } | undefined = user[field]
     if (value === undefined || value.path === '') continue
     hints.push(...unitHint(field, value.unit), ...answerPathHint(`user.${field}`, VALUE_FIELDS[field].label, value.path))
   }
-  hints.push(...answerPathHint('user.root', 'جای کاربر در جواب', user.root), ...answerPathHint('user.name', 'نام کاربر', user.name), ...answerPathHint('user.id', 'شناسه کاربر', user.id))
-  hints.push(...answerPathHint('user.second_id', 'شناسه دوم', user.second_id))
+  hints.push(...answerPathHint('user.root', 'جای کاربر در جواب', user.root), ...answerPathHint('user.name', USER_LABELS.name, user.name), ...answerPathHint('user.id', USER_LABELS.id, user.id))
+  hints.push(...answerPathHint('user.second_id', USER_LABELS.second_id, user.second_id))
   if ((user.total ?? '') !== '') {
     hints.push(...answerPathHint('user.total', 'تعداد کل در جواب', user.total))
     if (!user.many) hints.push({ at: 'user.total', message: '«تعداد کل در جواب» فقط با «در این جا لیستی از کاربرهاست» به کار می‌رود.' })
   }
   hints.push(
-    ...answerPathHint('user.enabled', 'روشن بودن', user.enabled.path),
-    ...answerPathHint('user.link', 'لینک اشتراک', user.link?.path),
-    ...answerPathHint('user.configs', 'کانفیگ‌ها', user.configs?.path),
-    ...flagHints('user.ended', 'تمام شده', 'تمام شده', user.ended),
-    ...answerPathHint('user.credentials', 'نام کاربری', user.credentials?.username),
-    ...answerPathHint('user.credentials', 'رمز', user.credentials?.password),
+    ...answerPathHint('user.enabled', USER_LABELS.enabled, user.enabled.path),
+    ...answerPathHint('user.link', USER_LABELS.link, user.link?.path),
+    ...answerPathHint('user.configs', USER_LABELS.configs, user.configs?.path),
+    ...flagHints('user.ended', USER_LABELS.ended, 'تمام شده', user.ended),
+    ...answerPathHint('user.credentials', CREDENTIAL_LABELS.username, user.credentials?.username),
+    ...answerPathHint('user.credentials', CREDENTIAL_LABELS.password, user.credentials?.password),
   )
   const prefix = user.link?.prefix ?? ''
   if (user.link?.path && prefix !== '' && (!/^https?:\/\/[^/\s?#]+/i.test(prefix) || lengthOf(prefix) > PREFIX_MOST || hasControl(prefix)))
@@ -400,7 +415,7 @@ function userHints(recipe: Recipe, packages: boolean): Hint[] {
 /** An on/off word's faults: empty, too long, or with a control character. */
 function wordHints(at: string, label: string, word: string): Hint[] {
   if (word.trim() === '') return [{ at, message: `کلمه ${label} خالی است.` }]
-  if (lengthOf(word) > WORD_MOST || hasControl(word)) return [{ at, message: `کلمه ${label} بلندتر از ${formatNumber(WORD_MOST)} حرف است یا حرف کنترلی دارد.` }]
+  if (lengthOf(word) > WORD_MOST || hasControl(word)) return [{ at, message: `کلمه ${label} بلندتر از ${WORD_MOST} حرف است یا حرف کنترلی دارد.` }]
   return []
 }
 
@@ -410,7 +425,7 @@ function secretHints(recipe: Recipe, packages: boolean): Hint[] {
   if (!secret) return usersOf(recipe, 'secret').map((key) => ({ at: 'secret', message: `${requestName(key, packages)}: ${written('secret')} به کار رفته، ولی «رمز کاربرها» روشن نیست.` }))
   const hints: Hint[] = []
   if (!Number.isInteger(secret.length) || secret.length < SECRET_LENGTH.min || secret.length > SECRET_LENGTH.max)
-    hints.push({ at: 'secret', message: `طول رمز باید بین ${formatNumber(SECRET_LENGTH.min)} و ${formatNumber(SECRET_LENGTH.max)} حرف باشد.` })
+    hints.push({ at: 'secret', message: `طول رمز باید بین ${SECRET_LENGTH.min} و ${SECRET_LENGTH.max} حرف باشد.` })
   if (!SECRET_CHARS.includes(secret.chars)) hints.push({ at: 'secret', message: 'حرف‌های مجاز رمز را انتخاب کنید.' })
   return hints
 }
@@ -425,8 +440,7 @@ function pagingHints(slot: 'list' | 'packages', request: RecipeRequest, pageSize
       ? [{ at: `requests.${slot}`, message: `${requestName(slot, packages)}: ${written('page_size')} فقط همراه ${written('page')} یا ${written('offset')} به کار می‌رود.` }]
       : []
   if (pageSize === undefined) return [{ at, message: `${requestName(slot, packages)} صفحه‌به‌صفحه می‌خواند؛ «${label}» را بنویسید.` }]
-  if (!Number.isInteger(pageSize) || pageSize < PAGE_SIZE.min || pageSize > PAGE_SIZE.max)
-    return [{ at, message: `«${label}» باید بین ${formatNumber(PAGE_SIZE.min)} و ${formatNumber(PAGE_SIZE.max)} باشد.` }]
+  if (!Number.isInteger(pageSize) || pageSize < PAGE_SIZE.min || pageSize > PAGE_SIZE.max) return [{ at, message: `«${label}» باید بین ${PAGE_SIZE.min} و ${PAGE_SIZE.max} باشد.` }]
   return []
 }
 
@@ -437,15 +451,15 @@ function packagesHints(recipe: Recipe): Hint[] {
   const unlimited = map.unlimited ?? []
   const hints = [
     ...answerPathHint('packages.items', 'جای پکیج‌ها', map.items),
-    ...requiredPathHint('packages.key', 'شناسه پکیج', map.key),
-    ...requiredPathHint('packages.title', 'نام پکیج', map.title),
-    ...requiredPathHint('packages.traffic', 'حجم پکیج', map.traffic.path),
-    ...requiredPathHint('packages.days', 'روزهای پکیج', map.days),
-    ...answerPathHint('packages.devices', 'تعداد کاربر پکیج', map.devices),
-    ...answerPathHint('packages.price', 'قیمت پکیج', map.price),
+    ...requiredPathHint('packages.key', PACKAGE_FIELDS.key, map.key),
+    ...requiredPathHint('packages.title', PACKAGE_FIELDS.title, map.title),
+    ...requiredPathHint('packages.traffic', PACKAGE_FIELDS.traffic, map.traffic.path),
+    ...requiredPathHint('packages.days', PACKAGE_FIELDS.days, map.days),
+    ...answerPathHint('packages.devices', PACKAGE_FIELDS.devices, map.devices),
+    ...answerPathHint('packages.price', PACKAGE_FIELDS.price, map.price),
   ]
   if (unlimited.length > UNLIMITED_MOST || unlimited.some((word) => word.trim() === '' || lengthOf(word) > WORD_MOST || hasControl(word)))
-    hints.push({ at: 'packages.unlimited', message: `«مقدارهای حجم نامحدود» حداکثر ${formatNumber(UNLIMITED_MOST)} کلمه است، هر کدام تا ${formatNumber(WORD_MOST)} حرف.` })
+    hints.push({ at: 'packages.unlimited', message: `«مقدارهای حجم نامحدود» حداکثر ${UNLIMITED_MOST} کلمه است، هر کدام تا ${WORD_MOST} حرف.` })
   return hints
 }
 
@@ -507,8 +521,8 @@ export function recipeHints(recipe: Recipe, delivery?: Delivery): Hint[] {
   const hints: Hint[] = [...authHints(recipe)]
   const { names, values, requests } = recipe
 
-  if (!Number.isInteger(names.min) || names.min < 1 || names.min > MIN_MOST) hints.push({ at: 'names.min', message: `کوتاه‌ترین نام باید بین ۱ و ${formatNumber(MIN_MOST)} حرف باشد.` })
-  if (!Number.isInteger(names.max) || names.max < names.min || names.max > MAX_MOST) hints.push({ at: 'names.max', message: `بلندترین نام باید بین کوتاه‌ترین و ${formatNumber(MAX_MOST)} حرف باشد.` })
+  if (!Number.isInteger(names.min) || names.min < 1 || names.min > MIN_MOST) hints.push({ at: 'names.min', message: `کوتاه‌ترین نام باید بین 1 و ${MIN_MOST} حرف باشد.` })
+  if (!Number.isInteger(names.max) || names.max < names.min || names.max > MAX_MOST) hints.push({ at: 'names.max', message: `بلندترین نام باید بین کوتاه‌ترین و ${MAX_MOST} حرف باشد.` })
   hints.push(...wordHints('values.on', 'وضعیت روشن', values.on), ...wordHints('values.off', 'وضعیت خاموش', values.off))
   if (values.on.trim() !== '' && values.on === values.off) hints.push({ at: 'values.off', message: 'کلمه‌های روشن و خاموش یکی هستند.' })
   hints.push(...secretHints(recipe, packages))
@@ -542,7 +556,7 @@ export function recipeHints(recipe: Recipe, delivery?: Delivery): Hint[] {
   if (recipe.errors.no_credit) hints.push(...matchHints('errors.no_credit', '«اعتبار کافی نیست»', recipe.errors.no_credit))
   hints.push(...answerPathHint('errors.message', 'جای متن خطای پنل', recipe.errors.message))
 
-  if (new TextEncoder().encode(JSON.stringify(recipeToSend(recipe))).length > RECIPE_MOST) hints.push({ at: 'recipe', message: `دستورها بزرگ‌تر از ${formatNumber(RECIPE_MOST / 1024)} کیلوبایت است.` })
+  if (new TextEncoder().encode(JSON.stringify(recipeToSend(recipe))).length > RECIPE_MOST) hints.push({ at: 'recipe', message: `دستورها بزرگ‌تر از ${RECIPE_MOST / 1024} کیلوبایت است.` })
 
   return [...hints, ...notes(recipe, delivery, packages)]
 }
@@ -559,7 +573,7 @@ const ABSENT_OF: { value: 'unlimited_traffic' | 'never_expires'; prefix: string;
 
 /**
  * What the shop will not do with the recipe as it is: give the link, the configs or the username and password the
- * delivery hands over — and, on a terms panel, keep to a device limit, or change a limit or an end to none by an update
+ * delivery hands over, or find a new password again once its answer is lost — and, on a terms panel, keep to a device limit, or change a limit or an end to none by an update
  * that leaves the key out. A package panel's terms are its package's: no note on them.
  */
 function notes(recipe: Recipe, delivery: Delivery | undefined, packages: boolean): Hint[] {
@@ -579,6 +593,13 @@ function notes(recipe: Recipe, delivery: Delivery | undefined, packages: boolean
   // A password read from nowhere: no path, and no request that sends the shop's own (Reader::user()).
   if (credentials && user.credentials && !user.credentials.password && usersOf(recipe, 'secret').length === 0)
     said.push({ at: 'user.credentials', message: `جای رمز گفته نشده و هیچ درخواستی ${written('secret')} نمی‌فرستد؛ مشتری رمزی نمی‌گیرد.`, note: true })
+  // A new link whose answer never comes loses the password it sent, unless a read of the user says it.
+  if (credentials && !user.credentials?.password && usersOf(recipe, 'secret').includes('rotate'))
+    said.push({
+      at: 'user.credentials',
+      message: `«تغییر لینک» رمز تازه می‌فرستد، ولی جای رمز در جواب خواندن کاربر گفته نشده؛ اگر جواب پنل به تغییر لینک نرسد، رمز تازه گم می‌شود و مشتری باید دوباره لینکش را تغییر دهد.`,
+      note: true,
+    })
   if (packages) return said
   // A device limit is kept only when it is read and every request setting a user's terms sends it (an extra device goes by an update).
   const terms = TERM_REQUESTS.flatMap((key) => recipe.requests[key] ?? [])

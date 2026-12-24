@@ -18,7 +18,8 @@ final class Sorting
     /**
      * Renumber the rows: the given ids first, in that order, then the rest in their current order. Duplicates and
      * unknown ids are ignored; one transaction. With `$within`, only the rows it keeps are one list (a platform's guides,
-     * numbered on their own): an id outside it is unknown.
+     * numbered on their own): an id outside it is unknown. A row's place is no save of it: its `updated_at` stays, or a form
+     * open on it would be refused (OpenedRow).
      *
      * @param class-string<Model> $model
      * @param list<int> $ids
@@ -30,16 +31,15 @@ final class Sorting
         self::refuseTooMany($ids);
 
         $rows = static fn(): Builder => $within === null ? $model::query() : $within($model::query());
-        $ids = array_values(array_unique(array_map(intval(...), $ids)));
+        $ids = array_values(array_unique($ids));
         if ($within !== null) {
-            $known = array_map(intval(...), $rows()->whereIn('id', $ids)->pluck('id')->all());
-            $ids = array_values(array_intersect($ids, $known));
+            $ids = array_values(array_intersect($ids, $rows()->whereIn('id', $ids)->pluck('id')->all()));
         }
         $rest = $rows()->whereNotIn('id', $ids)->oldest('sort')->oldest('id')->pluck('id')->all();
 
         $model::query()->getConnection()->transaction(static function () use ($rows, $ids, $rest): void {
             foreach (array_merge($ids, $rest) as $position => $id) {
-                $rows()->whereKey($id)->update(['sort' => $position + 1]);
+                $rows()->whereKey($id)->toBase()->update(['sort' => $position + 1]);
             }
         });
     }

@@ -24,7 +24,7 @@ final class Paths
             if (!is_array($data)) {
                 return [false, null];
             }
-            $key = preg_match('/^\d+$/', $segment) === 1 ? (int) $segment : $segment;
+            $key = preg_match('/^\d+\z/', $segment) === 1 ? (int) $segment : $segment;
             if (!array_key_exists($key, $data)) {
                 return [false, null];
             }

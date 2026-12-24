@@ -8,12 +8,15 @@ use App\Modules\Providers\Drivers\Custom\Recipe\AnswerMatch;
 use App\Modules\Providers\Drivers\Custom\Recipe\Attach;
 use App\Modules\Providers\Drivers\Custom\Recipe\Auth;
 use App\Modules\Providers\Drivers\Custom\Recipe\Request;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
+use App\Modules\Providers\Enums\ConnectionFailure;
 use App\Modules\Providers\Exceptions\AuthenticationException;
+use App\Modules\Providers\Exceptions\ConnectionException;
 use App\Modules\Providers\Exceptions\ProviderException;
 use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\PanelConnection;
 use App\Modules\Providers\Support\PanelHttp;
+use App\Modules\Providers\Support\PanelSecrets;
+use App\Modules\Providers\Support\PanelTokens;
 
 /**
  * HTTP transport of a «پنل سفارشی» panel: a recipe's request written with its values (Templates) and sent through
@@ -23,11 +26,12 @@ use App\Modules\Providers\Support\PanelHttp;
  * goes URL-encoded or as multipart/form-data, whose boundary the shop sets.
  *
  * A sign-in by username and password (`auth.login`) gives a token or a session's cookies, kept for the client's life
- * and, for a saved server, across requests in the panels' token store (MarzbanTokens, encrypted under `panel.tokens`,
+ * and, for a saved server, across requests in the panels' token store (PanelTokens, encrypted under `panel.tokens`,
  * keyed by everything it was issued for: this server, its address and way there, the username and password, the
  * recipe's sign-in) — `minutes` long, or until shortly before the end a JWT names when that is sooner. An answer of 401
- * or 403 to a sign-in kept (not one made for that very call) — or a redirect, to a session of cookies, which a panel of
- * pages sends to its sign-in page once it ends — forgets it, signs in once more and sends the call again. A sign-in's
+ * or 403 to a sign-in kept (not one made for that very call) — or a redirect, to a read on a session of cookies, which a
+ * panel of pages sends to its sign-in page once it ends — forgets it, signs in once more and sends the call again. A
+ * write answered with a redirect is not sent again: a panel of pages answers one it did so too. A sign-in's
  * failure is one before any write (beforeWrite()): the call it was for was not sent; so is a request a value would
  * break (a path left empty, a header with a line break): never sent.
  *
@@ -80,7 +84,7 @@ final class CustomClient
         /** Where the panel's own words of a refusal are (the recipe's `errors.message`). */
         private readonly ?string $messagePath = null,
         /** Where a sign-in outlives the client, for the saved server `$server`; null: for its life alone. */
-        private readonly ?MarzbanTokens $tokens = null,
+        private readonly ?PanelTokens $tokens = null,
         private readonly ?int $server = null,
     ) {}
 
@@ -94,6 +98,17 @@ final class CustomClient
     public function until(?int $seconds): void
     {
         $this->deadline = $seconds === null ? null : self::clock() + $seconds;
+    }
+
+    /**
+     * Whether `$e` is a request the time given (until()) cut short, or never sent for it: the panel's own timeout is no
+     * matter then — the time of all the requests together ran out.
+     */
+    public function ranOut(ProviderException $e): bool
+    {
+        $cut = ($e instanceof ConnectionException && $e->failure === ConnectionFailure::Timeout) || $e->getMessage() === self::OUT_OF_TIME;
+
+        return $cut && $this->deadline !== null && self::clock() >= $this->deadline - 1;
     }
 
     /**
@@ -115,7 +130,9 @@ final class CustomClient
         $fresh = $this->session === null && ($this->session = $this->kept()) === null;
         $session = $this->session ?? $this->signIn();
         $answer = $this->exchange($request, $vars, $session);
-        if (!$fresh && (in_array($answer->status, [401, 403], true) || ($answer->redirects() && $session['kind'] === Attach::COOKIE))) {
+        // A redirect may as well be how the panel says a write was done: such a write is never sent again.
+        $ended = in_array($answer->status, [401, 403], true) || ($answer->redirects() && $session['kind'] === Attach::COOKIE && !CustomApiException::writes($request));
+        if (!$fresh && $ended) {
             $this->http->logger->info('A custom panel at {host} refused the sign-in kept; signing in again', ['host' => parse_url($this->connection->baseUrl, PHP_URL_HOST)]);
             $this->drop($session);
             $answer = $this->exchange($request, $vars, $this->signIn());
@@ -175,17 +192,17 @@ final class CustomClient
                 throw new UnexpectedResponseException($answer->status, location: $this->masked($answer->location), hint: self::HINT_LOGIN_PATH);
             }
             if ($answer->status === 404 || $answer->status >= 500 || AnswerMatch::isPage($answer)) {
-                throw new UnexpectedResponseException($answer->status, $this->masked($answer->excerpt()), hint: self::HINT_LOGIN_PATH);
+                throw new UnexpectedResponseException($answer->status, $answer->excerpt($this->masked(...)), hint: self::HINT_LOGIN_PATH);
             }
 
-            throw AuthenticationException::loginFailed($this->masked(Words::of($answer, $this->messagePath)), false, self::HINT_LOGIN);
+            throw AuthenticationException::loginFailed(Words::of($answer, $this->messagePath, $this->masked(...)), false, self::HINT_LOGIN);
         }
         if ($answer->succeeded() && $login->ok !== null) {
             if (!$answer->isJson) {
-                throw new UnexpectedResponseException($answer->status, $this->masked($answer->excerpt()), hint: self::HINT_LOGIN_PATH);
+                throw new UnexpectedResponseException($answer->status, self::mayGiveToken($answer) ? '' : $answer->excerpt($this->masked(...)), hint: self::HINT_LOGIN_PATH);
             }
             if (!$login->ok->holds($answer->json)) {
-                throw AuthenticationException::loginFailed($this->masked(Words::of($answer, $this->messagePath)), false, self::HINT_LOGIN);
+                throw AuthenticationException::loginFailed(Words::of($answer, $this->messagePath, $this->masked(...)), false, self::HINT_LOGIN);
             }
         }
 
@@ -202,7 +219,16 @@ final class CustomClient
             throw new UnexpectedResponseException($answer->status, hint: self::HINT_NO_TOKEN);
         }
 
-        return ['kind' => 'token', 'value' => trim((string) $token), 'until' => min($until, MarzbanTokens::endOf(trim((string) $token)) ?? $until)];
+        return ['kind' => 'token', 'value' => trim((string) $token), 'until' => min($until, PanelTokens::endOf(trim((string) $token)) ?? $until)];
+    }
+
+    /**
+     * Whether a sign-in's answer the shop could not read may hold, or be, the token it gave: JSON cut short, or a success
+     * that is neither JSON nor a page. None of it is shown or quoted: what it gave is not known, so no mask finds it.
+     */
+    private static function mayGiveToken(Answer $answer): bool
+    {
+        return !$answer->isJson && (PanelHttp::looksJson($answer->body) || ($answer->succeeded() && !AnswerMatch::isPage($answer)));
     }
 
     /**
@@ -248,7 +274,7 @@ final class CustomClient
             throw $e;
         }
         if ($exchange !== null && $this->recorder !== null) {
-            ($this->recorder)($exchange->answered($answer, [...$this->secrets(), ...($given !== null ? $given($answer) : [])]));
+            ($this->recorder)($exchange->answered($given !== null && self::mayGiveToken($answer) ? $answer->hidden() : $answer, [...$this->secrets(), ...($given !== null ? $given($answer) : [])]));
         }
 
         return $answer;
@@ -277,7 +303,7 @@ final class CustomClient
             foreach ($request->headers as [$name, $template]) {
                 $value = Templates::line($template, $vars);
                 if ($value !== null) {
-                    $headers[$name] = $value;
+                    $headers = self::with($headers, $name, $value);
                 }
             }
 
@@ -291,7 +317,7 @@ final class CustomClient
         });
         if ($request->body === 'multipart') {
             // Its boundary is the shop's: a type of the recipe's would lose it.
-            $headers = self::without($headers, 'Content-Type') + ['Content-Type' => "multipart/form-data; boundary={$boundary}"];
+            $headers = self::with($headers, 'Content-Type', "multipart/form-data; boundary={$boundary}");
         } elseif ($body !== null && !self::has($headers, 'Content-Type')) {
             $headers['Content-Type'] = $request->body === 'json' ? 'application/json' : 'application/x-www-form-urlencoded';
         }
@@ -299,12 +325,12 @@ final class CustomClient
         $secret = $masked ? Exchange::MASK : null;
         self::writing($request, 'هدرها', function () use ($session, $secret, $masked, &$headers, &$query): void {
             if ($this->auth->mode === Auth::BASIC) {
-                $headers = self::without($headers, 'Authorization') + ['Authorization' => 'Basic ' . ($secret ?? $this->basic())];
+                $headers = self::with($headers, 'Authorization', 'Basic ' . ($secret ?? $this->basic()));
             } elseif ($this->auth->mode === Auth::TOKEN && $this->auth->token !== null) {
                 self::attach($this->auth->token, $secret ?? (string) $this->token, $headers, $query);
             } elseif ($session !== null && $session['kind'] === Attach::COOKIE) {
                 $cookie = $masked ? (string) preg_replace('/=[^;]*/', '=' . Exchange::MASK, $session['value']) : $session['value'];
-                $headers['Cookie'] = isset($headers['Cookie']) ? $headers['Cookie'] . '; ' . $cookie : $cookie;
+                $headers = self::withCookie($headers, $cookie);
             } elseif ($session !== null && $this->auth->send !== null) {
                 self::attach($this->auth->send, $secret ?? $session['value'], $headers, $query);
             }
@@ -348,12 +374,11 @@ final class CustomClient
         }
         $value = (string) Templates::line($attach->value, Vars::token($token));
         if ($attach->in === Attach::COOKIE) {
-            $cookie = "{$attach->name}={$value}";
-            $headers['Cookie'] = isset($headers['Cookie']) ? $headers['Cookie'] . '; ' . $cookie : $cookie;
+            $headers = self::withCookie($headers, "{$attach->name}={$value}");
 
             return;
         }
-        $headers[$attach->name] = $value;
+        $headers = self::with($headers, $attach->name, $value);
     }
 
     /** @return array{kind: string, value: string, until: int}|null The sign-in kept across requests for this server and these credentials, while its time is not up */
@@ -403,7 +428,7 @@ final class CustomClient
     /** `$text` — the panel's words, a page's start, where a redirect points — with every secret masked: what a failure may quote. */
     public function masked(string $text): string
     {
-        return Exchange::mask($text, $this->secrets());
+        return PanelSecrets::mask($text, $this->secrets());
     }
 
     /**
@@ -413,7 +438,8 @@ final class CustomClient
      */
     private function secrets(): array
     {
-        $secrets = [(string) $this->token, (string) $this->password, ...($this->auth->mode === Auth::BASIC && ($this->password ?? '') !== '' ? [$this->basic()] : []), ...$this->sent];
+        // The username and password as HTTP Basic carries them, whatever the sign-in: a panel may quote a Basic header back.
+        $secrets = [(string) $this->token, (string) $this->password, ...(($this->username ?? '') !== '' && ($this->password ?? '') !== '' ? [$this->basic()] : []), ...$this->sent];
         if ($this->session !== null) {
             $secrets[] = $this->session['value'];
             if ($this->session['kind'] === Attach::COOKIE) {
@@ -514,14 +540,28 @@ final class CustomClient
     }
 
     /**
-     * `$headers` without `$name`, in any case.
+     * `$headers` with `$name` as `$value`, in place of the same header in any case: two spellings of one would go as one
+     * header of both values.
      *
      * @param array<string, string> $headers
      * @return array<string, string>
      */
-    private static function without(array $headers, string $name): array
+    private static function with(array $headers, string $name, string $value): array
     {
-        return array_filter($headers, static fn(string|int $header): bool => strcasecmp((string) $header, $name) !== 0, ARRAY_FILTER_USE_KEY);
+        return array_filter($headers, static fn(string|int $header): bool => strcasecmp((string) $header, $name) !== 0, ARRAY_FILTER_USE_KEY) + [$name => $value];
+    }
+
+    /**
+     * `$headers` with `$cookie` ("name=value", or several) after the cookies the recipe's own header sends.
+     *
+     * @param array<string, string> $headers
+     * @return array<string, string>
+     */
+    private static function withCookie(array $headers, #[\SensitiveParameter] string $cookie): array
+    {
+        $sent = array_filter($headers, static fn(string|int $header): bool => strcasecmp((string) $header, 'Cookie') === 0, ARRAY_FILTER_USE_KEY);
+
+        return self::with($headers, 'Cookie', implode('; ', [...array_values($sent), $cookie]));
     }
 
     /**
@@ -535,8 +575,8 @@ final class CustomClient
         return array_map(static fn(string|int $name, string $value): array => [(string) $name, $value], array_keys($headers), $headers);
     }
 
-    /** Now, as a Unix time with its fraction: the app's clock, which a test may hold or move. */
-    private static function clock(): float
+    /** Now, as a Unix time with its fraction, what a time all requests share is kept by: the app's clock, which a test may hold or move. */
+    public static function clock(): float
     {
         return (float) now()->format('U.u');
     }

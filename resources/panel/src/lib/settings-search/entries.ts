@@ -56,14 +56,14 @@ export function buildIndex(nav: PanelNav): SettingEntry[] {
   }
 
   /** A section's entry, then its settings'. */
-  const addSection = (section: NavSection, place: Place) => {
+  const addSection = (section: NavSection, trail: string[]) => {
     const generated = GENERATED_SETTINGS[section.to]
     const entry = entryWith(
-      { id: `section:${section.to}`, kind: 'section', title: section.title, path: section.to, trail: place.trail, hint: generated?.hint },
+      { id: `section:${section.to}`, kind: 'section', title: section.title, path: section.to, trail, hint: generated?.hint },
       generated?.alias && !same(generated.alias, section.title) ? [generated.alias] : [],
     )
     add(entry)
-    addSettings(section.to, { title: section.title, trail: place.trail }, entry.keywords ?? [])
+    addSettings(section.to, { title: section.title, trail }, entry.keywords ?? [])
   }
 
   /** A page's entry — with its first section's words when that section is the page itself —, then its settings'. */
@@ -111,7 +111,7 @@ export function buildIndex(nav: PanelNav): SettingEntry[] {
       const sections = nav.sections[item.id] ?? []
       const first = sections[0]?.to === item.to ? sections[0] : undefined
       addPage(item, trail, first)
-      for (const section of sections) if (section !== first) addSection(section, { title: section.title, trail: [...trail, item.title] })
+      for (const section of sections) if (section !== first) addSection(section, [...trail, item.title])
     }
   }
 
@@ -121,7 +121,7 @@ export function buildIndex(nav: PanelNav): SettingEntry[] {
     // The group opens at its first section: a page of its own («تنظیمات وب‌سایت»), the settings' link's words on the bot's.
     const page = pageOf(first.to)
     add(entryWith({ id: `page:${page}`, kind: 'page', title: group.title, path: page, trail: [] }, page === nav.settings.item.to ? [nav.settings.item.title] : []))
-    for (const section of group.sections) addSection(section, { title: section.title, trail: [group.title] })
+    for (const section of group.sections) addSection(section, [group.title])
   }
 
   return entries

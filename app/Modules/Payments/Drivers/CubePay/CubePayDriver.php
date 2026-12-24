@@ -10,8 +10,10 @@ use App\Core\Forms\Fields\Secret;
 use App\Core\Forms\Fields\Text;
 use App\Core\Forms\FieldSpec;
 use App\Core\Forms\Form;
+use App\Core\Security\Encrypter;
 use App\Modules\Payments\Contracts\GatewayDriver;
 use App\Modules\Payments\Contracts\GatewayInterface;
+use App\Modules\Payments\Drivers\InToman;
 use App\Modules\Payments\Enums\GatewayKind;
 use App\Support\Money;
 use App\Support\Persian;
@@ -26,10 +28,15 @@ use GuzzleHttp\ClientInterface;
  */
 final class CubePayDriver implements GatewayDriver
 {
+    use InToman;
+
     /** The most a fixed fee may be, in Toman. */
     private const FEE_FIXED_MAX = 1_000_000;
 
-    public function __construct(private readonly ClientInterface $http) {}
+    public function __construct(
+        private readonly ClientInterface $http,
+        private readonly Encrypter $encrypter,
+    ) {}
 
     public function key(): string
     {
@@ -47,7 +54,7 @@ final class CubePayDriver implements GatewayDriver
                     'token',
                     'token',
                     '',
-                    pattern: '/^[\x21-\x7e]{8,255}$/',
+                    pattern: '/^[\x21-\x7e]{8,255}$/D',
                     mismatch: 'توکن API را همان‌طور که ربات CubePay نشان می‌دهد کپی کنید؛ فاصله و حروف فارسی ندارد.',
                     missing: 'توکن API را از ربات CubePay وارد کنید.',
                     spec: new FieldSpec('توکن API', hint: "از ربات \u{200E}@cubepy_bot، بخش «🔗 پنل من». فقط فروشگاه آن را دارد و رمزنگاری‌شده نگه داشته می‌شود.", ltr: true),
@@ -94,7 +101,7 @@ final class CubePayDriver implements GatewayDriver
         $percent = self::feePercent($settings);
         $fixed = self::feeFixed($settings);
         $parts = array_filter([
-            $percent !== '0' ? Persian::digits($percent) . '٪' : null,
+            $percent !== '0' ? Persian::percent($percent) : null,
             $fixed > 0 ? Money::format($fixed) : null,
         ]);
 
@@ -103,7 +110,7 @@ final class CubePayDriver implements GatewayDriver
 
     public function gateway(array $settings): GatewayInterface
     {
-        return new CubePayGateway(is_string($settings['token'] ?? null) ? $settings['token'] : '', $this->http, self::feePercent($settings), self::feeFixed($settings));
+        return new CubePayGateway(is_string($settings['token'] ?? null) ? $settings['token'] : '', $this->http, $this->encrypter, self::feePercent($settings), self::feeFixed($settings));
     }
 
     /**

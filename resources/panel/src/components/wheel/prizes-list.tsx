@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PrizeForm } from '@/components/wheel/prize-form'
 import { api } from '@/lib/api'
 import type { WheelPrizeRow, WheelPrizesResponse, WheelPrizeSwitchRequest } from '@/lib/api-types'
+import { isolate } from '@/lib/direction'
 import { formatGb, formatMoney, formatNumber, formatPercent } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { WHEEL_PRIZE_KIND } from '@/lib/statuses'
@@ -20,7 +21,7 @@ import { useRows } from '@/lib/use-rows'
 const prizesQuery = queryOptions({ queryKey: queryKeys.wheelPrizes, queryFn: () => api.get<WheelPrizesResponse>('/wheel/prizes') })
 
 /** What a slice gives, in a word under its label: «۱۰ گیگابایت حجم», «سرویس «یک‌ماهه»». */
-function prizeWorth(prize: Pick<WheelPrizeRow, 'kind' | 'amount' | 'plan'>): string {
+function prizeWorth(prize: Pick<WheelPrizeRow, 'kind' | 'amount' | 'plan' | 'plan_hidden'>): string {
   const amount = Number(prize.amount ?? 0)
   switch (prize.kind) {
     case 'wallet':
@@ -30,18 +31,20 @@ function prizeWorth(prize: Pick<WheelPrizeRow, 'kind' | 'amount' | 'plan'>): str
     case 'days':
       return `${formatNumber(amount)} روز زمان`
     case 'plan':
-      return prize.plan ? `سرویس «${prize.plan.name}»` : 'سرویس رایگان — پلنش حذف شده'
+      if (!prize.plan) return 'سرویس رایگان — پلنش حذف شده'
+      return prize.plan_hidden ? `سرویس «${isolate(prize.plan.name)}» — پلنش از فروش پنهان شده` : `سرویس «${isolate(prize.plan.name)}»`
     case 'nothing':
       return WHEEL_PRIZE_KIND.nothing
   }
 }
 
 /**
- * Whether the wheel may land on a slice (LuckyWheel::spin()): switched on and, a free service, its plan still there — a
- * slice whose plan was deleted is never drawn and its share goes to the rest.
+ * Whether the wheel may land on a slice (LuckyWheel::spin()): switched on and, a free service, its plan still there and
+ * not hidden from this shop's sale since — a slice whose plan was deleted or hidden is never drawn and its share goes to
+ * the rest.
  */
-function isDrawn(prize: Pick<WheelPrizeRow, 'enabled' | 'kind' | 'plan'>): boolean {
-  return prize.enabled && (prize.kind !== 'plan' || prize.plan != null)
+function isDrawn(prize: Pick<WheelPrizeRow, 'enabled' | 'kind' | 'plan' | 'plan_hidden'>): boolean {
+  return prize.enabled && (prize.kind !== 'plan' || (prize.plan != null && !prize.plan_hidden))
 }
 
 /** A drawn slice's weight as the wheel draws by it: at least one. */
@@ -126,7 +129,7 @@ export function PrizesList() {
         </p>
       )}
 
-      <EditorModal editor={editor} title={(prize) => (prize ? `ویرایش «${prize.label}»` : 'افزودن جایزه')}>
+      <EditorModal editor={editor} rows={list.rows} title={(prize) => (prize ? `ویرایش «${isolate(prize.label)}»` : 'افزودن جایزه')}>
         {(prize) => (
           <PrizeForm
             prize={prize}
@@ -144,7 +147,7 @@ export function PrizesList() {
         row={removing}
         remove={list.remove}
         title="حذف جایزه"
-        description={(prize) => `«${prize.label}» از گردونه حذف می‌شود.`}
+        description={(prize) => `«${isolate(prize.label)}» از گردونه حذف می‌شود.`}
         details={() => 'چرخش‌هایی که روی این جایزه ایستاده‌اند همان‌طور در لیست چرخش‌ها می‌مانند. برای کنار گذاشتن موقت، کافی است آن را غیرفعال کنید.'}
         removed="جایزه حذف شد"
         onClose={() => setRemoving(null)}

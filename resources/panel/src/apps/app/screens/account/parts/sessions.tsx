@@ -6,7 +6,7 @@ import { store } from '@/apps/app/lib/store'
 import { confirmBox } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
 import { Section } from '@/apps/app/ui/section'
-import { ErrorView, Skeleton } from '@/apps/app/ui/states'
+import { FirstRead, Skeleton } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { Badge, IconTile } from '@/apps/app/ui/visuals'
 import type { StoreSession, StoreSessionsResponse } from '@/lib/api-types'
@@ -70,19 +70,19 @@ export function SessionsSection() {
 
   return (
     <Section title="دستگاه‌ها" footer="دستگاهی را نمی‌شناسید؟ آن را از حساب خارج کنید.">
-      {sessions.isError ? (
-        <ErrorView error={sessions.error} retry={() => void sessions.refetch()} />
-      ) : sessions.data === undefined ? (
-        <div className="flex flex-col gap-3 p-4">
-          <Skeleton className="h-10" />
-          <Skeleton className="h-10" />
-        </div>
-      ) : (
+      {sessions.data !== undefined ? (
         <ul>
           {sessions.data.sessions.map((session) => (
             <SessionRow key={session.id} session={session} ending={end.isPending && end.variables === session.id} onEnd={() => void ask(session)} />
           ))}
         </ul>
+      ) : (
+        <FirstRead of={sessions}>
+          <div className="flex flex-col gap-3 p-4" role="status" aria-label="در حال بارگذاری">
+            <Skeleton className="h-10" />
+            <Skeleton className="h-10" />
+          </div>
+        </FirstRead>
       )}
     </Section>
   )

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Bot\Tutorials;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Http\LongRunning;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Sections\Bot\BotScreens;
 use App\Modules\Telegram\Admin\Sections\Bot\Texts\PremiumEmojisScreen;
@@ -19,21 +20,34 @@ use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Nav;
 use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\Words;
-use App\Modules\Telegram\Api\Refusal;
-use App\Modules\Telegram\Api\TelegramApiException;
+use App\Modules\Telegram\Api\BotApi;
 use App\Modules\Telegram\Texts\TelegramHtml;
+use App\Modules\Tutorials\Enums\MediaKind;
+use App\Modules\Tutorials\Support\Defaults;
 use App\Support\Persian;
 
 /**
  * How the «📚 آموزش‌ها» screens read and say the shop's «آموزش»: the panel's one answer of it (GET /tutorials) — every
  * platform with its guides and their media — and a platform, a guide or a media item found in it by id; the path they
- * are under; a media item's kind and whether its file is to be had («فقط در ربات», «فایل در دسترس نیست»); the presets
- * of «اتصال سریع»; the words of a question for Telegram HTML (a guide's steps, a note, a caption); and what is done
- * without the panel's API — a file the admin sends kept by its Telegram file id, the preview — in the bot of the shop
- * on screen alone (here()): a file id is one bot's.
+ * are under; a media item's kind and whether its file is to be had («فقط در ربات», «فایل در دسترس نیست», «وضعیت فایل
+ * خوانده نشد»); the presets of «اتصال سریع»; the words of a question for Telegram HTML (a guide's steps, a note, a
+ * caption); and what is done without the panel's API — a file the admin sends kept by its Telegram file id (the file a
+ * message carries: file()), the preview — in the bot of the shop on screen alone (here()): a file id is one bot's.
  */
 final class TutorialsFmt
 {
+    /** The messages a guide's media cannot be: no file the bot sends again. */
+    public const NOT_MEDIA = ['sticker', 'voice', 'audio', 'video_note', 'location', 'venue', 'contact', 'poll', 'dice'];
+
+    /** Where a file item's check failed this time (`check_failed`): nothing is known of the file itself. */
+    public const UNCHECKED = '⚠️ وضعیت فایل خوانده نشد';
+
+    /** What that means, said beside it (the panel's words: about the check, not the file). */
+    public const UNCHECKED_WHY = 'این بار معلوم نشد فایل روی سرور یا در ربات هست یا نه؛ شاید خود فایل مشکلی نداشته باشد، ولی مینی‌اپ و وب‌سایت فعلا نشانش نمی‌دهند. صفحه را دوباره باز کنید؛ اگر باز هم همین بود، فایل را جایگزین کنید.';
+
+    /** Seconds an update runs on past a file's download (BotApi::uploadTimeout() of its size): the rest of it. */
+    private const AFTER_DOWNLOAD = 60;
+
     /** The area's title, as the «🤖 ربات» menu lists it. */
     public const TITLE = Icons::TUTORIALS . ' آموزش‌ها';
 
@@ -52,10 +66,10 @@ final class TutorialsFmt
      * @var array<string, array{0: string, 1: string|null}>
      */
     public const PRESETS = [
-        'v2rayng' => ['v2rayNG', 'v2rayng://install-sub?url={link_encoded}#{name}'],
-        'happ' => ['Happ', 'happ://add/{link}'],
-        'hiddify' => ['Hiddify', 'hiddify://import/{link}#{name}'],
-        'streisand' => ['Streisand', 'streisand://import/{link}#{name}'],
+        'v2rayng' => ['v2rayNG', Defaults::IMPORT_URLS['v2rayng']],
+        'happ' => ['Happ', Defaults::IMPORT_URLS['happ']],
+        'hiddify' => ['Hiddify', Defaults::IMPORT_URLS['hiddify']],
+        'streisand' => ['Streisand', Defaults::IMPORT_URLS['streisand']],
         'none' => ['🚫 بدون اتصال سریع', null],
     ];
 
@@ -63,16 +77,13 @@ final class TutorialsFmt
     public const AS_FILE = '📎 در ربات به صورت فایل';
 
     /** Why, on the picture's page. */
-    public const AS_FILE_WHY = 'تلگرام عکسی با این اندازه (خیلی بزرگ یا خیلی کشیده) را عکس نمی‌گیرد؛ ربات آن را جدا و به صورت فایل می‌فرستد. مینی‌اپ و وب‌سایت آن را عکس نشان می‌دهند.';
+    public const AS_FILE_WHY = 'تلگرام عکسی با این اندازه (خیلی بزرگ یا خیلی کشیده) را به صورت عکس قبول نمی‌کند؛ ربات آن را جدا و به صورت فایل می‌فرستد. مینی‌اپ و وب‌سایت خود عکس را نشان می‌دهند.';
 
     /** Said where a file would be sent or a preview asked in another shop's bot (here()). */
-    public const OWN_BOT = 'رسانه فایلی و پیش‌نمایش را از ربات همین فروشگاه بفرستید و بگیرید: هر فایل در تلگرام مال رباتی است که آن را گرفته است. لینک را از همین‌جا هم می‌شود گذاشت.';
+    public const OWN_BOT = 'فرستادن فایل و دیدن پیش‌نمایش فقط از ربات همین فروشگاه ممکن است: هر فایل در تلگرام مال رباتی است که آن را گرفته است. لینک را از همین‌جا هم می‌توانید بگذارید.';
 
-    /** What a question for Telegram HTML words says: sent as a message, its formatting kept (bot texts' «پیام»). */
-    public const FORMATTED = 'همان‌طور که می‌خواهید مشتری ببیند بفرستید: پررنگ، کج، زیرخط، خط‌خورده، کد، مخفی، نقل‌قول، لینک و ایموجی پرمیوم همان‌طور ذخیره می‌شود.';
-
-    /** What a question for the same words as code says. */
-    public const CODE = "کد \u{2068}HTML\u{2069} را بفرستید، همان‌طور که در پنل نوشته می‌شود: تگ‌هایی مثل \u{2068}&lt;b&gt;…&lt;/b&gt;\u{2069}؛ برای نوشتن خود نماد \u{2068}&lt;\u{2069} از \u{2068}&amp;lt;\u{2069} استفاده کنید.";
+    /** A file's size and what it means, said where one is asked for: Telegram hands a bot 20 MB at most (BotApi::MAX_DOWNLOAD). */
+    public const SIZE_HINT = 'تلگرام فایل تا ۲۰ مگابایت را به ربات می‌دهد تا در مینی‌اپ و وب‌سایت هم دیده شود؛ فایل بزرگ‌تر فقط در ربات فرستاده می‌شود.';
 
     /** What the name's or the title's question says of a premium emoji at its start (CategoryScreen's). */
     public const PREMIUM_NAME = 'نامی که با ایموجی پرمیوم شروع شود، در ربات پرمیوم دیده می‌شود.';
@@ -85,6 +96,24 @@ final class TutorialsFmt
     public static function under(string ...$more): array
     {
         return [...BotScreens::PATH, Fmt::bare(self::TITLE), ...array_values($more)];
+    }
+
+    /**
+     * The path of a screen of a platform's — of a guide of its, `$guide` given —: «… › اندروید › v2rayNG».
+     *
+     * @param array<string, mixed> $platform
+     * @param array<string, mixed>|null $guide
+     * @return list<string>
+     */
+    public static function within(array $platform, ?array $guide = null): array
+    {
+        return self::under(Fmt::bare((string) ($platform['name'] ?? '')), ...($guide === null ? [] : [(string) ($guide['title'] ?? '')]));
+    }
+
+    /** «حداکثر ۶۴ کاراکتر»: the most a name, a title or a label takes. */
+    public static function most(int $characters): string
+    {
+        return 'حداکثر ' . Persian::number($characters) . ' کاراکتر';
     }
 
     /**
@@ -178,7 +207,7 @@ final class TutorialsFmt
         $active = Json::on($platform, 'is_active');
 
         return Button::to(
-            CatalogFmt::dot($active, $active && !self::seen($platform)) . ' ' . Fmt::cut((string) ($platform['name'] ?? ''), 28) . ' · ' . Fmt::plain(Fmt::number(count(Json::rows($platform, 'guides')))) . ' آموزش',
+            CatalogFmt::dot($active, $active && !self::seen($platform)) . ' ' . Fmt::cut((string) ($platform['name'] ?? ''), 28) . ' · ' . Fmt::number(count(Json::rows($platform, 'guides'))) . ' آموزش',
             PlatformScreen::ID,
             Nav::SHOW,
             (int) ($platform['id'] ?? 0),
@@ -195,7 +224,7 @@ final class TutorialsFmt
         $media = count(Json::rows($guide, 'media'));
 
         return Button::to(
-            CatalogFmt::dot(Json::on($guide, 'is_active')) . ' ' . (Json::on($guide, 'featured') ? '⭐ ' : '') . Fmt::cut((string) ($guide['title'] ?? ''), 28) . ($media > 0 ? ' · ' . Fmt::plain(Fmt::number($media)) . ' رسانه' : ''),
+            CatalogFmt::dot(Json::on($guide, 'is_active')) . ' ' . (Json::on($guide, 'featured') ? '⭐ ' : '') . Fmt::cut((string) ($guide['title'] ?? ''), 28) . ($media > 0 ? ' · ' . Fmt::number($media) . ' رسانه' : ''),
             GuideScreen::ID,
             Nav::SHOW,
             (int) ($guide['id'] ?? 0),
@@ -216,15 +245,17 @@ final class TutorialsFmt
 
     /**
      * Where a file item is to be had, when not everywhere: «🤖 فقط در ربات» (Telegram holds it, the host not: the mini
-     * app and the website cannot show it), «⚠️ فایل در دسترس نیست» (neither: it is left out); null for a link or a file
-     * on the host.
+     * app and the website cannot show it), «⚠️ فایل در دسترس نیست» (neither: it is left out), «⚠️ وضعیت فایل خوانده
+     * نشد» (its check failed this time: neither is known); null for a link or a file on the host.
      *
      * @param array<string, mixed> $media
      */
     public static function availability(array $media): ?string
     {
         return match (true) {
-            ($media['kind'] ?? null) === 'link', Json::on($media, 'has_file') => null,
+            ($media['kind'] ?? null) === 'link' => null,
+            Json::on($media, 'check_failed') => self::UNCHECKED,
+            Json::on($media, 'has_file') => null,
             Json::on($media, 'in_telegram') => '🤖 فقط در ربات',
             default => '⚠️ فایل در دسترس نیست',
         };
@@ -261,25 +292,68 @@ final class TutorialsFmt
 
     /**
      * The shop's tutorial files in one line: what they take of an agent's quota, or what they take of the host; null
-     * for the main shop with none.
+     * for the main shop with none — or while the host could not measure them (`bytes` null), which an agent's shop is
+     * told beside its quota.
      *
      * @param array<string, mixed> $tree
      */
     public static function usage(array $tree): ?string
     {
         $usage = Json::part($tree, 'usage');
-        $bytes = (int) ($usage['bytes'] ?? 0);
+        $bytes = is_int($usage['bytes'] ?? null) ? $usage['bytes'] : null;
         $quota = is_int($usage['quota'] ?? null) ? $usage['quota'] : null;
         if ($quota === null) {
             return $bytes > 0 ? '💾 فایل‌های آموزش روی سرور: ' . Fmt::bytes($bytes) : null;
         }
+        if ($bytes === null) {
+            return '💾 فایل‌های آموزش: حجمشان این بار خوانده نشد؛ سقف آن‌ها ' . Fmt::bytes($quota) . ' است';
+        }
 
-        return '💾 فایل‌های آموزش: ' . Fmt::bytes($bytes) . ' از ' . Fmt::bytes($quota) . ($bytes >= $quota ? ' — پر شده؛ فایل تازه فقط در ربات می‌ماند' : '');
+        return '💾 فایل‌های آموزش: ' . Fmt::bytes($bytes) . ' از ' . Fmt::bytes($quota) . ($bytes >= $quota ? ' — پر است؛ فایل تازه فقط در ربات می‌ماند' : '');
+    }
+
+    /**
+     * The file a message carries, as Telegram describes it — its kind, file id, name, type and size —; null for none. A
+     * GIF comes as an animation with a document beside it: the animation is read before the document.
+     *
+     * @param array<string, mixed> $message
+     * @return array{kind: MediaKind, id: string, name: string|null, mime: string|null, size: int|null}|null
+     */
+    public static function file(array $message): ?array
+    {
+        $photos = $message['photo'] ?? null;
+        if (is_array($photos) && $photos !== []) {
+            $largest = end($photos);
+
+            return is_array($largest) && is_string($largest['file_id'] ?? null)
+                ? ['kind' => MediaKind::Photo, 'id' => $largest['file_id'], 'name' => null, 'mime' => null, 'size' => is_int($largest['file_size'] ?? null) ? $largest['file_size'] : null]
+                : null;
+        }
+        foreach (['video' => MediaKind::Video, 'animation' => MediaKind::Animation, 'document' => MediaKind::Document] as $field => $kind) {
+            $file = $message[$field] ?? null;
+            if (is_array($file) && is_string($file['file_id'] ?? null)) {
+                return [
+                    'kind' => $kind,
+                    'id' => $file['file_id'],
+                    'name' => is_string($file['file_name'] ?? null) ? $file['file_name'] : null,
+                    'mime' => is_string($file['mime_type'] ?? null) ? $file['mime_type'] : null,
+                    'size' => is_int($file['file_size'] ?? null) ? $file['file_size'] : null,
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /** The update let run on while a file of `$size` bytes (its message's word) downloads, and the rest of it after. */
+    public static function keepGoingFor(?int $size): void
+    {
+        LongRunning::keepGoing((int) ceil(BotApi::uploadTimeout(min($size ?? BotApi::MAX_DOWNLOAD, BotApi::MAX_DOWNLOAD))) + self::AFTER_DOWNLOAD);
     }
 
     /**
      * Words of Telegram HTML from what the admin sent: a message as they want customers to see it, its formatting kept
-     * (`$code` false), or its HTML code as typed.
+     * (`$code` false; Wording::of()), or its HTML code as typed.
      */
     public static function html(Answer $answer, bool $code): string
     {
@@ -289,21 +363,24 @@ final class TutorialsFmt
     /**
      * The question for Telegram HTML words (a note, a guide's steps, a caption): as a message — its formatting kept — or
      * as code (`$code`, the code now shown to copy); any words are an answer, a menu button's label too. `$intro` (HTML)
-     * goes first: what the words are for, where a walk is.
+     * goes first: what the words are for, where a walk is. `$asCode` is the action that asks for the same as code, offered
+     * beside a message; `$empty` the one that empties the words, offered while there are any — both with `$args`.
      *
      * @param list<int|string> $args
      */
-    public static function htmlPrompt(string $question, string $screen, string $action, array $args, bool $code, ?string $value, int $most, Button $cancel, string $intro = ''): Prompt
+    public static function htmlPrompt(string $question, string $screen, string $action, array $args, bool $code, ?string $value, int $most, Button $cancel, string $intro, ?string $asCode = null, ?string $empty = null): Prompt
     {
-        $lines = [...($intro === '' ? [] : [$intro]), $code ? self::CODE : self::FORMATTED];
-        if ($code && $value !== null && $value !== '') {
-            $lines[] = '';
-            $lines[] = 'کد فعلی؛ با زدن رویش کپی می‌شود:';
-            $lines[] = '<code>' . Fmt::e(mb_substr($value, 0, 1500)) . '</code>' . (mb_strlen($value) > 1500 ? '…' : '');
+        $lines = [$intro, $code ? Wording::CODE : Wording::FORMATTED, ...($code && $value !== null && $value !== '' ? Wording::codeNow($value) : [])];
+        $prompt = (new Prompt($question, $screen, $action, $args, implode("\n", $lines), $cancel, anyText: true))
+            ->limits(self::most($most) . '، بدون تگ‌ها');
+        if (!$code && $asCode !== null) {
+            $prompt->choices(Button::to(Wording::AS_CODE, $screen, $asCode, ...$args));
+        }
+        if ($value !== null && $empty !== null) {
+            $prompt->clearable($screen, $empty, ...$args);
         }
 
-        return (new Prompt($question, $screen, $action, $args, implode("\n", $lines), $cancel, anyText: true))
-            ->limits('حداکثر ' . Fmt::plain(Fmt::number($most)) . ' کاراکتر، بدون تگ‌ها');
+        return $prompt;
     }
 
     /**
@@ -313,21 +390,6 @@ final class TutorialsFmt
     public static function here(Admin $admin): bool
     {
         return PremiumEmojisScreen::here($admin);
-    }
-
-    /** Why the preview did not go, in the admin's words by the kind of Telegram's refusal — never its English description. */
-    public static function unsent(TelegramApiException $e): string
-    {
-        $retry = $e->retryAfter();
-
-        return 'پیش‌نمایش فرستاده نشد: ' . match ($e->refusal()) {
-            Refusal::Unreachable => 'تلگرام در دسترس نبود؛ کمی بعد دوباره امتحان کنید.',
-            Refusal::FloodWait => 'تلگرام فعلا پیام بیشتری نمی‌پذیرد؛ ' . ($retry === null ? 'کمی' : Persian::number($retry) . ' ثانیه') . ' بعد دوباره امتحان کنید.',
-            Refusal::Forbidden, Refusal::ChatGone => 'ربات نمی‌تواند به این گفتگو پیام بفرستد.',
-            Refusal::CustomEmoji => 'تلگرام یکی از ایموجی‌های پرمیوم متن آموزش را نپذیرفت.',
-            Refusal::Unparsable => 'تلگرام قالب متن آموزش را نخواند؛ متن را دوباره ذخیره کنید.',
-            default => 'تلگرام آن را نپذیرفت؛ متن و رسانه‌های آموزش را بررسی کنید.',
-        };
     }
 
     /** A refusal of a service called without the panel's API, said as the panel's refusals are (422, by field). */

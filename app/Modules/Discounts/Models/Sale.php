@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Discounts\Models;
 
+use App\Core\Database\StampsEachSave;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Discounts\Models\Concerns\DiscountScope;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
@@ -31,6 +31,7 @@ class Sale extends Model
 {
     use BelongsToBot;
     use DiscountScope;
+    use StampsEachSave;
 
     protected $table = 'sales';
 
@@ -48,19 +49,4 @@ class Sale extends Model
     ];
 
     protected $attributes = ['enabled' => true];
-
-    /**
-     * The shop's sales running now: switched on, started and not ended.
-     *
-     * @return Builder<static>
-     */
-    public static function running(): Builder
-    {
-        $now = now()->utc();
-
-        return static::query()
-            ->where('enabled', true)
-            ->where(static fn(Builder $query) => $query->whereNull('ends_at')->orWhere('ends_at', '>', $now))
-            ->where(static fn(Builder $query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', $now));
-    }
 }

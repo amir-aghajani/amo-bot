@@ -3,8 +3,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { PlugZap } from 'lucide-react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { BackLink } from '@/components/back-link'
-import { ErrorState } from '@/components/error-state'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { DeleteCard } from '@/components/servers/delete-card'
 import { GrantsCard } from '@/components/servers/grants-card'
@@ -71,9 +70,9 @@ function ServerDetail({ id }: { id: number }) {
     )
   }
 
-  // A later read that fails (the live updates, the window's focus) is said above the page, which stays as it was — a
+  // A later read that fails (a live update's) is said above the page, which stays as it was — a
   // connection's draft with it; one that never answered is the page.
-  const failure = failed.error && <ErrorState what="سرور" error={failed.error} onRetry={() => void detail.refetch()} retrying={failed.retrying} />
+  const failure = <ReadFailure what="سرور" failure={failed} />
 
   if (!detail.data) {
     return (
@@ -152,7 +151,7 @@ function ConnectionCard({ page, server, drivers, driver }: { page: ServerPage; s
         {driver ? (
           <ServerForm driver={driver} server={server} onSaved={page.saved} />
         ) : failure.error ? (
-          <ErrorState what="کانکتورها" error={failure.error} onRetry={() => void drivers.refetch()} retrying={failure.retrying} />
+          <ReadFailure what="کانکتورها" failure={failure} />
         ) : drivers.isPending ? (
           <Skeleton className="h-40 w-full" aria-busy="true" aria-label="در حال بارگذاری فرم اتصال" />
         ) : (

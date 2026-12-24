@@ -14,6 +14,7 @@ use App\Modules\Payments\MethodSettings;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentCard;
 use App\Modules\Payments\Models\PaymentMethod;
+use App\Modules\Users\Models\User;
 use Tests\TestCase;
 
 /**
@@ -44,6 +45,18 @@ final class GatewayRegistryTest extends TestCase
         self::assertSame([true, false, false], [$this->gateways->isManual($card), $this->gateways->isManual($wallet), $this->gateways->isManual($gone)]);
         self::assertSame([null, null, null], [$this->gateways->summary($card), $this->gateways->summary($wallet), $this->gateways->summary($gone)], 'a card method\'s cards are rows of their own: its settings say nothing of them');
         self::assertSame([true, false, false, false], [$this->gateways->namedByHand('bitpayir'), $this->gateways->namedByHand('payping'), $this->gateways->namedByHand('zibal'), $this->gateways->namedByHand('paypal')], 'only BitPay.ir takes a transaction id by hand; never a driver no longer installed');
+    }
+
+    /** A gateway whose payer is a Telegram account (Rialit) lacks one in a customer with none; no other gateway asks. */
+    public function testOnlyAGatewayPaidByTelegramLacksAPayerInACustomerWithoutTelegram(): void
+    {
+        $rialit = new PaymentMethod(['driver' => 'rialit', 'config' => []]);
+        [$card, , $gone] = self::methods();
+        $bySms = new User();
+        $inTelegram = (new User())->forceFill(['telegram_id' => 1001]);
+
+        self::assertSame([true, false, false], [$this->gateways->lacksPayer($rialit, $bySms), $this->gateways->lacksPayer($rialit, $inTelegram), $this->gateways->lacksPayer($rialit, null)]);
+        self::assertSame([false, false], [$this->gateways->lacksPayer($card, $bySms), $this->gateways->lacksPayer($gone, $bySms)]);
     }
 
     /**

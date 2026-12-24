@@ -4,10 +4,9 @@ import { ArrowLeftRight, CircleSlash, Eraser, Info, ServerOff } from 'lucide-rea
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
 import { ConfirmModal } from '@/components/confirm-modal'
-import { ErrorState } from '@/components/error-state'
 import { LastFailure } from '@/components/grants/grant-card'
 import { Modal } from '@/components/modal'
-import { useReadFailure } from '@/components/page'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { ProgressBar } from '@/components/progress-bar'
 import { Reviewer } from '@/components/reviewer'
 import { MigrationForm } from '@/components/servers/migration-form'
@@ -19,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle 
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { ServerMigrationDetailResponse, ServerMigrationLeftovers, ServerMigrationRow, ServerRow } from '@/lib/api-types'
+import { useFocusReturn } from '@/lib/focus'
 import { formatNumber } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { MIGRATION_MODE, MIGRATION_STATUS } from '@/lib/statuses'
@@ -35,7 +35,7 @@ const CONFIRMS: Partial<Record<MigrationAction, { title: string; label: string; 
     title: 'ادامه با حالت نجات',
     label: 'ادامه با حالت نجات',
     details:
-      'از این به بعد پنل این سرور پرسیده نمی‌شود: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و کلاینت قبلی روی پنل این سرور می‌ماند تا وقتی دوباره جواب بدهد حذف شود.',
+      'از این به بعد از پنل این سرور چیزی پرسیده نمی‌شود: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و کلاینت قبلی روی پنل این سرور می‌ماند تا وقتی دوباره جواب بدهد حذف شود.',
     destructive: false,
   },
 }
@@ -76,7 +76,7 @@ export function MigrationsCard({ server }: { server: ServerRow }) {
             انتقال سرویس‌ها
           </Button>
         )}
-        {failure.error && <ErrorState what="انتقال‌های این سرور" error={failure.error} onRetry={() => void read.refetch()} retrying={failure.retrying} />}
+        <ReadFailure what="انتقال‌های این سرور" failure={failure} />
         {read.data && <Leftovers server={server} leftovers={read.data.leftovers} />}
         {read.data
           ? read.data.migrations.length > 0 && (
@@ -207,14 +207,11 @@ function MigrationItem({ job, busy, onAction, onDetails }: { job: ServerMigratio
               ادامه با حالت نجات{which}
             </Button>
           )}
-          {workable(job) && (
-            <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction('pause')}>
-              توقف موقت{which}
-            </Button>
-          )}
-          {job.status === 'paused' && (
-            <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction('resume')}>
-              ادامه{which}
+          {/* One button for both: the one pressed becomes the other, and keeps the focus. */}
+          {(workable(job) || job.status === 'paused') && (
+            <Button variant="secondary" size="sm" aria-disabled={busy} onClick={() => onAction(job.status === 'paused' ? 'resume' : 'pause')}>
+              {job.status === 'paused' ? 'ادامه' : 'توقف موقت'}
+              {which}
             </Button>
           )}
           {open && (
@@ -229,12 +226,13 @@ function MigrationItem({ job, busy, onAction, onDetails }: { job: ServerMigratio
 }
 
 /**
- * The clients moves left on this server's panel (a rescue's old ones, mostly): they would work again once it answers, so
- * they are removed then by themselves — or now, by the owner's button, which asks the panel even while it is left
- * alone —, or forgotten for a panel that is gone for good.
+ * The clients moves (a rescue's old ones, mostly), or a shop's restore, left on this server's panel: they would work
+ * again once it answers, so they are removed then by themselves — or now, by the owner's button, which asks the panel
+ * even while it is left alone —, or forgotten for a panel that is gone for good.
  */
 function Leftovers({ server, leftovers }: { server: ServerRow; leftovers: ServerMigrationLeftovers }) {
   const [forgetting, setForgetting] = useState(false)
+  const back = useFocusReturn()
   const invalidates = [queryKeys.serverMigrations(server.id)]
   const clean = useMutation({
     mutationFn: () => api.post(`/servers/${server.id}/leftovers/clean`),
@@ -246,9 +244,12 @@ function Leftovers({ server, leftovers }: { server: ServerRow; leftovers: Server
   if (leftovers.pending === 0) return null
 
   return (
-    <Callout tone="warning" icon={Eraser} role="status">
+    <Callout ref={back} tone="warning" icon={Eraser} role="status">
       <div className="grid gap-2">
-        <span>{formatNumber(leftovers.pending)} کلاینت از انتقال سرویس‌ها روی پنل این سرور مانده است. اگر پنل دوباره جواب بدهد این کلاینت‌ها کار می‌کنند، پس همان موقع خودکار حذف می‌شوند.</span>
+        <span>
+          {formatNumber(leftovers.pending)} کلاینت از انتقال سرویس‌ها یا بازگردانی پشتیبان یک فروشگاه روی پنل این سرور مانده است. اگر پنل دوباره جواب بدهد این کلاینت‌ها کار می‌کنند، پس همان موقع
+          خودکار حذف می‌شوند.
+        </span>
         {leftovers.last_error && (
           <span className="text-footnote break-words" dir="auto">
             آخرین تلاش: {leftovers.last_error}
@@ -290,9 +291,9 @@ function FailuresModal({ server, job, onClose }: { server: ServerRow; job: Serve
 
   return (
     <Modal open={job !== null} onClose={onClose} size="lg" title="سرویس‌های ناموفق" description={job ? `انتقال به «${job.target.name}»` : undefined}>
-      {readFailure.error ? (
-        <ErrorState what="سرویس‌های ناموفق" error={readFailure.error} onRetry={() => void detail.refetch()} retrying={readFailure.retrying} />
-      ) : detail.data ? (
+      {/* A later read that failed is said over the services on screen. */}
+      <ReadFailure what="سرویس‌های ناموفق" failure={readFailure} className={detail.data && 'mb-4'} />
+      {detail.data ? (
         <ul className="grid divide-y divide-border overflow-hidden rounded-xl border border-border text-body" aria-label="سرویس‌های ناموفق">
           {detail.data.failures.map((failure) => (
             <li key={failure.id} className="grid gap-0.5 px-3 py-2">
@@ -309,7 +310,7 @@ function FailuresModal({ server, job, onClose }: { server: ServerRow; job: Serve
           ))}
         </ul>
       ) : (
-        <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری سرویس‌های ناموفق" />
+        !readFailure.error && <Skeleton className="h-24 w-full" aria-busy="true" aria-label="در حال بارگذاری سرویس‌های ناموفق" />
       )}
     </Modal>
   )

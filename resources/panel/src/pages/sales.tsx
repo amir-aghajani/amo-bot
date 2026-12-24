@@ -3,7 +3,6 @@ import { queryOptions } from '@tanstack/react-query'
 import { Flame, Plus } from 'lucide-react'
 import { SaleForm } from '@/components/discounts/sale-form'
 import { kindsWords, planReachWords } from '@/components/discounts/targets'
-import { windowWords } from '@/components/discounts/window'
 import { EmptyState } from '@/components/empty-state'
 import { ListView, PhoneFacts, RowTitleButton } from '@/components/list-view'
 import { Page } from '@/components/page'
@@ -16,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import type { DiscountSwitchRequest, SaleRow, SalesResponse } from '@/lib/api-types'
+import { windowWords } from '@/lib/discount-window'
 import { formatPercent } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
 import { DISCOUNT_STATE } from '@/lib/statuses'
@@ -108,7 +108,7 @@ export function SalesPage() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} size="md" title={(sale) => (sale ? `ویرایش «${sale.name}»` : 'ساخت فروش ویژه')}>
+      <EditorModal editor={editor} rows={list.rows} size="md" title={(sale) => (sale ? `ویرایش «${sale.name}»` : 'ساخت فروش ویژه')}>
         {(sale) => (
           <SaleForm
             sale={sale}

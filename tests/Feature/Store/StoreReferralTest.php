@@ -84,7 +84,7 @@ final class StoreReferralTest extends HttpTestCase
         $referral = $this->decode($this->get($this->storeApi($this->website, '/referral')));
 
         self::assertSame([false, null, 0, '0.00'], [$referral['enabled'], $referral['bot_link'], $referral['invited'], $referral['earned']], "no link while the bot's @username is not known");
-        self::assertMatchesRegularExpression('/^[a-z0-9]{8}$/', $referral['code']);
+        self::assertMatchesRegularExpression('/^[a-z0-9]{8}\z/', $referral['code']);
         self::assertSame($this->customer->refresh()->referral_code, $referral['code']);
     }
 

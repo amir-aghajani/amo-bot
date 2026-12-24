@@ -69,8 +69,12 @@ final class PaymentsCard extends BotCard
         }
     }
 
-    /** @param array<string, mixed> $values */
-    private static function supportMissing(array $values): bool
+    /**
+     * Whether card payments go to support's chat while the shop has no contact of support's («عمومی» warns of it too).
+     *
+     * @param array<string, mixed> $values
+     */
+    public static function supportMissing(array $values): bool
     {
         return Json::on($values, 'card_to_support') && trim((string) ($values['support_contact'] ?? '')) === '';
     }

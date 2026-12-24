@@ -1,14 +1,15 @@
-import { useState } from 'react'
-import { Ban, BellRing, Check, ChevronRight, Hash, Paperclip, RotateCcw, SearchCheck, Undo2, X } from 'lucide-react'
+import { useId, useState } from 'react'
+import { Ban, BellRing, Check, ChevronRight, Hash, Paperclip, RotateCcw, SearchCheck, TriangleAlert, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiPicture, PictureNote } from '@/components/api-picture'
+import { Callout } from '@/components/callout'
 import { DetailFooter, DetailModal } from '@/components/detail-modal'
 import { Fact, FactList } from '@/components/fact-list'
 import { useHeld } from '@/components/modal'
 import { LEDGER_NOTE_MAX } from '@/components/note-input'
 import { OperationsSection, useOperations, type OperationSpec } from '@/components/operations'
 import { DiscountFact } from '@/components/orders/order-discounts'
-import { orderBrings } from '@/components/orders/order-subject'
+import { orderBrings, ReplacedMoney } from '@/components/orders/order-subject'
 import { MethodSummary } from '@/components/payments/method-summary'
 import { DecidedBy } from '@/components/payments/payment-status-cell'
 import { RikhtamAttach } from '@/components/payments/rikhtam-attach'
@@ -18,12 +19,16 @@ import { searchLink, TextLink } from '@/components/text-link'
 import { Button } from '@/components/ui/button'
 import { CustomerFacts } from '@/components/user-identity'
 import { api } from '@/lib/api'
-import type { OnlineState, OrderType, PaymentCheckResponse, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
-import { idLabel } from '@/lib/direction'
+import type { OnlineState, OrderType, PaymentCheckResponse, PaymentGifts, PaymentRikhtamAttachResponse, PaymentRow } from '@/lib/api-types'
+import { formatForeign, formatRate } from '@/lib/currencies'
+import { idLabel, isolate } from '@/lib/direction'
 import { formatDate, formatMoney, timeAgo } from '@/lib/format'
 import { queryKeys } from '@/lib/query-keys'
-import { EMAILED, HELD, isDelivered, NOT_DELIVERED, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS } from '@/lib/statuses'
+import { commissionBack, giftOnRefund, UNDELIVERED_REFUND } from '@/lib/refunds'
+import { EMAILED, HELD, isDelivered, NOT_DELIVERED, ORDER_STATUS, ORDER_TYPE, PAYMENT_STATUS, sentUnsure } from '@/lib/statuses'
+import { USAGE_REFUND } from '@/lib/subscriptions'
 import type { NextRow } from '@/lib/use-next-row'
+import { useRequestKey } from '@/lib/use-request-key'
 
 type Action = keyof PaymentRow['actions']
 
@@ -53,7 +58,7 @@ const ACTIONS: Record<Action, OperationSpec> = {
     confirm: 'این پرداخت لغو می‌شود؛ سفارشش هم لغو می‌شود و مشتری خبردار می‌شود، مگر رسید پرداخت دیگری از همین سفارش در انتظار بررسی باشد.',
     note: { label: 'توضیح برای مشتری', placeholder: 'اختیاری؛ مثلا: سفارش تکراری بود' },
   },
-  remind: { label: 'یادآوری به مشتری', icon: BellRing, tone: 'neutral', done: 'یادآوری فرستاده شد' },
+  remind: { label: 'یادآوری به مشتری', icon: BellRing, tone: 'neutral', done: 'یادآوری فرستاده شد', keyed: true },
   retry: { label: 'تلاش دوباره برای تحویل', icon: RotateCcw, tone: 'primary', done: 'تحویل دوباره انجام شد' },
   refund: {
     label: 'بازپرداخت به کیف پول',
@@ -77,6 +82,7 @@ const BRINGS: Record<OrderType, { does: string; done: string }> = {
   extra_traffic: { does: 'افزودن حجم', done: 'حجم به سرویس اضافه شد' },
   extra_time: { does: 'افزودن زمان', done: 'زمان به سرویس اضافه شد' },
   extra_devices: { does: 'افزودن کاربر', done: 'کاربر به سرویس اضافه شد' },
+  usage: { does: 'ثبت مصرف', done: 'مصرف ثبت شد' },
 }
 
 /**
@@ -91,22 +97,58 @@ const UNASKED = {
 
 /**
  * What an online payment's gateway said when asked («استعلام از درگاه»), after the payment's number, and how it is told:
- * paid — into its order, or, the order closed meanwhile, into the customer's wallet —, still waiting, or its page closed;
- * or that it could not be asked at all (`asked` false), what to do then said under it (`description`).
+ * paid — into its order, or into the customer's wallet, why under it (the payment's own note: its order closed meanwhile,
+ * PaymentService::NOTE_TO_WALLET; a renewal it paid that was not delivered, said as an approval's is — a warning, never
+ * success —) —, still waiting, or its page closed; or that it could not be asked at all (`asked` false), what to do then
+ * said under it (`description`).
  */
 function checked(payment: PaymentRow, state: OnlineState, asked: boolean): { tone: 'success' | 'info' | 'warning'; words: string; description?: string } {
   if (!asked && state !== 'paid') return { tone: 'warning', ...UNASKED }
   switch (state) {
     case 'paid':
-      return {
-        tone: 'success',
-        words: payment.to_wallet ? 'در درگاه پرداخت شده بود؛ سفارشش بسته بود و مبلغ به کیف پول مشتری رفت' : `در درگاه پرداخت شده بود؛ تایید شد و ${BRINGS[payment.order.type].done}`,
-      }
+      if (payment.not_renewed) return { tone: 'warning', ...landed(payment, 'در درگاه پرداخت شده بود') }
+      return payment.to_wallet
+        ? { tone: 'success', words: 'در درگاه پرداخت شده بود و مبلغ به کیف پول مشتری رفت', description: payment.description ?? undefined }
+        : { tone: 'success', words: `در درگاه پرداخت شده بود؛ تایید شد و ${BRINGS[payment.order.type].done}` }
     case 'waiting':
       return { tone: 'info', words: 'هنوز در درگاه پرداخت نشده است' }
     case 'closed':
       return { tone: 'warning', words: 'در درگاه پرداخت نشد و مهلت صفحه پرداخت تمام شده است' }
   }
+}
+
+/** Why, should the payment not carry its note yet: the core's own words (RenewalAheadUnseenException::REASON). */
+const NOT_RENEWED = 'پیش از تحویل این تمدید، تمدید دیگری برای این سرویس ثبت شد که در پیش‌فاکتور آن نبود؛ سفارش لغو شد و مبلغ به کیف پول مشتری رفت.'
+
+/**
+ * A renewal its payment, just settled (approved, retried, a deposit attached, its gateway asked), paid that was not
+ * delivered (`not_renewed`: another renewal of the service came ahead of it that its checkout had not shown — its order
+ * cancelled, the money in the customer's wallet) — or another order the shop's own rule refused at its delivery, its money
+ * there the same way (`to_wallet`) —: the words after the payment's number (`how` it was settled), why under them — never
+ * «تحویل داده شد»; the dialog stays on it.
+ */
+function landed(payment: PaymentRow, how: string): { words: string; description?: string } {
+  if (!payment.not_renewed) return { words: `${how} ولی سفارش انجام نشد`, description: payment.description ?? undefined }
+  return { words: `${how} ولی تمدید انجام نشد`, description: payment.description ?? NOT_RENEWED }
+}
+
+/** The toast of a renewal settled that went to the wallet instead (landed()). */
+function sayLanded(payment: PaymentRow, how: string) {
+  const { words, description } = landed(payment, how)
+  toast.warning(`پرداخت ${idLabel(payment.id)} ${words}`, { description })
+}
+
+/**
+ * Whether a payment just settled into its order is not delivered: its delivery failed — or is not over, another process
+ * having taken it. Never one whose money went to the wallet (landed(), checked()).
+ */
+const isUndelivered = ({ order, to_wallet: inWallet }: PaymentRow): boolean => !inWallet && (order.status === 'failed' || order.status === 'paid' || order.status === 'processing')
+
+/** The toast of a payment settled and not delivered (isUndelivered()): that it failed, with why, or is not over yet. `again`: a delivery tried again. */
+function sayUndelivered({ id, order }: PaymentRow, again = false) {
+  const payment = `پرداخت ${idLabel(id)}`
+  if (order.status === 'failed') toast.error(`${payment} ${again ? 'باز هم تحویل نشد' : 'تایید شد ولی تحویل انجام نشد'}`, { description: order.notes ?? undefined })
+  else toast.warning(`${payment} ${again ? 'هنوز تحویل نشده است' : 'تایید شد ولی تحویلش هنوز تمام نشده است'}`, { description: 'کمی بعد دوباره نگاه کنید.' })
 }
 
 /** Approving, worded by what it brings — and, without a receipt to approve, as the admin's own call («تایید دستی»). */
@@ -133,38 +175,152 @@ function cancelOf(payment: PaymentRow): OperationSpec {
   }
 }
 
+/**
+ * A payment asked in another currency than Toman, as a sentence names it: its sum there, Latin and set apart, and the
+ * rate it was asked at («5.00 USD به نرخ هر USD ۲۹۰٬۶۰۰ تومان»); null for one in Toman.
+ */
+function foreignSum(payment: PaymentRow): string | null {
+  const { currency, currency_amount: amount, currency_rate: rate } = payment
+  if (currency === null || amount === null) return null
+  const sum = isolate(formatForeign(amount, currency))
+  return rate === null ? sum : `${sum} به نرخ هر ${isolate(currency)} ${formatRate(rate)} تومان`
+}
+
+/** Whether a refund puts money in a wallet: none for a top-up, a free order, or one whose cashback and gifts took it all. */
+const givesBack = ({ refund_amount: amount }: PaymentRow): boolean => amount !== null && Number(amount) > 0
+
+/**
+ * What a refund gives back to `wallet` («کیف پول مشتری», «کیف پول نماینده»), with its figures, as a clause its
+ * confirmation goes on from: what the payment was worth — its Toman, or for one in another currency its sum there at
+ * its rate (never the order's Toman) —, less the cashback its order earned and the wallet credit its gifts gave
+ * (nothing said of either while there is none), which is what goes back (`refund_amount`, the server's sum) — or, for one
+ * worth nothing (a free order), that nothing was paid and nothing goes back.
+ */
+function refundClause(payment: PaymentRow, wallet: string): string {
+  if (Number(payment.worth) === 0) return `برای این سفارش پولی پرداخت نشده است و چیزی به ${wallet} برنمی‌گردد`
+  const sum = foreignSum(payment)
+  const worth = `${sum === null ? '' : 'ارزش آن، '}${formatMoney(payment.worth)}`
+  const intro = sum === null ? '' : `این پرداخت ${sum} بود: `
+  const cashback = payment.cashback ?? '0'
+  const gifts = payment.gifts?.wallet ?? '0'
+  const taken = [Number(cashback) > 0 && `${formatMoney(cashback)} کش‌بکی که سفارش گرفته`, Number(gifts) > 0 && `${formatMoney(gifts)} شارژ کیف پولی که هدیه گرفته بود`].filter(
+    (part) => part !== false,
+  )
+  if (taken.length === 0) return `${intro}${worth}${sum === null ? '' : '،'} به ${wallet} برمی‌گردد`
+  const less = `${worth}، منهای ${taken.join(' و ')}`
+  return givesBack(payment) ? `${intro}${less}، یعنی ${formatMoney(payment.refund_amount ?? '0')}، به ${wallet} برمی‌گردد` : `${intro}از ${less} چیزی نمی‌ماند و پولی به ${wallet} برنمی‌گردد`
+}
+
 /** A refund's words where it takes back what the order gave a service — refused while its panel fails or it is disabled. */
-const takesBack = (what: string) => `مبلغ به کیف پول مشتری برمی‌گردد و ${what} پس گرفته می‌شود. اگر پنل جواب ندهد یا سرویس غیرفعال باشد، بازپرداخت انجام نمی‌شود.`
+const takesBack = (payment: PaymentRow, what: string) => `${refundClause(payment, 'کیف پول مشتری')} و ${what} پس گرفته می‌شود. اگر پنل جواب ندهد، بازپرداخت انجام نمی‌شود.`
+
+/**
+ * What a renewal's refund leaves of the renewals it replaced (`replaced`): they stay replaced — their days and traffic do
+ * not come back, and a refund of one gives its money alone —; "" for none. The bot's same words.
+ */
+function staysReplaced(replaced: number[]): string {
+  if (replaced.length === 0) return ''
+  const ids = replaced.map((id) => idLabel(id)).join('، ')
+  return replaced.length === 1
+    ? ` سفارش ${ids} که این تمدید جایش را گرفت جایگزین‌شده می‌ماند: روزها و حجمش به سرویس برنمی‌گردد و بازپرداخت آن هم فقط مبلغش را برمی‌گرداند.`
+    : ` سفارش‌های ${ids} که این تمدید جایشان را گرفت جایگزین‌شده می‌مانند: روزها و حجمشان به سرویس برنمی‌گردد و بازپرداخت آن‌ها هم فقط مبلغشان را برمی‌گرداند.`
+}
 
 /**
  * A refund means a different thing for what the payment paid for: a service (it goes), a renewal or a service's extra
- * (what it gave is taken back), an agent's traffic, a wallet top-up.
+ * (what it gave is taken back — a renewal replaced by a newer one gave nothing left to take: the money alone; those a
+ * renewal replaced stay replaced either way), an agent's traffic, a wallet top-up. Each says with figures what goes back
+ * (refundClause()): what the payment was worth — for one in another currency its sum at its rate, never the order's
+ * Toman — less the cashback its order earned and the wallet credit its gifts gave. What comes of each gift is listed
+ * under it (GiftsBack). A free service that came with an order as its gift is said to be one: no money goes back for it.
+ * An order never delivered gave nothing, whatever it was for, and nothing is taken back (UNDELIVERED_REFUND). A top-up's
+ * ends with the commission its refund takes back from the referrer (commissionBack()), delivered or not.
  */
 function refundOf(payment: PaymentRow): OperationSpec {
+  const { order } = payment
+  const refund: OperationSpec = {
+    ...ACTIONS.refund,
+    ...(order.type === 'wallet_topup' && { label: 'بازپرداخت شارژ' }),
+    // Nothing goes to a wallet: the toast claims none did.
+    ...(!givesBack(payment) && { done: 'بازپرداخت شد' }),
+  }
+  const delivered = order.status === 'fulfilled'
+  const commission = commissionBack(payment.commission_back)
+  if (order.gift_of !== null) {
+    return {
+      ...refund,
+      confirm: `این سرویس هدیه سفارش ${idLabel(order.gift_of)} است و برایش پولی پرداخت نشده؛ چیزی به کیف پول برنمی‌گردد و آن سفارش سر جایش می‌ماند. ${
+        delivered ? 'سرویس از پنل و فروشگاه حذف می‌شود. اگر پنل جواب ندهد یا سفارش دیگری (تمدید، حجم، زمان یا کاربر اضافه) روی سرویس باشد، بازپرداخت انجام نمی‌شود.' : UNDELIVERED_REFUND
+      }`,
+    }
+  }
+  if (!delivered) {
+    const money =
+      order.type === 'wallet_topup'
+        ? `${foreignSum(payment) ?? formatMoney(payment.worth)} را خودتان بیرون از فروشگاه به مشتری برگردانید`
+        : refundClause(payment, order.type === 'traffic' ? 'کیف پول نماینده' : 'کیف پول مشتری')
+    return { ...refund, confirm: `${money}. ${UNDELIVERED_REFUND}${commission}` }
+  }
   switch (payment.order.type) {
     case 'renewal':
-      return { ...ACTIONS.refund, confirm: takesBack('زمان و حجمی که این تمدید به سرویس داده') }
+      return {
+        ...refund,
+        confirm:
+          (payment.order.replaced_by === null
+            ? takesBack(payment, 'زمان و حجمی که این تمدید به سرویس داده')
+            : `${refundClause(payment, 'کیف پول مشتری')}. روزها و حجم این تمدید وقتی سفارش ${idLabel(payment.order.replaced_by)} جایش را گرفت از سرویس برداشته شده بود؛ با بازپرداخت چیزی در سرویس عوض نمی‌شود.`) +
+          staysReplaced(payment.order.replaced),
+      }
     case 'traffic':
       return {
-        ...ACTIONS.refund,
-        confirm: 'مبلغ به کیف پول نماینده برمی‌گردد و حجمی که با آن خریده بود از حجم رباتش کم می‌شود؛ اگر از آن حجم فروخته باشد، بازپرداخت انجام نمی‌شود.',
+        ...refund,
+        confirm: `${refundClause(payment, 'کیف پول نماینده')} و حجمی که با آن خریده بود از حجم رباتش کم می‌شود؛ اگر از آن حجم فروخته باشد، بازپرداخت انجام نمی‌شود.`,
       }
     case 'extra_traffic':
-      return { ...ACTIONS.refund, confirm: takesBack('حجمی که به سرویس اضافه شده') }
+      return { ...refund, confirm: takesBack(payment, 'حجمی که به سرویس اضافه شده') }
     case 'extra_time':
-      return { ...ACTIONS.refund, confirm: takesBack('زمانی که به سرویس اضافه شده') }
+      return { ...refund, confirm: takesBack(payment, 'زمانی که به سرویس اضافه شده') }
     case 'extra_devices':
-      return { ...ACTIONS.refund, confirm: takesBack('کاربرهایی که به سرویس اضافه شده') }
-    case 'wallet_topup':
+      return { ...refund, confirm: takesBack(payment, 'کاربرهایی که به سرویس اضافه شده') }
+    case 'wallet_topup': {
+      // The wallet took what the payment was worth: that much comes off it.
+      const sum = foreignSum(payment)
       return {
-        ...ACTIONS.refund,
-        label: 'بازپرداخت شارژ',
-        done: 'بازپرداخت شد',
-        confirm: 'مبلغ را خودتان بیرون از فروشگاه به مشتری برگردانید؛ همین مبلغ از کیف پولش کم می‌شود. اگر خرجش کرده باشد، بازپرداخت انجام نمی‌شود.',
+        ...refund,
+        confirm:
+          (sum === null
+            ? `${formatMoney(payment.worth)} را خودتان بیرون از فروشگاه به مشتری برگردانید؛ همین مبلغ از کیف پولش کم می‌شود. اگر خرجش کرده باشد، بازپرداخت انجام نمی‌شود.`
+            : `این پرداخت ${sum} بود و کیف پول مشتری ارزش آن، ${formatMoney(payment.worth)}، را گرفت: پولش را خودتان بیرون از فروشگاه به مشتری برگردانید؛ همین ${formatMoney(payment.worth)} از کیف پولش کم می‌شود. اگر خرجش کرده باشد، بازپرداخت انجام نمی‌شود.`) +
+          commission,
       }
+    }
     default:
-      return ACTIONS.refund
+      return {
+        ...refund,
+        confirm: `${refundClause(payment, 'کیف پول مشتری')} و سرویسی که با این خرید ساخته شده از پنل و فروشگاه حذف می‌شود. اگر پنل جواب ندهد یا سفارش دیگری (تمدید، حجم، زمان یا کاربر اضافه) روی سرویس باشد، بازپرداخت انجام نمی‌شود.`,
+      }
   }
+}
+
+/**
+ * Under a refund's words, what it does with each gift its order came with («هدیه همراه خرید»): giftOnRefund().
+ */
+function GiftsBack({ gifts }: { gifts: PaymentGifts }) {
+  const heading = useId()
+  return (
+    <div className="grid gap-1.5 rounded-lg border border-border bg-card px-3 py-2.5 text-footnote">
+      <p id={heading} className="font-medium">
+        هدیه‌های این سفارش
+      </p>
+      <ul aria-labelledby={heading} className="grid gap-1">
+        {gifts.items.map((gift) => (
+          <li key={gift.id}>
+            {gift.words}: <span className={gift.back ? 'text-muted-foreground' : 'text-warning'}>{giftOnRefund(gift)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 interface ReviewModalProps {
@@ -237,52 +393,70 @@ const CHANGES = [queryKeys.orders, queryKeys.subscriptions, queryKeys.dashboards
 /** A Rikhtam deposit attached changes the deposits too: their list, and the week's count that approved nothing. */
 const ATTACH_CHANGES = [...CHANGES, queryKeys.deposits, queryKeys.depositSettings]
 
+/** An operation's body: its note, and what the dialog showed of the payment for the operations held to it. */
+function bodyOf(payment: PaymentRow, action: string, note: string | undefined) {
+  const seen = action === 'approve' || action === 'cancel' ? { expected_status: payment.status } : action === 'refund' ? { refund_fingerprint: payment.refund_fingerprint } : undefined
+  return note === undefined ? seen : { note, ...seen }
+}
+
 function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, focusNext }: ReviewBodyProps) {
   const specs = { ...ACTIONS, approve: approveOf(payment), cancel: cancelOf(payment), refund: refundOf(payment) }
+  const requestKey = useRequestKey()
   const ops = useOperations({
     specs,
     allowed: payment.actions,
-    // A reminder's answer says whether the customer was told, too (`delivery`).
-    perform: ({ action, note }) => api.post(`/payments/${payment.id}/${action}`, note === undefined ? undefined : { note }),
+    // A reminder's answer says whether the customer was told, too (`delivery`) — pressed again after no answer, it goes
+    // under the same key, and reaches them once; any other operation moves the payment on, so a second finds it moved.
+    // Approving, cancelling and refunding say what the dialog showed: a payment that changed since is a 409, drawn afresh.
+    perform: ({ action, note }) => api.post(`/payments/${payment.id}/${action}`, bodyOf(payment, action, note), action === 'remind' ? { idempotencyKey: requestKey.keyFor([payment.id]) } : {}),
     invalidates: CHANGES,
     onDone: (answer, { action }) => {
+      if (action === 'remind') requestKey.done()
       const reviewed = answer.payment
       onReviewed(reviewed)
       // The gateway's word, when it was asked: paid settles the payment as an approval does.
       const state = 'state' in answer ? answer.state : null
-      const settled = action === 'approve' || action === 'retry' || (state === 'paid' && !reviewed.to_wallet)
-      const undelivered = settled && reviewed.order.status === 'failed'
+      const settled = action === 'approve' || action === 'retry' || state === 'paid'
+      const undelivered = settled && isUndelivered(reviewed)
+      // Approved or retried, and its order went to the wallet instead — or a renewal found paid at its gateway —: said so
+      // (checked() words the gateway's), the dialog kept on it.
+      const inWallet = settled && (reviewed.not_renewed || (state === null && reviewed.to_wallet))
       const delivery = 'delivery' in answer ? answer.delivery : null
-      if (undelivered) {
-        toast.error(`پرداخت ${idLabel(reviewed.id)} ${action === 'retry' ? 'باز هم تحویل نشد' : 'تایید شد ولی تحویل انجام نشد'}`, { description: reviewed.order.notes ?? undefined })
+      if (inWallet && state === null) {
+        sayLanded(reviewed, action === 'retry' ? 'دوباره امتحان شد' : 'تایید شد')
+      } else if (undelivered) {
+        sayUndelivered(reviewed, action === 'retry')
       } else if (state !== null) {
         const { tone, words, description } = checked(reviewed, state, 'asked' in answer ? answer.asked : true)
         toast[tone](`پرداخت ${idLabel(reviewed.id)} ${words}`, { description })
+      } else if (delivery === 'unsure') {
+        toast.warning(sentUnsure('یادآوری', 'مشتری'))
       } else if (delivery !== null && !isDelivered(delivery)) {
         toast.warning('یادآوری فرستاده نشد', { description: NOT_DELIVERED[delivery]('مشتری', reviewed.user.telegram_id !== null) })
       } else {
         // A customer without Telegram was reminded by email.
         toast.success(`پرداخت ${idLabel(reviewed.id)} ${delivery === 'emailed' ? `یادآوری ${EMAILED}` : specs[action].done}`)
       }
-      // A reminder, a gateway that has not been paid, or a delivery that failed (the retry is right there), keeps the
-      // dialog as it is.
-      if (action === 'remind' || (state !== null && state !== 'paid') || undelivered) ops.close()
+      // A reminder, a gateway that has not been paid, a delivery that failed (the retry is right there), or a renewal
+      // that went to the wallet instead, keeps the dialog as it is.
+      if (action === 'remind' || (state !== null && state !== 'paid') || undelivered || inWallet) ops.close()
       else onDecided()
     },
     onStale,
   })
   // A transaction id given (TransactionForm's own form): the gateway's word, said as «استعلام از درگاه»'s — paid, the
-  // dialog moves on as after a decision (a delivery that failed keeps it, its retry right there); else it stays.
+  // dialog moves on as after a decision (a delivery that failed, or a renewal that went to the wallet instead, keeps it);
+  // else it stays.
   const askedWith = ({ payment: reviewed, state, asked }: PaymentCheckResponse) => {
     onReviewed(reviewed)
-    const undelivered = state === 'paid' && !reviewed.to_wallet && reviewed.order.status === 'failed'
+    const undelivered = state === 'paid' && isUndelivered(reviewed)
     if (undelivered) {
-      toast.error(`پرداخت ${idLabel(reviewed.id)} تایید شد ولی تحویل انجام نشد`, { description: reviewed.order.notes ?? undefined })
+      sayUndelivered(reviewed)
     } else {
       const { tone, words, description } = checked(reviewed, state, asked)
       toast[tone](`پرداخت ${idLabel(reviewed.id)} ${words}`, { description })
     }
-    if (state === 'paid' && !undelivered) onDecided()
+    if (state === 'paid' && !undelivered && !reviewed.not_renewed) onDecided()
     else ops.close()
   }
   // A Rikhtam deposit attached (RikhtamAttach's own form): said as an approval is, with Rikhtam's words and its fee.
@@ -295,9 +469,15 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
       ops.close()
       return
     }
+    // Approved, and its order went to the wallet instead: said so, the dialog kept on it.
+    if (reviewed.to_wallet) {
+      sayLanded(reviewed, 'با واریز ریختم تایید شد')
+      ops.close()
+      return
+    }
     // Approved: a delivery that failed keeps the dialog, its retry right there.
-    if (reviewed.order.status === 'failed') {
-      toast.error(`پرداخت ${idLabel(reviewed.id)} تایید شد ولی تحویل انجام نشد`, { description: reviewed.order.notes ?? undefined })
+    if (isUndelivered(reviewed)) {
+      sayUndelivered(reviewed)
       ops.close()
       return
     }
@@ -314,6 +494,13 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
 
   return (
     <div className="grid gap-5">
+      {/* The server's words (Receipts::SAME_PICTURE), as the bot and the report group say them. */}
+      {payment.same_receipt !== null && (
+        <Callout tone="warning" icon={TriangleAlert}>
+          همین تصویر رسید برای پرداخت <TextLink to={searchLink('/payments', payment.same_receipt)}>{idLabel(payment.same_receipt)}</TextLink> هم فرستاده شده است؛ مطمئن شوید که برای هر دو جدا واریز شده
+          است.
+        </Callout>
+      )}
       <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
         <ReceiptView payment={payment} />
         <Facts payment={payment} />
@@ -324,6 +511,7 @@ function ReviewBody({ payment, onClose, onReviewed, onDecided, onStale, next, fo
         specs={specs}
         subject="این پرداخت"
         foot
+        extra={(action) => action === 'refund' && payment.gifts !== null && <GiftsBack gifts={payment.gifts} />}
         form={(action) =>
           action === 'transaction' ? (
             <TransactionForm payment={payment} invalidates={CHANGES} onCancel={ops.close} onAsked={askedWith} onStale={onStale} />
@@ -366,6 +554,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
       <Fact label="مبلغ">
         <span className="font-medium tabular">{formatMoney(payment.amount)}</span>
       </Fact>
+      <ForeignFacts payment={payment} />
       <DiscountFact order={payment.order} />
       <CustomerFacts user={payment.user} />
       {/* A plan's or server's name may be Latin: each set apart, so the dots stay between them. */}
@@ -375,6 +564,12 @@ function Facts({ payment }: { payment: PaymentRow }) {
         {payment.order.plan && (
           <>
             {' · '}
+            {/* A renewal onto another plan: the one it left, then its own («A ← B»). */}
+            {payment.order.plan_was && (
+              <>
+                <bdi>{payment.order.plan_was}</bdi> ←{' '}
+              </>
+            )}
             <bdi>{payment.order.plan}</bdi>
           </>
         )}
@@ -396,6 +591,18 @@ function Facts({ payment }: { payment: PaymentRow }) {
           </TextLink>
         )}
       </Fact>
+      {/* A free service that came with another order as its gift: that order. */}
+      {payment.order.gift_of !== null && (
+        <Fact label="هدیه همراه">
+          <TextLink to={searchLink('/orders', payment.order.gift_of)}>سفارش {idLabel(payment.order.gift_of)}</TextLink>
+        </Fact>
+      )}
+      {/* A renewal whose period had not begun when a newer one was delivered: its days and traffic went, its money stayed — unless refunded since. */}
+      {payment.order.replaced_by !== null && (
+        <Fact label="جایگزین‌شده با">
+          <TextLink to={searchLink('/orders', payment.order.replaced_by)}>سفارش {idLabel(payment.order.replaced_by)}</TextLink> <ReplacedMoney status={payment.order.status} />
+        </Fact>
+      )}
       {payment.order.notes && payment.order.status === 'failed' && (
         <Fact label="خطای تحویل">
           <span className="text-danger">{payment.order.notes}</span>
@@ -414,7 +621,7 @@ function Facts({ payment }: { payment: PaymentRow }) {
           </bdi>
         </Fact>
       )}
-      {/* The page the customer pays on takes money until then («در ۲۵ دقیقه»): a pending payment's alone, what it waits on — a held one waits on support. */}
+      {/* The page the customer pays on takes money until then («۲۵ دقیقه دیگر»): a pending payment's alone, what it waits on — a held one waits on support. */}
       {payment.status === 'pending' && !payment.held && payment.link_expires_at && (
         <Fact label="مهلت پرداخت در درگاه">
           <span className="text-muted-foreground">
@@ -462,7 +669,42 @@ function Facts({ payment }: { payment: PaymentRow }) {
         </Fact>
       )}
       {payment.refund_note && <Fact label="توضیح بازپرداخت">{payment.refund_note}</Fact>}
+      {/* A month's usage order: the wallet paid it as the services were used — no refund is offered (MeteredGates::USAGE_REFUND). */}
+      {payment.order.type === 'usage' && (
+        <Fact label="بازپرداخت">
+          <span className="text-muted-foreground">{USAGE_REFUND}</span>
+        </Fact>
+      )}
     </FactList>
+  )
+}
+
+/**
+ * A payment asked in another currency than Toman (NOWPayments' dollars): the sum its gateway was asked, Latin and set
+ * apart, the rate it was asked at, and what it was worth in Toman — its sum at that rate, never above the order's Toman:
+ * what a refund, a credit to the wallet, cashback and commission are counted from. Nothing for a payment in Toman.
+ */
+function ForeignFacts({ payment }: { payment: PaymentRow }) {
+  const { currency, currency_amount: amount, currency_rate: rate } = payment
+  if (currency === null || amount === null) return null
+
+  return (
+    <>
+      <Fact label="مبلغ ارزی">
+        <bdi dir="ltr" className="font-medium tabular">
+          {formatForeign(amount, currency)}
+        </bdi>
+        {rate !== null && (
+          <span className="block text-footnote text-muted-foreground">
+            به نرخ هر <bdi dir="ltr">{currency}</bdi> {formatRate(rate)} تومان
+          </span>
+        )}
+      </Fact>
+      <Fact label="ارزش">
+        <span className="tabular">{formatMoney(payment.worth)}</span>
+        <span className="block text-footnote text-muted-foreground">مبلغ ارزی به همین نرخ، نه بیشتر از مبلغ سفارش؛ بازپرداخت، برگشت پول به کیف پول، کش‌بک و پورسانت از همین حساب می‌شود.</span>
+      </Fact>
+    </>
   )
 }
 

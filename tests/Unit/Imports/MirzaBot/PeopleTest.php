@@ -26,6 +26,22 @@ final class PeopleTest extends TestCase
             'the right spelling of the excuse too; a level in any case; no percent below 0; «0» brought by no one',
         );
 
+        $discounts = [];
+        foreach (['100', '12.9', '0', '', 'none', '-5', '100.5', '150', '1,5', '15%'] as $kept) {
+            $read = $people->customer(['id' => '1001', 'pricediscount' => $kept]);
+            $discounts[] = [$read->discountPercent, $read->discountRefused];
+        }
+        self::assertSame([[100, null], [12, null], [0, null], [0, null], [0, null], [0, '-5'], [0, '100.5'], [0, '150'], [0, '1,5'], [0, '15%']], $discounts, 'what is no percent is none, and kept to be named');
+
+        foreach (['1,5', 'abc', '1e5', '99999999999999999999'] as $kept) {
+            $read = $people->customer(['id' => '1001', 'Balance' => $kept, 'bottype' => 'T1']);
+            self::assertSame(['0.00', $kept, null], [$read->balance, $read->balanceRefused, $read->reseller], "a wallet of «{$kept}» is never read as more, is kept to be named, and is a wallet in the bot itself");
+        }
+        foreach (['-1,500' => '-1500.00', '0.01' => '0.01', '0' => '0.00', '' => '0.00'] as $kept => $balance) {
+            $read = $people->customer(['id' => '1001', 'Balance' => (string) $kept]);
+            self::assertSame([$balance, null], [$read->balance, $read->balanceRefused], "«{$kept}»");
+        }
+
         $odd = $people->customer(['id' => 'abc', 'username' => 'NOT_USERNAME', 'number' => '', 'Balance' => 'none', 'agent' => 'n', 'expire' => '1600000000', 'register' => '0']);
         self::assertSame([0, null, null, false, '0.00', null, null, true], [$odd->telegramId, $odd->username, $odd->phone, $odd->phoneExempt, $odd->balance, $odd->group, $odd->joinedAt, $odd->boughtBefore], 'no Telegram id (the core names it), MirzaBot\'s word for no @username, an agency past its end; a buyer by their key');
         self::assertNull($people->customer(['id' => '1002', 'username' => 'علی رضا'])->username, 'no @username Telegram would give');
@@ -104,6 +120,15 @@ final class PeopleTest extends TestCase
             'a reseller bot\'s customer counted apart, out of the rest (one with a wallet here is the bot\'s own); an agency past its end is none; every advanced agent, capped or not',
         );
         self::assertEquals([new SurveyAdmin('1', 1, 'owner', 'Administrator')], $census->admins, 'an administrator in any case; staff who never started the bot are no one to list');
+    }
+
+    /** An agent whose end cannot be read stays an agent, at agents' prices: the owner is told of them as of any with an end. */
+    public function testAnAgencyWhoseEndCannotBeReadIsCountedAmongThoseWithAnEnd(): void
+    {
+        foreach (['4000000000' => 1, '1405/10/01' => 1, '4000000000000' => 1, '0' => 0, 'none' => 0, '' => 0] as $end => $told) {
+            $census = People::of(new ArrayStaged(['user' => [['id' => '1', 'Balance' => '0', 'agent' => 'n', 'expire' => (string) $end]]]))->census();
+            self::assertSame([['نماینده عادی' => 1], $told], [$census->groups, $census->agencyEnds], "«{$end}»");
+        }
     }
 
     public function testEachBotsOwnWordsTakeTheirPlacesAmongWhatEveryBotSaysAlike(): void

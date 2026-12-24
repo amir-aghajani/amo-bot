@@ -7,6 +7,7 @@ namespace App\Modules\Payments\Deposits\Sources;
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Payments\Deposits\Contracts\DepositSource;
 use App\Modules\Payments\Deposits\DTO\IncomingDeposit;
+use App\Support\Input;
 use App\Support\Persian;
 use Illuminate\Support\Carbon;
 
@@ -40,8 +41,8 @@ final class Rikhtam implements DepositSource
 
     public function read(array $body): IncomingDeposit
     {
-        $uid = $body['uid'] ?? null;
-        if (!is_string($uid) || trim($uid) === '' || mb_strlen($uid) > self::UID_MAX) {
+        $uid = Input::text($body, 'uid');
+        if ($uid === '' || mb_strlen($uid) > self::UID_MAX) {
             throw ValidationException::on('uid', 'شناسه واریز (uid) نیامده است.');
         }
         $amount = self::digits($body['amount'] ?? null) ?? self::digits($body['amount_rial'] ?? null);
@@ -50,14 +51,14 @@ final class Rikhtam implements DepositSource
         }
 
         return new IncomingDeposit(
-            externalId: trim($uid),
+            externalId: $uid,
             amountRial: $amount,
             isDeposit: true,
             test: ($body['test'] ?? null) === '1',
             receivedAt: self::when($body),
             bank: null,
             sender: self::SENDER,
-            body: self::body($amount, self::account($body), $body['time'] ?? null),
+            body: self::body($amount, self::account($body), Input::text($body, 'time')),
         );
     }
 
@@ -95,9 +96,9 @@ final class Rikhtam implements DepositSource
     private static function when(array $body): Carbon
     {
         foreach (['sms_time', 'ts'] as $field) {
-            $seconds = self::digits($body[$field] ?? null);
-            if ($seconds !== null && $seconds > 0) {
-                return Carbon::createFromTimestamp($seconds)->utc();
+            $moment = IncomingDeposit::moment(self::digits($body[$field] ?? null) ?? 0);
+            if ($moment !== null) {
+                return $moment;
             }
         }
 
@@ -105,12 +106,12 @@ final class Rikhtam implements DepositSource
     }
 
     /** A line for support from what came, in place of the SMS Rikhtam does not send: the sum, the account, the time. */
-    private static function body(?int $amount, ?string $account, mixed $time): string
+    private static function body(?int $amount, ?string $account, string $time): string
     {
         return implode(' · ', array_filter([
             $amount === null ? 'واریز بدون مبلغ' : 'واریز ' . Persian::number($amount) . ' ریال',
             $account === null ? null : "به حساب \u{200E}…{$account}",
-            is_string($time) && trim($time) !== '' ? mb_substr(trim($time), 0, 40) : null,
+            mb_substr($time, 0, 40),
         ]));
     }
 

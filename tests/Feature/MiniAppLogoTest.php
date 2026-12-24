@@ -8,6 +8,7 @@ use App\Modules\Bots\CurrentBot;
 use App\Modules\Store\Models\MiniApp;
 use App\Modules\Store\Services\MiniApps;
 use Tests\HttpTestCase;
+use Tests\Support\Pixel;
 
 /**
  * The mini app's logo (Store\Services\MiniApps): uploaded in either panel — a picture by its bytes, within its size,
@@ -22,6 +23,7 @@ final class MiniAppLogoTest extends HttpTestCase
     {
         parent::setUp();
 
+        $this->telegram();
         $this->loginAsAdmin();
     }
 
@@ -125,7 +127,7 @@ final class MiniAppLogoTest extends HttpTestCase
         self::assertSame(200, $logo->getStatusCode());
         self::assertSame(['image/png', 'public, max-age=300'], [$logo->getHeaderLine('Content-Type'), $logo->getHeaderLine('Cache-Control')]);
         self::assertSame([48, 48, 'image/png'], self::imageOf((string) $logo->getBody()));
-        self::assertMatchesRegularExpression("~/api/store/v1/{$app->key}/app/logo\?v=\d+$~", (string) $this->decode($this->get("/api/store/v1/{$app->key}"))['app']['logo_url'], 'where the app finds it, versioned by its last change');
+        self::assertMatchesRegularExpression("~/api/store/v1/{$app->key}/app/logo\?v=\d+\z~", (string) $this->decode($this->get("/api/store/v1/{$app->key}"))['app']['logo_url'], 'where the app finds it, versioned by its last change');
 
         $website = $this->website();
         self::assertSame(404, $this->get($this->storeApi($website, '/app/logo'))->getStatusCode(), 'a website has no logo of the app');
@@ -170,7 +172,7 @@ final class MiniAppLogoTest extends HttpTestCase
     private static function png(int $width, int $height): string
     {
         if (!function_exists('imagecreatetruecolor')) {
-            return (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', true);
+            return Pixel::OTHER_PNG;
         }
         $image = imagecreatetruecolor($width, $height);
         ob_start();

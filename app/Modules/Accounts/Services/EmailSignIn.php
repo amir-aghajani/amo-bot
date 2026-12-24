@@ -30,6 +30,7 @@ use App\Modules\Bots\Services\Bots;
 use App\Modules\Notifications\Services\CustomerNotifier;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\Customers;
+use App\Modules\Users\Services\StaffAccounts;
 use App\Support\Email;
 use App\Support\Input;
 use App\Support\Password;
@@ -38,21 +39,11 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
- * Signing up and in on the website with an email and a password. Every stored address is proven by a six-digit code
- * emailed to it, and no answer tells whether an address has an account:
- * - register() / verify(): a sign-up (while the website allows it) emails a code that keeps the new account's details —
- *   or, the address having an account, an email saying so; the code typed back registers the account and signs it in.
- * - login(): a wrong address and a wrong password are one 401, checked against a hash either way so the time tells
- *   nothing; an account with two-factor sign-in answers its second step's challenge instead (TwoFactor::signIn()).
- * - forgot() / reset(): a code to an address with an account, a "no account here" email to one without (once a day).
- *   The new password ends every session; with two-factor sign-in on it waits in the second step's challenge, since the
- *   email alone must not get past that step.
- * - a signed-in customer's own: their password set or changed (changePassword()), an email added (sendLinkCode(),
- *   proveLink()).
- *
- * Every email is held to its budgets before it goes, and they are given back when none went (emailCode()). Every
- * six-digit code is counted against the address's budget of wrong codes before it is judged (code()); a wrong one also
- * counts as a failed sign-in.
+ * Signing up and in on the website with an email and a password, and a signed-in customer's own email and password.
+ * Every stored address is proven by a six-digit code emailed to it, and no answer — nor its time — tells whether an
+ * address has an account. Every email is held to its budgets before it goes, given back when none went (emailCode());
+ * every six-digit code typed while one waits is counted against the address's budget of wrong codes before it is judged
+ * (code()).
  */
 final class EmailSignIn
 {
@@ -63,8 +54,8 @@ final class EmailSignIn
     /** The account's password asked again before a change (confirm()), and left blank. */
     public const NO_PASSWORD = 'رمز عبور حساب را وارد کنید.';
 
-    /** The longest invite code read: a code is eight characters. */
-    private const REFERRAL_MAX = 32;
+    /** How long a sign-up refused for now is remembered for one still being kept: longer than any request takes. */
+    private const REFUSED_SECONDS = 120;
 
     /**
      * Bcrypt hashes of nothing anyone knows, at PASSWORD_DEFAULT's costs — 10 before PHP 8.4, 12 since. An address without
@@ -86,6 +77,7 @@ final class EmailSignIn
         private readonly Bots $bots,
         private readonly CustomerNotifier $notifier,
         private readonly MailAfterResponse $later,
+        private readonly StaffAccounts $staff,
     ) {}
 
     /**
@@ -112,36 +104,55 @@ final class EmailSignIn
         $email = self::email($input, $errors);
         $firstName = AccountNames::first($input, $errors);
         $lastName = AccountNames::last($input, $errors);
-        $password = self::newPassword($input, 'password', $errors);
+        $password = self::newPassword($input, $errors);
         ValidationException::ifAny($errors);
         assert($email !== null && $firstName !== null);
 
         $this->captcha->check($site, $request, $input, CaptchaAction::SignUp);
-        $referralCode = mb_substr(Input::text($input, 'referral_code'), 0, self::REFERRAL_MAX);
+        $referralCode = ProviderSignIn::referralCode($input);
         $shop = $this->bots->name($site->shop());
-        $this->emailCode($request, $email, function () use ($email, $firstName, $lastName, $password, $referralCode, $shop): void {
-            // Hashed either way: an address with an account answers no sooner than one without.
-            $hash = Password::hash($password);
-            if (User::query()->where('email', $email)->exists()) {
-                $this->mailer->send(AlreadyRegistered::message($email, $shop));
+        $account = ['first_name' => $firstName, 'last_name' => $lastName, 'referral_code' => $referralCode];
 
-                return;
+        try {
+            $this->emailCode($request, $email, function () use ($email, $account, $password, $shop): void {
+                // Hashed, compared and kept either way: an address with an account answers no sooner than one without, and
+                // a code nobody was sent waits for it, so guesses at either are counted alike (code()).
+                $hash = Password::hash($password);
+                $contested = $this->contested($email, $password);
+                $kept = $contested === null ? $account + ['password_hash' => $hash] : self::agreed($account, $contested);
+                $code = $this->challenges->issueCode(ChallengePurpose::SignUp, $email, null, $kept, AuthChallenges::CODE_SECONDS);
+                // One refused before the code was kept had nothing to mark, and left what it would have kept.
+                foreach ($this->challenges->keptNow(ChallengePurpose::SignUpRefused, $email) as $refused) {
+                    if (!self::same($refused, $password)) {
+                        $this->challenges->keepInstead(ChallengePurpose::SignUp, $email, self::agreed(array_intersect_key($kept, $account), $refused));
+
+                        break;
+                    }
+                }
+                $this->mailer->send(User::query()->where('email', $email)->exists() ? AlreadyRegistered::message($email, $shop) : SignUpCode::message($email, $shop, $code));
+            });
+        } catch (TooManyAttemptsException|SignInRefusedException $e) {
+            // Refused, this sign-up sends no code; but the code already in the inbox may be another's, and must not open
+            // the account they chose a password for. Nor may one still being kept: left first and looked for second, while
+            // the other keeps its own first and looks second, so at least one of the two sees the other.
+            if ($this->throttle->comparing($request)) {
+                $this->challenges->issue(ChallengePurpose::SignUpRefused, $email, null, $account + ['password_hash' => Password::hash($password)], self::REFUSED_SECONDS);
+                $contested = $this->contested($email, $password);
+                if ($contested !== null) {
+                    $this->challenges->keepInstead(ChallengePurpose::SignUp, $email, self::agreed($account, $contested));
+                }
             }
-            $code = $this->challenges->issueCode(ChallengePurpose::SignUp, $email, null, [
-                'first_name' => $firstName,
-                'last_name' => $lastName,
-                'password_hash' => $hash,
-                'referral_code' => $referralCode,
-            ], AuthChallenges::CODE_SECONDS);
-            $this->mailer->send(SignUpCode::message($email, $shop, $code));
-        });
+
+            throw $e;
+        }
 
         return AuthChallenges::CODE_SECONDS;
     }
 
     /**
      * A sign-up's last step: the code typed back registers the account it kept (Customers::byEmail(), as every newcomer)
-     * and signs it in.
+     * and signs it in — without a password when the sign-up was contested(): the customer, whose address the code proved,
+     * sets one afterwards (changePassword(), reset()).
      *
      * @param array<string, mixed> $input {email, code}
      * @throws SignInRefusedException 422 email sign-up off; 409 the address has an account since
@@ -160,16 +171,13 @@ final class EmailSignIn
         assert($email !== null);
 
         $account = $this->code(ChallengePurpose::SignUp, $email, $request, $input);
-        if (!is_string($account['password_hash'] ?? null)) {
-            throw ValidationException::on('code', self::WRONG_CODE);
-        }
 
         try {
             $user = $this->customers->byEmail(
                 $email,
-                $account['password_hash'],
+                is_string($account['password_hash'] ?? null) ? $account['password_hash'] : null,
                 Customers::profile(null, $account['first_name'] ?? null, $account['last_name'] ?? null),
-                is_string($account['referral_code'] ?? null) && $account['referral_code'] !== '' ? $account['referral_code'] : null,
+                is_string($account['referral_code'] ?? null) ? $account['referral_code'] : null,
             );
         } catch (UniqueConstraintViolationException) {
             throw SignInRefusedException::emailTaken();
@@ -217,7 +225,7 @@ final class EmailSignIn
         }
         $this->customers->seen($user);
 
-        return $user->hasTwoFactor() ? $this->secondStep($user) : $this->sessions->open($user, $request, SignInMethod::Password);
+        return $user->hasTwoFactor() ? $this->challenges->secondStep($user) : $this->sessions->open($user, $request, SignInMethod::Password);
     }
 
     /**
@@ -250,6 +258,8 @@ final class EmailSignIn
         $this->emailCode($request, $email, function () use ($request, $email, $shop, $bot): void {
             $user = User::query()->where('email', $email)->first();
             if ($user === null) {
+                // A code nobody was sent waits all the same: guesses at it are counted as at an account's (code()).
+                $this->challenges->issueCode(ChallengePurpose::PasswordReset, $email, null, [], AuthChallenges::CODE_SECONDS);
                 $this->throttle->noAccountEmail($email, fn() => $this->later->send(NoAccount::message($email, $shop), fn() => CurrentBot::run($bot, function () use ($request, $email): void {
                     $this->throttle->noAccountEmailNotSent($email);
                     $this->throttle->emailNotSent($request, $email);
@@ -267,10 +277,11 @@ final class EmailSignIn
     /**
      * A new password with the code forgot() sent: set, every session of the account ended, this device signed in, the
      * customer told. With two-factor sign-in on, nothing changes yet: the new hash waits in the second step's challenge
-     * and only that step sets it (TwoFactor::signIn()).
+     * and only that step sets it (TwoFactor::signIn()). Without it, an account that holds a role in running the shop gets
+     * none this way: its ways in change from a strong sign-in alone, and a mailbox is none.
      *
      * @param array<string, mixed> $input {email, code, password}
-     * @throws SignInRefusedException 403 banned
+     * @throws SignInRefusedException 403 banned, or a role on an account without two-factor sign-in
      * @throws ValidationException 422 under the fields; on `code`: wrong, expired, spent or tried out
      * @throws TooManyAttemptsException 429 while the address or the account must wait
      */
@@ -278,7 +289,7 @@ final class EmailSignIn
     {
         $errors = [];
         $email = self::email($input, $errors);
-        $password = self::newPassword($input, 'password', $errors);
+        $password = self::newPassword($input, $errors);
         ValidationException::ifAny($errors);
         assert($email !== null);
 
@@ -288,7 +299,10 @@ final class EmailSignIn
             throw SignInRefusedException::banned();
         }
         if ($user->hasTwoFactor()) {
-            return $this->secondStep($user, [TwoFactor::NEW_PASSWORD => Password::hash($password)]);
+            return $this->challenges->secondStep($user, [TwoFactor::NEW_PASSWORD => Password::hash($password)]);
+        }
+        if ($this->staff->holds($user)) {
+            throw SignInRefusedException::staffReset();
         }
 
         $user->password_hash = Password::hash($password);
@@ -316,7 +330,7 @@ final class EmailSignIn
         }
 
         $errors = [];
-        $password = self::newPassword($input, 'password', $errors);
+        $password = self::newPassword($input, $errors);
         $typed = Input::password($input, 'current_password');
         if ($user->password_hash !== null && $typed === '') {
             $errors['current_password'][] = 'رمز عبور فعلی را وارد کنید.';
@@ -373,7 +387,7 @@ final class EmailSignIn
         }
         $errors = [];
         $email = self::email($input, $errors);
-        $password = self::newPassword($input, 'password', $errors);
+        $password = self::newPassword($input, $errors);
         ValidationException::ifAny($errors);
         assert($email !== null);
 
@@ -415,6 +429,49 @@ final class EmailSignIn
     }
 
     /**
+     * What the address's last sign-up kept, when it may be someone else's than the one typing `$password`: it kept another
+     * password, or was contested itself. Null when there is none, or it is the same person's (the same password).
+     *
+     * The code goes to the address whoever asked for it, so of two sign-ups of one address the owner cannot tell whose
+     * code they type: a stranger's, sent after theirs or before it, would open an account with the stranger's password.
+     * A code expired or tried out counts too, or a stranger would wait for it to expire or use its tries up.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function contested(string $email, string $password): ?array
+    {
+        $earlier = $this->challenges->lastKept(ChallengePurpose::SignUp, $email);
+
+        return self::same($earlier, $password) ? null : $earlier;
+    }
+
+    /**
+     * Whether a sign-up kept `$password`. Checked against a hash either way: the time tells nobody whether the address
+     * has a sign-up waiting.
+     *
+     * @param array<string, mixed>|null $kept
+     */
+    private static function same(?array $kept, string $password): bool
+    {
+        $hash = $kept['password_hash'] ?? null;
+
+        return password_verify($password, is_string($hash) ? $hash : self::nobody()) && is_string($hash);
+    }
+
+    /**
+     * What a contested sign-up keeps: only what both typed alike, and no password — a name or an invite code of the
+     * stranger's is no more the owner's choice than the password is.
+     *
+     * @param array<string, string|null> $account first_name, last_name, referral_code
+     * @param array<string, mixed> $earlier contested()
+     * @return array<string, string|null>
+     */
+    private static function agreed(array $account, array $earlier): array
+    {
+        return ['password_hash' => null] + array_filter($account, static fn(?string $typed, string $field): bool => $typed === ($earlier[$field] ?? null), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
      * Send an email to `$address` by `$send`, its budgets counted first (SignInThrottle::emailing(); `$askedBy`, a
      * signed-in customer adding an email, has a budget too). The address's turn is taken before the mail server is asked,
      * so requests that come meanwhile send nothing of their own; everything counted is given back when no email went.
@@ -438,23 +495,16 @@ final class EmailSignIn
     }
 
     /**
-     * A password sign-in's second step: a challenge for the authenticator app's code (TwoFactor::signIn()), keeping what
-     * the sign-in sets once it opens — a reset's new password.
-     *
-     * @param array<string, string> $payload
-     */
-    private function secondStep(User $user, array $payload = []): TwoFactorChallenge
-    {
-        return new TwoFactorChallenge($this->challenges->issue(ChallengePurpose::TwoFactor, null, $user, $payload, TwoFactor::CHALLENGE_SECONDS), TwoFactor::CHALLENGE_SECONDS);
-    }
-
-    /**
      * Take back the code typed for `$email` (with `$holder`, only one sent for that account): what was kept with it.
      *
      * Something that is not six digits takes no try off the real code nor off the budget. A six-digit code is counted
      * against the address's (and the holder's) budget of wrong codes before it is judged — spent, a 429 whatever it is,
-     * and the address's account notified once a day — and gives its count back when right. A wrong one also counts as a
-     * failed sign-in.
+     * and the address's account notified once a day — and gives its count back when right; but only while a code waits to
+     * be tried (AuthChallenges::liveCode()): with none, a guess opens nothing whatever it is, so it costs the address
+     * nothing — or a stranger guessing blind would keep its owner from resetting their password or signing up. What waits
+     * tells nobody whether the address has an account: one without gets a code nobody was sent (register(), forgot()). A
+     * wrong one also counts as a failed sign-in: against the address while a code waited, against this network alone
+     * otherwise.
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -470,7 +520,8 @@ final class EmailSignIn
         $this->throttle->check(SignInThrottle::WEBSITE, $request, $email);
 
         $kept = null;
-        if (preg_match('/^\d{6}$/', $code) === 1) {
+        $waiting = preg_match('/^\d{6}$/D', $code) === 1 && $this->challenges->liveCode($purpose, $email, $holder) !== null;
+        if ($waiting) {
             $this->throttle->emailedCode($email, $holder?->id, fn() => $this->codesFailed($email));
             $kept = $this->challenges->checkCode($purpose, $email, $code, $holder);
             if ($kept !== null) {
@@ -478,7 +529,7 @@ final class EmailSignIn
             }
         }
         if ($kept === null) {
-            $this->throttle->failed(SignInThrottle::WEBSITE, $request, $email);
+            $this->throttle->failed(SignInThrottle::WEBSITE, $request, $waiting ? $email : null);
 
             throw ValidationException::on('code', self::WRONG_CODE);
         }
@@ -496,17 +547,17 @@ final class EmailSignIn
     }
 
     /**
-     * A new password typed under `$field`, or why it cannot be one (App\Support\Password) under it.
+     * The new password typed under `password`, or why it cannot be one (App\Support\Password) under it.
      *
      * @param array<string, mixed> $input
      * @param array<string, list<string>> $errors
      */
-    private static function newPassword(array $input, string $field, array &$errors): string
+    private static function newPassword(array $input, array &$errors): string
     {
-        $password = Input::password($input, $field);
+        $password = Input::password($input, 'password');
         $problem = Password::problem($password);
         if ($problem !== null) {
-            $errors[$field][] = $problem;
+            $errors['password'][] = $problem;
         }
 
         return $password;

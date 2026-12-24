@@ -18,17 +18,15 @@ use App\Modules\Users\Models\User;
 use GuzzleHttp\Psr7\Response;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
+use Tests\Support\Pixel;
 
 /**
- * «🎧 پشتیبانی» in the bot's management (Sections\Support\Tickets*): the tickets by the panel's tabs, one customer's or
- * a search's, a ticket's conversation a page at a time, support's answer — words, or a picture with its caption, one
- * Idempotency-Key a question —, the pictures sent at a tap, and closing and opening again asked first as the panel asks.
+ * «🎧 پشتیبانی» in the bot's management (Sections\Support\Tickets*): the tickets by the panel's tabs or by a search, a
+ * ticket's conversation a page at a time, support's answer — words, or a picture with its caption, one Idempotency-Key a
+ * question —, the pictures sent at a tap, and closing and opening again asked first as the panel asks.
  */
 final class SupportTicketsTest extends BotTestCase
 {
-    /** One white pixel. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     private const STAFF = 7100;
 
     private User $ali;
@@ -47,18 +45,18 @@ final class SupportTicketsTest extends BotTestCase
         $ticket = $this->ticket($this->ali);
 
         $this->send($this->message('/admin', chat: self::STAFF));
-        self::assertContains(Nav::to('tk'), $this->buttons(), 'the daily work: an admin\'s');
+        self::assertContains(Nav::to('tk'), $this->windowButtons(), 'the daily work: an admin\'s');
 
         $this->send($this->tap(Nav::to('tk'), chat: self::STAFF));
         self::assertStringContainsString('۱ تیکت · 🟡 در انتظار پاسخ', $this->lastSaid(), 'how many and the tab, over the rows');
-        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 'from.tk'), $this->buttons(), 'the waiting one on the first tab');
+        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 'from.tk'), $this->windowButtons(), 'the waiting one on the first tab');
 
         $this->send($this->tap(Nav::to('tkv', 'show', $ticket->id), chat: self::STAFF));
         self::assertStringContainsString('قطعی اتصال', $this->lastSaid());
         self::assertStringContainsString('سرویس من وصل نمی‌شود.', $this->lastSaid());
         self::assertStringContainsString('وضعیت: <b>🟡 در انتظار پاسخ</b>', $this->lastSaid());
         self::assertNotNull($ticket->refresh()->support_read_at, 'opened, the customer\'s words read as read');
-        self::assertSame(['primary', 'danger'], [$this->button(Nav::to('tkv', 'ans', $ticket->id))['style'] ?? null, $this->button(Nav::to('tkv', 'cls', $ticket->id))['style'] ?? null], 'the answer the main action, closing red');
+        self::assertSame(['primary', 'danger'], [$this->windowButton(Nav::to('tkv', 'ans', $ticket->id))['style'] ?? null, $this->windowButton(Nav::to('tkv', 'cls', $ticket->id))['style'] ?? null], 'the answer the main action, closing red');
 
         $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
         self::assertStringContainsString('پاسخ به مشتری', $this->lastSaid());
@@ -83,7 +81,7 @@ final class SupportTicketsTest extends BotTestCase
     {
         $ticket = $this->ticket($this->ali);
         $this->telegram()->on('getFile', static fn(): array => ['file_id' => 'photo-1', 'file_size' => 100, 'file_path' => 'photos/file_1.png']);
-        $this->telegram()->on('file_1.png', static fn(): Response => new Response(200, ['Content-Type' => 'image/png'], (string) base64_decode(self::PNG)));
+        $this->telegram()->on('file_1.png', static fn(): Response => new Response(200, ['Content-Type' => 'image/png'], Pixel::PNG));
 
         $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
         $this->send($this->message(null, ['photo' => [['file_id' => 'photo-1', 'file_size' => 100, 'width' => 1, 'height' => 1]], 'caption' => 'این راهنما را ببینید.'], chat: self::STAFF));
@@ -182,14 +180,13 @@ final class SupportTicketsTest extends BotTestCase
 
         $this->send($this->tap(Nav::to('tkv', 'cls', $ticket->id), chat: self::STAFF));
         self::assertStringContainsString('بسته می‌شود و مشتری خبردار می‌شود', $this->lastSaid());
-        self::assertContains(Nav::to('tkv', 'clsd', $ticket->id), $this->buttons());
         self::assertSame(TicketStatus::Open, $ticket->refresh()->status, 'asked, nothing done yet');
 
-        $this->send($this->tap(Nav::to('tkv', 'clsd', $ticket->id), chat: self::STAFF));
+        $this->send($this->tap($this->marked(Nav::to('tkv', 'clsd', $ticket->id)), chat: self::STAFF));
         self::assertSame(TicketStatus::Closed, $ticket->refresh()->status);
         self::assertSame('✅ تیکت بسته شد', $this->popup());
-        self::assertSame('success', $this->button(Nav::to('tkv', 'rop', $ticket->id))['style'] ?? null, 'opening again green');
-        self::assertNotContains(Nav::to('tkv', 'cls', $ticket->id), $this->buttons(), 'closed: no closing again');
+        self::assertSame('success', $this->windowButton(Nav::to('tkv', 'rop', $ticket->id))['style'] ?? null, 'opening again green');
+        self::assertNotContains(Nav::to('tkv', 'cls', $ticket->id), $this->windowButtons(), 'closed: no closing again');
 
         $this->send($this->tap(Nav::to('tkv', 'rop', $ticket->id), chat: self::STAFF));
         self::assertSame(TicketStatus::Open, $ticket->refresh()->status, 'not rated: opened at a tap');
@@ -215,8 +212,8 @@ final class SupportTicketsTest extends BotTestCase
         self::assertStringNotContainsString("\n۷. ", $said);
         self::assertStringContainsString('صفحه ۱ از ۳', $said);
         $long = TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->firstOrFail();
-        self::assertContains(Nav::to('tkv', 'm', $ticket->id, $long->id, 1), $this->buttons(), 'a long one cut, whole at a tap');
-        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 2), $this->buttons());
+        self::assertContains(Nav::to('tkv', 'm', $ticket->id, $long->id, 1), $this->windowButtons(), 'a long one cut, whole at a tap');
+        self::assertContains(Nav::to('tkv', 'show', $ticket->id, 2), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('tkv', 'show', $ticket->id, 3), chat: self::STAFF));
         self::assertStringContainsString("\n۱. 👤", $this->lastSaid());
@@ -241,11 +238,32 @@ final class SupportTicketsTest extends BotTestCase
             $window = $this->lastSaid();
             self::assertStringContainsString('بخش ' . Fmt::number($part) . ' از ۳', $window, 'some 6800 characters once escaped: three parts');
             self::assertStringNotContainsString("\n…", $window, 'nothing cut off');
-            self::assertContains(Nav::to('tkv', 'show', $ticket->id, 1), $this->buttons(), 'back to its page');
+            self::assertContains(Nav::to('tkv', 'show', $ticket->id, 1), $this->windowButtons(), 'back to its page');
             $whole .= $read($window);
         }
-        self::assertContains(Nav::to('tkv', 'm', $ticket->id, $long->id, 2), $this->buttons(), 'the part before');
+        self::assertContains(Nav::to('tkv', 'm', $ticket->id, $long->id, 2), $this->windowButtons(), 'the part before');
         self::assertSame(preg_replace('/\s+/u', '', $body), preg_replace('/\s+/u', '', $whole), 'every word, in order');
+    }
+
+    public function testMessagesOfEmojiAreCutByWhatTelegramCounts(): void
+    {
+        $ticket = $this->ticket($this->ali);
+        // An emoji is two of the units a message's length is counted in: five such messages past CUT, one of them 7000 long.
+        for ($i = 0; $i < 5; $i++) {
+            $last = TicketMessage::query()->create(['ticket_id' => $ticket->id, 'author' => TicketAuthor::Customer, 'body' => str_repeat('🙏', 3500), 'channel' => TicketChannel::Bot]);
+        }
+
+        $this->send($this->tap(Nav::to('tkv', 'show', $ticket->id), chat: self::STAFF));
+        self::assertStringContainsString("\n۶. 👤", $this->lastSaid(), 'the latest message is on the page');
+        self::assertStringNotContainsString("\n…", $this->lastSaid(), 'nothing of the page cut off');
+
+        $read = 0;
+        for ($part = 1; $part <= 3; $part++) {
+            $this->send($this->tap(Nav::to('tkv', 'm', $ticket->id, $last->id, $part), chat: self::STAFF));
+            self::assertStringNotContainsString("\n…", $this->lastSaid());
+            $read += mb_substr_count($this->lastSaid(), '🙏');
+        }
+        self::assertSame(3500, $read, 'every one of them is read');
     }
 
     public function testAQuickAnswerGoesAtATapAndOnlyOnce(): void
@@ -255,7 +273,7 @@ final class SupportTicketsTest extends BotTestCase
         $this->send($this->tap(Nav::to('tkv', 'ans', $ticket->id), chat: self::STAFF));
         self::assertStringContainsString('پاسخ آماده', $this->lastSaid());
         self::assertStringContainsString(TicketScreen::QUICK[0][1], $this->lastSaid(), 'each listed whole before it is tapped');
-        self::assertContains(Nav::to('tkv', 'qr', $ticket->id, 0), $this->buttons());
+        self::assertContains(Nav::to('tkv', 'qr', $ticket->id, 0), $this->windowButtons());
 
         $this->send($this->tap(Nav::to('tkv', 'qr', $ticket->id, 0), chat: self::STAFF));
         $answer = TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->firstOrFail();
@@ -275,21 +293,16 @@ final class SupportTicketsTest extends BotTestCase
         self::assertSame(2, TicketMessage::query()->where('ticket_id', $ticket->id)->count());
     }
 
-    public function testOneCustomersTicketsAndASearch(): void
+    public function testATicketIsFoundByASearch(): void
     {
         $this->ticket($this->ali, 'قطعی اتصال');
         $sara = $this->customer(['telegram_id' => 9001, 'first_name' => 'Sara']);
         $other = $this->ticket($sara, 'سوال درباره تمدید');
 
-        $this->send($this->tap(Nav::to('tk', 'user', $sara->id), chat: self::STAFF));
-        self::assertStringContainsString('فقط تیکت‌های مشتری', $this->lastSaid());
-        self::assertSame([Nav::to('tkv', 'show', $other->id, 'from.tk')], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
-
-        $this->send($this->tap(Nav::to('tk', 'all'), chat: self::STAFF));
         $this->send($this->tap(Nav::to('tk', 'search'), chat: self::STAFF));
         $this->send($this->message('تمدید', chat: self::STAFF));
         self::assertStringContainsString('🔎 «تمدید»', $this->lastSaid());
-        self::assertSame([Nav::to('tkv', 'show', $other->id, 'from.tk')], array_values(array_filter($this->buttons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
+        self::assertSame([Nav::to('tkv', 'show', $other->id, 'from.tk')], array_values(array_filter($this->windowButtons(), static fn(string $data): bool => str_starts_with($data, 'a:tkv:'))));
     }
 
     public function testTheOwnersAnswerIsThePanels(): void
@@ -305,33 +318,5 @@ final class SupportTicketsTest extends BotTestCase
         self::assertSame(TicketChannel::Manage, TicketMessage::query()->where('ticket_id', $ticket->id)->latest('id')->firstOrFail()->channel, 'written from the bot\'s management');
         self::assertStringContainsString("🎧 <b>پشتیبانی</b> · توسط \u{2068}root\u{2069} · مدیریت ربات", $this->lastSaid(), 'the owner reads their own login, isolated');
         self::assertSame(1, Ticket::query()->count());
-    }
-
-    /**
-     * The window's button to `$data` now, as Telegram takes it; [] for none.
-     *
-     * @return array<string, mixed>
-     */
-    private function button(string $data): array
-    {
-        foreach (array_merge(...$this->inlineKeyboard($this->buttonsCall())) as $button) {
-            if (($button['callback_data'] ?? null) === $data) {
-                return $button;
-            }
-        }
-
-        return [];
-    }
-
-    /**
-     * The window's buttons now: the data of the last inline buttons the bot set.
-     *
-     * @return list<string>
-     */
-    private function buttons(): array
-    {
-        $call = $this->buttonsCall();
-
-        return $this->inlineKeyboard($call) === [] ? [] : $this->callbacks($call);
     }
 }

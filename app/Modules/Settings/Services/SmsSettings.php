@@ -7,12 +7,14 @@ namespace App\Modules\Settings\Services;
 use App\Core\Config\ConfigFile;
 use App\Core\Config\Repository as Config;
 use App\Core\Drivers\Registry;
+use App\Core\Exceptions\SettingsChangedException;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Forms\Fields\Choice;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\FieldRefused;
 use App\Core\Forms\Fields\Toggle;
 use App\Core\Forms\Form;
+use App\Core\Forms\OpenedSettings;
 use App\Core\Sms\ReportsCredit;
 use App\Core\Sms\SmsCredit;
 use App\Core\Sms\SmsDriver;
@@ -21,6 +23,7 @@ use App\Core\Sms\SmsSenders;
 use App\Core\Sms\SmsSettingsException;
 use App\Modules\Settings\Exceptions\SmsCreditUnreadException;
 use App\Modules\Settings\Exceptions\SmsNotReadyException;
+use App\Support\Input;
 
 /**
  * The SMS part of config.php (ConfigSettings' `sms` group): the way codes go out (none or an SMS driver), that
@@ -78,6 +81,19 @@ final class SmsSettings
     }
 
     /**
+     * Whether the group is still as the form was opened on it (OpenedSettings), by the way out it had then.
+     *
+     * @param array<string, mixed> $input
+     * @throws SettingsChangedException
+     */
+    public function askOpened(array $input): void
+    {
+        $driver = $this->drivers->find(Input::text(OpenedSettings::values($input), 'driver'));
+        $fields = $driver === null ? [] : [...$driver->describe()->form->fields, $this->agents()];
+        OpenedSettings::askForm(new Form('sms', [$this->driver(), ...$fields]), $input, $this->kept());
+    }
+
+    /**
      * The account's credit by the settings as saved, asked of the provider — null when its driver tells none.
      *
      * @throws SmsNotReadyException 422: no driver, or not its settings, saved
@@ -113,7 +129,7 @@ final class SmsSettings
         $keys = [SmsSenders::NONE, ...array_map(static fn(SmsDriver $driver): string => $driver->key(), $this->drivers->all())];
         $running = (string) $this->config->get('sms.driver');
 
-        return new Choice('driver', 'SMS_DRIVER', in_array($running, $keys, true) ? $running : SmsSenders::NONE, $keys, refusal: 'روش ارسال پیامک باید یکی از این‌ها باشد: ' . implode('، ', $keys) . '.');
+        return new Choice('driver', 'SMS_DRIVER', in_array($running, $keys, true) ? $running : SmsSenders::NONE, $keys, refusal: 'روش ارسال پیامک را از فهرست انتخاب کنید.');
     }
 
     /** Whether agents' websites may send sign-in codes too, on the owner's account. */

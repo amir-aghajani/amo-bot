@@ -101,7 +101,7 @@ export function LoyaltyPage() {
         </Table>
       </ListView>
 
-      <EditorModal editor={editor} title={(tier) => (tier ? `ویرایش «${tier.name}»` : 'افزودن سطح')}>
+      <EditorModal editor={editor} rows={tiers} title={(tier) => (tier ? `ویرایش «${tier.name}»` : 'افزودن سطح')}>
         {(tier) => (
           <TierForm
             tier={tier}
@@ -121,7 +121,11 @@ export function LoyaltyPage() {
         title="حذف سطح"
         description={(tier) => `«${tier.name}» حذف می‌شود.`}
         details={(tier) =>
-          tier.customers === 0 ? 'هیچ مشتری‌ای روی این سطح نیست.' : `${formatNumber(tier.customers)} مشتری این سطح به سطح پایین‌تر می‌روند، یا بی‌سطح می‌مانند؛ خریدهایشان دست نمی‌خورد.`
+          tier.customers === 0
+            ? 'هیچ مشتری‌ای روی این سطح نیست.'
+            : tier.customers === 1
+              ? 'مشتری این سطح به سطح پایین‌تر می‌رود، یا بی‌سطح می‌ماند؛ خریدهایش دست نمی‌خورد.'
+              : `${formatNumber(tier.customers)} مشتری این سطح به سطح پایین‌تر می‌روند، یا بی‌سطح می‌مانند؛ خریدهایشان دست نمی‌خورد.`
         }
         removed="سطح حذف شد"
         onClose={() => setRemoving(null)}

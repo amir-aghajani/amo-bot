@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Providers\Custom;
 
 use App\Core\Security\Encrypter;
+use App\Core\Support\Files;
 use App\Modules\Providers\Drivers\Custom\Answer;
 use App\Modules\Providers\Drivers\Custom\CustomApiException;
 use App\Modules\Providers\Drivers\Custom\CustomDriver;
@@ -15,7 +16,6 @@ use App\Modules\Providers\Drivers\Custom\Reader;
 use App\Modules\Providers\Drivers\Custom\Recipe\BalanceMap;
 use App\Modules\Providers\Drivers\Custom\Recipe\Flag;
 use App\Modules\Providers\Drivers\Custom\Recipe\Recipe;
-use App\Modules\Providers\Drivers\Marzban\MarzbanTokens;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
 use App\Modules\Providers\DTO\Credentials;
@@ -30,12 +30,18 @@ use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Exceptions\UnsupportedOperationException;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Providers\Support\PanelHttp;
-use GuzzleHttp\Exception\ConnectException;
+use App\Modules\Providers\Support\PanelTokens;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
+use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
+use Tests\Support\CatchesPanelFailures;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelFailures;
 use Tests\TestCase;
 
 /**
@@ -46,6 +52,8 @@ use Tests\TestCase;
  */
 final class CustomProviderTest extends TestCase
 {
+    use CatchesPanelFailures;
+
     private const TOKEN = 'tok-3f9a1c7e2b8d6a3f';
     private const NOW = '2026-12-07 10:00:00';
     private const GIB = 1024 ** 3;
@@ -56,12 +64,6 @@ final class CustomProviderTest extends TestCase
     {
         parent::setUp();
         Carbon::setTestNow(new Carbon(self::NOW, 'UTC'));
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        parent::tearDown();
     }
 
     public function testACreateSendsItsRequestThenReadsTheUserWithGet(): void
@@ -120,7 +122,7 @@ final class CustomProviderTest extends TestCase
     public function testAWriteWhoseAnswerNeverCameMayHaveBeenDone(): void
     {
         $provider = $this->provider([]);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds with 0 bytes received', new Request('POST', 'https://panel.example/api/user')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         $failure = self::failure(static fn() => $provider->createClient([], new ClientSpec('ali_1')));
         self::assertInstanceOf(ConnectionException::class, $failure);
         self::assertTrue($failure->mayHaveBeenDone());
@@ -154,7 +156,7 @@ final class CustomProviderTest extends TestCase
 
         // A read before the write that timed out sent no write.
         $provider = $this->provider([]);
-        $this->panel->refuse(new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request('GET', 'https://panel.example/api/user/ali_1')));
+        $this->panel->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
         self::assertFalse(self::failure(static fn() => $provider->updateClient(new ClientSpec('ali_1')))->mayHaveBeenDone());
     }
 
@@ -312,7 +314,7 @@ final class CustomProviderTest extends TestCase
 
         $this->provider([self::json(200, ['users' => []])], $recipe)->testConnection();
         $this->provider([self::json(200, ['users' => [self::user()]])], $recipe)->testConnection();
-        self::assertMatchesRegularExpression('#^GET /api/users$#', $this->panel->calls()[0], 'one get of a name no user has');
+        self::assertSame(['GET /api/users'], $this->panel->calls(), 'one get of a name no user has');
         self::assertStringStartsWith('search=amonone', $this->panel->request(0)->getUri()->getQuery());
 
         // An answer that is no list where the recipe says is still a failure.
@@ -405,7 +407,7 @@ final class CustomProviderTest extends TestCase
 
     public function testAUserMissingFromAListCutShortIsNeverTakenForOneGone(): void
     {
-        $cut = static fn(int $total): Response => self::json(200, ['clients' => ['data' => [self::cxUser(['name' => 'ali_10'])], 'total' => $total]]);
+        $cut = static fn(int $total): Response => self::json(200, ['clients' => ['data' => [self::packageUser(['name' => 'ali_10'])], 'total' => $total]]);
 
         $failure = self::failure(fn() => $this->provider([$cut(250)], self::packaged())->findClient('ali_1'));
         self::assertNotInstanceOf(NotFoundException::class, $failure);
@@ -434,7 +436,7 @@ final class CustomProviderTest extends TestCase
     {
         $provider = $this->provider([self::json(404, ['detail' => 'User not found'])]);
         $provider->testConnection();
-        self::assertMatchesRegularExpression('#^GET /api/user/amonone[0-9a-f]{12}$#', $this->panel->calls()[0]);
+        self::assertMatchesRegularExpression('#^GET /api/user/amonone[0-9a-f]{12}\z#', $this->panel->calls()[0]);
 
         $provider = $this->provider([self::json(200, self::user())]);
         $failure = self::failure(static fn() => $provider->testConnection());
@@ -455,7 +457,7 @@ final class CustomProviderTest extends TestCase
 
     public function testASignInByPasswordIsKeptAcrossRequestsAndRenewedOnceWhenRefused(): void
     {
-        $tokens = new MarzbanTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
+        $tokens = new PanelTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
         $this->panel = new FakePanel();
         $driver = new CustomDriver($tokens, $this->service(CustomPass::class));
         $provider = fn(): CustomProvider => $driver->connectWith(self::saved(), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse(RecipeTest::marzban()));
@@ -466,7 +468,7 @@ final class CustomProviderTest extends TestCase
         self::assertSame(['POST /api/admin/token', 'GET /api/user/ali_1', 'GET /api/user/ali_1'], $this->panel->calls(), 'the next request signs in no more');
         self::assertSame(['username' => 'admin', 'password' => 'Secret-Pass1'], $this->panel->params(0));
         self::assertSame('Bearer jwt-1', $this->panel->request(2)->getHeaderLine('Authorization'));
-        $kept = glob($this->scratchDirOf($tokens) . '/*') ?: [];
+        $kept = Files::in($this->scratchDirOf($tokens));
         self::assertCount(1, $kept);
         self::assertStringNotContainsString('jwt-1', (string) file_get_contents($kept[0]), 'kept encrypted');
 
@@ -506,6 +508,30 @@ final class CustomProviderTest extends TestCase
         self::assertStringNotContainsString('Secret-Pass1', $shown);
         self::assertStringContainsString('session=••••', $shown);
         self::assertStringContainsString('password=••••', $shown);
+    }
+
+    /** Two spellings of one header would go as one of both values ("application/json, text/json"). */
+    public function testARecipesHeaderTakesThePlaceOfTheSameOneInAnyCase(): void
+    {
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['token_path'] = '';
+        $recipe['requests']['get']['headers'] = [['accept', 'text/json'], ['cookie', 'lang=fa']];
+        $this->panel = new FakePanel();
+        $this->panel->raw(new Response(200, ['Set-Cookie' => 'session=abc; Path=/']), self::json(200, self::user()));
+        $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe))->findClient('ali_1');
+
+        self::assertSame('text/json', $this->panel->request(1)->getHeaderLine('Accept'));
+        self::assertSame('lang=fa; session=abc', $this->panel->request(1)->getHeaderLine('Cookie'));
+
+        $recipe['auth'] = ['mode' => 'token', 'token' => ['in' => 'header', 'name' => 'Authorization', 'value' => 'Bearer {{token}}']];
+        $recipe['requests']['get']['headers'] = [['authorization', 'none']];
+        $this->panel = new FakePanel();
+        $this->panel->raw(self::json(200, self::user()));
+        $server = self::saved(exists: false);
+        $server->api_token = 'tok-123456';
+        $this->service(CustomDriver::class)->connectWith($server, new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe))->findClient('ali_1');
+
+        self::assertSame('Bearer tok-123456', $this->panel->request(0)->getHeaderLine('Authorization'), 'the sign-in wins');
     }
 
     public function testASignInIsHeldToItsOkTestAndA404OrA5xxIsNoRefusalOfThePassword(): void
@@ -555,7 +581,7 @@ final class CustomProviderTest extends TestCase
 
     public function testASessionOfCookiesTheSignInPageRedirectsFromIsRenewedOnce(): void
     {
-        $tokens = new MarzbanTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
+        $tokens = new PanelTokens($this->service(Encrypter::class), $this->scratchDir() . '/panel-tokens');
         $driver = new CustomDriver($tokens, $this->service(CustomPass::class));
         $recipe = RecipeTest::marzban();
         $recipe['auth']['login']['token_path'] = '';
@@ -572,6 +598,123 @@ final class CustomProviderTest extends TestCase
         self::assertSame('ali_1', $provider()->findClient('ali_1')?->name);
         self::assertSame(['GET /api/user/ali_1', 'POST /api/admin/token', 'GET /api/user/ali_1'], $this->panel->calls());
         self::assertSame('session=two', $this->panel->request(2)->getHeaderLine('Cookie'));
+    }
+
+    /**
+     * A panel of pages answers a write it did with a redirect too: on a session of cookies as on any other, the write is
+     * sent once, and looked for before anyone sends it again. A package would be bought twice otherwise.
+     */
+    public function testAWriteAnsweredWithARedirectIsSentOnceAndMayHaveBeenDone(): void
+    {
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['token_path'] = '';
+        unset($recipe['auth']['login']['send']);
+        $moved = static fn(): Response => new Response(302, ['Location' => '/users?created=1']);
+        $calls = [
+            'a create' => [static fn(CustomProvider $p) => $p->createClient([], new ClientSpec('ali_1')), ['POST /api/user']],
+            'an update' => [static fn(CustomProvider $p) => $p->updateClient(new ClientSpec('ali_1')), ['GET /api/user/ali_1', 'PUT /api/user/ali_1']],
+            'a delete' => [static fn(CustomProvider $p) => $p->deleteClient('ali_1'), ['GET /api/user/ali_1', 'DELETE /api/user/ali_1']],
+        ];
+        foreach ($calls as $case => [$call, $sent]) {
+            $this->panel = new FakePanel();
+            $this->panel->raw(new Response(200, ['Set-Cookie' => 'session=one; Path=/']), self::json(200, self::user()));
+            $provider = $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe));
+            $provider->findClient('ali_1'); // the session is held by now
+            $this->panel->reset();
+            $this->panel->raw(...[...array_fill(0, count($sent) - 1, self::json(200, self::user())), $moved()]);
+
+            $failure = self::failure(static fn() => $call($provider));
+
+            self::assertInstanceOf(UnexpectedResponseException::class, $failure, $case);
+            self::assertTrue($failure->mayHaveBeenDone(), $case);
+            self::assertSame($sent, $this->panel->calls(), $case);
+        }
+
+        // Signed in with a token: the same.
+        self::assertTrue(self::failure(fn() => $this->provider([$moved()])->createClient([], new ClientSpec('ali_1')))->mayHaveBeenDone());
+        self::assertFalse(self::failure(fn() => $this->provider([$moved()])->findClient('ali_1'))->mayHaveBeenDone(), 'a read changes nothing');
+    }
+
+    /**
+     * A success the `ok` test cannot be held to says neither yes nor no: the write is looked for. One that holds another
+     * value there, or words where the recipe says the panel's are, is the panel's refusal.
+     */
+    public function testAWritesSuccessItsTestCannotReadMayHaveBeenDone(): void
+    {
+        $terms = self::recipe();
+        $terms['requests']['create']['ok'] = ['path' => 'success', 'equals' => true];
+        $packages = self::packaged();
+        $packages['requests']['renew']['ok'] = ['path' => 'success', 'equals' => true];
+        $words = (string) $packages['errors']['message'];
+        $body = static fn(string $raw, string $type = 'application/json'): Response => new Response(200, ['Content-Type' => $type], $raw);
+
+        foreach ([
+            'cut short' => [$body('{"success":true,"user":{"na'), true],
+            'a page' => [$body('<html><body>Users</body></html>', 'text/html'), true],
+            'nothing' => [$body(''), true],
+            'JSON of another shape' => [$body('{"status":"ok"}'), true],
+            'its no' => [$body('{"success":false}'), false],
+            'its words' => [$body((string) json_encode(['detail' => 'limit reached', $words => 'limit reached'])), false],
+        ] as $case => [$answer, $maybe]) {
+            $created = self::failure(fn() => $this->provider([$answer], $terms)->createClient([], new ClientSpec('ali_1')));
+            self::assertSame($maybe, $created->mayHaveBeenDone(), "a create: {$case}");
+            self::assertCount(1, $this->panel->calls(), "a create: {$case}: sent once");
+
+            $renewed = self::failure(fn() => $this->provider([self::listing(self::packageUser()), $answer], $packages)->renewClient('ali_1', 'p-1'));
+            self::assertSame($maybe, $renewed->mayHaveBeenDone(), "a package bought again: {$case}");
+            self::assertCount(2, $this->panel->calls(), "a package bought again: {$case}: sent once");
+        }
+    }
+
+    /** What came cut short may begin with a customer's password or the token a sign-in gave, which no mask knows yet. */
+    public function testNothingOfJsonCutShortOrOfASignInsUnreadAnswerIsQuotedOrShown(): void
+    {
+        $read = self::failure(fn() => $this->provider([new Response(200, ['Content-Type' => 'application/json'], '{"username":"ali_1","password":"cust-P4ss-word","links":["vless://3f1c')])->findClient('ali_1'));
+        self::assertStringNotContainsString('cust-P4ss-word', $read->getMessage());
+
+        $recipe = RecipeTest::marzban();
+        $recipe['auth']['login']['request']['ok'] = ['path' => 'ok', 'equals' => true];
+        foreach ([
+            'JSON cut short' => new Response(200, ['Content-Type' => 'application/json'], '{"ok":true,"access_token":"eyJ.admin-token'),
+            'the token alone' => new Response(200, ['Content-Type' => 'text/plain'], 'eyJ.admin-token'),
+            'a refusal cut short' => new Response(400, ['Content-Type' => 'application/json'], '{"was":"eyJ.admin-token'),
+        ] as $case => $answer) {
+            $this->panel = new FakePanel();
+            $this->panel->raw($answer);
+            $provider = $this->service(CustomDriver::class)->connectWith(self::saved(exists: false), new PanelHttp($this->panel->client(), new NullLogger()), Recipe::parse($recipe));
+            $seen = [];
+            $provider->client()->record(static function (Exchange $exchange) use (&$seen): void {
+                $seen[] = $exchange->toArray();
+            });
+
+            $failure = self::failure(static fn() => $provider->findClient('ali_1'));
+
+            self::assertStringNotContainsString('admin-token', $failure->getMessage(), $case);
+            self::assertSame(['••••'], array_column($seen, 'answer'), "{$case}: nor does a test run show it");
+        }
+    }
+
+    /** A password the shop made for a user, where the cut of the panel's words falls in it. */
+    public function testAMadePasswordTheCutFallsInIsHiddenWhole(): void
+    {
+        foreach (range(186, 199, 3) as $before) {
+            foreach (['its words' => true, 'plain text' => false] as $case => $json) {
+                $echo = static function (RequestInterface $request) use ($before, $json): Response {
+                    self::assertSame(1, preg_match('/name="password"\s+(\S+)/', (string) $request->getBody(), $sent), 'the password it was sent');
+                    $said = str_repeat('x', $before) . " {$sent[1]}";
+
+                    return $json ? self::json(400, ['message' => $said]) : new Response(400, ['Content-Type' => 'text/plain'], $said);
+                };
+                $recipe = Recipe::parse(self::packaged());
+                $server = new Server(['name' => 'CP', 'driver' => 'custom', 'base_url' => 'https://panel.example', 'api_token' => self::TOKEN, 'meta' => ['recipe' => $recipe->toArray()]]);
+                $provider = $this->service(CustomDriver::class)->connectWith($server, new PanelHttp(new Client(['handler' => HandlerStack::create(new MockHandler([$echo]))]), new NullLogger()), $recipe);
+
+                $failure = self::failure(static fn() => $provider->createClient(['p-1'], new ClientSpec('ali_1')));
+
+                self::assertInstanceOf(CustomApiException::class, $failure);
+                self::assertMatchesRegularExpression('/\Ax+ ?•*\z/u', $failure->panelMessage, "{$case}, {$before} characters in");
+            }
+        }
     }
 
     public function testALongAnswerIsShownShortAndMaskedWithNoSecretInPart(): void
@@ -601,6 +744,33 @@ final class CustomProviderTest extends TestCase
         $pretty = (string) json_encode(['users' => array_fill(0, 500, ['username' => 'ali'])], JSON_PRETTY_PRINT);
         self::assertGreaterThan(Exchange::ANSWER_MOST, strlen($pretty));
         self::assertFalse($request->answered(Answer::of(new Response(200, [], $pretty)), [])->toArray()['cut']);
+    }
+
+    public function testASecretOfDigitsIsMaskedWhereAnAnswerWritesItAsANumberOrAKey(): void
+    {
+        $request = new Exchange('GET', 'https://panel.example/api/user/ali', [], null);
+        $answer = Answer::of(self::json(200, ['password' => 48213377, 'used' => 482133770, 'by_password' => ['48213377' => 'ali'], 'list' => ['a', 'b']]));
+
+        $shown = $request->answered($answer, ['48213377'])->toArray()['answer'];
+
+        self::assertSame(['password' => '••••', 'used' => 482133770, 'by_password' => ['••••' => 'ali'], 'list' => ['a', 'b']], json_decode((string) $shown, true), 'the number that is the secret alone, a list still a list');
+    }
+
+    public function testASecretAnAnswerWritesInAnotherCaseIsMaskedAsAFailuresIs(): void
+    {
+        $secret = 'Tok/3F9A1c7E2b8D';
+        $request = new Exchange('GET', 'https://panel.example/api/users', [], null);
+
+        $json = $request->answered(Answer::of(self::json(200, ['key' => strtolower($secret), 'next' => '/login?key=tok%2f3F9A1c7E2b8D'])), [$secret])->toArray()['answer'];
+        self::assertSame(['key' => '••••', 'next' => '/login?key=••••'], json_decode((string) $json, true));
+
+        $text = $request->answered(Answer::of(new Response(200, ['Content-Type' => 'text/plain'], 'bad key ' . strtoupper($secret))), [$secret])->toArray()['answer'];
+        self::assertSame('bad key ••••', $text);
+
+        // And no start of one the cut of a long text went through.
+        $body = str_repeat('a', 100) . $secret . str_repeat('b', Exchange::ANSWER_MOST + 4 - 100 - strlen($secret)) . strtoupper($secret) . str_repeat('c', 1024 * 1024 + 10);
+        $long = (string) $request->answered(Answer::of(new Response(200, ['Content-Type' => 'text/plain'], $body)), [$secret])->toArray()['answer'];
+        self::assertStringEndsWith('b', $long);
     }
 
     public function testALongTextAnswerShowsNoPartOfASecretItsCutWentThrough(): void
@@ -668,7 +838,7 @@ final class CustomProviderTest extends TestCase
 
         $failure = self::failure(fn() => $this->provider(array_fill(0, 100, $plans($plan('p1'), $plan('p2'))), $recipe)->listInbounds());
         self::assertInstanceOf(CustomApiException::class, $failure);
-        self::assertStringContainsString('100 صفحه', $failure->hint);
+        self::assertStringContainsString('۱۰۰ صفحه', $failure->hint);
         self::assertSame([], $this->provider([], self::recipe())->listInbounds(), 'a terms panel\'s server is sold whole');
         self::assertSame([], $this->panel->calls());
     }
@@ -684,7 +854,7 @@ final class CustomProviderTest extends TestCase
         $provider->createClient([], new ClientSpec('ali_1', 0, comment: 'tg:"42"'));
 
         $sent = $this->panel->request(0);
-        self::assertMatchesRegularExpression('/^multipart\/form-data; boundary=(amo[0-9a-f]{24})$/', $sent->getHeaderLine('Content-Type'), 'the recipe\'s type gives way');
+        self::assertMatchesRegularExpression('/^multipart\/form-data; boundary=amo[0-9a-f]{24}\z/', $sent->getHeaderLine('Content-Type'), 'the recipe\'s type gives way');
         $boundary = substr($sent->getHeaderLine('Content-Type'), strlen('multipart/form-data; boundary='));
         self::assertSame("--{$boundary}\r\nContent-Disposition: form-data; name=\"username\"\r\n\r\nali_1\r\n--{$boundary}\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\ntg:\"42\"\r\n--{$boundary}--\r\n", (string) $sent->getBody(), 'no limit sent by omission: the field left out');
     }
@@ -738,7 +908,7 @@ final class CustomProviderTest extends TestCase
         $made = $provider->createClient([], new ClientSpec('ali_1', self::GIB));
         $sent = $this->panel->params(0)['password'];
         self::assertIsString($sent);
-        self::assertMatchesRegularExpression('/^\d{10}$/', $sent);
+        self::assertMatchesRegularExpression('/^\d{10}\z/', $sent);
         self::assertEquals(new Credentials('ali_1', $sent), $made->credentials, 'the shop\'s name, the secret it sent');
 
         self::assertEquals(new Credentials('ali_1', null), $provider->findClient('ali_1')?->credentials, 'read later: the shop keeps the password it has');
@@ -785,12 +955,12 @@ final class CustomProviderTest extends TestCase
 
     public function testAPackageIsBoughtAgainAndDaysAddedEachReadFirstAndAfter(): void
     {
-        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, ['message' => 'plan has been added']), self::listing(self::cxUser())], self::packaged());
+        $provider = $this->provider([self::listing(self::packageUser()), self::json(200, ['message' => 'plan has been added']), self::listing(self::packageUser())], self::packaged());
         self::assertSame('ali_1', $provider->renewClient('ali_1', 'plan-45')->name);
         self::assertSame(['GET /clients', 'POST /clients/add-plan', 'GET /clients'], $this->panel->calls());
         self::assertSame(['id' => 'c-1', 'plan_id' => 'plan-45'], $this->panel->params(1));
 
-        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, []), self::listing(self::cxUser())], self::packaged());
+        $provider = $this->provider([self::listing(self::packageUser()), self::json(200, []), self::listing(self::packageUser())], self::packaged());
         $provider->addDays('ali_1', 3);
         self::assertSame(['id' => 'c-1', 'client_plan_id' => 'cp-1', 'extend_days' => 3], $this->panel->params(1));
 
@@ -809,15 +979,15 @@ final class CustomProviderTest extends TestCase
         $recipe = self::packaged();
         $recipe['errors']['no_credit'] = ['status' => [402, 503], 'path' => 'message', 'contains' => 'credit'];
 
-        $failure = self::failure(fn() => $this->provider([self::listing(self::cxUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->renewClient('ali_1', 'plan-45'));
+        $failure = self::failure(fn() => $this->provider([self::listing(self::packageUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->renewClient('ali_1', 'plan-45'));
         self::assertInstanceOf(CustomApiException::class, $failure);
         self::assertFalse($failure->mayHaveBeenDone(), 'even a 5xx, read as no credit');
         self::assertSame(CustomApiException::NO_CREDIT, $failure->hint);
-        $days = self::failure(fn() => $this->provider([self::listing(self::cxUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->addDays('ali_1', 1));
+        $days = self::failure(fn() => $this->provider([self::listing(self::packageUser()), self::json(503, ['message' => 'Not enough credit'])], $recipe)->addDays('ali_1', 1));
         self::assertTrue($days instanceof CustomApiException && $days->hint !== CustomApiException::NO_CREDIT, 'days added buy nothing: never read as no credit');
 
         foreach (['renew' => static fn(CustomProvider $provider) => $provider->renewClient('ali_1', 'plan-45'), 'add days' => static fn(CustomProvider $provider) => $provider->addDays('ali_1', 1)] as $case => $call) {
-            $provider = $this->provider([self::listing(self::cxUser()), self::json(502, ['message' => 'Bad Gateway'])], $recipe);
+            $provider = $this->provider([self::listing(self::packageUser()), self::json(502, ['message' => 'Bad Gateway'])], $recipe);
             $failure = self::failure(static fn() => $call($provider));
             self::assertTrue($failure instanceof CustomApiException && $failure->hint !== CustomApiException::NO_CREDIT, $case);
             self::assertTrue($failure->mayHaveBeenDone(), "{$case}: a 5xx to a purchase may have bought it");
@@ -829,11 +999,11 @@ final class CustomProviderTest extends TestCase
         $recipe = self::packaged();
         unset($recipe['requests']['update']);
 
-        $provider = $this->provider([self::listing(self::cxUser())], $recipe);
+        $provider = $this->provider([self::listing(self::packageUser())], $recipe);
         self::assertTrue($provider->updateClient(new ClientSpec('ali_1', comment: 'x'))->enabled);
         self::assertSame(['GET /clients'], $this->panel->calls(), 'nothing to send: a read');
 
-        $provider = $this->provider([self::listing(self::cxUser()), self::json(200, []), self::listing(self::cxUser(['is_active' => false]))], $recipe);
+        $provider = $this->provider([self::listing(self::packageUser()), self::json(200, []), self::listing(self::packageUser(['is_active' => false]))], $recipe);
         self::assertFalse($provider->updateClient(new ClientSpec('ali_1', enabled: false))->enabled);
         self::assertSame(['GET /clients', 'POST /clients/update-is-active', 'GET /clients'], $this->panel->calls());
         self::assertSame(['id' => 'c-1', 'is_active' => false], $this->panel->params(1));
@@ -843,7 +1013,7 @@ final class CustomProviderTest extends TestCase
         self::assertInstanceOf(UnsupportedOperationException::class, self::failure(fn() => $this->provider([], self::packaged())->resetClientTraffic('ali_1')));
         self::assertSame([], $this->panel->calls());
 
-        $read = $this->provider([self::listing(self::cxUser())], self::packaged())->read('ali_1')->read ?? [];
+        $read = $this->provider([self::listing(self::packageUser())], self::packaged())->read('ali_1')->read ?? [];
         self::assertSame(['cp-1', false, 'amoqwert', 'pass1234'], [$read['second_id'], $read['ended'], $read['username'], $read['password']]);
     }
 
@@ -884,7 +1054,7 @@ final class CustomProviderTest extends TestCase
         return $server;
     }
 
-    private function scratchDirOf(MarzbanTokens $tokens): string
+    private function scratchDirOf(PanelTokens $tokens): string
     {
         $directory = (new \ReflectionProperty($tokens, 'directory'))->getValue($tokens);
         self::assertIsString($directory);
@@ -914,22 +1084,22 @@ final class CustomProviderTest extends TestCase
         ];
     }
 
-    /** @return array<string, mixed> The Connectix fixture's recipe: a package panel's */
+    /** @return array<string, mixed> The package panel's recipe of the fixtures */
     private static function packaged(): array
     {
-        $recipe = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-connectix.json'), true);
+        $recipe = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/custom-panel-package.json'), true);
         self::assertIsArray($recipe);
 
         return $recipe;
     }
 
     /**
-     * A Connectix user (the Client schema), its plan in use.
+     * A user of the package panel (its Client schema), its plan in use.
      *
      * @param array<string, mixed> $with
      * @return array<string, mixed>
      */
-    private static function cxUser(array $with = []): array
+    private static function packageUser(array $with = []): array
     {
         return $with + [
             'id' => 'c-1',
@@ -946,7 +1116,7 @@ final class CustomProviderTest extends TestCase
     }
 
     /**
-     * Connectix's list of users answering a read by name.
+     * The package panel's list of users answering a read by name.
      *
      * @param array<string, mixed> ...$users
      */
@@ -958,17 +1128,5 @@ final class CustomProviderTest extends TestCase
     private static function json(int $status, mixed $body): Response
     {
         return new Response($status, ['Content-Type' => 'application/json'], (string) json_encode($body));
-    }
-
-    /** @param \Closure(): mixed $call */
-    private static function failure(\Closure $call): ProviderException
-    {
-        try {
-            $call();
-        } catch (ProviderException $e) {
-            return $e;
-        }
-
-        self::fail('expected a ProviderException');
     }
 }

@@ -12,6 +12,7 @@ use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Telegram\Admin\Door\ApiFile;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Ui\Admin;
+use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
 use App\Modules\Telegram\Admin\Ui\Button;
 use App\Modules\Telegram\Admin\Ui\Fmt;
@@ -26,8 +27,12 @@ use App\Modules\Telegram\Admin\Ui\Settings\SettingsScreen;
 use App\Modules\Telegram\Admin\Ui\Settings\SettingsSource;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words;
+use App\Modules\Telegram\Api\BotApi;
+use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Session\SessionStore;
+use App\Modules\Telegram\Texts\TelegramHtml;
 use App\Modules\Users\Enums\UserRole;
+use App\Support\Unit;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Tests\BotTestCase;
@@ -93,7 +98,7 @@ final class BotAdminFoundationTest extends BotTestCase
 
         $tiles = View::make('⚙️ عمومی')->tiles(Button::to('✏️ کوتاه', 'x', 'a'), Button::to('✏️ کوتاه دو', 'x', 'b'), Button::to('▶️ روشن کردن «یک نام بسیار بلندتر»', 'x', 'c'), Button::to('✏️ تنها', 'x', 'd'));
         self::assertSame([['a:x:b', 'a:x:a'], ['a:x:c'], ['a:x:d']], $data($tiles), 'two short labels a row, a long one alone');
-        self::assertSame(['▶️ روشن کردن «نام رندوم»', '⏸ خاموش کردن روش «تمدید پلن فعلی»'], [Words::turn(true, 'نام رندوم'), Words::turn(false, 'روش «تمدید پلن فعلی»')], 'a switch says the state a tap sets; a label quoting itself is not quoted again');
+        self::assertSame(['▶️ روشن کردن «نام رندوم»', '⏸ خاموش کردن روش «افزایش روز و حجم»'], [Words::turn(true, 'نام رندوم'), Words::turn(false, 'روش «افزایش روز و حجم»')], 'a switch says the state a tap sets; a label quoting itself is not quoted again');
     }
 
     public function testACardSectionsAndFoldedHelpEachStayOneLineOfTheMessage(): void
@@ -128,18 +133,41 @@ final class BotAdminFoundationTest extends BotTestCase
         }
         $view = View::make('📦 آزمایش', Words::ROOT)->card($facts)->help(str_repeat('راهنما <b>پررنگ</b> و ', 400));
         $text = $view->text();
-        self::assertLessThanOrEqual(4000, mb_strlen($text));
-        self::assertStringEndsWith("…</blockquote>\n…", $text, 'the card cut inside, its quote closed; the help after it left out');
+        self::assertLessThanOrEqual(4000, TelegramHtml::visibleLength($text));
+        self::assertGreaterThan(3900, TelegramHtml::visibleLength($text), 'the tags and entities, which are not shown, take no room');
+        self::assertStringEndsWith("…</code></blockquote>\n…", $text, 'the card cut inside a value, what was open closed; the help after it left out');
         self::assertStringNotContainsString('راهنما', $text);
         self::assertSame([], self::unclosed($text));
 
         $help = View::make('t')->help(str_repeat('راهنما <b>پررنگ</b> و ', 400))->text();
-        self::assertStringEndsWith("…</blockquote>\n…", $help, 'a folded help cut inside stays folded');
+        self::assertStringEndsWith("</blockquote>\n…", $help, 'a folded help cut inside stays folded');
         self::assertSame([], self::unclosed($help));
 
         $caption = View::make('🧾 رسید')->card($facts)->picture(new ApiFile('x', 'image/jpeg', 'r.jpg'))->text();
-        self::assertLessThanOrEqual(1000, mb_strlen($caption), 'a picture\'s caption shorter still');
+        self::assertLessThanOrEqual(1000, TelegramHtml::visibleLength($caption), 'a picture\'s caption shorter still');
         self::assertSame([], self::unclosed($caption));
+
+        // Counted as it is shown: 3,500 quotes are 3,500, though each is written in six characters.
+        $quotes = str_repeat('"', 3500);
+        self::assertStringContainsString('<blockquote>' . Fmt::e($quotes) . '</blockquote>', View::make('t')->line('<blockquote>' . Fmt::e($quotes) . '</blockquote>')->text(), 'whole');
+    }
+
+    public function testAScreenOfEmojiIsCutByWhatTelegramCounts(): void
+    {
+        // An emoji is two units to Telegram: 2,500 of them are past a message though 2,500 characters are not.
+        $text = View::make('t')->line(str_repeat('📦', 2500))->text();
+        self::assertLessThanOrEqual(Limits::MESSAGE, Limits::length($text));
+        self::assertStringEndsWith("📦…\n…", $text);
+    }
+
+    public function testATypedNumberIsNeverReadAsAnother(): void
+    {
+        $answer = fn(string $text): Answer => new Answer($this->message($text), $this->service(BotApi::class));
+
+        self::assertSame([10000, 10000, 10000], [$answer('۱۰٬۰۰۰')->integer(), $answer('10,000')->integer(), $answer('10 000')->integer()]);
+        self::assertSame([null, null, null], [$answer('۱٬۵')->integer(), $answer('1,5')->integer(), $answer('5 10')->integer()], '«1,5» is no 15, two numbers no 510');
+        self::assertSame(['12.5', '1.5', '1.5', null], [$answer('۱۲٫۵')->decimal(), $answer('1.5')->decimal(), $answer('۱/۵')->decimal(), $answer('۱٬۵')->decimal()]);
+        self::assertSame(['1.5', '20', '1.5', null], [$answer('۱٫۵ گیگ')->fraction(Unit::Gigabyte), $answer('۲۰ گيگ')->fraction(Unit::Gigabyte), $answer('۱/۵')->fraction(Unit::Gigabyte), $answer('۱٬۵ گیگ')->fraction(Unit::Gigabyte)]);
     }
 
     public function testThePagesMiddleButtonSaysWhereItIsAndLeavesTheWindow(): void
@@ -248,21 +276,22 @@ final class BotAdminFoundationTest extends BotTestCase
         $this->botSettings('wallet', ['topup_presets' => [50_000, 100_000]]);
 
         $this->send($this->tap(Nav::to('bsw'), chat: self::OWNER));
-        $this->send($this->tap(Nav::to('bsw', 'e', 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsw', 'e', 'topup_presets'), chat: self::OWNER));
         $asked = $this->said()[0];
         self::assertStringContainsString('<b>✍️ مبلغ‌های پیشنهادی</b>', $asked);
         self::assertStringContainsString('<i>مدیریت › تنظیمات › تنظیمات ربات › کیف پول</i>', $asked, 'asked from the card: its path');
         self::assertStringContainsString('مقدار فعلی: <code>۵۰۰۰۰، ۱۰۰۰۰۰</code>', $asked, 'in the form an answer takes, to copy');
         self::assertStringContainsString('مثال: <code>۵۰۰۰۰، ۱۰۰۰۰۰</code>', $asked);
         self::assertSame([[Words::RESET, Words::CLEAR], [Words::CANCEL]], array_map(static fn(array $row): array => array_column($row, 'text'), $this->inlineKeyboard(0)), 'the amounts the panel\'s form comes with offered too');
-        self::assertSame([Nav::to('bsw', 'd', 1), Nav::to('bsw', 'x', 1), Nav::to('bsw', 'v')], $this->callbacks(0));
+        self::assertSame([Nav::to('bsw', 'd', 'topup_presets'), Nav::to('bsw', 'x', 'topup_presets'), Nav::to('bsw', 'v')], $this->callbacks(0));
 
         // A refused answer asks it again as it was asked: the value now and the way to empty it kept.
         $this->send($this->message(null, ['sticker' => ['file_id' => 'x']], chat: self::OWNER));
         $again = implode("\n", $this->said());
         self::assertStringContainsString('مقدار فعلی: <code>۵۰۰۰۰، ۱۰۰۰۰۰</code>', $again);
-        self::assertContains(Nav::to('bsw', 'x', 1), $this->callbacks($this->windowCall()));
+        self::assertContains(Nav::to('bsw', 'x', 'topup_presets'), $this->callbacks($this->windowCall()));
 
+        // A button drawn before 0.13.0 names the field by its place: still read.
         $this->send($this->tap(Nav::to('bsw', 'x', 1), chat: self::OWNER));
         self::assertSame([], $this->service(BotSettingsScreen::class)->present()['topup_presets'], 'emptied through the panel\'s route');
     }
@@ -302,13 +331,13 @@ final class BotAdminFoundationTest extends BotTestCase
             /** @param array<string, mixed> $values */
             public function question(int $index, array $values): Prompt
             {
-                return $this->prompt($index, $this->fields()[$index], $values);
+                return $this->prompt($this->fields()[$index], $values);
             }
         };
 
         $prompt = $card->question(0, ['count' => 6]);
         self::assertSame(['۶', '۴', 'از ۰ تا ۸'], [$prompt->current, $prompt->example, $prompt->limits]);
-        self::assertSame(['text' => Words::RESET, 'callback_data' => 'a:zz:d:0'], $prompt->reset?->markup());
+        self::assertSame(['text' => Words::RESET, 'callback_data' => 'a:zz:d:count'], $prompt->reset?->markup());
         self::assertSame(['text' => Words::CANCEL, 'callback_data' => 'a:zz:v'], $prompt->cancel?->markup());
         self::assertNull($card->question(0, ['count' => 4])->reset, 'holding it already: nothing to put back');
         self::assertSame($prompt->keep(), Prompt::kept($prompt->keep())->keep(), 'kept as asked');
@@ -316,6 +345,7 @@ final class BotAdminFoundationTest extends BotTestCase
         $secret = $card->question(1, ['key' => true]);
         self::assertSame('•••• (ذخیره شده)', $secret->current);
         self::assertFalse($secret->copyable, 'a secret is never offered to copy');
+        self::assertSame([true, false], [Prompt::kept($secret->keep())->secret, $prompt->secret], 'known for one while it waits');
         self::assertSame('۵۰۰۰۰', $card->question(2, ['least' => '10000.00'])->example, 'an amount\'s example by its type');
     }
 
@@ -361,9 +391,9 @@ final class BotAdminFoundationTest extends BotTestCase
             ['text' => '🗑 بله، حذف شود', 'callback_data' => Nav::to('plv', 'gone', $plan->id), 'style' => 'danger'],
         ]], $this->inlineKeyboard(0), 'a delete red, the yes on the right');
 
-        $this->send($this->tap(Nav::to('bsg', 'e', 1, 1), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'phone_required', 1), chat: self::OWNER));
         self::assertSame('success', $this->inlineKeyboard(0)[0][1]['style'] ?? null, 'a switch turned on: green');
-        $this->send($this->tap(Nav::to('bsg', 'e', 0, 0), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'enabled', 0), chat: self::OWNER));
         self::assertSame('danger', $this->inlineKeyboard(0)[0][1]['style'] ?? null, 'the bot turned off: red');
         self::assertSame(Words::CANCEL, $this->inlineKeyboard(0)[0][0]['text'] ?? null);
         self::assertTrue($this->service(BotSettingsScreen::class)->present()['enabled'], 'asked, nothing changed');
@@ -389,7 +419,7 @@ final class BotAdminFoundationTest extends BotTestCase
         $this->owner(UserRole::Admin);
 
         // What Nav::to() never makes — a query, a path, a word — reaches no screen.
-        foreach (['a:pyv:show:1?status=paid', 'a:pyv:show:../1', 'a:py:f:status:همه'] as $data) {
+        foreach (['a:pyv:show:1?status=paid', 'a:pyv:show:../1', "a:pyv:show:1\n", 'a:py:f:status:همه'] as $data) {
             $this->send($this->tap($data, chat: self::OWNER));
             self::assertStringStartsWith('<b>⚠️ ' . Words::OLD_BUTTON . "</b>\n\n<b>🏠 مدیریت فروشگاه</b>", $this->said()[0] ?? '', "«{$data}»: the home, saying so");
         }
@@ -505,13 +535,13 @@ final class BotAdminFoundationTest extends BotTestCase
         foreach ($this->buttonLabels(0) as $label) {
             self::assertStringNotContainsString('تومان', $label, 'no value on a button');
         }
-        self::assertSame([Nav::to('bsw', 'e', 1), Nav::to('bsw', 'e', 0)], array_column($this->inlineKeyboard(0)[0], 'callback_data'), 'two short ones a row, the first on the right');
+        self::assertSame([Nav::to('bsw', 'e', 'topup_presets'), Nav::to('bsw', 'e', 'topup_min')], array_column($this->inlineKeyboard(0)[0], 'callback_data'), 'two short ones a row, the first on the right');
 
         $this->send($this->tap(Nav::to('bsg'), chat: self::OWNER));
         self::assertStringContainsString('عنوان پیام پشتیبانی: <b>' . Words::ON . '</b>', $this->said()[0], 'a switch as its chip');
-        self::assertContains(['text' => '⏸ خاموش کردن «عنوان پیام پشتیبانی»', 'callback_data' => Nav::to('bsg', 'e', 9, 0)], array_merge(...$this->inlineKeyboard(0)), 'a switch says the state a tap sets, and carries it');
+        self::assertContains(['text' => '⏸ خاموش کردن «عنوان پیام پشتیبانی»', 'callback_data' => Nav::to('bsg', 'e', 'support_header', 0)], array_merge(...$this->inlineKeyboard(0)), 'a switch says the state a tap sets, and carries it');
 
-        $this->send($this->tap(Nav::to('bsg', 'e', 9, 0), chat: self::OWNER));
+        $this->send($this->tap(Nav::to('bsg', 'e', 'support_header', 0), chat: self::OWNER));
         self::assertFalse($this->service(BotSettingsScreen::class)->present()['support_header'], 'saved through the panel\'s route');
         self::assertStringContainsString('ذخیره شد', (string) $this->popup());
         self::assertContains('▶️ روشن کردن «عنوان پیام پشتیبانی»', $this->buttonLabels($this->windowCall()));
@@ -539,7 +569,7 @@ final class BotAdminFoundationTest extends BotTestCase
 
             public function show(Admin $admin, array $args): View
             {
-                return View::make('صفحه آزمایش');
+                return $args === ['long'] ? throw new ApiRefusal(422, $this->long) : View::make('صفحه آزمایش');
             }
 
             public function act(Admin $admin, string $action, array $args): View
@@ -577,6 +607,11 @@ final class BotAdminFoundationTest extends BotTestCase
             self::assertSame('<b>⚠️ ' . Fmt::e($long) . "</b>\n\n<b>پنجره</b>\nسطر &lt;دوم&gt;", $this->params($edit)['text']);
             self::assertSame($window['reply_markup'], $this->markup($edit), 'its buttons as they were');
             self::assertNull($this->popup(), 'no popup cut short');
+
+            // Over an older message never: it would be the window, its old buttons alive again.
+            $this->send($this->tap(Nav::to('zzr', 'show', 'long'), self::OWNER, $window + ['message_id' => 41]));
+            self::assertNotNull($this->popup());
+            self::assertNotContains('editMessageText', $this->calls());
 
             // One that fits: the popup, as ever.
             $this->send($this->tap(Nav::to('zzr', 'short'), self::OWNER, $window));

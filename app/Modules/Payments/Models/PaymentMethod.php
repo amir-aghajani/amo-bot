@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Models;
 
+use App\Core\Database\StampsEachSave;
+use App\Modules\Bots\CurrentBot;
 use App\Modules\Bots\Models\Concerns\BelongsToBot;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
@@ -35,6 +37,7 @@ use Illuminate\Support\Carbon;
 class PaymentMethod extends Model
 {
     use BelongsToBot;
+    use StampsEachSave;
 
     protected $table = 'payment_methods';
 
@@ -58,6 +61,12 @@ class PaymentMethod extends Model
     public static function enabled(): Builder
     {
         return static::query()->where('enabled', true)->oldest('sort')->oldest('id');
+    }
+
+    /** Whether the shop `$bot` — the current one or another — has its wallet switched on as a way to pay. */
+    public static function walletOn(int $bot): bool
+    {
+        return static::query()->withoutGlobalScope(CurrentBot::SCOPE)->where(['bot_id' => $bot, 'driver' => WalletGateway::key(), 'enabled' => true])->exists();
     }
 
     /** The built-in wallet: it pays from the customer's balance (and an agent's credit), so it cannot charge the wallet. */

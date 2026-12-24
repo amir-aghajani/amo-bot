@@ -2,9 +2,9 @@ import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useStat
 import { ArrowDown, ArrowUp, History, Search, SearchX, Settings, Star, X, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
 import { IconButton } from '@/components/icon-button'
 import { Kbd } from '@/components/kbd'
+import { ReadFailure, useReadFailure } from '@/components/page'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { PortalContainerContext, useModalLayer } from '@/components/portal-container'
 import { arrivalState } from '@/components/settings-search/arrival'
@@ -561,7 +561,15 @@ function Hint({ keys, children }: { keys: string[]; children: ReactNode }) {
 
 /** What the favorites tab says beside (or instead of) its rows: reading, a read that failed, none yet, none matching. */
 function FavoritesState({ read, count, narrowed, isMobile }: { read: ReturnType<typeof useFavorites>['read']; count: number; narrowed: boolean; isMobile: boolean }) {
-  if (read.status === 'pending') {
+  const failure = useReadFailure(read)
+  if (read.data === undefined && failure.error !== null) {
+    return (
+      <div className="px-2 pt-1">
+        <ReadFailure what="علاقه‌مندی‌ها" failure={failure} />
+      </div>
+    )
+  }
+  if (read.data === undefined) {
     return (
       <div className="grid gap-1 px-2" aria-busy="true" aria-label="در حال بارگذاری علاقه‌مندی‌ها">
         {[0, 1, 2].map((key) => (
@@ -573,13 +581,6 @@ function FavoritesState({ read, count, narrowed, isMobile }: { read: ReturnType<
             </div>
           </div>
         ))}
-      </div>
-    )
-  }
-  if (read.status === 'error' && read.data === undefined) {
-    return (
-      <div className="px-2 pt-1">
-        <ErrorState what="علاقه‌مندی‌ها" error={read.error} onRetry={() => void read.refetch()} retrying={read.isFetching} />
       </div>
     )
   }

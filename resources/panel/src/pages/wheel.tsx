@@ -46,7 +46,7 @@ export function WheelPage() {
               گردونه شانس خاموش است: دکمه‌اش در منوی ربات نیست و کسی نمی‌تواند بچرخاند.
             </ProgramOff>
           )}
-          {data?.wheel_enabled && <MenuButtonNotice action="wheel" label="گردونه شانس" screen="چرخاندن گردونه در ربات" />}
+          {data?.wheel_enabled && <MenuButtonNotice action="wheel" label="گردونه شانس" what="در ربات گردونه را بچرخانند" />}
         </>
       )}
     >

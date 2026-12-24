@@ -9,6 +9,7 @@ use App\Core\Database\PageRequest;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
+use App\Modules\Orders\Services\OrderDirectory;
 use App\Modules\Store\Presenters\OrderPresenter;
 use App\Modules\Users\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,7 +19,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 final class CustomerOrders
 {
     /** What an order shows, loaded with it; its payments know it as theirs (chaperoned), so none reads it again. */
-    private const RELATIONS = ['plan', 'server', 'subscription.server', 'payments.method'];
+    private const RELATIONS = ['plan', 'server', 'subscription.server', 'payments.method', ...OrderDirectory::GIFTS];
 
     public function __construct(private readonly OrderPresenter $presenter) {}
 
@@ -35,7 +36,7 @@ final class CustomerOrders
             $query->where('type', $type->value);
         }
 
-        return Page::fetch($query->with(self::RELATIONS), $request, $this->presenter->present(...));
+        return Page::fetchTogether($query->with(self::RELATIONS), $request, $this->presenter->presentAll(...));
     }
 
     /**

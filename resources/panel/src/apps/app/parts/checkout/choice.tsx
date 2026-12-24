@@ -72,7 +72,7 @@ export function Choices<T extends string | number>({ label, options, value, onCh
             >
               {icon !== undefined && <IconTile icon={icon} color={tint ?? ACCENT_FILL} className={cn(disabled && 'opacity-60')} />}
               <span className={cn('flex min-w-0 flex-1 flex-col gap-0.5 py-3', disabled && 'opacity-60')}>
-                <span className="text-body font-medium">{title}</span>
+                <span className="text-body font-medium wrap-anywhere">{title}</span>
                 {detail !== undefined && <span className="text-hint text-footnote">{detail}</span>}
               </span>
               {end !== undefined && <span className="shrink-0 text-body">{end}</span>}

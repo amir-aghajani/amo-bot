@@ -7,7 +7,6 @@ import type { ServerPage } from '@/components/servers/use-server'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import type { ServerRow } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 
 /** Deleting a server nothing was sold on, asked first; refused (it has services), the dialog says why. */
 export function DeleteCard({ page, server }: { page: ServerPage; server: ServerRow }) {
@@ -43,7 +42,7 @@ export function DeleteCard({ page, server }: { page: ServerPage; server: ServerR
         confirmLabel="حذف"
         destructive
         pending={remove.isPending}
-        error={remove.error && messageOf(remove.error)}
+        failure={remove.error}
         onConfirm={() =>
           remove.mutate(undefined, {
             onSuccess: () => {

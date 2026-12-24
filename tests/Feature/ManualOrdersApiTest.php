@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Core\Exceptions\KeyReusedException;
+use App\Core\Exceptions\ValidationException;
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Http\RecentSignInMiddleware;
 use App\Modules\Accounts\Services\CustomerSessions;
 use App\Modules\Agency\Exceptions\TrafficShortException;
@@ -16,18 +19,28 @@ use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\ServerSelector;
 use App\Modules\Discounts\Services\Loyalty;
+use App\Modules\Orders\Enums\OrderPricing;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
-use App\Modules\Orders\Exceptions\RequestKeyReusedException;
+use App\Modules\Orders\Exceptions\FirstPurchaseUsedException;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Services\ManualOrders;
+use App\Modules\Orders\Services\OrderService;
 use App\Modules\Payments\Drivers\Outside\OutsideGateway;
 use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Payments\Services\PaymentMethods;
+use App\Modules\Payments\Services\PaymentService;
+use App\Modules\Providers\DTO\Capabilities;
+use App\Modules\Providers\DTO\ClientNameRule;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Referrals\Models\ReferralCommission;
+use App\Modules\Rewards\DTO\GiftAsk;
+use App\Modules\Rewards\Enums\GiftKind;
+use App\Modules\Rewards\Enums\GiftMode;
 use App\Modules\Rewards\Models\Cashback;
-use App\Modules\Store\Http\IdempotencyKey;
+use App\Modules\Rewards\Models\OrderGift;
+use App\Modules\Rewards\Services\OrderGifts;
 use App\Modules\Store\Http\StaffMiddleware;
 use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
@@ -42,6 +55,7 @@ use Illuminate\Support\Carbon;
 use Psr\Http\Message\ResponseInterface;
 use Tests\Fakes\FakeProvider;
 use Tests\HttpTestCase;
+use Tests\Support\GiftRows;
 
 /**
  * «افزودن سفارش» on a customer's page (POST /users/{id}/orders): support makes an order for its customer by hand — a
@@ -55,6 +69,8 @@ use Tests\HttpTestCase;
  */
 final class ManualOrdersApiTest extends HttpTestCase
 {
+    use GiftRows;
+
     private User $ali;
     private Server $server;
     private Plan $plan;
@@ -141,6 +157,80 @@ final class ManualOrdersApiTest extends HttpTestCase
         self::assertTrue(Order::boughtBy($sara->id)->exists());
     }
 
+    public function testAPaidOrderOfAPlanGetsTheShopsGiftsUnlessSupportLeavesThemOut(): void
+    {
+        $offer = $this->giftOfferRow('انتخابی', [['kind' => GiftKind::Days, 'amount' => '5'], ['kind' => GiftKind::Traffic, 'amount' => '10']], ['mode' => GiftMode::Choice]);
+        $this->giftOfferRow('درصد', [['kind' => GiftKind::Wallet, 'amount' => '10', 'percent' => true]]);
+        [, $traffic] = $offer->items->modelKeys();
+        $paid = ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'payment' => 'outside', 'amount' => '50000'];
+        $made = function (array $body, ?string $key = null): array {
+            $order = $this->service(ManualOrders::class)->make($this->ali, $this->panelActor(), $body, $key ?? bin2hex(random_bytes(8)));
+
+            return [$order->id, $order->gifts()->get()->map(static fn(OrderGift $gift): string => $gift->line()?->words() ?? '')->all(), $order->subscription()->sole()->traffic_limit_bytes / Traffic::GIGABYTE];
+        };
+
+        self::assertSame([['۵ روز زمان اضافه', '۵٬۰۰۰ تومان شارژ کیف پول'], 30], array_slice($made($paid), 1), 'at what was paid outside the shop, the first of the choice');
+        $picked = $made($paid + ['gift_picks' => [$traffic]], 'key-1');
+        self::assertSame([['۱۰ گیگابایت حجم اضافه', '۵٬۰۰۰ تومان شارژ کیف پول'], 40], array_slice($picked, 1));
+        self::assertSame($picked, $made($paid + ['gift_picks' => [$traffic]], 'key-1'), 'sent again with its key');
+        try {
+            $made($paid, 'key-1');
+            self::fail('Its key with another gift.');
+        } catch (KeyReusedException) {
+        }
+        self::assertSame([[], 30], array_slice($made($paid + ['with_gifts' => false]), 1));
+        self::assertSame([[], 30], array_slice($made(['payment' => 'free'] + $paid), 1), 'a free one is a gift itself');
+
+        $orders = Order::query()->count();
+        foreach (['no list' => ['x', GiftAsk::NOT_PICKS], 'no ids' => [['x'], GiftAsk::NOT_PICKS], 'no gift of the shop' => [[99999], OrderGifts::NOT_OFFERED]] as $why => [$picks, $message]) {
+            try {
+                $made($paid + ['gift_picks' => $picks]);
+                self::fail($why);
+            } catch (ValidationException $e) {
+                self::assertSame(['gift_picks' => $message], array_map(static fn(array|string $errors): string => is_array($errors) ? $errors[0] : $errors, $e->errors()), $why);
+            }
+        }
+        self::assertSame($orders, Order::query()->count());
+
+        // As the panel's dialog sends them.
+        $this->loginAsAdmin();
+        $sent = $this->order($this->ali, $paid + ['with_gifts' => true, 'gift_picks' => [$traffic]]);
+        self::assertSame(['traffic', 'wallet'], array_column($this->decode($sent)['order']['gifts'] ?? [], 'kind'), (string) $sent->getBody());
+        $without = $this->order($this->ali, $paid + ['with_gifts' => false], 'key-2');
+        self::assertSame([201, []], [$without->getStatusCode(), $this->decode($without)['order']['gifts'] ?? null], (string) $without->getBody());
+    }
+
+    /** What its form shows is what the order gives: the customer, the panel and the amount all told, and nothing else made. */
+    public function testTheGiftsOfAnOrderAreReadBeforeItAndHoldIt(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, linkRotation: true, ipLimit: false);
+        $offer = $this->giftOfferRow('انتخابی', [['kind' => GiftKind::Days, 'amount' => '5'], ['kind' => GiftKind::Wallet, 'amount' => '20000'], ['kind' => GiftKind::Devices, 'amount' => '1']], ['mode' => GiftMode::Choice]);
+        $first = $this->giftOfferRow('خوش‌آمد', [['kind' => GiftKind::Days, 'amount' => '2']], ['first_purchase_only' => true]);
+        [$days, $wallet] = $offer->items->modelKeys();
+        $this->loginAsAdmin();
+        $read = fn(array $query = []): array => $this->decode($this->get("/api/admin/users/{$this->ali->id}/orders/gifts?" . http_build_query($query + ['plan_id' => $this->plan->id, 'server_id' => $this->server->id])));
+        $words = static fn(array $answer): array => array_map(static fn(array $deal): array => array_column($deal['gifts'], 'words'), $answer['gifts']);
+        $paid = ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'payment' => 'outside', 'amount' => '5000'];
+
+        self::assertSame([['۵ روز زمان اضافه', '۲۰٬۰۰۰ تومان شارژ کیف پول'], ['۲ روز زمان اضافه']], $words($read()), 'at the plan\'s price; no device where none is limited');
+        $shown = $read(['amount' => '5000', 'gift_picks' => (string) $wallet]);
+        self::assertSame([['۵ روز زمان اضافه', '۵٬۰۰۰ تومان شارژ کیف پول'], ['۲ روز زمان اضافه']], $words($shown), 'credit never above what is paid');
+        self::assertSame([[$days, 'days', false], [$wallet, 'wallet', true]], array_map(static fn(array $gift): array => [$gift['id'], $gift['kind'], $gift['picked']], $shown['gifts'][0]['gifts']));
+
+        // An offer over since: nothing is made, and the gifts are read again.
+        $first->update(['enabled' => false]);
+        $late = $this->order($this->ali, $paid + ['gift_picks' => [$wallet], 'expected_gifts' => $shown['gifts_key']]);
+        self::assertSame([409, ['expected_gifts'], 0], [$late->getStatusCode(), array_keys($this->decode($late)['errors']), Order::query()->count()], (string) $late->getBody());
+        $made = $this->order($this->ali, $paid + ['gift_picks' => [$wallet], 'expected_gifts' => $read(['amount' => '5000'])['gifts_key']]);
+        self::assertSame([201, ['۵٬۰۰۰ تومان شارژ کیف پول']], [$made->getStatusCode(), array_column($this->decode($made)['order']['gifts'], 'words')], (string) $made->getBody());
+
+        $first->update(['enabled' => true]);
+        self::assertCount(1, $read()['gifts'], 'no first purchase any more');
+        foreach (['plan_id' => ['plan_id' => 999], 'server_id' => ['server_id' => 999], 'amount' => ['amount' => '1.5']] as $field => $query) {
+            self::assertSame([$field], array_keys($read($query)['errors']), $field);
+        }
+    }
+
     public function testCashbackAndLoyaltyCountWhatWasPaidNeverAGift(): void
     {
         $this->loginAsAdmin();
@@ -156,6 +246,25 @@ final class ManualOrdersApiTest extends HttpTestCase
         self::assertSame(['10000.00', '5000.00'], Cashback::query()->orderBy('id')->pluck('amount')->all(), 'the wallet\'s and the outside one\'s');
         self::assertSame('15000.00', $this->ali->balance(), 'the wallet spent, then given the cashback');
         self::assertSame('150000.00', $this->service(Loyalty::class)->spent($this->ali), 'spent towards a tier: what was paid');
+    }
+
+    /** Any one but a free one is a purchase: made before their order at the first-purchase price is paid, that one is no first. */
+    public function testAnOrderPaidForTakesTheCustomersFirstPurchaseAndAFreeOneLeavesIt(): void
+    {
+        $this->loginAsAdmin();
+        $plan = $this->plan(['name' => 'خوش‌آمد', 'price' => '150000.00', 'first_purchase_price' => '50000.00'], $this->server);
+        $refused = [OrderStatus::Cancelled, FirstPurchaseUsedException::MESSAGE];
+        foreach (['free' => [OrderStatus::Fulfilled, null], 'wallet' => $refused, 'outside' => $refused] as $payment => [$status, $notes]) {
+            $buyer = $this->wallet($this->customer(['telegram_id' => 8000 + strlen($payment), 'username' => "buyer_{$payment}"]), '90000');
+            $first = $this->service(OrderService::class)->openPurchase($buyer, $plan, $this->server);
+            self::assertSame(['50000.00', OrderPricing::FirstPurchase], [$first->amount, $first->pricing], $payment);
+
+            $made = $this->order($buyer, ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'payment' => $payment] + ($payment === 'free' ? [] : ['amount' => 40000]));
+            self::assertSame('fulfilled', $this->decode($made)['order']['status'], (string) $made->getBody());
+            $this->service(PaymentService::class)->createForOrder($first, $this->walletMethod());
+
+            self::assertSame([$status, $notes], [$first->refresh()->status, $first->notes], $payment);
+        }
     }
 
     public function testServicesOfNoLimitAreMadeWithEveryNumberAtZero(): void
@@ -239,8 +348,32 @@ final class ManualOrdersApiTest extends HttpTestCase
         self::assertSame('0.00', $this->ali->balance(), 'charged once');
         self::assertCount(1, FakeProvider::$created, 'delivered once');
 
-        $this->assertRefusedUnder('idempotency_key', RequestKeyReusedException::MESSAGE, $this->order($this->ali, ['payment' => 'wallet', 'amount' => 90000] + $body, 'key-1'));
-        $this->assertRefusedUnder('idempotency_key', RequestKeyReusedException::OTHER_METHOD, $this->order($this->ali, ['payment' => 'outside'] + $body, 'key-1'));
+        // In an admin's words, not the customer's who orders on the website.
+        $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $this->order($this->ali, ['payment' => 'wallet', 'amount' => 90000] + $body, 'key-1'));
+        $this->assertRefusedUnder('idempotency_key', KeyReusedException::MESSAGE, $this->order($this->ali, ['payment' => 'outside'] + $body, 'key-1'));
+    }
+
+    public function testARetryOfAnOrderLeftUnpaidAsItsProcessDiedGoesOnToPayIt(): void
+    {
+        $this->loginAsAdmin();
+        $this->wallet($this->ali, '150000');
+        $body = ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'client_name' => 'ali_vip', 'payment' => 'wallet', 'amount' => 150000];
+        $deaths = 0;
+        $this->db()->beforeExecuting(static function (string $query) use (&$deaths): void {
+            if (preg_match('/^insert into "\w*payments"/', $query) === 1 && $deaths++ === 0) {
+                throw new \RuntimeException('The process died between making the order and paying it.');
+            }
+        });
+        self::assertSame(500, $this->order($this->ali, $body, 'key-1')->getStatusCode());
+        $order = Order::query()->sole();
+        self::assertSame(['pending', 0, '150000.00'], [$order->status->value, $order->payments()->count(), $this->ali->balance()], 'made, and never paid');
+
+        $again = $this->order($this->ali, $body, 'key-1');
+
+        self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
+        self::assertSame([$order->id, 'fulfilled'], [$this->decode($again)['order']['id'], $this->decode($again)['order']['status']]);
+        self::assertSame($order->id, $this->decode($this->order($this->ali, $body, 'key-1'))['order']['id']);
+        self::assertSame([1, '0.00', 1], [Order::query()->count(), $this->ali->balance(), count(FakeProvider::$created)], 'one order, charged and delivered once');
     }
 
     public function testARetryOfANameTypedInPersianDigitsIsTheSameRequest(): void
@@ -256,6 +389,21 @@ final class ManualOrdersApiTest extends HttpTestCase
         self::assertSame(200, $again->getStatusCode(), (string) $again->getBody());
         self::assertSame($this->decode($first)['order']['id'], $this->decode($again)['order']['id'], 'the same order, never a refusal of its key');
         self::assertCount(1, FakeProvider::$created);
+    }
+
+    public function testARetryOfANameItsPanelTakesInLowerCaseIsTheSameRequest(): void
+    {
+        FakeProvider::$capabilities = new Capabilities(inbounds: true, names: new ClientNameRule(min: 3, max: 30, characters: 'a-z0-9_', lowercase: true));
+        $this->loginAsAdmin();
+        $body = ['plan_id' => $this->plan->id, 'server_id' => $this->server->id, 'client_name' => 'Ali_VIP', 'payment' => 'free'];
+
+        $first = $this->order($this->ali, $body, 'manual-lower-1');
+        self::assertSame(201, $first->getStatusCode(), (string) $first->getBody());
+        self::assertSame('ali_vip', Order::query()->sole()->client_name, 'kept as its panel has it');
+        $again = $this->order($this->ali, $body, 'manual-lower-1');
+
+        self::assertSame($this->decode($first)['order']['id'], $this->decode($again)['order']['id'] ?? null, (string) $again->getBody());
+        self::assertSame(1, Order::query()->count());
     }
 
     public function testAFailedDeliveryWaitsForItsRetryWhichTellsTheCustomer(): void
@@ -370,8 +518,11 @@ final class ManualOrdersApiTest extends HttpTestCase
 
         $refused = $order($this->ali);
         self::assertSame([403, StaffMiddleware::NOT_GRANTED], [$refused->getStatusCode(), $this->decode($refused)['message']]);
+        $gifts = fn(User $for): int => $this->get($this->storeApi($website, "/admin/users/{$for->id}/orders/gifts?plan_id={$this->plan->id}&server_id={$this->server->id}"))->getStatusCode();
+        self::assertSame(403, $gifts($this->ali), 'nor what it would give');
 
         $website->forceFill(['staff_grants' => [StaffGrant::ManualOrders->value]])->save();
+        self::assertSame([200, 403], [$gifts($this->ali), $gifts($boss)]);
         $own = $order($boss);
         self::assertSame([403, ActorRefusedException::OWN_ORDER], [$own->getStatusCode(), $this->decode($own)['message']]);
         $made = $order($this->ali);

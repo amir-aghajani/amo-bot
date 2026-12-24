@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Console\Commands;
 
 use App\Core\Exceptions\ValidationException;
+use App\Core\Logging\Redact;
 use App\Modules\Providers\Contracts\PanelDriver;
 use App\Modules\Providers\ProviderRegistry;
 use App\Modules\Providers\Services\ServerService;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelSecrets;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Helper;
@@ -85,7 +87,7 @@ final class PanelProbeCommand extends Command
         }
 
         if (!$probe['ok']) {
-            $io->error(array_filter([$probe['error'], $probe['error_detail']]));
+            $io->error(array_map(self::said(...), array_filter([$probe['error'], $probe['error_detail']])));
 
             return Command::FAILURE;
         }
@@ -93,7 +95,7 @@ final class PanelProbeCommand extends Command
         $status = $probe['status'];
         $io->section('Server');
         $io->definitionList(...($status === null ? [['Status' => 'not reported']] : [
-            ['Core' => trim(($status['core_name'] ?? 'core') . ' ' . $status['core_state'] . ' ' . $status['core_version'])],
+            ['Core' => self::said(trim(($status['core_name'] ?? 'core') . ' ' . $status['core_state'] . ' ' . $status['core_version']))],
             ['CPU' => $status['cpu_percent'] === null ? 'not reported' : sprintf('%.1f%%', $status['cpu_percent'])],
             ['Memory' => Helper::formatMemory((int) $status['memory_used']) . ' / ' . Helper::formatMemory((int) $status['memory_total'])],
             ['Disk' => (int) $status['disk_total'] === 0 && (int) $status['disk_used'] === 0 ? 'not reported' : Helper::formatMemory((int) $status['disk_used']) . ' / ' . Helper::formatMemory((int) $status['disk_total'])],
@@ -107,7 +109,7 @@ final class PanelProbeCommand extends Command
         } else {
             $io->table(['Key', 'Remark', 'Protocol', 'Port', 'Enabled', 'Clients'], array_map(static fn(array $inbound): array => [
                 $inbound['remote_key'],
-                $inbound['remark'],
+                self::said((string) $inbound['remark']),
                 $inbound['protocol'] ?? '-',
                 $inbound['port'] ?? '-',
                 $inbound['enabled'] ? 'yes' : 'no',
@@ -125,6 +127,12 @@ final class PanelProbeCommand extends Command
         $io->success('Panel reachable and credentials accepted.');
 
         return Command::SUCCESS;
+    }
+
+    /** The panel's own words as a terminal may show them: without the secrets it was asked with, nor any other kind (Redact). */
+    private static function said(string $words): string
+    {
+        return Redact::text(PanelSecrets::hide($words));
     }
 
     /**

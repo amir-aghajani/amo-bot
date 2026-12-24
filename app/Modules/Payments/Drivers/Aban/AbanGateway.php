@@ -7,7 +7,6 @@ namespace App\Modules\Payments\Drivers\Aban;
 use App\Modules\Payments\Contracts\OnlineGateway;
 use App\Modules\Payments\Drivers\GatewayHttp;
 use App\Modules\Payments\Drivers\OnlinePage;
-use App\Modules\Payments\DTO\CardTransfer;
 use App\Modules\Payments\DTO\OnlineInvoice;
 use App\Modules\Payments\DTO\OnlineRequest;
 use App\Modules\Payments\DTO\OnlineVerdict;
@@ -71,11 +70,8 @@ final class AbanGateway implements OnlineGateway
     {
         $invoice = $payment->invoice ?? [];
         $payable = $invoice['payable'] ?? null;
-        $card = is_array($invoice['card'] ?? null) && is_string($invoice['card']['number'] ?? null)
-            ? new CardTransfer($invoice['card']['number'], self::words($invoice['card']['holder'] ?? null), '', self::words($invoice['card']['bank'] ?? null))
-            : null;
 
-        return $this->page($payment, is_int($payable) && $payable > 0 ? self::toman($payable) : null, $card);
+        return $this->page($payment, is_int($payable) && $payable > 0 ? self::toman($payable) : null, self::shownCard($invoice['card'] ?? null));
     }
 
     public function open(Payment $payment, OnlineRequest $request): OnlineInvoice
@@ -162,7 +158,8 @@ final class AbanGateway implements OnlineGateway
         return match (true) {
             $status === 409 && self::errorCode($answer) === 'already_verified' => OnlineVerdict::paid($id),
             $status === 402 && self::errorCode($answer) === 'not_yet_paid' => OnlineVerdict::waiting(),
-            $status === 410 => OnlineVerdict::closed(),
+            // Only in Aban's own words: the invoice was just said to be paid.
+            $status === 410 && self::errorCode($answer) !== null => OnlineVerdict::closed(),
             default => throw new GatewayUnavailableException(self::refusal("would not verify invoice {$id} it said was paid", $status, $answer)),
         };
     }
@@ -211,20 +208,13 @@ final class AbanGateway implements OnlineGateway
      * card's ceiling into parts). Null for none.
      *
      * @param array<string, mixed> $answer
-     * @return array{number: string, holder: string, bank: string}|null
+     * @return array{number: string, holder: string|null, bank: string|null}|null
      */
     private function card(array $answer, int $payable): ?array
     {
-        $number = $answer['card_number'] ?? null;
-        if (!$this->showCard || !is_string($number) || preg_match('/^\d{16}$/D', $number) !== 1 || $payable % 10 !== 0 || intdiv($payable, 10) > self::CARD_MOST) {
-            return null;
-        }
-
-        return [
-            'number' => $number,
-            'holder' => is_string($answer['card_holder'] ?? null) ? mb_substr(trim($answer['card_holder']), 0, 100) : '',
-            'bank' => is_string($answer['bank'] ?? null) ? mb_substr(trim($answer['bank']), 0, 50) : '',
-        ];
+        return $this->showCard && $payable % 10 === 0 && intdiv($payable, 10) <= self::CARD_MOST
+            ? self::keptCard($answer['card_number'] ?? null, $answer['card_holder'] ?? null, $answer['bank'] ?? null)
+            : null;
     }
 
     /**
@@ -234,11 +224,6 @@ final class AbanGateway implements OnlineGateway
     private static function toman(int $rial): string
     {
         return Money::normalize(bcdiv((string) $rial, '10', 1));
-    }
-
-    private static function words(mixed $text): ?string
-    {
-        return is_string($text) && $text !== '' ? $text : null;
     }
 
     /**

@@ -13,24 +13,45 @@ use PHPUnit\Framework\TestCase;
  */
 final class BudgetTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Budget::setTestNow(1000.0);
+    }
+
+    protected function tearDown(): void
+    {
+        Budget::setTestNow(null);
+
+        parent::tearDown();
+    }
+
     public function testATurnUnderHalfASecondStillHasItsTime(): void
     {
         $budget = new Budget();
-        $budget->turn(0.4);
+        $budget->turn(0.5);
+        Budget::setTestNow(1000.25);
 
-        $seconds = $budget->seconds();
-
-        self::assertGreaterThan(0.3, $seconds, 'a short share is time to work in — a report or two —, never none');
-        self::assertLessThan(0.41, $seconds, 'its share, a clock\'s rounding aside');
+        self::assertSame(0.25, $budget->seconds(), 'a short share is time to work in — a report or two —, never none');
     }
 
     public function testATurnThatIsOverHasNoneAndOutsideARunTheWorkHasATurnOfItsOwn(): void
     {
         $budget = new Budget();
-        $budget->turn(0.0);
+        $budget->turn(5.0);
+        Budget::setTestNow(1006.0);
         self::assertSame(0.0, $budget->seconds());
 
         $budget->turn(null);
-        self::assertEqualsWithDelta(Budget::OUTSIDE_A_RUN, $budget->seconds(), 0.5);
+        self::assertSame((float) Budget::OUTSIDE_A_RUN, $budget->seconds());
+        self::assertSame(1006.0 + Budget::SCREEN_SECONDS, Budget::screen());
+    }
+
+    public function testItsClockIsTheRealOneUnlessATestHoldsIt(): void
+    {
+        Budget::setTestNow(null);
+
+        self::assertEqualsWithDelta(microtime(true), Budget::now(), 60.0);
     }
 }

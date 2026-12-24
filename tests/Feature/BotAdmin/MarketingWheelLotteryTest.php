@@ -34,14 +34,16 @@ final class MarketingWheelLotteryTest extends BotTestCase
     {
         $this->tapAs(Nav::to('wh'));
         self::assertStringContainsString('گردونه شانس: ⏸ خاموش', $this->said()[0]);
-        self::assertContains(Nav::to('whs'), $this->buttons(), 'the way to switch it on');
+        self::assertContains(Nav::to('whs'), $this->windowButtons(), 'the way to switch it on');
 
         $this->tapAs(Nav::to('whf', 'new'));
         $this->send($this->message('دو و نیم گیگ', chat: self::OWNER));
         $this->tapAs(Nav::to('whf', 'pick', 1, 1));
         self::assertStringContainsString('چند گیگابایت حجم بدهد؟', $this->said()[0]);
         $this->send($this->message('دو و نیم', chat: self::OWNER));
-        self::assertStringContainsString('یک عدد بنویسید', $this->said()[0], 'words are no number');
+        self::assertStringContainsString('عددی بیشتر از صفر بنویسید', $this->said()[0], 'words are no number');
+        $this->send($this->message('۱۰۰۰۱', chat: self::OWNER));
+        self::assertStringContainsString('حجم باید حداکثر ۱۰٬۰۰۰ گیگابایت باشد.', $this->said()[0], 'the API\'s own bound, said at the step');
         // A fraction followed by its unit, as the summary says it.
         $this->send($this->message('۲٫۵ گیگ', chat: self::OWNER));
         $this->tapAs(Nav::to('whf', 'q', 6, 0));
@@ -57,13 +59,15 @@ final class MarketingWheelLotteryTest extends BotTestCase
         self::assertStringContainsString('پوچ: <b>۷۵٪</b>', $this->said()[0]);
 
         $this->tapAs(Nav::to('whv', 'show', $empty->id));
-        self::assertContains(Nav::to('whv', 'up', $empty->id, 1), $this->buttons());
-        self::assertNotContains(Nav::to('whv', 'down', $empty->id, 1), $this->buttons(), 'the last one');
-        $this->tapAs(Nav::to('whv', 'up', $empty->id, 1));
+        self::assertContains(Nav::to('whv', 'up', $empty->id, 2), $this->windowButtons());
+        self::assertNotContains(Nav::to('whv', 'down', $empty->id, 2), $this->windowButtons(), 'the last one');
+        $this->tapAs(Nav::to('whv', 'up', $empty->id));
+        self::assertSame([$slice->id, $empty->id], WheelPrize::query()->orderBy('sort')->pluck('id')->all(), 'a button that carries no place moves nothing');
+        $this->tapAs(Nav::to('whv', 'up', $empty->id, 2));
         self::assertSame([$empty->id, $slice->id], WheelPrize::query()->orderBy('sort')->pluck('id')->all(), 'moved through the panel\'s reorder');
         self::assertStringContainsString('۱ از ۲', $this->said()[0]);
 
-        $this->tapAs(Nav::to('whv', 'down', $slice->id, 0));
+        $this->tapAs(Nav::to('whv', 'down', $slice->id, 1));
         self::assertSame([$empty->id, $slice->id], WheelPrize::query()->orderBy('sort')->pluck('id')->all(), 'a button from before the move moves nothing');
     }
 
@@ -97,9 +101,9 @@ final class MarketingWheelLotteryTest extends BotTestCase
             $plans[] = $this->plan(['name' => 'پلن ' . $n]);
         }
         $this->tapAs(Nav::to('lts', 'c', 3, 3));
-        self::assertContains(Nav::to('lts', 'pp', $plans[39]->id), $this->buttons());
-        self::assertNotContains(Nav::to('lts', 'pp', $plans[40]->id), $this->buttons(), 'forty plans a page');
-        self::assertContains(Nav::to('lts', 'pl', 2), $this->buttons());
+        self::assertContains(Nav::to('lts', 'pp', $plans[39]->id), $this->windowButtons());
+        self::assertNotContains(Nav::to('lts', 'pp', $plans[40]->id), $this->windowButtons(), 'forty plans a page');
+        self::assertContains(Nav::to('lts', 'pl', 2), $this->windowButtons());
 
         $this->tapAs(Nav::to('lts', 'pl', 2));
         $this->tapAs(Nav::to('lts', 'pp', $plans[44]->id));
@@ -109,12 +113,12 @@ final class MarketingWheelLotteryTest extends BotTestCase
     public function testTheWheelsRulesWaitWhileItIsOff(): void
     {
         $this->tapAs(Nav::to('whs'));
-        self::assertNotContains(Nav::to('whs', 'e', 1), $this->buttons(), 'held while the wheel is off');
+        self::assertNotContains(Nav::to('whs', 'e', 'wheel_cooldown_hours'), $this->windowButtons(), 'held while the wheel is off');
 
         $this->tapAs(Nav::to('whs', 'e', 0));
         self::assertTrue($this->service(WheelSettings::class)->enabled());
-        self::assertContains(Nav::to('whs', 'e', 1), $this->buttons());
-        $this->tapAs(Nav::to('whs', 'e', 1));
+        self::assertContains(Nav::to('whs', 'e', 'wheel_cooldown_hours'), $this->windowButtons());
+        $this->tapAs(Nav::to('whs', 'e', 'wheel_cooldown_hours'));
         $this->send($this->message('۱۲', chat: self::OWNER));
         self::assertSame(12, $this->service(WheelSettings::class)->cooldownHours());
     }
@@ -125,11 +129,18 @@ final class MarketingWheelLotteryTest extends BotTestCase
         $spin = WheelSpin::query()->create(['user_id' => $customer->id, 'kind' => 'wallet', 'label' => '۱۰ هزار تومان', 'amount' => '10000']);
 
         $this->tapAs(Nav::to('whn'));
-        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->buttons());
+        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->windowButtons());
         $this->tapAs(Nav::to('whx', 'show', $spin->id));
         self::assertStringContainsString("Sara · \u{2068}@sara\u{2069}", $this->said()[0], 'the handle isolated in the Persian line');
         self::assertStringContainsString('✅ داده شد', $this->said()[0]);
 
+        $spin->forceFill(['outcome' => 'unsure'])->save();
+        $this->tapAs(Nav::to('whn'));
+        $this->tapAs(Nav::to('whx', 'show', $spin->id));
+        self::assertStringContainsString('⏳ نامشخص · هنوز معلوم نیست جایزه به مشتری رسیده باشد', $this->said()[0]);
+
+        $this->tapAs(Nav::to('whn', 'u', $customer->id));
+        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->windowButtons(), 'the customer\'s own');
         $this->tapAs(Nav::to('whn', 'u', $customer->id + 1));
         self::assertStringContainsString('چرخشی نیست', $this->said()[0], 'another customer\'s');
     }
@@ -141,15 +152,15 @@ final class MarketingWheelLotteryTest extends BotTestCase
         $spin = WheelSpin::query()->create(['user_id' => $customer->id, 'kind' => 'wallet', 'label' => '۱۰ هزار تومان', 'amount' => '10000', 'order_id' => $order->id]);
         // The order once opened from the customer's orders.
         $this->tapAs(Nav::to('orv', 'show', $order->id, 'from.uslo'));
-        self::assertContains(Nav::to('uslo'), $this->buttons(), 'the older mark, drawn then');
+        self::assertContains(Nav::to('uslo'), $this->windowButtons(), 'the older mark, drawn then');
 
         $this->tapAs(Nav::to('whn'));
         $this->tapAs(Nav::to('whx', 'show', $spin->id));
         $toOrder = Nav::to('orv', 'show', $order->id, 'from.whx.' . $spin->id);
-        self::assertContains($toOrder, $this->buttons());
+        self::assertContains($toOrder, $this->windowButtons());
         $this->tapAs($toOrder);
-        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->buttons(), 'back to the spin');
-        self::assertNotContains(Nav::to('uslo'), $this->buttons(), 'never the older mark for the same order');
+        self::assertContains(Nav::to('whx', 'show', $spin->id), $this->windowButtons(), 'back to the spin');
+        self::assertNotContains(Nav::to('uslo'), $this->windowButtons(), 'never the older mark for the same order');
     }
 
     public function testAPlanPrizeIsPickedWithItsPlanAndTheDrawsListed(): void
@@ -159,7 +170,7 @@ final class MarketingWheelLotteryTest extends BotTestCase
         self::assertStringContainsString('نماینده‌ها شرکت داده نشوند', $this->said()[0], 'the main shop');
 
         $this->tapAs(Nav::to('lts', 'c', 3, 3));
-        self::assertContains(Nav::to('lts', 'pp', $plan->id), $this->buttons(), 'no plan kept: picked first');
+        self::assertContains(Nav::to('lts', 'pp', $plan->id), $this->windowButtons(), 'no plan kept: picked first');
         $this->tapAs(Nav::to('lts', 'pp', $plan->id));
         self::assertSame($plan->id, $this->service(LotterySettings::class)->prize()?->plan?->id);
         self::assertStringContainsString('جایزه هر برنده: <b>سرویس رایگان «جایزه شب»</b>', $this->said()[0], 'the plan said with the prize');
@@ -169,7 +180,7 @@ final class MarketingWheelLotteryTest extends BotTestCase
         LotteryWinner::query()->create(['lottery_draw_id' => $draw->id, 'user_id' => $winner->id, 'outcome' => '۵۰٬۰۰۰ تومان به کیف پول']);
         $this->tapAs(Nav::to('lt'));
         self::assertStringContainsString('قرعه‌کشی شبانه: ⏸ خاموش', $this->said()[0]);
-        self::assertContains(Nav::to('ltv', 'show', $draw->id), $this->buttons());
+        self::assertContains(Nav::to('ltv', 'show', $draw->id), $this->windowButtons());
         $this->tapAs(Nav::to('ltv', 'show', $draw->id));
         self::assertStringContainsString('۲۳ آبان ۱۴۰۵', $this->said()[0]);
         self::assertStringContainsString('Reza', $this->said()[0]);
@@ -190,11 +201,5 @@ final class MarketingWheelLotteryTest extends BotTestCase
 
         $this->tapAs(Nav::to('lt'));
         self::assertStringContainsString('هر شب ساعت: <b>۲۱:۳۰</b>', $this->said()[0]);
-    }
-
-    /** @return list<string> The window's buttons' data. */
-    private function buttons(): array
-    {
-        return $this->callbacks($this->buttonsCall());
     }
 }

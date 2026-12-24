@@ -43,6 +43,13 @@ final class FaoximaMigratorTest extends TestCase
     /** A made-up Remnawave API token: an HS256 JWT whose claims say `role: API`. */
     private const REMNAWAVE_TOKEN = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1dWlkIjoiYzFkMmUzZjQtYTViNi00YzdkLThlOWYtMGExYjJjM2Q0ZTVmIiwidXNlcm5hbWUiOm51bGwsInJvbGUiOiJBUEkiLCJpYXQiOjE3NjAwMDAwMDAsImV4cCI6MTc5MTUzNjAwMH0.MZ985n4d3z1NRrmtTkueEhptffC6m3FLNRh8PcrEOmM';
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The shop below keeps codes and agencies that end on a day of their own.
+        Carbon::setTestNow('2026-11-15 12:00:00');
+    }
+
     public function testItsCardNamesTheBotAndAsksNothing(): void
     {
         $card = (new FaoximaMigrator())->describe()->toArray();
@@ -133,7 +140,7 @@ final class FaoximaMigratorTest extends TestCase
         self::assertSame(0, $customers['abc']->telegramId, 'no Telegram id: the core names it');
 
         $odd = $customers['777777777'];
-        self::assertSame([null, null, 100, null], [$odd->referrerKey, $odd->joinedAt, $odd->discountPercent, $odd->reseller], 'brought by themselves, a legacy «none» join date, a percent past 100, «0» for the bot itself');
+        self::assertSame([null, null, 0, '150', null], [$odd->referrerKey, $odd->joinedAt, $odd->discountPercent, $odd->discountRefused, $odd->reseller], 'brought by themselves, a legacy «none» join date, a percent past 100 (none, never everything free), «0» for the bot itself');
 
         self::assertTrue($customers['999999999']->admin, 'Faoxima\'s administrator');
         self::assertFalse($customers['333333333']->admin, 'its support staff: listed, never made an admin here');
@@ -305,7 +312,7 @@ final class FaoximaMigratorTest extends TestCase
             '۱ نفر از ادمین‌های ربات قبلی پشتیبان یا فروشنده بودند؛ در فهرست هستند ولی اینجا ادمین نمی‌شوند.',
             'سقف خرید اعتباری ۱ نماینده (خرید با موجودی منفی) منتقل نمی‌شود.',
             '۱ نماینده در ربات قبلی تاریخ پایان نمایندگی داشتند؛ این تاریخ منتقل نمی‌شود و اینجا نماینده می‌مانند تا خودتان عوضشان کنید.',
-            '۲ مشتری تخفیف شخصی دارند؛ ربات قبلی کد تخفیف را از آن‌ها نمی‌پذیرفت، ولی اینجا کدهای تخفیف برایشان هم کار می‌کند.',
+            '۱ مشتری تخفیف شخصی دارند؛ ربات قبلی کد تخفیف را از آن‌ها نمی‌پذیرفت، ولی اینجا کدهای تخفیف برایشان هم کار می‌کند.',
             'قیمت‌های جدای «نماینده پیشرفته» منتقل نمی‌شود: هر پلن اینجا یک قیمت نمایندگی دارد، همان قیمت «نماینده عادی» و اگر نبود، پیشرفته.',
             '۲ سرویس به هیچ پلنی وصل نشد (محصولش در ربات قبلی تغییر نام داده یا حذف شده بود)؛ بدون پلن می‌آید و با تمدید، پلن می‌گیرد.',
             '۲ پرداخت در ربات قبلی هنوز منتظر تایید است؛ اول آن‌ها را آنجا تایید کنید و بعد پشتیبان تازه بگیرید، وگرنه این مبلغ‌ها به کیف پول آن مشتری‌ها نمی‌رسد.',
@@ -315,9 +322,9 @@ final class FaoximaMigratorTest extends TestCase
         self::assertStringContainsString("«\u{2068}فرانسه\u{2069}»", $survey->warnings[9], 'a 3x-ui panel on its admin\'s login: v3 or later to bring its services');
         self::assertStringNotContainsString('هلند', $survey->warnings[9], 'one on its API token is v3 already');
         self::assertStringContainsString('TLS', $survey->warnings[10]);
-        self::assertStringStartsWith("پنل «\u{2068}رمن\u{2069}»، «\u{2068}بی‌رمز\u{2069}» در ربات قبلی نشانی یا کلید ورود", $survey->warnings[11], 'those its connectors speak to, kept with no key: never added, and why');
+        self::assertStringStartsWith("پنل «\u{2068}رمن\u{2069}»، «\u{2068}بی‌رمز\u{2069}» در ربات قبلی آدرس یا کلید ورود", $survey->warnings[11], 'those its connectors speak to, kept with no key: never added, and why');
         self::assertStringContainsString('«⁨ربکا⁩» در ربات قبلی کاربرهای تازه را در اولین سرویس پنل', $survey->warnings[12], 'a Rebecca panel with services, set to no service of its own: the first');
-        self::assertSame('۲ کارت در ربات قبلی فقط به مشتری‌های انتخاب‌شده نشان داده می‌شد؛ اینجا هر کارت روشن به همه نشان داده می‌شود، پس پیش از روشن کردنشان دقت کنید.', $survey->warnings[13], 'cards 1 and 3; a whitelist row of a card gone is none');
+        self::assertSame('۲ کارت در ربات قبلی فقط به مشتری‌های انتخاب‌شده نشان داده می‌شد؛ اینجا برای همه می‌آید: اگر لازم است، پیش از روشن کردنشان با «نمایش به» به گروه‌های مشتری محدودشان کنید.', $survey->warnings[13], 'cards 1 and 3; a whitelist row of a card gone is none');
         self::assertArrayNotHasKey('connection', $survey->toArray()['panels'][0], 'no secret leaves the server');
     }
 
@@ -529,7 +536,6 @@ final class FaoximaMigratorTest extends TestCase
 
     public function testADiscountCodeUsedUpOrPastItsEndIsNoneThatComes(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-11-15 12:00:00', 'UTC'));
         $code = static fn(?int $usesLeft = null, ?string $endsAt = null): ImportedDiscountCode => new ImportedDiscountCode('C', 'C', 'percent', '10', usesLeft: $usesLeft, endsAt: $endsAt === null ? null : new \DateTimeImmutable($endsAt));
 
         self::assertSame([false, false, true, true], [$code()->usedUp(), $code(1)->usedUp(), $code(0)->usedUp(), $code(-1)->usedUp()], 'no limit, a use left; none, or fewer');
@@ -537,6 +543,39 @@ final class FaoximaMigratorTest extends TestCase
             [false, false, true, true],
             [$code()->ended(), $code(endsAt: '2026-11-15 12:00:01 UTC')->ended(), $code(endsAt: '2026-11-15 12:00:00 UTC')->ended(), $code(endsAt: '2026-11-15 11:59:59 UTC')->ended()],
             'no end, one still to come; its very moment, or before',
+        );
+    }
+
+    public function testACodeWhoseLimitsAreNoNumbersIsUnreadableNeverWithoutALimit(): void
+    {
+        $row = static fn(string $code, array $odd): array => $odd + ['codeDiscount' => $code, 'code' => $code, 'price' => '10', 'limitDiscount' => '5', 'usedDiscount' => '0', 'useuser' => '0', 'time' => '0', 'limituse' => '1', 'limitused' => '0', 'expire_at' => null, 'agent' => 'allusers', 'section' => 'all', 'status' => 'active'];
+        $readable = static fn(ImportedDiscountCode|ImportedGiftCode $code): bool => $code->readable;
+
+        self::assertSame(
+            ['FINE' => true, 'BLANK' => true, 'LIMIT' => false, 'HALF' => false, 'BELOW' => false, 'EACHHALF' => false, 'USEDBELOW' => false, 'USED' => false, 'EACH' => false, 'END' => false],
+            array_map($readable, self::byKey((new FaoximaMigrator())->discountCodes(new ArrayStaged(['DiscountSell' => [
+                $row('FINE', ['limitDiscount' => '۱٬۰۰۰', 'time' => '2000000000']),
+                $row('BLANK', ['limitDiscount' => '', 'usedDiscount' => null, 'useuser' => 'none', 'time' => '']),
+                $row('LIMIT', ['limitDiscount' => '1,5']),
+                $row('HALF', ['limitDiscount' => '0.5']),
+                $row('BELOW', ['limitDiscount' => '-1']),
+                $row('EACHHALF', ['useuser' => '0.5']),
+                $row('USEDBELOW', ['usedDiscount' => '-3']),
+                $row('USED', ['usedDiscount' => '3x']),
+                $row('EACH', ['useuser' => 'یکی']),
+                $row('END', ['time' => '1405/10/01']),
+            ]])))),
+        );
+        self::assertSame(
+            ['FINE' => true, 'LIMIT' => false, 'HALF' => false, 'USEDBELOW' => false, 'USED' => false, 'END' => false],
+            array_map($readable, self::byKey((new FaoximaMigrator())->giftCodes(new ArrayStaged(['Discount' => [
+                $row('FINE', []),
+                $row('LIMIT', ['limituse' => '1,5']),
+                $row('HALF', ['limituse' => '0.5']),
+                $row('USEDBELOW', ['limitused' => '-1']),
+                $row('USED', ['limitused' => '3x']),
+                $row('END', ['expire_at' => '1405/10/01']),
+            ]])))),
         );
     }
 
@@ -632,6 +671,17 @@ final class FaoximaMigratorTest extends TestCase
         self::assertContainsEquals(new LeftBehind('تنظیمات محصول‌ها (محدودیت دستگاهی که پنل‌هایش جدا داشتند یا اینجا فرستاده نمی‌شود، خرید یک‌باره، ریست دوره‌ای حجم)', 3), $migrator->survey($staged)->left, 'the one whose panels held to different limits, and the devices Faoxima also sent to 3x-ui and PasarGuard, which this shop does not');
     }
 
+    public function testADeviceLimitThatIsNoNumberIsNeverNoLimit(): void
+    {
+        foreach (['ip_limit' => 'x-ui_single', 'hwid_limit' => 'remnawave'] as $column => $type) {
+            foreach (['2x' => [false, 0], '-1' => [false, 0], '0.5' => [false, 0], '' => [true, 0], '0' => [true, 0], '2' => [true, 2]] as $kept => $expected) {
+                $product = [$column => (string) $kept, 'id' => '1', 'code_product' => 'c1', 'name_product' => 'پلن', 'price_product' => '1000', 'Volume_constraint' => '10', 'Service_time' => '30', 'Location' => 'پنل', 'agent' => 'f'];
+                $plan = self::byKey((new FaoximaMigrator())->plans(new ArrayStaged(['marzban_panel' => [self::panelRow('p1', 'پنل', $type)], 'product' => [$product]])))['c1'];
+                self::assertSame($expected, [$plan->readable, $plan->ipLimit], "{$column}: «{$kept}»");
+            }
+        }
+    }
+
     public function testTestUsageIsWhatEachCustomerSpentOfTheQuotasFaoximaStillHeld(): void
     {
         $limited = '{"limit_unlimited":false,"limit":2,"time_unlimited":false,"time_hours":2,"volume_unlimited":false,"volume_mb":200,"quota_generation":3}';
@@ -665,6 +715,31 @@ final class FaoximaMigratorTest extends TestCase
 
         $tables['marzban_panel'][0]['TestAccount'] = 'OFFTestAccount';
         self::assertSame([2002 => 2], array_map(static fn(ImportedTestUse $use): int => $use->used, self::byKey($migrator->testUsage(new ArrayStaged($tables)))), 'no panel on the old terms: the shop\'s allowance held nobody');
+    }
+
+    public function testAnAbsurdAllowanceOrTestNeverStopsTheUsage(): void
+    {
+        $tables = [
+            'marzban_panel' => [self::panelRow('a1', 'آلمان', 'marzban', ['TestAccount' => 'ONTestAccount'])],
+            'setting' => [['limit_usertest_all' => '1']],
+            'user' => [['id' => '2001', 'agent' => 'f', 'limit_usertest' => '0']],
+            'invoice' => [['id_invoice' => 't1', 'id_user' => '2001', 'username' => 'c1', 'Service_location' => 'آلمان', 'name_product' => 'سرویس تست', 'Volume' => '999999999999999', 'Service_time' => '999999999999999', 'Status' => 'active']],
+        ];
+
+        $test = self::byKey((new FaoximaMigrator())->testUsage(new ArrayStaged($tables)))[2001]->tests[0];
+        self::assertSame([10485760 * 1048576, 87600], [$test->trafficBytes, $test->durationHours]);
+
+        foreach (['99999999999999999999', '-3', '0', '1,5', 'abc'] as $allowance) {
+            $tables['setting'][0]['limit_usertest_all'] = $allowance;
+            self::assertSame([], iterator_to_array((new FaoximaMigrator())->testUsage(new ArrayStaged($tables))), "an allowance of «{$allowance}» is none anyone spent");
+        }
+    }
+
+    public function testADiscountCodeForNothingFaoximaSoldSaysWhyItIsOff(): void
+    {
+        [$code] = array_values(iterator_to_array((new FaoximaMigrator())->discountCodes(new ArrayStaged(['DiscountSell' => [['id' => '1', 'codeDiscount' => 'ODD', 'price' => '10', 'section' => 'gift', 'status' => 'active']]]))));
+
+        self::assertSame([null, false, 'در ربات قبلی برای هیچ خریدی پذیرفته نمی‌شد.'], [$code->orderTypes, $code->enabled, $code->note]);
     }
 
     public function testWhatFaoximaHadStillToSettleAndWhatItKeptOfPanelsIsAWord(): void

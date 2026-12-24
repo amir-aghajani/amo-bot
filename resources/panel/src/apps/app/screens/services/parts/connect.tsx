@@ -6,6 +6,7 @@ import { openLink } from '@/apps/app/telegram/webapp'
 import { Row, Section } from '@/apps/app/ui/section'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreTutorialPlatform, TutorialPlatformKind } from '@/lib/api-types'
+import { listed } from '@/lib/format'
 
 /*
  * «اتصال سریع»: the service's link handed to a VPN app by the address that app documents for adding a subscription — the
@@ -42,11 +43,6 @@ interface QuickApp {
 /** One app among the guides: its title (in any case) and its import address. */
 const keyOf = (title: string, template: string) => `${title.trim().toLowerCase()}\n${template}`
 
-/** «a، b و c». */
-function listWords(words: string[]): string {
-  return words.length > 1 ? `${words.slice(0, -1).join('، ')} و ${words.at(-1)}` : (words[0] ?? '')
-}
-
 /**
  * The apps the shop's guides hand `link` (named `title`) to: each guide with an import address that fills in safely, one
  * app for every title and address (an app under several platforms is one tile), in the order of the customer's device's
@@ -72,7 +68,7 @@ function quickApps(platforms: StoreTutorialPlatform[], device: DeviceKind | null
       const key = keyOf(guide.title, guide.import_url)
       const address = importAddress(guide.import_url, link, title)
       if (apps.has(key) || address === null) continue
-      apps.set(key, { name: guide.title.trim(), address, runs: listWords(places.get(key) ?? []) })
+      apps.set(key, { name: guide.title.trim(), address, runs: listed(places.get(key) ?? []) })
     }
   }
 
@@ -97,8 +93,8 @@ export function QuickConnect({ link, title }: { link: string; title: string }) {
 
   if (apps.length === 0) {
     return (
-      <Section title="افزودن به برنامه" footer="لینک اشتراک بالا را کپی کنید و در برنامه اتصال اضافه کنید.">
-        <Row icon={BookOpen} tint="#34c759" title="آموزش اتصال" subtitle="برنامه‌ها و روش افزودن لینک در هر کدام" to="/tutorial" />
+      <Section title="افزودن به برنامه" footer="لینک اشتراک بالا را کپی کنید و به برنامه اتصال اضافه کنید.">
+        <Row icon={BookOpen} tint="#34c759" title="آموزش اتصال" subtitle="برنامه‌ها و روش افزودن لینک به هر کدام" to="/tutorial" />
       </Section>
     )
   }

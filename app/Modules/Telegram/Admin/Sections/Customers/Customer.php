@@ -12,7 +12,9 @@ use App\Modules\Telegram\Admin\Ui\Icons;
 use App\Modules\Telegram\Admin\Ui\Json;
 use App\Modules\Telegram\Admin\Ui\Words;
 use App\Modules\Telegram\Messages;
+use App\Modules\Users\Enums\UserStatus;
 use App\Support\Persian;
+use App\Support\Text;
 
 /**
  * What the customer screens share: a customer's page read from the panel (GET /users/{id}), how one is named — the
@@ -25,9 +27,6 @@ final class Customer
     /** A banned customer's mark: their row's, the ban's button. */
     public const BANNED_MARK = '⛔️';
 
-    /** A banned customer's state in words. */
-    public const BANNED = self::BANNED_MARK . ' مسدود';
-
     /** The bot admin role in words. */
     public const BOT_ADMIN = Icons::BOT_ADMINS . ' مدیر ربات';
 
@@ -36,6 +35,12 @@ final class Customer
 
     /** The longest name a list's row shows, its fact beside it kept whole. */
     private const NAME_MOST = 24;
+
+    /** A banned customer's state as its chip: «⛔️ مسدود». */
+    public static function banned(): string
+    {
+        return self::BANNED_MARK . ' ' . UserStatus::Banned->label();
+    }
 
     /**
      * The sections the customer screens are under, then `$more`: «مدیریت › فروش › کاربران › …».
@@ -110,13 +115,23 @@ final class Customer
 
     /**
      * The panel's one line for a customer — the name, else @handle, else their Telegram id, email or number —, isolated
-     * so a Latin name keeps its order in a Persian line (plain text).
+     * so a Latin name keeps its order in a Persian line (plain text); «بی‌نام» for no customer at all.
      *
-     * @param array<string, mixed> $user
+     * @param array<string, mixed>|null $user A users table's row, or a reference to one (UserDirectory::presentRef())
      */
-    public static function name(array $user): string
+    public static function name(?array $user): string
     {
-        return self::isolate(self::bare($user));
+        return Text::isolated(self::bare($user ?? []));
+    }
+
+    /**
+     * name() cut to `$most` characters, for a button that says more beside it.
+     *
+     * @param array<string, mixed>|null $user
+     */
+    public static function short(?array $user, int $most): string
+    {
+        return Text::isolated(Fmt::cut(self::bare($user ?? []), $most));
     }
 
     /**
@@ -133,7 +148,7 @@ final class Customer
             default => Icons::CUSTOMER,
         };
         $counts = Json::part($user, 'counts');
-        $seen = self::text($user, 'last_seen_at');
+        $seen = Json::text($user, 'last_seen_at');
         $value = match ($fact) {
             'last_seen' => $seen === null ? 'بدون بازدید' : Fmt::plain(Fmt::date($seen)),
             'orders' => Persian::number(self::int($counts, 'orders')) . ' سفارش',
@@ -141,7 +156,7 @@ final class Customer
             default => Messages::balance(self::money($user['balance'] ?? null)),
         };
 
-        return $mark . ' ' . self::isolate(Fmt::cut(self::bare($user), self::NAME_MOST)) . ' · ' . $value;
+        return $mark . ' ' . self::short($user, self::NAME_MOST) . ' · ' . $value;
     }
 
     /**
@@ -186,8 +201,8 @@ final class Customer
     }
 
     /**
-     * The Idempotency-Key a change written in steps goes under (a wallet's, an order by hand): its draft's `nonce` and the
-     * very values sent — sent twice, one change; the draft's values changed, another.
+     * The Idempotency-Key a change written in steps goes under (a wallet's, an order by hand, a service's extension): its
+     * draft's `nonce` and the very values sent — sent twice, one change; the draft's values changed, another.
      *
      * @param array<string, mixed> $draft
      * @param array<string, mixed> $body
@@ -197,10 +212,16 @@ final class Customer
         return 'bot-' . (string) ($draft['nonce'] ?? '') . '-' . substr(sha1((string) json_encode($body)), 0, 16);
     }
 
-    /** Plain text kept in its own direction inside a Persian line: a Latin name, a handle, an email. */
-    public static function isolate(string $text): string
+    /**
+     * The header of a form's one save under requestKey(); none for a draft an older version began, which has no `nonce`.
+     *
+     * @param array<string, mixed> $draft
+     * @param array<string, mixed> $body
+     * @return array<string, string>
+     */
+    public static function onceKey(array $draft, array $body): array
     {
-        return "\u{2068}" . $text . "\u{2069}";
+        return isset($draft['nonce']) ? ['Idempotency-Key' => self::requestKey($draft, $body)] : [];
     }
 
     /** The panel's decimal string for an amount, "0" for none. */
@@ -227,16 +248,6 @@ final class Customer
     }
 
     /**
-     * A value the panel answered as text, or null (Json::text()).
-     *
-     * @param array<string, mixed> $row
-     */
-    public static function text(array $row, string $key): ?string
-    {
-        return Json::text($row, $key);
-    }
-
-    /**
      * A whole number the panel answered, or 0.
      *
      * @param array<string, mixed> $row
@@ -258,7 +269,8 @@ final class Customer
             is_string($user['username'] ?? null) && $user['username'] !== '' => '@' . $user['username'],
             is_int($user['telegram_id'] ?? null) => (string) $user['telegram_id'],
             is_string($user['email'] ?? null) && $user['email'] !== '' => $user['email'],
-            default => '#' . (int) ($user['id'] ?? 0),
+            is_int($user['id'] ?? null) => '#' . $user['id'],
+            default => 'بی‌نام',
         };
     }
 }

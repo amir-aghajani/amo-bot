@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Payments\Services;
 
+use App\Core\Database\Ledger;
 use App\Modules\Bots\CurrentBot;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Enums\PaymentStatus;
@@ -35,28 +36,38 @@ final class ReceiptsInReview
 
     /**
      * Mark the receipts in review `$payments` finds «by hand only» (Payment::BY_HAND): the review window never approves
-     * them (Payment::whereSelfApproving()), a block lifted later or not. Each is locked and read again as it is marked.
-     * The number marked.
+     * them (Payment::whereSelfApproving()), a block lifted later or not. The number marked.
      *
      * @param Builder<Payment> $payments
      */
     public function byHand(Builder $payments): int
     {
-        $ids = $payments->where('status', PaymentStatus::AwaitingReview->value)->whereNull('invoice->' . Payment::BY_HAND)->pluck('id')->all();
-        $marked = 0;
-        foreach ($ids as $id) {
-            $marked += $this->db->transaction(static function () use ($id): int {
-                $payment = Payment::query()->whereKey($id)->lockForUpdate()->first();
-                if ($payment === null || $payment->status !== PaymentStatus::AwaitingReview || $payment->byHandOnly()) {
-                    return 0;
-                }
-                $payment->forceFill(['invoice' => [Payment::BY_HAND => true] + ($payment->invoice ?? [])])->save();
+        return count(array_filter($this->unmarked($payments), $this->mark(...)));
+    }
 
-                return 1;
-            });
-        }
+    /**
+     * The receipts in review `$payments` finds that are not marked «by hand only» yet (mark()), by id.
+     *
+     * @param Builder<Payment> $payments
+     * @return list<int>
+     */
+    public function unmarked(Builder $payments): array
+    {
+        return array_values(array_map(intval(...), $payments->where('status', PaymentStatus::AwaitingReview->value)->whereNull('invoice->' . Payment::BY_HAND)->pluck('id')->all()));
+    }
 
-        return $marked;
+    /** Marks one receipt «by hand only» (byHand()), locked and read again as it is; whether this call did. */
+    public function mark(int $id): bool
+    {
+        return $this->db->transaction(static function () use ($id): bool {
+            $payment = Payment::query()->whereKey($id)->lockForUpdate()->first();
+            if ($payment === null || $payment->status !== PaymentStatus::AwaitingReview || $payment->byHandOnly()) {
+                return false;
+            }
+            $payment->forceFill(['invoice' => [Payment::BY_HAND => true] + ($payment->invoice ?? [])])->save();
+
+            return true;
+        });
     }
 
     /**
@@ -69,15 +80,16 @@ final class ReceiptsInReview
     }
 
     /**
-     * Whether the review window may still approve `$payment` now, read again under its lock just before it does
-     * (AutoApproveReceiptsTask): still in review, not marked «by hand only», and its customer not put on its method's block
-     * list since the window's list was read — one blocked meanwhile is marked so here, and left for support.
+     * Whether the review window may still approve `$payment` now, read again under its lock in the settlement that
+     * approves it (PaymentService::approve()): still in review, not marked «by hand only», its picture not sent for another
+     * payment since the window's list was read (Payment::samePicture()), nor its customer put on its method's block list —
+     * one blocked meanwhile is marked so here, and left for support.
      */
     public function stillSelfApproving(Payment $payment): bool
     {
         return $this->db->transaction(function () use ($payment): bool {
             $now = Payment::query()->whereKey($payment->id)->lockForUpdate()->first();
-            if ($now === null || $now->status !== PaymentStatus::AwaitingReview || $now->byHandOnly()) {
+            if ($now === null || $now->status !== PaymentStatus::AwaitingReview || $now->byHandOnly() || $now->samePicture() !== null) {
                 return false;
             }
             if ($this->access->blocks($now->payment_method_id, (int) $payment->order->user_id)) {
@@ -103,8 +115,9 @@ final class ReceiptsInReview
 
     /**
      * Take the receipt for `$payment` by `$take` (PaymentService::submitReceipt() or submitUpload(), true when it took
-     * it) while no other of the customer's waits for review: asked under a lock on the customer's row, so of two receipts
-     * sent at once to two payments (the bot and the website, an album) the second finds the first in review.
+     * it) while no other of the customer's waits for review: asked under a lock on the customer's row — taken before
+     * anything is read plainly —, so of two receipts sent at once to two payments (the bot and the website, an album) the
+     * second finds the first in review. Tried again on a deadlock (Ledger::ATTEMPTS), so `$take` does database work only.
      *
      * @param \Closure(): bool $take
      * @throws ReceiptInReviewException nothing taken
@@ -118,10 +131,10 @@ final class ReceiptsInReview
 
         return $this->db->transaction(function () use ($customer, $payment, $take): bool {
             User::query()->withoutGlobalScope(CurrentBot::SCOPE)->whereKey($customer->id)->lockForUpdate()->first();
-            self::refuse($this->oldest($customer, locking: true), $payment);
+            self::refuse($this->blocking($customer), $payment);
 
             return $take();
-        });
+        }, Ledger::ATTEMPTS);
     }
 
     /**
@@ -151,21 +164,15 @@ final class ReceiptsInReview
     /** The customer's payment whose receipt waits for review — the oldest —, while the shop takes one at a time; null otherwise. */
     private function blocking(User $customer): ?Payment
     {
-        return $this->settings->oneReceiptAtATime() ? $this->oldest($customer, locking: false) : null;
-    }
+        if (!$this->settings->oneReceiptAtATime()) {
+            return null;
+        }
 
-    /**
-     * The customer's oldest payment whose receipt waits for review; `$locking` reads it as committed this moment (under
-     * MySQL's repeatable read a plain read could see a snapshot from before another receipt was taken).
-     */
-    private function oldest(User $customer, bool $locking): ?Payment
-    {
-        $query = Payment::query()
+        return Payment::query()
             ->where('status', PaymentStatus::AwaitingReview->value)
             ->whereRelation('order', 'user_id', $customer->id)
-            ->oldest('receipt_at');
-
-        return ($locking ? $query->lockForUpdate() : $query)->first();
+            ->oldest('receipt_at')
+            ->first();
     }
 
     /** @throws ReceiptInReviewException `$blocking` is another payment than `$payment` */

@@ -7,7 +7,7 @@ namespace App\Modules\Imports\Sources;
 use App\Core\Application;
 use App\Core\Exceptions\ValidationException;
 use App\Core\Security\Encrypter;
-use App\Modules\Imports\Exceptions\ImportRefusedException;
+use App\Modules\Imports\Exceptions\ImportRefusals;
 use App\Modules\Imports\Models\Import;
 use App\Modules\Imports\Staging\Table;
 use Illuminate\Database\Connection;
@@ -146,7 +146,7 @@ final class RowWriter
             } catch (\Throwable) {
             }
             if ($this->tooLarge !== null && $e instanceof QueryException && $this->pastPacket($e, $statement)) {
-                throw ImportRefusedException::on(...$this->tooLarge);
+                throw ImportRefusals::on(...$this->tooLarge);
             }
 
             throw $e;

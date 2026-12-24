@@ -23,23 +23,38 @@ final class PremiumTextTest extends TestCase
         self::assertSame('<tg-emoji emoji-id="7">🛍️</tg-emoji>ویژه', PremiumText::name('🛍️ویژه', '7')->text, 'a symbol with its variation mark, whole');
         self::assertSame('🔥 طلایی', PremiumText::name('🔥 طلایی', null)->text, 'none chosen');
         self::assertSame('طلایی 🔥', PremiumText::name('طلایی 🔥', '7')->text, 'no emoji to stand for: as it is');
+        self::assertSame('🔥 طلایی', PremiumText::name('🔥 طلایی', '007')->text, 'one kept that Telegram reads as none: plain');
+    }
+
+    /** Telegram reads an id as a signed 64-bit number and refuses the whole message for any other (tdlib's to_integer_safe()). */
+    public function testAnIdIsOneTelegramReads(): void
+    {
+        foreach (['1', '5368324170671202286', '9223372036854775807'] as $id) {
+            self::assertTrue(PremiumText::isId($id), $id);
+        }
+        foreach (['', '0', '007', '-7', '+7', ' 7', "7\n", '7.0', '۷', '9223372036854775808', '18446744073709551615', '99999999999999999999', '123456789012345678901', 7, null, ['7']] as $id) {
+            self::assertFalse(PremiumText::isId($id), (string) json_encode($id));
+        }
     }
 
     /** @return iterable<string, array{string, ?string, string}> */
     public static function inLine(): iterable
     {
-        $apart = static fn(string $name): string => "\u{200F}\u{200E}{$name}\u{200E}\u{200F}";
+        $apart = static fn(string $name): string => "\u{200F}\u{2068}{$name}\u{2069}";
 
         yield 'a Latin name' => ['Atom', null, $apart('Atom')];
         yield 'one ending in a sign' => ['Atom+', null, $apart('Atom+')];
         yield 'one starting with a digit' => ['2X Pro', null, $apart('2X Pro')];
         yield 'one starting with a bracket' => ['(VIP) Atom', null, $apart('(VIP) Atom')];
-        yield 'the first mark before its plain emoji' => ['🔥 Atom', null, "\u{200F}🔥 \u{200E}Atom\u{200E}\u{200F}"];
-        yield 'before its plain flag, whose letters are left to right' => ['🇩🇪 Berlin', null, "\u{200F}🇩🇪 \u{200E}Berlin\u{200E}\u{200F}"];
+        yield 'the first mark before its plain emoji' => ['🔥 Atom', null, "\u{200F}🔥 \u{2068}Atom\u{2069}"];
+        yield 'before its plain flag, whose letters are left to right' => ['🇩🇪 Berlin', null, "\u{200F}🇩🇪 \u{2068}Berlin\u{2069}"];
         yield 'before its premium emoji too, and after it and its space' => ['🔥 Atom', '7', "\u{200F}" . '<tg-emoji emoji-id="7">🔥</tg-emoji> ' . $apart('Atom')];
         yield 'before its premium flag, shown plain wherever it is no icon' => ['🇩🇪 Berlin', '333', "\u{200F}" . '<tg-emoji emoji-id="333">🇩🇪</tg-emoji> ' . $apart('Berlin')];
-        yield 'Persian with a Latin word: between right-to-left marks' => ['طلایی Pro', null, "\u{200F}طلایی Pro\u{200F}"];
-        yield 'and with its premium emoji' => ['🔥 طلایی Pro', '7', "\u{200F}" . '<tg-emoji emoji-id="7">🔥</tg-emoji> ' . "\u{200F}طلایی Pro\u{200F}"];
+        yield 'Persian with a Latin word: isolated too, right to left inside' => ['طلایی Pro', null, $apart('طلایی Pro')];
+        yield 'and with its premium emoji' => ['🔥 طلایی Pro', '7', "\u{200F}" . '<tg-emoji emoji-id="7">🔥</tg-emoji> ' . $apart('طلایی Pro')];
+        yield 'a plain flag before Persian words: the mark before it alone' => ['🇩🇪 آلمان', null, "\u{200F}🇩🇪 آلمان"];
+        yield 'a premium flag before Persian words: and after it' => ['🇩🇪 آلمان', '333', "\u{200F}" . '<tg-emoji emoji-id="333">🇩🇪</tg-emoji> ' . "\u{200F}آلمان"];
+        yield 'its own marks dropped inside the isolate' => ["Atom\u{200F}\u{2069} Pro", null, $apart('Atom Pro')];
         yield 'Persian: as it is' => ['طلایی', null, 'طلایی'];
         yield 'Persian with its premium emoji: as it is' => ['🔥 طلایی', '7', '<tg-emoji emoji-id="7">🔥</tg-emoji> طلایی'];
         yield 'digits alone: as they are' => ['100', null, '100'];
@@ -50,6 +65,8 @@ final class PremiumTextTest extends TestCase
     public function testANameWithLatinLettersIsSetApartAfterItsLeadingEmoji(string $name, ?string $emojiId, string $inLine): void
     {
         self::assertSame($inLine, PremiumText::name($name, $emojiId)->inLine());
+        // Telegram keeps only the last of two LRM/RLM side by side (tdlib's replace_offending_characters()).
+        self::assertDoesNotMatchRegularExpression('/[\x{200E}\x{200F}]{2,}/u', PlainWording::shown($inLine), 'never two marks side by side');
         self::assertSame(PremiumText::name($name, $emojiId)->text, (string) PremiumText::name($name, $emojiId), 'its text stays as it is');
     }
 
@@ -60,7 +77,7 @@ final class PremiumTextTest extends TestCase
     public function testALatinNamesPremiumEmojiIsStillTheIconPastTheMarkBeforeIt(): void
     {
         $berlin = PremiumText::name('🇩🇪 Berlin', '333')->inLine();
-        $apart = "\u{200F}\u{200E}Berlin\u{200E}\u{200F}";
+        $apart = "\u{200F}\u{2068}Berlin\u{2069}";
 
         self::assertSame(['333', "{$apart} — ۱ گیگابایت"], PlainWording::icon("{$berlin} — ۱ گیگابایت"));
         self::assertSame(['333', $apart], PlainWording::icon("🌍 {$berlin}"), "in the 🌍's place");
@@ -78,6 +95,7 @@ final class PremiumTextTest extends TestCase
         yield 'a toned emoji' => ['👍🏽 خوب', '👍🏽'];
         yield 'a flag' => ['🇩🇪 آلمان', '🇩🇪'];
         yield 'a keycap' => ['1️⃣ اول', '1️⃣'];
+        yield 'the information sign, a letter to Unicode' => ['ℹ️ راهنما', 'ℹ️'];
         yield 'two, the first alone' => ['🔥🔥 داغ', '🔥'];
         yield 'words first' => ['طلایی 🔥', null];
         yield 'a digit' => ['1 ماهه', null];

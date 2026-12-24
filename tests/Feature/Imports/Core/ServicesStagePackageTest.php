@@ -63,7 +63,7 @@ final class ServicesStagePackageTest extends ImportTestCase
         $this->step($import, Budget::unlimited());
 
         self::assertSame(0, Subscription::query()->count());
-        self::assertSame([['s1', 'refused', 'amir_1 — کانکتیکس: ' . ServiceWriter::PACKAGE]], array_map(static fn(array $row): array => [$row['key'], $row['reason'], self::bare((string) $row['detail'])], self::problemRows($import)));
+        self::assertSame([['kind' => 'services', 'key' => 's1', 'reason' => 'refused', 'detail' => "\u{2068}amir_1\u{2069} — فروشنده: " . ServiceWriter::PACKAGE]], self::problemRows($import));
     }
 
     public function testATermsServerTakesThemIn(): void
@@ -81,16 +81,10 @@ final class ServicesStagePackageTest extends ImportTestCase
      */
     private function onPanel(string $driver): Server
     {
-        $server = $this->fakeServer('کانکتیکس', ['driver' => $driver, 'base_url' => 'https://p1.test']);
-        $this->migrator->panels = [new ImportedPanel('p1', 'CX', 'x-ui_single', 'https://p1.test', $driver, null, [], 1)];
+        $server = $this->fakeServer('فروشنده', ['driver' => $driver, 'base_url' => 'https://p1.test']);
+        $this->migrator->panels = [new ImportedPanel('p1', 'Reseller', 'x-ui_single', 'https://p1.test', $driver, null, [], 1)];
         FakeProvider::put($server, new ClientInfo(name: 'amir_1', enabled: true, subscriptionUrl: 'https://fake.test/sub/amir_1'));
 
         return $server;
-    }
-
-    /** The words without the direction marks a name is set apart with. */
-    private static function bare(string $detail): string
-    {
-        return preg_replace('/[\x{200E}\x{200F}\x{2066}-\x{2069}]/u', '', $detail) ?? $detail;
     }
 }

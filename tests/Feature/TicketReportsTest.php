@@ -27,6 +27,7 @@ use App\Modules\Users\Models\User;
 use Illuminate\Support\Carbon;
 use Tests\BotTestCase;
 use Tests\Support\FakeTelegram;
+use Tests\Support\Pixel;
 
 /**
  * The tickets topic of the report group: a new ticket is reported — its picture as the photo the report captions — with
@@ -39,9 +40,6 @@ use Tests\Support\FakeTelegram;
  */
 final class TicketReportsTest extends BotTestCase
 {
-    /** A PNG of one pixel: a picture by its bytes. */
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-
     /** @var array<string, int> */
     private array $threads;
 
@@ -61,7 +59,7 @@ final class TicketReportsTest extends BotTestCase
 
     public function testANewTicketIsReportedWithItsPictureAndTheButtonThatClosesIt(): void
     {
-        $ticket = $this->open(Attachment::upload((string) base64_decode(self::PNG), 'png', 'screen.png'));
+        $ticket = $this->open(Attachment::upload(Pixel::PNG, 'png', 'screen.png'));
 
         self::assertSame(1, $this->sender()->flush());
 
@@ -80,7 +78,7 @@ final class TicketReportsTest extends BotTestCase
     public function testALongMessageIsCutToWhatTelegramTakesTheWholeOnThePanel(): void
     {
         $long = str_repeat('پیام بلند ', 400);
-        $this->tickets->open($this->ali, ['subject' => 'قطعی اتصال', 'body' => $long], Attachment::upload((string) base64_decode(self::PNG), 'png', null), TicketChannel::Web);
+        $this->tickets->open($this->ali, ['subject' => 'قطعی اتصال', 'body' => $long], Attachment::upload(Pixel::PNG, 'png', null), TicketChannel::Web);
 
         $text = ReportMessage::query()->sole()->text;
 
@@ -89,7 +87,7 @@ final class TicketReportsTest extends BotTestCase
         self::assertSame(trim($long), TicketMessage::query()->sole()->body, 'the whole is kept');
 
         // Emoji are two units each to Telegram: cut by its count, never past a caption's.
-        $this->tickets->open($this->ali, ['subject' => 'قطعی اتصال', 'body' => str_repeat('👍 ', 1000)], Attachment::upload((string) base64_decode(self::PNG), 'png', null), TicketChannel::Web);
+        $this->tickets->open($this->ali, ['subject' => 'قطعی اتصال', 'body' => str_repeat('👍 ', 1000)], Attachment::upload(Pixel::PNG, 'png', null), TicketChannel::Web);
         self::assertLessThanOrEqual(Limits::CAPTION, TelegramHtml::visibleLength(ReportMessage::query()->latest('id')->firstOrFail()->text));
     }
 
@@ -157,7 +155,7 @@ final class TicketReportsTest extends BotTestCase
     public function testAMessageFoldsOnlyIntoAReportThatCanStillTakeIt(): void
     {
         $ticket = $this->open();
-        $this->tickets->write($ticket->refresh(), ['body' => 'این هم تصویر خطا.'], Attachment::upload((string) base64_decode(self::PNG), 'png', 'error.png'), TicketChannel::Web);
+        $this->tickets->write($ticket->refresh(), ['body' => 'این هم تصویر خطا.'], Attachment::upload(Pixel::PNG, 'png', 'error.png'), TicketChannel::Web);
         self::assertSame(2, ReportMessage::waiting()->count(), 'a picture is a photo of its own');
 
         $this->tickets->write($ticket->refresh(), ['body' => 'روی گوشی هم همین است.'], null, TicketChannel::Web);
@@ -190,7 +188,6 @@ final class TicketReportsTest extends BotTestCase
 
     public function testTheGroupsOwnTalkNeverHoldsAnAdminsAnswerBack(): void
     {
-        Carbon::setTestNow(now());
         $ticket = $this->open();
         $this->sender()->flush();
         $post = (int) ReportMessage::query()->sole()->message_id;
@@ -270,9 +267,8 @@ final class TicketReportsTest extends BotTestCase
         $this->sender()->flush();
         $post = (int) ReportMessage::query()->sole()->message_id;
         $this->send($this->reply($post, 'سلام، مشکل برطرف شد.'));
-        $confirmation = 9999;
+        $confirmation = 9999; // the bot's own word under that answer, no report of a ticket's
 
-        // The review's: a reply to the bot's own word under an answer was dropped without a word.
         $this->send($this->reply($confirmation, 'یک نکته دیگر هم بگویم'));
 
         self::assertSame(['این پیام به تیکتی وصل نیست و پاسخی فرستاده نشد؛ روی گزارش همان تیکت ریپلای کنید، یا از صفحه «پشتیبانی» در پنل پاسخ دهید.'], $this->telegram()->sentTo(self::REPORT_GROUP));
@@ -289,7 +285,7 @@ final class TicketReportsTest extends BotTestCase
         $this->tickets->close($closed->refresh(), null);
         $this->sender()->flush();
 
-        // The review's: eight days on, the hourly housekeeping had pruned the week-old report, and an answer was dropped.
+        // The housekeeping prunes the group's reports a week on: a report of a ticket still open must outlive it.
         Carbon::setTestNow(now()->addDays(8));
         $this->service(SendReportsTask::class)->run();
         $this->service(PruneTicketsTask::class)->run();

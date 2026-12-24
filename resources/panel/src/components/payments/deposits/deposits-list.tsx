@@ -9,6 +9,7 @@ import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { depositSettingsQuery } from '@/components/payments/deposits/queries'
 import { ProgramOff } from '@/components/program-off'
 import { SearchBox } from '@/components/search-box'
+import { ActionsHead } from '@/components/sortable-list'
 import { StatusBadge, statusTabs } from '@/components/status-badge'
 import { searchLink, TextLink } from '@/components/text-link'
 import { TimeAgo } from '@/components/time-ago'
@@ -67,7 +68,9 @@ export function DepositsList() {
     statuses: ['', ...TABS],
     address: '/payments/deposits',
   })
-  const [open, setOpen] = useState<DepositRow | null>(null)
+  const [picked, setPicked] = useState<DepositRow | null>(null)
+  // The dialog follows its row while the list holds it: a deposit being looked at may be matched meanwhile.
+  const open = picked && (list.rows.find((deposit) => deposit.id === picked.id) ?? picked)
 
   return (
     <>
@@ -81,7 +84,7 @@ export function DepositsList() {
           noun="واریزها"
           unit="واریز"
           skeletonRows={6}
-          empty={<EmptyState framed icon={MessageSquareText} title="هنوز پیامکی نرسیده است" description="وقتی تایید خودکار واریز روشن و فوراپ یا ریختم وصل باشد، هر پیامک واریز بانک این‌جا می‌آید." />}
+          empty={<EmptyState framed icon={MessageSquareText} title="هنوز پیامکی نرسیده است" description="وقتی تایید خودکار واریز روشن و فوراپ یا ریختم وصل باشد، هر پیامک واریز بانک اینجا می‌آید." />}
           noMatch={<EmptyState framed icon={Search} title="واریزی پیدا نشد" description={list.narrowed || list.filter === '' ? 'با این جستجو چیزی نیست.' : NONE[list.filter]} />}
         >
           <Table>
@@ -92,9 +95,7 @@ export function DepositsList() {
                 <TableHead className="hidden md:table-cell">وضعیت</TableHead>
                 <TableHead className="hidden lg:table-cell">نتیجه</TableHead>
                 <TableHead className="hidden sm:table-cell">زمان</TableHead>
-                <TableHead className="md:w-24">
-                  <span className="sr-only">عملیات</span>
-                </TableHead>
+                <ActionsHead className="md:w-24" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -102,7 +103,7 @@ export function DepositsList() {
                 <TableRow key={deposit.id} className={cn((deposit.status === 'ignored' || deposit.status === 'test') && 'text-muted-foreground')}>
                   <TableCell>
                     <div className="grid">
-                      <RowTitleButton onClick={() => setOpen(deposit)}>
+                      <RowTitleButton onClick={() => setPicked(deposit)}>
                         <Amount deposit={deposit} />
                       </RowTitleButton>
                       {deposit.amount_rial !== null && <span className="text-footnote text-muted-foreground tabular">{formatNumber(deposit.amount_rial)} ریال</span>}
@@ -126,7 +127,7 @@ export function DepositsList() {
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end">
-                      <Button size="sm" variant="secondary" onClick={() => setOpen(deposit)}>
+                      <Button size="sm" variant="secondary" onClick={() => setPicked(deposit)}>
                         {sourceOf(deposit).open}
                       </Button>
                     </div>
@@ -138,7 +139,7 @@ export function DepositsList() {
         </ListView>
       </div>
 
-      <DetailModal subject={open} title={(deposit) => <Amount deposit={deposit} />} description={(deposit) => sourceOf(deposit).said} onClose={() => setOpen(null)}>
+      <DetailModal subject={open} title={(deposit) => <Amount deposit={deposit} />} description={(deposit) => sourceOf(deposit).said} onClose={() => setPicked(null)}>
         {(deposit) => (
           <div className="grid gap-5">
             <DepositFacts deposit={deposit} />
@@ -152,7 +153,7 @@ export function DepositsList() {
                 <p className="text-body text-muted-foreground">متنی نرسیده است.</p>
               )}
             </div>
-            <DetailFooter user={deposit.payment?.customer ?? null} busy={false} onClose={() => setOpen(null)} />
+            <DetailFooter user={deposit.payment?.customer ?? null} busy={false} onClose={() => setPicked(null)} />
           </div>
         )}
       </DetailModal>

@@ -89,6 +89,8 @@ final class WebsiteCaptchaTest extends HttpTestCase
         self::assertSame(['token', 'action', 'remoteip'], array_keys($this->decode($missing)['errors']));
         $challenge = $this->unchecked()->get($this->storeApi($this->website, '/captcha/challenge?action=' . str_repeat('a', 33)));
         self::assertSame(['action'], array_keys($this->decode($challenge)['errors']));
+        $newline = $this->unchecked()->get($this->storeApi($this->website, '/captcha/challenge?action=review%0A'));
+        self::assertSame(['action'], array_keys($this->decode($newline)['errors'] ?? []), 'a line break after it');
         self::assertSame([], $this->turnstile()->checks);
     }
 

@@ -6,19 +6,27 @@ namespace App\Modules\Subscriptions\Services;
 
 use App\Core\Database\Page;
 use App\Core\Database\PageRequest;
+use App\Modules\Metering\Enums\MeterState;
+use App\Modules\Metering\Services\Meter;
+use App\Modules\Metering\Services\MeteringSettings;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\Credentials;
 use App\Modules\Subscriptions\Enums\SubscriptionStatus;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\UserDirectory;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Support\Carbon;
 
 /**
  * The subscriptions screen («اشتراک‌ها»: both panels and the website's admin API): a searchable, filterable page of the
  * shop's services as last seen on their panels, each with what its modal may do now (SubscriptionActions::allowed(), its
- * open order read with the page: withOpenOrder()) and when the shop removes it by itself (ServiceCleanup::removesAt()).
+ * open order read with the page: withOpenOrder()) and when the shop removes it by itself (ServiceCleanup::removesAt(), a
+ * metered one's MeteringSettings::removesAt() too).
  */
 final class SubscriptionDirectory
 {
@@ -28,9 +36,18 @@ final class SubscriptionDirectory
     /** The window of that tab, and of the dashboard's card that links to it. */
     public const EXPIRING_DAYS = 3;
 
+    /**
+     * Whether each agent's traffic is used up (Meter::poolOut()), by their bot, read once for a page (search()); null
+     * outside a page: a single row reads its own.
+     *
+     * @var array<int, bool>|null
+     */
+    private ?array $poolsOut = null;
+
     public function __construct(
         private readonly SubscriptionActions $actions,
         private readonly ServiceCleanup $cleanup,
+        private readonly MeteringSettings $metering,
     ) {}
 
     /**
@@ -63,18 +80,44 @@ final class SubscriptionDirectory
             'used' => new Expression('upload_bytes + download_bytes'),
         ], 'created');
 
-        return Page::fetch(SubscriptionActions::withOpenOrder($query->with(['user', 'plan', 'server'])), $list, $this->present(...), $sort)
-            ->with(['expiring' => Subscription::expiringWithin(self::EXPIRING_DAYS)->count(), 'expiring_days' => self::EXPIRING_DAYS]);
+        // Each customer's balance read with them: a metered service's state is by what their wallet can pay (meter()).
+        $customers = static fn(Relation $users) => $users->select('users.*')->addSelect(User::balanceColumn());
+
+        $this->poolsOut = [];
+        try {
+            $page = Page::fetchTogether(SubscriptionActions::withOpenOrder($query->with(['user' => $customers, 'plan', 'server'])), $list, $this->presentAll(...), $sort);
+        } finally {
+            $this->poolsOut = null;
+        }
+
+        return $page->with(['expiring' => Subscription::expiringWithin(self::EXPIRING_DAYS)->count(), 'expiring_days' => self::EXPIRING_DAYS]);
+    }
+
+    /**
+     * The page's rows. What is left of the wallets that switched a metered service off once all their services owe is taken
+     * — what tells such a service about to come on again from one off still — is read for all of them at once.
+     *
+     * @param Collection<int, Subscription> $subscriptions Their customers read with their balances
+     * @return list<array<string, mixed>>
+     */
+    private function presentAll(Collection $subscriptions): array
+    {
+        $off = $subscriptions->filter(static fn(Subscription $subscription): bool => $subscription->isMetered() && $subscription->meter_off_at !== null && $subscription->meter_off_reason === Meter::WALLET);
+        $left = $off->isEmpty() ? [] : Meter::walletsLeft($off->map(static fn(Subscription $subscription): User => $subscription->user)->unique('id'));
+
+        return array_values($subscriptions->map(fn(Subscription $subscription): array => $this->present($subscription, $off->contains($subscription) ? $left[$subscription->user_id] : null))->all());
     }
 
     /**
      * One row of the screen. Its link, configs and username and password are what the shop keeps of them — a gone
      * service's too, for support to recognise one a customer pastes or asks about —, beside what its server delivers now
-     * (`delivery`).
+     * (`delivery`). `$left`: its customer's wallet as presentAll() worked it out for a metered one, else read where it
+     * matters.
      *
+     * @param numeric-string|null $left
      * @return array<string, mixed>
      */
-    public function present(Subscription $subscription): array
+    public function present(Subscription $subscription, ?string $left = null): array
     {
         $link = $subscription->subscription_url;
         $configs = $subscription->configs;
@@ -110,10 +153,59 @@ final class SubscriptionDirectory
             'last_synced_at' => $subscription->last_synced_at?->toIso8601String(),
             'disabled_at' => $subscription->disabled_at?->toIso8601String(),
             'ended_at' => $subscription->ended_at?->toIso8601String(),
-            'removes_at' => $this->cleanup->removesAt($subscription)?->toIso8601String(),
+            'removes_at' => ServiceCleanup::sooner($this->cleanup->removesAt($subscription), $this->meteredRemoval($subscription, $left))?->toIso8601String(),
             'created_at' => $subscription->created_at?->toIso8601String(),
+            'meter' => $this->meter($subscription, $left),
+            'move_cut_short' => ProvisioningService::isCutShort($subscription),
             'actions' => $this->actions->allowed($subscription),
         ];
+    }
+
+    /**
+     * A metered service's meter as the screen shows it — its state as its customer reads it too (Meter::stateOf()), with
+     * what support alone tells apart: paused because the agent's traffic is used up (`pool_out`), and whether its panel
+     * took the meter's switch (`panel_off`). Null for any other service.
+     *
+     * @param numeric-string|null $left As present()'s
+     * @return array{state: string, pool_out: bool, used_bytes: int, unbilled_bytes: int, spent: string, gb_price: string|null, off_at: string|null, panel_off: bool, charged_at: string|null}|null
+     */
+    private function meter(Subscription $subscription, ?string $left): ?array
+    {
+        if (!$subscription->isMetered()) {
+            return null;
+        }
+        $state = $left !== null
+            ? Meter::stateOf($subscription, $left, $this->metering->stopBalance(), $this->metering->leastCharge())
+            : $this->metering->stateOf($subscription, $subscription->user->spendable());
+
+        return [
+            'state' => $state->value,
+            'pool_out' => $state === MeterState::Paused && $this->poolOut((int) $subscription->bot_id),
+            'used_bytes' => $subscription->meteredBytes(),
+            'unbilled_bytes' => $subscription->meter_unbilled_bytes,
+            'spent' => Money::normalize($subscription->meter_spent),
+            'gb_price' => Meter::priceOf($subscription),
+            'off_at' => $subscription->meter_off_at?->toIso8601String(),
+            'panel_off' => $subscription->meter_panel_off,
+            'charged_at' => $subscription->meter_charged_at?->toIso8601String(),
+        ];
+    }
+
+    /** Whether the traffic of the agent of bot `$bot` is used up (Meter::poolOut()), asked once a page. */
+    private function poolOut(int $bot): bool
+    {
+        return $this->poolsOut === null ? Meter::poolOut($bot) : $this->poolsOut[$bot] ??= Meter::poolOut($bot);
+    }
+
+    /**
+     * When the shop deletes a metered service its customer's wallet switched off (MeteringSettings::removesAt()); null for
+     * any other.
+     *
+     * @param numeric-string|null $left As present()'s
+     */
+    private function meteredRemoval(Subscription $subscription, ?string $left): ?Carbon
+    {
+        return $subscription->isMetered() ? $this->metering->removesAt($subscription, $subscription->user, $left) : null;
     }
 
     /**
@@ -209,7 +301,7 @@ final class SubscriptionDirectory
 
         return array_values(array_unique(array_filter(
             $found,
-            static fn(string $value): bool => preg_match('~^[\x21-\x7E]+$~', $value) === 1 && strpbrk($value, '"\\/') === false,
+            static fn(string $value): bool => preg_match('~^[\x21-\x7E]+\z~', $value) === 1 && strpbrk($value, '"\\/') === false,
         )));
     }
 
@@ -225,7 +317,7 @@ final class SubscriptionDirectory
     {
         $pasted = [];
         foreach (array_slice(ClientLink::links($typed), 0, ClientLink::LINKS_MAX) as $link) {
-            $rest = (string) preg_replace('/[?#].*$/s', '', substr($link, (int) strpos($link, '://') + 3));
+            $rest = (string) preg_replace('/[?#].*\z/s', '', substr($link, (int) strpos($link, '://') + 3));
             $at = strrpos($rest, '@');
             if ($at !== false && in_array(rawurldecode(substr($rest, 0, $at)), $credentials, true)) {
                 $pasted[] = substr($rest, 0, $at);
@@ -243,7 +335,7 @@ final class SubscriptionDirectory
      */
     private static function writings(string $credential, string $typed): array
     {
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $credential) !== 1) {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/', $credential) !== 1) {
             return [$credential];
         }
         preg_match_all('/' . preg_quote($credential, '/') . '/i', $typed, $pasted);

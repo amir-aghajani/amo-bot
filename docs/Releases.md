@@ -11,13 +11,697 @@ While a version is being made its changes collect under **Unreleased**; releasin
 
 ## Unreleased
 
+## Version 0.13.0
+
+What to know before you press «به‌روزرسانی»; each is told in full below. An update screen of 0.12.1 shows only the start
+of these notes: the rest is on the release's page on GitHub.
+
+- **It closes security holes**, listed first: update soon.
+- **If your shop's website is on, look once at your admins and agents after updating**: «کاربران», «نقش › مدیران ربات», and each
+  agent. Is the Telegram account of each the right person's? Until now someone who got into such an account on the website
+  could end up with its role in the bot. This version closes that, but cannot tell whether it ever happened (Security,
+  below).
+- **Take two copies before you update**: the panel's backup, and your host's copy of the database (cPanel › *Backup*, or
+  phpMyAdmin's *Export*) with `config.php` and `storage/installed.lock`. Only the second takes a shop back to 0.12.1
+  ([Before you begin](Upgrading.md#before-you-begin)).
+- **After updating, try each server with a test account and each gateway with a small real payment.** How every connector and
+  every gateway judges an answer changed: one it does not understand is never taken as a verdict. Those changes were
+  tested against the panels' and gateways' recorded descriptions and stand-ins, not against live services
+  ([Updating to 0.13.0](Upgrading.md#updating-to-0130)).
+- **Some things change for your customers at once**: a service sold by its link gains a button for the configs inside
+  it (a switch on each server); a renewal bought while another waits replaces that one, the customer warned before
+  paying; a service may be renewed onto another plan of its server («تغییر پلن در تمدید», a switch); and its screen
+  leads to your guides while the menu has «📚 آموزش». Everything else new sells or gives nothing until you set it up.
+- **A shop's own website needs a change**: until it sends what it showed, a renewal that replaces another is refused
+  there, and so is a plan of «پرداخت به ازای مصرف». It should also ask for a password after some sign-ups. Send whoever
+  builds it to «For website developers».
+- **A broadcast's question left open in the bot** from before the update sends nothing: ask it again. And only the last
+  window of «⚙️ مدیریت» acts; an older one opens its screen as it is now.
+- **On a shop with very many orders the update's «نصب» takes minutes**: do it from the panel, not from the bot, and keep the
+  page open. 0.12.1's own screen shows no progress; should it say that no answer came, reload it, two minutes later at
+  most, sign in and press «ادامه به‌روزرسانی» once: the new panel goes on by itself from there and shows how far it is. The
+  shop is closed meanwhile, but a payment a customer makes is kept, and recorded once it opens
+  ([From the panel](Upgrading.md#from-the-panel)).
+- **If you moved here from another bot, look at two things once**: customers with a «تخفیف اختصاصی» of 100%, and plans
+  that are free or unlimited though you did not mean them to be (Upgrading, below).
+
+### Security
+
+- **An admin's or an agent's role stays with the Telegram account it was given to** — on a shop whose website is on,
+  someone who got into such an account there with its password, or one texted code, could end up managing the shop. How it
+  is signed in to now changes only after a strong sign-in (Telegram, Google, or the two-factor code beside a password or a
+  texted code), and its Telegram account not at all from the website. Nor is «ورود امن مدیران» got round with a password
+  alone any more, and a role given, or an agency approved, at the very moment the account's Telegram account changes is
+  refused, for the admin to look again. After updating, look at your admins and agents as said above: from one whose Telegram account is not the
+  right person's take the role away, and sign the account out with «خروج از همه دستگاه‌ها»
+  ([accounts that hold a role](Security.md#accounts-that-hold-a-role)).
+- **One first-purchase price a customer** — in rare cases a customer could get «قیمت خرید اول», a code for first
+  purchases only, or «جایزه دعوت» for their referrer, more than once. The shop now keeps the order a customer's
+  purchases were paid in: one is the first, and another at that price is not delivered, its money going to the wallet
+  ([first-purchase price](Plans.md#first-purchase-price)).
+- **A payment is settled by its gateway's own answer alone** — at a few gateways an answer that was not the gateway's, or
+  was about another order, could count as paid (AqayePardakht, NextPay, CubePay's crypto payments) or close a payment that
+  was paid (AbanGateway). An answer without the gateway's own fields, or a server's error, is now no answer: the shop asks
+  again. A payment confirmed for another order, or by Bluepal or NextPay without saying for how much, is held for you
+  ([every online gateway](Payment-Methods.md#every-online-gateway)).
+- **One receipt picture for two payments is told** — the reviewer reads which other payment it was sent for, in the
+  panel, the bot and the report group, and the payments list marks it «رسید تکراری»; neither is approved by the review
+  window, and «✅ تایید» in the report group asks once more ([receipts](Orders-And-Payments.md#receipts)).
+- **A service of another customer can no longer be added by its link** where one panel is added as two servers: the shop
+  asks every server of that panel whose it is — and so do an import and the clean-up after a move
+  ([services added by their link](Service-Claims.md)).
+- **An account's password is its owner's** — an account opened by email could, in rare cases, keep a password its owner
+  had not chosen. Such an account now opens with none, for its owner to set. And a change or a reset of a password also
+  ends a sign-in still waiting at its second step
+  ([Store API: signing up](Store-API-Sign-In.md#signing-up-with-an-email)).
+- **Nobody keeps a customer out by guessing codes** — wrong guesses at a code nobody had asked for could keep a customer
+  from resetting their password, or a newcomer from signing up: a wrong code now counts only while one is awaited. And a
+  Telegram account taken off a website account is told of it in its own chat.
+- **Panels' and gateways' words never carry your secrets** — the token, password or key a panel or a gateway repeated in
+  its answer, whole or cut short, could be read on the server's page, in the log or in the report group, and a write the
+  database refused left its values in the log, a customer's link among them. They are masked or left out everywhere, and
+  what a panel had said before the update is emptied once ([Secrets](Security.md#secrets)).
+- **Two agents in one browser never write in each other's shop** — a tab left open on one agent's panel, once another
+  signed in there, is refused and says so ([Signing in](Panels.md#signing-in)).
+- **Smaller doors closed**: a backup or an API description made to weigh a host down is refused early, and a backup is
+  read only once its signature holds; the answers of the shop's outside services are read to a size; «خروج از
+  مرورگرهای دیگر» also ends an agent's unopened sign-in link; an owner account let go in the panel does not come back
+  from the bot; the review of an import shows a panel's address without a login or a key in it; an old copy an editor
+  left of `config.php` is not served; forged gateway webhooks cannot fill the log; a config that installs a
+  subscription in the customer's app is always left out; an address of the host's own inside (169.254.x.x, fe80::), where a
+  cloud server's keys are served, is refused for a panel, a rate source or an import; and the buttons left in a former
+  report group do nothing.
+- **Dependencies patched** — Guzzle 8.8.1 and its PSR-7 3.7.0, Slim 4.16.3 and its PSR-7 1.9.0, Carbon 3.16.1, Symfony
+  Mailer and Mime 7.4.27, and in the panels React Router 8.5.5 and Vite 8.4.5: the known advisories against the ones
+  before are closed.
+
+### Changed
+
+- **Someone else's change is never overwritten unsaid** — a form or a settings card you are editing, saved meanwhile by
+  another admin, in another tab or in the bot, says so before your save goes over it. A settings card lets you compare
+  the two («دیدن مقدار تازه») and keep either: «نگه داشتن مقدار تازه» or «ذخیره مقدار خودم». In the bot, a form of
+  several answers is refused and shown again as it stands ([The panels](Panels.md#live-and-safe-to-leave)).
+- **An old window of the bot's «⚙️ مدیریت» changes nothing** — a button pressed on one opens its screen as it is now:
+  «⚠️ این پنجره قدیمی بود و کاری انجام نشد؛ وضعیت فعلی را اینجا می‌بینید.» Before, it acted on whatever stood in that
+  place by then ([Managing the shop from the bot](Bot-Management.md#opening-it)).
+- **An order the shop's own rule refuses gives its money back at once** — one paid at the first-purchase price, or with a
+  first-purchase code, after another purchase; and a renewal or an extra whose service was handed to someone else before
+  it was done. It is cancelled, its money goes to the customer's wallet, and the customer is told; it used to fail and wait
+  for you to settle it ([Orders](Orders-And-Payments.md#orders)).
+- **Pressed again after no answer, it is still done once** — days and traffic for a service, a server or everyone,
+  «ارسال پیام», a payment's reminder, a batch of gift codes, a new sale, cashback rule or wheel slice, and a customer's
+  ticket or review. The form says so when no answer comes: sending it again there is safe, closing it and starting over is
+  not. Where a panel gave no answer and nobody can say whether it was done, it says to look first: «درخواست قبلی نیمه‌کاره
+  ماند و معلوم نیست انجام شده یا نه؛ …».
+- **«نامشخص»: a prize nobody can say was given** — when a panel gives no answer to traffic or days won on the wheel or
+  in the nightly draw, the prize is held, the customer told it is being checked, and the panel asked again minutes
+  later: then it is given, or the spin's cost comes back — a draw's is left for you to give, and so are days on a server
+  that sells packages. It was taken for not given: the cost came back, or another winner was drawn, though the first may
+  have had it. A spin or a draw's prize the host cut short, whatever the prize, is settled the same way, where the
+  customer's money could be gone for nothing. Five new bot texts say it
+  ([A prize nobody can say was given](Gift-Codes-And-Lucky-Wheel.md#a-prize-nobody-can-say-was-given)).
+- **«تغییر لینک» and a delete whose answer was lost** are looked for on the panel, and said as they are: done, not done,
+  or that it may have been (a new bot text, «تغییر لینک نامشخص»). They were said to have failed, the old link already
+  dead.
+- **A refund says in figures what goes back** — its confirmation, in the panel and the bot: what the payment was worth,
+  less the cashback its order earned, or that nothing does. A top-up's says the commission it takes back from the
+  referrer, and that of an order never delivered says so in place of taking a service back. One the panel stopped says
+  whether the service may have changed: then look on the panel and refund again — nothing is taken twice
+  ([Refunds](Orders-And-Payments.md#refunds)).
+- **A broadcast waits while Telegram takes nothing** — out of reach, or refusing the bot's token — and says why, in the
+  panel and the bot, then goes on from the same customer; it used to count everyone left as «نرسید». A customer whose
+  message alone keeps failing is passed by, and one a stopped run was just at is counted and named apart
+  ([The runs in the panel](Broadcasts.md#the-runs-in-the-panel)).
+- **«متوقف شده»: the dashboard says when the scheduler stopped** — its last run an hour and a half old — in place of
+  «فعال» for ever, in the panel and the bot ([The dashboard](Panels.md#the-dashboard)).
+- **An update, a restore and an import never run at once** — each waits for another at work, naming it. Of two restores
+  pressed together one runs ([Upgrading](Upgrading.md#from-the-panel), [Restoring](Backups.md#restoring)).
+- **A restore says what became of it** — with no answer from the host it no longer says "try again", which could wipe what
+  was sold since: it says what to look at first. A row of the backup that depends on one the file does not hold is left
+  out, or comes back without that reference, and the page and the bot count them for each table; a file that cannot be
+  restored says which table and why, and nothing changes ([Restoring](Backups.md#restoring)).
+- **The update screen shows a release's notes whole** — they stopped at 20,000 characters without a word. Notes longer
+  than a screen holds, as in the bot, end with a whole paragraph and say that they go on, on the release's page
+  ([Upgrading](Upgrading.md#from-the-panel)). In the panel each paragraph reads in its own direction, and «نصب» shows how far
+  the database's part is.
+- **A typed number is never read as another** — «۱٬۵» was read as 15 in several places of the bot and the panels, and
+  «12,5» as 125 on the report group's customer card. A separator counts only before groups of three digits («۵۰٬۰۰۰»,
+  «50,000», and «۵۰،۰۰۰» too now); anywhere else you are asked again. In the bot's lists of amounts and prices a price
+  may follow a space, «۱۰ ۴۵۰۰۰»; one under 1,000 Toman needs its «=», «10=500», since «5 10» and «5-10» may be two
+  amounts and are asked again.
+- **A few saves are refused that went through** — a name that shows nothing (invisible characters alone); an end already
+  past for a discount code or a sale; a bulk change of prices whose rounding alone would make a plan free. A server is not
+  deleted while a service is still being moved to it, or a gift begun on it has services left to reach. An agency
+  level in use says which agents are on it, and a wheel slice whose plan you hid from the agent's shop says nobody can
+  win it.
+- **A server's connection test passes only on the panel itself** — on 3X-UI, PasarGuard, HMPanel, Marzban, Rebecca,
+  Remnawave and NX-Panel, another site's answer at a mistyped address could count as connected. And «بررسی گواهی TLS» says
+  what switching it off risks.
+- **Imports name what they leave out** — a plan of the other bot whose price, traffic, days or devices cannot be read
+  came free or unlimited, a code without its limit, and «150» percent as a full discount for that customer. Such plans
+  and codes are now left out, such a customer comes without the discount, and the report names them all — and a running
+  service without a client name, a wallet that is no number and a payment method's bounds. «لغو انتقال» only cancels an
+  import; deleting its report is asked apart ([The report](Importing.md#the-report)).
+- **Sizes and states in one wording** — a size reads in the panels as in the bot («۱۰٫۴ گیگابایت», where it said
+  «۱۰ گیگابایت»), and a state has one word everywhere («متوقف‌شده», «انجام‌شده», «لغوشده», «در انتظار بررسی»). Persian
+  texts all over the product read more plainly; a bot text you reworded stays yours.
+- **«آستانه مجاز تمدید» counts on the period in use** — the days to the end of the period the service is in, and the
+  share of that period's traffic left. Before, renewals ahead counted too ([Bot settings](Bot-Settings.md#renewal)).
+- **Two names**: a plan's own switch, «قابل خرید», is now «فعال», beside the new «فروش در»; and the renewal method
+  «تمدید پلن فعلی» is «افزایش روز و حجم», now that a renewal may change the plan. Both work as before, and the settings
+  search still finds the second by its old name ([Plans](Plans.md#a-plan), [Bot settings](Bot-Settings.md#renewal)).
+- **NOWPayments' «نرخ هر دلار» is optional** — `0`, now its default, asks an order's Toman in dollars at the shop's
+  rate of «دلار آمریکا» in «نرخ ارز» (switched on there, or the method is not offered); a method saved with a rate keeps
+  it and asks as it did, and 1 to 999 is refused. So a Faoxima bot's NOWPayments now comes over in
+  [«انتقال از ربات دیگر»](Importing.md), switched off like every imported method; MirzaBot's still stays behind, as it
+  keeps no IPN secret ([NOWPayments](Payment-Methods.md#nowpayments)).
+- **A custom panel's «تست اتصال» says what to set** — it reads a user by a made-up name, on purpose, and a panel that
+  answers that name as found is now told so: what came back, and which part of the recipe to correct. The test ends
+  within 45 seconds, however slow the panel ([Adding one](Custom-Panel.md#adding-one)).
+- **In «آموزش‌ها»** — a device's page shows each guide at a glance, its first media and steps
+  ([In the panel](Tutorials.md#in-the-panel)); a media item whose file the host could not check is shown as «وضعیت فایل
+  خوانده نشد» and no longer takes the whole section down ([Media](Tutorials.md#media)); and leaving a guide's page while
+  a file uploads asks first.
+- **The panels keep your place on a page** — another page opens at its top, and coming back to one returns to where you
+  left it.
+- **Smaller ones**: «رد همه رسیدهای در انتظار» leaves alone a receipt sent after the list was read; the agents' list
+  finds `#12`; «لغو انتقال» in the bot's move of services says what it does, the whole move; replacing another site's
+  webhook address at Rialit replaces only the one you were asked about; the test SMS goes to Iranian mobile numbers
+  alone, as the codes do.
+
+### Added
+
+- **«نمایش قیمت»: prices as your customers read them** — «۸۸۰ هزار تومان» or «۸۸۰ ت» for «۸۸۰٬۰۰۰ تومان», in Toman or in
+  Rial, chosen apart for the bot's messages, its buttons, and the mini app with the website, each shop its own. Amounts
+  are kept and paid in Toman as ever, and every place shows full Toman until you choose
+  ([Prices](Bot-Settings.md#prices)).
+- **«کانفیگ‌های داخل لینک»: each config of a subscription link, with its own link and QR code** — in the bot and the
+  mini app, read from the panel only when the customer opens them. **It is on at once on every server that hands the
+  link over and whose panel gives configs**; its switch is under «تحویل سرویس» in the server's «تنظیمات پیشرفته»
+  ([The configs inside the link](Servers.md#the-configs-inside-the-link)).
+- **A renewal replaces the one still waiting** — a service in a 30-day period renewed by 30 days has 60; renewed again by
+  15 before those 30 began, 45 — not 75 —, and the replaced one's money stays with the shop. There is no switch for the
+  old way. **The customer is warned before paying**, and only what they were shown is replaced: a renewal paid while
+  another was paid first is not delivered, its money going to the wallet. «تمدید خودکار» never renews a service holding
+  a renewal ahead ([Renewals](Services.md#renewals),
+  [a renewal not delivered](Orders-And-Payments.md#a-renewal-not-delivered)).
+- **«تغییر پلن در تمدید»: renewing onto another plan** — a customer may renew a service onto another plan of its server
+  sold on the same inbounds, at that plan's price. On by default; the switch is on «تنظیمات ربات › تمدید سرویس»
+  ([Renewing on another plan](Services.md#renewing-on-another-plan)).
+- **«فروش در»: a plan sold in purchases, in renewals, or both** — two switches in a plan's form and on its page in the
+  bot, «در خرید» and «در تمدید», on for every plan. Without the first, a plan only renews the services on it and those
+  that move to it; without the second, «تمدید خودکار» stops for it and its customers renew by picking another plan
+  ([Where it is sold](Plans.md#where-it-is-sold)).
+- **«نرخ ارز»: exchange rates, for prices written in other currencies** — the dollar, Tether and eleven more, each
+  switched on when you need it, on «فروشگاه › نرخ ارز» of the owner's panel and in the main bot: read every 5 minutes
+  from the sources you put in order, or written by you. A rate that jumps by 20% waits for your «پذیرفتن», and what is
+  priced in a currency without a usable rate is not sold meanwhile ([Exchange rates](Exchange-Rates.md)).
+- **Prices in another currency** — a plan's «ارز قیمت» writes its prices in dollars, Tether or any currency switched on,
+  and its Toman, which customers see and pay, follows the rate by itself; «قیمت ثابت ارزی» is a price asked as written by
+  a payment method in that currency. The shop's extras and the builder's tiers have an «ارز قیمت» too
+  ([Plans](Plans.md#a-price-in-another-currency), [Bot settings](Bot-Settings.md#extras-priced-in-another-currency),
+  [Custom services](Custom-Services.md#prices-in-another-currency)).
+- **A payment in another currency** — NOWPayments asks in dollars: a price written in dollars as it is, the rest at the
+  rate without your markup. The customer reads the sum before paying, and the payment keeps what it was worth in Toman,
+  which refunds, cashback, commissions and the takings count
+  ([Orders and payments](Orders-And-Payments.md#a-payment-in-another-currency),
+  [Payment methods](Payment-Methods.md#a-method-that-asks-in-another-currency)).
+- **«ساخت خودکار»: a custom panel's recipe built from its API description** — from the panel's OpenAPI or Swagger file,
+  uploaded or found at its address, the shop builds the recipe and says what it found, what it guessed and what you must
+  confirm. Nothing is made, changed or bought on the panel
+  ([Building the recipe automatically](Custom-Panel.md#building-the-recipe-automatically)).
+- **«بدون آزمایش کامل بفروش»: a custom server sold without the full test run** — for a panel you would rather not have a
+  test user made on. A mistake in the recipe then shows on a customer's first purchase, as the form warns
+  ([Selling without the full test](Custom-Panel.md#selling-without-the-full-test)).
+- **«پرداخت به ازای مصرف»: a plan paid from the wallet as it is used** — a service with no traffic limit and no end, each
+  gigabyte taken from the wallet at the plan's «قیمت هر گیگابایت». When the wallet runs out the service is switched off,
+  never deleted, and a top-up switches it on again by itself. Off until you switch it on in «تنظیمات ربات › پرداخت به
+  ازای مصرف»; it is sold on the built-in connectors and on a «پنل سفارشی» that can switch a user off and on, not on a
+  server that sells packages ([Pay as you go](Pay-As-You-Go.md)).
+- **What a usage service does not have, and how it ends** — no renewal, extras, transfer, prize or part of the price
+  back. Its customer deletes it at any time, and you may have one left off for so many days deleted by itself
+  ([What such a service does not have](Pay-As-You-Go.md#what-such-a-service-does-not-have)).
+- **A month's usage is one order** — paid already, made as a month of the Persian calendar ends; loyalty and cashback
+  count it in full, and from 1 GB on it counts as a purchase
+  ([The monthly order, and rewards](Pay-As-You-Go.md#the-monthly-order-and-rewards)).
+- **Usage plans in agents' shops** — what their customers use comes out of the agent's traffic as it is used; when that
+  runs out their usage services go off until the agent buys more ([Agents' shops](Pay-As-You-Go.md#agents-shops)).
+- **«هدیه همراه خرید»: gifts that come with a plan** — more days, traffic or devices, wallet credit, a free service or a
+  discount code with a purchase or a renewal of the plans you pick: all of them, one the customer picks, or one drawn
+  from «جعبه شانس». In both panels and the bot, each shop its own; nothing is given until you make one
+  ([Gifts with a purchase](Purchase-Gifts.md)).
+- **The customer reads the gift before paying, and gets what they read** — on the plan's button, the checkout and the
+  delivery, in the bot and the mini app; an offer that changes while a checkout is open orders nothing until the customer
+  has seen the new one ([What the customer sees](Purchase-Gifts.md#what-the-customer-sees)).
+- **What becomes of every gift** — one that cannot be given with the delivery is tried again by itself, and by you with
+  «دوباره بده» on the order; a full refund takes the order's gifts back; «گزارش» says what the gifts cost and what their
+  orders sold ([Refunds and deletes](Purchase-Gifts.md#refunds-and-deletes), [The report](Purchase-Gifts.md#the-report)).
+- **«📚 آموزش اتصال» on a service's screen** — while the start menu has «📚 آموزش» and the shop has a device under it, a
+  service's screen in the bot leads to its guides ([a service's screen](Bot-Guide.md#a-services-screen)).
+- **A guide's own page** — a guide in «ربات › آموزش‌ها» opens on a page of its own, all of it in sight, in place of a
+  dialog's tabs ([In the panel](Tutorials.md#in-the-panel)).
+- **«کپی آموزش» and «جایگزینی فایل»** — a guide copied onto its own device or another, switched off so customers never
+  see it half done ([Copying a guide](Tutorials.md#copying-a-guide)); and a file replaced in its place, its caption kept
+  ([Replacing a file](Tutorials.md#replacing-a-file)).
+- **«کپی از فروشگاه اصلی»: your guides in an agent's shop** — one press adds the main shop's devices and switched-on
+  guides it lacks; nothing it has is changed ([Agents' shops](Tutorials.md#agents-shops)).
+- **«خطاها» tells you more** — a scheduled task that starts failing, once, and once more when it runs clean again; an online
+  payment closed though its gateway never said whether it was paid, whose note says so too, where it read as not paid; and
+  a service whose client is on neither server after a move cut short
+  ([The errors topic](Telegram-Group.md#the-errors-topic)).
+- **A service made anew on its own server** — when a move of it was cut short and the new server does not answer, «انتقال بدون
+  حذف از سرور قبلی» takes it to any other server, and to its own too: the way out for a shop with two servers, in the
+  panels and the bot ([Moving its services](Servers.md#moving-its-services)).
+
+### Fixed
+
+- **A sale is never made twice, nor a service left behind on a panel, after the host cut a request short** — the order's
+  next try first looks on the panel for the service it was making: there, the customer gets that very one; not there, it
+  is made under the same name. On a server that sells packages the order waits for you with «ممکن است پکیج روی پنل
+  خریده شده باشد؛ …», and «تلاش دوباره برای تحویل» asks the panel before it buys. What a free test or a move left on a
+  panel is removed by itself (never the client of a service that was moved back there meanwhile), and a move cut short
+  after its new client was made is finished on the new server, its customer sent the new link once, though the host
+  stopped PHP just before the message
+  ([Orders](Orders-And-Payments.md#orders), [Moving its services](Servers.md#moving-its-services)).
+- **A «بله» does only what it asked about** — an old «✅ تایید» in the report group could approve a receipt another admin had
+  rejected; a refund asked of an undelivered order could delete the service delivered meanwhile; the «بله» of an older
+  question about a broadcast could send it to an audience changed since. In the panel, the bot's «⚙️ مدیریت» and the report
+  group, a payment decided, an order delivered, a service renewed or a debit that would leave a debt nobody was shown is now
+  refused, and asked again as it stands. To turn a rejection round, open the payment itself. Nor does the lucky wheel take
+  a cost its screen did not show ([Acting from the group](Telegram-Group.md#acting-from-the-group)).
+- **What went through never reads as a failure** — a purchase, a renewal, a free test, a transfer, a support ticket or
+  an agency request whose message Telegram would not take answered «مشکلی پیش آمد؛ …», and a customer could pay or write
+  twice. The customer is now told it is done, and the
+  message follows once Telegram takes it, or, had they blocked the bot, after they write to it again. Nor does anything
+  that breaks while telling them make a purchase that was paid for and delivered read «دوباره امتحان کنید».
+- **An update never reopens the shop on a database half upgraded** — the «در حال به‌روزرسانی» answer held for two
+  minutes at a time, and a long upgrade on a large shop, or one the host cut short, could outlast it: the shop then
+  reopened on a database still missing columns. From the moment the new files are in place until the database is at
+  their version, the bot, the website, the mini app, the agents' panels and the scheduled tasks are now held, however
+  long that takes — and just the same when the files were put in place by hand, or an older backup of the whole
+  installation was restored. Your own panel opens on the update screen alone, with «ادامه به‌روزرسانی»; it asks for the
+  database's part a share at a time and goes on by itself ([Upgrading](Upgrading.md#from-the-panel)).
+- **A payment made while the shop updates is not lost** — what the gateways and the bank's SMS send meanwhile is kept, and
+  recorded once the shop opens; a customer back from a gateway sees a page that opens the result by itself; the time the
+  update took is not counted in the hours a payment is asked about; and, its files half replaced, the shop never gives
+  Telegram or a gateway an empty "OK".
+- **An update or an installation the host cut half-way is finished** — one cut while the files are replaced goes on by
+  itself two minutes later; an update whose last answer was lost ends by itself; an installation cut inside a table is made
+  whole, its indexes and keys with it, and a shop that was installed so before is given by this update what it lacks. The
+  installer finds an older shop in the database and leads to its upgrades; a database that
+  lacks an upgrade it is said to have is found as you open the panel; and an unreadable `storage/installed.lock` closes the
+  shop and says what to write, where every upgrade ran again
+  ([When something went wrong](Upgrading.md#when-something-went-wrong)).
+- **A backup made during a move of services or a mass gift could not be restored** — the page showed only a server's error.
+  It restores now, one made with an earlier version too. And one shop's older backup no longer changes how the other shops'
+  refunds are worked out.
+- **What was paid for is given, and once** — a retry of a renewal, an extra or a refund looks on the panel first, and one that
+  adds nothing to see there (traffic reset on a service with no end), or that met the same amount added by hand, is no
+  longer called delivered without being given. Days given to a server's services, a gift for everyone and a move of services
+  go on from where they stopped, where they could give twice or try again what had failed; a service moved meanwhile gets
+  its gift once, on whatever server it is; a gift no longer counts a service twice, nor tells its customer twice, when the
+  host had paused the run that was giving it, nor is a wheel's or a draw's prize told twice; and extra days or a renewal on
+  a server that sells packages are not bought again unseen. A paid order no longer waits some eighteen minutes for its delivery when it was paid just as one second turned
+  into the next. In an agent's shop, what the panel already holds is recorded though the agent's traffic ran short, which may go
+  below zero by it ([Their traffic](Agency.md#their-traffic)).
+- **A plan won with a gift code or as «جایزه دعوت» is never lost** — cut short, its service is made a few minutes later,
+  or the code is given back and the reward left for the next referral. And what an agent's traffic paid for a prize that
+  could not be given comes back once, where it could come back twice or not at all.
+- **Referral money is never lost** — a commission, a start gift or the plan reward could be when several referrals paid at the
+  same moment, or the delivery broke or its process died: each is now given, once.
+- **Several requests at one moment** — orders or wallet payments of one customer no longer end in a server's error; a receipt,
+  a refund, a delivery or a transfer decided as the customer's two accounts are merged goes to the account that stays, and
+  is answered as done, where the admin could read a refusal for what had happened; a service deleted with money back at
+  that moment gives the money to the account that stays, where it could go with nothing given back, and a pay-as-you-go
+  service its customer deletes then is deleted, not left behind without its client; one an admin switches off or on then is
+  switched in the shop as on its panel, where the admin could be told to try again with the panel already changed; and
+  deleting a plan while it is being ordered says why it stays.
+- **Old unpaid orders** — one made at the first-purchase price, or by support, no longer answers a later checkout of the same
+  amount; and a long backlog of them is dropped over several runs, where it could hold up the scheduler and an update.
+- **At the gateways** — Zarinpal: after its merchant code is changed, a payment opened under the old one is held for you, never
+  closed as unpaid. CubePay: a state the shop does not know is asked again. PayPing: a failed try no longer hides the paid
+  one ([Payment methods](Payment-Methods.md#a-payment-held-for-you)).
+- **A service whose traffic a refund took back became unlimited** on a «پنل سفارشی» that counts in gigabytes: what was
+  left rounded to 0, which such panels read as no limit ([Values](Custom-Panel.md#values)).
+- **Services are never taken for gone on an answer that is not understood** — an empty or odd answer of a panel (3X-UI,
+  S-UI, HMPanel, Hiddify Manager and others), or its own database's error, could read as "no such client", or as a client
+  with no limit and no end, and be written onto the service; it is now a panel out of reach, asked again. Nor does an
+  answer lost behind a gateway on Rebecca, or a redirect on a «پنل سفارشی», lead to a second client or a second purchase.
+- **On Guard a new service is held to the traffic and end it was sold with**: one the panel made with less is taken back
+  and the order waits for you, with the reason. On NX-Panel an automatic reset of traffic a client had is switched off,
+  and a new link the panel took by half is told.
+- **One that breaks no longer holds up the rest** — the 15-minute sync reads the servers and services waiting longest
+  first, and the removal of ended services goes on past a server that never answers, which could stop it for good; and one
+  service, order, payment, receipt, reminder, gift or shop that fails in a way nobody foresaw, or a server whose connector
+  is not installed, no longer keeps the scheduled tasks from the others. A panel's list too large for the host's memory is
+  read in parts, or the server says to raise `memory_limit`, where it ended the scheduler's run
+  ([Health](Servers.md#health)).
+- **Moves of services** — one cut short whose new server is then gone for good can be taken to another server; a client lost
+  from both servers is told, where the service was marked deleted in silence; a service taken without its old server keeps
+  the days or traffic given to it at that moment; several moved together stop when the connection goes, instead of all
+  reading as failed; a move's numbers add up to its services; a move that the host had paused for minutes no longer, on
+  waking, points the service back at a server it had left (it was then marked deleted though paid and working), counts it
+  twice or sends its customer the new link twice; a service deleted, switched off, given days or a new link by a request
+  paused that way, and moved meanwhile, is left as the move left it; and a move to a server deleted at that moment says so
+  ([Moving its services](Servers.md#moving-its-services)).
+- **A refund by what is left** no longer comes out too small after a renewed period that needed two tries to begin, nor
+  as zero when the period had begun on the panel and the panel's answer was lost.
+- **A service added by its link** whose name differs from another's in the letters' case alone is no longer called another
+  customer's: the customer is asked to write to support
+  ([Services added by their link](Service-Claims.md#what-the-customer-does)).
+- **A server address typed wrong** (two ports, an unclosed bracket) is refused in words, not with a server error, and a
+  server that already holds one says to correct it.
+- **«تمدید خودکار» charges the plan's price of the moment** it renews; one whose plan was deleted during the run gets the
+  usual reminder, not an error; and one whose new price the wallet does not take is cancelled at once, nothing charged.
+- **In the bot**: an older button pressed while it waited for an answer no longer turns your next message into that
+  answer; two messages of a customer at once open one ticket, not two, and a ticket sent at a busy moment goes through
+  instead of ending in an error; `/manage #12` copied from a report finds its customer; one premium emoji whose id
+  Telegram cannot read no longer switches them all off for the shop; a screen or a message full of emoji is no longer
+  refused by Telegram; a service's screen no longer waits on a server known to be down; a free test that took too long to
+  make is not handed over once it was removed; and the notice of a free order's refund no longer says that money came back.
+- **In the bot's «⚙️ مدیریت»**: a form left half-made during an update keeps its answers in their fields; a second tap in
+  the plan's questions skips none; amounts such as «10=30,500» are no longer read as two; a Jalali day typed with its
+  hour is read for an agent's end; and an application for agency decided elsewhere shows as it stands.
+- **In the report group**: a problem with the group (topics off, the bot out of it) goes once a report gets through; a
+  report Telegram may have taken is sent three times at most, not for a day; and the nightly draw's report says the
+  night it was for, not the next day's date.
+- **Reports and charts keep to the shop's days** — in a time zone that moves its clock, orders after midnight could
+  count on the day before, and in Cairo or Havana a day could go missing from the chart.
+- **In the mini app**: opened without a connection, it says so and signs in by itself once it is back; a second quick tap
+  does nothing twice; what is on screen stays when a later read fails; handing a service on by a typed id reads all that
+  was typed (a handle ending in 123 was read as customer 123, someone else); links to Telegram open inside it; a lost
+  answer to a transfer, a spin or a free test shows what became of it; the screen, and what was typed on it, stays when the
+  sign-in cannot be renewed for a moment; and the pay button of a refused order moves the page to the reason, where it
+  seemed to do nothing.
+- **In the panels**: a settings card no longer goes back to its old values right after a save; what you type while a card
+  saves is kept; a failed read no longer wipes a page already on screen, and says so with «تلاش دوباره»; leaving an
+  import's review or closing the tab during a restore asks first; rows no longer come back ticked after another tab or
+  filter cleared them; searching the payments by a name many customers have no longer takes seconds; a new group's name
+  typed and not added, in a tab out of sight, is shown before the save; a wallet credit past what a wallet can hold is
+  refused in words; «2359» typed as a time is 23:59; with the keyboard alone, the focus stays where you were as a notice
+  goes; and on a phone, a cashback rule shows its group and a draw its prize.
+- **Imports**: a database lost for a moment stops the step, not the import; a backup file cut short is refused where it
+  could pass as whole; a loop of referrers is not made; and an absurd free test no longer stops it.
+- **On hosts whose disk keeps no file locks** the scheduler runs, where it never did, silently; and a shop in a folder
+  whose name holds square brackets works.
+- **A plan with an English name no longer turns its line around in the bot** — the line stays right to left, the name in
+  its own order, in the buttons and the messages alike; a category's, a location's and an «آموزش» device's name too
+  ([Bot texts](Bot-Texts-And-Keyboards.md)).
+- **A Persian file name's extension on the wrong side** — in a guide's «رسانه‌ها», `راهنما.mp4` was drawn as «mp4.»; it is
+  now one piece at the name's end, and stays in sight when a long name is cut short.
+
+### Upgrading
+
+- **Update from «تنظیمات پنل › به‌روزرسانی»**, both copies taken first: the update brings the database along by itself —
+  new tables and columns, new indexes for the orders and the payments, and the order each customer's past purchases were
+  paid in. It changes no price, balance or service. On a very large shop the indexes take a while: keep the page open;
+  cut short, «ادامه به‌روزرسانی» does only what is left. Going back to 0.12.1 afterwards takes the host's copy of the
+  database: the panel's backup is no way back ([Going back](Upgrading.md#going-back)).
+- **A shop in a folder whose name holds `[` or `]`** has one press more: 0.12.1's updater puts the files in place there but
+  leaves the database as it was. Open the panel as soon as the update ends: it finds this, closes the shop, and «ادامه
+  به‌روزرسانی» does the rest ([When something went wrong](Upgrading.md#when-something-went-wrong)).
+- **Should the update screen say «بعضی محافظ‌های دیتابیس ساخته نشد»**, the shop was once installed on a host that cut the
+  installation short, and rows it holds stand in the way of a key it lacked. The shop works, but until the key is there
+  the database does not stop that kind of row from being written twice; the text names each table and holds no
+  customer's data: write it in an Issue on the project's page on GitHub. Most shops never see it.
+- **If you reworded the bot's texts** «سفارش خرید اول، پس از خرید دیگر» or «تمدید یا خرید اضافه سرویسی که منتقل شد», look at
+  them: they may still tell the customer that support settles the money, which now goes to their wallet at once. An order
+  that failed so before the update stays as it is until you press its «تلاش دوباره برای تحویل», which puts its money in the
+  wallet. Six texts are new, for a message Telegram did not take («انجام شد، پیام در راه است» and two more), a wheel whose
+  cost changed, a free order given back, and a service whose name is another's.
+- **An admin or an agent changes the way they sign in to your website from a strong sign-in alone**, and never their
+  Telegram account there: one who moved to another tells you, and you give the role to the new account. An account with no
+  Telegram, Google or two-factor sign-in that you made an admin has no strong way in: take the role back, let them add one,
+  and give it again ([the bot's admins](Customers.md#the-bots-admins)).
+- **`storage/installed.lock` may hold the version alone**, `0.12.1` say, for whoever puts it back by hand
+  ([Going back](Upgrading.md#going-back)).
+- **After it, a server whose panel was out of reach reads «بررسی نشده»** until the shop's next contact with it, minutes
+  later: what its panel had last said is emptied once ([Secrets](Security.md#secrets)).
+- **Try each server with a test account, and each gateway with a small real payment**: the new way of judging their
+  answers was tested against recorded descriptions and stand-ins, not against live services
+  ([Updating to 0.13.0](Upgrading.md#updating-to-0130)).
+- **A broadcast's «✔️ بله، ارسال شود» drawn before the update sends nothing**: press «ارسال» on its card again.
+- **Prices stay in Toman** until you switch a currency on in «نرخ ارز», and a NOWPayments method keeps the dollar rate
+  saved on it.
+- **If you moved here from another bot, look once at what that import brought.** Earlier versions took a discount over
+  100 percent there for 100, and a plan's price or traffic they could not read for none. So look for «تخفیف اختصاصی» of
+  100% on the customers' pages, and in «پلن‌ها» for a plan that is free or unlimited and should not be. Most shops have
+  neither; the update changes nothing there, since you may have meant it.
+- **«پرداخت به ازای مصرف» and «هدیه همراه خرید» need the scheduler**: usage is read, and a gift that could not be given
+  with its delivery is given, by its runs — every minute at best ([The
+  scheduler](Running-In-Production.md#the-scheduler)). An unpaid order with a place in an offer of «حداکثر چند سفارش» is
+  dropped after the discount codes' «مهلت (دقیقه)» ([Caps](Purchase-Gifts.md#caps)). A backup made before this version
+  holds no offers: restoring it leaves yours as they are; and a mass gift, or days given to a server's services, under way
+  in one comes back stopped, «لغوشده» ([Backups](Backups.md)).
+- Tools of your own on the panels' API, one change to make: `DELETE /imports/{id}` only deletes an ended import's record
+  (a `422` under `import` while it is under way); `POST /imports/{id}/cancel` cancels one.
+- A number sent as text with a thousands mark («۱٬۰۰۰», "1,000") is refused where a plain whole number is asked.
+- Edits on the panels' API, all optional: a row with a form of its own carries `updated_at` (a plan, a category, a
+  discount code, a server, an agent …), and its `PUT` takes it back — another save since is a `422` on `updated_at`,
+  nothing changed. A settings request takes `opened` (`OpenedSettings`: `values`, the form as it was opened, and
+  `save_over`) — a setting changed since is a `422` on `opened`, what each holds now in the answer's `now`. Left out,
+  neither is asked, and the last save wins as before.
+- Decisions on the panels' API, held to what your screen showed, all optional: `expected_status` with a payment's approval
+  or cancel (another status now is a `409` on `status`), and `refund_fingerprint`, a payment's own new field, with its
+  refund (a `409` on `status` once it would do otherwise); `expected_balance` with a wallet's credit or debit (a `409` on
+  it). Left out, an approval still approves a receipt another admin rejected. A service's delete is held to the
+  `refund_fingerprint` it is sent with when nothing is given back too.
+- Requests done once on the panels' API: an optional `Idempotency-Key` on `POST /subscriptions/{id}/extend`,
+  `/users/{id}/message`, `/payments/{id}/remind`, `/servers/{id}/grants`, `/mass-grants`, `/gift-codes`, `/sales`,
+  `/cashback/rules`, `/wheel/prizes` and `/purchase-gifts`, remembered for 7 days. The same request again is answered by
+  what the first did; a `409` says the first is still at work, or that nobody can say whether it was done: look, then
+  send a new key.
+- New fields on the panels' API: a payment's `refund_amount`, `commission_back` and `same_receipt`, and the list's
+  `meta.as_of` (send it as `until` of `POST /payments/dismiss`); a customer's `phone_refused`; a release's `notes_cut`; a
+  broadcast's `waits` and `note`; a prize's `state` (`given`, `unsure`, `not_given`) on spins and winners, and a wheel
+  slice's `plan_hidden`; the scheduler's `cron.running`; the dashboard's `average`; an import problem's `counted`;
+  `name_defaults` of `GET /bot/settings`; the mini app's `logo_mark`; a plan's server's `connector_missing`; the area
+  `settings` of `GET /changes`; the field kind `host`. A `delivery` may be `unsure`: Telegram took the message and never
+  answered. `POST /payment-methods/{id}/webhook` takes `expected`, the address to replace. An agent's panel names its
+  shop in `X-Shop`; a request without it is taken. A server carries `unsellable_code`, the reason `unsellable_reason`
+  gives in words; `GET /api/app` says `updating` and the update's status `mismatch` (the files are older than the
+  database, or its version cannot be read) and `missing_keys` (what the update could not add to a table); the installer's
+  status says `older`, the version of a shop it found in the database; `GET /health` answers `503` with the status `updating` while the shop is held, so an uptime monitor will
+  alert during an update — a gateway's webhook is answered `200` then, once kept —, and its `database` may be `not_set`:
+  `config.php` names none, and none is connected to. A grant and its parts say `moved`, how many of their services were on
+  another server by their turn; a service `move_cut_short`, which lets a move with `leave_previous` go to its own server;
+  a restore's answer `left_out` and `unlinked`, the rows of each table that did not come back, or came back without what
+  they named. A recovery key's `expires_at` ends in `+00:00`, as every other time does (it ended in `Z`).
+- Renewals and plans on the panels' API: an order (`OrderRow`) carries `replaced_by`, `replaced` and `plan_was`
+  (`{id, name}`); a payment (`PaymentRow`) `not_renewed`, and its `order` `replaced_by`, `replaced` and `plan_was` (the
+  plan's name); a plan (`PlanRow`) `for_purchase` and `for_renewal`, which `PlanRequest` takes too — left out or `null`
+  is on for a new plan and unchanged for an existing one, anything but a boolean a `422`, both `false` refused —;
+  `BotSettingsData` and `BotRenewalSettingsRequest` carry `renewal_plan_change`.
+- Exchange rates on the panels' API: `GET /rates`, `PATCH /rates/settings`, `POST /rates/refresh`, `POST /rates/test`
+  and `POST /rates/accept` on the owner's (`/api/admin`, the main shop's), answering `RatesResponse` (the test
+  `RatesTestResponse`) — a `409` while a reading is at it, or the rate offered moved —; `GET /currencies` on both
+  panels' (`CurrenciesResponse`). A plan
+  (`PlanRow`) carries `price_currency`, `base_prices`, `fixed_prices` and `priced_rate`, and `PlanRequest` takes
+  `price_currency` and `fixed_prices`, its prices read in that currency — a plan priced in another one is refused
+  without its `price_currency`; `BotSettingsData` carries `extras_currency` and, in the main shop, `custom_currency`; an
+  order (`OrderRow`) `priced`; a payment (`PaymentRow`) `currency`, `currency_amount`, `currency_rate`, `worth` and
+  `cashback`. NOWPayments' `usd_rate` takes `0`.
+- A «پنل سفارشی» on the panels' API: `POST /servers/custom/detect`, the owner's (`CustomPanelDetectRequest`: the
+  connection `POST /servers/custom/try` takes, `source` — `file` with its `document`, or `address` — and `check`),
+  answers `CustomPanelDetectResponse`: one every 10 seconds an admin, its body up to 3 MiB (a host whose PHP
+  `post_max_size` is lower answers a `413`). A custom server's save takes `sell_untried` (a failed check a `422` on it),
+  and a server (`ServerRow`) says `sold_untried` and `recipe_passed`.
+- Pay as you go on the panels' API: a plan (`PlanRow`) carries `billing` and `gb_price`, which `PlanRequest` takes too —
+  `billing` left out is `term` for a new plan and unchanged for an existing one —, and `gb_price` joins the bulk change's
+  `prices`; a plan's server (`PlanOptionServer`) says `switches`. A service (`SubscriptionRow`) carries `meter`
+  (`SubscriptionMeter`), `null` for one sold by the term, and `GET /subscriptions/{id}/usage-charges` lists its charges
+  (`UsageChargesResponse`). An order's `type`, and a line of an agent's traffic, may be `usage`; a refund quote's `reason`
+  `metered`. An order made by hand of such a plan must send `expected_gb_price`. `BotSettingsData` carries the five
+  `payg_*` settings (`PUT /bot/settings/payg`), and the schedule `meter_usage_minutes` and `rollup_usage_minutes`, each
+  with its `_start`.
+- Gifts with a purchase on the panels' API: `GET` and `POST /purchase-gifts`, `PUT`, `PATCH` and
+  `DELETE /purchase-gifts/{id}`, `GET /purchase-gifts/report` and `GET /purchase-gifts/given`, and
+  `POST /orders/{id}/gifts/{gift}/give`, which gives one again. An order (`OrderRow`) and a payment (`PaymentRow`) carry
+  `gifts` and `gift_of`; a discount code (`DiscountCodeRow`) `gifted` and whom it is for; the schedule
+  `give_gifts_minutes` and `give_gifts_start`. **An order made by hand (`ManualOrderRequest`) gets the plan's gifts unless
+  `with_gifts` is `false`**; `GET /users/{id}/orders/gifts` says which, `gift_picks` picks, and its `gifts_key` sent as
+  `expected_gifts` is a `409` once they changed.
+- Guides on the panels' API: `POST /tutorials/guides/{id}/copy` (`TutorialGuideCopyRequest`: `platform_id`, and
+  `title` — left out or blank, the first free one) answers `201` with the copy; `POST /tutorials/media/{id}/replace`
+  takes a multipart `file` and answers `201` with the new item, under a new id; `POST /tutorials/copy-main`, in an
+  agent's shop (a `422` on `status` in the main one), answers what it `added` and `left_out`. A `TutorialMedia` carries
+  `check_failed`; `GET /tutorials` says `from_main`, and its `usage.bytes` may be `null`.
+- A connector of your own says `switches` in its `Capabilities` when its panel switches a client off and on: plans of
+  «پرداخت به ازای مصرف» are sold only there ([Drivers](Drivers.md)). symfony/yaml now ships with the shop.
+
+### For website developers
+
+**Four things an existing site does are refused until it is changed:**
+
+1. **A renewal of a service that already has a renewal ahead**, without `expected_replaces`: always a `409` under
+   `errors.expected_replaces`. It is required because the new renewal replaces the one ahead and the shop keeps that
+   one's money: your page must have shown the customer that.
+2. **An order of a plan of «پرداخت به ازای مصرف»**, without `expected_gb_price`: a `422` on it. Until your site shows the
+   price per GB, leave the plans whose `billing` is `usage` out of its list, or it calls them free and unlimited. Only a
+   shop whose owner makes such a plan has any.
+3. **On the admin API**: an order made by hand of a `usage` plan (`POST /admin/users/{id}/orders`) without
+   `expected_gb_price`, and an edit of a plan priced in another currency (`PUT /admin/plans/{id}`) without
+   `price_currency`: a `422` on the field.
+4. **Making an admin's weak session strong with `POST /me/reauthenticate`**: it still answers `200`, but makes the session
+   recent alone, so the admin API's `403` with `acr_values` in its `WWW-Authenticate` comes back at once. Send the admin to
+   your sign-in page with those strong ways, and use the new token. The wiki's sample client took this `403` and the one
+   that asks for a recent sign-in (`max_age`) for one; it now tells them apart
+   ([signing in](Store-API-Admins.md#signing-in)).
+
+How to send the first three is below. No other field became required, and none was removed or changed its type. The answers
+have new fields and new values (an order's `type` `usage`; the notices `usage_low`, `usage_off`, `usage_on`,
+`usage_deleted`, `purchase_gifts`, `prize_not_added` and `wheel_won`; on the admin API a `delivery` `unsure` and a refund
+quote's `reason` `metered`): a site that checks answers against a copy of the API's description must take the new one.
+
+**What behaves differently for the same request:**
+
+- **A renewal replaces the ones ahead** — those bought whose period has not begun, their days and traffic dropped and
+  their money kept. The preview (`GET /subscriptions/{id}/renewal`) says what in `replaces` (`count`, `hours`, `days`,
+  `bytes`, `plans`, `fingerprint`; `null` for nothing), its `after` worked out with them dropped: show it before the
+  customer pays, and send its `fingerprint` as `expected_replaces` with `POST …/renewal`. Left out while `replaces` is
+  not `null`, or another than what the renewal replaces now, it is a `409`, nothing ordered: read the preview again, show
+  it, and send again under a new `Idempotency-Key` ([Store API: buying](Store-API-Buying.md#a-renewal)).
+- **A renewal another overtook goes to the wallet** — a paid renewal whose service got another renewal its checkout did
+  not show (two checkouts open at once) is not delivered: its order `cancelled`, its money in the wallet. Within the
+  request, and for a request made again with its key, that is a `409` with no field, in words that say where the money
+  is; a card's or a gateway's ends so too, so a renewal's order you wait on may turn `cancelled` after `processing`. A
+  payment (`StorePayment`) says `to_wallet` — its money went to the wallet: paid after its order closed, or this — and
+  `not_renewed`; the `payment_credited` notice covers this case too
+  ([orders and payments](Store-API-After-Buying.md#orders-and-payments)).
+- **An order the shop's own rule refuses goes to the wallet too** — one made for a first purchase once another purchase was
+  paid before it (of several paid together, one is delivered), and a renewal or an extra whose service was handed to
+  another customer. It used to end `failed`, with `first_purchase_used` or `service_changed_hands`, for support to give the
+  money back; its order is now `cancelled`, its payment `paid` with `to_wallet`, and the payment's `note` says why. A
+  checkout paid at once is answered `409` in those words. The two values stay, for an order whose panel may have done it
+  already, and for those from before ([why an order failed](Store-API-Buying.md#why-an-order-failed)).
+- **An admin's or an agent's own account changes its ways in from a strong sign-in alone** — a password, two-factor sign-in,
+  a way in added or removed, or a merge, asked from a session signed in with a password or a texted code alone, is a `403`
+  with `acr_values`: a sign-in anew, never `POST /me/reauthenticate`. Whatever the session, taking its Telegram account off
+  is a `422`, and so is a merge with it from another account; without two-factor sign-in, `POST /auth/password/reset` is a
+  `403`; and `POST /auth/google` that knows it by its address alone is a `409`. Merged from its own session, the other
+  account's devices are signed out. Nothing of this touches a customer's account
+  ([an account that holds a role](Store-API-Account.md#an-account-that-holds-a-role)).
+- **A checkout sent again with its `Idempotency-Key`** — once its order is paid, with support or closed, the order is the
+  answer whatever `method_id` the request names (it was a `422`); while it may still be paid, another `method_id`,
+  location or name is a `422` on `idempotency_key`. One sent while the first is under way waits a few seconds, then is a
+  `429` with `Retry-After`: send it again with the same key
+  ([the Idempotency-Key](Store-API-Buying.md#the-idempotency-key)).
+- **A sign-up may open an account with no password** — when an address's sign-ups were sent with different passwords,
+  nobody knows whose is the owner's: `POST /auth/register/verify` signs the customer in with `customer.has_password`
+  false, and without a name or an invite code the two did not agree on. Ask for a password then, with
+  `PUT /me/password`: without one, nothing they typed signs them in the next time. And a second step begun before a
+  password was changed or reset is over: start the sign-in again
+  ([signing up with an email](Store-API-Sign-In.md#signing-up-with-an-email)).
+- **A new link, or a delete, nobody can say was done** — a `502` as before, in words of its own («سرور جواب نداد و …»):
+  show them, do not send the request again by yourself, and read the service again a few minutes later
+  ([a new link](Store-API-After-Buying.md#a-new-link)).
+- **`renewal_window` counts on the period in use** — a renewal ahead in neither of its numbers
+  ([services](Store-API-After-Buying.md#services)).
+- **Smaller ones** — an order brings the shop's gifts on an old site too, unseen; `POST …/refresh` shares its 10 a minute
+  with `GET …/configs`; the QR card of a config that is gone names the field `config` in its `503`; `transfer.most`
+  of `GET /wallet` may be below `balance` with no limit in sight, metered use not being charged yet; what
+  could end in a `500` is now a refusal in words — a `409` with no field for a request that met another at the same moment
+  (send it again a little later), or whose account was merged into another meanwhile (look first whether it was done); a
+  `422` with no field for one that names something deleted that moment, and on `amount` for a top-up past what a wallet
+  can hold —; and
+  `POST /subscriptions/claim` has a new `422`, for a service whose name another has but for its letters' case.
+- **Texts changed** — branch on the status and the field in `errors`, never on the words. About ninety were put more
+  plainly; if you did match on them: the limits' refusals are in the plural («درخواست‌های زیادی فرستاده‌اید؛ …»), and
+  the refusals of the wallet, the discount and gift codes, a cancelled order and the reviews switched off read otherwise
+  ([messages worth recognising](Store-API.md#messages-worth-recognising)).
+
+**What is new, and yours to use or leave out:**
+
+- **Plans paid as they are used** — `StorePlan` says `billing`: `usage` for a plan of «پرداخت به ازای مصرف», whose
+  `price` is a one-time creation fee, maybe `0`, and whose `gb_price` is the Toman the wallet pays per GB (`null` for
+  `term`). Show `gb_price`, and **send it back with `POST /orders` as `expected_gb_price`**: left out, or not the price
+  now, it is a `422` with nothing ordered ([the price per GB shown](Store-API-Buying.md#the-price-per-gb-shown)). Before
+  the order, read `GET /wallet`: `usage_starts_off` says the service would be made switched off. While the wallet is in
+  debt, or another such service of theirs is off for it, `POST /orders` is a `422` with no field
+  ([a plan paid as it is used](Store-API-Shop.md#a-plan-paid-as-it-is-used)).
+- **Services paid as they are used** — `StoreSubscription` says `metered` and carries `meter` (`null` otherwise): its
+  `state` (`running`, `off_for_balance`, `paused`, `disabled`), what it used and spent, its price per GB and, while it is
+  off for the wallet, `resume_amount`, the least top-up that switches it on. It has no quota and no end, and offers no
+  renewal, extras or transfer ([a service paid as it is used](Store-API-After-Buying.md#a-service-paid-as-it-is-used)).
+- **A service deleted by its customer** — `POST /subscriptions/{id}/delete`, for a service whose `deletable` is true,
+  after a recent sign-in: a `204`, its last usage charged first, or a refusal in the customer's words
+  ([deleting a service](Store-API-After-Buying.md#deleting-a-service)).
+- **Gifts with a purchase** — `gifts` says what an order made now would bring: on `StorePlan` (each of its `locations`
+  with a `gifts_key`), `StoreQuote`, `StoreRenewal` and `StoreRenewalPlan`. Show them before the customer pays, send the
+  ids picked of a `choice` offer as `gift_picks`, and the `gifts_key` of what was on screen as `expected_gifts` with
+  `POST /orders` and `POST …/renewal`: other gifts now are a `409` on `expected_gifts`, nothing ordered. Left out, the
+  order gets what holds at that moment, the first gift of a `choice`. `StoreOrder` says what became of each in `gifts`,
+  and `gift_of` on a free service's own order; `StoreSubscription`'s `early_renewal` what renewing early brings and until
+  when; `GET /discount-codes` lists the customer's own codes got as gifts
+  ([the gifts](Store-API-Shop.md#gifts-that-come-with-a-plan),
+  [ordering with them](Store-API-Buying.md#the-gifts-shown)).
+- **Renewing onto another plan** — `StoreSubscription`'s `plan_change` says a service with a plan may be renewed onto
+  another plan of its server sold on the same inbounds; `GET …/renewal-plans` lists for a service with a plan too, its
+  own first (`StoreRenewalPlan`'s `current`), and `plan_id` may name another of them. A service whose own plan renews it
+  no more has `renewable` false and `plan_change` true: it must pick. Offer renewal while `renewable`, `picks_plan` or
+  `plan_change` ([Store API: buying](Store-API-Buying.md#a-renewal)).
+- **A renewal ahead is shown** — `StoreSubscription`'s `renewal_ahead` (`starts_at`, `count`, `plan_name`; `null` for
+  none, and for a deleted service): say the service is renewed and from when, so the customer does not renew again by
+  mistake ([services](Store-API-After-Buying.md#services)).
+- **Plans sold only in renewals** — `GET /plans` and `GET /plans/{id}` leave out a plan the owner sells only in
+  renewals («در خرید» off; `POST /orders` on it is a `422` on `plan_id`), which `GET …/renewal-plans` may still list;
+  `GET /status` and the sales' `plan_ids` count it ([what it sells](Store-API-Shop.md#what-it-sells)).
+- **Prices as the shop shows them** — `price_display` of `GET /` says how the owner has prices shown on the website
+  («نمایش قیمت»): full Toman until they choose ([showing a price](Store-API-Shop.md#showing-a-price)).
+- **The configs inside a service's link** — `configs_offered` and `configs_inside_link` say a running service has them,
+  and `GET /subscriptions/{id}/configs` reads them, each with its own QR card
+  ([a service's configs one by one](Store-API-After-Buying.md#a-services-configs-one-by-one)).
+- **Prices in another currency** — every amount stays Toman. Where a price is written in another currency, a new
+  `priced` says what it comes to there, by code, after the same discounts (`{}` for none): on `StorePlan`, `StoreQuote`,
+  a built service's quote, `StoreRenewal`, `StoreRenewalPlan`, `StoreExtraOffer` (`offer_priced`, and each option's
+  `priced`) and `StoreOrder` ([prices in another currency](Store-API-Buying.md#prices-in-another-currency)).
+- **A way to pay in another currency** — `StorePaymentMethod` says `currency` (`IRT`, but NOWPayments' `USD`) and,
+  for `amount`, `currency_amount` (that Toman converted); `StorePayment` and `StorePayLink` say `currency` and
+  `currency_amount`, `null` for Toman: what the gateway was asked. Beside such a way show `priced[currency]` of what is
+  on screen when there is one, else `currency_amount`, as the API writes it with its code («5.60 USD»), and the link's
+  before sending the customer on: `expected_amount` holds the Toman alone, so a converted sum may move a cent with the
+  rate without a `409` ([ways to pay](Store-API-Buying.md#ways-to-pay)).
+- **Paused for a currency** — while a currency has no usable rate, what is priced in it is not sold: its plans leave
+  `GET /plans`, a new `paused` on `GET …/extras` and on `GET /custom-services` says why (`null` otherwise), and ordering
+  is a `422` in the customer's words — a purchase on `server_id`, a code's check before a location on `plan_id`, a
+  renewal on `status` (`plan_id` for a plan named), extras and the builder on `status`, automatic renewal on
+  `auto_renew`.
+- **A ticket and a review take an `Idempotency-Key`** — optional on `POST /tickets` and `POST /reviews`: sent again with
+  it, the request answers the ticket or the review the first wrote, told and counted once. Where a site already sent the
+  header there, it was ignored; now one that is not 1 to 64 letters, digits, `-` and `_` is a `422`
+  ([opening one](Store-API-Support-Tickets.md#opening-one)).
+- **A spin may be `unsure`** — `POST /wheel/spin` answers `unsure`, and `words`, what came of it as the customer reads
+  it: the server did not say whether it added the prize. Say it is being checked, never that it was lost; what is found
+  comes as a notice, `service_granted` or the new `prize_not_added` — or `wheel_won`, for wallet credit or a free service
+  given minutes after a spin that was cut short. And `expected_cost` in the request, the `cost` your page showed: another
+  one now is a `409` on it, nothing spent; left out, the spin takes the cost as it is
+  ([the lucky wheel](Store-API-After-Buying.md#the-lucky-wheel)).
+- **`phone_refused` on `GET /me`** — the number on file is one the shop does not take now, another country's while it
+  takes Iranian numbers alone: ask for another.
+- **The admin API**: days and traffic, a message and a payment's reminder take an optional `Idempotency-Key` — send one:
+  without it each request does the work once more —, and answer a `409` while the first is at work or when nobody can say
+  whether it was done. Its edits take the row's `updated_at`, and its rows carry the new fields named under Upgrading
+  ([a change sent again](Store-API-Admins.md#a-change-sent-again),
+  [a form over someone else's change](Store-API-Admins.md#a-form-over-someone-elses-change)).
+- **The admin API's decisions** — send what your page showed: `expected_status` with a payment's approval or cancel and
+  `refund_fingerprint` with its refund (a `409` on `status` once it is no longer so, nothing done), and `expected_balance`
+  with a wallet's credit or debit (a `409` on it). Left out, an approval approves a receipt another admin just rejected,
+  and a refund takes back a service delivered a moment ago
+  ([a decision on what your page showed](Store-API-Admins.md#a-decision-on-what-your-page-showed)).
+- **The admin API's plans, orders and payments**: a plan (`PlanRow`) says its `price_currency`, `base_prices` (its prices
+  as written there; its Toman ones follow the rate), `fixed_prices` and `priced_rate` — `price_currency` is asked back in
+  an edit so an older client never saves Toman read as dollars —, `billing` and `gb_price`; an order (`OrderRow`)
+  `priced`; a payment (`PaymentRow`) `currency`, `currency_amount`, `currency_rate`, `worth` (what it was worth in Toman,
+  what money back counts) and `cashback`; a service `meter`, and `GET /admin/subscriptions/{id}/usage-charges` lists its
+  charges ([Store API: the shop's admins](Store-API-Admins.md#what-it-is)).
+
 ## Version 0.12.1
 
 ### Added
 
-- **«پنل سفارشی» for panels that sell packages** — a reseller's panel such as Connectix sells fixed packages, each with
-  its own traffic, days and devices, and charges the shop's credit there for every one; the shop never sets a user's
-  traffic or end on it. «پنل پکیج می‌فروشد», at the top of the recipe's «درخواست‌ها», makes a recipe a package panel's
+- **«پنل سفارشی» for panels that sell packages** — a reseller's panel that sells fixed packages, each with its own
+  traffic, days and devices, charges the shop's credit there for every one; the shop never sets a user's traffic or
+  end on it. «پنل پکیج می‌فروشد», at the top of the recipe's «درخواست‌ها», makes a recipe a package panel's
   ([package panels](Custom-Panel.md#package-panels)): it reads the catalogue with «خواندن پکیج‌ها» — each package's key,
   name, traffic (words such as `Unlimited` for no limit), days, devices and price, the price shown to you alone —, makes
   a user on a package, buys it again with «تمدید با پکیج», adds days with «افزودن روز» where the panel has it, and
@@ -58,8 +742,8 @@ While a version is being made its changes collect under **Unreleased**; releasin
   that package and reads it (the package's traffic, an end the package's days away), changes its details and adds a day
   where the recipe has those, renews it once, switches it off and on, gives it a new link and lists it where the recipe
   can, and deletes it: one package and one renewal, both paid from the shop's credit on the panel ([the full test
-  run](Custom-Panel.md#the-full-test-run)). Pick a limited package when the recipe adds days: Connectix adds none to an
-  unlimited one. A run without the package or the cost agreed is refused («آزمایش کامل یک پکیج واقعی می‌خرد و یک بار
+  run](Custom-Panel.md#the-full-test-run)). Pick a limited package when the recipe adds days: some panels add none to
+  an unlimited one. A run without the package or the cost agreed is refused («آزمایش کامل یک پکیج واقعی می‌خرد و یک بار
   تمدیدش می‌کند؛ …»).
 - **«تحویل سرویس»: a username and password** — «نام کاربری و رمز», or «لینک اشتراک و نام کاربری و رمز», for an account
   panel (SSH, OpenVPN, a Cisco-style VPN, an app's login), whose customer signs in rather than adds a link ([what
@@ -88,9 +772,9 @@ While a version is being made its changes collect under **Unreleased**; releasin
   `{{secret}}` the shop sent, as tokens and passwords are. Every new part is optional, and left out of a recipe that
   does not use it.
 - **Package and account panels have not yet been tried on a live account** — the connector's new paths are built from
-  Connectix's published API (Seller External API 1.2.0) — its recipe is [Custom panel's worked example of a package
-  panel](Custom-Panel.md#a-worked-example-a-package-panel) — and checked against a fake Connectix panel in the tests and
-  in a browser on a local copy, not on a live account. Three things only a real account will tell: whether its
+  the published API of a reseller's panel that sells fixed packages — its recipe is [Custom panel's worked example of a
+  package panel](Custom-Panel.md#a-worked-example-a-package-panel) — and checked against a fake of that panel in the
+  tests and in a browser on a local copy, not on a live account. Three things only a real account will tell: whether its
   `subscription_link` works in ordinary VPN apps — if not, a server delivering the link hands customers one they cannot
   use: try it in the app your customers use before choosing its «تحویل سرویس»; what a user reads as after a renewal the
   panel queued — the service shows what the panel answers, which may differ from what the checkout showed; and what a

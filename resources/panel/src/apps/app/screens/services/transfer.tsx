@@ -1,24 +1,23 @@
-import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowLeftRight, WifiOff } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
+import { judged } from '@/apps/app/lib/attempt'
 import { keys, queryClient } from '@/apps/app/lib/query'
 import { withRecentSignIn } from '@/apps/app/lib/recent'
 import { useShop } from '@/apps/app/lib/session'
 import { fieldProblem, problemOf, store } from '@/apps/app/lib/store'
+import { RecipientCard, RecipientField, recipientName, useRecipient } from '@/apps/app/parts/recipient'
 import { serviceTitle, useService } from '@/apps/app/parts/service'
 import { serviceId } from '@/apps/app/screens/services/parts/service'
 import { result } from '@/apps/app/telegram/haptics'
 import { Button, MainAction } from '@/apps/app/ui/button'
-import { Field, TextInput } from '@/apps/app/ui/fields'
 import { Screen } from '@/apps/app/ui/screen'
-import { Section } from '@/apps/app/ui/section'
-import { Empty, ErrorView, LoadingBlocks, Notice } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Notice, Refusal } from '@/apps/app/ui/states'
 import { told } from '@/apps/app/ui/toaster'
 import { ApiError } from '@/lib/api'
-import type { StoreRecipient, StoreSubscription, StoreTransferRecipientResponse } from '@/lib/api-types'
+import type { StoreSubscription } from '@/lib/api-types'
 import type { Delivery } from '@/lib/config-links'
-import { digitsOnly, initials } from '@/lib/format'
+import { isolate } from '@/lib/direction'
 
 /*
  * «انتقال سرویس»: the service handed to another customer of the shop, free, as the bot does it — their numeric Telegram
@@ -38,6 +37,9 @@ const HANDED: Record<Delivery, string> = {
   subscription_credentials: 'لینک و نام کاربری و رمز',
 }
 
+/** What the recipient changes to cut the giver's devices off — «تغییر لینک», or «تغییر رمز» where a password is all there is. */
+const CHANGED: Record<Delivery, string> = { subscription: 'لینک', configs: 'لینک', both: 'لینک', credentials: 'رمز', subscription_credentials: 'لینک' }
+
 export default function TransferScreen() {
   const navigate = useNavigate()
   const id = serviceId(useParams().id)
@@ -54,10 +56,10 @@ export default function TransferScreen() {
         <Empty icon={ArrowLeftRight} title="انتقال سرویس در این فروشگاه فعال نیست" />
       ) : service !== undefined ? (
         <Transfer service={service} />
-      ) : query.isError ? (
-        <ErrorView error={query.error} retry={() => void query.refetch()} />
       ) : (
-        <LoadingBlocks count={2} />
+        <FirstRead of={[query]}>
+          <LoadingBlocks count={2} />
+        </FirstRead>
       )}
     </Screen>
   )
@@ -65,24 +67,21 @@ export default function TransferScreen() {
 
 function Transfer({ service }: { service: StoreSubscription }) {
   const navigate = useNavigate()
-  const [typed, setTyped] = useState('')
-  const telegramId = digitsOnly(typed)
-  const lookup = useMutation({
-    mutationFn: (id: string) => store.get<StoreTransferRecipientResponse>(`/subscriptions/${service.id}/transfer`, new URLSearchParams({ telegram_id: id })),
-    meta: { quiet: true },
-    onError: () => result('error'),
-  })
-  const recipient = lookup.isSuccess && lookup.variables === telegramId ? lookup.data.recipient : null
+  const lookup = useRecipient(`/subscriptions/${service.id}/transfer`)
+  const { found } = lookup
   const hand = useMutation({
-    mutationFn: () => withRecentSignIn('تایید انتقال سرویس', () => store.post(`/subscriptions/${service.id}/transfer`, { telegram_id: telegramId })),
+    mutationFn: (telegramId: string) => withRecentSignIn('تایید انتقال سرویس', () => store.post(`/subscriptions/${service.id}/transfer`, { telegram_id: telegramId })),
     meta: { quiet: true },
     onSuccess: ({ recipient: to }) => {
-      told(`سرویس ${serviceTitle(service)} به ${nameOf(to)} منتقل شد.`)
+      told(`سرویس ${isolate(serviceTitle(service))} به ${isolate(recipientName(to))} منتقل شد.`)
       queryClient.removeQueries({ queryKey: keys.subscription(service.id) })
       void queryClient.invalidateQueries({ queryKey: keys.subscriptions })
-      navigate('/services', { replace: true })
     },
-    onError: () => result('error'),
+    onError: (error) => {
+      result('error')
+      // No word of what became of it: it may be the recipient's by now — read again, the page says so.
+      if (!judged(error)) void queryClient.invalidateQueries({ queryKey: keys.subscription(service.id), exact: true })
+    },
   })
   const failure = hand.error ?? lookup.error
   const handed = HANDED[service.delivery]
@@ -91,64 +90,33 @@ function Transfer({ service }: { service: StoreSubscription }) {
   return (
     <>
       <Notice tone="warning">
-        {`سرویس با همان ${handed}، زمان و حجم به حساب گیرنده می‌رود و دیگر در حساب شما نیست. دستگاه‌هایی که با این ${handed} وصل‌اند تا وقتی گیرنده لینک را عوض نکند وصل می‌مانند؛ تمدید خودکار هم خاموش می‌شود.`}
+        {`سرویس با همان ${handed}، زمان و حجم به حساب گیرنده می‌رود و دیگر در حساب شما نیست. دستگاه‌هایی که با این ${handed} وصل‌اند تا وقتی گیرنده ${CHANGED[service.delivery]} را عوض نکند وصل می‌مانند؛ تمدید خودکار هم خاموش می‌شود.`}
       </Notice>
 
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (telegramId !== '' && !lookup.isPending && !hand.isPending) lookup.mutate(telegramId)
+      <RecipientField
+        lookup={{
+          ...lookup,
+          type: (text) => {
+            lookup.type(text)
+            if (hand.isError) hand.reset()
+          },
         }}
-      >
-        <Field label="شناسه عددی تلگرام گیرنده" hint="گیرنده باید دست‌کم یک بار ربات فروشگاه را باز کرده باشد." error={idProblem}>
-          {(fieldId) => (
-            <TextInput
-              id={fieldId}
-              ltr
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="123456789"
-              value={typed}
-              // Not while the service is being handed over: the id it goes to stays the one shown.
-              readOnly={hand.isPending}
-              invalid={idProblem !== undefined}
-              onChange={(event) => {
-                setTyped(event.target.value)
-                lookup.reset()
-                if (hand.isError) hand.reset()
-              }}
-            />
-          )}
-        </Field>
-      </form>
+        error={idProblem}
+        held={hand.isPending}
+      />
 
-      {failure !== null && idProblem === undefined && <Notice tone="danger">{problemOf(failure)}</Notice>}
+      {failure !== null && idProblem === undefined && <Refusal>{problemOf(failure)}</Refusal>}
 
-      {recipient !== null && (
-        <Section title="گیرنده">
-          {/* As «انتقال موجودی» shows its recipient: their initials, their name, and their handle — here their id without one. */}
-          <div className="animate-rise flex items-center gap-3 p-4">
-            <span className="bg-accent text-on-accent grid size-12 shrink-0 place-items-center rounded-full text-heading font-bold">{initials(recipient.name ?? recipient.username ?? '') || '؟'}</span>
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-body font-semibold">{nameOf(recipient)}</span>
-              <span className="ltr text-hint truncate text-right text-footnote">{recipient.name !== null && recipient.username !== null ? `@${recipient.username}` : telegramId}</span>
-            </span>
-          </div>
-        </Section>
-      )}
+      {found !== null && <RecipientCard found={found} />}
 
       {/* The recipient's name stays in their card: a Telegram name is longer than the main button takes. */}
       <MainAction
-        text={recipient === null ? 'ادامه' : 'تایید انتقال'}
-        enabled={telegramId !== ''}
-        busy={lookup.isPending || hand.isPending}
-        onClick={() => (recipient === null ? lookup.mutate(telegramId) : hand.mutate())}
+        text={found === null ? 'ادامه' : 'تایید انتقال'}
+        enabled={lookup.id !== ''}
+        busy={lookup.busy || hand.isPending}
+        // On to the services from this screen alone: a customer who left it meanwhile stays where they are.
+        onClick={() => (found === null ? lookup.find() : hand.mutate(found.id, { onSuccess: () => navigate('/services', { replace: true }) }))}
       />
     </>
   )
-}
-
-/** The recipient as the customer knows them: their name, else their handle (as «انتقال موجودی» names one). */
-function nameOf(recipient: StoreRecipient): string {
-  return recipient.name ?? (recipient.username === null ? 'کاربر بدون نام' : `@${recipient.username}`)
 }

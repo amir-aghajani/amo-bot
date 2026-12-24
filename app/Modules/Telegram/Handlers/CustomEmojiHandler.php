@@ -7,10 +7,10 @@ namespace App\Modules\Telegram\Handlers;
 use App\Modules\Telegram\Admin\AdminSeats;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Api\TelegramApiException;
-use App\Modules\Telegram\Api\TelegramUnreachableException;
 use App\Modules\Telegram\Context;
 use App\Modules\Telegram\Emoji\CustomEmojis;
 use App\Modules\Telegram\Emoji\PremiumEmojiStatus;
+use App\Modules\Telegram\ForAdmins;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Texts\EntityHtml;
@@ -26,14 +26,13 @@ use App\Support\Persian;
  * the bot may use them (PremiumEmojiStatus; its owner needs Telegram Premium) — and answers with the message as Telegram
  * HTML to paste into a text; asked from the management, its window turns into the way back to it.
  */
-final class CustomEmojiHandler implements Handler
+final class CustomEmojiHandler implements Handler, ForAdmins
 {
     public const COMMAND = 'emoji';
     public const STATE = 'emoji';
 
-    /** The management's window the message was asked from, and its way back (await()), as the step keeps them. */
-    private const WINDOW = 'emoji_window';
-    private const BACK = 'emoji_back';
+    /** Said in the management's window the message was asked from, once it is in. */
+    private const ARRIVED = "<b>✨ افزودن ایموجی تازه</b>\n✅ پیام رسید؛ نتیجه زیر همین پیام است.";
 
     public function __construct(
         private readonly CustomEmojis $emojis,
@@ -68,7 +67,7 @@ final class CustomEmojiHandler implements Handler
      */
     public static function await(Context $ctx, int $window, string $back): void
     {
-        $ctx->session->enter(self::STATE, [self::WINDOW => $window, self::BACK => $back]);
+        $ctx->session->enter(self::STATE, AskingWindow::scratch($window, $back));
     }
 
     /** The admin's message: its premium emoji kept, the bot's own copy of it, and the template. */
@@ -86,12 +85,8 @@ final class CustomEmojiHandler implements Handler
         }
 
         $new = $this->emojis->remember($found);
-        $window = $ctx->session->get(self::WINDOW);
-        $back = $ctx->session->get(self::BACK);
+        AskingWindow::answered($ctx, self::ARRIVED);
         $ctx->session->clear();
-        if (is_int($window) && is_string($back)) {
-            self::doneIn($ctx, $window, $back);
-        }
         $template = EntityHtml::of($text, $entities);
 
         // The bot's own copy: whether Telegram kept its premium emoji is whether the bot may use them — asked afresh, a
@@ -114,20 +109,5 @@ final class CustomEmojiHandler implements Handler
         $withTemplate = $summary . "\n\n" . Messages::EMOJI_TEMPLATE . "\n<pre>" . htmlspecialchars($template, ENT_NOQUOTES) . '</pre>';
 
         $ctx->reply(TelegramHtml::visibleLength($withTemplate) <= Limits::MESSAGE ? $withTemplate : $summary . "\n\n" . Messages::EMOJI_TEMPLATE_LONG);
-    }
-
-    /**
-     * The management's window the message was asked from, its question answered: a word that the result is below and
-     * «⚙️ بازگشت به مدیریت» in place of «✖️ انصراف» (best effort: one too old to edit stays as it was).
-     */
-    private static function doneIn(Context $ctx, int $window, string $back): void
-    {
-        try {
-            $ctx->api->editMessageText($ctx->chatId(), $window, "<b>✨ افزودن ایموجی تازه</b>\n✅ پیام رسید؛ نتیجه زیر همین پیام است.", [
-                'reply_markup' => ['inline_keyboard' => [[['text' => '⚙️ بازگشت به مدیریت', 'callback_data' => $back]]]],
-            ]);
-        } catch (TelegramApiException | TelegramUnreachableException) {
-            // The window is gone or past editing: the result below says it all.
-        }
     }
 }

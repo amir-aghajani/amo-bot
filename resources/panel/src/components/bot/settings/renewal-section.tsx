@@ -41,8 +41,9 @@ export function RenewalSection({ settings }: { settings: BotSettingsData }) {
 }
 
 /**
- * What a renewal does with the traffic left, from when a customer may renew a running service («آستانه مجاز تمدید»),
- * and the ways a renewal adds its plan — one at least on, automatic renewal's default among those on.
+ * What a renewal does with the traffic left, whether a customer may renew onto another plan of the service's server
+ * («تغییر پلن در تمدید»), from when a customer may renew a running service («آستانه مجاز تمدید»), and the ways a
+ * renewal adds its plan — one at least on, automatic renewal's default among those on.
  */
 function RenewalCard({ settings }: { settings: BotSettingsData }) {
   const group = useBotSettingsGroup(
@@ -54,6 +55,7 @@ function RenewalCard({ settings }: { settings: BotSettingsData }) {
       renew_reset_traffic: settings.renew_reset_traffic,
       renew_reset_time: settings.renew_reset_time,
       renew_default_method: settings.renew_default_method,
+      renewal_plan_change: settings.renewal_plan_change,
     } satisfies BotRenewalSettingsRequest,
     (values) => api.put('/bot/settings/renewal', values),
   )
@@ -75,20 +77,27 @@ function RenewalCard({ settings }: { settings: BotSettingsData }) {
     <SectionCard
       form={group}
       title="تمدید سرویس"
-      description="قانون تمدید، چه مشتری خودش تمدید کند و چه تمدید خودکار: حجم باقی‌مانده، از کی مشتری می‌تواند سرویسش را تمدید کند، و روش‌هایی که تمدید با آن‌ها انجام می‌شود."
+      description="قانون تمدید، چه مشتری خودش تمدید کند و چه تمدید خودکار: حجم باقی‌مانده، تغییر پلن، از کی مشتری می‌تواند سرویسش را تمدید کند، و روش‌هایی که تمدید با آن‌ها انجام می‌شود. تمدیدی که پیش از شروع دوره تمدیدشده قبلی انجام شود جای آن را می‌گیرد: روزها و حجم آن تمدید از سرویس برداشته می‌شود و مبلغش برنمی‌گردد؛ مشتری پیش از پرداخت این را می‌بیند."
     >
       <SwitchRow
         label="حجم باقی‌مانده به دوره جدید منتقل شود"
-        hint="برای روش «تمدید پلن فعلی». روشن: حجم مصرف‌نشده دوره فعلی به حجم دوره جدید اضافه می‌شود. خاموش: حجم مصرف‌نشده تا پایان دوره فعلی قابل استفاده است و بعد از آن صفر می‌شود؛ دوره جدید با حجم پلن شروع می‌شود. تمدید زودتر از پایان دوره، چیزی از حجم فعلی مشتری کم نمی‌کند."
+        hint="برای روش «افزایش روز و حجم». روشن: حجم مصرف‌نشده دوره فعلی به حجم دوره جدید اضافه می‌شود. خاموش: حجم مصرف‌نشده تا پایان دوره فعلی قابل استفاده است و بعد از آن صفر می‌شود؛ دوره جدید با حجم پلن شروع می‌شود. تمدید زودتر از پایان دوره، چیزی از حجم فعلی مشتری کم نمی‌کند."
         checked={values.carry_traffic}
         onCheckedChange={(checked) => set('carry_traffic', checked)}
         error={error('carry_traffic')}
+      />
+      <SwitchRow
+        label="تغییر پلن در تمدید"
+        hint="روشن: مشتری هنگام تمدید (ربات و سایت) می‌تواند به جای پلن فعلی، پلن دیگری از همان سرور را انتخاب کند و قیمت تمدید همان پلن را بپردازد؛ سرویس از آن به بعد روی پلن تازه است و تمدید خودکار هم با آن انجام می‌شود. فقط پلن‌هایی پیشنهاد می‌شوند که روی همان اینباندهای سرویس او فروخته می‌شوند، چون سرویس جابه‌جا نمی‌شود. خاموش: تمدید فقط با پلن فعلی سرویس."
+        checked={values.renewal_plan_change}
+        onCheckedChange={(checked) => set('renewal_plan_change', checked)}
+        error={error('renewal_plan_change')}
       />
 
       <FormPart
         icon={CalendarClock}
         title="آستانه مجاز تمدید"
-        about="تا سرویس فعال به این آستانه نرسیده، مشتری در ربات و سایت نمی‌تواند تمدیدش کند و می‌بیند از کی می‌تواند. با هر دو، هر کدام زودتر برسد؛ با هر دو صفر، هر وقت بخواهد. سرویس تمام‌شده همیشه تمدید می‌شود، و سرویسی که هنوز وصل نشده یا پایان ندارد فقط با حجم. تمدید خودکار روزهای خودش را دارد."
+        about="تا سرویس فعال به این آستانه نرسیده، مشتری در ربات و سایت نمی‌تواند تمدیدش کند و می‌بیند از کی می‌تواند. روزها تا پایان دوره فعلی سرویس شمرده می‌شود و درصد از حجم همان دوره؛ تمدیدی که دوره‌اش هنوز شروع نشده حساب نمی‌شود، چون تمدید تازه جای آن را می‌گیرد. با هر دو، هر کدام زودتر برسد؛ با هر دو صفر، هر وقت بخواهد. سرویس تمام‌شده همیشه تمدید می‌شود، و سرویسی که هنوز وصل نشده یا پایان ندارد فقط با حجم. تمدید خودکار روزهای خودش را دارد."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
@@ -157,23 +166,24 @@ function RenewalCard({ settings }: { settings: BotSettingsData }) {
 const WINDOW_ALWAYS = 'با هر دو 0، مشتری هر وقت بخواهد می‌تواند تمدید کند.'
 
 /**
- * What the days typed mean: how near its end a running service may be renewed — 0, never by the days: the percent alone
- * opens it, or with both 0 any time —; the bounds while it is none of them.
+ * What the days typed mean: how near the end of its period in use a running service may be renewed (a renewal ahead of
+ * it is no part of it: the next renewal replaces that) — 0, never by the days: the percent alone opens it, or with both
+ * 0 any time —; the bounds while it is none of them.
  */
 function windowDaysHint(days: number | null, percent: number | null): string {
   if (days === null || days > RENEWAL_SETTINGS.WINDOW_DAYS_MAX) return `بین 0 تا ${RENEWAL_SETTINGS.WINDOW_DAYS_MAX} روز؛ 0 یعنی بدون این شرط.`
   if (days === 0) return percent === 0 ? WINDOW_ALWAYS : '0: روزهای مانده تمدید را باز نمی‌کند؛ فقط درصد حجم مانده بازش می‌کند.'
-  return `از ${formatNumber(days)} روز مانده به پایان سرویس، مشتری می‌تواند آن را تمدید کند.`
+  return `از ${formatNumber(days)} روز مانده به پایان دوره فعلی سرویس، مشتری می‌تواند آن را تمدید کند.`
 }
 
 /**
- * What the percent typed means: how little traffic left lets a running service be renewed — 0, never by the traffic: the
- * days alone open it, or with both 0 any time —; the bounds while it is none of them.
+ * What the percent typed means: how little of its period in use's traffic left lets a running service be renewed — 0,
+ * never by the traffic: the days alone open it, or with both 0 any time —; the bounds while it is none of them.
  */
 function windowPercentHint(percent: number | null, days: number | null): string {
   if (percent === null || percent > RENEWAL_SETTINGS.WINDOW_PERCENT_MAX) return `بین 0 تا ${RENEWAL_SETTINGS.WINDOW_PERCENT_MAX} درصد؛ 0 یعنی بدون این شرط.`
   if (percent === 0) return days === 0 ? WINDOW_ALWAYS : '0: حجم مانده تمدید را باز نمی‌کند؛ فقط روزهای مانده بازش می‌کند.'
-  return `وقتی ${formatNumber(percent)}٪ از حجم سرویس یا کمتر مانده باشد، مشتری می‌تواند آن را تمدید کند.`
+  return `وقتی ${formatNumber(percent)}٪ از حجم دوره فعلی سرویس یا کمتر مانده باشد، مشتری می‌تواند آن را تمدید کند.`
 }
 
 /** «تمدید خودکار»: how many days before its deadline a service is renewed from the wallet, and how new services start. */

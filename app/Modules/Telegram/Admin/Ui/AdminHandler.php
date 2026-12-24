@@ -11,10 +11,12 @@ use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
 use App\Modules\Telegram\Api\Limits;
 use App\Modules\Telegram\Context;
+use App\Modules\Telegram\ForAdmins;
 use App\Modules\Telegram\Handler;
 use App\Modules\Telegram\Handlers\FallbackHandler;
 use App\Modules\Telegram\Texts\EntityHtml;
 use App\Modules\Telegram\Texts\TelegramHtml;
+use App\Modules\Telegram\Update\Dispatcher;
 
 /**
  * The shop's management in its bot's private chat: `/admin` (or `/panel`) and the «⚙️ مدیریت» button open it, its
@@ -23,19 +25,24 @@ use App\Modules\Telegram\Texts\TelegramHtml;
  * own bot and its admins) gets anything: anyone else is answered as an unknown command or button is.
  *
  * One message is the management's window: a tap edits it in place; a command, the button or a typed answer sends it
- * anew at the bottom of the chat and takes the last one away. A typed answer is deleted once read — a token, a password
- * or a card number typed into a settings card does not stay in the chat. A refusal of the panel's (ApiRefusal) is said
+ * anew at the bottom of the chat and takes the last one away — and one Telegram would not take away does nothing any
+ * more but show its screen (tapped()). A typed answer is deleted once read — a token, a password or a card number typed
+ * into a settings card does not stay in the chat; a secret that does all the same is said to. A refusal of the panel's (ApiRefusal) is said
  * in a popup for a tap — over the window, whole, past what a popup holds (over()) —, and over the question for a typed
  * answer, which still waits. A button of an older window — its screen gone, its data unreadable, or no longer the
- * seat's — opens the home, saying so (Words::OLD_BUTTON).
+ * seat's — opens the home, saying so (Words::OLD_BUTTON). Admins read full Toman (ForAdmins): it runs outside the
+ * customers' price style — but for one who is no seat, answered as a customer (Dispatcher::asCustomer()).
  */
-final class AdminHandler implements Handler
+final class AdminHandler implements Handler, ForAdmins
 {
     /** The menu button that opens it (MainMenu adds it for a seat). */
     public const LABEL = '⚙️ مدیریت';
 
     /** What the chat keeps of the window: its message's id. */
     private const MESSAGE = 'msg';
+
+    /** Set while that message does not show the chat's last screen (show()). */
+    private const BEHIND = 'behind';
 
     /**
      * @param string $turns The folder of the chats' turns (a lock file a chat)
@@ -45,6 +52,7 @@ final class AdminHandler implements Handler
         private readonly PanelBridge $bridge,
         private readonly Screens $screens,
         private readonly FallbackHandler $fallback,
+        private readonly Dispatcher $dispatcher,
         private readonly string $turns,
     ) {}
 
@@ -52,10 +60,15 @@ final class AdminHandler implements Handler
      * The update in the chat's turn: a second tap at once (a webhook takes both together) waits for the first, then reads
      * the chat as the first left it — a draft the first saved and ended is gone for it, so nothing is done twice. What the
      * screens kept is saved whatever came of the update: a change the panel made and a Telegram call that failed after it
-     * leave no draft to make it again.
+     * leave no draft to make it again. Someone with no seat waits for no turn: a stranger's /admin leaves no lock file.
      */
     public function handle(Context $ctx): void
     {
+        if ($this->seats->of($ctx->user) === null) {
+            $this->unknown($ctx);
+
+            return;
+        }
         $turn = FileLock::wait($this->turns . '/' . CurrentBot::id() . '-' . $ctx->chatId() . '.lock');
         try {
             $ctx->session->reload();
@@ -104,10 +117,7 @@ final class AdminHandler implements Handler
         $shop = is_array($fact) && is_int($fact['shop'] ?? null) ? $fact['shop'] : null;
         $seat = $this->seats->of($ctx->user, $shop);
         if ($seat === null) {
-            if ($ctx->session->inState(Admin::INPUT)) {
-                $ctx->session->clear();
-            }
-            $this->fallback->handle($ctx);
+            $this->unknown($ctx);
 
             return;
         }
@@ -125,6 +135,15 @@ final class AdminHandler implements Handler
         } else {
             $this->show($admin, $this->screens->home()->show($admin, []), fresh: true);
         }
+    }
+
+    /** No seat: any question left waiting ends, and the answer is an unknown command's, a customer's in their style. */
+    private function unknown(Context $ctx): void
+    {
+        if ($ctx->session->inState(Admin::INPUT)) {
+            $ctx->session->clear();
+        }
+        $this->dispatcher->asCustomer($ctx, $this->fallback);
     }
 
     /**
@@ -148,11 +167,16 @@ final class AdminHandler implements Handler
     }
 
     /**
-     * A button of the window pressed: its screen's action, shown in place. Any question waiting was left (handle()): what
-     * is typed next is no answer to it — unless the panel refused a tap of one of the question's own buttons (its
-     * «🗑 خالی کردن», a ready answer): nothing was done and the window still shows the question, so it still waits
-     * (`$waiting`), and what is typed next is its answer, deleted once read as any answer is. Its «✖️ انصراف» leaves it
-     * whatever comes of it.
+     * A button of the window pressed: its screen's action, shown in place. Telegram keeps every message, its buttons
+     * pressable, so an action does what it says from the live window alone (the chat's MESSAGE): from any other message —
+     * or in a chat that knows of no window — it opens its screen as it now stands (Screen::opensAt()), saying so, and the
+     * admin presses again. What only moves around (Nav::moves()) works from anywhere. Either way the message tapped is
+     * the window from then on (keep()).
+     *
+     * Any question waiting was left (handle()): what is typed next is no answer to it — unless the panel refused a tap
+     * of one of the question's own buttons (its «🗑 خالی کردن», a ready answer): nothing was done and the window still
+     * shows the question, so it still waits (`$waiting`), and what is typed next is its answer, deleted once read as any
+     * answer is. Its «✖️ انصراف» leaves it whatever comes of it.
      *
      * @param array{0: string, 1: mixed}|null $waiting The question a tap of one of its own buttons found waiting: its
      *                                                 state and what it kept
@@ -171,6 +195,11 @@ final class AdminHandler implements Handler
         }
 
         try {
+            if (!Nav::moves($route['action']) && !$this->isLive($ctx)) {
+                $this->show($admin, $screen->show($admin, $screen->opensAt($route['args']))->notices(['⚠️ ' . Words::OLD_WINDOW]), fresh: false);
+
+                return;
+            }
             $view = $route['action'] === Nav::SHOW ? $screen->show($admin, $route['args']) : $screen->act($admin, $route['action'], $route['args']);
         } catch (ApiRefusal $refusal) {
             $words = $refusal->lines();
@@ -203,14 +232,14 @@ final class AdminHandler implements Handler
      * are, the words atop it, whole — as a screen says a refusal over itself (ImportsScreen::refused()), for any screen.
      * A warning said over it before goes (the screen drawn again would not keep it either), so two never stack. The
      * words alone over the buttons when both would pass a message's length. False for a picture's window (its picture
-     * is not at hand to draw again): the popup, cut, says it.
+     * is not at hand to draw again) and for an older one (its buttons would come alive again): the popup, cut, says it.
      *
      * @param list<string> $lines
      */
     private function over(Context $ctx, array $lines): bool
     {
         $message = $ctx->update->isCallback() ? $ctx->update->message() ?? [] : [];
-        if (!is_string($message['text'] ?? null)) {
+        if (!is_string($message['text'] ?? null) || !$this->isLive($ctx)) {
             return false;
         }
         $text = implode("\n", array_map(static fn(string $line): string => '<b>' . Fmt::e($line) . '</b>', $lines));
@@ -232,8 +261,8 @@ final class AdminHandler implements Handler
     private function answered(Admin $admin): void
     {
         $ctx = $admin->ctx;
+        $kept = $ctx->session->get('adm_prompt');
         try {
-            $kept = $ctx->session->get('adm_prompt');
             $screen = is_array($kept) && is_string($kept['screen'] ?? null) ? $this->screens->get($kept['screen']) : null;
             if (!is_array($kept) || $screen === null || !$screen->allows($admin->seat)) {
                 $ctx->session->clear();
@@ -260,8 +289,11 @@ final class AdminHandler implements Handler
             }
             $this->show($admin, $view, fresh: true);
         } finally {
-            // Best effort: a message past what Telegram lets a bot delete stays.
-            $ctx->deleteIncoming();
+            // Best effort: a message past what Telegram lets a bot delete stays — said of a secret, which the question
+            // promised would go, under the message itself.
+            if (!$ctx->deleteIncoming() && is_array($kept) && ($kept['secret'] ?? false) === true) {
+                $ctx->reply(Words::SECRET_STAYS, ['reply_parameters' => ['message_id' => $ctx->update->messageId(), 'allow_sending_without_reply' => true]]);
+            }
         }
     }
 
@@ -285,6 +317,8 @@ final class AdminHandler implements Handler
         if (!$view->isTransient()) {
             $admin->here($view->trail());
         }
+        // Until it is drawn (keep()): what the screens kept is saved even when Telegram fails to draw it.
+        $ctx->session->put(Admin::FACT, [self::BEHIND => true] + $this->fact($ctx));
         $options = ['reply_markup' => $view->keyboard(), 'link_preview_options' => ['is_disabled' => true]];
         $photo = $view->photo();
 
@@ -297,29 +331,47 @@ final class AdminHandler implements Handler
             return;
         }
 
-        $previous = $this->window($ctx);
         $sent = $photo !== null
             ? $ctx->api->sendPhoto($ctx->chatId(), $photo->bytes, $photo->filename, ['caption' => $view->text(), 'reply_markup' => $view->keyboard()])
             : $ctx->reply($view->text(), $options);
-        if ($previous !== null) {
-            // Best effort: one gone already, or past the two days Telegram lets a bot delete in, stays above.
-            $ctx->deleteMessage($previous);
-        }
         $this->keep($ctx, is_int($sent['message_id'] ?? null) ? $sent['message_id'] : null);
     }
 
-    private function window(Context $ctx): ?int
+    /**
+     * Whether the message tapped is the chat's live window, showing what the chat last came to: a screen Telegram would
+     * not draw (BEHIND) left it showing what was before.
+     */
+    private function isLive(Context $ctx): bool
     {
-        $fact = $ctx->session->get(Admin::FACT, []);
+        $fact = $this->fact($ctx);
 
-        return is_array($fact) && is_int($fact[self::MESSAGE] ?? null) ? $fact[self::MESSAGE] : null;
+        return is_int($fact[self::MESSAGE] ?? null) && $fact[self::MESSAGE] === $ctx->update->messageId() && !isset($fact[self::BEHIND]);
     }
 
-    private function keep(Context $ctx, ?int $messageId): void
+    /**
+     * @return array<string, mixed>
+     */
+    private function fact(Context $ctx): array
     {
         $fact = $ctx->session->get(Admin::FACT, []);
-        $fact = is_array($fact) ? $fact : [];
+
+        return is_array($fact) ? $fact : [];
+    }
+
+    /**
+     * Message `$messageId` is the window now, the last one taken away — but for the one tapped, which the edit itself put
+     * the view in, or replaced. Best effort: one gone already, or past the two days Telegram lets a bot delete in, stays
+     * above, its actions dead (tapped()).
+     */
+    private function keep(Context $ctx, ?int $messageId): void
+    {
+        $fact = $this->fact($ctx);
+        $previous = $fact[self::MESSAGE] ?? null;
+        if (is_int($previous) && $previous !== $messageId && !($ctx->update->isCallback() && $previous === $ctx->update->messageId())) {
+            $ctx->deleteMessage($previous);
+        }
         $fact[self::MESSAGE] = $messageId;
+        unset($fact[self::BEHIND]);
         $ctx->session->put(Admin::FACT, $fact);
     }
 }

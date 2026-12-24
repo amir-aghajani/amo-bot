@@ -1,13 +1,16 @@
-import { useId, useMemo, useRef, useState } from 'react'
-import { FileDown, FileUp, TriangleAlert } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
+import { FileDown, FileUp, ListChecks, TriangleAlert, WandSparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Callout } from '@/components/callout'
+import { ConfirmModal } from '@/components/confirm-modal'
 import { recipeOfDraft } from '@/components/driver-form/draft'
+import { FilePick } from '@/components/file-pick'
 import { FilterSelect } from '@/components/filter-select'
 import { FormError } from '@/components/form-footer'
 import { PageTabs, tabPanel } from '@/components/page-tabs'
 import { AnswerSection } from '@/components/servers/custom-recipe/answer-section'
 import { AuthSection } from '@/components/servers/custom-recipe/auth-section'
+import { DetectDialog } from '@/components/servers/custom-recipe/detect-dialog'
 import { ErrorsSection } from '@/components/servers/custom-recipe/errors-section'
 import type { RecipeHost } from '@/components/servers/custom-recipe/host'
 import { FaultCount, Hints } from '@/components/servers/custom-recipe/parts'
@@ -16,6 +19,7 @@ import { NamesSection, ValuesSection } from '@/components/servers/custom-recipe/
 import { TrialSection } from '@/components/servers/custom-recipe/trial-section'
 import { Button } from '@/components/ui/button'
 import { faultsOf, hintsAt, recipeHints, type Hint } from '@/lib/custom-panel/check'
+import { holdsOwnRecipe, type DetectFinding, type DetectResult } from '@/lib/custom-panel/detect'
 import { readRecipeFile, recipeFile, recipeFileName } from '@/lib/custom-panel/file'
 import type { Recipe } from '@/lib/custom-panel/recipe'
 import { formatNumber } from '@/lib/format'
@@ -56,36 +60,74 @@ interface CustomRecipeEditorProps {
  * «پنل سفارشی»'s recipe, edited in sections — the sign-in, the name rule, the values, the requests, reading the answers,
  * the errors, and the full test run —, each tab counting the faults the live check finds in it (hints only: the
  * server's check, on a save or a run, is the one that counts, and its refusal stands at the top). The recipe goes to a
- * JSON file and comes back from one; it never holds a secret.
+ * JSON file and comes back from one; it never holds a secret. «ساخت خودکار» builds it from the panel's API description
+ * (DetectDialog). Either asks before it puts a recipe of the owner's aside.
  */
 export function CustomRecipeEditor({ id, label, hint, value, onChange, error, host }: CustomRecipeEditorProps) {
   const recipe = useMemo(() => recipeOfDraft(value), [value])
   const delivery = host?.delivery
   const hints = useMemo(() => recipeHints(recipe, delivery), [recipe, delivery])
-  const update = (next: Recipe) => onChange(JSON.stringify(next))
+  // The draft's text as the editor last wrote it: any other (the form's revert, a newer copy taken) came from outside.
+  const [written, setWritten] = useState(value)
+  const update = (next: Recipe) => {
+    const text = JSON.stringify(next)
+    setWritten(text)
+    onChange(text)
+  }
   const [section, setSection] = useState<Section>('auth')
   const tabs = useId()
   const phone = useMediaQuery(PHONE)
-  const file = useRef<HTMLInputElement>(null)
   const [fileProblem, setFileProblem] = useState<string | null>(null)
+  // A file's recipe, read while the editor holds one of the owner's: taken once agreed.
+  const [offered, setOffered] = useState<Recipe | null>(null)
+  const [detecting, setDetecting] = useState(false)
+  // What the last built recipe could not find: listed over the sections until put away — or the recipe changed from
+  // outside the editor (the form reverted, a newer copy taken), when the list speaks of another recipe.
+  const [toFill, setToFill] = useState<DetectFinding[]>([])
+  if (toFill.length > 0 && value !== written) setToFill([])
 
   const hintsOf = (parts: string[]): Hint[] => parts.flatMap((part) => hintsAt(hints, part))
   const faults = faultsOf(hints).length
 
   const exportFile = () => saveFile(new Blob([recipeFile(recipe)], { type: 'application/json' }), recipeFileName(host?.serverName ?? ''))
-  const importFile = async (picked: File) => {
-    if (picked.size > FILE_MOST) {
+  const importFile = async (picked: File, fits: boolean) => {
+    if (!fits) {
       setFileProblem('این فایل برای دستورهای یک پنل بیش از حد بزرگ است.')
       return
     }
-    const read = readRecipeFile(await picked.text())
+    let text: string
+    try {
+      text = await picked.text()
+    } catch {
+      // Moved or locked since it was picked: the browser could not read it.
+      setFileProblem('این فایل خوانده نشد؛ دوباره انتخابش کنید.')
+      return
+    }
+    const read = readRecipeFile(text)
     if ('problem' in read) {
       setFileProblem(read.problem)
       return
     }
     setFileProblem(null)
-    update(read.recipe)
+    if (holdsOwnRecipe(recipe)) setOffered(read.recipe)
+    else takeFile(read.recipe)
+  }
+  const takeFile = (read: Recipe) => {
+    setOffered(null)
+    setToFill([])
+    update(read)
     toast.success('دستورها از فایل خوانده شد', { description: 'برای ماندن، آزمایش کامل را اجرا و فرم را ذخیره کنید.' })
+  }
+  // A built recipe taken: in the editor at once, what it could not find said for the sections to fill in.
+  const takeBuilt = (built: Recipe, result: DetectResult) => {
+    setDetecting(false)
+    setFileProblem(null)
+    update(built)
+    const missing = result.findings.filter((finding) => finding.state === 'missing')
+    setToFill(missing)
+    toast.success('دستورها ساخته شد', {
+      description: missing.length > 0 ? 'جاهای خالی بالای بخش‌ها آمده است؛ کاملشان کنید، بعد آزمایش کامل را اجرا و فرم را ذخیره کنید.' : 'برای ماندن، آزمایش کامل را اجرا و فرم را ذخیره کنید.',
+    })
   }
 
   const sectionProps = { recipe, onChange: update }
@@ -133,28 +175,48 @@ export function CustomRecipeEditor({ id, label, hint, value, onChange, error, ho
           <p className="text-footnote text-muted-foreground">{faults === 0 ? 'ایرادی در دستورها دیده نمی‌شود.' : `${formatNumber(faults)} ایراد در دستورها؛ هر بخش ایرادهای خودش را نشان می‌دهد.`}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
-          <input
-            ref={file}
-            type="file"
-            accept=".json,application/json"
-            className="sr-only"
-            // The button beside it opens it: no second stop for the keyboard.
-            tabIndex={-1}
-            aria-label="انتخاب فایل دستورها"
-            onChange={(event) => {
-              const picked = event.target.files?.[0]
-              event.target.value = ''
-              if (picked) void importFile(picked)
-            }}
-          />
-          <Button variant="ghost" size="sm" icon={FileUp} onClick={() => file.current?.click()}>
+          {host && (
+            <Button variant="ghost" size="sm" icon={WandSparkles} onClick={() => setDetecting(true)}>
+              ساخت خودکار
+            </Button>
+          )}
+          <FilePick inputLabel="انتخاب فایل دستورها" accept=".json,application/json" maxBytes={FILE_MOST} variant="ghost" size="sm" icon={FileUp} onPick={(file, fits) => void importFile(file, fits)}>
             خواندن از فایل
-          </Button>
+          </FilePick>
           <Button variant="ghost" size="sm" icon={FileDown} onClick={exportFile}>
             ذخیره در فایل
           </Button>
         </div>
       </div>
+
+      {host && <DetectDialog open={detecting} onClose={() => setDetecting(false)} host={host} current={recipe} onApply={takeBuilt} />}
+      <ConfirmModal
+        open={offered !== null}
+        onClose={() => setOffered(null)}
+        title="خواندن دستورها از فایل"
+        description="دستورهایی که الان در ویرایشگر است کنار گذاشته می‌شود و دستورهای فایل جایش را می‌گیرد."
+        confirmLabel="جایگزین کردن"
+        onConfirm={() => offered && takeFile(offered)}
+      />
+
+      {toFill.length > 0 && (
+        <Callout tone="info" icon={ListChecks}>
+          <div className="grid gap-2">
+            <span>این‌ها در توضیح API پیدا نشد؛ در بخش‌ها کاملشان کنید:</span>
+            <ul className="grid gap-1 text-footnote leading-relaxed">
+              {toFill.map((finding, index) => (
+                <li key={`${finding.part}-${index}`}>
+                  <span className="font-medium">{finding.label}</span>
+                  {finding.note !== '' && <span className="text-muted-foreground">: {finding.note}</span>}
+                </li>
+              ))}
+            </ul>
+            <Button variant="secondary" size="sm" className="w-fit" onClick={() => setToFill([])}>
+              بستن فهرست
+            </Button>
+          </div>
+        </Callout>
+      )}
 
       {error && (
         <Callout tone="danger" icon={TriangleAlert}>

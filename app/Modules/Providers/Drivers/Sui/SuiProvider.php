@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Drivers\Sui;
 
 use App\Modules\Providers\Contracts\ProviderInterface;
+use App\Modules\Providers\Drivers\ThreeXui\DTO\PanelSettings;
 use App\Modules\Providers\DTO\ClientInfo;
 use App\Modules\Providers\DTO\ClientLink;
 use App\Modules\Providers\DTO\ClientSpec;
@@ -15,8 +16,11 @@ use App\Modules\Providers\Enums\CoreState;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\PanelApiException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\ResponseTooLargeException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\ConfigLinks;
 use App\Modules\Providers\Support\PanelConnection;
+use App\Modules\Providers\Support\PanelHttp;
 use App\Modules\Providers\Support\Raw;
 use Psr\Log\LoggerInterface;
 
@@ -30,12 +34,12 @@ use Psr\Log\LoggerInterface;
  * id, which the client list gives — the client whose name is the shop's with a tail, else the shop's name as it is (an
  * older or claimed client); of several, the tailed one, then the newest —, and this client keeps while it lives
  * (ProviderRegistry); a kept id is held to the name at every read, so a client deleted and made again by hand is looked
- * up afresh. Inbound keys are S-UI's inbound ids, as strings: those S-UI lists users on. The panel makes no credentials: a new client is sent all 15
- * protocol sets (SuiConfig). A save writes the whole row — a column left out is zeroed —, so a change reads the client's
- * full row first and sends it back with only what it changes; S-UI keeps its own counters then, unless both come as 0,
- * which is its reset of the client's usage. A save S-UI's database failed to commit is still answered as done, so the
- * client is read back after every write and held to what was sent (SuiApiException::notKept()). apiv2/resetTraffic is
- * never called: it resets and switches on every client of the panel.
+ * up afresh. Inbound keys are S-UI's inbound ids, as strings: those S-UI lists users on. The panel makes no credentials:
+ * a new client is sent all 15 protocol sets (SuiConfig). A save writes the whole row — a column left out is zeroed —, so
+ * a change reads the client's full row first and sends it back with only what it changes; S-UI keeps its own counters
+ * then, unless both come as 0, which is its reset of the client's usage. A save S-UI's database failed to commit is still
+ * answered as done, so the client is read back after every write and held to what was sent (SuiApiException::notKept()).
+ * apiv2/resetTraffic is never called: it resets and switches on every client of the panel.
  *
  * A deadline is `expiry` in unix seconds; a term from the first connection is `delayStart` with `resetDays` — whole days,
  * S-UI's unit: a term of hours is rounded up, never shorter than paid — which S-UI's minute job turns into a deadline
@@ -119,7 +123,7 @@ final class SuiProvider implements ProviderInterface
     public function listInbounds(): array
     {
         $inbounds = array_filter(
-            Raw::objectsOf(Raw::objectOf($this->client->get('inbounds'))['inbounds'] ?? null),
+            PanelHttp::rows(Raw::objectOf($this->client->get('inbounds')), 'inbounds'),
             static fn(array $inbound): bool => array_key_exists('users', $inbound),
         );
 
@@ -363,7 +367,7 @@ final class SuiProvider implements ProviderInterface
      */
     private function disabledTags(): array
     {
-        $inbounds = Raw::objectsOf(Raw::objectOf($this->client->get('inbounds'))['inbounds'] ?? null);
+        $inbounds = PanelHttp::rows(Raw::objectOf($this->client->get('inbounds')), 'inbounds');
 
         return array_values(array_map(static fn(array $inbound): string => Raw::string($inbound, 'tag'), array_filter($inbounds, static fn(array $inbound): bool => !Raw::bool($inbound, 'enable', true))));
     }
@@ -407,7 +411,7 @@ final class SuiProvider implements ProviderInterface
      * no list to S-UI —, and the inbounds and links always there (S-UI reads both on every save). The clients S-UI answers
      * with, each of them remembered by the shop's name. S-UI words a refusal before its commit `save: …` (rolled back:
      * nothing done); one under the object's name (`clients: …`) is its read of the clients to answer with, after the
-     * commit: a failure after the write.
+     * commit: a failure after the write. A change that missed a row is the client gone only once the panel shows none.
      *
      * @return list<array<string, mixed>>
      * @throws ProviderException
@@ -422,12 +426,29 @@ final class SuiProvider implements ProviderInterface
         try {
             $answer = $this->client->post('save', ['object' => 'clients', 'action' => $action, 'data' => (string) json_encode($data, self::JSON)]);
         } catch (SuiApiException $e) {
-            throw str_starts_with($e->panelMessage, 'save:') ? $e : $e->afterWrite();
+            throw match (true) {
+                !$e->rolledBack => $e->afterWrite(),
+                $e->rowMissing && $action !== 'new' && $this->isGone(is_array($data) ? Raw::int($data, 'id') : (int) $data) => new NotFoundException("S-UI save ({$action}): {$e->panelMessage}", 0, $e),
+                default => $e,
+            };
         }
         $echo = Raw::objectsOf(Raw::objectOf($answer)['clients'] ?? null);
         $this->remember($echo);
 
         return $echo;
+    }
+
+    /**
+     * Whether the panel answers that it has no client by this id: a save that missed a row — "record not found" — may have
+     * missed another than the client's.
+     */
+    private function isGone(int $id): bool
+    {
+        try {
+            return $this->rows([$id]) === [];
+        } catch (ProviderException) {
+            return false;
+        }
     }
 
     /**
@@ -565,7 +586,12 @@ final class SuiProvider implements ProviderInterface
      */
     private function list(): array
     {
-        $rows = Raw::objectsOf(Raw::objectOf($this->client->get('clients'))['clients'] ?? null);
+        try {
+            $answer = $this->client->get('clients');
+        } catch (ResponseTooLargeException $e) {
+            throw $e->findsClients();
+        }
+        $rows = PanelHttp::rows(Raw::objectOf($answer), 'clients');
         $this->remember($rows);
 
         return $rows;
@@ -580,7 +606,7 @@ final class SuiProvider implements ProviderInterface
      */
     private function rows(array $ids): array
     {
-        return $ids === [] ? [] : Raw::objectsOf(Raw::objectOf($this->client->get('clients', ['id' => implode(',', $ids)]))['clients'] ?? null);
+        return $ids === [] ? [] : PanelHttp::rows(Raw::objectOf($this->client->get('clients', ['id' => implode(',', $ids)])), 'clients');
     }
 
     /** @param list<array<string, mixed>> $rows */
@@ -749,8 +775,8 @@ final class SuiProvider implements ProviderInterface
 
     /**
      * What a client's S-UI name is appended to: the server's own prefix when it has one, else the address S-UI builds its
-     * links on — its subscription URI when one is set, otherwise the scheme (https once the subscription server has a
-     * certificate), its subscription domain (or the panel's own host), its port (always written) and its path.
+     * links on, from settings it names and reads as 3x-ui does (PanelSettings::subscriptionBase()). Settings without the
+     * subscription server's port are none of S-UI's: read all the same, they would make a link that opens nothing.
      *
      * @throws ProviderException
      */
@@ -759,28 +785,15 @@ final class SuiProvider implements ProviderInterface
         if ($this->connection->subscriptionUrl !== null) {
             return $this->connection->subscriptionUrl . '/';
         }
-
-        return $this->subscriptionBase ??= self::baseOf(Raw::objectOf($this->client->get('settings')), (string) parse_url($this->connection->baseUrl, PHP_URL_HOST));
-    }
-
-    /** @param array<string, mixed> $settings S-UI's settings (every value a string) */
-    private static function baseOf(array $settings, string $panelHost): string
-    {
-        $uri = Raw::string($settings, 'subURI');
-        if ($uri !== '') {
-            return rtrim($uri, '/') . '/';
+        if ($this->subscriptionBase === null) {
+            $settings = Raw::objectOf($this->client->get('settings'));
+            if (!array_key_exists('subPort', $settings)) {
+                throw new UnexpectedResponseException(200, 'an answer without the settings asked for');
+            }
+            $this->subscriptionBase = (new PanelSettings($settings))->subscriptionBase((string) parse_url($this->connection->baseUrl, PHP_URL_HOST));
         }
 
-        $domain = Raw::string($settings, 'subDomain');
-        $host = $domain !== '' ? $domain : $panelHost;
-        if (str_contains($host, ':') && !str_starts_with($host, '[')) {
-            $host = "[{$host}]"; // a bare IPv6 address
-        }
-        $tls = Raw::string($settings, 'subCertFile') !== '' && Raw::string($settings, 'subKeyFile') !== '';
-        // A path of "/" serves the links at the server's root.
-        $path = trim(Raw::string($settings, 'subPath', '/sub/'), '/');
-
-        return sprintf('%s://%s:%d/%s', $tls ? 'https' : 'http', $host, Raw::int($settings, 'subPort', 2096), $path === '' ? '' : "{$path}/");
+        return $this->subscriptionBase;
     }
 
     /**

@@ -48,13 +48,6 @@ final class AgencyRenewalTest extends HttpTestCase
         $this->term(30);
     }
 
-    protected function tearDown(): void
-    {
-        LocalTime::use('UTC');
-
-        parent::tearDown();
-    }
-
     public function testAnAgentAsksFromTheirPanelOnceAndTheGroupHearsOfIt(): void
     {
         $bot = $this->agentWithAnEnd();
@@ -124,7 +117,6 @@ final class AgencyRenewalTest extends HttpTestCase
 
     public function testAnEndPassedIsMovedOnFromNowAndTheAgentHearsOfItBeforeTheirBotSellsAgain(): void
     {
-        LocalTime::use('Asia/Tehran');
         Carbon::setTestNow('2026-10-01 12:34:56'); // 16:04 in Tehran
         $this->loginAsAdmin();
         $bot = $this->agentBot();
@@ -167,7 +159,7 @@ final class AgencyRenewalTest extends HttpTestCase
         self::assertSame([AgencyRequestStatus::Pending, self::END], [$request->refresh()->status, $bot->refresh()->agency_expires_at?->format('Y-m-d H:i:s')], 'nothing decided');
 
         self::assertSame(200, $this->postJson($url, ['expires_at' => '2027-01-01T10:00'])->getStatusCode());
-        self::assertSame(['2027-01-01 10:00:00', '2027-01-01 10:00:00'], [$bot->refresh()->agency_expires_at?->format('Y-m-d H:i:s'), $request->refresh()->extended_to?->format('Y-m-d H:i:s')]);
+        self::assertSame(['2027-01-01 06:30:00', '2027-01-01 06:30:00'], [$bot->refresh()->agency_expires_at?->format('Y-m-d H:i:s'), $request->refresh()->extended_to?->format('Y-m-d H:i:s')]);
 
         $none = $this->asks($bot);
         self::assertSame(200, $this->postJson("/api/admin/agency/requests/{$none->id}/approve", ['expires_at' => ''])->getStatusCode());
@@ -288,7 +280,7 @@ final class AgencyRenewalTest extends HttpTestCase
         self::assertSame([422, ['expires_at' => [AgencyActions::RENEWAL_NO_END]]], [$refused->getStatusCode(), $this->decode($refused)['errors']]);
 
         self::assertSame(200, $this->postJson($url, ['expires_at' => '2026-12-01T00:00'])->getStatusCode(), 'an end of their own still goes');
-        self::assertSame('2026-12-01 00:00:00', $bot->refresh()->agency_expires_at?->format('Y-m-d H:i:s'));
+        self::assertSame('2026-11-30 20:30:00', $bot->refresh()->agency_expires_at?->format('Y-m-d H:i:s'), "midnight on the shop's clock");
     }
 
     public function testASuspensionByHandOutlivesARenewalAndTheAgentIsNotToldTheyAreSellingAgain(): void
@@ -303,7 +295,7 @@ final class AgencyRenewalTest extends HttpTestCase
         self::assertSame(200, $this->postJson("/api/admin/agency/requests/{$request->id}/approve", [])->getStatusCode());
 
         self::assertSame(SellingSuspension::Manual, $bot->refresh()->sellingSuspension(), "the owner's hand still holds it");
-        self::assertSame([self::text(BotText::AgencyRenewed, ['date' => Persian::date(Carbon::parse('2026-10-31 12:00:00'), withTime: true)])], array_slice($this->telegram()->sentTo(self::AGENT_TELEGRAM_ID), $told));
+        self::assertSame([self::text(BotText::AgencyRenewed, ['date' => '۹ آبان ۱۴۰۵، ۱۵:۰۰'])], array_slice($this->telegram()->sentTo(self::AGENT_TELEGRAM_ID), $told));
     }
 
     public function testARejectedRenewalTellsTheAgentWhyAndTheyMayAskAgain(): void

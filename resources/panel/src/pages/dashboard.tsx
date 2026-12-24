@@ -5,9 +5,8 @@ import { AttentionCard } from '@/components/dashboard/attention-card'
 import { OverviewChart } from '@/components/dashboard/overview-chart'
 import { RecentOrders } from '@/components/dashboard/recent-orders'
 import { RecentUsers } from '@/components/dashboard/recent-users'
-import { ErrorState } from '@/components/error-state'
 import { FilterSelect } from '@/components/filter-select'
-import { Page, useReadFailure } from '@/components/page'
+import { Page, ReadFailure, useReadFailure } from '@/components/page'
 import { PageHeader } from '@/components/page-header'
 import { StatCard, StatGrid } from '@/components/stat-card'
 import { Button } from '@/components/ui/button'
@@ -60,7 +59,7 @@ export function DashboardPage({ aside, trafficHelp, standingNotice }: DashboardP
 
   const read = useQuery({
     queryKey: queryKeys.dashboard(days),
-    queryFn: () => api.get<DashboardResponse>('/dashboard', new URLSearchParams({ range: range })),
+    queryFn: () => api.get<DashboardResponse>('/dashboard', new URLSearchParams({ range })),
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   })
@@ -100,7 +99,7 @@ export function DashboardPage({ aside, trafficHelp, standingNotice }: DashboardP
         }
       />
 
-      {failure.error && <ErrorState what="داشبورد" error={failure.error} onRetry={() => void refetch()} retrying={failure.retrying} />}
+      <ReadFailure what="داشبورد" failure={failure} />
 
       {/* The range's own figures: dimmed while another range's are read in their place. */}
       <div aria-busy={isPlaceholderData || undefined} className={cn('flex flex-col gap-6 transition-opacity duration-150', isPlaceholderData && 'opacity-60')}>

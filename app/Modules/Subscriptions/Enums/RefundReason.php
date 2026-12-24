@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Subscriptions\Enums;
 
+use App\Modules\Metering\MeteredGates;
+
 /**
  * Why a prorated refund's amount comes to nothing (DTO\RefundQuote::$reason, the API's `SubscriptionRefundQuote.reason`):
  * the panels and the bot show it beside the 0 (label(): a clause, the bot adds what follows). A fee of 100% or a share
@@ -29,15 +31,21 @@ enum RefundReason: string
      * the traffic paid for is taken as left.
      */
     case UnknownUsage = 'unknown_usage';
+    /**
+     * The wallet pays it as it is used («پرداخت به ازای مصرف»): it has no period to take a share of, whatever its creation
+     * fee was.
+     */
+    case Metered = 'metered';
 
     public function label(): string
     {
         return match ($this) {
             self::NothingPaid => 'برای این سرویس پرداختی از مشتری فعلی‌اش ثبت نشده است',
             self::Ended => 'سرویس تمام شده است (زمانش گذشته یا حجمش تمام شده)',
-            self::NotCounted => 'قاعده فروشگاه چیزی از آنچه برای این سرویس پرداخت شده را حساب نمی‌کند',
+            self::NotCounted => 'با قاعده بازگشت وجه فروشگاه، چیزی از پرداختی این سرویس حساب نمی‌شود',
             self::UsedUp => 'هر چه پرداخت شده مصرف شده و آنچه مانده هدیه بوده است',
-            self::UnknownUsage => 'مصرف حجم این سرویس کامل ثبت نشده است و از حجم پرداختی چیزی باقی‌مانده حساب نمی‌شود',
+            self::UnknownUsage => 'مصرف حجم این سرویس کامل ثبت نشده است و همه حجم خریداری‌شده مصرف‌شده به حساب می‌آید',
+            self::Metered => MeteredGates::NO_PERIOD,
         };
     }
 }

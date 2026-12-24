@@ -12,29 +12,38 @@ use App\Modules\Providers\Drivers\ThreeXui\DTO\ServerStatus;
 use App\Modules\Providers\Drivers\ThreeXui\DTO\Traffic;
 use App\Modules\Providers\Exceptions\NotFoundException;
 use App\Modules\Providers\Exceptions\ProviderException;
+use App\Modules\Providers\Exceptions\UnexpectedResponseException;
 use App\Modules\Providers\Support\Raw;
 
 /**
  * The 3x-ui v3 endpoints the shop calls, and only those — each held to the panel's own description by
  * ThreeXuiContractTest — in 3x-ui's terms: clients are first-class rows addressed by email, attached to any number of
- * inbounds (by id). A client the panel does not have is a NotFoundException (or null on a read) however the endpoint
- * words it.
+ * inbounds (by id). A client the panel says it does not have is a NotFoundException (or null on a read), in the words
+ * ThreeXuiApiException::$missing knows; any other refusal is one.
  */
 final class ThreeXuiApi
 {
     private const CLIENTS = '/panel/api/clients';
 
+    /** The route of a client's counters, under CLIENTS. */
+    private const TRAFFIC = '/traffic/';
+
     public function __construct(private readonly ThreeXuiClient $client) {}
 
     /**
      * GET /panel/api/inbounds/options — the cheapest call that needs an admin's rights, so a token that only monitors
-     * fails here instead of at the first sale.
+     * fails here instead of at the first sale. Held to being the panel's inbounds, each with its id and protocol (none on a
+     * new panel): another product may answer in the same envelope.
      *
      * @throws ProviderException
      */
     public function inboundOptions(): void
     {
-        $this->client->get('/panel/api/inbounds/options');
+        foreach (self::listed($this->client->get('/panel/api/inbounds/options'), 'inbounds') as $inbound) {
+            if (!is_array($inbound) || Raw::int($inbound, 'id') <= 0 || Raw::string($inbound, 'protocol') === '') {
+                throw self::without('inbounds');
+            }
+        }
     }
 
     /**
@@ -46,7 +55,7 @@ final class ThreeXuiApi
      */
     public function inbounds(): array
     {
-        return array_map(Inbound::fromArray(...), Raw::objectsOf($this->client->get('/panel/api/inbounds/list/slim')));
+        return array_map(Inbound::fromArray(...), Raw::objectsOf(self::listed($this->client->get('/panel/api/inbounds/list/slim'), 'inbounds')));
     }
 
     /** @throws ProviderException */
@@ -55,10 +64,16 @@ final class ThreeXuiApi
         return ServerStatus::fromArray(Raw::objectOf($this->client->get('/panel/api/server/status')));
     }
 
-    /** @throws ProviderException */
+    /**
+     * POST /setting/all, held to its subscription switch: without it, a panel would seem to serve no links.
+     *
+     * @throws ProviderException
+     */
     public function settings(): PanelSettings
     {
-        return new PanelSettings(Raw::objectOf($this->client->post('/panel/api/setting/all')));
+        $settings = Raw::objectOf($this->client->getByPost('/panel/api/setting/all'));
+
+        return array_key_exists('subEnable', $settings) ? new PanelSettings($settings) : throw self::without('settings');
     }
 
     /**
@@ -69,46 +84,57 @@ final class ThreeXuiApi
      */
     public function clients(): array
     {
-        return array_map(ClientRecord::fromArray(...), Raw::objectsOf($this->client->get(self::CLIENTS . '/list')));
+        return array_map(ClientRecord::fromArray(...), Raw::objectsOf(self::listed($this->client->get(self::CLIENTS . '/list'), 'clients')));
     }
 
     /**
      * GET /clients/get/{email} — the full row, secrets included, or null when the panel has none. The panel wraps it
-     * (`{client: {…the row…}, inboundIds, externalLinks, …}`), unlike /list's flat rows; a flat answer reads too.
+     * (`{client: {…the row…}, inboundIds, externalLinks, …}`), unlike /list's flat rows; a flat answer reads too. One that
+     * names no client is no row: read as one, it would be a client without limit or end, and an update would send its
+     * blanks back over the real one.
      *
      * @throws ProviderException
      */
     public function client(string $email): ?ClientRecord
     {
         $raw = $this->clientRead('/get/', $email);
+        if ($raw === null) {
+            return null;
+        }
         $row = Raw::nullableArray($raw, 'client') ?? $raw;
 
-        return $row !== [] ? ClientRecord::fromArray($row) : null;
+        return Raw::string($row, 'email') !== '' ? ClientRecord::fromArray($row) : throw self::without('client');
     }
 
     /**
-     * GET /clients/traffic/{email} — the counters of a row that came without them; null when the panel keeps none.
+     * GET /clients/traffic/{email} — the counters of a row that came without them; null when the panel keeps none. An
+     * answer without both is no client that used nothing.
      *
      * @throws ProviderException
      */
     public function traffic(string $email): ?Traffic
     {
-        $raw = $this->clientRead('/traffic/', $email);
+        $raw = $this->clientRead(self::TRAFFIC, $email);
 
-        return $raw !== [] ? Traffic::fromArray($raw) : null;
+        return match (true) {
+            $raw === null => null,
+            array_key_exists('up', $raw) && array_key_exists('down', $raw) => Traffic::fromArray($raw),
+            default => throw self::without('traffic'),
+        };
     }
 
     /**
      * GET /clients/subLinks/{subId} — the config links the subscription by this id serves, one string each, as a list
      * instead of its base64 body: the inbounds of its clients that are switched on and not left out of subscriptions, and
-     * the outside links an admin added to them. Read with the subscription server off too; an id no client has is none.
+     * the outside links an admin added to them. Read with the subscription server off too; an id no client has is none. The
+     * id is the customer's link: no failure names it.
      *
      * @return list<string>
      * @throws ProviderException
      */
     public function subLinks(string $subId): array
     {
-        return Raw::stringsOf($this->client->get(self::CLIENTS . '/subLinks/' . rawurlencode($subId)));
+        return Raw::stringsOf(self::listed($this->client->get(self::CLIENTS . '/subLinks/' . rawurlencode($subId), carried: $subId), 'links'));
     }
 
     /**
@@ -120,7 +146,7 @@ final class ThreeXuiApi
      */
     public function clientLinks(string $email): array
     {
-        return Raw::stringsOf($this->onClient($email, fn(): mixed => $this->client->get(self::CLIENTS . '/links/' . rawurlencode($email))));
+        return Raw::stringsOf(self::listed($this->onClient($email, fn(): mixed => $this->client->get(self::CLIENTS . '/links/' . rawurlencode($email))), 'links'));
     }
 
     /**
@@ -131,7 +157,7 @@ final class ThreeXuiApi
      */
     public function onlines(): array
     {
-        return Raw::stringsOf($this->client->post(self::CLIENTS . '/onlines'));
+        return Raw::stringsOf(self::listed($this->client->getByPost(self::CLIENTS . '/onlines'), 'clients online'));
     }
 
     /**
@@ -199,27 +225,52 @@ final class ThreeXuiApi
             return;
         }
 
-        throw self::saysNotFound($reason) ? self::missing($email) : new ThreeXuiApiException('POST', $path, 200, $reason);
+        throw $this->verdict($email, new ThreeXuiApiException('POST', $path, 200, $reason));
     }
 
     /**
-     * A GET of one client's `$route`; empty when the panel does not have the client, however it words that.
+     * A GET of one client's `$route`; null when the panel says it does not have what the route reads — the client's row
+     * (its database's "record not found" too: the row asked for), or its counters — or gives null in place of it.
+     * Anything else that is no object is no answer.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      * @throws ProviderException
      */
-    private function clientRead(string $route, string $email): array
+    private function clientRead(string $route, string $email): ?array
     {
         try {
-            return Raw::objectOf($this->client->get(self::CLIENTS . $route . rawurlencode($email)));
+            $raw = $this->client->get(self::CLIENTS . $route . rawurlencode($email));
         } catch (ThreeXuiApiException $e) {
-            return self::isNotFound($e) ? [] : throw $e;
+            $gone = $e->missing !== null && ($route === self::TRAFFIC || $e->missing !== ThreeXuiApiException::COUNTERS);
+
+            return $gone ? null : throw $e;
         }
+
+        return $raw === null || is_array($raw) ? $raw : throw self::without('client');
     }
 
     /**
-     * A call on one client — a write, or a read that must tell a missing client from an empty answer —, its "not found"
-     * however the panel words it a NotFoundException; its `obj` otherwise.
+     * A read's content as the list it should be, null Go's empty one. Another product's content in the same envelope is no
+     * list: read as an empty one, it would say that every client, or inbound, is gone.
+     *
+     * @return list<mixed>
+     * @throws UnexpectedResponseException
+     */
+    private static function listed(mixed $content, string $what): array
+    {
+        $list = $content ?? [];
+
+        return is_array($list) && array_is_list($list) ? $list : throw self::without($what);
+    }
+
+    private static function without(string $what): UnexpectedResponseException
+    {
+        return new UnexpectedResponseException(200, "an answer without the {$what} asked for");
+    }
+
+    /**
+     * A call on one client — a write, or a read that must tell a missing client from an empty answer —, its refusal as
+     * verdict() reads it; its `obj` otherwise.
      *
      * @param \Closure(): mixed $call
      * @throws NotFoundException|ProviderException
@@ -229,23 +280,23 @@ final class ThreeXuiApi
         try {
             return $call();
         } catch (ThreeXuiApiException $e) {
-            throw self::isNotFound($e) ? self::missing($email, $e) : $e;
+            throw $this->verdict($email, $e);
         }
     }
 
-    private static function missing(string $email, ?ThreeXuiApiException $previous = null): NotFoundException
+    /**
+     * A refused call on one client as what it says: "client not found" is the client gone. Its counters, or a record not
+     * said which — an inbound of the client's, say —, are asked about: the client gone only when its own read says so,
+     * else the refusal as it is.
+     */
+    private function verdict(string $email, ThreeXuiApiException $e): ProviderException
     {
-        return new NotFoundException("3x-ui has no client \"{$email}\".", 0, $previous);
-    }
+        try {
+            $gone = $e->missing === ThreeXuiApiException::CLIENT || ($e->missing !== null && $this->client($email) === null);
+        } catch (ProviderException) {
+            $gone = false;
+        }
 
-    private static function isNotFound(ThreeXuiApiException $e): bool
-    {
-        return $e->httpStatus === 404 || self::saysNotFound($e->panelMessage);
-    }
-
-    /** The panel's wording for a row that is not there — in an envelope and in a bulk call's skip reasons alike. */
-    private static function saysNotFound(string $message): bool
-    {
-        return preg_match('/not\s*found|no such|does not exist/i', $message) === 1;
+        return $gone ? new NotFoundException("3x-ui has no client \"{$email}\".", 0, $e) : $e;
     }
 }

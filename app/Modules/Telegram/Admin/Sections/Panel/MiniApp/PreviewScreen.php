@@ -58,7 +58,7 @@ final class PreviewScreen extends BaseScreen
     {
         $app = MiniAppSource::app($admin->api->get('/mini-app'));
         $state = $admin->state(self::ID);
-        $session = is_array($state['session'] ?? null) ? $state['session'] : null;
+        $session = Json::object($state, 'session');
         $theme = ($state['theme'] ?? 'light') === 'dark' ? 'dark' : 'light';
         $view = View::make('👁 پیش‌نمایش مینی‌اپ', ...MiniAppScreen::under())
             ->line('مینی‌اپ را همان‌طور ببینید که یک مشتری در تلگرامش می‌بیند: با حساب، سرویس‌ها و کیف پول خود او.');
@@ -89,7 +89,7 @@ final class PreviewScreen extends BaseScreen
                 'باز تا' => $ends === null ? null : Fmt::date($ends->toIso8601String(), true),
             ]);
             if ($ended) {
-                $view->line('⏰ <b>زمان پیش‌نمایش تمام شد.</b> هر پیش‌نمایش ۳۰ دقیقه باز می‌ماند؛ برای دیدن دوباره، آن را دوباره باز کنید.');
+                $view->line('⏰ <b>زمان پیش‌نمایش تمام شد.</b> هر پیش‌نمایش ۳۰ دقیقه باز می‌ماند؛ برای ادامه، دوباره بازش کنید.');
             } else {
                 $view->row(Button::url('👁 باز کردن پیش‌نمایش', self::address($app, $session, $theme)));
             }
@@ -145,7 +145,7 @@ final class PreviewScreen extends BaseScreen
     /** A preview opened as customer `$user`, kept for the screen: its token, its end and the app's address on this host. */
     private function open(Admin $admin, int $user, string $name): void
     {
-        $preview = (array) ($admin->api->post('/mini-app/preview', ['user_id' => $user])['preview'] ?? []);
+        $preview = Json::part($admin->api->post('/mini-app/preview', ['user_id' => $user]), 'preview');
         $admin->remember(self::ID, ['session' => [
             'user' => $user,
             'name' => $name,

@@ -1,14 +1,14 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { faultsOf, recipeHints } from '@/lib/custom-panel/check'
 import {
+  addedRequest,
   keptMatch,
   lacksEquals,
+  lostWith,
   newLogin,
   newRecipe,
   newRequest,
   newSecret,
-  newSend,
   newToken,
   optionalRequests,
   readRecipe,
@@ -17,12 +17,14 @@ import {
   recipeToSend,
   requestLabel,
   sellsPackages,
+  stringsOf,
   withoutPackages,
   withPackages,
 } from '@/lib/custom-panel/recipe'
+import { fixture } from '@/test/php'
 
 /** A recipe the server's own tests use (tests/Fixtures), as its file holds it. */
-const fixture = (name: string): Record<string, unknown> => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../../../../tests/Fixtures', name), 'utf8')) as Record<string, unknown>
+const kept = (name: string) => fixture(name) as Record<string, unknown>
 
 describe('a new recipe', () => {
   it('holds every required part: the four requests, the user’s required readings and the not-found match', () => {
@@ -42,6 +44,25 @@ describe('a new recipe', () => {
   })
 })
 
+describe('a request added in the editor', () => {
+  it('starts with its likely method and a blank path: a fault until written, never «/» going live as written', () => {
+    const recipe = newRecipe()
+    expect(addedRequest(recipe, 'reset')).toEqual(newRequest('POST', ''))
+    expect(addedRequest(recipe, 'rotate')).toEqual(newRequest('POST', ''))
+    for (const key of ['list', 'configs', 'test', 'balance'] as const) expect(addedRequest(recipe, key)).toEqual(newRequest('GET', ''))
+    recipe.requests.reset = addedRequest(recipe, 'reset')
+    expect(faultsOf(recipeHints(recipe, 'subscription'))).toContainEqual({ at: 'requests.reset.path', message: expect.stringContaining('مسیر خالی است.') })
+  })
+
+  it('starts a term-on-hold request as a copy of its twin, or blank without one', () => {
+    const recipe = newRecipe()
+    const onHold = addedRequest(recipe, 'create_on_hold')
+    expect(onHold).toEqual(recipe.requests.create)
+    expect(onHold).not.toBe(recipe.requests.create)
+    expect(addedRequest({ ...recipe, requests: { ...recipe.requests, update: undefined } }, 'update_on_hold')).toEqual(newRequest('PUT', ''))
+  })
+})
+
 describe('reading a recipe kept or read from a file', () => {
   it('keeps what is right as it was', () => {
     const recipe = newRecipe()
@@ -52,14 +73,43 @@ describe('reading a recipe kept or read from a file', () => {
     expect(readRecipe(JSON.parse(JSON.stringify(recipe)))).toEqual(recipe)
   })
 
-  it('fills a missing required part and drops a part of the wrong kind or an unknown key', () => {
+  it('fills a missing required part blank and drops a part of the wrong kind or an unknown key', () => {
     const read = readRecipe({ version: 1, requests: { get: { method: 'FETCH', path: 7, query: [['a', 1], 'x'] } }, user: { used: 'nope' }, extra: true })
     expect(read.requests.get.method).toBe('GET')
     expect(read.requests.get.path).toBe('7')
     expect(read.requests.get.query).toEqual([['a', '1']])
-    expect(read.requests.create.method).toBe('POST')
+    expect(read.requests.create).toEqual(newRequest('POST', ''))
     expect(read.user.used).toBeUndefined()
     expect('extra' in read).toBe(false)
+  })
+
+  it('leaves a request without its path blank, never «/» — which the server would take as written', () => {
+    const read = readRecipe({ version: 1, requests: { update: { method: 'PUT' }, delete: { method: 'DELETE', path: null } } })
+    expect(read.requests.update?.path).toBe('')
+    expect(read.requests.delete.path).toBe('')
+  })
+
+  it('reads a built recipe without update and delete as faults to fix, not as a recipe that is whole', () => {
+    // As «ساخت خودکار» may build one: the panel's description had no update or delete.
+    const built = recipeToSend(newRecipe()) as unknown as Record<string, Record<string, unknown>>
+    const { update: _update, delete: _delete, ...requests } = built.requests ?? {}
+    const read = readRecipe({ ...built, requests })
+    expect(read.requests.update).toEqual(newRequest('PUT', ''))
+    expect(read.requests.delete).toEqual(newRequest('DELETE', ''))
+    const faults = faultsOf(recipeHints(read, 'subscription'))
+    expect(faults).toContainEqual({ at: 'requests.update.path', message: expect.stringContaining(`«${requestLabel('update', false)}»: مسیر خالی است.`) })
+    expect(faults).toContainEqual({ at: 'requests.delete.path', message: expect.stringContaining(`«${requestLabel('delete', false)}»: مسیر خالی است.`) })
+    // Written back, it is blank still: the server refuses it as the editor does.
+    expect(recipeToSend(read).requests.update?.path).toBe('')
+  })
+
+  it('leaves the user’s name and the on and off words blank when the source left them out: faults, never a guess', () => {
+    const read = readRecipe({ version: 1, values: { unlimited_traffic: 'zero', never_expires: 'zero' }, user: { root: '' } })
+    expect(read.user.name).toBe('')
+    expect(read.values.on).toBe('')
+    expect(read.values.off).toBe('')
+    const faults = faultsOf(recipeHints(read, 'subscription')).map((hint) => hint.at)
+    expect(faults).toEqual(expect.arrayContaining(['user.name', 'values.on', 'values.off']))
   })
 
   it('keeps a success test’s value as written, and one missing missing — never a guessed true', () => {
@@ -77,11 +127,17 @@ describe('reading a recipe kept or read from a file', () => {
     expect(readRecipe(null).requests.get.path).toBe(newRecipe().requests.get.path)
   })
 
-  it('fills the part a sign-in mode needs when the source left it out: what the editor shows is what is sent', () => {
-    expect(readRecipe({ version: 1, auth: { mode: 'token' } }).auth.token).toEqual(newToken())
-    expect(readRecipe({ version: 1, auth: { mode: 'login' } }).auth.login).toEqual(newLogin())
-    const login = readRecipe({ version: 1, auth: { mode: 'login', login: { request: newRequest('POST', '/login'), token_path: 'token', minutes: 30 } } }).auth.login
-    expect(login?.send).toEqual(newSend())
+  it('leaves the part a sign-in mode needs blank when the source left it out: what the editor shows is what is sent, its faults shown', () => {
+    const token = readRecipe({ version: 1, auth: { mode: 'token' } })
+    expect(token.auth.token).toEqual({ in: 'header', name: '', value: '' })
+    expect(faultsOf(recipeHints(token, 'subscription')).map((hint) => hint.at)).toContain('auth.token')
+    const login = readRecipe({ version: 1, auth: { mode: 'login' } })
+    expect(login.auth.login).toEqual({ request: newRequest('POST', ''), token_path: '', minutes: 60 })
+    expect(faultsOf(recipeHints(login, 'subscription')).map((hint) => hint.at)).toContain('auth.login.request.path')
+    // A login request kept without its path is as blank.
+    expect(readRecipe({ version: 1, auth: { mode: 'login', login: { request: { method: 'POST' }, token_path: '', minutes: 30 } } }).auth.login?.request.path).toBe('')
+    const sent = readRecipe({ version: 1, auth: { mode: 'login', login: { request: newRequest('POST', '/login'), token_path: 'token', minutes: 30 } } }).auth.login
+    expect(sent?.send).toEqual({ in: 'header', name: '', value: '' })
     // A cookie session sends no token.
     const cookies = readRecipe({ version: 1, auth: { mode: 'login', login: { request: newRequest('POST', '/login'), token_path: '', minutes: 30 } } }).auth.login
     expect(cookies?.send).toBeUndefined()
@@ -185,26 +241,26 @@ describe('the recipe as it is sent', () => {
 })
 
 describe('the server’s own recipes', () => {
-  it.each(['custom-panel-0.12-rig.json', 'custom-panel-marzban.json', 'custom-panel-connectix.json'])('sends %s as its file holds it', (name) => {
-    const file = fixture(name)
+  it.each(['custom-panel-0.12-rig', 'custom-panel-marzban', 'custom-panel-package'])('sends %s as its file holds it', (name) => {
+    const file = kept(name)
     expect(recipeToSend(readRecipe(file))).toEqual(file)
   })
 
-  it.each(['custom-panel-0.12-rig.json', 'custom-panel-connectix.json'])('sends %s, kept in the server’s order, in that order key for key', (name) => {
-    const file = fixture(name)
+  it.each(['custom-panel-0.12-rig', 'custom-panel-package'])('sends %s, kept in the server’s order, in that order key for key', (name) => {
+    const file = kept(name)
     expect(JSON.stringify(recipeToSend(readRecipe(file)))).toBe(JSON.stringify(file))
   })
 
   it('sends the requests in the server’s order, whatever order a file wrote them in', () => {
-    expect(Object.keys(recipeToSend(readRecipe(fixture('custom-panel-marzban.json'))).requests)).toEqual(['create', 'get', 'update', 'delete', 'reset', 'list', 'rotate', 'create_on_hold'])
+    expect(Object.keys(recipeToSend(readRecipe(kept('custom-panel-marzban'))).requests)).toEqual(['create', 'get', 'update', 'delete', 'reset', 'list', 'rotate', 'create_on_hold'])
   })
 
-  it('reads the Connectix recipe as a package panel’s that gives a username and password', () => {
-    const recipe = readRecipe(fixture('custom-panel-connectix.json'))
+  it('reads the package fixture’s recipe as a package panel’s that gives a username and password', () => {
+    const recipe = readRecipe(kept('custom-panel-package'))
     expect(sellsPackages(recipe)).toBe(true)
     expect(readsCredentials(recipe)).toBe(true)
     expect(recipe.requests.update).toBeDefined()
-    expect(readsCredentials(readRecipe(fixture('custom-panel-0.12-rig.json')))).toBe(false)
+    expect(readsCredentials(readRecipe(kept('custom-panel-0.12-rig')))).toBe(false)
   })
 })
 
@@ -245,11 +301,40 @@ describe('a package panel’s recipe', () => {
     expect(packaged.requests.update?.path).toBe('/mine/{{username}}')
   })
 
+  it('is told what switching the kind loses for good: what the owner wrote — nothing of a new recipe’s example', () => {
+    const fresh = newRecipe()
+    expect(lostWith(fresh, withPackages(fresh))).toEqual([])
+    const packaged = withPackages(fresh)
+    expect(lostWith(packaged, withoutPackages(packaged))).toEqual([])
+
+    const recipe = newRecipe()
+    recipe.requests.reset = newRequest('POST', '/reset')
+    recipe.requests.list = newRequest('GET', '/users')
+    expect(lostWith(recipe, withPackages(recipe))).toEqual([`«${requestLabel('reset', false)}»`])
+
+    const mapped = withPackages(newRecipe())
+    if (mapped.packages) mapped.packages = { ...mapped.packages, items: 'data.mine' }
+    mapped.requests.add_days = newRequest('POST', '/days')
+    expect(lostWith(mapped, withoutPackages(mapped))).toEqual([`«${requestLabel('add_days', true)}»`, 'جای پکیج‌ها در جواب'])
+  })
+
   it('offers its own optional requests: an update («ویرایش مشخصات»), days added, the credit — never the terms panel’s', () => {
     expect(optionalRequests(true)).toEqual(['update', 'list', 'rotate', 'configs', 'test', 'add_days', 'balance'])
     expect(optionalRequests(false)).toEqual(['enable', 'disable', 'reset', 'list', 'rotate', 'configs', 'test', 'create_on_hold', 'update_on_hold', 'balance'])
     expect(requestLabel('update', true)).toBe('ویرایش مشخصات')
     expect(requestLabel('update', false)).toBe('ویرایش کاربر')
+  })
+})
+
+describe('the strings of a JSON body', () => {
+  it('are read at every depth, in their order', () => {
+    expect(stringsOf({ a: 'x', b: ['y', { c: 'z' }, 1, null], d: 'w' })).toEqual(['x', 'y', 'z', 'w'])
+    expect([stringsOf('x'), stringsOf(3), stringsOf(null)]).toEqual([['x'], [], []])
+  })
+
+  it('are read from a body nested thousands deep, as one may be pasted, before it is refused for its depth', () => {
+    const deep = `${'['.repeat(20_000)}"x"${']'.repeat(20_000)}`
+    expect(stringsOf(JSON.parse(deep))).toEqual(['x'])
   })
 })
 

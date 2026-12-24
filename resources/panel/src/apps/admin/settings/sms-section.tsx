@@ -55,10 +55,11 @@ function requestOf(settings: ConfigSmsSettings, values: DriverDraft): ConfigSmsR
  * on the owner's account. A kept key is bound to the API's address: move it and the key must be typed again.
  */
 export function SmsSection({ settings, disabled }: { settings: ConfigSmsSettings; disabled: boolean }) {
-  const group = useConfigGroup<DriverDraft>(
+  const group = useConfigGroup<DriverDraft, ConfigSmsRequest>(
     { ...formOf(settings, settings.driver), agents: settings.agents },
     {
-      save: (values) => api.put('/settings/config/sms', requestOf(settings, values)),
+      save: (body) => api.put('/settings/config/sms', body),
+      request: (values) => requestOf(settings, values),
       saved: 'تنظیمات پیامک ذخیره شد',
       // Whether codes go out is what a website's sign-in by phone number waits for; the credit is the saved key's.
       invalidates: [queryKeys.website, queryKeys.smsCredit],

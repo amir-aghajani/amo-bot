@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Reports\Customers;
 
 use App\Core\Database\Page;
-use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderType;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Payments\Drivers\Wallet\WalletGateway;
@@ -18,6 +17,7 @@ use App\Modules\Support\Models\Ticket;
 use App\Modules\Telegram\Keyboard\InlineKeyboard;
 use App\Modules\Telegram\Messages;
 use App\Modules\Telegram\Reports\ShopReports;
+use App\Modules\Telegram\Texts\ForeignAmount;
 use App\Modules\Telegram\Update\GroupHandler;
 use App\Modules\Telegram\Update\Update;
 use App\Modules\Users\Models\User;
@@ -126,7 +126,7 @@ final class CustomerHistory implements GroupHandler
             $order->id,
             self::purpose($order),
             Money::format($order->amount),
-            self::orderStatus($order->status),
+            $order->status->label(),
             Persian::date($order->created_at),
         ))->all();
         $bought = (clone $theirs)->whereIn('status', Order::KEPT)->where('type', '!=', OrderType::WalletTopUp->value);
@@ -155,13 +155,15 @@ final class CustomerHistory implements GroupHandler
             OrderType::Renewal => 'تمدید' . $client,
             OrderType::ExtraTraffic, OrderType::ExtraTime, OrderType::ExtraDevices => $order->type->label() . ($kind === null ? '' : ' ' . $kind->words($kind->quantityOf($order))) . ($client === '' ? '' : ' برای' . $client),
             OrderType::WalletTopUp => $order->type->label(),
-            OrderType::Traffic => sprintf('%s (%s)', $order->type->label(), Messages::bytes((int) $order->traffic_bytes)),
+            OrderType::Traffic, OrderType::Usage => sprintf('%s (%s)', $order->type->label(), Messages::bytes((int) $order->traffic_bytes)),
         };
     }
 
     /**
-     * «💳 پرداخت‌ها»: a row a payment — its number, amount, method, where it stands, when —, then the money that came in:
-     * the payments paid (not given back), the wallet's aside (that money came in by another).
+     * «💳 پرداخت‌ها»: a row a payment — its number, amount (asked in another currency, what it was worth with its sum there
+     * and the order's Toman apart: ForeignAmount::paymentSum()), method, where it stands, when —, then the money that came
+     * in: the payments paid (not given back), each what it was worth (Payment::takings()), the wallet's aside (that money
+     * came in by another).
      *
      * @return list<string>
      */
@@ -176,14 +178,14 @@ final class CustomerHistory implements GroupHandler
         $lines = $payments->map(static fn(Payment $payment): string => sprintf(
             "پرداخت \u{200E}#%d · %s · %s · %s · %s",
             $payment->id,
-            Money::format($payment->amount),
+            ForeignAmount::paymentSum($payment),
             self::name($payment->method->label),
-            self::paymentStatus($payment->status),
+            $payment->status->label(),
             Persian::date($payment->created_at),
         ))->all();
         [$count, $sum] = Page::tally(
             (clone $theirs)->where('status', PaymentStatus::Paid->value)->whereHas('method', static fn(Builder $method) => $method->where('driver', '!=', WalletGateway::key())),
-            'amount',
+            new Expression(Payment::takings($theirs->getQuery()->getGrammar(), 'payments')),
         );
 
         return [
@@ -211,7 +213,7 @@ final class CustomerHistory implements GroupHandler
             "تیکت \u{200E}#%d · «%s» · %s · %s",
             $ticket->id,
             self::name($ticket->subject),
-            self::ticketStatus($ticket->status),
+            $ticket->status->label(),
             Persian::date($ticket->last_message_at ?? $ticket->created_at),
         ))->all();
         $total = Ticket::of($user)->count();
@@ -220,7 +222,7 @@ final class CustomerHistory implements GroupHandler
             ...$lines,
             ...self::older($total, 'تیکت'),
             '',
-            sprintf('🎫 %s تیکت · %s در انتظار پاسخ', Persian::number($total), Persian::number(Ticket::of($user)->where('status', TicketStatus::Open->value)->count())),
+            sprintf('🎫 %s تیکت · %s %s', Persian::number($total), Persian::number(Ticket::of($user)->where('status', TicketStatus::Open->value)->count()), TicketStatus::Open->label()),
         ];
     }
 
@@ -238,13 +240,14 @@ final class CustomerHistory implements GroupHandler
             return [...$lines, '👥 زیرمجموعه: هنوز کسی را با لینکش نیاورده است.'];
         }
 
-        $buyers = Order::keptPurchases()->whereIn('user_id', $user->referrals()->select('id'))->distinct()->pluck('user_id')->map(intval(...))->all();
+        $bought = Order::keptPurchases()->whereIn('user_id', $user->referrals()->select('id'))->distinct()->count('user_id');
         [, $earned] = Page::tally(ReferralCommission::query()->where('referrer_id', $user->id), 'commission');
         $latest = $user->referrals()->orderByDesc('id')->limit(self::SHOWN)->get();
+        $buyers = Order::keptPurchases()->whereIn('user_id', $latest->modelKeys())->distinct()->pluck('user_id')->map(intval(...))->all();
 
         return [
             ...$lines,
-            sprintf('👥 زیرمجموعه: %s نفر · %s نفر خرید کرده', Persian::number($count), Persian::number(count($buyers))),
+            sprintf('👥 زیرمجموعه: %s نفر · %s نفر خرید کرده', Persian::number($count), Persian::number($bought)),
             '💰 پورسانت دریافتی: ' . Money::format($earned),
             '',
             ...$latest->map(static fn(User $referral): string => sprintf(
@@ -262,43 +265,6 @@ final class CustomerHistory implements GroupHandler
     private static function older(int $total, string $unit): array
     {
         return $total > self::SHOWN ? [sprintf('… و %s %s قدیمی‌تر', Persian::number($total - self::SHOWN), $unit)] : [];
-    }
-
-    /** Where an order stands, in the panels' words. */
-    private static function orderStatus(OrderStatus $status): string
-    {
-        return match ($status) {
-            OrderStatus::Pending => 'در انتظار پرداخت',
-            OrderStatus::Paid => 'پرداخت‌شده',
-            OrderStatus::Processing => 'در حال ساخت',
-            OrderStatus::Fulfilled => 'تکمیل‌شده',
-            OrderStatus::Failed => 'ناموفق',
-            OrderStatus::Cancelled => 'لغوشده',
-            OrderStatus::Refunded => 'بازپرداخت‌شده',
-        };
-    }
-
-    /** Where a payment stands, in the panels' words. */
-    private static function paymentStatus(PaymentStatus $status): string
-    {
-        return match ($status) {
-            PaymentStatus::Pending => 'در انتظار پرداخت',
-            PaymentStatus::AwaitingReview => 'در انتظار بررسی',
-            PaymentStatus::Paid => 'پرداخت‌شده',
-            PaymentStatus::Failed => 'ناموفق',
-            PaymentStatus::Cancelled => 'لغوشده',
-            PaymentStatus::Refunded => 'بازپرداخت‌شده',
-        };
-    }
-
-    /** Where a ticket stands, in the panels' words. */
-    private static function ticketStatus(TicketStatus $status): string
-    {
-        return match ($status) {
-            TicketStatus::Open => 'در انتظار پاسخ',
-            TicketStatus::Answered => 'پاسخ‌داده‌شده',
-            TicketStatus::Closed => 'بسته‌شده',
-        };
     }
 
     private static function name(string $name): string

@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Owner\Agency;
 
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Enums\SellingSuspension;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Door\ApiRefusal;
 use App\Modules\Telegram\Admin\Door\PanelBridge;
+use App\Modules\Telegram\Admin\Sections\Core\ShopScreen;
+use App\Modules\Telegram\Admin\Sections\Customers\Customer;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
+use App\Modules\Telegram\Admin\Sections\Support\Standing;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Answer;
 use App\Modules\Telegram\Admin\Ui\BaseScreen;
@@ -21,7 +25,7 @@ use App\Modules\Telegram\Admin\Ui\Prompt;
 use App\Modules\Telegram\Admin\Ui\View;
 use App\Modules\Telegram\Admin\Ui\Words as UiWords;
 use App\Modules\Telegram\Messages;
-use Illuminate\Support\Carbon;
+use App\Support\Money;
 
 /**
  * One agent — opened by their customer id (Nav::to('agv', 'show', $userId)), read fresh from their customer page's
@@ -39,16 +43,6 @@ use Illuminate\Support\Carbon;
 final class AgentScreen extends BaseScreen
 {
     public const ID = 'agv';
-
-    /** Why an agent's selling is stopped (SELLING_SUSPENSION). */
-    private const SUSPENSIONS = [
-        'expired' => 'تاریخ نمایندگی گذشته است',
-        'minimum' => 'خرید حجم ماه قبل به کف خرید ماهانه نرسید',
-        'manual' => 'فروشگاه اصلی فروش را متوقف کرده است',
-    ];
-
-    /** What a shop whose selling is stopped takes no more of (SUSPENDED_SALES). */
-    private const SUSPENDED_SALES = 'خرید، تمدید، حجم، زمان و کاربر اضافه، شارژ کیف پول و اکانت تست';
 
     public function allows(AdminSeat $seat): bool
     {
@@ -112,7 +106,7 @@ final class AgentScreen extends BaseScreen
                     ? Words::withNote(
                         $admin,
                         'فروش ' . $user . ' متوقف شود؟',
-                        'در ربات ' . $name . ' تا وقتی خودتان «ادامه فروش» را بزنید ' . self::SUSPENDED_SALES . ' تازه انجام نمی‌شود؛ ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند و خودش هم حجم می‌خرد. به او خبر داده می‌شود.',
+                        'تا خودتان «ادامه فروش» را نزنید، در ربات ' . $name . ' ' . Standing::SUSPENDED_SALES . ' تازه انجام نمی‌شود. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند و خودش هم می‌تواند حجم بخرد. به او خبر داده می‌شود.',
                         Button::to('✍️ توقف با توضیح', self::ID, 'susw', $id)->danger(),
                         Button::to('⏭ توقف بدون توضیح', self::ID, 'susn', $id)->danger(),
                         Button::to(UiWords::CANCEL, self::ID, 'show', $id),
@@ -179,40 +173,26 @@ final class AgentScreen extends BaseScreen
      */
     public static function keep(Admin $admin, array $row): array
     {
-        $rows = (array) ($admin->state(AgentsScreen::ID)['rows'] ?? []);
-        $rows[(int) ($row['id'] ?? 0)] = $row;
-        $admin->remember(AgentsScreen::ID, ['rows' => $rows]);
-
-        return $row;
+        return ListScreen::keepRow($admin, AgentsScreen::ID, $row);
     }
 
     /**
-     * The owner's word on an agent's terms (the panel's ownerWord): their selling stopped and why, their end near, or
-     * their month short; null while all is well.
+     * The owner's word on an agent's terms (the panel's ownerWord) — what of them needs an eye now is Standing::concern()'s
+     * —: their selling stopped and why, their end near, or their month short; null while all is well.
      *
      * @param array<string, mixed> $agent
      */
     public static function concern(array $agent): ?string
     {
-        $standing = is_array($agent['standing'] ?? null) ? $agent['standing'] : null;
-        if ($standing === null) {
-            return null;
-        }
-        $warn = (int) ($standing['warn_days'] ?? 0);
-        if (is_array($standing['suspension'] ?? null)) {
-            return '⛔️ فروش متوقف: ' . (self::SUSPENSIONS[(string) ($standing['suspension']['reason'] ?? '')] ?? '') . '. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند.';
-        }
-        $ends = Fmt::moment(is_string($standing['expires_at'] ?? null) ? $standing['expires_at'] : null);
-        if ($ends !== null && self::daysUntil($ends) <= $warn) {
-            return '⚠️ نمایندگی ' . Fmt::date($standing['expires_at']) . ' به پایان می‌رسد؛ بعد از آن فروش رباتش متوقف می‌شود. با «سطح، اعتبار و شرایط فروش» تمدیدش کنید.';
-        }
+        $standing = Json::part($agent, 'standing');
         $month = Json::part($standing, 'month');
-        $monthEnds = Fmt::moment(is_string($month['ends_at'] ?? null) ? $month['ends_at'] : null);
-        if (self::short($standing) && $monthEnds !== null && self::daysUntil($monthEnds) <= $warn) {
-            return '⚠️ کف ماهانه نرسیده: خرید حجم ' . Fmt::e((string) ($month['name'] ?? '')) . ': ' . self::month($standing) . '. اگر تا پایان ماه به کف نرسد، فروش رباتش متوقف می‌شود.';
-        }
 
-        return null;
+        return match (Standing::concern($standing)) {
+            'suspended' => '⛔️ فروش متوقف: ' . Fmt::e(SellingSuspension::tryFrom((string) ($standing['suspension']['reason'] ?? ''))?->words()) . '. ربات، پنل و سرویس‌های فعلی مشتری‌هایش کار می‌کنند.',
+            'expiring' => '⚠️ نمایندگی ' . Fmt::date((string) $standing['expires_at']) . ' به پایان می‌رسد؛ بعد از آن فروش رباتش متوقف می‌شود. با «سطح، اعتبار و شرایط فروش» تمدیدش کنید.',
+            'short' => '⚠️ کف ماهانه نرسیده: خرید حجم ' . Fmt::e((string) ($month['name'] ?? '')) . ': ' . Fmt::money((string) ($month['purchased'] ?? '0')) . ' از ' . Fmt::money((string) $standing['monthly_minimum']) . '. اگر تا پایان ماه به کف نرسد، فروش رباتش متوقف می‌شود.',
+            default => null,
+        };
     }
 
     private function suspend(Admin $admin, int $id, string $note): View
@@ -226,9 +206,7 @@ final class AgentScreen extends BaseScreen
     private function revoke(Admin $admin, int $id, string $note): View
     {
         $admin->api->post("/agency/agents/{$id}/revoke", ['note' => $note]);
-        $rows = (array) ($admin->state(AgentsScreen::ID)['rows'] ?? []);
-        unset($rows[$id], $rows[(string) $id]);
-        $admin->remember(AgentsScreen::ID, ['rows' => $rows]);
+        ListScreen::dropRow($admin, AgentsScreen::ID, $id);
         $admin->notice('✅ نمایندگی لغو شد');
 
         return $admin->open(AgentsScreen::ID);
@@ -239,11 +217,11 @@ final class AgentScreen extends BaseScreen
     {
         $id = (int) ($agent['id'] ?? 0);
         $own = self::own($admin, $id);
-        $bot = is_array($agent['bot'] ?? null) ? $agent['bot'] : null;
-        $standing = is_array($agent['standing'] ?? null) ? $agent['standing'] : null;
+        $bot = Json::object($agent, 'bot');
+        $standing = Json::object($agent, 'standing');
         $counts = Json::part($agent, 'counts');
         $hidden = Json::part($agent, 'hidden');
-        $balance = (string) ($agent['balance'] ?? '0');
+        $credit = (string) ($agent['credit_limit'] ?? '0');
 
         $view = View::make(Icons::AGENTS . ' نماینده ' . Words::user($agent['user'] ?? null), ...[...AgencyScreen::path(), Fmt::bare(AgentsScreen::TITLE)]);
         $concern = self::concern($agent);
@@ -251,25 +229,18 @@ final class AgentScreen extends BaseScreen
             $view->line($concern);
         }
         $view->card([
-            'مشتری' => Words::who($agent['user'] ?? null) . (($agent['status'] ?? null) === 'banned' ? ' · ⛔️ مسدود' : ''),
+            'مشتری' => Words::who($agent['user'] ?? null) . (($agent['status'] ?? null) === 'banned' ? ' · ' . Customer::banned() : ''),
             'ربات' => $bot === null ? 'هنوز ندارد' : self::bot($bot),
-            'حجم باقی‌مانده' => $bot === null ? null : Fmt::bytes((int) ($bot['traffic_balance'] ?? 0)),
+            'حجم باقی‌مانده' => $bot === null ? null : Fmt::trafficBalance((int) ($bot['traffic_balance'] ?? 0)),
             'پنهان' => (int) ($hidden['servers'] ?? 0) > 0 || (int) ($hidden['plans'] ?? 0) > 0 ? Fmt::number((int) ($hidden['servers'] ?? 0)) . ' سرور، ' . Fmt::number((int) ($hidden['plans'] ?? 0)) . ' پلن' : null,
-            'سطح' => Fmt::e(Fmt::name((string) ($agent['level']['name'] ?? ''))) . ' · هر گیگابایت ' . Fmt::money((string) ($agent['level']['price_per_gb'] ?? '0')),
-            'موجودی کیف پول' => Fmt::e(Messages::balance($balance)),
-            'اعتبار' => (float) ($agent['credit_limit'] ?? 0) > 0 ? Fmt::money((string) $agent['credit_limit']) : 'ندارد',
+            'سطح' => AgencyLevelScreen::priced(Json::part($agent, 'level')),
+            'موجودی کیف پول' => Fmt::e(Messages::balance((string) ($agent['balance'] ?? '0'))),
+            'اعتبار' => Money::isPositive($credit) ? Fmt::money($credit) : 'ندارد',
             'مشتری‌های ربات' => Fmt::number((int) ($counts['customers'] ?? 0)),
             'سرویس‌های فروخته‌شده' => Fmt::number((int) ($counts['sold'] ?? 0)) . ' · ' . Fmt::number((int) ($counts['active'] ?? 0)) . ' فعال',
         ]);
         if ($standing !== null) {
-            $month = Json::part($standing, 'month');
-            $view->section('📋 شرایط فروش')->card([
-                'پایان نمایندگی' => is_string($standing['expires_at'] ?? null) ? Fmt::date($standing['expires_at']) . ' (' . self::left($standing['expires_at']) . ')' : AgencyEnd::NONE,
-                'خرید حجم ' . (string) ($month['name'] ?? '') => ($standing['monthly_minimum'] ?? null) === null
-                    ? Fmt::money((string) ($month['purchased'] ?? '0')) . ' · بدون کف ماهانه'
-                    : self::month($standing) . (Json::on($month, 'judged') ? '' : ' (این ماه سنجیده نمی‌شود)'),
-                'فروش' => is_array($standing['suspension'] ?? null) ? 'متوقف: ' . Fmt::e(self::SUSPENSIONS[(string) ($standing['suspension']['reason'] ?? '')] ?? '') : 'باز',
-            ]);
+            $view->section('📋 شرایط فروش')->card(Standing::facts($standing));
         }
 
         $suspension = is_array($standing['suspension'] ?? null) ? (string) ($standing['suspension']['reason'] ?? '') : null;
@@ -286,7 +257,7 @@ final class AgentScreen extends BaseScreen
                 $own ? null : Button::to('🙈 پنهان از فروشگاهش', AgentHiddenScreen::ID, 'show', $id),
             )
                 ->row(
-                    Button::to(Icons::SHOP_SWITCH . ' باز کردن فروشگاه', 'shop', 'pick', (int) ($bot['id'] ?? 0)),
+                    Button::to(Icons::SHOP_SWITCH . ' باز کردن فروشگاه', ShopScreen::ID, 'pick', (int) ($bot['id'] ?? 0)),
                     $username !== null ? Button::url('🤖 ربات او', 'https://t.me/' . $username) : null,
                 );
         }
@@ -316,42 +287,5 @@ final class AgentScreen extends BaseScreen
         };
 
         return $name . ' · ' . $state;
-    }
-
-    /** @param array<string, mixed> $standing */
-    private static function short(array $standing): bool
-    {
-        $month = Json::part($standing, 'month');
-
-        return ($standing['monthly_minimum'] ?? null) !== null && Json::on($month, 'judged') && (float) ($month['purchased'] ?? 0) < (float) $standing['monthly_minimum'];
-    }
-
-    /**
-     * «۲۵۰٬۰۰۰ تومان از ۵۰۰٬۰۰۰ تومان» — this month's purchases against the minimum.
-     *
-     * @param array<string, mixed> $standing
-     */
-    private static function month(array $standing): string
-    {
-        return Fmt::money((string) ($standing['month']['purchased'] ?? '0')) . ' از ' . Fmt::money((string) ($standing['monthly_minimum'] ?? '0'));
-    }
-
-    /** Whole days until a moment, a part of one counting as one; 0 once it passed. */
-    private static function daysUntil(Carbon $moment): int
-    {
-        return max(0, (int) ceil(($moment->getTimestamp() - Carbon::now()->getTimestamp()) / 86_400));
-    }
-
-    /** «۵ روز مانده», «۳ ساعت مانده», «تمام شده». */
-    private static function left(string $iso): string
-    {
-        $moment = Fmt::moment($iso);
-        $seconds = $moment === null ? 0 : $moment->getTimestamp() - Carbon::now()->getTimestamp();
-
-        return match (true) {
-            $seconds <= 0 => 'تمام شده',
-            $seconds < 86_400 => Fmt::number((int) ceil($seconds / 3600)) . ' ساعت مانده',
-            default => Fmt::number((int) ceil($seconds / 86_400)) . ' روز مانده',
-        };
     }
 }

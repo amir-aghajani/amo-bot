@@ -11,7 +11,9 @@ use App\Modules\Tutorials\Models\TutorialGuide;
 use App\Modules\Tutorials\Models\TutorialMedia;
 use App\Modules\Tutorials\Models\TutorialPlatform;
 use App\Modules\Tutorials\Services\DefaultTutorials;
+use App\Modules\Tutorials\Services\GuideCopier;
 use App\Modules\Tutorials\Services\GuideMedia;
+use App\Modules\Tutorials\Services\MainShopTutorials;
 use App\Modules\Tutorials\Services\PublishedTutorials;
 use App\Modules\Tutorials\Services\TutorialFiles;
 use App\Modules\Tutorials\Services\Tutorials;
@@ -22,7 +24,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 /**
  * The panels' «آموزش‌ها» (both panels, the shop the tab shows): the platforms, their guides and the guides' media — add,
- * change, switch, order, delete —, a file's preview, and «بازگرداندن پیش‌فرض‌ها».
+ * change, switch, order, delete, a guide copied, a file replaced —, a file's preview, «بازگرداندن پیش‌فرض‌ها», and in
+ * an agent's shop «کپی از فروشگاه اصلی».
  */
 final class TutorialsController extends ApiController
 {
@@ -31,6 +34,8 @@ final class TutorialsController extends ApiController
         private readonly GuideMedia $media,
         private readonly DefaultTutorials $defaults,
         private readonly PublishedTutorials $published,
+        private readonly GuideCopier $copier,
+        private readonly MainShopTutorials $mainShop,
     ) {}
 
     /** GET /tutorials */
@@ -132,7 +137,7 @@ final class TutorialsController extends ApiController
         $switches = [];
         foreach (['is_active', 'featured'] as $field) {
             if (array_key_exists($field, $input)) {
-                $switches[$field] = Input::isBoolean($input[$field]) ? Input::truthy($input[$field]) : throw ValidationException::on($field, Validation::NOT_A_SWITCH);
+                $switches[$field] = Input::switch($input, $field);
             }
         }
         if ($switches === []) {
@@ -152,6 +157,18 @@ final class TutorialsController extends ApiController
         $this->tutorials->deleteGuide($this->load(TutorialGuide::class, $args));
 
         return $this->noContent($response);
+    }
+
+    /**
+     * POST /tutorials/guides/{id}/copy — {platform_id, title?}: the copy, switched off, and how many media were left out.
+     *
+     * @param array<string, string> $args
+     */
+    public function copyGuide(Request $request, Response $response, array $args): Response
+    {
+        $copied = $this->copier->copy($this->load(TutorialGuide::class, $args), $this->input($request));
+
+        return $this->json($response, ['guide' => $this->tutorials->presentGuide($copied['guide']), 'left_out' => $copied['left_out']], 201);
     }
 
     /**
@@ -184,6 +201,25 @@ final class TutorialsController extends ApiController
     public function updateMedia(Request $request, Response $response, array $args): Response
     {
         return $this->presentMedia($response, $this->media->update($this->load(TutorialMedia::class, $args), $this->input($request)));
+    }
+
+    /**
+     * POST /tutorials/media/{id}/replace — a file as a form (`file`): the new item, in the old one's place.
+     *
+     * @param array<string, string> $args
+     */
+    public function replaceMedia(Request $request, Response $response, array $args): Response
+    {
+        $media = $this->load(TutorialMedia::class, $args);
+        $file = $this->uploadedFile($request) ?? throw ValidationException::on('file', TutorialFiles::NO_FILE);
+
+        return $this->presentMedia($response, $this->media->replace($media, $file), 201);
+    }
+
+    /** POST /tutorials/copy-main — in an agent's shop (either panel, either bot door): what of the main shop's guides it added. */
+    public function copyMain(Request $request, Response $response): Response
+    {
+        return $this->json($response, $this->mainShop->copyInto());
     }
 
     /**

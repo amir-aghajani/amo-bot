@@ -48,7 +48,7 @@ final class OwnerPackageServersTest extends BotTestCase
         $this->owner();
         $this->terms = $this->sellingServer('آلمان');
         $this->service(ProviderRegistry::class)->register(new FakePackageDriver());
-        $this->packages = $this->fakeServer('کانکتیکس', ['driver' => FakePackageDriver::KEY]);
+        $this->packages = $this->fakeServer('فروشنده', ['driver' => FakePackageDriver::KEY]);
         $this->gold = $this->package($this->packages, 'gold', 'Gold', 30, ['package_price' => '12.5 USD']);
     }
 
@@ -63,6 +63,9 @@ final class OwnerPackageServersTest extends BotTestCase
     {
         $this->packages->update(['meta' => [PanelBalances::META => ['available' => '125.50', 'blocked' => false, 'read_at' => now()->toIso8601String()]]]);
         $this->package($this->packages, 'old', 'Old', 10, ['enabled' => false]);
+
+        $this->tapAs(Nav::to('sv'));
+        self::assertContains('🟡 فروشنده · ۰ سرویس · ۱/۲ پکیج', $this->buttonLabels(0), 'its row counts packages, not inbounds');
 
         $this->tapAs(Nav::to('svv', 'show', $this->packages->id));
         $page = $this->said()[0];
@@ -79,8 +82,8 @@ final class OwnerPackageServersTest extends BotTestCase
         $this->tapAs(Nav::to('svi', 'show', $this->packages->id));
         $list = $this->said()[0];
         self::assertStringContainsString('<b>' . ServerWords::PACKAGES . '</b>', $list);
-        self::assertStringContainsString("🟢 <b>Gold</b> · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر · قیمت در پنل: \u{2068}12.5 USD\u{2069}", $list);
-        self::assertStringContainsString('<b>Old</b> · ۱۰ گیگابایت · ۳۰ روز · ۱ کاربر — دیگر روی پنل فروخته نمی‌شود.', $list);
+        self::assertStringContainsString('🟢 <b>' . Fmt::name('Gold') . "</b> · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر · قیمت در پنل: \u{2068}12.5 USD\u{2069}", $list);
+        self::assertStringContainsString('<b>' . Fmt::name('Old') . '</b> · ۱۰ گیگابایت · ۳۰ روز · ۱ کاربر — دیگر روی پنل فروخته نمی‌شود.', $list);
         self::assertSame([Nav::to('svi', 'sell', $this->gold->id, 0, $this->packages->id)], array_values(array_filter($this->callbacks(0), static fn(string $data): bool => str_contains($data, ':sell:'))), 'a switch for the one still sold');
 
         $this->tapAs(Nav::to('svi', 'sell', $this->gold->id, 0, $this->packages->id));
@@ -132,7 +135,7 @@ final class OwnerPackageServersTest extends BotTestCase
 
         $this->tapAs(Nav::to('ple', 'edit', $plan->id));
         $this->tapAs(Nav::to('pls', 'add'));
-        self::assertContains('🟢 کانکتیکس · ۱ پکیج', $this->buttonLabels(0), 'its packages for sale counted');
+        self::assertContains('🟢 فروشنده · ۱ پکیج', $this->buttonLabels(0), 'its packages for sale counted');
         $this->tapAs(Nav::to('pls', 'pick', $this->packages->id));
         $picker = $this->said()[0];
         self::assertStringContainsString('یکی از پکیج‌های این سرور را انتخاب کنید', $picker);
@@ -142,7 +145,7 @@ final class OwnerPackageServersTest extends BotTestCase
 
         $this->tapAs(Nav::to('pls', 'pk', $this->gold->id));
         self::assertSame('✅ پکیج «Gold» انتخاب شد؛ حجم، مدت و تعداد کاربر پلن همان پکیج شد: ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر', $this->popup());
-        self::assertStringContainsString('• کانکتیکس · پکیج «Gold» · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر', $this->said()[0]);
+        self::assertStringContainsString('• فروشنده · پکیج «Gold» · ۳۰ گیگابایت · ۳۰ روز · ۱ کاربر', $this->said()[0]);
 
         // An older whole-server button on it shows its packages instead.
         $this->tapAs(Nav::to('pls', 'all', $this->packages->id));
@@ -155,7 +158,7 @@ final class OwnerPackageServersTest extends BotTestCase
         self::assertSame([$this->gold->id], $plan->servers()->where('server_id', $this->packages->id)->sole()->inbounds()->pluck('server_inbounds.id')->all());
 
         $this->tapAs(Nav::to('plv', 'show', $plan->id));
-        self::assertStringContainsString('• کانکتیکس · پکیج «Gold»', $this->said()[0], "the plan's page names its package");
+        self::assertStringContainsString('• فروشنده · پکیج «Gold»', $this->said()[0], "the plan's page names its package");
     }
 
     public function testAPackageOfMegabytesSetsThePlansTrafficInHundredthsOfAGigabyte(): void
@@ -176,7 +179,7 @@ final class OwnerPackageServersTest extends BotTestCase
 
     public function testAnotherPackageServersPackageOfOtherTermsIsTheApisRefusalOnTheSummary(): void
     {
-        $other = $this->fakeServer('کانکتیکس ۲', ['driver' => FakePackageDriver::KEY]);
+        $other = $this->fakeServer('فروشنده ۲', ['driver' => FakePackageDriver::KEY]);
         $big = $this->package($other, 'big', 'Big', 50);
         $plan = $this->plan([], $this->terms);
 
@@ -184,11 +187,11 @@ final class OwnerPackageServersTest extends BotTestCase
         $this->tapAs(Nav::to('pls', 'add'));
         $this->tapAs(Nav::to('pls', 'pk', $this->gold->id));
         $this->tapAs(Nav::to('pls', 'pk', $big->id));
-        self::assertStringContainsString('⚠️ ' . sprintf(ServerSelector::PACKAGE_MISMATCH, 'Gold', 'کانکتیکس'), $this->said()[0], 'the first one no longer the plan\'s, before the save');
+        self::assertStringContainsString('⚠️ ' . sprintf(ServerSelector::PACKAGE_MISMATCH, 'Gold', 'فروشنده'), $this->said()[0], 'the first one no longer the plan\'s, before the save');
 
         $this->tapAs(Nav::to('ple', 'save'));
         self::assertStringContainsString('ذخیره نشد', (string) $this->popup());
-        self::assertStringContainsString(Fmt::e(sprintf(ServerSelector::PACKAGE_MISMATCH, 'Gold', 'کانکتیکس')), $this->said()[0], 'the API\'s own words');
+        self::assertStringContainsString(Fmt::e(sprintf(ServerSelector::PACKAGE_MISMATCH, 'Gold', 'فروشنده')), $this->said()[0], 'the API\'s own words');
         self::assertSame(1, $plan->servers()->count(), 'nothing saved');
     }
 
@@ -198,17 +201,17 @@ final class OwnerPackageServersTest extends BotTestCase
         $service = $this->subscription($ali, $this->plan([], $this->terms), $this->terms, 'ali_1');
 
         $this->tapAs(Nav::to('sbv', 'mv', $service->id));
-        self::assertStringContainsString('⛔️ کانکتیکس: ' . SubscriptionActions::PACKAGE_MOVE_TO, $this->said()[0]);
+        self::assertStringContainsString('⛔️ فروشنده: ' . SubscriptionActions::PACKAGE_MOVE_TO, $this->said()[0]);
         self::assertNotContains(Nav::to('sbv', 'mvs', $service->id, $this->packages->id), $this->callbacks(0));
 
         $this->tapAs(Nav::to('svmn', 'new', $this->terms->id));
         $this->tapAs(Nav::to('svmn', 'target'));
-        self::assertStringContainsString('⛔️ کانکتیکس — ' . SubscriptionActions::PACKAGE_MOVE_TO, implode("\n", $this->said()), 'nor a whole server\'s services');
+        self::assertStringContainsString('⛔️ فروشنده — ' . SubscriptionActions::PACKAGE_MOVE_TO, implode("\n", $this->said()), 'nor a whole server\'s services');
 
         $this->tapAs(Nav::to('css', 'e', 8));
         $labels = implode("\n", $this->buttonLabels(0));
         self::assertStringContainsString('آلمان', $labels);
-        self::assertStringNotContainsString('کانکتیکس', $labels, 'nothing is built on it');
+        self::assertStringNotContainsString('فروشنده', $labels, 'nothing is built on it');
 
         $this->service(ProviderRegistry::class)->unregister(FakePackageDriver::KEY);
         $this->service(ProviderRegistry::class)->register(new FakePackageDriver(addDays: true));

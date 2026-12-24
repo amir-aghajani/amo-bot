@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Log\NullLogger;
 use Tests\Support\FakePanel;
+use Tests\Support\PanelDescription;
 
 /**
  * Every request the Marzban connector sends — each ProviderInterface method's, and the sign-in before them — is an
@@ -38,9 +39,6 @@ final class MarzbanContractTest extends TestCase
 
     /** A user's admin as Marzban answers it; a user no admin owns has `admin: null`. */
     private const ADMIN = ['username' => 'admin', 'is_sudo' => true, 'telegram_id' => null, 'discord_webhook' => null, 'users_usage' => null];
-
-    /** @var array<string, mixed>|null */
-    private static ?array $spec = null;
 
     private FakePanel $panel;
 
@@ -109,13 +107,11 @@ final class MarzbanContractTest extends TestCase
         self::assertStringStartsWith(self::BASE_PATH . '/', $request->getUri()->getPath(), 'every request goes under the panel\'s address');
         $path = substr($request->getUri()->getPath(), strlen(self::BASE_PATH));
 
-        [$template, $operation] = self::operation($method, $path);
+        $api = PanelDescription::of('marzban');
+        [$template, $operation] = $api->operation($method, $path);
         self::assertNotNull($operation, "{$method} {$path} is not in the panel's description");
         $key = "{$method} {$template}";
-
-        parse_str($request->getUri()->getQuery(), $query);
-        $described = array_column(array_filter($operation['parameters'] ?? [], static fn(array $parameter): bool => $parameter['in'] === 'query'), 'name');
-        self::assertSame([], array_values(array_diff(array_keys($query), $described)), "{$key} is sent query parameters the panel does not describe");
+        self::assertNull($misfit = $api->misaddressed($template, $operation, $path, $request->getUri()->getQuery()), "{$key}: {$misfit}");
 
         // The admin's token where the operation asks for it (OAuth2PasswordBearer), and nowhere else.
         self::assertSame(isset($operation['security']), $request->hasHeader('Authorization'), "{$key}: the admin's token exactly where it is asked for");
@@ -140,114 +136,7 @@ final class MarzbanContractTest extends TestCase
         }
         self::assertIsArray($sent, "{$key} is sent an object");
 
-        $schema = self::resolve($content[$type]['schema']);
-        self::assertSame([], array_values(array_diff(array_keys($sent), array_keys($schema['properties'] ?? []))), "{$key} is sent fields the panel does not describe");
-        foreach ($schema['required'] ?? [] as $required) {
-            self::assertArrayHasKey($required, $sent, "{$key} needs {$required}");
-        }
-        self::assertNull(self::misfit($sent, $schema), "{$key}: " . self::misfit($sent, $schema));
-    }
-
-    /**
-     * Why `$value` does not fit `$schema` — the part of JSON Schema the description uses: a reference, a choice of
-     * schemas, an enum, a type, a pattern, a minimum, an object's properties, keys and other values, an array's items —;
-     * null when it fits.
-     *
-     * @param array<string, mixed> $schema
-     */
-    private static function misfit(mixed $value, array $schema, string $at = '$'): ?string
-    {
-        if (isset($schema['$ref'])) {
-            return self::misfit($value, self::resolve($schema), $at);
-        }
-        if (isset($schema['anyOf'])) {
-            foreach ($schema['anyOf'] as $branch) {
-                if (self::misfit($value, $branch, $at) === null) {
-                    return null;
-                }
-            }
-
-            return "{$at} fits none of its schemas";
-        }
-        if (isset($schema['enum']) && !in_array($value, $schema['enum'], true)) {
-            return "{$at} is none of " . implode(', ', $schema['enum']);
-        }
-
-        $type = $schema['type'] ?? null;
-        $fits = match ($type) {
-            'string' => is_string($value) && (!isset($schema['pattern']) || preg_match('/' . $schema['pattern'] . '/', $value) === 1),
-            'integer' => is_int($value) && $value >= ($schema['minimum'] ?? PHP_INT_MIN),
-            'number' => (is_int($value) || is_float($value)) && $value >= ($schema['minimum'] ?? PHP_INT_MIN),
-            'boolean' => is_bool($value),
-            'null' => $value === null,
-            // JSON's {} decodes to an empty array.
-            'object' => is_array($value) && ($value === [] || !array_is_list($value)),
-            'array' => is_array($value) && array_is_list($value),
-            default => true,
-        };
-        if (!$fits) {
-            return "{$at} is no {$type} as described";
-        }
-
-        if ($type === 'object' && is_array($value)) {
-            foreach ($value as $name => $item) {
-                $name = (string) $name;
-                if (isset($schema['propertyNames']) && ($reason = self::misfit($name, $schema['propertyNames'], "{$at}[key {$name}]")) !== null) {
-                    return $reason;
-                }
-                $itemSchema = $schema['properties'][$name] ?? (is_array($schema['additionalProperties'] ?? null) ? $schema['additionalProperties'] : null);
-                if ($itemSchema !== null && ($reason = self::misfit($item, $itemSchema, "{$at}.{$name}")) !== null) {
-                    return $reason;
-                }
-            }
-        }
-        if ($type === 'array' && is_array($value) && isset($schema['items'])) {
-            foreach ($value as $i => $item) {
-                if (($reason = self::misfit($item, $schema['items'], "{$at}[{$i}]")) !== null) {
-                    return $reason;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * A schema with its reference followed.
-     *
-     * @param array<string, mixed> $schema
-     * @return array<string, mixed>
-     */
-    private static function resolve(array $schema): array
-    {
-        while (isset($schema['$ref'])) {
-            $schema = self::spec()['components']['schemas'][substr($schema['$ref'], strlen('#/components/schemas/'))];
-        }
-
-        return $schema;
-    }
-
-    /**
-     * The described operation `$method $path` is, with the template that matched.
-     *
-     * @return array{string, array<string, mixed>|null}
-     */
-    private static function operation(string $method, string $path): array
-    {
-        foreach (self::spec()['paths'] as $template => $operations) {
-            $pattern = '#^' . preg_replace('/\\\{[^}]+\\\}/', '[^/]+', preg_quote((string) $template, '#')) . '$#';
-            if (preg_match($pattern, $path) === 1 && isset($operations[strtolower($method)])) {
-                return [(string) $template, $operations[strtolower($method)]];
-            }
-        }
-
-        return [$path, null];
-    }
-
-    /** @return array<string, mixed> */
-    private static function spec(): array
-    {
-        return self::$spec ??= json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/Fixtures/marzban-openapi.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertNull($misfit = $api->misfit($sent, $content[$type]['schema'], 'body', request: true), "{$key}: {$misfit}");
     }
 
     /** @return list<string> The requests sent, "METHOD /path" under the panel's address. */

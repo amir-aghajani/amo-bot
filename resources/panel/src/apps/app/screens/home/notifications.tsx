@@ -3,13 +3,13 @@ import { useInfiniteQuery, useMutation, type InfiniteData } from '@tanstack/reac
 import { BellOff, CheckCheck } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { keys, queryClient } from '@/apps/app/lib/query'
-import { store } from '@/apps/app/lib/store'
+import { problemOf, store } from '@/apps/app/lib/store'
 import { noticeLines, noticeLink, noticeLook } from '@/apps/app/screens/home/parts/notice'
 import { tap } from '@/apps/app/telegram/haptics'
 import { inPreview } from '@/apps/app/telegram/webapp'
 import { Button } from '@/apps/app/ui/button'
 import { Screen } from '@/apps/app/ui/screen'
-import { Empty, ErrorView, LoadingBlocks } from '@/apps/app/ui/states'
+import { Empty, FirstRead, LoadingBlocks, Refusal } from '@/apps/app/ui/states'
 import { IconTile } from '@/apps/app/ui/visuals'
 import type { StoreAccountResponse, StoreNotification, StoreNotificationsResponse } from '@/lib/api-types'
 import { formatDate, timeAgo } from '@/lib/format'
@@ -115,10 +115,10 @@ export default function NotificationsScreen() {
         )
       }
     >
-      {feed.isError && pages === undefined ? (
-        <ErrorView error={feed.error} retry={() => void feed.refetch()} />
-      ) : pages === undefined ? (
-        <LoadingBlocks count={5} />
+      {feed.data === undefined ? (
+        <FirstRead of={feed}>
+          <LoadingBlocks count={5} />
+        </FirstRead>
       ) : notices.length === 0 ? (
         <Empty icon={BellOff} title="اعلانی ندارید" text="خبرهای فروشگاه درباره سفارش‌ها، سرویس‌ها و کیف پول شما اینجا می‌آید." />
       ) : (
@@ -128,6 +128,7 @@ export default function NotificationsScreen() {
               <NoticeRow key={notice.id} notice={notice} onOpen={() => open(notice)} />
             ))}
           </ul>
+          {feed.isFetchNextPageError && <Refusal>{problemOf(feed.error)}</Refusal>}
           {feed.hasNextPage && (
             <Button variant="secondary" block busy={feed.isFetchingNextPage} onClick={() => void feed.fetchNextPage()}>
               اعلان‌های بیشتر

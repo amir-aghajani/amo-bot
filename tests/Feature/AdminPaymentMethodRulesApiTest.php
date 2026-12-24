@@ -26,6 +26,7 @@ use App\Modules\Telegram\Admin\OwnerLinks;
 use App\Modules\Users\Models\User;
 use App\Support\Validation;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
 
@@ -227,7 +228,7 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
         $this->assertRefusedUnder('min_account_days', $refused, $this->putJson($path, $form + ['min_account_days' => '-1']));
 
         $wallet = "/api/admin/payment-methods/{$this->walletMethod()->id}";
-        $this->assertRefusedUnder('min_account_days', 'کیف پول عمر حساب نمی‌پرسد؛ این شرط فقط برای روش‌های دیگر است.', $this->unchecked()->putJson($wallet, ['label' => 'کیف پول', 'min_account_days' => 10]));
+        $this->assertRefusedUnder('min_account_days', 'کیف پول شرط عمر حساب ندارد؛ این شرط فقط برای روش‌های دیگر است.', $this->unchecked()->putJson($wallet, ['label' => 'کیف پول', 'min_account_days' => 10]));
         self::assertSame(200, $this->unchecked()->putJson($wallet, ['label' => 'کیف پول', 'min_account_days' => null])->getStatusCode(), 'none is no age: taken, though the wallet\'s form names no such field');
         self::assertNull($this->walletMethod()->min_account_days);
     }
@@ -258,6 +259,50 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
         $this->assertRefusedUnder('expected_rule', RuleChangedException::ON_NONE, $this->putJson($this->own($this->card), ['rule' => null, 'expected_rule' => 'block']));
         self::assertSame(200, $this->putJson($this->own($this->card), ['rule' => 'allow', 'expected_rule' => null])->getStatusCode(), 'the page showed none: put on');
         self::assertSame(200, $this->putJson($this->own($this->card), ['rule' => null])->getStatusCode(), 'nothing said: whichever list');
+    }
+
+    /**
+     * Two admins at one instant, each with the page as it was: the second's change, judged by what it read before the
+     * first's was written, is refused as one drawn earlier is — moving a customer, putting a new one on, and one taken
+     * off meanwhile alike.
+     */
+    public function testAChangeWrittenAsAnotherAdminsLandsIsRefusedNotWrittenOverIt(): void
+    {
+        $keys = ['payment_method_id' => $this->card->id, 'user_id' => $this->ali->id];
+        $rows = fn(): Builder => $this->db()->table('payment_method_users')->where($keys);
+        $this->putJson($this->own($this->card), ['rule' => 'allow', 'note' => 'مشتری قدیمی']);
+
+        // «allow» again with a new note, as another admin blocks them.
+        $this->asWritten('update', static fn(): int => $rows()->update(['rule' => 'block', 'note' => 'رسید جعلی']));
+        $this->assertRefusedUnder('expected_rule', sprintf(RuleChangedException::ON_A_LIST, '«لیست سیاه»'), $this->putJson($this->own($this->card), ['rule' => 'allow', 'note' => 'تایید شد', 'expected_rule' => 'allow']));
+        self::assertSame([MethodRule::Block, 'رسید جعلی'], [PaymentMethodUser::query()->sole()->rule, PaymentMethodUser::query()->sole()->note], 'the first one\'s word stands');
+
+        // Moved to the other list, as another admin takes them off.
+        $this->asWritten('update', static fn(): int => $rows()->delete());
+        $this->assertRefusedUnder('expected_rule', RuleChangedException::ON_NONE, $this->putJson($this->own($this->card), ['rule' => 'allow', 'expected_rule' => 'block']));
+        self::assertSame(0, PaymentMethodUser::query()->count());
+
+        // Put on a list the page showed none of, as another admin puts them on the other.
+        $this->asWritten('insert into', static fn(): bool => $rows()->insert($keys + ['bot_id' => PaymentMethod::query()->findOrFail($keys['payment_method_id'])->bot_id, 'rule' => 'block', 'note' => 'رسید جعلی']));
+        $this->assertRefusedUnder('expected_rule', sprintf(RuleChangedException::ON_A_LIST, '«لیست سیاه»'), $this->putJson($this->own($this->card), ['rule' => 'allow', 'expected_rule' => null]));
+        self::assertSame(MethodRule::Block, PaymentMethodUser::query()->sole()->rule);
+
+        // Nothing said of what the page showed: the last word is the one that stays.
+        self::assertSame(200, $this->putJson($this->own($this->card), ['rule' => 'allow'])->getStatusCode());
+        self::assertSame(MethodRule::Allow, PaymentMethodUser::query()->sole()->rule);
+    }
+
+    /** `$meanwhile` runs once, as the next `$verb` («update», «insert into») of a rule is about to: another request at that moment. */
+    private function asWritten(string $verb, \Closure $meanwhile): void
+    {
+        $sql = $verb . ' ' . $this->db()->getQueryGrammar()->wrapTable('payment_method_users');
+        $done = false;
+        $this->db()->beforeExecuting(static function (string $query) use ($sql, $meanwhile, &$done): void {
+            if (!$done && str_starts_with($query, $sql)) {
+                $done = true;
+                $meanwhile();
+            }
+        });
     }
 
     /** Put on the list they are on with no note typed (the panel's picker, the bot's «🚫 بدون توضیح»): their note and who set it stay. */
@@ -299,15 +344,7 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
         self::assertSame(200, $this->putJson($this->storeApi($website, "/admin/users/{$this->ali->id}/payment-methods/{$this->card->id}"), ['rule' => 'block'])->getStatusCode(), 'a customer\'s: theirs to rule');
 
         $rules = $this->service(PaymentMethodRules::class);
-        $refused = static function (\Closure $change): string {
-            try {
-                $change();
-
-                return 'changed';
-            } catch (DomainRuleException $e) {
-                return $e->getMessage();
-            }
-        };
+        $refused = self::outcome(...);
         self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->setForCustomer($agent, $this->card, $this->groupAdminActor(), ['rule' => 'block'])));
         self::assertSame('changed', $refused(fn() => $rules->setForCustomer($other, $this->card, $this->groupAdminActor(), ['rule' => 'block'])), 'another admin\'s, from the report group');
 
@@ -331,15 +368,7 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
             $card = $this->cardMethod('کارت نماینده');
             $staff = (new Principal(PrincipalKind::Staff, '@staff', CurrentBot::get(), customer: $this->admin(['telegram_id' => 9393, 'username' => 'staff'])))->actor();
             $rules = $this->service(PaymentMethodRules::class);
-            $refused = static function (\Closure $change): string {
-                try {
-                    $change();
-
-                    return 'changed';
-                } catch (DomainRuleException $e) {
-                    return $e->getMessage();
-                }
-            };
+            $refused = self::outcome(...);
 
             self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->setForCustomer($agents, $card, $this->groupAdminActor(), ['rule' => 'block'])), 'from the report group');
             self::assertSame(ActorRefusedException::AGENT_ACCOUNT, $refused(fn() => $rules->setForCustomer($agents, $card, $staff, ['rule' => 'block'])), 'from the website');
@@ -363,6 +392,18 @@ final class AdminPaymentMethodRulesApiTest extends HttpTestCase
         User::query()->whereKey($this->ali->id)->update(['telegram_id' => null, 'email' => 'ali@example.com']);
         $states = array_column($this->decode($this->get("/api/admin/users/{$this->ali->id}/payment-methods"))['methods'], 'state', 'id');
         self::assertSame('off', $states[$rialit->id]);
+    }
+
+    /** What came of a change asked of the service: «changed», or the words it was refused with. */
+    private static function outcome(\Closure $change): string
+    {
+        try {
+            $change();
+
+            return 'changed';
+        } catch (DomainRuleException $e) {
+            return $e->getMessage();
+        }
     }
 
     private function users(string $more = ''): string

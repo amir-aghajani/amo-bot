@@ -20,10 +20,13 @@ final readonly class Html implements \Stringable
         return new self($html);
     }
 
-    /** Pieces one under another, a line each — a list the code builds from parts (the wallet's last lines). */
+    /**
+     * Pieces one under another, a line each — a list the code builds from parts (the wallet's last lines); a part the
+     * admin emptied leaves no blank line.
+     */
     public static function lines(self ...$pieces): self
     {
-        return new self(implode("\n", array_map(static fn(self $piece): string => $piece->html, $pieces)));
+        return new self(implode("\n", array_filter(array_map(static fn(self $piece): string => $piece->html, $pieces), static fn(string $line): bool => $line !== '')));
     }
 
     public function __toString(): string

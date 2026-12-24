@@ -1,0 +1,326 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "description": "Admin API of the relay: sign in, then create, read, change and remove proxy users.",
+    "title": "Relay Admin API",
+    "termsOfService": "http://swagger.io/terms/",
+    "license": { "name": "MIT", "url": "https://opensource.org/licenses/MIT" },
+    "version": "2.6.0"
+  },
+  "basePath": "/api",
+  "schemes": ["https", "http"],
+  "consumes": ["application/json"],
+  "produces": ["application/json"],
+  "paths": {
+    "/admin/token": {
+      "post": {
+        "security": [],
+        "description": "Signs an admin in with a username and password and returns a bearer token for the other calls.",
+        "consumes": ["application/x-www-form-urlencoded"],
+        "produces": ["application/json"],
+        "tags": ["auth"],
+        "summary": "Sign in",
+        "operationId": "CreateToken",
+        "parameters": [
+          { "type": "string", "description": "Admin username", "name": "username", "in": "formData", "required": true },
+          {
+            "type": "string",
+            "format": "password",
+            "description": "Admin password",
+            "name": "password",
+            "in": "formData",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.Token" } },
+          "401": { "description": "Wrong username or password", "schema": { "$ref": "#/definitions/httputil.HTTPError" } }
+        }
+      }
+    },
+    "/user": {
+      "post": {
+        "description": "Creates a user with the terms given.",
+        "tags": ["users"],
+        "summary": "Create a user",
+        "operationId": "CreateUser",
+        "parameters": [
+          {
+            "description": "The new user",
+            "name": "user",
+            "in": "body",
+            "required": true,
+            "schema": { "$ref": "#/definitions/model.UserCreate" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.User" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "409": {
+            "description": "A user with this username already exists",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      }
+    },
+    "/user/{username}": {
+      "parameters": [
+        { "type": "string", "description": "The user's username", "name": "username", "in": "path", "required": true }
+      ],
+      "get": {
+        "tags": ["users"],
+        "summary": "Get a user",
+        "operationId": "GetUser",
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.User" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "404": {
+            "description": "No such user: detail is \"User not found\"",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      },
+      "put": {
+        "description": "Changes the terms sent; the ones left out stay as they are.",
+        "tags": ["users"],
+        "summary": "Update a user",
+        "operationId": "UpdateUser",
+        "parameters": [
+          {
+            "description": "The terms to change",
+            "name": "user",
+            "in": "body",
+            "required": true,
+            "schema": { "$ref": "#/definitions/model.UserUpdate" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.User" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "404": {
+            "description": "No such user: detail is \"User not found\"",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["users"],
+        "summary": "Delete a user",
+        "operationId": "DeleteUser",
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.Message" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "404": {
+            "description": "No such user: detail is \"User not found\"",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      }
+    },
+    "/user/{username}/reset": {
+      "parameters": [
+        { "type": "string", "description": "The user's username", "name": "username", "in": "path", "required": true }
+      ],
+      "post": {
+        "description": "Sets the user's used traffic back to zero.",
+        "tags": ["users"],
+        "summary": "Reset a user's traffic",
+        "operationId": "ResetUserTraffic",
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.User" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "404": {
+            "description": "No such user: detail is \"User not found\"",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      }
+    },
+    "/user/{username}/revoke_sub": {
+      "parameters": [
+        { "type": "string", "description": "The user's username", "name": "username", "in": "path", "required": true }
+      ],
+      "post": {
+        "description": "Makes a new subscription URL for the user; the old one stops working.",
+        "tags": ["users"],
+        "summary": "Revoke a user's subscription",
+        "operationId": "RevokeUserSubscription",
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.User" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } },
+          "404": {
+            "description": "No such user: detail is \"User not found\"",
+            "schema": { "$ref": "#/definitions/httputil.HTTPError" }
+          }
+        }
+      }
+    },
+    "/users": {
+      "get": {
+        "description": "Lists the users in the order they were made.",
+        "tags": ["users"],
+        "summary": "List users",
+        "operationId": "ListUsers",
+        "parameters": [
+          {
+            "type": "integer",
+            "format": "int32",
+            "default": 0,
+            "description": "Users to skip",
+            "name": "offset",
+            "in": "query"
+          },
+          {
+            "type": "integer",
+            "format": "int32",
+            "description": "Most users to return; all of them when left out",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": { "description": "OK", "schema": { "$ref": "#/definitions/model.UserList" } },
+          "401": { "description": "Unauthorized", "schema": { "$ref": "#/definitions/httputil.HTTPError" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "httputil.HTTPError": {
+      "type": "object",
+      "required": ["detail"],
+      "properties": { "detail": { "type": "string", "example": "User not found" } }
+    },
+    "model.Message": {
+      "type": "object",
+      "required": ["detail"],
+      "properties": { "detail": { "type": "string", "example": "User successfully deleted" } }
+    },
+    "model.Token": {
+      "type": "object",
+      "required": ["access_token"],
+      "properties": {
+        "access_token": { "type": "string" },
+        "token_type": { "type": "string", "example": "bearer" }
+      }
+    },
+    "model.UserCreate": {
+      "type": "object",
+      "required": ["username"],
+      "properties": {
+        "username": { "type": "string", "example": "alice_01" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "disabled", "on_hold"],
+          "description": "Starting status; on_hold waits for the first connection before the time runs"
+        },
+        "data_limit": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Traffic limit in bytes; 0 for no limit",
+          "example": 10737418240
+        },
+        "expire": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Expiry as a Unix timestamp (seconds, UTC); 0 for never",
+          "example": 1767225600
+        },
+        "on_hold_expire_duration": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "How long an on_hold user's time runs once it starts"
+        },
+        "ip_limit": { "type": "integer", "x-nullable": true, "description": "Devices (IPs) allowed at once" },
+        "note": { "type": "string", "x-nullable": true }
+      }
+    },
+    "model.UserUpdate": {
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["active", "disabled", "on_hold"] },
+        "data_limit": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Traffic limit in bytes; 0 for no limit"
+        },
+        "expire": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Expiry as a Unix timestamp (seconds, UTC); 0 for never"
+        },
+        "on_hold_expire_duration": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "How long an on_hold user's time runs once it starts"
+        },
+        "ip_limit": { "type": "integer", "x-nullable": true, "description": "Devices (IPs) allowed at once" },
+        "note": { "type": "string", "x-nullable": true }
+      }
+    },
+    "model.User": {
+      "type": "object",
+      "required": ["id", "username", "used_traffic", "subscription_url", "links", "online_at"],
+      "properties": {
+        "id": { "type": "integer", "format": "int64" },
+        "username": { "type": "string", "example": "alice_01" },
+        "status": { "type": "string", "enum": ["active", "disabled", "limited", "expired", "on_hold"] },
+        "used_traffic": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Traffic used so far, in bytes",
+          "example": 52428800
+        },
+        "data_limit": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Traffic limit in bytes; 0 for no limit"
+        },
+        "expire": {
+          "type": "integer",
+          "format": "int64",
+          "x-nullable": true,
+          "description": "Expiry as a Unix timestamp (seconds, UTC); 0 for never"
+        },
+        "on_hold_expire_duration": { "type": "integer", "format": "int64", "x-nullable": true },
+        "ip_limit": { "type": "integer", "x-nullable": true },
+        "note": { "type": "string", "x-nullable": true },
+        "subscription_url": {
+          "type": "string",
+          "description": "The user's subscription path, under the panel's address",
+          "example": "/sub/3f9a1c2e7b4d8e60"
+        },
+        "links": { "type": "array", "items": { "type": "string" }, "description": "The user's config links" },
+        "online_at": {
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true,
+          "description": "When the user was last online; null when never"
+        }
+      }
+    },
+    "model.UserList": {
+      "type": "object",
+      "required": ["users", "total"],
+      "properties": {
+        "users": { "type": "array", "items": { "$ref": "#/definitions/model.User" } },
+        "total": { "type": "integer", "description": "All users, whatever offset and limit" }
+      }
+    }
+  },
+  "securityDefinitions": {
+    "PanelAuth": { "type": "oauth2", "flow": "password", "tokenUrl": "/api/admin/token", "scopes": {} }
+  },
+  "security": [{ "PanelAuth": [] }],
+  "tags": [
+    { "description": "Signing in", "name": "auth" },
+    { "description": "Proxy users", "name": "users" }
+  ]
+}

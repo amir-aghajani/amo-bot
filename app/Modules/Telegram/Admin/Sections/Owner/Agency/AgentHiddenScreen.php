@@ -27,6 +27,9 @@ final class AgentHiddenScreen extends BaseScreen
 {
     public const ID = 'agh';
 
+    /** Its buttons name a server or a plan, not the agent. */
+    protected const NAMED = 0;
+
     /** The two lists, by the tab's key: [the chip's words, the action that sets one of it]. */
     private const TABS = ['s' => [Icons::SERVERS . ' سرورها', 'srv'], 'p' => [Icons::PLANS . ' پلن‌ها', 'pln']];
 
@@ -60,22 +63,29 @@ final class AgentHiddenScreen extends BaseScreen
         if (!in_array($action, ['srv', 'pln'], true)) {
             return $this->show($admin, []);
         }
-        $hidden = (array) ($admin->api->get("/agency/agents/{$id}/hidden")['hidden'] ?? []);
-        $ticked = static fn(string $list): array => array_values(array_map(static fn(array $item): int => (int) ($item['id'] ?? 0), array_filter(array_filter((array) ($hidden[$list] ?? []), is_array(...)), static fn(array $item): bool => Json::on($item, 'hidden'))));
-        $set = static fn(array $ids, int $one, bool $hide): array => $hide ? array_values(array_unique([...$ids, $one])) : array_values(array_diff($ids, [$one]));
-        $servers = $ticked('servers');
-        $plans = $ticked('plans');
+        // Both lists go whole, as they are now but for the one tapped; a save made between this read and the write refuses it.
+        $hidden = Json::part($admin->api->get("/agency/agents/{$id}/hidden"), 'hidden');
+        $lists = ['server_ids' => self::hiddenIds($hidden, 'servers'), 'plan_ids' => self::hiddenIds($hidden, 'plans'), 'updated_at' => $hidden['updated_at'] ?? null];
+        $list = $action === 'srv' ? 'server_ids' : 'plan_ids';
+        $one = self::id($args);
         $hide = self::id($args, 1) === 1;
-        if ($action === 'srv') {
-            $servers = $set($servers, self::id($args), $hide);
-        } else {
-            $plans = $set($plans, self::id($args), $hide);
-        }
-        $answer = $admin->api->put("/agency/agents/{$id}/hidden", ['server_ids' => $servers, 'plan_ids' => $plans]);
-        AgentScreen::keep($admin, (array) ($answer['agent'] ?? []));
-        $admin->notice($hide ? '🙈 پنهان شد' : '👁 پیدا شد');
+        $lists[$list] = $hide ? array_values(array_unique([...$lists[$list], $one])) : array_values(array_diff($lists[$list], [$one]));
+        $answer = $admin->api->put("/agency/agents/{$id}/hidden", $lists);
+        AgentScreen::keep($admin, Json::part($answer, 'agent'));
+        $admin->notice($hide ? '🙈 پنهان شد' : '👁 دیگر پنهان نیست');
 
-        return $this->view($admin, $id, (array) ($answer['hidden'] ?? []));
+        return $this->view($admin, $id, Json::part($answer, 'hidden'));
+    }
+
+    /**
+     * The ids hidden now among `$list` (`servers`, `plans`).
+     *
+     * @param array<string, mixed> $hidden
+     * @return list<int>
+     */
+    private static function hiddenIds(array $hidden, string $list): array
+    {
+        return array_map(static fn(array $one): int => (int) ($one['id'] ?? 0), array_values(array_filter(Json::rows($hidden, $list), static fn(array $one): bool => Json::on($one, 'hidden'))));
     }
 
     /**
@@ -102,8 +112,7 @@ final class AgentHiddenScreen extends BaseScreen
         if ($items === []) {
             $view->line()->line($tab === 's' ? 'هنوز سروری نیست.' : 'نماینده هنوز پلنی ندارد.');
         }
-        $count = static fn(array $all): int => count(array_filter($all, static fn(array $one): bool => Json::on($one, 'hidden')));
-        $view->line()->line('پنهان: ' . Fmt::number($count($servers)) . ' از ' . Fmt::number(count($servers)) . ' سرور · ' . Fmt::number($count($plans)) . ' از ' . Fmt::number(count($plans)) . ' پلن');
+        $view->line()->line('پنهان: ' . Fmt::number(count(self::hiddenIds($hidden, 'servers'))) . ' از ' . Fmt::number(count($servers)) . ' سرور · ' . Fmt::number(count(self::hiddenIds($hidden, 'plans'))) . ' از ' . Fmt::number(count($plans)) . ' پلن');
 
         $view->row(...array_map(static fn(string $key, array $one): Button => Button::to(($key === $tab ? UiWords::CHIP : '') . $one[0], self::ID, 'tab', $key), array_keys(self::TABS), self::TABS));
         $buttons = array_map(static fn(array $one): Button => Button::to(
@@ -114,7 +123,7 @@ final class AgentHiddenScreen extends BaseScreen
             Json::on($one, 'hidden') ? 0 : 1,
         ), $items);
         $view->paged(1, $buttons, (int) ($state['page'] ?? 1), static fn(int $page): array => [self::ID, 'page', [$page]]);
-        $view->note('🙈 پنهان · 👁 پیدا؛ هر دکمه آن را پنهان یا دوباره پیدا می‌کند.');
+        $view->note('🙈 پنهان · 👁 نمایان؛ با زدن هر دکمه، وضعیت همان مورد عوض می‌شود.');
 
         return $view->back(AgentScreen::ID, 'show', $id);
     }

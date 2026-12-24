@@ -114,12 +114,14 @@ function isNone(value: unknown): boolean {
   return value === null || value === 0 || value === '' || value === '0'
 }
 
-/** A scalar as the server spells it to compare (true "1", false ""); null for a list, an object or nothing. */
+/** A scalar as PHP casts it to text (true "1", false ""); null for a list, an object or nothing. */
 function spelled(value: unknown): string | null {
   if (typeof value === 'string' || typeof value === 'number') return String(value)
   if (typeof value === 'boolean') return value ? '1' : ''
   return null
 }
+
+const NO_USER = 'در این جواب کاربری در جای گفته‌شده نیست.'
 
 /**
  * Where get's answer holds the user named `username` — the first one when no name is given. In a list it is the item of
@@ -127,8 +129,11 @@ function spelled(value: unknown): string | null {
  */
 export function findUser(recipe: Recipe, answer: unknown, username = ''): UserFound {
   const root = readPath(answer, recipe.user.root)
-  if (!root.found) return { found: false, problem: 'در این جواب چیزی در جای کاربر نیست.' }
-  if (!recipe.user.many) return { found: true, user: root.value }
+  if (!root.found) return { found: false, problem: NO_USER }
+  if (!recipe.user.many) {
+    // A user is an object: a word or a number there is none, as the server finds it.
+    return typeof root.value === 'object' && root.value !== null ? { found: true, user: root.value } : { found: false, problem: NO_USER }
+  }
   if (!Array.isArray(root.value)) return { found: false, problem: 'جای کاربر لیست نیست، ولی گفته‌اید کاربرها در یک لیست هستند.' }
   const items = root.value
   if (username === '') return items.length > 0 ? { found: true, user: items[0] } : { found: false, problem: 'لیست کاربرها خالی است.' }
@@ -136,7 +141,7 @@ export function findUser(recipe: Recipe, answer: unknown, username = ''): UserFo
   const exact = items.filter((item) => nameOf(item) === username)
   const named = exact.length > 0 ? exact : items.filter((item) => nameOf(item)?.toLowerCase() === username.toLowerCase())
   if (named.length === 0) return { found: false, problem: 'کاربری با این نام در لیست نیست.' }
-  if (named.length > 1) return { found: false, problem: 'دو کاربر با این نام در لیست هستند.' }
+  if (named.length > 1) return { found: false, problem: 'بیش از یک کاربر با این نام در لیست هست.' }
   return { found: true, user: named[0] }
 }
 
@@ -155,8 +160,10 @@ function converted<T>(user: unknown, value: RecipeValue | undefined, convert: (r
   return result === null || result === undefined ? { state: 'bad', raw: raw.value } : { state: 'ok', value: result }
 }
 
+/** A scalar as text, trimmed — a name, an id, a key or a title as the server reads one —; null for anything else. */
 function textOf(value: unknown): string | null {
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : null
+  const text = spelled(value)
+  return text === null ? null : phpTrim(text)
 }
 
 /** A config link, as the server keeps one: `scheme://` and no blank (PHP's `\S`: ASCII blanks alone). */
@@ -205,9 +212,7 @@ function installs(link: string): boolean {
   const bare = link.replace(/#[\s\S]*$/, '')
   const mark = bare.indexOf('?')
   if (mark === -1) return false
-  let url: string | null = null
-  for (const [key, value] of new URLSearchParams(bare.slice(mark + 1))) if (key.toLowerCase() === 'url') url = value
-  return url !== null && /^https?:\/\//i.test(phpTrim(url))
+  return [...new URLSearchParams(bare.slice(mark + 1))].some(([key, value]) => key.toLowerCase() === 'url' && /^https?:\/\//i.test(phpTrim(value)))
 }
 
 /**
@@ -230,9 +235,15 @@ function linksAmong(lines: readonly unknown[]): string[] {
   return links
 }
 
-/** Config links from a list of strings, one string of lines, or base64 of lines; null for anything else. */
+/**
+ * Config links from a list (or an object's values), one string of lines, or base64 of lines; what is no text in a list is
+ * passed over, as on the server. Null for anything else, a list with no text in it among them.
+ */
 export function linesOf(value: unknown): string[] | null {
-  if (Array.isArray(value)) return value.every((item) => typeof item === 'string') ? linksAmong(value) : null
+  if (typeof value === 'object' && value !== null) {
+    const items: unknown[] = Object.values(value)
+    return items.length === 0 || items.some((item) => typeof item === 'string') ? linksAmong(items) : null
+  }
   if (typeof value !== 'string') return null
   const body = phpTrim(value)
   if (body !== '' && !body.includes('://') && /^[A-Za-z0-9+/=_ \t\n\r\v\f-]+$/.test(body)) {
@@ -276,7 +287,8 @@ export interface LinkBases {
 
 /**
  * The user's values, read from the user's own part of an answer (`findUser`): a relative link put after the link's
- * prefix, else after the panel's origin — and the link then after the server's own links' address when it has one.
+ * prefix, else after the panel's origin (one that starts with `//` too: a panel's empty address joined to a path, never
+ * another host to send the customer to) — and the link then after the server's own links' address when it has one.
  */
 export function previewUser(recipe: Recipe, user: unknown, { origin = '', subscriptionUrl = '' }: LinkBases = {}, now: Date = new Date()): UserPreview {
   const fields = recipe.user
@@ -310,7 +322,7 @@ export function previewUser(recipe: Recipe, user: unknown, { origin = '', subscr
     onHold: expire.state === 'ok' && expire.value !== null && onHold.state !== 'unmapped' ? { state: 'ok', value: 0 } : onHold,
     enabled: converted(user, { path: fields.enabled.path }, (raw) => fields.enabled.on.some((on) => sameScalar(raw, on))),
     link: converted(user, fields.link, (raw) => {
-      const text = textOf(raw)?.trim() ?? ''
+      const text = textOf(raw) ?? ''
       if (text === '') return null
       const base = fields.link?.prefix || origin
       const link = /^https?:\/\//i.test(text) ? text : `${base.replace(/\/+$/, '')}/${text.replace(/^\/+/, '')}`
@@ -431,13 +443,13 @@ export interface PackagePreview {
   price: string | null
 }
 
-/** The longest price kept (its column's). */
+/** The most characters the server keeps of a package's price, and of the credit left. */
 const PRICE_MOST = 64
 
-/** A value as text, trimmed — what a key or a title is (`(string)` of a scalar: true "1", false ""). */
-function scalarText(value: unknown): string {
-  if (typeof value === 'boolean') return value ? '1' : ''
-  return typeof value === 'string' || typeof value === 'number' ? phpTrim(String(value)) : ''
+/** A price or a credit as the server keeps it: as the panel writes it, cut to PRICE_MOST; null for a blank or no scalar. */
+function priceText(value: unknown): string | null {
+  const text = spelledText(value)
+  return text === null ? null : [...text].slice(0, PRICE_MOST).join('')
 }
 
 /**
@@ -451,21 +463,20 @@ export function previewPackages(map: PackagesMap, answer: unknown): { found: tru
   const packages = new Map<string, PackagePreview>()
   for (const item of list.value) {
     if (typeof item !== 'object' || item === null) continue
-    const key = scalarText(readPath(item, map.key).value)
+    const key = textOf(readPath(item, map.key).value) ?? ''
     if (key === '' || packages.has(key)) continue
     const amount = readPath(item, map.traffic.path).value
     const unlimited = typeof amount === 'string' && (map.unlimited ?? []).some((word) => phpTrim(amount).toLowerCase() === word.toLowerCase())
     const bytes = unlimited ? 0 : traffic(toBytes(amount, map.traffic.unit) ?? 0)
     const days = numberOf(readPath(item, map.days).value) ?? 0
     const devices = map.devices ? (numberOf(readPath(item, map.devices).value) ?? 0) : 0
-    const price = map.price ? spelledText(readPath(item, map.price).value) : null
     packages.set(key, {
       key,
-      title: scalarText(readPath(item, map.title).value),
+      title: textOf(readPath(item, map.title).value) ?? '',
       totalBytes: bytes || null,
       days: days >= 1 && days * 86_400 <= LATEST ? Math.round(days) : 0,
       ipLimit: devices >= 1 && devices <= MOST_DEVICES ? Math.round(devices) : 0,
-      price: price === null ? null : [...price].slice(0, PRICE_MOST).join(''),
+      price: map.price ? priceText(readPath(item, map.price).value) : null,
     })
   }
   return { found: true, packages: [...packages.values()] }
@@ -481,9 +492,5 @@ export interface BalancePreview {
 /** What the shop reads of its credit from an answer of «اعتبار پنل»: what is left, cut to 64 characters, and whether it is blocked. */
 export function previewBalance(recipe: Recipe, answer: unknown): BalancePreview {
   const balance = recipe.balance
-  const available = converted(answer, balance?.available ? { path: balance.available } : undefined, (raw) => {
-    const text = spelledText(raw)
-    return text === null ? null : [...text].slice(0, PRICE_MOST).join('')
-  })
-  return { available, blocked: flagOf(answer, balance?.blocked) }
+  return { available: converted(answer, balance?.available ? { path: balance.available } : undefined, priceText), blocked: flagOf(answer, balance?.blocked) }
 }

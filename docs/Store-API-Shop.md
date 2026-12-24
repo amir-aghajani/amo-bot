@@ -3,17 +3,14 @@
 # Store API: the shop
 
 What anyone may read with the store key alone: the shop itself, what it sells now, the sales running, how its servers
-stand, and its tutorial. Paths are
-under the [base address](Store-API.md#the-base-address). Render these on your server and cache them briefly
-([calling from your server](Store-API.md#calling-from-your-server)) — but the catalogue read with a customer's token,
-which is theirs ([read signed in](#read-signed-in)).
+stand, and its tutorial. Paths are under the [base address](Store-API.md#the-base-address). Render these on your server
+and cache them briefly ([calling from your server](Store-API.md#calling-from-your-server)) — but the catalogue read with
+a customer's token, which is theirs ([read signed in](#read-signed-in)).
 
 ## What the site asks first
 
-`GET /` — the shop's name and bot, whether it takes orders and services by their link, whether customers may hand a
-service on or build one, how they may name a new one, which of its programs run, when its bot asks a customer's number,
-whether the bank's SMS confirms a card transfer, how to reach support, the ways in, the captcha and the referral
-program's terms — and, through the mini app's key, how the mini app looks.
+`GET /` — the shop's name and bot, what it offers now, how it shows a price, how to reach support, the ways in, the
+captcha and the referral program's terms — and, through the mini app's key, how the mini app looks.
 
 `GET /` → `200`
 ```json
@@ -30,7 +27,8 @@ program's terms — and, through the mini app's key, how the mini app looks.
     "service_transfers": false,
     "custom_services": true,
     "name_modes": ["sequential", "random", "custom"],
-    "programs": { "test_accounts": true, "wheel": true, "lottery": false, "gift_codes": true, "loyalty": true, "cashback": false, "wallet_transfers": true, "reviews": false }
+    "programs": { "test_accounts": true, "wheel": true, "lottery": false, "gift_codes": true, "loyalty": true, "cashback": false, "wallet_transfers": true, "reviews": false },
+    "price_display": { "currency": "toman", "zeros": 0, "unit": "تومان" }
   },
   "support": { "url": "https://t.me/amo_support" },
   "sign_in": {
@@ -64,8 +62,8 @@ program's terms — and, through the mini app's key, how the mini app looks.
   one of them is refused from a customer without their number (`422` on `status`), and through either key a free test
   is, at `test` ([test accounts](Store-API-After-Buying.md#test-accounts)); nothing else waits for it.
 - `shop.phone_iran_only` — while the shop asks numbers (`phone_required`, or `phone_moments`): only Iranian numbers
-  (`+98`) count. Another country's is refused when shared, and a customer whose number on file is one (`GET /me`'s
-  `phone`) is asked again, as one with none.
+  (`+98`) count. Another country's is refused when shared, and a customer whose number on file is one (`GET /me`
+  says so: `phone_refused`) is asked again, as one with none.
 - `shop.card_auto_confirmed` — whether a card-to-card payment is confirmed by itself from the bank's SMS («تایید خودکار
   واریز»): the customer transfers the exact sum it asks — its last digits its own — and sends no receipt
   ([confirmed by the bank's SMS](Store-API-Buying.md#confirmed-by-the-banks-sms)). A checkout's `transfer.auto_confirmed`
@@ -91,6 +89,11 @@ program's terms — and, through the mini app's key, how the mini app looks.
   `cashback`, `wallet_transfers` ([sending money](Store-API-After-Buying.md#sending-money-to-another-customer)) — and
   `reviews`, this door's own: whether the website, or the mini app, shows reviews and takes them
   ([reviews](Store-API-Reviews.md)). Show a program's way in while it is `true`.
+- `shop.price_display` — how the shop shows a price on its website and in its mini app («نمایش قیمت», its place
+  «مینی‌اپ و وب‌سایت»: [Bot settings](Bot-Settings.md#prices)), the same through either key: `currency` (`toman` or
+  `rial`), `zeros` (the trailing zeros it drops, 0 to 6) and `unit` (the words after the number, 16 characters at most;
+  blank for the number alone). Full Toman — `toman`, `0`, «تومان», as above — until the shop chooses otherwise. Show
+  every price as it says ([showing a price](#showing-a-price)).
 - `support.url` — the bot's «پشتیبانی» contact as a link: a `https://t.me/…` address, a web address or a `tel:` number;
   `null` when none is set or it is plain words.
 - `sign_in` — [which ways in](Store-API-Sign-In.md#which-ways-in); `mini_app` is `true` through the mini app's key
@@ -120,12 +123,84 @@ program's terms — and, through the mini app's key, how the mini app looks.
   most) and where it leads, `null` for none; `fullscreen` whether it opens full screen on a phone; and `time_zone` the
   shop's zone (`APP_TIMEZONE`), which it shows every date in.
 
+### Showing a price
+
+Every amount the API gives is whole Toman, written as the API writes money (`"1250500.00"`), whatever the shop shows:
+`shop.price_display` is how to show it, as the shop's bot and mini app do.
+
+1. Round to whole Toman, half away from zero.
+2. Times ten for `rial`.
+3. Split the last `zeros` digits off as a fraction, its trailing zeros dropped — never rounded: 1,250,500 with three
+   zeros is «۱٬۲۵۰٫۵».
+4. Persian digits, the whole part grouped by three with «٬», the fraction after «٫».
+5. A leading «-» below zero (never «-۰»).
+6. A space and `unit`, unless it is blank. A unit with a Latin letter («T») goes inside U+2068 … U+2069 (an isolate:
+   FSI before the number, PDI after the unit), so it stays after the number in right-to-left text.
+
+```js
+// `amount` as the API writes it ("1250500.00"); `display` is GET /'s shop.price_display.
+function formatPrice(amount, { currency, zeros, unit }) {
+  const [whole, cents = ''] = String(amount).replace('-', '').split('.')
+  let digits = BigInt(whole) + (cents[0] >= '5' ? 1n : 0n) // 1. whole Toman
+  if (currency === 'rial') digits *= 10n // 2.
+  const text = digits.toString().padStart(zeros + 1, '0')
+  const integer = text.slice(0, text.length - zeros) // 3. the last `zeros` digits split off…
+  const fraction = text.slice(text.length - zeros).replace(/0+$/, '') // …never rounded
+  const fa = (s) => s.replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d])
+  let shown = fa(integer.replace(/\B(?=(\d{3})+$)/g, '٬')) + (fraction ? '٫' + fa(fraction) : '') // 4.
+  if (String(amount).startsWith('-') && digits !== 0n) shown = '-' + shown // 5.
+  if (unit === '') return shown // 6.
+  return /[A-Za-z]/.test(unit) ? `\u2068${shown} ${unit}\u2069` : `${shown} ${unit}`
+}
+```
+
+| `price_display` | `"880000.00"` | `"1250500.00"` | `"0.00"` |
+|---|---|---|---|
+| `toman`, `0`, `تومان` — the default | ۸۸۰٬۰۰۰ تومان | ۱٬۲۵۰٬۵۰۰ تومان | ۰ تومان |
+| `toman`, `3`, `هزار تومان` | ۸۸۰ هزار تومان | ۱٬۲۵۰٫۵ هزار تومان | ۰ هزار تومان |
+| `toman`, `3`, `ت` | ۸۸۰ ت | ۱٬۲۵۰٫۵ ت | ۰ ت |
+| `rial`, `0`, `ریال` | ۸٬۸۰۰٬۰۰۰ ریال | ۱۲٬۵۰۵٬۰۰۰ ریال | ۰ ریال |
+| `toman`, `3`, blank | ۸۸۰ | ۱٬۲۵۰٫۵ | ۰ |
+
+The shop's own code — `PriceStyle` on the server, `resources/panel/src/lib/prices.ts` in the mini app — is held to
+`tests/Fixtures/prices.json`, which gives each case's display, amount and what it shows: its `format` rows make a good
+test for a site's own formatting.
+
+- **What the API words for the customer is already in this display**: a checkout's refusals, the bounds of a top-up
+  and of a way to pay, a discount code's least order, an extra not on offer with what is, the limits of money sent, the lucky wheel's words, a gift's and the
+  draw's prize. Show them as they are. A notice's words are its bot's, in the display of the bot's messages
+  ([notifications](Store-API-Notifications.md)); the admin API says every amount in full Toman
+  ([the shop's admins](Store-API-Admins.md#what-it-is)).
+- **A sum paid to the digit stays full Toman**, as the bot shows it: a card transfer's `amount` (and `amount_rial`, to
+  copy), an online payment's `amount` and the gateway's `fee` inside it
+  ([the card transfer](Store-API-Buying.md#card-transfer-and-the-receipt), [paying online](Store-API-Buying.md#paying-online)).
+  Format those in the default display, whatever `price_display` says.
+- **An amount in another currency is never in this display**: `priced`, and a way to pay's, a payment's and a pay
+  link's `currency_amount`, are decimal text at that currency's decimals (`"5.00"`, `"0.00012000"` for bitcoin). Show
+  one as the API writes it — Latin digits, every decimal — with the currency's code after it, «5.00 USD», set apart
+  left to right in Persian text (`<bdi dir="ltr">`), as the bot and the mini app do
+  ([prices in another currency](Store-API-Buying.md#prices-in-another-currency)).
+- **What a customer types is read in the unit they see, and sent as whole Toman.** The API reads every amount as whole
+  Toman ([conventions](Store-API.md#conventions)), so «۸۸۰» typed in a shop that shows «۸۸۰ ت» and sent as it is would
+  be 880 Toman. A number alone, or with the display's own unit, counts in what is shown — times ten to the `zeros`, of
+  `currency` —, then a tenth of it for Rial (refuse one that is no whole Toman); «هزار» and «میلیون» count as themselves
+  («۵۰ هزار تومان» is 50,000 Toman); «تومان» or «ریال» typed after a number, when it is not the display's unit, means
+  exactly that currency («۲۰۰٬۰۰۰ تومان» is 200,000 Toman where the unit is «ت»). Before money moves, show the full Toman
+  beside it — «۸۸۰ ت (۸۸۰٬۰۰۰ تومان)» —, as the bot and the mini app do, unless the display shows full Toman itself
+  (`toman` with no zero dropped, or `rial` with one, under the unit «تومان»).
+- **The display changes** whenever the shop saves it: read `GET /` again with what you cache, and drop an amount a
+  customer typed in a display that changed meanwhile, as the mini app does.
+
 ## What it sells
 
 `GET /plans` is exactly what the bot's «خرید اشتراک» offers now: every active category in the bot's order — an empty one
 too — then the plans of no category (or of one switched off) as a last group with `"category": null`. A plan is listed
-only while it can be delivered: switched on, on a server able to sell it, and — in an agent's shop — covered by the
-agent's traffic and not kept from sale by the main shop (servers it hides from the agent sell nothing new either). A shop without categories has this one group, or none when it sells nothing now. Read with a customer's
+only while it can be bought and delivered: switched on, sold in purchases («در خرید» — a plan the owner sells only in
+renewals is never listed, and `GET /plans/{id}` answers it `404`; its customers renew on it, and other services may
+renew onto it: [a renewal](Store-API-Buying.md#a-renewal)), on a server able to sell it, and — in an agent's shop — covered by the
+agent's traffic and not kept from sale by the main shop (servers it hides from the agent sell nothing new either) — and,
+a plan priced in another currency, while that currency's rate is usable and its Toman is worked out at it
+([prices in another currency](Store-API-Buying.md#prices-in-another-currency)). A shop without categories has this one group, or none when it sells nothing now. Read with a customer's
 token, it is what the bot offers that customer ([read signed in](#read-signed-in)).
 
 `GET /plans` → `200`
@@ -150,8 +225,25 @@ token, it is what the bot offers that customer ([read signed in](#read-signed-in
           "duration_hours": 720,
           "devices": 2,
           "category_id": 1,
-          "locations": [{ "id": 1, "name": "آلمان" }, { "id": 2, "name": "هلند" }],
-          "badge": "bestseller"
+          "locations": [{ "id": 1, "name": "آلمان", "gifts_key": "5b1f0c3e" }, { "id": 2, "name": "هلند", "gifts_key": "5b1f0c3e" }],
+          "badge": "bestseller",
+          "priced": {},
+          "billing": "term",
+          "gb_price": null,
+          "gifts": [
+            {
+              "offer_id": 4,
+              "name": "هدیه نوروز",
+              "mode": "choice",
+              "first_purchase": false,
+              "ends_at": "2026-03-21T20:30:00+00:00",
+              "renew_by": null,
+              "gifts": [
+                { "id": 12, "kind": "days", "amount": "5", "traffic_gb": null, "percent": false, "max_amount": null, "plan_name": null, "code_days": null, "for_friend": false, "words": "۵ روز زمان اضافه", "picked": true, "location_ids": null },
+                { "id": 13, "kind": "wallet", "amount": "7200.00", "traffic_gb": null, "percent": false, "max_amount": null, "plan_name": null, "code_days": null, "for_friend": false, "words": "۷٬۲۰۰ تومان شارژ کیف پول", "picked": false, "location_ids": null }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -173,8 +265,12 @@ token, it is what the bot offers that customer ([read signed in](#read-signed-in
           "duration_hours": 2160,
           "devices": 0,
           "category_id": null,
-          "locations": [{ "id": 2, "name": "هلند" }],
-          "badge": null
+          "locations": [{ "id": 2, "name": "هلند", "gifts_key": "97d170e1" }],
+          "badge": null,
+          "priced": {},
+          "billing": "term",
+          "gb_price": null,
+          "gifts": []
         },
         {
           "id": 9,
@@ -191,8 +287,12 @@ token, it is what the bot offers that customer ([read signed in](#read-signed-in
           "duration_hours": 1,
           "devices": 1,
           "category_id": null,
-          "locations": [{ "id": 1, "name": "آلمان" }],
-          "badge": null
+          "locations": [{ "id": 1, "name": "آلمان", "gifts_key": "97d170e1" }],
+          "badge": null,
+          "priced": {},
+          "billing": "term",
+          "gb_price": null,
+          "gifts": []
         }
       ]
     }
@@ -203,7 +303,7 @@ token, it is what the bot offers that customer ([read signed in](#read-signed-in
 | Field | Meaning |
 |---|---|
 | `checkout_note` | a note to show with it at checkout («یادداشت پیش‌فاکتور» — the apps it was tested on, a caveat), plain text: escape it, keep its line breaks; `null` for none |
-| `price` | Toman |
+| `price` | Toman. A `usage` plan's is its creation fee, paid once (`"0.00"` for none) |
 | `first_purchase_price` | what a customer pays for it as their first purchase in the shop («قیمت خرید اول»), in Toman — below `price`, `"0.00"` a free first purchase; `null` for none, or — read with a customer's token — once they have bought a service ([first-purchase prices](#first-purchase-prices)) |
 | `agent_price` | what the shop's agents and its colleagues pay for it («قیمت نماینده»), in Toman — below `price`; `null` for none, and for anyone else: a guest, a customer who is neither ([agent prices](#agent-prices)) |
 | `offer_price` | what the reader pays for it today, in Toman: the lowest of its prices that is theirs, less their largest automatic discount; `price`'s own while there is none. Show this as the price ([discounts](#discounts)) |
@@ -213,13 +313,73 @@ token, it is what the bot offers that customer ([read signed in](#read-signed-in
 | `duration_days` | the same term in whole days, rounded up — a one-hour plan says `1`; `0` never ends. Kept for the sites made before `duration_hours`: show the term from `duration_hours` |
 | `devices` | devices at once; `0` no limit |
 | `category_id` | the category it is listed under; `null` for the last group |
-| `locations` | the servers it can be bought on today («لوکیشن» in the bot), in the plan's order — at least one; the customer picks one, which becomes `server_id` at checkout |
+| `locations` | the servers it can be bought on today («لوکیشن» in the bot), in the plan's order — at least one; the customer picks one, which becomes `server_id` at checkout. Each says the `gifts_key` of what is given on it ([the gifts that come with a plan](#gifts-that-come-with-a-plan)) |
 | `badge` | the label its card wears, as the shop set it on the plan: `bestseller` («پرفروش‌ترین»), `recommended` («پیشنهاد ما») or `vip` («VIP»); `null` for none. The shop chooses it — nothing is counted to make it |
+| `priced` | what `offer_price` comes to in the currencies the plan's price is written in exactly — its «ارز قیمت» and its «قیمت ثابت ارزی» —, by code, after the same discount: `{ "USD": "4.00", "USDT": "4.08" }`; `{}` for a plan priced in Toman with no fixed price. Every price above is still Toman: a way to pay in one of these currencies asks this ([prices in another currency](Store-API-Buying.md#prices-in-another-currency)) |
+| `billing` | `term` — its price buys its term and quota — or `usage` — the customer's wallet pays each GB as it is used ([a plan paid as it is used](#a-plan-paid-as-it-is-used)) |
+| `gb_price` | what each GB costs on a `usage` plan, in Toman (`"5000.00"`); `null` on a `term` one |
+| `gifts` | what comes with it today, bought at `offer_price`, offer by offer ([below](#gifts-that-come-with-a-plan)); `[]` for nothing |
 
 `GET /plans/{id}` answers `{ "plan": … }`, one plan in the same shape, or `404` for one the shop does not sell now
-(switched off, on no server able to deliver it, or — in an agent's shop — more than the agent's traffic covers, or kept
-from sale by the main shop). Prices and locations change with
+(switched off, on no server able to deliver it, priced in a currency with no usable rate now, or — in an agent's shop
+— more than the agent's traffic covers, or kept from sale by the main shop). Prices and locations change with
 the shop: cache briefly (a minute) and read again before a checkout.
+
+### A plan paid as it is used
+
+A plan whose `billing` is `usage` is a «پرداخت به ازای مصرف» one ([Pay as you go](Pay-As-You-Go.md)): its service has no
+quota and no end, the wallet pays each GB it uses at `gb_price`, and it is switched off while the wallet cannot pay.
+
+- **Show it apart**: `gb_price` as its price («هر گیگابایت …»), and `offer_price` as a creation fee, paid once — nothing at
+  `"0.00"`. Its `traffic_gb`, `duration_hours` and `duration_days` are `0`: do not call it unlimited. Its order must name
+  the `gb_price` shown, as `expected_gb_price` ([the price per GB shown](Store-API-Buying.md#the-price-per-gb-shown)): a
+  site that does not show it cannot sell the plan.
+- **None is listed** while the shop's sale of them, or its «کیف پول» as a way to pay, is switched off.
+- **The first-purchase price, the agent price and every discount** are the creation fee's. `gb_price` is the same for every
+  reader.
+- **Before the purchase**, read `GET /wallet` with the customer's token: `usage_starts_off` says that the service would be
+  made switched off ([the wallet](Store-API-After-Buying.md#the-wallet)).
+- **It is never listed among the plans to renew on**, and `gb_price` may change after the sale: the running services pay the
+  new one from then on.
+- **No gift comes with it**: its `gifts` is empty.
+
+### Gifts that come with a plan
+
+A shop may give something with a plan («هدیه همراه خرید», [Purchase gifts](Purchase-Gifts.md)): more days, traffic or
+devices on that service, wallet credit, a free service, a discount code. A plan's `gifts` are the **offers** that hold for
+the reader, in the shop's order, each with its gifts. Every sum in them is worked out for `offer_price`: another price — a
+discount code's — may bring others, which the code's check answers ([discount codes](Store-API-Buying.md#discount-codes)).
+
+| An offer's field | Meaning |
+|---|---|
+| `offer_id`, `name` | the offer, and the name the shop gave it, for its customers to read |
+| `mode` | `all` — every gift of it —, `choice` — one, which the customer picks — or `random` — one, drawn by the shop as the service is delivered («جعبه شانس»): say «یکی از این‌ها», never which |
+| `first_purchase` | it is for the customer's first purchase alone. A guest is read as a newcomer: say so beside it, since an account that has bought is not given it |
+| `ends_at` | when the offer ends; `null` for no end |
+| `renew_by` | on a renewal, until when a renewal is early enough for it ([early renewals](Store-API-After-Buying.md#renewing-early)); `null` for any other, as in the catalogue |
+| `gifts` | its gifts |
+
+| A gift's field | Meaning |
+|---|---|
+| `id` | what a `choice` is picked by: `gift_picks` of the order |
+| `kind` | `days`, `traffic`, `devices`, `wallet`, `service` (a free service of another plan) or `code` (a discount code) |
+| `words` | the gift in the customer's words, its money as the shop shows prices: enough to show it |
+| `amount` | text: the days, the devices, the Toman of wallet credit or of a code — or, with `percent`, the code's percent —; `null` for traffic and a service |
+| `traffic_gb` | a `traffic` gift's gigabytes, else `null` |
+| `percent`, `max_amount` | of a `code`: `amount` is a percent, and the most it takes off, in Toman (`null` for no ceiling). Wallet credit that is a percent is already its Toman |
+| `plan_name` | a `service`'s plan |
+| `code_days`, `for_friend` | a `code`'s days, counted from when it is given; and whether it is for a friend's first purchase rather than the customer's own next order |
+| `picked` | in a `choice`, the one given if the customer says nothing: the first. Show it chosen; always `false` elsewhere |
+| `location_ids` | the locations that give it, when not all of the plan's do; `null` for all of them — a server may not hold a service to a number of devices, or sells packages nothing can be added to |
+
+- **Read them again for the location picked**: a gift whose `location_ids` leaves it out is not given there. Of a `choice`
+  whose `picked` one is not, the first that is given there takes its place.
+- **Keep the `gifts_key` of that location** and send it with the order as `expected_gifts`: what was shown is then what is
+  given, or nothing is ordered ([the gifts shown](Store-API-Buying.md#the-gifts-shown)). It is there without a gift too. Do
+  not read anything in it, nor compare one plan's with another's.
+- **They are not in `traffic_gb`, `duration_hours` or `devices`**: those are what the price buys. Show the gifts beside them.
+- An agent or a colleague whose shop holds its perks back from them reads none ([the account](Store-API-Account.md#the-account)'s
+  `perks`).
 
 ### Read signed in
 
@@ -245,9 +405,9 @@ an order never paid, one cancelled unpaid, a service given free or a wallet top-
 - **One who has** reads `null` on every plan: they pay `price`. A request made again with its `Idempotency-Key` still
   answers the order it made, at its own amount.
 - **Two at once** — both ordered at the first-purchase price, or with a code for a first purchase only, before either
-  was paid —: the one paid first is their first purchase, and the other is never delivered. That order is `failed`,
-  its `failure` `first_purchase_used` ([why an order failed](Store-API-Buying.md#why-an-order-failed)), and support
-  settles the payment with the customer; its `payment_settled` notice tells them why.
+  was paid —: the one paid first is their first purchase, and the other is never delivered. That order is `cancelled`
+  and its money goes to the customer's wallet ([orders and payments](Store-API-After-Buying.md#orders-and-payments)); its
+  `payment_credited` notice tells them why.
 - **Its service renews at `price`**, by its customer or by itself ([a renewal](Store-API-Buying.md#a-renewal)) — at
   `agent_price` for an agent or a colleague.
 
@@ -294,7 +454,8 @@ last. Sent with a customer's bearer token, it lists none for one the customers' 
 ```
 
 `percent` is what it takes off; `ends_at` when it ends (`null`: until support stops it — a countdown needs it);
-`plan_ids` the plans on sale now — switched on, not hidden by the owner — that it holds for, those it names and those
+`plan_ids` the plans on sale now — switched on, not hidden by the owner, those sold only in renewals among them (which
+`GET /plans` does not list) — that it holds for, those it names and those
 filed under the categories it names (`null`: every plan; `[]`: none of them on sale now, though it may still reach a
 renewal or an extra of a service on one); `category_ids` the categories it names, as stored (`null`: none);
 `order_types` the kinds of order it holds for — `purchase`,
@@ -311,7 +472,7 @@ guide switched on, in the shop's order —, each with its guides switched on and
 `GET /tutorial` → `200`
 ```json
 {
-  "text": "📚 <b>آموزش اتصال</b>\n\nدستگاه خود را انتخاب کنید تا برنامه‌های مناسب آن و آموزش قدم به قدم هر کدام را ببینید. …",
+  "text": "📚 <b>آموزش اتصال</b>\n\nدستگاهتان را انتخاب کنید تا برنامه‌های مناسب آن و آموزش قدم به قدم هر کدام را ببینید. …",
   "platforms": [
     {
       "id": 1, "name": "🤖 اندروید", "emoji_id": null, "kind": "android", "note": null,
@@ -354,8 +515,8 @@ guide switched on, in the shop's order —, each with its guides switched on and
   system's own pages, what starts or installs another app, the system's searches, help and settings, network shares and
   remote logins, mail, texts and calls, a proxy's own config (`vless`, `vmess`, `trojan`…; the full list:
   [Tutorials](Tutorials.md#quick-connect-addresses)), or any that starts with `ms-` or `x-apple` —, or is a web address;
-  its own words hold no other address (`://`) than the link it is filled with. Check it again on your side, and open it only at the visitor's tap: a browser hands an app's scheme to the
-  device itself. `null`: the app takes no such address, and the link is added in it by hand. It is for the link alone:
+  its own words hold no other address (`://`) than the link it is filled with. Check it again on your side, and open it
+  only at the visitor's tap: a browser hands an app's scheme to the device itself. `null`: the app takes no such address, and the link is added in it by hand. It is for the link alone:
   offer it only for a service with a `link` — never filled with one of its `configs`, which the customer copies or
   scans ([services](Store-API-After-Buying.md#services)).
 
@@ -380,8 +541,9 @@ or another file byte for byte, as it was uploaded.
 ## How its servers stand
 
 `GET /status` — the servers of the shop's plans that are switched on, in the servers' order (in an agent's shop, not
-those the main shop hides from it) — never their addresses, their connectors or what their panels said. A plan switched on that `GET /plans` leaves out (it can be delivered
-nowhere, or an agent's traffic does not cover it) still brings its servers here.
+those the main shop hides from it) — never their addresses, their connectors or what their panels said. A plan switched
+on that `GET /plans` leaves out (it can be delivered nowhere, an agent's traffic does not cover it, or it is sold only in
+renewals — its customers use those servers) still brings its servers here.
 
 `GET /status` → `200`
 ```json

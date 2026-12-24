@@ -1,8 +1,11 @@
 import { ChevronLeft, Plus, Wallet } from 'lucide-react'
 import { Link } from 'react-router'
+import { priceBalanceParts } from '@/apps/app/lib/prices'
+import { useShownPriceStyle } from '@/apps/app/lib/session'
 import { tap } from '@/apps/app/telegram/haptics'
 import { Skeleton } from '@/apps/app/ui/states'
-import { formatBalance } from '@/lib/format'
+import { latinPriceUnit } from '@/lib/prices'
+import { cn } from '@/lib/utils'
 
 /*
  * The wallet on the home screen: the balance large on the shop's colour, lit from a corner, the card itself leading to
@@ -11,9 +14,10 @@ import { formatBalance } from '@/lib/format'
  */
 
 export function WalletCard({ balance }: { balance: string | undefined }) {
+  const style = useShownPriceStyle()
   if (balance === undefined) return <Skeleton className="h-26" />
-  // As the bot words it («۲۰٬۰۰۰ تومان بدهی» below zero): the figure, then its unit.
-  const [figure = '', ...unit] = formatBalance(balance).split(' ')
+  // As the bot words it in the shop's style («۲۰٬۰۰۰ تومان بدهی» below zero): the figure, then its unit.
+  const { figure, unit } = priceBalanceParts(balance, style)
 
   return (
     <section
@@ -30,9 +34,9 @@ export function WalletCard({ balance }: { balance: string | undefined }) {
           موجودی کیف پول
           <ChevronLeft aria-hidden className="size-4 opacity-70" />
         </span>
-        <span className="flex flex-wrap items-baseline gap-x-2">
+        <span className={cn('flex flex-wrap items-baseline gap-x-2', latinPriceUnit(style) && 'ltr justify-end')}>
           <span className="text-display font-extrabold">{figure}</span>
-          <span className="text-body font-semibold opacity-85">{unit.join(' ')}</span>
+          <span className="text-body font-semibold opacity-85">{unit}</span>
         </span>
       </Link>
 

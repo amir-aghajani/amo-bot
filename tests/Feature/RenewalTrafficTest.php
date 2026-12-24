@@ -150,6 +150,25 @@ final class RenewalTrafficTest extends BotTestCase
         self::assertNull($subscription->refresh()->period_ends_at);
     }
 
+    public function testAPanelOutOfReachIsAskedOnceARunHoweverManyPeriodsWaitForIt(): void
+    {
+        $first = $this->running('ali_1', usedGb: 20, daysLeft: 3);
+        $second = $this->running('ali_2', usedGb: 20, daysLeft: 4);
+        $this->renew($first);
+        $this->renew($second);
+        Carbon::setTestNow('2026-09-26 12:05:00');
+        $asked = 0;
+        FakeProvider::$onCall = static function () use (&$asked): void {
+            $asked++;
+        };
+        FakeProvider::$down = [$this->server->id];
+
+        $this->nextPeriods();
+
+        self::assertSame(1, $asked, 'the second does not wait out another timeout');
+        self::assertNotNull($second->refresh()->period_ends_at, 'still due, for a later run');
+    }
+
     public function testAServiceThatBreaksOrIsGoneStopsNoOthersPeriod(): void
     {
         $logs = $this->logs();
@@ -182,16 +201,17 @@ final class RenewalTrafficTest extends BotTestCase
         self::assertTrue($logs->hasErrorThatContains('broke'), 'the fault logged');
     }
 
-    public function testARenewalQueuedBehindAnotherAddsToIt(): void
+    public function testARenewalQueuedBehindAnotherReplacesIt(): void
     {
         $subscription = $this->running('ali_1', usedGb: 20, daysLeft: 5);
 
-        $this->renew($subscription);
-        $this->renew($subscription);
+        $first = $this->renew($subscription);
+        $second = $this->renew($subscription, replacing: true);
 
-        self::assertSame(90 * Traffic::GIGABYTE, $subscription->traffic_limit_bytes);
-        self::assertSame(['2026-09-25 12:00:00', 60 * Traffic::GIGABYTE], [$subscription->period_ends_at?->format('Y-m-d H:i:s'), $subscription->next_period_bytes], 'the first period still ends when it did');
-        self::assertSame('2026-11-24', $subscription->expires_at?->format('Y-m-d'), 'both renewals\' days on top');
+        self::assertSame($second->id, $first->refresh()->replaced_by, 'the renewal ahead replaced');
+        self::assertSame(60 * Traffic::GIGABYTE, $subscription->traffic_limit_bytes, 'the period in use\'s 30 and the second renewal\'s, the first\'s gone');
+        self::assertSame(['2026-09-25 12:00:00', 30 * Traffic::GIGABYTE], [$subscription->period_ends_at?->format('Y-m-d H:i:s'), $subscription->next_period_bytes], 'the first period still ends when it did');
+        self::assertSame('2026-10-25', $subscription->expires_at?->format('Y-m-d'), 'the second renewal\'s days alone on top');
     }
 
     public function testAnExpiredServiceStartsAFreshCountWithWhatWasLeftOnlyWhenCarried(): void

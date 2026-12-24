@@ -13,7 +13,9 @@ use App\Modules\Subscriptions\Services\ServiceConfigs;
 use App\Modules\Telegram\Models\ReportMessage;
 use App\Modules\Telegram\Reports\Topic;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Support\Carbon;
 use Tests\HttpTestCase;
+use Tests\Support\PanelFailures;
 
 /**
  * An NX-Panel panel through the generic code, against a fake of its API: added and checked on the servers screen, sold
@@ -27,6 +29,7 @@ final class NxPanelConnectorTest extends HttpTestCase
     {
         parent::setUp();
 
+        Carbon::setTestNow('2026-10-05 12:00:00');
         $this->loginAsAdmin();
     }
 
@@ -49,7 +52,7 @@ final class NxPanelConnectorTest extends HttpTestCase
         self::assertSame(201, $response->getStatusCode());
         self::assertSame('NX-Panel', $data['server']['driver_label']);
         self::assertSame(
-            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription'],
+            ['auth_mode' => 'token', 'api_token' => true, 'verify_tls' => true, 'timeout' => 30, 'subscription_url' => '', 'proxy_enabled' => false, 'proxy_host' => '', 'proxy_port' => 1080, 'proxy_username' => '', 'proxy_password' => false, 'delivery' => 'subscription', 'link_configs' => true],
             array_map(static fn(mixed $value): mixed => is_array($value) ? $value['set'] : $value, array_diff_key($data['server']['form'], array_flip(['name', 'emoji_id', 'base_url', 'capacity', 'notes', 'is_active', 'button_style', 'button_row']))),
             'its connection as kept: its token, never shown, and no username or password',
         );
@@ -125,7 +128,7 @@ final class NxPanelConnectorTest extends HttpTestCase
             'desc' => '4242 | amir',
             'contact' => ['telegram_id' => '4242'],
         ], $this->panelHttp()->params(0));
-        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $this->panelHttp()->request(0)->getHeaderLine('Idempotency-Key'));
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{32}\z/', $this->panelHttp()->request(0)->getHeaderLine('Idempotency-Key'));
 
         $subscription = Subscription::query()->findOrFail($order->refresh()->subscription_id);
         self::assertSame('amir_1', $subscription->remote_name);
@@ -142,6 +145,20 @@ final class NxPanelConnectorTest extends HttpTestCase
         self::assertSame('2026-11-04 10:00:00', $subscription->expires_at?->format('Y-m-d H:i:s'));
         self::assertSame('2026-10-05 10:00:00', $subscription->starts_at?->format('Y-m-d H:i:s'));
         self::assertSame(1024 ** 3 + 1024 ** 2, $subscription->usedBytes());
+    }
+
+    public function testASaleWhoseCreateGotNoAnswerKeepsTheUserNxPanelMade(): void
+    {
+        $server = $this->panelServer('NX', ['driver' => 'nxpanel', 'base_url' => 'https://nx.example:28431/k3Yp9', 'api_token' => self::TOKEN, 'serves_subscriptions' => true]);
+        $this->inbound($server, '3', ['remark' => 'Germany', 'protocol' => null, 'port' => null]);
+        $this->panelHttp()->refuse(PanelFailures::curl(PanelFailures::TIMEOUT));
+        $this->panelHttp()->raw(self::answer(['items' => [self::user([])], 'total' => 1, 'limit' => 1000, 'offset' => 0]));
+
+        $order = $this->buy($this->customer(['username' => 'amir', 'telegram_id' => 4242]), $this->plan(['traffic_gb' => 30, 'duration_hours' => 720], $server), $server);
+
+        self::assertSame(['POST /k3Yp9/api/v1/users', 'GET /k3Yp9/api/v1/users'], $this->panelHttp()->calls(), 'looked for, never made again');
+        $service = $order->refresh()->subscription()->sole();
+        self::assertSame(['amir_1', 'https://sub.example.com/sub/a1b2c3d4e5f60718'], [$service->remote_name, $service->subscription_url]);
     }
 
     /**

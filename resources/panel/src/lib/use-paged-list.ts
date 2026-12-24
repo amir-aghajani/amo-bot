@@ -3,9 +3,16 @@ import { hashKey, keepPreviousData, useQuery, useQueryClient, type QueryKey } fr
 import { useLocation, useNavigate } from 'react-router'
 import { useSectionShown } from '@/components/sectioned-page'
 import type { PageMeta, SortDirection } from '@/lib/api-types'
+import { PAGE } from '@/lib/limits'
 
 /** How long typing pauses before a search goes: a list's (and its address), a customer looked up by what is typed. */
 export const SEARCH_DELAY_MS = 300
+
+/**
+ * What a search box's text, or an address's search, is read as: trimmed, and no longer than the server reads of one. A
+ * page of text pasted into the box would make an address longer than web servers take, here and on a reload.
+ */
+const searchOf = (text: string): string => [...text.trim()].slice(0, PAGE.TYPED_MAX).join('').trimEnd()
 
 /** The order a sorted list is read in: one of its API's `sort` keys, and which way. */
 export interface ListOrder<S extends string = string> {
@@ -115,7 +122,7 @@ export function usePagedList<K extends string, R extends { meta: PageMeta } & Re
     const sort = sorts.find((key) => key === query.get('sort'))
     const page = Number(query.get('page'))
     return {
-      search: query.get('search')?.trim() ?? '',
+      search: searchOf(query.get('search') ?? ''),
       status: statuses.find((value) => value === status) ?? blank.status,
       params: Object.fromEntries(params.map((name) => [name, filterOf(name, query.get(name))])),
       order: sort === undefined ? own : { sort, dir: query.get('dir') === 'asc' ? 'asc' : 'desc' },
@@ -187,7 +194,7 @@ export function usePagedList<K extends string, R extends { meta: PageMeta } & Re
 
   // Typing reaches the list once it pauses, replacing the address's last entry rather than adding one per keystroke.
   useEffect(() => {
-    const settled = typed.trim()
+    const settled = searchOf(typed)
     if (settled === view.search) return
     const timer = window.setTimeout(() => setState((current) => ({ view: taken(current.view, { search: settled }), entry: 'replace' })), SEARCH_DELAY_MS)
     return () => window.clearTimeout(timer)

@@ -56,7 +56,7 @@ final class AdminPreferencesApiTest extends HttpTestCase
         $this->putJson('/api/admin/preferences/favorites', ['favorites' => self::FAVORITES]);
         self::assertSame([], $this->favorites($this->putJson('/api/admin/preferences/favorites', ['favorites' => []])));
 
-        foreach ([['favorites' => 'page:/plans'], ['favorites' => ['plans']], ['favorites' => ['page:/a b']], ['favorites' => [7]], ['favorites' => ['x' => 'page:/plans']], []] as $body) {
+        foreach ([['favorites' => 'page:/plans'], ['favorites' => ['plans']], ['favorites' => ['page:/a b']], ['favorites' => ["page:/plans\n"]], ['favorites' => [7]], ['favorites' => ['x' => 'page:/plans']], []] as $body) {
             $refused = $this->unchecked()->putJson('/api/admin/preferences/favorites', $body);
             self::assertSame(422, $refused->getStatusCode(), (string) json_encode($body));
             self::assertSame(['favorites'], array_keys($this->decode($refused)['errors']));

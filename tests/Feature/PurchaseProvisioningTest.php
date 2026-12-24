@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Core\Exceptions\ValidationException;
 use App\Modules\Bots\CurrentBot;
+use App\Modules\Bots\Models\Bot;
 use App\Modules\Catalog\Exceptions\NoServerAvailableException;
 use App\Modules\Catalog\Models\Plan;
 use App\Modules\Catalog\Services\ServerSelector;
@@ -28,13 +29,17 @@ use App\Modules\Subscriptions\Exceptions\TermTooLongException;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ClientNaming;
 use App\Modules\Subscriptions\Services\ProvisioningService;
+use App\Modules\Telegram\Models\ReportMessage;
+use App\Modules\Telegram\Reports\Topic;
 use App\Modules\Users\Models\User;
 use App\Modules\Users\Services\WalletService;
 use App\Support\LocalTime;
 use App\Support\Traffic;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Carbon;
 use Tests\DatabaseTestCase;
 use Tests\Fakes\FakeProvider;
+use Tests\Support\Deadlocks;
 
 /**
  * A paid purchase becomes one panel client on every inbound of the chosen plan entry, named after the customer, its term
@@ -42,6 +47,8 @@ use Tests\Fakes\FakeProvider;
  */
 final class PurchaseProvisioningTest extends DatabaseTestCase
 {
+    use Deadlocks;
+
     private User $customer;
     private Plan $plan;
     private Server $berlin;
@@ -195,6 +202,39 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
         self::assertSame([['server' => $this->berlin->id, 'name' => 'customer_1']], FakeProvider::$deleted, 'the client made for it is taken back, so a retry leaves no stray behind');
         self::assertSame(0, Subscription::query()->count());
         self::assertNull($order->refresh()->subscription_id);
+    }
+
+    /** Its last write is what meets it, so what the first try wrote is rolled back and the order's columns are written anew. */
+    public function testADeliveryADeadlockAbortedIsWrittenAgainAndItsClientKept(): void
+    {
+        $order = $this->paidByWallet();
+        $met = $this->deadlockOn('update ' . self::sqlTable('orders') . ' set "status" = ?, "fulfilled_at"');
+
+        $this->service(OrderService::class)->deliver($order);
+
+        self::assertSame(1, $met());
+        $row = Order::query()->findOrFail($order->id);
+        $service = Subscription::query()->sole();
+        self::assertSame([OrderStatus::Fulfilled, $service->id, $this->plan->trafficBytes(), 30 * 24], [$row->status, $row->subscription_id, $row->delivered_bytes, $row->delivered_hours]);
+        self::assertSame([1, []], [count(FakeProvider::$created), FakeProvider::$deleted], 'the panel is asked once, its client kept');
+    }
+
+    public function testADeliveryNoTryOfWhichIsWrittenFailsItsOrderThoughThatWriteMeetsADeadlockToo(): void
+    {
+        $order = $this->paidByWallet();
+        $this->deadlockOn('update ' . self::sqlTable('orders') . ' set "status" = ?, "fulfilled_at"', 3);
+        $failing = $this->deadlockOn('update ' . self::sqlTable('orders') . ' set "status" = ?, "sending" = ?, "notes" = ?, "diagnosis" = ?, "updated_at" = ? where "status" in (?) ');
+
+        try {
+            $this->service(OrderService::class)->deliver($order);
+            self::fail('what broke a delivery must surface');
+        } catch (\Throwable) {
+        }
+
+        self::assertSame(1, $failing());
+        $row = Order::query()->findOrFail($order->id);
+        self::assertSame([OrderStatus::Failed, null, null], [$row->status, $row->subscription_id, $row->delivered_bytes], 'never left in processing, nor holding a service rolled back');
+        self::assertSame([0, 1], [Subscription::query()->count(), count(FakeProvider::$deleted)]);
     }
 
     public function testSyncAdoptsTheDeadlineThePanelSetAtTheFirstConnection(): void
@@ -550,6 +590,32 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
         self::assertTrue($logs->hasWarningThatContains('Berlin did not say whether it made client customer_1'), 'the admin learns of it');
     }
 
+    /** No owner on a shared host reads the log: the client left is named where they look, whichever shop sold it. */
+    public function testAClientThePanelMayBeLeftWithIsNamedInTheOrdersDiagnosisAndInTheOwnersGroup(): void
+    {
+        $this->reportGroup();
+        FakeProvider::$unanswered = [$this->berlin->id => ['createClient']];
+        FakeProvider::$failing = [$this->berlin->id => ['findClient' => ConnectionFailure::Timeout]];
+        $words = ProviderErrorPresenter::leftClient('customer_1', retried: true);
+
+        $order = $this->checkout($this->customer, $this->plan, $this->berlin);
+
+        self::assertStringContainsString($words, (string) $order->diagnosis, 'the owner\'s own line of the order');
+        self::assertStringNotContainsString('customer_1', (string) $order->notes, 'never what anyone else reads of it');
+        $told = ReportMessage::query()->where('topic', Topic::Errors->value)->where('text', 'like', '%شاید کلاینتی روی پنل%')->pluck('text')->all();
+        self::assertCount(1, $told);
+        self::assertStringContainsString('Berlin', $told[0]);
+        self::assertStringContainsString($words, $told[0]);
+
+        $shop = $this->agentBot();
+        CurrentBot::run($shop, function (): void {
+            $plan = $this->plan(['price' => '1000.00', 'traffic_gb' => 5], $this->berlin);
+            $theirs = $this->checkout($this->customer(['username' => 'reza', 'telegram_id' => 43]), $plan, $this->berlin);
+            self::assertStringContainsString(ProviderErrorPresenter::leftClient('reza_1', retried: true), (string) $theirs->diagnosis);
+        });
+        self::assertSame([Bot::MAIN], ReportMessage::query()->withoutGlobalScope(CurrentBot::SCOPE)->where('text', 'like', '%reza_1%')->where('text', 'like', '%شاید کلاینتی روی پنل%')->pluck('bot_id')->all(), 'the owner runs the panel, not the agent');
+    }
+
     public function testAFailedReadAfterTheMakingIsNoRefusedNameToTryTheNextFor(): void
     {
         FakeProvider::$unread = [$this->berlin->id => ['createClient']];
@@ -617,5 +683,13 @@ final class PurchaseProvisioningTest extends DatabaseTestCase
     private function names(): array
     {
         return array_map(static fn(array $c): string => $c['spec']->name, FakeProvider::$created);
+    }
+
+    /** A purchase the wallet paid for, to be delivered by services whose transactions try again as in production. */
+    private function paidByWallet(): Order
+    {
+        $this->swap(ConnectionInterface::class, $this->outermost(), ProvisioningService::class, OrderService::class);
+
+        return $this->purchaseOrder($this->customer, $this->plan, $this->berlin, ['status' => OrderStatus::Paid]);
     }
 }

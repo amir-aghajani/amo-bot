@@ -105,7 +105,7 @@ final class ListSortingTest extends HttpTestCase
         $a2 = $this->customer(['telegram_id' => 12, 'referred_by' => $ali->id]);
         Carbon::setTestNow(now()->addDays(4));
         $r1 = $this->customer(['telegram_id' => 21, 'referred_by' => $reza->id]);
-        Carbon::setTestNow();
+        Carbon::setTestNow(now()->addDay());
         // 10% of each: 10,000 for ali, 30,000 for mina, then 5,000 for ali.
         $c1 = $this->paidByCard($this->topUpOrder($a1, '100000'))->id;
         $c2 = $this->paidByCard($this->topUpOrder($m1, '300000'))->id;

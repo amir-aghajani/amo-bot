@@ -34,7 +34,8 @@ type Waiting = { for: 'list' } | { for: 'page'; page: number }
 /**
  * «بعدی» in a list's detail dialog, so a queue (the receipts to review) is worked through without closing it: the row
  * after the open one, or the next page's first. When a decision took the open row out of the list, the next is the row
- * that moved into its place. A press while the list is being refetched waits for the fresh list.
+ * that moved into its place. A press while the list is being refetched waits for the fresh list — unless the dialog is
+ * closed meanwhile, which drops it.
  */
 export function useNextRow<Row extends { id: number }>({ queryKey, list, open, onOpen }: UseNextRowOptions<Row>): NextRow {
   const fetching = useIsFetching({ queryKey }) > 0
@@ -72,7 +73,9 @@ export function useNextRow<Row extends { id: number }>({ queryKey, list, open, o
 
   // A press that waited: the list it waited for has come (state adjusted during render). A page the server answered
   // with another (the list shrank meanwhile) opens nothing.
-  if (waiting !== null && !fetching && !list.isPlaceholderData) {
+  if (waiting !== null && open === null) {
+    setWaiting(null)
+  } else if (waiting !== null && !fetching && !list.isPlaceholderData) {
     if (waiting.for === 'list') advance()
     else {
       setWaiting(null)

@@ -5,6 +5,7 @@ import { Modal, useHoldOpen } from '@/components/modal'
 import { NoteInput } from '@/components/note-input'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { messageOf } from '@/lib/failure'
 import { usePressHold } from '@/lib/use-press-hold'
 
 /** A decision's note — what the customer reads beside it (a rejection's reason, why an agency ended), or a ledger line. */
@@ -31,13 +32,29 @@ interface ConfirmModalProps {
   pending?: boolean
   /** The decision takes a note; it may stay empty. */
   note?: NoteSpec
-  /** The server refused the decision (a note too long, decided meanwhile): said above the buttons. */
+  /** What the decision failed with (a note too long, decided meanwhile): said above the buttons, a 429's wait counting down. */
+  failure?: unknown
+  /** The screen's own words of it, in place of the failure's. */
   error?: string | null
   onConfirm: (note: string) => void
 }
 
 /** "Are you sure?" — cancel gets the initial focus so Enter never confirms by accident. */
-export function ConfirmModal({ open, onClose, title, description, children, confirmLabel = 'تایید', cancelLabel, destructive = false, pending = false, note, error, onConfirm }: ConfirmModalProps) {
+export function ConfirmModal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  confirmLabel = 'تایید',
+  cancelLabel,
+  destructive = false,
+  pending = false,
+  note,
+  failure,
+  error,
+  onConfirm,
+}: ConfirmModalProps) {
   const [text, setText] = useState('')
   // Every opening starts with an empty note (state adjusted during render, React's way to follow a prop).
   const [wasOpen, setWasOpen] = useState(open)
@@ -51,7 +68,7 @@ export function ConfirmModal({ open, onClose, title, description, children, conf
       <div className="grid gap-5">
         {children !== undefined && (typeof children === 'string' ? <p className="text-body text-muted-foreground">{children}</p> : children)}
         {note && <NoteField note={note} value={text} onChange={setText} />}
-        <FormError message={error} />
+        <FormError message={error ?? (failure ? messageOf(failure, 'note', 'status') : null)} failure={failure} />
         <ConfirmActions confirmLabel={confirmLabel} cancelLabel={cancelLabel} destructive={destructive} busy={pending} onCancel={onClose} onConfirm={() => onConfirm(text.trim())} />
       </div>
     </Modal>
@@ -123,7 +140,7 @@ export function ConfirmActions({
         icon={icon}
         busy={running}
         aria-disabled={waiting || held || undefined}
-        onClick={() => !held && pressed.press(onConfirm)}
+        onClick={() => pressed.press(onConfirm)}
         className="max-md:h-11"
       >
         {confirmLabel}

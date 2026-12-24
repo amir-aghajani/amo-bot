@@ -17,6 +17,8 @@ given back:
 
 - an order being delivered, delivered, or waiting for support's retry counts — less what went back of it when support
   deleted its service with money back ([Services](Services.md#money-back-with-a-delete));
+- a month of «پرداخت به ازای مصرف» counts in full, whatever its size, once its order is made — after the month ends
+  ([Pay as you go](Pay-As-You-Go.md#the-monthly-order-and-rewards));
 - one refunded, cancelled or never paid does not;
 - neither does a wallet top-up, an agent's traffic, or a service given free (a prize, a gift code's).
 
@@ -71,7 +73,8 @@ Each rule is:
 
 - «درصد کش‌بک» — 1 to 100;
 - «نوع سفارش» — the kinds of order it is for: «خرید», «تمدید», «حجم اضافه», «زمان اضافه», «کاربر اضافه» (one at least;
-  purchases and renewals ticked to start with). A wallet top-up and an agent's traffic never earn cashback;
+  purchases and renewals ticked to start with). A wallet top-up and an agent's traffic never earn cashback. A rule for
+  «خرید» covers a month of «پرداخت به ازای مصرف» too, as a purchase paid from the wallet;
 - «گروه مشتری» — one of the shop's customer groups, or «همه مشتری‌ها»; «گروه تازه» under it makes one by its name and
   picks it, without leaving the rule ([Customers](Customers.md#groups));
 - «روش پرداخت» — the way the order was paid (the wallet is one), or «همه روش‌ها»;
@@ -81,7 +84,11 @@ Each rule is:
 
 When an order of a kind cashback covers is delivered — however it was paid, and when support's retry delivers it later
 too —, it earns the highest percent of the rules switched on that match it, plus the customer's tier's cashback percent,
-100 at most: that percent of what the order paid, rounded down to a Toman. An order at no price earns nothing.
+100 at most: that percent of what the order paid, rounded down to a Toman — for an order paid in another currency, of
+what its payment was worth, when that is less than the order's Toman
+([a payment in another currency](Orders-And-Payments.md#a-payment-in-another-currency)). An order at no price earns
+nothing. Wallet credit the order brought as [a gift](Purchase-Gifts.md#the-rules) comes first: the two together never
+come to more than what was paid, so the cashback of such an order may be less.
 
 The cashback is credited to the customer's wallet right after the delivery — a ledger line «کش‌بک سفارش #12» — and they
 are told («کش‌بک»). An order earns it once, whatever asks again.
@@ -104,24 +111,23 @@ it on:
 - «تعداد برنده‌ها» — 1 to 20; a customer wins once at most;
 - «جایزه هر برنده»:
   - «شارژ کیف پول» — Toman, 1,000 to 100,000,000;
-  - «حجم» — 1 to 10,000 GB, to their newest running service that takes it, never a free test nor one on a server that
-    sells packages;
+  - «حجم» — 1 to 10,000 GB, to their newest running service that takes it: never a free test, a service
+    [paid as it is used](Pay-As-You-Go.md), nor one on a server that sells packages;
   - «زمان» — 1 to 365 days, the same way — on a server that sells packages, only where its panel adds days
     ([Servers](Servers.md#a-server-that-sells-packages));
   - «سرویس رایگان» — a plan's service given free, sent to them as a bought one;
-- «شانس شرکت‌کننده‌ها» — «هر خرید یک شانس» (every paid order an entry) or «هر خریدار یک شانس» (every buyer once);
+- «شانس شرکت‌کننده‌ها» — «هر خرید یک شانس» (every paid order an entry) or «هر خریدار یک شانس» (every buyer once). A month
+  of «پرداخت به ازای مصرف» enters only when it came to 1 GB or more, with one entry at most per customer per draw: a bill
+  of a few Toman must not buy an entry;
 - «نماینده‌ها شرکت داده نشوند» — on by default, the main shop only.
 
 ### Each night
 
-Once the shop's clock has passed that time, the day's draw is made — once a day, however many runs come. The scheduler
-looks every 10 minutes by default ([the task schedule](Running-In-Production.md#the-task-schedule)), so a draw comes at
-most that long after its time. After a stop it is made at the next look, until the day ends. A draw late in the day
-whose next look falls after midnight (23:55, looked at every 10 minutes) is made then, for its own day, if that look
-comes within an hour of its time (or the task's interval, when longer) plus 5 minutes — an hour the clock repeats that
-night not counted; missed past midnight by more, that day's draw does not happen. A draw is never made for a day before
-one already drawn (a time moved late just after midnight). The website's and the mini app's next draw follow the same
-rule.
+Once the shop's clock has passed that time, the day's draw is made, once. The scheduler looks every 10 minutes by default
+([the task schedule](Running-In-Production.md#the-task-schedule)), so a draw comes at most that long after its time. If
+the shop was stopped at that time, the draw is made at the next look, until the day ends. A draw set just before midnight
+(23:55, say) may be made a few minutes after it, still for its own day; missed by more than about an hour, that day's draw
+does not happen.
 
 - **The entries** are the orders paid since the draw before: the purchases, renewals and extras paid and not given
   back, at a price — one whose service was deleted with all of it given back enters no draw. Each draw's time ends a
@@ -139,6 +145,15 @@ rule.
   either. A plan's service whose delivery fails (its panel down, a fault of the shop's own) is given all the same: its
   order waits under «نیازمند رسیدگی» for support's retry ([Orders and payments](Orders-And-Payments.md#orders)), and
   nobody else is drawn in its place.
+- **A prize whose plan was deleted** gives nothing: the group hears of a draw with no winner. Pick another plan in the
+  card.
+- **A winner whose server gave no answer** may have the traffic or the days already, so they stay the winner, nobody is
+  drawn in their place, and they are told their prize is being checked. The shop asks the panel a few minutes later: the
+  prize is there, or it is not — then it is yours to add from the service's page —, and the winner and the report group
+  («خریدها») hear which. On a server that sells packages the shop cannot look: see the service on its panel.
+- **Should the shop stop half-way through a draw**, a winner drawn already loses nothing: their traffic or days are looked
+  for in the same way, and wallet credit or a free service is given some twenty minutes later. Winners not drawn yet are
+  not drawn that night.
 - **The report group** hears of every draw with entries, under «خریدها»: the day, the entries, the prize and the
   winners. A night without entries is kept as a draw with none, and nobody is told.
 

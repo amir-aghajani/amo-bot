@@ -499,10 +499,7 @@ final class AdminConfigSettingsApiTest extends HttpTestCase
     {
         $this->config(['telegram.username' => 'amo_shop_bot']);
         $owner = $this->customer(['telegram_id' => 7001, 'first_name' => 'Amir']);
-        $links = $this->service(OwnerLinks::class);
-        $link = $links->link();
-        self::assertNotNull($link);
-        self::assertTrue($links->redeem(substr($link['url'], (int) strpos($link['url'], '=') + 1), 7001));
+        $this->linkOwner(7001);
 
         return $owner;
     }

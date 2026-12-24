@@ -2,9 +2,9 @@
 
 # Test accounts
 
-A free test account («اکانت تست») is a small service a customer takes in the bot to try the shop before buying: a few
-hundred megabytes for a day, say, on a server they pick, made at once and sent like a bought service. «فروشگاه › اکانت
-تست», in both panels. Every shop gives its own — the main bot and each agent's —, with its own rules; what a test gets
+A free test account («اکانت تست») is a small service a customer takes — in the bot, the mini app or on the website — to
+try the shop before buying: a few hundred megabytes for a day, say, on a server they pick, made at once and handed over
+like a bought service. «فروشگاه › اکانت تست», in both panels. Every shop gives its own — the main bot and each agent's —, with its own rules; what a test gets
 is each server's, which the owner sets on the server's page.
 
 ## Setting it up
@@ -27,9 +27,9 @@ cannot change them: their tests page shows them, read-only. A change applies to 
 given keeps the terms it was made with.
 
 A server gives a test only while it could take a sale too: switched on, able to hand over what it delivers (checked
-and serving subscription links, or giving configs or a username and password), with room left in its «ظرفیت» and, on a panel with inbounds, an
-inbound marked «فروش» ([whether it can sell](Servers.md#whether-it-can-sell)). In an agent's shop the agent's traffic must also hold one
-test's ([below](#agents-shops)). A server that sells packages never gives one — a test's terms are the shop's, which
+and serving subscription links, or giving configs or a username and password), with room left in its «ظرفیت» and, on a
+panel with inbounds, an inbound marked «فروش» ([whether it can sell](Servers.md#whether-it-can-sell)). In an agent's shop
+the agent's traffic must also hold one test's ([below](#agents-shops)). A server that sells packages never gives one — a test's terms are the shop's, which
 its panel never takes ([Servers](Servers.md#a-server-that-sells-packages)): its card says «این سرور پکیجی است؛ اکانت
 تست روی آن ساخته نمی‌شود.», and switching tests on there is refused with those words.
 
@@ -46,7 +46,8 @@ kept on this page):
     is a window — at most that many within any so many days;
   - «سقف روزانه فروشگاه» — the most tests the shop gives in a day of its clock, every customer together, the bot's
     admins' tests too; `0` (the default) is no cap;
-  - «فقط مشتری‌هایی که خرید نکرده‌اند» (off) — on, a customer who bought a service with a price takes no test.
+  - «فقط مشتری‌هایی که خرید نکرده‌اند» (off) — on, a customer who bought a service with a price, or paid for
+    1 GB or more of «پرداخت به ازای مصرف», takes no test.
 - **«حذف خودکار»** ([the clean-up](#the-clean-up)):
   - «اکانت‌های تمام‌شده حذف شوند» (on);
   - «فاصله حذف (ساعت)» — 0 to 720, 24 by default: how long a test that ended is kept, from when it ended, before it is
@@ -109,11 +110,16 @@ had; «سروری برای اکانت تست نیست» only when no server is l
 
 - **Each customer** takes «تعداد اکانت تست هر مشتری» tests: in all, or within any window of «دوره سهمیه» days — the
   next one is possible once the oldest of the window leaves it, and the bot says when.
+- **A customer here is an account of the shop, not a person.** Someone who starts the bot from a second Telegram account
+  is another customer, with tests of their own; the shop cannot tell the two are one. «تایید شماره موبایل» makes it
+  harder, not impossible, and two accounts that shared the same number are still two. What bounds the giving whoever asks
+  is «سقف روزانه فروشگاه».
 - **The shop** gives at most «سقف روزانه فروشگاه» a day, counted from midnight on the shop's clock — the bot's admins'
   tests among them.
 - **Newcomers only** refuses a customer with a purchase that had a price — paid at some point, whatever came of it
   since: a refunded one too, though a refund makes the customer a newcomer again for
-  [first-purchase prices](Plans.md#first-purchase-price). A free plan, a gift and a test make no buyer. One an import
+  [first-purchase prices](Plans.md#first-purchase-price). So is one who paid for 1 GB or more of usage
+  ([Pay as you go](Pay-As-You-Go.md#the-monthly-order-and-rewards)). A free plan, a gift and a test make no buyer. One an import
   found had bought in the bot the shop came from is refused too ([Importing from another bot](Importing.md#customers)).
 - **The bot's admins** are held to the switch alone — no quota, no newcomers' rule, and the cap never refuses them —, to
   try it as often as they like; their tests still count toward the cap.
@@ -134,8 +140,8 @@ where, its traffic and end, and how many tests the customer has taken ([Telegram
 
 It is not a purchase, and gets nothing a purchase gets:
 
-- **No renewal** — no «♻️ تمدید سرویس» on its screen, not in the menu's renewals list —, **no «تمدید خودکار»**, and
-  **no extra traffic, time or devices**.
+- **No renewal** — no «♻️ تمدید سرویس» on its screen, not in the menu's renewals list, even for one brought from
+  another bot with a plan —, **no «تمدید خودکار»**, and **no extra traffic, time or devices**.
 - **No reminders** of its end or its traffic.
 - **No gifts**: a server's «افزودن زمان و حجم» and the [mass gift](Broadcasts.md#the-mass-gift) pass it by, and the
   lucky wheel's and the nightly draw's prizes of traffic or days never go to it.
@@ -184,8 +190,9 @@ removes is not reported in the report group — its taking was.
 - **A test switched off by support** is never removed by the clean-up: delete it, or switch it on.
 
 The record of every test stays: the tests list shows it «حذف‌شده», and the quota still counts it. With the clean-up
-off, ended tests stay until you delete them from «اشتراک‌ها». A test a process left half-made — it died before the panel
-answered — is given back to the quota by the first run 30 minutes after it was claimed, the clean-up on or off.
+off, ended tests stay until you delete them from «اشتراک‌ها». A test a process left half-made is given back to
+the quota by the first run 30 minutes after it was claimed, the clean-up on or off, and a client its panel may have made
+for it is looked for there and removed.
 
 ## Agents' shops
 
@@ -194,7 +201,9 @@ of the agent's pool** as it is made, written with the test itself: their «گر�
 سرویس …» with the test's name, and a test that falls through draws nothing. A server whose test traffic the pool cannot
 cover is not offered; a pool that runs short at the moment a test is made refuses it, and the screen is drawn again
 with what the pool still covers. Traffic support adds to a test later comes out of the pool as any extension; a removed
-test gives nothing back ([Agency](Agency.md)).
+test gives nothing back ([Agency](Agency.md)). While the main shop has suspended the agent's selling, their shop gives no
+test to anyone, its admins included: the bot answers with the text «فروش متوقف است»
+([Bot texts](Bot-Texts-Reference.md)).
 
 ## The tests page
 
@@ -203,10 +212,10 @@ test gives nothing back ([Agency](Agency.md)).
 ### The tests
 
 «اکانت‌ها»: every test the shop gave, the newest first: the customer — «خرید کرد» beside them when they made a purchase
-with a price after it (delivered after the test, or, one never delivered, ordered after it) —, the server («سرور حذف
-شده» once deleted), the terms it was given («۵۰۰ مگابایت · ۱ روز», «از اولین اتصال» or «از لحظه ساخت»), the traffic
-used, where it stands, and when it was taken. A running test says the time left, and its service's name leads to it on
-«اشتراک‌ها».
+with a price after it (delivered after the test, or, one never delivered, ordered after it) or paid for 1 GB or more of
+usage since —, the server («سرور حذف شده» once deleted), the terms it was given («۵۰۰ مگابایت · ۱ روز», «از اولین اتصال»
+or «از لحظه ساخت»), the traffic used, where it stands, and when it was taken. A running test says the time left, and its
+service's name leads to it on «اشتراک‌ها».
 
 | «وضعیت» | Means |
 |---|---|
@@ -244,10 +253,8 @@ Above the sections — the first two hidden on the section they link to:
   تست روی این سرور» is — and that server can sell.
 - **A menu without the button** shows no «🧪 اکانت تست»: add it on «کیبوردها»; until then only `/free` and the link
   reach the screen.
-- **Tests take room on a server**: its «ظرفیت» counts them as any active service.
+- **Someone with several Telegram accounts takes a test on each** ([the quota](#the-quota)): set «سقف روزانه فروشگاه» when
+  tests are advertised.
 - **A deleted test still counts** for its customer's quota, whoever deleted it.
-- **A test support extended runs until it ends again**, then the clean-up takes it as any.
-- **Removals are quiet**: the customer gets no word when the clean-up removes a test; only its screen in the bot (and
-  `removes_at` on the website) says when beforehand.
 - **A fixed term runs from the moment it is made**: with «شروع از اولین اتصال» off, a customer who connects late gets
   what is left of it.

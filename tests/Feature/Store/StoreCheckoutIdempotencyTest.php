@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Store;
 
+use App\Core\Http\IdempotencyKey;
 use App\Modules\Accounts\Services\AccountMerger;
 use App\Modules\Auth\Actor;
 use App\Modules\Catalog\Models\Plan;
@@ -17,7 +18,6 @@ use App\Modules\Payments\Models\Payment;
 use App\Modules\Payments\Models\PaymentMethod;
 use App\Modules\Providers\Models\Server;
 use App\Modules\Store\Exceptions\CheckoutRefusedException;
-use App\Modules\Store\Http\IdempotencyKey;
 use App\Modules\Store\Models\Website;
 use App\Modules\Subscriptions\Models\Subscription;
 use App\Modules\Subscriptions\Services\ServiceTransfers;
@@ -320,7 +320,8 @@ final class StoreCheckoutIdempotencyTest extends HttpTestCase
 
     /**
      * `$request` sent — and sent again, the twin, served by another process this very moment: the first time `$now`
-     * says so of an `$event` the first one raises.
+     * says so of an `$event` the first one raises. The first's turn (CheckoutTurns) is gone by then, as when it lasted too
+     * long: the orders' own rows are what is tested here (StoreLostAnswerTest: the turn).
      *
      * @param \Closure(object): bool $now
      * @param \Closure(): ResponseInterface $request
@@ -329,9 +330,10 @@ final class StoreCheckoutIdempotencyTest extends HttpTestCase
     private function withATwin(string $event, \Closure $now, \Closure $request): array
     {
         $twin = null;
-        $first = $this->whileListening($event, static function (object $fired) use (&$twin, $now, $request): void {
+        $first = $this->whileListening($event, function (object $fired) use (&$twin, $now, $request): void {
             if ($twin === null && $now($fired)) {
                 $twin = false; // what the twin raises is not this moment
+                Carbon::setTestNow(now()->addMinutes(3));
                 $twin = $request();
             }
         }, $request);

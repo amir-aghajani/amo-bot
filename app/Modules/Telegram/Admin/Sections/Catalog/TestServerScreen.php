@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Telegram\Admin\Sections\Catalog;
 
 use App\Modules\Telegram\Admin\AdminSeat;
+use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServerScreen;
 use App\Modules\Telegram\Admin\Sections\Owner\Servers\ServersScreen;
 use App\Modules\Telegram\Admin\Ui\Admin;
 use App\Modules\Telegram\Admin\Ui\Button;
@@ -28,9 +29,6 @@ final class TestServerScreen extends SettingsScreen
 {
     public const ID = 'tsrv';
 
-    /** The server's page (the servers section's), the card opened from it goes back to. */
-    private const SERVER = 'svv';
-
     /** The `srv` argument of a card opened from the server's page. */
     public const FROM_SERVER = 'v';
 
@@ -44,7 +42,7 @@ final class TestServerScreen extends SettingsScreen
         if ($action === 'srv') {
             $id = self::id($args);
             $names = array_column(TestServersScreen::servers($admin), 'name', 'id');
-            $admin->remember(self::ID, ['id' => $id, 'name' => (string) ($names[$id] ?? ''), 'from' => ($args[1] ?? '') === self::FROM_SERVER ? self::SERVER : '']);
+            $admin->remember(self::ID, ['id' => $id, 'name' => (string) ($names[$id] ?? ''), 'from' => ($args[1] ?? '') === self::FROM_SERVER ? ServerScreen::ID : '']);
 
             return $this->show($admin, []);
         }
@@ -71,7 +69,7 @@ final class TestServerScreen extends SettingsScreen
 
     protected function parent(): string
     {
-        return $this->fromServer() ? self::SERVER : TestServersScreen::ID;
+        return $this->fromServer() ? ServerScreen::ID : TestServersScreen::ID;
     }
 
     protected function intro(): string
@@ -104,12 +102,12 @@ final class TestServerScreen extends SettingsScreen
     /** Whether the card was opened from the server's page (and goes back to it). */
     private function fromServer(): bool
     {
-        return ($this->here?->state(self::ID)['from'] ?? '') === self::SERVER;
+        return ($this->here?->state(self::ID)['from'] ?? '') === ServerScreen::ID;
     }
 
     /** The server's name, for the card's title: kept with its id when the card is opened (`srv`). */
     private function name(): string
     {
-        return (string) ($this->here?->state(self::ID)['name'] ?? '');
+        return Fmt::name((string) ($this->here?->state(self::ID)['name'] ?? ''));
     }
 }

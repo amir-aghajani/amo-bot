@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Owner\Servers;
 
+use App\Modules\Subscriptions\Enums\MigrationMode;
+use App\Modules\Subscriptions\Enums\MigrationStatus;
 use App\Modules\Telegram\Admin\AdminSeat;
 use App\Modules\Telegram\Admin\Sections\Owner\Words;
 use App\Modules\Telegram\Admin\Ui\Admin;
@@ -28,13 +30,13 @@ final class ServerMigrationsScreen extends BaseScreen
 {
     public const ID = 'svm';
 
+    /** Its buttons name a migration, not the server. */
+    protected const NAMED = 0;
+
     public const TITLE = '🔀 انتقال سرویس‌ها';
 
-    /** The two ways services move (MIGRATION_MODE). */
-    public const MODES = ['migrate' => 'مهاجرت', 'rescue' => 'نجات'];
-
-    /** A move's status (MIGRATION_STATUS). */
-    private const STATUS = ['queued' => '🕓 در صف', 'running' => '⏳ در حال انجام', 'paused' => '⏸ متوقف‌شده', 'done' => '✅ انجام‌شده', 'cancelled' => '🚫 لغوشده', 'failed' => '⛔️ ناتمام'];
+    /** A move's status: each one's mark. */
+    private const MARKS = ['queued' => '🕓', 'running' => '⏳', 'paused' => '⏸', 'done' => '✅', 'cancelled' => '🚫', 'failed' => '⛔️'];
 
     /** What each owner's action is said as once done. */
     private const DONE = ['pause' => '⏸ انتقال متوقف شد', 'resume' => '▶️ انتقال ادامه پیدا کرد', 'cancelled' => '🚫 انتقال لغو شد', 'rescued' => '🛟 انتقال در حالت نجات ادامه پیدا می‌کند'];
@@ -63,7 +65,7 @@ final class ServerMigrationsScreen extends BaseScreen
             ->line('همه سرویس‌های این سرور، از همه فروشگاه‌ها، به یک سرور دیگر؛ برای خالی کردن سرور، یا نجات سرویس‌ها وقتی پنلش از دسترس خارج شده است.');
         $pending = (int) ($leftovers['pending'] ?? 0);
         if ($pending > 0) {
-            $view->line()->line('🧹 ' . Fmt::number($pending) . ' کلاینت از انتقال سرویس‌ها روی پنل این سرور مانده است. اگر پنل دوباره جواب بدهد این کلاینت‌ها کار می‌کنند، پس همان موقع خودکار حذف می‌شوند.');
+            $view->line()->line('🧹 ' . Fmt::number($pending) . ' کلاینت از انتقال سرویس‌ها یا بازگردانی پشتیبان یک فروشگاه روی پنل این سرور مانده است. اگر پنل دوباره جواب بدهد این کلاینت‌ها کار می‌کنند، پس همان موقع خودکار حذف می‌شوند.');
             if (is_string($leftovers['last_error'] ?? null)) {
                 $view->line('آخرین تلاش: ' . Fmt::e($leftovers['last_error']));
             }
@@ -115,7 +117,7 @@ final class ServerMigrationsScreen extends BaseScreen
                 $row = (array) ($admin->api->post("/servers/{$id}/migrations/{$job}/run")['migration'] ?? []);
                 $admin->notice(match ($row['status'] ?? null) {
                     'done' => (int) ($row['moved'] ?? 0) > 0 ? '✅ ' . Fmt::number((int) $row['moved']) . ' سرویس به «' . Fmt::name((string) ($row['target']['name'] ?? '')) . '» منتقل شد' : 'انتقال تمام شد؛ سرویسی منتقل نشد',
-                    'failed' => '⛔️ انتقال ناتمام ماند؛ دلیلش این‌جا آمده است',
+                    'failed' => '⛔️ انتقال ناتمام ماند؛ دلیلش اینجا آمده است',
                     default => Fmt::plain(self::reached($row)),
                 });
                 break;
@@ -140,27 +142,40 @@ final class ServerMigrationsScreen extends BaseScreen
                     'ادامه با حالت نجات؟',
                     Button::to(UiWords::yes('با حالت نجات ادامه پیدا کند', '🛟'), self::ID, 'rescued', $job),
                     Button::to(UiWords::CANCEL, self::ID),
-                    $this->target($admin, $id, $job) . 'از این به بعد پنل این سرور پرسیده نمی‌شود: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و کلاینت قبلی روی پنل این سرور می‌ماند تا وقتی دوباره جواب بدهد حذف شود.',
+                    $this->target($admin, $id, $job) . 'از این به بعد از پنل این سرور چیزی پرسیده نمی‌شود: هر سرویس با آخرین اطلاعاتی که فروشگاه از آن دارد روی سرور مقصد ساخته می‌شود و کلاینت قبلی روی پنل این سرور می‌ماند تا وقتی دوباره جواب بدهد حذف شود.',
                 );
             case 'clean':
                 $left = (int) ($admin->api->post("/servers/{$id}/leftovers/clean")['leftovers']['pending'] ?? 0);
                 $admin->notice($left === 0 ? '✅ کلاینت‌های مانده از پنل این سرور حذف شدند' : '⚠️ ' . Fmt::number($left) . ' کلاینت هنوز روی پنل مانده است');
                 break;
             case 'forget':
-                return $admin->confirm(
-                    'کلاینت‌های مانده فراموش شوند؟',
-                    Button::to(UiWords::yes('فراموش شوند', '🫥'), self::ID, 'forgot', $id),
-                    Button::to(UiWords::CANCEL, self::ID, 'show', $id),
-                    'فقط برای پنلی که دیگر برنمی‌گردد: این کلاینت‌ها دیگر حذف نمی‌شوند و اگر پنل دوباره جواب بدهد، کار می‌کنند.',
-                    danger: true,
-                );
             case 'forgot':
+                $pending = self::pending($admin, $id);
+                if ($pending === 0) {
+                    break;
+                }
+                // Clients left there since the question (another move) are not among those it was asked of: asked again.
+                if ($action === 'forget' || !$admin->stillAbout($args, $pending)) {
+                    return $admin->confirm(
+                        'کلاینت‌های مانده فراموش شوند؟',
+                        Button::to(UiWords::yes('فراموش شوند', '🫥'), self::ID, 'forgot', $id)->about($pending),
+                        Button::to(UiWords::CANCEL, self::ID, 'show', $id),
+                        Fmt::number($pending) . ' کلاینت روی پنل این سرور مانده است.' . "\n" . 'فقط برای پنلی که دیگر برنمی‌گردد: این کلاینت‌ها دیگر حذف نمی‌شوند و اگر پنل دوباره جواب بدهد، کار می‌کنند.',
+                        danger: true,
+                    );
+                }
                 $admin->api->delete("/servers/{$id}/leftovers");
                 $admin->notice('✅ فراموش شد');
                 break;
         }
 
         return $this->show($admin, [(string) $id]);
+    }
+
+    /** How many clients moves and restores left on server `$id`'s panel, still to be removed there. */
+    private static function pending(Admin $admin, int $id): int
+    {
+        return (int) (Json::part($admin->api->get("/servers/{$id}/migrations"), 'leftovers')['pending'] ?? 0);
     }
 
     /**
@@ -174,7 +189,8 @@ final class ServerMigrationsScreen extends BaseScreen
     {
         $status = (string) ($job['status'] ?? '');
         $open = in_array($status, ['queued', 'running', 'paused'], true);
-        $lines = ['<b>به «' . Fmt::e(Fmt::name((string) ($job['target']['name'] ?? ''))) . '»</b> · ' . Fmt::e(self::MODES[(string) ($job['mode'] ?? '')] ?? '') . ' · ' . Fmt::e(self::STATUS[$status] ?? $status)];
+        $chips = UiWords::chips(self::MARKS, static fn(string $each): string => MigrationStatus::from($each)->label());
+        $lines = ['<b>به «' . Fmt::e(Fmt::name((string) ($job['target']['name'] ?? ''))) . '»</b> · ' . Fmt::e(MigrationMode::tryFrom((string) ($job['mode'] ?? ''))?->label()) . ' · ' . Fmt::e($chips[$status] ?? $status)];
         $lines[] = $open ? self::reached($job) . ' · ' . self::outcome($job) : self::outcome($job);
         if ($open && is_string($job['waiting_reason'] ?? null)) {
             $lines[] = '⚠️ ' . (($job['waiting_on'] ?? null) === 'source'
@@ -183,7 +199,8 @@ final class ServerMigrationsScreen extends BaseScreen
             $lines[] = Fmt::e($job['waiting_reason']);
         }
         if ($status === 'failed' && is_string($job['reason'] ?? null)) {
-            $lines[] = '⛔️ ' . Fmt::e($job['reason']) . ' سرویس‌های باقی‌مانده روی همین سرور هستند؛ بعد از رفع مشکل، انتقال تازه‌ای شروع کنید.';
+            // The reason ends in a period or not (a server's own word for what is wrong with it): one, either way.
+            $lines[] = '⛔️ ' . Fmt::e(rtrim($job['reason'], '. ')) . '. سرویس‌های باقی‌مانده روی همین سرور هستند؛ بعد از رفع مشکل، انتقال تازه‌ای شروع کنید.';
         }
         if (is_string($job['last_failure'] ?? null)) {
             $lines[] = '❌ آخرین خطا: ' . Fmt::e($job['last_failure']);

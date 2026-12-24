@@ -70,12 +70,12 @@ final class GuardProvider implements ProviderInterface
     private const ONLINE_WINDOW_SECONDS = 120;
 
     /** What a subscription link's access key looks like: 32 hex digits. */
-    private const ACCESS_KEY = '/^[0-9a-f]{32}$/';
+    private const ACCESS_KEY = '/^[0-9a-f]{32}$/D';
 
     /** How far the panel's clock may be from the shop's when a deadline already past comes back as the moment it was written. */
     private const CLOCK_SLACK = 300;
 
-    private const HINT_ADMIN = "پنل اطلاعات این ادمین را به کلید یا ورود او نداد؛ شاید ادمین در پنل غیرفعال است. کلید \u{2068}API\u{2069} یا نام کاربری و رمز ادمینی فعال را بدهید.";
+    private const HINT_ADMIN = "پنل به این ادمین اجازه دسترسی نداد؛ شاید ادمین در پنل غیرفعال است. کلید \u{2068}API\u{2069} یا نام کاربری و رمز یک ادمین فعال را بدهید.";
     private const HINT_FILTER = "پنل فهرست اشتراک‌ها را به نامی که خواسته شد محدود نکرد؛ نسخه پنل باید \u{2068}Guard\u{2069} تازه باشد، نه \u{2068}GuardCore\u{2069} قدیمی.";
     private const HINT_TWO = 'پنل برای یک نام کاربری دو اشتراک نشان داد؛ اشتراک‌های این نام را در پنل بررسی کنید.';
     private const HINT_ANSWER = 'پنل در جواب، اشتراکی را که خواسته شد نیاورد؛ وضعیت آن را در پنل بررسی کنید.';
@@ -132,7 +132,8 @@ final class GuardProvider implements ProviderInterface
     /**
      * One POST of one subscription: its services, quota (left out for none), term (left out for none) and contact. Guard
      * makes it switched on — its create takes no switch —, so one kept off is switched off right after; a failure then is
-     * one after the write.
+     * one after the write. The answer is held to the limits sent, as an update's is: one the panel made with others (a
+     * seller's cap) is less than its customer paid for, and is taken back (cutShort()).
      */
     public function createClient(array $inboundKeys, ClientSpec $spec): ClientInfo
     {
@@ -151,14 +152,16 @@ final class GuardProvider implements ProviderInterface
         ] + ($spec->totalBytes > 0 ? ['limit_usage' => $spec->totalBytes] : []) + ($expire !== 0 ? ['limit_expire' => $expire] : [])
             + ($spec->telegramId !== null ? ['telegram_id' => (string) $spec->telegramId] : []) + self::note($spec));
         $subscription = self::written($made, $spec->name);
+        if (!self::keeps($subscription, max(0, $spec->totalBytes), $expire)) {
+            throw $this->cutShort($spec->name);
+        }
 
         if (!$spec->enabled) {
             try {
                 $subscription = $this->switched($spec->name, enabled: false);
             } catch (ProviderException $e) {
-                // Made all the same. A sign-in again before the switch-off marks its failure one before a write: the
-                // create was one, so the failure is said again as one after it.
-                throw $e->afterWrite()->mayHaveBeenDone() ? $e : (new ProviderException("Guard made subscription \"{$spec->name}\" but did not switch it off: {$e->getMessage()}", 0, $e))->afterWrite();
+                // Made all the same — even where the switch-off's own failure (a sign-in again before it) sent nothing.
+                throw $e->afterWrite();
             }
         }
 
@@ -182,7 +185,7 @@ final class GuardProvider implements ProviderInterface
             'limit_expire' => $expire,
             'enabled' => $spec->enabled,
         ] + self::note($spec) + self::telegram($spec, $before)), $spec->name);
-        if (self::quota($after) !== $quota || !self::kept($expire, Raw::int($after, 'limit_expire'))) {
+        if (!self::keeps($after, $quota, $expire)) {
             throw GuardApiException::notKept('PUT', self::SUBSCRIPTIONS)->afterWrite();
         }
 
@@ -301,7 +304,8 @@ final class GuardProvider implements ProviderInterface
         try {
             $answer = $this->client->getIfServed(self::SUBSCRIPTIONS . '/' . rawurlencode($name) . '/links');
         } catch (GuardApiException $e) {
-            throw $e->httpStatus === 404 ? new NotFoundException("Guard has no subscription \"{$name}\": {$e->panelMessage}", 0, $e) : $e;
+            // The route's 404 is the subscription deleted meanwhile only once the list says so too.
+            throw $e->httpStatus === 404 && $this->subscription($name) === null ? new NotFoundException("Guard has no subscription \"{$name}\": {$e->panelMessage}", 0, $e) : $e;
         }
         if ($answer === null) {
             throw new UnsupportedOperationException('The Guard panel answered the route of a subscription\'s config links with its dashboard: a Guard before that route gives no configs. Update Guard to deliver configs.');
@@ -322,6 +326,7 @@ final class GuardProvider implements ProviderInterface
      * without its rows), or two by that name, a failure, never a guess — one about this answer alone, which marks no
      * server down (GuardApiException).
      *
+     * @phpstan-impure
      * @return array<string, mixed>|null
      * @throws ProviderException
      */
@@ -484,6 +489,31 @@ final class GuardProvider implements ProviderInterface
     }
 
     /**
+     * Whether a subscription a write answered with has the quota and the term (`limit_expire`) that were sent.
+     *
+     * @param array<string, mixed> $subscription
+     */
+    private static function keeps(array $subscription, int $quota, int $expire): bool
+    {
+        return self::quota($subscription) === $quota && self::kept($expire, Raw::int($subscription, 'limit_expire'));
+    }
+
+    /**
+     * The refusal of a subscription just made with other limits than were sent, once it is deleted again: nothing of it is
+     * left (ProviderException::beforeWrite()). One the panel will not delete is there still, a failure after the write.
+     */
+    private function cutShort(string $name): GuardApiException
+    {
+        try {
+            $this->client->delete(self::SUBSCRIPTIONS, ['usernames' => [$name]]);
+        } catch (ProviderException) {
+            return GuardApiException::notKept('POST', self::SUBSCRIPTIONS)->afterWrite();
+        }
+
+        return GuardApiException::notKept('POST', self::SUBSCRIPTIONS, deleted: true)->beforeWrite();
+    }
+
+    /**
      * Whether the panel kept the term `$sent` as `$back`: as it was sent, or — a deadline already past — as a moment not
      * after now (ProvisioningService reads such a term back so).
      */
@@ -606,10 +636,7 @@ final class GuardProvider implements ProviderInterface
             return $link;
         }
 
-        $base = parse_url($this->connection->baseUrl);
-        $port = isset($base['port']) ? ':' . $base['port'] : '';
-
-        return ($base['scheme'] ?? 'https') . '://' . ($base['host'] ?? '') . $port . '/' . ltrim($link, '/');
+        return $this->connection->origin() . '/' . ltrim($link, '/');
     }
 
     /**
@@ -642,8 +669,7 @@ final class GuardProvider implements ProviderInterface
         }
         $texts = [$link, rawurldecode($link)];
         if (stripos($link, 'vmess://') === 0) {
-            $body = strtr((string) preg_replace('/[?#].*$/s', '', substr($link, 8)), '-_', '+/');
-            $texts[] = (string) base64_decode($body . str_repeat('=', (4 - strlen($body) % 4) % 4), true);
+            $texts[] = (string) Raw::base64((string) preg_replace('/[?#].*\z/s', '', substr($link, 8)));
         }
         foreach ($keys as $key) {
             foreach ($texts as $text) {

@@ -19,4 +19,17 @@ enum TestState: string
     case Ended = 'ended';
     /** Removed from its panel and the shop; the row stays, so the quota still counts it. */
     case Removed = 'removed';
+
+    /** Its name on the panels (lib/statuses.ts is held to it) and in the bot's management. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Making => 'در حال ساخت',
+            self::Waiting => 'در انتظار اولین اتصال',
+            self::Running => 'فعال',
+            self::Disabled => 'غیرفعال',
+            self::Ended => 'تمام‌شده',
+            self::Removed => 'حذف‌شده',
+        };
+    }
 }

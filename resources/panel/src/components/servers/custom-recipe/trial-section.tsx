@@ -16,7 +16,8 @@ import { pages, sellsPackages, type Recipe } from '@/lib/custom-panel/recipe'
 import { packagesRead, packageToTry, stepLabel, type PackageOffer } from '@/lib/custom-panel/trial'
 import { isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
-import { formatBytes, formatNumber, UNLIMITED } from '@/lib/format'
+import { formatNumber, listed } from '@/lib/format'
+import { packageTerms } from '@/lib/packages'
 import { useProbe } from '@/lib/use-probe'
 import { cn } from '@/lib/utils'
 
@@ -24,21 +25,18 @@ import { cn } from '@/lib/utils'
  * «آزمایش کامل»: the whole draft run on the real panel — sign in, make a test user, read, change, switch off and on,
  * reset, rotate, list, delete; a package panel's on a package picked from its catalogue, once its cost is agreed —
  * each step listed as passed, failed or skipped, and opened to its request and answer. A run that passed keeps its pass
- * while the recipe, address and delivery stay as it ran on: the save then makes the server sellable.
+ * while the recipe, address and delivery stay as it ran on: the save then makes the server sellable. Beside it,
+ * «بدون آزمایش کامل بفروش»: the save makes it sellable without one, once its read-only checks of the panel pass.
  */
 export function TrialSection({ recipe, host, id }: { recipe: Recipe; host: RecipeHost | undefined; id: string }) {
   if (!host) return <SectionIntro>آزمایش کامل در فرم سرور اجرا می‌شود.</SectionIntro>
   return <Trial recipe={recipe} host={host} id={id} />
 }
 
-/** A package's terms in a line: its traffic, days, devices and price. */
-function termsOf(offer: PackageOffer): string {
-  return [
-    offer.totalBytes === 0 ? UNLIMITED : formatBytes(offer.totalBytes),
-    offer.days === 0 ? 'بدون پایان' : `${formatNumber(offer.days)} روز`,
-    offer.ipLimit === 0 ? 'بدون محدودیت کاربر' : `${formatNumber(offer.ipLimit)} کاربر`,
-    ...(offer.price !== null ? [`قیمت ${isolate(offer.price)}`] : []),
-  ].join('، ')
+/** A package's terms in a line — its traffic, days and devices, as the server's page says them —, and its price. */
+function termsOf({ title, totalBytes, days, ipLimit, price }: PackageOffer): string {
+  const terms = packageTerms({ title, total_bytes: totalBytes, days, ip_limit: ipLimit, price })
+  return price === null ? terms : `${terms} · قیمت ${isolate(price)}`
 }
 
 function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: string }) {
@@ -46,7 +44,9 @@ function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: str
   const failed = result?.steps.find((step) => !step.ok && !step.skipped)
   const packages = sellsPackages(recipe)
   // A package panel's run buys a real package and renews it once: the package picked and the cost agreed, each time.
-  const [picked, setPicked] = useState<PackageOffer | null>(null)
+  // Another panel's address typed since, it is none of that panel's: its key there may be another package's.
+  const [pick, setPick] = useState<{ offer: PackageOffer | null; address: string } | null>(null)
+  const picked = pick?.address === host.address ? pick.offer : null
   const [agreed, setAgreed] = useState(false)
   const ready = !packages || (picked !== null && agreed)
 
@@ -65,19 +65,20 @@ function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: str
     <div className="grid grid-cols-1 gap-4">
       <SectionIntro>
         {packages
-          ? 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: پکیج‌ها خوانده می‌شوند و یک کاربر آزمایشی روی پکیجی که انتخاب می‌کنید ساخته، خوانده، تمدید، خاموش و روشن و در آخر حذف می‌شود؛ ویرایش مشخصات و افزودن یک روز هم، وقتی درخواستشان هست. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور قابل فروش نیست.'
-          : 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و در آخر حذف می‌شود. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور قابل فروش نیست.'}
+          ? 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: پکیج‌ها خوانده می‌شوند و یک کاربر آزمایشی روی پکیجی که انتخاب می‌کنید ساخته، خوانده، تمدید، خاموش و روشن و در آخر حذف می‌شود؛ ویرایش مشخصات و افزودن یک روز هم، وقتی درخواستشان هست. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور فروخته نمی‌شود؛ مگر «بدون آزمایش کامل بفروش» را بزنید.'
+          : 'همه درخواست‌ها روی خود پنل آزمایش می‌شوند: یک کاربر آزمایشی ساخته، خوانده، ویرایش، خاموش و روشن و در آخر حذف می‌شود. تا این آزمایش با دستورها، آدرس و تحویل سرویس فعلی موفق نشود، این سرور فروخته نمی‌شود؛ مگر «بدون آزمایش کامل بفروش» را بزنید.'}
       </SectionIntro>
 
       {packages && (
         <PackagePick
+          key={host.address}
           id={id}
           host={host}
           paged={pages(recipe.requests.packages)}
           addsDays={recipe.requests.add_days !== undefined}
           picked={picked}
           onPick={(offer) => {
-            setPicked(offer)
+            setPick({ offer, address: host.address })
             setAgreed(false)
           }}
           agreed={agreed}
@@ -94,6 +95,8 @@ function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: str
         {busy && <span className="text-footnote text-muted-foreground">آزمایش در حال اجراست؛ چند درخواست پشت سر هم به پنل فرستاده می‌شود.</span>}
         {!busy && !ready && <span className="text-footnote text-muted-foreground">پکیج را انتخاب و هزینه را تایید کنید.</span>}
       </div>
+
+      <Untried recipe={recipe} host={host} id={id} />
 
       {failure && <FormError message={failure.status === 422 ? `آزمایش اجرا نشد؛ این‌ها را در فرم درست کنید:\n${refusalWords(failure)}` : messageOf(failure)} failure={failure} />}
 
@@ -124,6 +127,54 @@ function Trial({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: str
           </ol>
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the save checks on the panel before it sells untried, in a phrase: the connection, the packages and the credit where the recipe reads them. */
+function checkedWords(recipe: Recipe): string {
+  const besides = [...(sellsPackages(recipe) ? ['پکیج‌ها'] : []), ...(recipe.requests.balance !== undefined ? ['اعتبار پنل'] : [])]
+  return besides.length === 0 ? 'اتصال پنل' : listed(['اتصال', ...besides])
+}
+
+/**
+ * «بدون آزمایش کامل بفروش»: the save makes the server sellable without a full test run — what a mistake in the recipe
+ * then costs said plainly, what the save checks on the panel first (read-only), and what a blocked account on the panel
+ * means then; a check that failed is said here too, as the save's refusal of it. A server a pass of the draft sells
+ * already is told so instead: there is nothing to tick.
+ */
+function Untried({ recipe, host, id }: { recipe: Recipe; host: RecipeHost; id: string }) {
+  const { checked, set, error, checking, passed } = host.untried
+  const packages = sellsPackages(recipe)
+
+  if (passed) {
+    return <p className="text-footnote text-muted-foreground">آزمایش کامل با همین دستورها، آدرس پنل و تحویل سرویس موفق بوده و سرور با همان فروخته می‌شود؛ «بدون آزمایش کامل بفروش» لازم نیست.</p>
+  }
+
+  return (
+    <div className="grid gap-3 rounded-xl border border-border p-3">
+      <div className="flex items-start gap-2">
+        <Checkbox id={`${id}-untried`} className="mt-0.5" checked={checked} onCheckedChange={(value) => set(value === true)} aria-describedby={`${id}-untried-hint`} />
+        <Label htmlFor={`${id}-untried`} className="grid gap-1 leading-relaxed font-normal">
+          <span>بدون آزمایش کامل بفروش</span>
+          <span id={`${id}-untried-hint`} className="text-footnote text-muted-foreground">
+            {packages ? 'برای وقتی که نمی‌خواهید آزمایش کامل اجرا شود؛ روی این پنل، آزمایش کامل یک پکیج واقعی می‌خرد و یک بار تمدیدش می‌کند.' : 'برای وقتی که نمی‌خواهید آزمایش کامل اجرا شود.'}
+          </span>
+        </Label>
+      </div>
+      {checked && (
+        <Callout tone="warning" icon={TriangleAlert} className="text-footnote leading-relaxed">
+          بدون آزمایش کامل، اگر دستورها اشتباهی داشته باشند، در اولین خرید یا تمدید یک مشتری معلوم می‌شود. پیش از ذخیره، {checkedWords(recipe)} بررسی می‌شود (چیزی روی پنل ساخته یا خریده نمی‌شود)؛ اگر
+          ناموفق باشد، ذخیره انجام نمی‌شود.
+          {recipe.requests.balance !== undefined && ' اگر حساب فروشگاه در پنل مسدود باشد، سرور ذخیره می‌شود ولی تا پرداخت صورتحساب فروخته نمی‌شود.'}
+        </Callout>
+      )}
+      {checking && (
+        <span role="status" className="text-footnote text-muted-foreground">
+          در حال بررسی {checkedWords(recipe)}؛ ممکن است تا یک دقیقه و نیم طول بکشد.
+        </span>
+      )}
+      <FormError message={error} />
     </div>
   )
 }
@@ -192,7 +243,7 @@ function PackagePick({ id, host, paged, addsDays, picked, onPick, agreed, onAgre
         </Field>
       )}
 
-      {offers.length > 0 && addsDays && <p className="text-footnote text-muted-foreground">پنل‌هایی مثل Connectix به پکیج نامحدود روز اضافه نمی‌کنند؛ برای آزمایش پکیجی با حجم محدود انتخاب کنید.</p>}
+      {offers.length > 0 && addsDays && <p className="text-footnote text-muted-foreground">بعضی پنل‌ها به پکیج نامحدود روز اضافه نمی‌کنند؛ برای آزمایش پکیجی با حجم محدود انتخاب کنید.</p>}
 
       {picked && (
         <div className="flex items-start gap-2">

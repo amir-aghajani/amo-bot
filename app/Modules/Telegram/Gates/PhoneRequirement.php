@@ -34,16 +34,28 @@ final class PhoneRequirement
         return $this->settings->phoneRequired() && !$this->verified($user) && !$user->phone_exempt && !$this->seats->exempt($user);
     }
 
-    /** Whether the rule takes `$number` (as a contact card or the row has it): any, or an Iranian one alone. */
+    /** Whether the rule takes `$number` (as a contact card or the row has it): any that is one, or an Iranian one alone. */
     public function accepts(string $number): bool
     {
-        return !$this->settings->phoneIranOnly() || str_starts_with('+' . preg_replace('/\D+/', '', $number), self::IRAN);
+        return self::isNumber($number) && (!$this->settings->phoneIranOnly() || str_starts_with('+' . preg_replace('/\D+/', '', $number), self::IRAN));
+    }
+
+    /** Whether `$number` is a number at all: a card may come with none (a forged one, an agent's bot's webhook being theirs). */
+    public static function isNumber(string $number): bool
+    {
+        return preg_match('/\d/', $number) === 1;
     }
 
     /** Whether `$user` has a number on file the rule does not take now: another country's, while Iranian ones alone count. */
     public function foreign(User $user): bool
     {
-        return $user->phone !== null && !$this->accepts($user->phone);
+        return $user->phone !== null && self::isNumber($user->phone) && !$this->accepts($user->phone);
+    }
+
+    /** Whether `$user` is asked again for the number on file (foreign()): not one excused, nor one who manages the shop. */
+    public function refuses(User $user): bool
+    {
+        return $this->foreign($user) && $this->applies($user);
     }
 
     /**
@@ -81,6 +93,6 @@ final class PhoneRequirement
     /** Whether `$user`'s number on file is one the rule takes. */
     private function verified(User $user): bool
     {
-        return $user->hasVerifiedPhone() && !$this->foreign($user);
+        return $user->hasVerifiedPhone() && $this->accepts((string) $user->phone);
     }
 }

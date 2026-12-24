@@ -13,7 +13,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardHeading, CardTitle } from '@/components/ui/card'
 import { api } from '@/lib/api'
 import type { DepositSettingsResponse } from '@/lib/api-types'
-import { messageOf } from '@/lib/failure'
 
 /** Where ForApp's releases are: the owner downloads the app there, on the phone that gets the bank's SMS. */
 const FORAPP_RELEASES = 'https://github.com/erfjab/forapp/releases/latest'
@@ -100,7 +99,7 @@ export function ForAppCard({ settings, apiKey, onCopied }: ForAppCardProps) {
         confirmLabel="ساخت کلید تازه"
         destructive
         pending={rotate.isPending}
-        error={rotate.error ? messageOf(rotate.error) : null}
+        failure={rotate.error}
         onConfirm={() => rotate.mutate()}
       >
         کلید فعلی همان لحظه از کار می‌افتد و تا کلید تازه را در فوراپ نگذارید، هیچ پیامکی به فروشگاه نمی‌رسد.

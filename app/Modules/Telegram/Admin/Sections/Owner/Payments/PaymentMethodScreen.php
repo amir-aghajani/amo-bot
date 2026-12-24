@@ -43,12 +43,12 @@ use Illuminate\Database\Connection;
  * over it (saved()), nothing when the address was the shop's already.
  *
  * State: `hook` ({id, webhook, say, replaced}: the webhook as a save or a tap just left it, taken once by the next show;
- * `say` while what was done is to be said over it).
+ * `say` while what was done is to be said over it); `swap`: the other site's address the last question named.
  *
  * Actions: `on` (id, 0/1), `up` / `down` (id, its place from 1 as drawn: moved only from there), `del` (id: asks),
- * `gone` (id: deletes), `hook` (id: the shop's address registered), `swap` (id: asks), `swapped` (id: another site's
- * address replaced), `look` (id: read again), `age` (id: asks the account age; its answer too), `age0` (id: no age
- * rule).
+ * `gone` (id: deletes), `hook` (id: the shop's address registered), `swap` (id: asks), `swapped` (id, a mark of
+ * the address asked about: that one replaced), `look` (id: read again), `age` (id: asks the account age; its answer
+ * too), `age0` (id: no age rule).
  */
 final class PaymentMethodScreen extends BaseScreen
 {
@@ -56,9 +56,6 @@ final class PaymentMethodScreen extends BaseScreen
 
     /** «⏳ حداقل عمر حساب»: the account age a method asks, as its button and its question name it. */
     public const AGE = '⏳ حداقل عمر حساب';
-
-    /** The most days the account age may be (PaymentMethods::ACCOUNT_DAYS_MAX). */
-    private const AGE_MOST = 3650;
 
     /** The webhook line's label. */
     private const HOOK = '🔗 وب‌هوک ریالیت';
@@ -136,10 +133,10 @@ final class PaymentMethodScreen extends BaseScreen
             case 'down':
                 // Only from the place its button was drawn at: a second tap (a double tap, an older window) moves nothing
                 // again, the method shown where it now is.
-                $ids = self::stillAt($args, 1, $index + 1) ? CatalogFmt::moved($methods, $id, $action === 'up' ? -1 : 1, static fn(array $row): bool => true) : null;
+                $ids = self::stillAt($args, 1, $index + 1) ? CatalogFmt::moved($methods, $id, $action) : null;
                 if ($ids !== null) {
                     $admin->api->post('/payment-methods/reorder', ['ids' => $ids]);
-                    $admin->notice($action === 'up' ? Words::UP . ' یک جا بالاتر رفت' : Words::DOWN . ' یک جا پایین‌تر رفت');
+                    $admin->notice(self::movedWords($action));
                 }
                 break;
             case 'del':
@@ -162,10 +159,15 @@ final class PaymentMethodScreen extends BaseScreen
 
                 return $admin->open(PaymentMethodsScreen::ID);
             case 'hook':
-            case 'swapped':
                 if (self::registers($method)) {
-                    $replace = $action === 'swapped';
-                    self::saved($admin, $id, $admin->api->post("/payment-methods/{$id}/webhook", ['replace' => $replace])['webhook'] ?? null, $replace);
+                    self::saved($admin, $id, $admin->api->post("/payment-methods/{$id}/webhook", ['replace' => false])['webhook'] ?? null);
+                }
+                break;
+            case 'swapped':
+                // Only the address the question named: another one there since is the API's to refuse.
+                $asked = (string) Json::text($admin->state(self::ID), 'swap');
+                if (self::registers($method) && $admin->stillAbout($args, $asked)) {
+                    self::saved($admin, $id, $admin->api->post("/payment-methods/{$id}/webhook", ['replace' => true, 'expected' => $asked])['webhook'] ?? null, replaced: true);
                 }
                 break;
             case 'swap':
@@ -173,17 +175,18 @@ final class PaymentMethodScreen extends BaseScreen
                     break;
                 }
                 $webhook = self::read($admin, $id);
-                $url = self::text($webhook, 'url');
+                $url = Json::text($webhook, 'url');
                 if (($webhook['state'] ?? null) !== 'elsewhere' || $url === null) {
                     // Not another site's any more: the screen as it stands now, without reading it again.
                     $admin->remember(self::ID, ['hook' => ['id' => $id, 'webhook' => $webhook, 'say' => false]]);
                     break;
                 }
-                $ours = self::text($webhook, 'ours');
+                $ours = Json::text($webhook, 'ours');
+                $admin->remember(self::ID, ['swap' => $url]);
 
                 return $admin->confirm(
                     'آدرس وب‌هوک ریالیت با آدرس فروشگاه جایگزین شود؟',
-                    Button::to(Words::yes('جایگزین شود', '🔁'), self::ID, 'swapped', $id),
+                    Button::to(Words::yes('جایگزین شود', '🔁'), self::ID, 'swapped', $id)->about($url),
                     Button::to(Words::CANCEL, self::ID, 'show', $id),
                     'ریالیت برای هر حساب فقط یک آدرس وب‌هوک دارد و الان خبر پرداخت‌ها را به این آدرس می‌فرستد:' . "\n" . Fmt::code($url) . "\n"
                     . ($ours !== null ? 'از این به بعد به آدرس فروشگاه می‌فرستد:' . "\n" . Fmt::code($ours) . "\n" : '')
@@ -239,9 +242,9 @@ final class PaymentMethodScreen extends BaseScreen
         $id = (int) ($method['id'] ?? 0);
         $days = self::days($method);
         $prompt = (new Prompt(self::AGE . ' (روز)', self::ID, 'age', [$id], 'فقط به مشتری‌هایی پیشنهاد می‌شود که دست‌کم این تعداد روز از عضویتشان گذشته باشد؛ مشتری‌های لیست سفید این شرط را ندارند. برای مشتری‌های منتقل‌شده از ربات قبلی، تاریخ عضویت همان ربات حساب می‌شود.'))
-            ->current($days > 0 ? Fmt::plain(Fmt::number($days)) : null)
+            ->current($days > 0 ? Fmt::number($days) : null)
             ->example('۳۰')
-            ->limits('از ۰ تا ' . Fmt::plain(Fmt::number(self::AGE_MOST)) . ' روز؛ ۰ یعنی بدون شرط');
+            ->limits('از ۰ تا ' . Fmt::number(PaymentMethods::ACCOUNT_DAYS_MAX) . ' روز؛ ۰ یعنی بدون شرط');
         if ($days > 0) {
             $prompt->clearable(self::ID, 'age0', $id);
         }
@@ -266,7 +269,7 @@ final class PaymentMethodScreen extends BaseScreen
             ? Methods::locked($this->db, $admin, static fn(): array => $save(Methods::find($admin, $id) ?? $method), $id)
             : $save($method);
         $saved = self::days(Json::part($answer, 'method'));
-        $admin->notice($saved > 0 ? '✅ فقط برای حساب‌های بالای ' . Fmt::plain(Fmt::number($saved)) . ' روز' : '✅ شرط عمر حساب برداشته شد');
+        $admin->notice($saved > 0 ? '✅ فقط برای حساب‌های بالای ' . Fmt::number($saved) . ' روز' : '✅ شرط عمر حساب برداشته شد');
         self::saved($admin, $id, $answer['webhook'] ?? null);
 
         return $this->show($admin, [(string) $id]);
@@ -307,9 +310,8 @@ final class PaymentMethodScreen extends BaseScreen
         $manual = ($method['driver'] ?? null) === 'manual';
         $cards = Json::rows($method, 'cards');
         $toSupport = Json::on($method, 'to_support');
-        // Offered to nobody, or — every card on limited to groups, or every one for everyone full today — to nobody
-        // outside them: first.
-        $why = PaymentWords::unoffered($method) ?? PaymentWords::groupsOnly($method) ?? PaymentWords::everyoneFull($method);
+        // Offered to nobody, or to nobody outside its cards' groups: first.
+        $why = PaymentWords::warning($method);
         $view = View::make(Icons::METHODS . ' ' . (string) ($method['label'] ?? ''), ...PaymentWords::under());
         if ($why !== null) {
             $view->line('⚠️ ' . Fmt::e($why));
@@ -363,17 +365,14 @@ final class PaymentMethodScreen extends BaseScreen
                 'ours' => null,
                 'none' => Button::to('🔗 ثبت آدرس در ریالیت', self::ID, 'hook', $id)->success(),
                 'elsewhere' => Button::to(self::SWAP, self::ID, 'swap', $id),
-                default => Button::to('🔄 دوباره امتحان', self::ID, 'look', $id),
+                default => Button::to('🔄 امتحان دوباره', self::ID, 'look', $id),
             });
         }
-        $view->row(
-            $index > 0 ? Button::to(Words::UP . ' بالاتر', self::ID, 'up', $id, $index + 1) : null,
-            $index < count($methods) - 1 ? Button::to(Words::DOWN . ' پایین‌تر', self::ID, 'down', $id, $index + 1) : null,
-        );
+        $view->row(...self::movers($index + 1, count($methods), self::ID, $id));
         if (($method['builtin'] ?? false) !== true) {
             $view->row(Button::to(Words::DELETE . ' روش پرداخت', self::ID, 'del', $id)->danger());
         } else {
-            $view->note('کیف پول داخلی است و حذف نمی‌شود؛ نامش، مبلغ‌ها و وضعیتش عوض می‌شود.');
+            $view->note('کیف پول همیشه هست و حذف نمی‌شود؛ نام، مبلغ‌ها و وضعیتش را می‌توانید عوض کنید.');
         }
 
         return $view->back(PaymentMethodsScreen::ID);
@@ -415,8 +414,8 @@ final class PaymentMethodScreen extends BaseScreen
      */
     private static function hookLines(array $webhook, bool $said): array
     {
-        $url = self::text($webhook, 'url');
-        $message = self::text($webhook, 'message');
+        $url = Json::text($webhook, 'url');
+        $message = Json::text($webhook, 'message');
         $lines = match ($webhook['state'] ?? null) {
             'ours' => [self::HOOK . ': 🟢 آدرس فروشگاه ثبت است'],
             'none' => [self::HOOK . ': ' . CatalogFmt::emoji(Words::OFF) . ' ثبت نشده'],
@@ -440,7 +439,7 @@ final class PaymentMethodScreen extends BaseScreen
      */
     private static function outcome(array $webhook, bool $replaced): array
     {
-        $message = self::text($webhook, 'message');
+        $message = Json::text($webhook, 'message');
 
         return match ($webhook['state'] ?? null) {
             'ours' => $message === null ? [] : ['✅ ' . $message],
@@ -452,16 +451,6 @@ final class PaymentMethodScreen extends BaseScreen
                 : ['⚠️ ' . ($message ?? 'وب‌هوک ریالیت به آدرس دیگری می‌رود و فروشگاه آن را عوض نکرد؛ اگر آن آدرس دیگر لازم نیست، جایگزینش کنید.'), 'برای جایگزین کردن، «' . self::SWAP . '» را بزنید.'],
             default => ['⚠️ ' . ($message ?? 'وضعیت وب‌هوک ریالیت خوانده نشد.')],
         };
-    }
-
-    /**
-     * The webhook's `$key` as text; null for none.
-     *
-     * @param array<string, mixed> $webhook
-     */
-    private static function text(array $webhook, string $key): ?string
-    {
-        return is_string($webhook[$key] ?? null) && $webhook[$key] !== '' ? $webhook[$key] : null;
     }
 
     /**

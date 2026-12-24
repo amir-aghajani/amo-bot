@@ -18,15 +18,26 @@ final class RedactingLineFormatter extends LineFormatter
     public const CONTINUATION = '    ';
 
     /**
-     * C0 controls but the tab and the line breaks, DEL, and — as UTF-8 — the line and paragraph separators and the bidi
-     * embeddings, overrides and isolates.
+     * C0 controls but the tab and the line breaks, DEL, and — as UTF-8 — the C1 controls (U+009B begins a terminal's
+     * escape, U+0085 a line), the line and paragraph separators and the bidi embeddings, overrides and isolates.
      */
-    private const CONTROLS = '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\xE2\x80[\xA8-\xAE]|\xE2\x81[\xA6-\xA9]/';
+    private const CONTROLS = '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\xC2[\x80-\x9F]|\xE2\x80[\xA8-\xAE]|\xE2\x81[\xA6-\xA9]/';
 
     public function format(LogRecord $record): string
     {
         $line = (string) preg_replace(self::CONTROLS, '?', Redact::text(parent::format($record)));
 
         return (string) preg_replace('/\r\n?|\n/', "\n" . self::CONTINUATION, rtrim($line, "\r\n")) . "\n";
+    }
+
+    /** Each message of the chain by itself (Redact::statement()), so the file and the trace after it stay. */
+    protected function normalizeException(\Throwable $e, int $depth = 0): string
+    {
+        $text = parent::normalizeException($e, $depth);
+        for ($failure = $e; $failure !== null; $failure = $failure->getPrevious()) {
+            $text = str_replace($failure->getMessage(), Redact::statement($failure->getMessage()), $text);
+        }
+
+        return $text;
     }
 }

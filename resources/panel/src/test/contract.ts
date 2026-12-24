@@ -4,8 +4,8 @@ import type { SentRequest } from '@/test/server'
 /*
  * Every request a panel test sends is checked against resources/api/openapi.yaml, as the PHP tests check theirs: it
  * must be an operation (method and path), its path, query and header parameters must match their schemas (a value as
- * the server casts it: "2" is an integer), and its body must be what the operation takes — none where it takes none,
- * else its closed schema, so an extra field fails too. Only the part of OpenAPI 3.0 the description uses is read (the
+ * the server casts it: "2" is an integer) with no query parameter it does not name, and its body must be what the
+ * operation takes — none where it takes none, else its closed schema, so an extra field fails too. Only the part of OpenAPI 3.0 the description uses is read (the
  * part scripts/api-types.mjs generates types from); any other keyword fails loudly rather than letting a request pass.
  */
 
@@ -141,6 +141,9 @@ export function contractProblem(request: SentRequest): string | null {
     const value = parameter.in === 'query' ? request.query.get(parameter.name) : (request.headers[parameter.name.toLowerCase()] ?? null)
     if (value !== null) problems.push(...check(cast(value, parameter.schema), parameter.schema, named))
     else if (parameter.required === true) problems.push(`${named}: required, not sent`)
+  }
+  for (const name of new Set(request.query.keys())) {
+    if (!route.parameters.some((candidate) => candidate.in === 'query' && candidate.name === name)) problems.push(`?${name}: a parameter the operation does not take`)
   }
   problems.push(...bodyProblems(route.operation, request))
 

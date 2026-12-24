@@ -109,7 +109,8 @@ final class PaymentMethodsStageTest extends ImportTestCase
 
     /**
      * What the bots keep of each gateway that comes, run through its own form (the readers' evidence, Payments): it
-     * saves, switched off; and what they keep of NOWPayments, which stays behind, is refused, wanting what neither keeps.
+     * saves, switched off — NOWPayments too, which neither keeps a dollar rate of: it asks at the shop's dollar rate
+     * («نرخ ارز», its form's 0).
      */
     public function testWhatTheBotsKeepOfAGatewayIsWhatItsFormTakes(): void
     {
@@ -127,12 +128,11 @@ final class PaymentMethodsStageTest extends ImportTestCase
             $this->methods()->write($run, $record);
         }
 
-        self::assertSame(['aqayepardakht' => false, 'atlaspay' => false, 'cubepay' => false, 'rialit' => false, 'variza' => false], PaymentMethod::query()->whereNotIn('driver', ['wallet', 'outside'])->orderBy('driver')->pluck('enabled', 'driver')->all(), 'one of a driver: the second CubePay linked to the first');
+        self::assertSame(['aqayepardakht' => false, 'atlaspay' => false, 'cubepay' => false, 'nowpayments' => false, 'rialit' => false, 'variza' => false], PaymentMethod::query()->whereNotIn('driver', ['wallet', 'outside'])->orderBy('driver')->pluck('enabled', 'driver')->all(), 'one of a driver: the second CubePay linked to the first');
         self::assertSame(['card' => 'random'], array_intersect_key($this->settings(PaymentMethod::query()->where('driver', 'variza')->sole()), ['card' => true]), 'the card a payment goes to, the form\'s default');
-        self::assertSame(['created' => 5, 'linked' => 1, 'skipped' => 1], self::tallied($run)['payment_methods']);
-        $refused = array_column($run->problems(), 'detail', 'source_key');
-        self::assertSame(['nowpayment'], array_keys($refused));
-        self::assertStringContainsString('نرخ هر دلار', (string) $refused['nowpayment']);
+        self::assertSame(['usd_rate' => 0], array_intersect_key($this->settings(PaymentMethod::query()->where('driver', 'nowpayments')->sole()), ['usd_rate' => true]), 'no rate of its own: the shop\'s');
+        self::assertSame(['created' => 6, 'linked' => 1, 'skipped' => 0], self::tallied($run)['payment_methods']);
+        self::assertSame([], $run->problems());
     }
 
     public function testTheCardSettingsConfigureTheMethodTheCardsStageMadeAndKeepItsCards(): void
@@ -376,8 +376,11 @@ final class PaymentMethodsStageTest extends ImportTestCase
         self::assertSame(['created' => 0, 'linked' => 1, 'skipped' => 0], self::tallied($run)['cashback']);
     }
 
-    /** One step's writing of the import, as Importer gives it its writers. */
-    /** @param array<string, bool> $choices What the owner chose otherwise than the import's own */
+    /**
+     * One step's writing of the import, as Importer gives it its writers.
+     *
+     * @param array<string, bool> $choices What the owner chose otherwise than the import's own
+     */
     private function runOf(array $choices = []): Run
     {
         return new Run($this->import, Choices::of($choices + ($this->import->choices ?? [])), 'MirzaBot', $this->service(Links::class), $this->service(Encrypter::class));

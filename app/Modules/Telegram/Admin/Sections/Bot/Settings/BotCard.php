@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Telegram\Admin\Sections\Bot\Settings;
 
+use App\Core\Forms\Fields\Amount;
 use App\Core\Forms\Fields\Field;
 use App\Core\Forms\Fields\Number;
 use App\Core\Forms\Fields\Numbers;
@@ -62,7 +63,8 @@ abstract class BotCard extends SettingsScreen
 
     /**
      * A card's fields with what the panel's own form says of each, where the card does not say it itself: a number's
-     * bounds («از ۱ تا ۳۰ روز», its question's limits) and the value a number or a list of them comes with («↩️ پیش‌فرض»).
+     * or an amount's bounds («از ۱ تا ۳۰ روز», its question's limits) and the value one of them, or a list of numbers, comes
+     * with («↩️ پیش‌فرض»).
      * A card's fields() returns its list through it.
      *
      * @param list<FieldDef> $fields
@@ -76,7 +78,10 @@ abstract class BotCard extends SettingsScreen
                 $unit = $declared->unit !== '' ? $declared->unit : $field->unit;
                 $field->limits('از ' . Fmt::number($declared->min) . ' تا ' . Fmt::number($declared->max) . ($unit !== '' ? ' ' . $unit : ''));
             }
-            if (($declared instanceof Number || $declared instanceof Numbers) && !$field->defaulted && in_array($field->type, [FieldDef::NUMBER, FieldDef::MONEY, FieldDef::LIST], true)) {
+            if ($declared instanceof Amount && $field->limits === '') {
+                $field->limits('از ' . Fmt::number($declared->min) . ' تا ' . Fmt::money($declared->max));
+            }
+            if (($declared instanceof Number || $declared instanceof Amount || $declared instanceof Numbers) && !$field->defaulted && in_array($field->type, [FieldDef::NUMBER, FieldDef::MONEY, FieldDef::LIST], true)) {
                 $field->byDefault($declared->default);
             }
         }
@@ -102,7 +107,7 @@ abstract class BotCard extends SettingsScreen
      *
      * @param array<string, mixed> $values
      */
-    protected function question(Admin $admin, int $index, FieldDef $field, array $values): ?View
+    protected function question(Admin $admin, FieldDef $field, array $values): ?View
     {
         return null;
     }
@@ -122,12 +127,11 @@ abstract class BotCard extends SettingsScreen
     {
         if ($action === 'e') {
             $this->here = $admin;
-            $field = self::field($this->fields(), $args);
-            $index = self::id($args);
+            $field = $this->named($args);
             $values = $field === null ? [] : $this->source()->load($admin);
             if ($field !== null && $field->shown($values)) {
                 $this->focus($admin, $field);
-                $edited = $this->edited($admin, $index, $field, $values);
+                $edited = $this->edited($admin, $field, $values);
                 if ($edited !== null) {
                     return $edited;
                 }
@@ -140,7 +144,7 @@ abstract class BotCard extends SettingsScreen
     public function input(Admin $admin, string $action, array $args, Answer $answer): View
     {
         $this->here = $admin;
-        $field = $this->fields()[self::id($args)] ?? null;
+        $field = $this->named($args);
         if ($action === 'e' && $field !== null) {
             $read = $this->parse($field, $answer);
             if ($read !== null) {
@@ -158,25 +162,24 @@ abstract class BotCard extends SettingsScreen
      * @param array<string, mixed> $values
      * @throws ApiRefusal
      */
-    protected function edited(Admin $admin, int $index, FieldDef $field, array $values): ?View
+    protected function edited(Admin $admin, FieldDef $field, array $values): ?View
     {
         $picks = $this->picks($admin, $field, $values);
 
-        return $picks !== null ? $this->picker($index, $field, $values, $picks, 1) : $this->question($admin, $index, $field, $values);
+        return $picks !== null ? $this->picker($field, $values, $picks, 1) : $this->question($admin, $field, $values);
     }
 
-    /** `pk` (i, value: field i picked among its rows; `_` for none), `pkp` (i, page: its rows' page); the card again for any other. */
+    /** `pk` (field, value: picked among its rows; `_` for none), `pkp` (field, page: its rows' page); the card again for any other. */
     protected function action(Admin $admin, string $action, array $args, array $values): View
     {
-        $index = self::id($args);
-        $field = self::field($this->fields(), $args);
+        $field = $this->named($args);
         $picks = in_array($action, ['pk', 'pkp'], true) && $field !== null && $field->shown($values) ? $this->picks($admin, $field, $values) : null;
         if ($field === null || $picks === null) {
             return $this->card($admin, $values);
         }
         $this->focus($admin, $field);
         if ($action === 'pkp') {
-            return $this->picker($index, $field, $values, $picks, self::page($args, 1));
+            return $this->picker($field, $values, $picks, self::page($args, 1));
         }
         $value = $args[1] ?? self::NONE;
         if ($value !== self::NONE && !isset($picks[$value])) {
@@ -187,40 +190,28 @@ abstract class BotCard extends SettingsScreen
     }
 
     /**
-     * The field a button's first argument names, as SettingsScreen reads it: data that names none (a forged or mangled
-     * button) is no field 0.
-     *
-     * @param list<FieldDef> $fields
-     * @param list<string> $args
-     */
-    private static function field(array $fields, array $args): ?FieldDef
-    {
-        return isset($args[0]) && ctype_digit($args[0]) ? $fields[(int) $args[0]] ?? null : null;
-    }
-
-    /**
      * A field's values to pick among, the one it has marked ✅ (Words::PICKED) — «هیچ‌کدام» last for one that may be
      * none —: page `$page` of them past one keyboard's worth, the field's hint folded over them.
      *
      * @param array<string, mixed> $values
      * @param array<int|string, string> $picks
      */
-    private function picker(int $index, FieldDef $field, array $values, array $picks, int $page): View
+    private function picker(FieldDef $field, array $values, array $picks, int $page): View
     {
         $current = (string) ($values[$field->name] ?? self::NONE);
-        $view = View::make($field->label, ...[...$this->path(), Fmt::bare($this->title())]);
+        $view = View::make($field->label, ...$this->within());
         if ($picks === []) {
             $view->line(self::NOTHING_TO_PICK);
         }
         $view->help($field->hint);
         $buttons = [];
         foreach ($picks as $value => $label) {
-            $buttons[] = Button::to(($current === (string) $value ? Words::PICKED : '') . $label, $this->screen(), 'pk', $index, (string) $value);
+            $buttons[] = Button::to(($current === (string) $value ? Words::PICKED : '') . $label, $this->screen(), 'pk', $field->name, (string) $value);
         }
         if ($field->nullable) {
-            $buttons[] = Button::to(($current === self::NONE ? Words::PICKED : '') . 'هیچ‌کدام', $this->screen(), 'pk', $index, self::NONE);
+            $buttons[] = Button::to(($current === self::NONE ? Words::PICKED : '') . 'هیچ‌کدام', $this->screen(), 'pk', $field->name, self::NONE);
         }
 
-        return $view->paged(1, $buttons, $page, fn(int $at): array => [$this->screen(), 'pkp', [$index, $at]])->back($this->screen(), self::VIEW);
+        return $view->paged(1, $buttons, $page, fn(int $at): array => [$this->screen(), 'pkp', [$field->name, $at]])->back($this->screen(), self::VIEW);
     }
 }

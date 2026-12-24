@@ -9,7 +9,7 @@ const daysOf = (hours: number): number => Math.ceil(hours / 24)
 
 /**
  * A service as the subscriptions screen lists it: active on server 1 «آلمان», its 30-day term running (`duration_hours`,
- * its days beside them as the API says them), what an active one may do allowed.
+ * its days beside them as the API says them), what an active one may do allowed — by the term: no meter.
  */
 export function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
   const hours = overrides.duration_hours ?? 30 * 24
@@ -41,6 +41,8 @@ export function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subsc
     ended_at: null,
     removes_at: null,
     created_at: '2026-09-19T10:00:00Z',
+    meter: null,
+    move_cut_short: false,
     actions: { sync: true, disable: true, enable: false, move: true, transfer: true, delete: true, extend: true },
     ...overrides,
   }

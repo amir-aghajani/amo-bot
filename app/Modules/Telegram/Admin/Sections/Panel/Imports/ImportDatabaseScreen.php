@@ -70,14 +70,14 @@ final class ImportDatabaseScreen extends DraftScreen
     {
         return DraftForm::fixed([
             DraftForm::field('host', 'text', 'هاست', "مثلا \u{2068}localhost\u{2069} یا آدرس سرور دیتابیس", required: true, ltr: true),
-            DraftForm::field('port', 'number', 'پورت', required: true, default: '3306'),
+            DraftForm::field('port', 'number', 'پورت', required: true, default: '3306', ltr: true),
             DraftForm::field('database', 'text', 'نام دیتابیس', required: true, ltr: true),
             DraftForm::field('username', 'text', 'نام کاربری', required: true, ltr: true),
             DraftForm::field('password', 'secret', 'رمز عبور', transient: true),
         ], []);
     }
 
-    protected function submit(Admin $admin, array $payload): void
+    protected function submit(Admin $admin, array $payload, ?array $opened): void
     {
         $migrators = Words::migrators($admin);
         $port = (string) ($payload['port'] ?? '');

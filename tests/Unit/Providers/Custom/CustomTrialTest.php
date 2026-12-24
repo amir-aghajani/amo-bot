@@ -19,8 +19,8 @@ use App\Modules\Providers\Services\ServerService;
 use App\Modules\Providers\Support\PanelHttp;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Carbon;
-use Tests\Support\FakeConnectix;
 use Tests\Support\FakeCustomPanel;
+use Tests\Support\FakePackagePanel;
 use Tests\Support\FakePanel;
 use Tests\TestCase;
 
@@ -28,9 +28,9 @@ use Tests\TestCase;
  * «آزمایش کامل» on a fake panel the fixture's recipe describes: every step one request, each shown with its secrets
  * masked; all passed, the pass of that recipe, address and delivery; a step failed, the run stopped and the test user
  * deleted all the same — or, its delete failing, the owner told to remove it by hand. A package panel's run — the
- * fixture's Connectix recipe on the fake of Connectix's API — buys the package picked once and renews it once, never
- * more, whatever answer is lost; it needs the package and the cost confirmed. And the one read-only request the editor
- * tries: never a write.
+ * fixture's package-panel recipe on the fake of a reseller's API — buys the package picked once and renews it once,
+ * never more, whatever answer is lost; it needs the package and the cost confirmed. And the one read-only request the
+ * editor tries: never a write.
  */
 final class CustomTrialTest extends TestCase
 {
@@ -46,12 +46,6 @@ final class CustomTrialTest extends TestCase
         $this->panel = $this->outgoingFake(FakeCustomPanel::class);
     }
 
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        parent::tearDown();
-    }
-
     public function testEveryStepPassedGivesThePassOfThatRecipeAddressAndDelivery(): void
     {
         $run = $this->trial()->run(self::draft(), 'owner-a');
@@ -62,8 +56,8 @@ final class CustomTrialTest extends TestCase
             array_column($run['steps'], 'step'),
         );
         self::assertSame(['configs'], array_column(array_filter($run['steps'], static fn(array $step): bool => $step['skipped']), 'step'), 'a delivery of the link alone');
-        self::assertSame([], array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
-        self::assertMatchesRegularExpression('/^amotest[0-9a-f]{6}$/', (string) $run['test_user']);
+        self::assertSame([], self::failed($run));
+        self::assertMatchesRegularExpression('/^amotest[0-9a-f]{6}\z/', (string) $run['test_user']);
         self::assertSame([], $this->panel->users, 'the test user deleted');
         self::assertSame(['POST /api/admin/token', 'POST /api/user', 'GET /api/user/' . $run['test_user']], array_slice($this->panel->calls, 0, 3), 'one request a step');
 
@@ -95,11 +89,25 @@ final class CustomTrialTest extends TestCase
 
         self::assertFalse($run['ok']);
         self::assertNull($run['pass']);
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get_disabled'], array_column($failed, 'step'));
         self::assertStringContainsString('خاموش', (string) $failed[0]['problem']);
         $after = array_column(array_slice($run['steps'], 8), 'skipped', 'step');
         self::assertSame(['enable' => true, 'get_enabled' => true, 'reset' => true, 'rotate' => true, 'get_rotated' => true, 'list' => true, 'delete' => false, 'get_deleted' => true], $after, 'the delete runs, as its clean-up');
+        self::assertSame([], $this->panel->users);
+    }
+
+    public function testAnUpdateThatLeavesTheEndWhereItWasFailsItsStep(): void
+    {
+        // A panel whose update keeps no deadline: the end read is within a day of the one sent, but it never moved.
+        $this->panel->ignores = ['expire'];
+
+        $run = $this->trial()->run(self::draft(), 'owner-am');
+
+        $failed = self::failed($run);
+        self::assertSame(['get_updated'], array_column($failed, 'step'), 'a renewal would add no time');
+        self::assertStringContainsString('جلو نرفت', (string) $failed[0]['problem']);
+        self::assertNull($run['pass']);
         self::assertSame([], $this->panel->users);
     }
 
@@ -109,7 +117,7 @@ final class CustomTrialTest extends TestCase
 
         $run = $this->trial()->run(self::draft(), 'owner-c');
 
-        $delete = array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'delete'))[0];
+        $delete = self::step($run, 'delete');
         self::assertFalse($delete['ok']);
         self::assertStringContainsString('را در پنل دستی حذف کنید', (string) $delete['problem']);
         self::assertStringContainsString((string) $run['test_user'], (string) $delete['problem']);
@@ -125,7 +133,7 @@ final class CustomTrialTest extends TestCase
 
         self::assertSame(['login' => true, 'create' => false], array_slice(array_column($run['steps'], 'ok', 'step'), 0, 2));
         self::assertNotNull($run['test_user'], 'a 500 to a write may have made it');
-        $delete = array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'delete'))[0];
+        $delete = self::step($run, 'delete');
         self::assertTrue($delete['ok'], 'none there: nothing to delete');
     }
 
@@ -137,7 +145,7 @@ final class CustomTrialTest extends TestCase
         $run = $this->trial()->run(self::draft(), 'owner-i');
 
         self::assertFalse($run['ok']);
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get'], array_column($failed, 'step'));
         self::assertNotNull($failed[0]['request'], 'sent');
         self::assertNull($failed[0]['status'], 'no answer came');
@@ -155,7 +163,7 @@ final class CustomTrialTest extends TestCase
 
         $run = $this->trial()->run(self::draft(), 'owner-j');
 
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get', 'delete'], array_column($failed, 'step'));
         self::assertNull($failed[0]['request'], 'never sent');
         self::assertStringContainsString(CustomClient::OUT_OF_TIME, (string) $failed[0]['problem']);
@@ -173,7 +181,7 @@ final class CustomTrialTest extends TestCase
         $run = $this->trial()->run($draft, 'owner-k');
 
         self::assertTrue($run['ok']);
-        $list = array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'list'))[0];
+        $list = self::step($run, 'list');
         self::assertSame(['count' => 1, 'total' => 2, 'holds_test_user' => false, 'one_by_one' => true], $list['read'], 'the sync asks for the rest one by one');
 
         // Without a total to say so, a list that leaves it out fails as before.
@@ -190,7 +198,7 @@ final class CustomTrialTest extends TestCase
 
         self::assertSame(['login' => true, 'create' => false], array_slice(array_column($run['steps'], 'ok', 'step'), 0, 2));
         self::assertNotNull($run['test_user'], 'a 2xx its ok test fails may have made it');
-        $delete = array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'delete'))[0];
+        $delete = self::step($run, 'delete');
         self::assertTrue($delete['ok']);
         self::assertSame([], $this->panel->users, 'read first, found, deleted');
         self::assertSame(['GET /api/user/' . $run['test_user'], 'DELETE /api/user/' . $run['test_user']], array_slice($this->panel->calls, -2));
@@ -211,7 +219,7 @@ final class CustomTrialTest extends TestCase
 
         self::assertSame(['login' => true, 'create' => false], array_slice(array_column($run['steps'], 'ok', 'step'), 0, 2));
         self::assertNull($run['test_user'], 'no test user made');
-        $delete = array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'delete'))[0];
+        $delete = self::step($run, 'delete');
         self::assertTrue($delete['skipped'], 'nothing to look for or delete');
         self::assertCount(3, $panel->history);
     }
@@ -223,7 +231,7 @@ final class CustomTrialTest extends TestCase
 
         $run = $this->trial()->run($draft, 'owner-n');
 
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get'], array_column($failed, 'step'));
         self::assertStringContainsString('«خواندن جواب › شناسه کاربر»', (string) $failed[0]['problem']);
         self::assertSame([], $this->panel->users, 'deleted by its name all the same');
@@ -238,7 +246,7 @@ final class CustomTrialTest extends TestCase
         $second = $this->trial()->run($draft, 'owner-p');
 
         self::assertTrue($first['ok']);
-        self::assertMatchesRegularExpression('/^a[0-9a-f]{6}$/', (string) $first['test_user']);
+        self::assertMatchesRegularExpression('/^a[0-9a-f]{6}\z/', (string) $first['test_user']);
         self::assertNotSame($first['test_user'], $second['test_user'], 'never "amotest" twice');
     }
 
@@ -253,11 +261,11 @@ final class CustomTrialTest extends TestCase
         $run = $this->trial()->run($draft, 'owner-q');
         self::assertTrue($run['ok']);
         self::assertSame(1, $run['steps'][2]['read']['ip_limit']);
-        self::assertSame(2, array_values(array_filter($run['steps'], static fn(array $step): bool => $step['step'] === 'get_updated'))[0]['read']['ip_limit'], 'the update sends another limit');
+        self::assertSame(2, self::step($run, 'get_updated')['read']['ip_limit'], 'the update sends another limit');
 
         // A panel whose update keeps no limit: «کاربر اضافه» would change nothing.
         $this->panel->ignores = ['ip_limit'];
-        $failed = array_values(array_filter($this->trial()->run($draft, 'owner-r')['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($this->trial()->run($draft, 'owner-r'));
         self::assertSame(['get_updated'], array_column($failed, 'step'));
         self::assertStringContainsString('تعداد کاربر هم‌زمان', (string) $failed[0]['problem']);
     }
@@ -273,7 +281,7 @@ final class CustomTrialTest extends TestCase
         $run = $this->trial()->run($draft, 'owner-s');
 
         // The fake's rotation renews the link alone: the configs are the old ones still.
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get_rotated'], array_column($failed, 'step'));
         self::assertStringContainsString('همان قبلی ماند', (string) $failed[0]['problem']);
         self::assertSame([], $this->panel->users);
@@ -377,9 +385,9 @@ final class CustomTrialTest extends TestCase
 
     public function testAPackageRunBuysItsPackageOnceAndRenewsItOnceEveryStepPassing(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
 
-        $run = $this->trial()->run(self::connectix(), 'owner-x');
+        $run = $this->trial()->run(self::packagePanelForm(), 'owner-x');
 
         self::assertTrue($run['ok']);
         self::assertSame(
@@ -388,31 +396,31 @@ final class CustomTrialTest extends TestCase
             'no reset: the package sets the traffic',
         );
         self::assertSame(['login', 'configs', 'rotate', 'get_rotated'], array_column(array_filter($run['steps'], static fn(array $step): bool => $step['skipped']), 'step'), 'a token, a link and no rotation');
-        self::assertSame([], array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']), 'every step that ran passed');
-        self::assertSame([1, 1], [$connectix->purchases('store'), $connectix->purchases('add-plan')], 'one create and one renewal bought');
-        self::assertSame([1, 1], [count(array_keys($connectix->calls, 'POST /clients/store', true)), count(array_keys($connectix->calls, 'POST /clients/add-plan', true))]);
-        self::assertSame([], $connectix->clients, 'the test user deleted');
-        $fingerprint = CustomPass::fingerprint(Recipe::parse(RecipeTest::connectix()), 'https://panel.example' . FakeConnectix::BASE, Delivery::SubscriptionCredentials);
+        self::assertSame([], self::failed($run), 'every step that ran passed');
+        self::assertSame([1, 1], [$packagePanel->purchases('store'), $packagePanel->purchases('add-plan')], 'one create and one renewal bought');
+        self::assertSame([1, 1], [count(array_keys($packagePanel->calls, 'POST /clients/store', true)), count(array_keys($packagePanel->calls, 'POST /clients/add-plan', true))]);
+        self::assertSame([], $packagePanel->clients, 'the test user deleted');
+        $fingerprint = CustomPass::fingerprint(Recipe::parse(RecipeTest::packagePanel()), 'https://panel.example' . FakePackagePanel::BASE, Delivery::SubscriptionCredentials);
         self::assertTrue($this->service(CustomPass::class)->verify((string) $run['pass'], $fingerprint));
 
         $steps = array_column($run['steps'], null, 'step');
         self::assertSame(3, $steps['packages']['read']['count']);
-        self::assertSame(['key' => FakeConnectix::PLAN_15, 'title' => '(1x) 15GB-1M + 3D', 'total_bytes' => 15 * 1024 ** 3, 'days' => 33, 'ip_limit' => 1, 'price' => '60000'], $steps['packages']['read']['packages'][0]);
+        self::assertSame(['key' => FakePackagePanel::PLAN_15, 'title' => '(1x) 15GB-1M + 3D', 'total_bytes' => 15 * 1024 ** 3, 'days' => 33, 'ip_limit' => 1, 'price' => '60000'], $steps['packages']['read']['packages'][0]);
         self::assertSame(0, $steps['packages']['read']['packages'][2]['total_bytes'], '"Unlimited" is no limit');
         $get = $steps['get']['read'];
         self::assertSame(15 * 1024 ** 3, $get['limit'], 'the package\'s traffic');
         self::assertSame(Carbon::now()->addDays(33)->format(\DateTimeInterface::ATOM), $get['expire'], 'its days from now');
         self::assertTrue($get['enabled']);
         self::assertIsString($get['second_id']);
-        self::assertStringStartsWith('https://sub.connectix.example/s/', $get['link']);
-        self::assertMatchesRegularExpression('/^' . FakeConnectix::PREFIX . '[a-z]{5}$/', (string) $get['credentials']['username'], 'the username the panel made');
+        self::assertStringStartsWith('https://sub.panel.example/s/', $get['link']);
+        self::assertMatchesRegularExpression('/^' . FakePackagePanel::PREFIX . '[a-z]{5}\z/', (string) $get['credentials']['username'], 'the username the panel made');
         self::assertSame('••••', $get['credentials']['password']);
         self::assertSame(Carbon::now()->addDays(34)->format(\DateTimeInterface::ATOM), $steps['get_extended']['read']['expire'], 'a day added');
         self::assertSame($steps['get_extended']['read']['expire'], $steps['get_renewed']['read']['expire'], 'the renewal queued behind the package in use');
 
         // The secret the shop made never shows: not where it shows what it sent, not in what the panel answered.
-        $password = array_values($connectix->deleted)[0]['password'];
-        self::assertMatchesRegularExpression('/^[a-z0-9]{8}$/', $password);
+        $password = array_values($packagePanel->deleted)[0]['password'];
+        self::assertMatchesRegularExpression('/^[a-z0-9]{8}\z/', $password);
         self::assertSame('••••', json_decode((string) $steps['get']['answer'], true)['clients']['data'][0]['password']);
         self::assertStringContainsString('••••', (string) $steps['create']['request']['body']);
         foreach ($run['steps'] as $step) {
@@ -424,74 +432,74 @@ final class CustomTrialTest extends TestCase
     {
         self::assertTrue($this->trial()->run(self::draft() + ['package' => '', 'confirm_cost' => false], 'owner-z')['ok']);
 
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        self::assertSame(['package' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(array_diff_key(self::connectix(), ['package' => true]), 'owner-y')));
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        self::assertSame(['package' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(array_diff_key(self::packagePanelForm(), ['package' => true]), 'owner-y')));
         foreach ([null, false, 'true', 1] as $confirmed) {
-            self::assertSame(['confirm_cost' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(self::connectix(['confirm_cost' => $confirmed]), 'owner-y')), var_export($confirmed, true));
+            self::assertSame(['confirm_cost' => [CustomTrial::COST]], self::refused(fn() => $this->trial()->run(self::packagePanelForm(['confirm_cost' => $confirmed]), 'owner-y')), var_export($confirmed, true));
         }
-        self::assertSame([], $connectix->calls, 'nothing sent');
-        self::assertTrue($this->trial()->run(self::connectix(), 'owner-y')['ok'], 'a form refused costs no run');
+        self::assertSame([], $packagePanel->calls, 'nothing sent');
+        self::assertTrue($this->trial()->run(self::packagePanelForm(), 'owner-y')['ok'], 'a form refused costs no run');
     }
 
     public function testAPackageNotInTheCatalogueFailsItsStepAndNothingIsBought(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
 
-        $run = $this->trial()->run(self::connectix(['package' => FakeConnectix::PLAN_HIDDEN]), 'owner-aa');
+        $run = $this->trial()->run(self::packagePanelForm(['package' => FakePackagePanel::PLAN_HIDDEN]), 'owner-aa');
 
         self::assertFalse($run['ok']);
         self::assertNull($run['test_user']);
         $steps = array_column($run['steps'], null, 'step');
         self::assertFalse($steps['packages']['ok']);
-        self::assertStringContainsString(FakeConnectix::PLAN_HIDDEN, (string) $steps['packages']['problem']);
+        self::assertStringContainsString(FakePackagePanel::PLAN_HIDDEN, (string) $steps['packages']['problem']);
         self::assertSame(3, $steps['packages']['read']['count'], 'the catalogue shown all the same');
         self::assertTrue($steps['create']['skipped'] && $steps['delete']['skipped'], 'nothing made, nothing to delete');
-        self::assertSame(0, $connectix->purchases());
-        self::assertSame(['GET /clients/get-enabled-plans'], $connectix->calls);
+        self::assertSame(0, $packagePanel->purchases());
+        self::assertSame(['GET /clients/get-enabled-plans'], $packagePanel->calls);
     }
 
     public function testACreateWhoseAnswerWasLostIsLookedForAndDeletedAndNeverBoughtTwice(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $connectix->loses = 'POST /clients/store';
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $packagePanel->loses = 'POST /clients/store';
 
-        $run = $this->trial()->run(self::connectix(), 'owner-ab');
+        $run = $this->trial()->run(self::packagePanelForm(), 'owner-ab');
 
         $steps = array_column($run['steps'], null, 'step');
         self::assertFalse($steps['create']['ok']);
         self::assertNotNull($run['test_user'], 'it may have been made');
         self::assertTrue($steps['delete']['ok'], 'looked for, found, deleted');
-        self::assertSame([], $connectix->clients);
-        self::assertSame(1, $connectix->purchases());
-        self::assertSame(['GET /clients/get-enabled-plans', 'POST /clients/store', 'GET /clients', 'POST /clients/delete'], $connectix->calls, 'never sent again');
+        self::assertSame([], $packagePanel->clients);
+        self::assertSame(1, $packagePanel->purchases());
+        self::assertSame(['GET /clients/get-enabled-plans', 'POST /clients/store', 'GET /clients', 'POST /clients/delete'], $packagePanel->calls, 'never sent again');
     }
 
     public function testARenewalWhoseAnswerWasLostStopsTheRunAndIsNeverSentAgain(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
         foreach (['loses' => 'owner-ac', 'fails' => 'owner-ad'] as $how => $admin) {
-            $connectix->calls = [];
-            $connectix->purchases = [];
-            $connectix->{$how} = 'POST /clients/add-plan';
+            $packagePanel->calls = [];
+            $packagePanel->purchases = [];
+            $packagePanel->{$how} = 'POST /clients/add-plan';
 
-            $run = $this->trial()->run(self::connectix(), $admin);
+            $run = $this->trial()->run(self::packagePanelForm(), $admin);
 
             self::assertFalse($run['ok'], $how);
-            $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+            $failed = self::failed($run);
             self::assertSame(['renew'], array_column($failed, 'step'), $how);
             $after = array_column(array_slice($run['steps'], 10), 'skipped', 'step');
             self::assertSame(['get_renewed' => true, 'disable' => true, 'get_disabled' => true, 'enable' => true, 'get_enabled' => true, 'rotate' => true, 'get_rotated' => true, 'list' => true, 'delete' => false, 'get_deleted' => true], $after, $how);
-            self::assertSame([1, 1], [$connectix->purchases('store'), $connectix->purchases('add-plan')], "{$how}: bought once");
-            self::assertSame(1, count(array_keys($connectix->calls, 'POST /clients/add-plan', true)), $how);
-            self::assertSame('POST /clients/delete', end($connectix->calls), "{$how}: cleaned up");
-            self::assertSame([], $connectix->clients, $how);
+            self::assertSame([1, 1], [$packagePanel->purchases('store'), $packagePanel->purchases('add-plan')], "{$how}: bought once");
+            self::assertSame(1, count(array_keys($packagePanel->calls, 'POST /clients/add-plan', true)), $how);
+            self::assertSame('POST /clients/delete', end($packagePanel->calls), "{$how}: cleaned up");
+            self::assertSame([], $packagePanel->clients, $how);
         }
     }
 
     public function testARotationThatGivesANewPasswordPassesThoughTheLinkStays(): void
     {
-        $this->outgoingFake(FakeConnectix::class);
-        $draft = self::connectix();
+        $this->outgoingFake(FakePackagePanel::class);
+        $draft = self::packagePanelForm();
         $draft['recipe']['requests']['rotate'] = ['method' => 'POST', 'path' => '/clients/update', 'query' => [], 'headers' => [], 'body' => ['type' => 'json', 'json' => '{"id": "{{id}}", "password": "{{secret}}"}', 'form' => []]];
 
         $run = $this->trial()->run($draft, 'owner-al');
@@ -507,31 +515,31 @@ final class CustomTrialTest extends TestCase
     public function testADayAddedMustMoveTheEndADayOn(): void
     {
         // An add-days request the panel answers without adding anything.
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $draft = self::connectix();
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $draft = self::packagePanelForm();
         $draft['recipe']['requests']['add_days'] = ['method' => 'GET', 'path' => '/seller/balance', 'query' => [['id', '{{id}}'], ['days', '{{add_days}}']], 'headers' => [], 'body' => ['type' => 'none', 'json' => '', 'form' => []]];
 
         $run = $this->trial()->run($draft, 'owner-ak');
 
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get_extended'], array_column($failed, 'step'));
         self::assertStringContainsString('«افزودن روز»', (string) $failed[0]['problem']);
-        self::assertSame([1, 0], [$connectix->purchases('store'), $connectix->purchases('add-plan')], 'stopped before the renewal');
-        self::assertSame([], $connectix->clients);
+        self::assertSame([1, 0], [$packagePanel->purchases('store'), $packagePanel->purchases('add-plan')], 'stopped before the renewal');
+        self::assertSame([], $packagePanel->clients);
     }
 
     public function testACreateRefusedForTheShopsCreditMadeNothing(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $connectix->creditLimit = 10000;
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $packagePanel->creditLimit = 10000;
 
-        $run = $this->trial()->run(self::connectix(), 'owner-ae');
+        $run = $this->trial()->run(self::packagePanelForm(), 'owner-ae');
 
         $steps = array_column($run['steps'], null, 'step');
         self::assertStringContainsString(CustomApiException::NO_CREDIT, (string) $steps['create']['problem']);
         self::assertNull($run['test_user']);
         self::assertTrue($steps['delete']['skipped']);
-        self::assertSame(0, $connectix->purchases());
+        self::assertSame(0, $packagePanel->purchases());
     }
 
     public function testATermsRunHoldsTheUsernameAndPasswordItsDeliveryHandsOver(): void
@@ -554,7 +562,7 @@ final class CustomTrialTest extends TestCase
         // Handed over alone, with no link or configs read: a rotation must change the password — a new secret.
         $draft['delivery'] = 'credentials';
         unset($draft['recipe']['user']['link'], $draft['recipe']['user']['configs']);
-        $failed = array_values(array_filter($this->trial()->run($draft, 'owner-ai')['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($this->trial()->run($draft, 'owner-ai'));
         self::assertSame(['get_rotated'], array_column($failed, 'step'), 'a rotation that sends no secret keeps the password');
         $draft['recipe']['requests']['rotate']['query'] = [['password', '{{secret}}']];
         self::assertTrue($this->trial()->run($draft, 'owner-aj')['ok']);
@@ -563,7 +571,7 @@ final class CustomTrialTest extends TestCase
         $plain = self::draft();
         $plain['delivery'] = 'credentials';
         $run = $this->trial()->run($plain, 'owner-ag');
-        $failed = array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+        $failed = self::failed($run);
         self::assertSame(['get'], array_column($failed, 'step'));
         self::assertStringContainsString('«خواندن جواب › نام کاربری و رمز»', (string) $failed[0]['problem']);
         self::assertSame([], $this->panel->users);
@@ -571,31 +579,31 @@ final class CustomTrialTest extends TestCase
 
     public function testATryReadsAPackagePanelsCatalogueCreditAndFirstPage(): void
     {
-        $connectix = $this->outgoingFake(FakeConnectix::class);
-        $draft = self::connectix();
+        $packagePanel = $this->outgoingFake(FakePackagePanel::class);
+        $draft = self::packagePanelForm();
 
         $packages = $this->try()->run(['request' => 'packages'] + $draft, 'owner-ah')['step'];
         self::assertSame('packages', $packages['step']);
         self::assertTrue($packages['ok']);
-        self::assertSame([FakeConnectix::PLAN_15, FakeConnectix::PLAN_45, FakeConnectix::PLAN_UNLIMITED], array_column($packages['read']['packages'], 'key'));
+        self::assertSame([FakePackagePanel::PLAN_15, FakePackagePanel::PLAN_45, FakePackagePanel::PLAN_UNLIMITED], array_column($packages['read']['packages'], 'key'));
         self::assertSame(3, $packages['read']['count']);
 
         $balance = $this->try()->run(['request' => 'balance'] + $draft, 'owner-ah')['step'];
         self::assertSame(['available' => '1000000', 'blocked' => false], $balance['read']);
 
         // A list that pages is asked its first page; one without its page size is refused, nothing sent.
-        $this->service(CustomDriver::class)->connectWith($this->service(ServerService::class)->draft($draft), $this->service(PanelHttp::class), Recipe::parse(RecipeTest::connectix()))->create(new ClientSpec('sara_1'), FakeConnectix::PLAN_15);
+        $this->service(CustomDriver::class)->connectWith($this->service(ServerService::class)->draft($draft), $this->service(PanelHttp::class), Recipe::parse(RecipeTest::packagePanel()))->create(new ClientSpec('sara_1'), FakePackagePanel::PLAN_15);
         $list = $this->try()->run(['request' => 'list'] + $draft, 'owner-ah')['step'];
-        self::assertSame('https://panel.example' . FakeConnectix::BASE . '/clients?page=1&recordPerPage=100', $list['request']['url']);
+        self::assertSame('https://panel.example' . FakePackagePanel::BASE . '/clients?page=1&recordPerPage=100', $list['request']['url']);
         self::assertSame('sara_1', $list['read']['first']['name']);
         self::assertSame('••••', $list['read']['first']['credentials']['password'], 'a password read is shown masked');
         self::assertArrayNotHasKey('password', $list['read']['first']);
         $unpaged = $draft;
         unset($unpaged['recipe']['list']['page_size']);
-        $calls = count($connectix->calls);
+        $calls = count($packagePanel->calls);
         self::assertStringContainsString('کاربرهای هر صفحه', self::refused(fn() => $this->try()->run(['request' => 'list'] + $unpaged, 'owner-ah'))['recipe'][0]);
-        self::assertCount($calls, $connectix->calls);
-        self::assertSame(['GET /clients/get-enabled-plans', 'GET /seller/balance', 'POST /clients/store', 'GET /clients'], $connectix->calls, 'nothing but reads tried');
+        self::assertCount($calls, $packagePanel->calls);
+        self::assertSame(['GET /clients/get-enabled-plans', 'GET /seller/balance', 'POST /clients/store', 'GET /clients'], $packagePanel->calls, 'nothing but reads tried');
     }
 
     private function trial(): CustomTrial
@@ -608,6 +616,26 @@ final class CustomTrialTest extends TestCase
         return $this->service(CustomTry::class);
     }
 
+    /**
+     * The steps of a run that failed, in order: neither passed nor skipped.
+     *
+     * @param array{steps: list<array<string, mixed>>, ...} $run
+     * @return list<array<string, mixed>>
+     */
+    private static function failed(array $run): array
+    {
+        return array_values(array_filter($run['steps'], static fn(array $step): bool => !$step['ok'] && !$step['skipped']));
+    }
+
+    /**
+     * @param array{steps: list<array<string, mixed>>, ...} $run
+     * @return array<string, mixed>
+     */
+    private static function step(array $run, string $step): array
+    {
+        return array_column($run['steps'], null, 'step')[$step] ?? self::fail("the run has no step «{$step}»");
+    }
+
     /** @return array<string, mixed> A whole server form of the fixture's recipe on the fake panel */
     private static function draft(): array
     {
@@ -618,18 +646,18 @@ final class CustomTrialTest extends TestCase
     }
 
     /**
-     * A whole server form of the fixture's Connectix recipe on the fake Connectix panel, delivering the link and the
+     * A whole server form of the fixture's package-panel recipe on the fake package panel, delivering the link and the
      * username and password, its package picked and the cost confirmed.
      *
      * @param array<string, mixed> $with
      * @return array<string, mixed>
      */
-    private static function connectix(array $with = []): array
+    private static function packagePanelForm(array $with = []): array
     {
         return $with + [
-            'driver' => 'custom', 'name' => 'Connectix', 'base_url' => 'https://panel.example' . FakeConnectix::BASE, 'api_token' => FakeConnectix::TOKEN,
-            'recipe' => RecipeTest::connectix(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription_credentials',
-            'package' => FakeConnectix::PLAN_15, 'confirm_cost' => true,
+            'driver' => 'custom', 'name' => 'Reseller', 'base_url' => 'https://panel.example' . FakePackagePanel::BASE, 'api_token' => FakePackagePanel::TOKEN,
+            'recipe' => RecipeTest::packagePanel(), 'verify_tls' => true, 'timeout' => 30, 'proxy_enabled' => false, 'is_active' => true, 'delivery' => 'subscription_credentials',
+            'package' => FakePackagePanel::PLAN_15, 'confirm_cost' => true,
         ];
     }
 

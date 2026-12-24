@@ -6,7 +6,7 @@ import type { ApiError } from '@/lib/api'
 import type { Hint } from '@/lib/custom-panel/check'
 import { isolate } from '@/lib/direction'
 import { messageOf } from '@/lib/failure'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, wholeNumberOf } from '@/lib/format'
 import { cn, sameData } from '@/lib/utils'
 
 /*
@@ -72,19 +72,22 @@ export function ParsedInput<T>({ value, format, parse, onChange, onBlur, ...prop
   )
 }
 
-/** A whole number typed in any digits; blank or half typed keeps the last one. */
-export function WholeInput({ value, onChange, ...props }: Omit<ParsedInputProps<number>, 'format' | 'parse'>) {
+interface WholeInputProps extends Omit<ParsedInputProps<number | undefined>, 'format' | 'parse' | 'onChange'> {
+  onChange: (value: number) => void
+}
+
+/** A whole number as the panels read one typed (wholeNumberOf); blank or half typed keeps the last one, none while none was. */
+export function WholeInput({ value, onChange, ...props }: WholeInputProps) {
   return (
     <ParsedInput
       {...props}
       inputMode="numeric"
       value={value}
-      format={String}
-      parse={(text) => {
-        const latin = text.trim().replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-        return /^\d+$/.test(latin) ? Number(latin) : undefined
+      format={(number) => (number === undefined ? '' : String(number))}
+      parse={(text) => wholeNumberOf(text) ?? undefined}
+      onChange={(number) => {
+        if (number !== undefined) onChange(number)
       }}
-      onChange={onChange}
     />
   )
 }
@@ -105,13 +108,26 @@ export function Hints({ hints, className }: { hints: readonly Hint[]; className?
   if (hints.length === 0) return null
   return (
     <ul className={cn('grid gap-1 text-footnote leading-relaxed', className)}>
-      {hints.map((hint) => (
-        <li key={`${hint.at}:${hint.message}`} className={cn('flex items-start gap-1.5', hint.note ? 'text-muted-foreground' : 'text-warning')}>
+      {hints.map((hint, index) => (
+        // By its place: two rows of one name say the same of themselves.
+        <li key={index} className={cn('flex items-start gap-1.5', hint.note ? 'text-muted-foreground' : 'text-warning')}>
           {hint.note ? <Info className="mt-[3px] size-3.5 shrink-0" aria-hidden /> : <CircleAlert className="mt-[3px] size-3.5 shrink-0" aria-hidden />}
           <span className="min-w-0 wrap-anywhere">{isolateCode(hint.message)}</span>
         </li>
       ))}
     </ul>
+  )
+}
+
+/** A block of code-like text: left to right, kept as written, scrolled within its height rather than stretching the page. */
+export function CodeBlock({ label, children }: { label: string; children: string }) {
+  return (
+    <div className="grid gap-1">
+      <span className="text-caption text-muted-foreground">{label}</span>
+      <pre dir="ltr" className={cn(CODE_FACE, 'max-h-64 overflow-auto rounded-lg border border-border bg-fill/40 px-3 py-2 text-start text-caption leading-relaxed break-all whitespace-pre-wrap')}>
+        {children}
+      </pre>
+    </div>
   )
 }
 

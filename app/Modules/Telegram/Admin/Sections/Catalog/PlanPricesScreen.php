@@ -25,7 +25,9 @@ use App\Support\Unit;
  * preview it is drawn under (a window left from another preview, or an older version's bare apply, makes nothing and
  * shows the preview in force), and the change goes with the prices the preview showed, which the API makes it on or
  * refuses (a plan's prices moved since, the change sent twice). Refused, the preview stays with why under it, to be
- * previewed again.
+ * previewed again. A usage plan's («پرداخت به ازای مصرف», marked «مصرفی») price is its creation fee, and its price per
+ * GB («قیمت هر گیگابایت», offered while the shop has such a plan) is one more price the change may move — its own, which
+ * no other plan has.
  *
  * Actions: `new`, `plans` (page), `tg` (plan id, page), `all` (page), `dir` (increase|decrease), `mode`
  * (percent|amount), `val` (asks), `rnd` (step), `pr` (price field), `pv` (preview), `pg` (preview page), `ok` (the
@@ -47,8 +49,11 @@ final class PlanPricesScreen extends BaseScreen
     private const MODES = ['percent' => '٪ درصد', 'amount' => '💰 مبلغ ثابت'];
     private const ROUNDINGS = [1, 100, 1000, 10000];
 
-    /** The prices a change may move: each the words a plan's form calls it by. */
-    private const PRICES = ['price' => 'قیمت', 'first_purchase_price' => 'قیمت خرید اول', 'agent_price' => 'قیمت نماینده'];
+    /**
+     * The prices a change may move: each the words a plan's form calls it by — the price per GB a usage plan's alone
+     * (offered while the shop has one: usageOffered()).
+     */
+    private const PRICES = ['price' => 'قیمت', 'first_purchase_price' => 'قیمت خرید اول', 'agent_price' => 'قیمت نماینده', 'gb_price' => 'قیمت هر گیگابایت'];
 
     /** A refused change's fields in the screen's words (a plan's refusal names the plan itself). */
     private const REFUSED = ['value' => 'مقدار', 'prices' => 'قیمت‌ها', 'direction' => 'جهت تغییر', 'mode' => 'نوع تغییر', 'round_to' => 'گرد کردن'];
@@ -78,7 +83,7 @@ final class PlanPricesScreen extends BaseScreen
                 'قیمت‌هایی که تغییر می‌کنند' => $prices === [] ? 'هیچ‌کدام' : Fmt::e(implode('، ', array_map(static fn(string $field): string => self::PRICES[$field] ?? $field, $prices))),
             ]);
 
-        $preview = is_array($state['pv'] ?? null) ? $state['pv'] : null;
+        $preview = Json::object($state, 'pv');
         [$changed, $blocked] = $preview === null ? [0, 0] : self::tally($preview);
         $refused = array_values(array_filter((array) ($state['rf'] ?? []), is_string(...)));
         [$page, $pages] = [1, 1];
@@ -105,11 +110,15 @@ final class PlanPricesScreen extends BaseScreen
         $view->row(...array_map(static fn(string $dir): Button => Button::to(($state['dir'] === $dir ? Words::PICKED : '') . self::DIRECTIONS[$dir], self::ID, 'dir', $dir), array_keys(self::DIRECTIONS)));
         $view->row(...array_map(static fn(string $mode): Button => Button::to((($state['mode'] ?? 'percent') === $mode ? Words::PICKED : '') . self::MODES[$mode], self::ID, 'mode', $mode), array_keys(self::MODES)));
         $view->grid(2, ...array_map(static fn(int $step): Button => Button::to(($round === $step ? Words::PICKED : '') . ($step === 1 ? 'بدون گرد کردن' : 'گرد به ' . Fmt::plain(Fmt::money($step))), self::ID, 'rnd', $step), self::ROUNDINGS));
-        $view->grid(3, ...array_map(static fn(string $field): Button => Button::to(Words::tick(in_array($field, $prices, true)) . self::PRICES[$field], self::ID, 'pr', $field), array_keys(self::PRICES)));
+        $offered = array_keys(self::usageOffered($plans) ? self::PRICES : array_diff_key(self::PRICES, ['gb_price' => true]));
+        $view->grid(count($offered) > 3 ? 2 : 3, ...array_map(static fn(string $field): Button => Button::to(Words::tick(in_array($field, $prices, true)) . self::PRICES[$field], self::ID, 'pr', $field), $offered));
+        if (in_array('gb_price', $offered, true)) {
+            $view->note('قیمت پلن «پرداخت به ازای مصرف» هزینه ساخت آن است و قیمت هر گیگابایت فقط همین پلن‌ها را دارند؛ قیمت هر گیگابایت تازه از همان لحظه برای مصرف سرویس‌های فعلی‌شان هم حساب می‌شود.');
+        }
         $ready = $preview !== null && $refused === [] && $blocked === 0 && $changed > 0;
         $view->row(
             // The apply names the preview it is drawn under: a window left from another preview applies nothing.
-            $ready ? Button::to(self::APPLY, self::ID, 'ok', self::digest($preview))->success() : null,
+            $ready ? Button::to(self::APPLY, self::ID, 'ok')->about(self::previewed($preview))->success() : null,
             $preview === null || $refused !== [] ? Button::to($refused !== [] ? '🔄 پیش‌نمایش دوباره' : self::PREVIEW, self::ID, 'pv')->primary() : Button::to(self::PREVIEW, self::ID, 'pv'),
         );
 
@@ -173,7 +182,7 @@ final class PlanPricesScreen extends BaseScreen
                     self::ID,
                     'val',
                     [],
-                    Fmt::e($percent ? 'اعشار هم می‌شود.' : 'به تومان و بدون اعشار.'),
+                    Fmt::e($percent ? 'عدد اعشاری هم می‌شود، مثل ۷٫۵.' : 'به تومان و بدون اعشار.'),
                     Button::to(Words::CANCEL, self::ID),
                 ))->current($value === '' ? null : Fmt::digits($value))
                     ->example($percent ? '۱۰' : '۵۰۰۰')
@@ -187,7 +196,7 @@ final class PlanPricesScreen extends BaseScreen
                 $admin->remember(self::ID, ['pg' => self::page($args)]);
                 break;
             case 'ok':
-                $preview = is_array($state['pv'] ?? null) ? $state['pv'] : null;
+                $preview = Json::object($state, 'pv');
                 if ($preview === null || (array) ($state['rf'] ?? []) !== []) {
                     break;
                 }
@@ -195,7 +204,7 @@ final class PlanPricesScreen extends BaseScreen
                 if ($blocked > 0 || $changed === 0) {
                     break;
                 }
-                if ($arg !== self::digest($preview)) {
+                if (!Button::isAbout($args, self::previewed($preview))) {
                     // Tapped under another preview (a window left from before, an older version's button): nothing is
                     // made; the preview in force is shown, to apply from it.
                     $admin->alert('پیش‌نمایش عوض شده است؛ پیش‌نمایش الان را ببینید و اگر درست است، دوباره «' . self::APPLY . '» را بزنید.');
@@ -229,7 +238,7 @@ final class PlanPricesScreen extends BaseScreen
         $percent = ($admin->state(self::ID)['mode'] ?? 'percent') === 'percent';
         $value = $percent ? $answer->decimal() : $answer->amount(Unit::Toman);
         if ($value === null) {
-            throw new ApiRefusal(422, $percent ? 'درصد را با یک عدد بنویسید، مثل ۱۰ یا ۷.۵.' : 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۵۰۰۰.');
+            throw new ApiRefusal(422, $percent ? 'درصد را با یک عدد بنویسید، مثل ۱۰ یا ۷٫۵.' : 'مبلغ را به تومان و بدون اعشار بنویسید، مثل ۵۰۰۰.');
         }
         self::change($admin, ['value' => (string) $value]);
 
@@ -249,7 +258,9 @@ final class PlanPricesScreen extends BaseScreen
             ->total(count($plans), 'پلن', Fmt::number(count($ids)) . ' انتخاب‌شده')
             ->note('پلن‌هایی را که قیمتشان تغییر می‌کند علامت بزنید.');
         foreach ($rows as $plan) {
-            $view->row(Button::to(Words::tick(in_array((int) $plan['id'], $ids, true)) . CatalogFmt::name((string) $plan['name'], 26) . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null)), self::ID, 'tg', (int) $plan['id'], $page));
+            // A usage plan's price is its creation fee: said so, beside the fee.
+            $usage = CatalogFmt::usage($plan);
+            $view->row(Button::to(Words::tick(in_array((int) $plan['id'], $ids, true)) . Fmt::name((string) $plan['name'], $usage ? 18 : 26) . ($usage ? ' · ' . PlansScreen::USAGE : '') . ' · ' . Fmt::plain(CatalogFmt::price(is_scalar($plan['price'] ?? null) ? (string) $plan['price'] : null)), self::ID, 'tg', (int) $plan['id'], $page));
         }
         $view->row(Button::to(Words::tick(count($ids) === count($plans)) . 'همه پلن‌ها', self::ID, 'all', $page));
         $view->pager($page, $pages, self::ID, 'plans');
@@ -320,14 +331,14 @@ final class PlanPricesScreen extends BaseScreen
     }
 
     /**
-     * What names a preview — its request and every plan's prices before and after it —, short, for the apply drawn under
-     * it to carry: the apply goes only with the preview the window showed.
+     * What names a preview — its request and every plan's prices before and after it —, for the apply drawn under it to be
+     * about: the apply goes only with the preview the window showed.
      *
      * @param array<string, mixed> $preview
      */
-    private static function digest(array $preview): string
+    private static function previewed(array $preview): string
     {
-        return hash('crc32b', (string) json_encode([$preview['body'] ?? [], $preview['changes'] ?? []]));
+        return (string) json_encode([$preview['body'] ?? [], $preview['changes'] ?? []]);
     }
 
     /**
@@ -405,7 +416,7 @@ final class PlanPricesScreen extends BaseScreen
         ];
         $columns = array_map(strval(...), (array) (((array) ($preview['body'] ?? []))['prices'] ?? []));
         foreach ($rows as $change) {
-            $name = '<b>' . Fmt::e(CatalogFmt::name((string) ($change['name'] ?? ''), 60)) . '</b>';
+            $name = '<b>' . Fmt::e(Fmt::name((string) ($change['name'] ?? ''), 60)) . '</b>';
             $amounts = array_map(static fn(string $field): string => self::priceChange($change, $field), $columns);
             if (count($columns) === 1) {
                 $lines[] = '• ' . $name . ': ' . $amounts[0];
@@ -424,7 +435,8 @@ final class PlanPricesScreen extends BaseScreen
     }
 
     /**
-     * One price of a plan as the change leaves it: before ← after, the amount alone when it stays, a dash for none.
+     * One price of a plan as the change leaves it: before ← after — «رایگان» for one down to nothing —, the amount alone
+     * when it stays, a dash for none.
      *
      * @param array<string, mixed> $change
      */
@@ -435,9 +447,20 @@ final class PlanPricesScreen extends BaseScreen
 
         return match (true) {
             !is_scalar($from) || !is_scalar($to) => Fmt::NONE,
-            (string) $from === (string) $to => Fmt::money((string) $from),
-            default => Fmt::money((string) $from) . ' ← <b>' . Fmt::money((string) $to) . '</b>',
+            (string) $from === (string) $to => CatalogFmt::price((string) $from),
+            default => CatalogFmt::price((string) $from) . ' ← <b>' . CatalogFmt::price((string) $to) . '</b>',
         };
+    }
+
+    /**
+     * Whether the shop has a plan paid for as its service is used («پرداخت به ازای مصرف»): its price per GB is offered to
+     * the change then, as the panel's form offers it.
+     *
+     * @param list<array<string, mixed>> $plans
+     */
+    private static function usageOffered(array $plans): bool
+    {
+        return array_filter($plans, CatalogFmt::usage(...)) !== [];
     }
 
     /** A rounding step in words: «بدون گرد کردن (۱ تومان)», «۱٬۰۰۰ تومان». */

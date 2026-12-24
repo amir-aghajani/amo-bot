@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Providers\Exceptions;
 
 use App\Modules\Providers\Enums\AuthenticationFailure;
+use App\Modules\Providers\Support\PanelSecrets;
 
 /**
  * The panel answered but would not let the shop in: `failure` says how, `panelMessage` keeps the panel's own words
@@ -14,15 +15,17 @@ use App\Modules\Providers\Enums\AuthenticationFailure;
  */
 final class AuthenticationException extends ProviderException
 {
+    public readonly string $panelMessage;
+
     public function __construct(
         string $message,
         public readonly AuthenticationFailure $failure = AuthenticationFailure::Login,
-        public readonly string $panelMessage = '',
+        string $panelMessage = '',
         public readonly string $hint = '',
-        ?\Throwable $previous = null,
         public readonly int $httpStatus = 0,
     ) {
-        parent::__construct($message, 0, $previous);
+        $this->panelMessage = PanelSecrets::hide($panelMessage);
+        parent::__construct($message);
     }
 
     public static function missingCredentials(): self
@@ -30,9 +33,12 @@ final class AuthenticationException extends ProviderException
         return new self('No API token nor username and password are set for the panel.', AuthenticationFailure::Missing);
     }
 
-    public static function rejectedToken(int $httpStatus, string $hint = ''): self
+    /** An API token or key refused, in the panel's words when it gave some. */
+    public static function rejectedToken(int $httpStatus, string $hint = '', string $panelMessage = ''): self
     {
-        return new self("The panel refused the API token (HTTP {$httpStatus}).", AuthenticationFailure::Token, hint: $hint, httpStatus: $httpStatus);
+        $said = $panelMessage !== '' ? ": {$panelMessage}" : '.';
+
+        return new self("The panel refused the API token (HTTP {$httpStatus}){$said}", AuthenticationFailure::Token, $panelMessage, $hint, $httpStatus);
     }
 
     public static function insufficientScope(string $panelMessage, string $hint = ''): self

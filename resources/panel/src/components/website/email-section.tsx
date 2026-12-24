@@ -43,7 +43,7 @@ function EmailSignupCard({ website, mailSettings }: EmailSectionProps) {
     <SectionCard
       form={group}
       title="ثبت‌نام با ایمیل"
-      description="مشتری‌ای که از قبل با ایمیل حساب دارد، هر وضعیتی که این گزینه داشته باشد، با ایمیل و رمز عبورش وارد می‌شود و رمز فراموش‌شده‌اش را بازیابی می‌کند؛ این گزینه فقط ثبت‌نام تازه را باز یا بسته می‌کند."
+      description="مشتری‌ای که از قبل با ایمیل حساب دارد، چه این گزینه روشن باشد چه خاموش، با ایمیل و رمز عبورش وارد می‌شود و رمز فراموش‌شده‌اش را بازیابی می‌کند؛ این گزینه فقط ثبت‌نام تازه را باز یا بسته می‌کند."
     >
       {!email.mail_ready && <MailNotReady kept={email.enabled} mailSettings={mailSettings} />}
       <SwitchRow

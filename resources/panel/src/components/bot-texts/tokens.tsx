@@ -1,6 +1,3 @@
-/** A `%name%` the bot fills in as it sends a text — the name captured. */
-export const VARIABLE = /%([A-Za-z_][A-Za-z0-9_]*)%/g
-
 /**
  * What runs left to right inside a Persian sentence about a text: a `%variable%`, a command («/menu»), a handle
  * («@BotFather») or a start link's parameter («?start=usertest») — not a path's or an address's part.

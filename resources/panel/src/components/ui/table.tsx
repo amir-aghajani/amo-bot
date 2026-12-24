@@ -68,8 +68,8 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
       className={cn(
         // The transform makes the row the containing block of its hover layer (an absolutely placed pseudo-element).
         'relative [transform:translate(0,0)]',
-        'after:pointer-events-none after:absolute after:inset-y-0 after:-inset-x-2.5 after:-z-10 after:rounded-lg after:bg-fill after:opacity-0 after:transition-opacity after:duration-100',
-        '[tbody>&]:hover:after:opacity-100 has-aria-expanded:after:opacity-100 data-[state=selected]:after:bg-fill-hover data-[state=selected]:after:opacity-100',
+        'after:pointer-events-none after:absolute after:-inset-x-2.5 after:inset-y-0 after:-z-10 after:rounded-lg after:bg-fill after:opacity-0 after:transition-opacity after:duration-100',
+        'has-aria-expanded:after:opacity-100 data-[state=selected]:after:bg-fill-hover data-[state=selected]:after:opacity-100 [tbody>&]:hover:after:opacity-100',
         className,
       )}
       {...props}
